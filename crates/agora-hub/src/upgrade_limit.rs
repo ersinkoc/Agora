@@ -205,11 +205,18 @@ mod tests {
         Client::new(Some(IpAddr::from([203, 0, a, b])), "")
     }
 
+    /// A limiter whose monotonic clock stands still: time is only what a test passes in, also on a machine that takes milliseconds between
+    /// two calls.
+    fn still() -> UpgradeLimit {
+        let at = std::time::Instant::now();
+        UpgradeLimit::with_mono(crate::ratchet::Mono::fake(move || at))
+    }
+
     /// One address opening sockets as fast as it can: the burst goes through, then it is refused, with the time until the next one,
     /// and an address that opened none is not affected.
     #[test]
     fn one_address_flooding_is_refused_after_its_burst_and_others_are_not() {
-        let l = UpgradeLimit::new();
+        let l = still();
         let flood = remote(113, 1);
         for i in 0..ADDRESS_BURST {
             assert_eq!(l.check(&flood, 1_000), Ok(()), "upgrade {i}");
@@ -240,7 +247,7 @@ mod tests {
     /// A hub-wide refusal does not spend the address's own tokens.
     #[test]
     fn many_addresses_empty_the_hubs_bucket_and_a_refusal_there_costs_the_address_nothing() {
-        let l = UpgradeLimit::new();
+        let l = still();
         for i in 0..GLOBAL_BURST {
             let c = Client::new(
                 Some(IpAddr::from([198, 51, (i / 250) as u8, (i % 250) as u8])),
@@ -299,7 +306,7 @@ mod tests {
     /// The hub's own machine is never limited, and a hub-wide empty bucket does not stop it.
     #[test]
     fn the_hubs_own_machine_is_never_limited() {
-        let l = UpgradeLimit::new();
+        let l = still();
         for ip in [
             IpAddr::from([127, 0, 0, 1]),
             "::1".parse().unwrap(),
@@ -322,7 +329,7 @@ mod tests {
     /// An IPv6 address counts by its /64, as the sign-in limits do, and an IPv4-mapped one as the IPv4 address it is.
     #[test]
     fn an_ipv6_address_counts_by_its_64() {
-        let l = UpgradeLimit::new();
+        let l = still();
         let v6 =
             |last: u16| Client::new(Some(IpAddr::from([0x2001, 0xdb8, 1, 2, 0, 0, 0, last])), "");
         for i in 0..ADDRESS_BURST {
@@ -350,7 +357,7 @@ mod tests {
     /// A clock that steps back hands out nothing twice.
     #[test]
     fn a_clock_that_steps_back_gives_no_extra_tokens() {
-        let l = UpgradeLimit::new();
+        let l = still();
         let c = remote(113, 9);
         for _ in 0..ADDRESS_BURST {
             assert_eq!(l.check(&c, 100_000), Ok(()));
@@ -367,7 +374,7 @@ mod tests {
     /// The addresses remembered are bounded: at the limit, the buckets that have refilled go first, and if none has, the oldest.
     #[test]
     fn the_addresses_remembered_are_bounded() {
-        let l = UpgradeLimit::new();
+        let l = still();
         let mut t = 1_000u64;
         for i in 0..(MAX_TRACKED + 500) {
             let c = Client::new(
