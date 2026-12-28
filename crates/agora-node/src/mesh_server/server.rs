@@ -3324,6 +3324,36 @@ impl MeshServer {
             .forget_counts(|flow, task| in_hand.iter().any(|(f, t)| f == flow && t == task));
     }
 
+    /// t-16050: `given` may not reach its agent, which acts without asking now: nobody said no to the card. A flow's give on this node's own
+    /// board is put back at that very give, so the flow gives the card to another agent of the slot, or pauses there with none (`counted`:
+    /// at most as often as after a restart). Any other card, one whose flow is over or moved on too, is given back with `reason`.
+    pub(crate) fn give_back_at_its_give(
+        &self,
+        given: &crate::task_dispatch::Given,
+        reason: agora_protocol::v1::DispatchFailureReason,
+        counted: bool,
+    ) {
+        let kept = &self.dispatches().kept;
+        let undone = reason == agora_protocol::v1::DispatchFailureReason::FlowStopped
+            && !given.shared
+            && kept
+                .step_of(given)
+                .is_some_and(|at| self.undo_untyped_give(given, &at, counted));
+        if !undone {
+            return self.give_back_with_reason(given, reason);
+        }
+        crate::log_line!(
+            "task {}: not given to {} (flow.policy_off): back at the flow's give",
+            given.task_id,
+            given.agent.as_str()
+        );
+        self.dispatches()
+            .progress
+            .forget(&given.agent, &given.task_id);
+        self.dispatches().task_over(&given.agent, &given.task_id);
+        kept.settled(given);
+    }
+
     /// t-15709: `given`, a give on this node's own board of a project being handed to the hub, never reached its agent and was taken back.
     /// A flow's give is put back at that very give on this board, not counted (the board leaving is no failed delivery): the flow does not
     /// go along to the hub, so it gives the card again only if the hand-over is refused. Any other card is given back, and for a person's

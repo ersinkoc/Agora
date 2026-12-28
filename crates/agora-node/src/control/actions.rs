@@ -241,7 +241,8 @@ pub(super) fn task_dispatch_claiming(
         if let Some(t) = token {
             dispatches.cancel(&id, t);
         }
-        mesh.give_back_with_reason(&given, reason);
+        // Counted: the flow chooses again at its next look, and must not claim and give back for ever.
+        mesh.give_back_at_its_give(&given, reason, true);
         return Err(e);
     }
     // ADR-0147 Amendment C point 2: the agent now runs a dispatched task (forgotten when the task is given back or ends for it).

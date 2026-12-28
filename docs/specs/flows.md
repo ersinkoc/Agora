@@ -248,6 +248,10 @@ note.
   still in force, the hub writes one commit in which the card is open and the run stands at that give again, paused (refused), and tells the
   leader why. The owner enabling the flow gives the card again. A give of a review task goes to the next reviewer instead, as one left
   without a word does. A machine that says no reason is read as before.
+- **On a machine's own board** a give taken back because its agent began to act without asking (t-16050) puts the run at that give again, in
+  one commit with the open card: the flow gives it to another agent of the slot, or with none pauses there (refused) until the owner enables
+  the flow again. When that happens right at the claim it is counted as a give lost to a restart is, and after the last one the card is
+  read as given back. A give whose edge does more than lead on to the next step is read as given back too.
 - **A card the person takes out of To do while the flow stands still** is theirs (t-16033): a flow that takes from To do lets go of it when it
   is enabled again, and takes the next one.
 - **A shared give is recorded before the card is claimed** (t-15678), since a check runs only for the agent recorded. When the record

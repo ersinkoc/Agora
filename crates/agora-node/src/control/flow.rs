@@ -3150,17 +3150,24 @@ next = "take"
             &self,
             g: &mut crate::mesh_server::flow_driver::FlowGive<'_>,
         ) -> Result<AgentId, crate::mesh_server::flow_driver::FlowGiveRefusal> {
-            use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
+            use crate::mesh_server::flow_driver::FlowGiveRefusal::{self, Wait};
             let n = self.node.upgrade().ok_or(Wait("starting"))?;
             if let Some(before) = self.before.lock().unwrap().take() {
                 before(&n);
             }
+            // As the daemon's give does for agents that act without asking.
+            let unasking = g.statement.include_skip_permissions;
+            let mut allowed = g.candidates.to_vec();
+            allowed.retain(|c| unasking || !n.ctx.sup().skips_permissions_now(&c.agent));
+            if allowed.is_empty() && !g.candidates.is_empty() {
+                return Err(FlowGiveRefusal::Refused("skip_permissions"));
+            }
             let agent = if self.chooses.load(std::sync::atomic::Ordering::SeqCst) {
-                let bound = g.candidates.iter().map(|c| &c.agent);
+                let bound = allowed.iter().map(|c| &c.agent);
                 let (free, still) = to_ask(&n.ctx, &n.mesh, plans_of(&n, bound), g.now_ms);
                 free.into_iter().next().ok_or(Wait(still))?
             } else {
-                g.candidates.first().ok_or(Wait("agent"))?.agent.clone()
+                allowed.first().ok_or(Wait("agent"))?.agent.clone()
             };
             let tag = flow_tag(&n.mesh, g, "n", &agent);
             let (made, task, claim) = (tag.clone(), g.task, &mut *g.claim);
@@ -3340,11 +3347,16 @@ next = "take"
     /// The owner starts the flow `give` again, the same version of it: it ends `ends_in` ms from now and says `skips` of agents that act
     /// without asking. Its end.
     fn started_again(n: &Node, ends_in: u64, skips: bool) -> u64 {
+        started_with(n, GIVE, ends_in, skips)
+    }
+
+    /// [`started_again`] with the flow `text`.
+    fn started_with(n: &Node, text: &str, ends_in: u64, skips: bool) -> u64 {
         let ends = crate::grants::now_ms() + ends_in;
         let again = signed(
             &n.owner,
             "dev-1",
-            GIVE.into(),
+            text.into(),
             vec![role("developer", v1::TeamRole::Developer)],
             n.mesh.flow_team(P).version(),
             |s| {
@@ -3892,6 +3904,102 @@ next = "take"
                 "{name}: the card"
             );
         }
+    }
+
+    /// [`GIVE`] with no edge of its own for a card given back, which is then Blocked.
+    fn without_given_back() -> String {
+        let edge = "given_back = { to = \"give\", note = \"Please try again.\" }\n";
+        let flow = GIVE.replace(edge, "");
+        assert_ne!(flow, GIVE);
+        flow
+    }
+
+    /// t-16050: on the machine's own board the agent begins to act without asking while the flow's give waits in its queue, or in the moment
+    /// its card is claimed. Nobody said no to the card: the run stands at that give again, not Blocked, and with no
+    /// other agent of the slot it is paused there. The owner including such agents gives it again.
+    #[test]
+    fn a_give_taken_from_an_agent_that_acts_without_asking_stands_at_its_give() {
+        let flow = without_given_back();
+        for road in ["queue", "claim"] {
+            let w = with_agent(&format!("flow-unasking-{road}"));
+            let (n, ctx) = (&w.n, &w.n.ctx);
+            n.mesh
+                .give_back_untyped_of_last_run(&n.dir.join("data"), |_| None);
+            started_with(n, &flow, 60 * 60 * 1_000, false);
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            let task;
+            if road == "queue" {
+                let (_, sent) = super::super::actions::submit_to_adapter_inner(
+                    ctx,
+                    ctx.sup(),
+                    &w.agent,
+                    "hold:busy",
+                    Vec::new(),
+                    Vec::new(),
+                    |_| (),
+                );
+                assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+                task = agent_task(n, "work");
+                n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+                assert_eq!(holder(n, &task).as_deref(), Some(w.agent.as_str()));
+                ctx.sup().skip_permissions_for_test(&w.agent);
+                FlowRounds::default().round(ctx, Some(true), std::time::Instant::now());
+            } else {
+                let agent = w.agent.clone();
+                *w.gives.between.lock().unwrap() = Some(Box::new(move |n| {
+                    n.ctx.sup().skip_permissions_for_test(&agent)
+                }));
+                task = agent_task(n, "work");
+                n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+                assert!(w.gives.between.lock().unwrap().is_none(), "it was claimed");
+            }
+            assert!(n.mesh.dispatches().is_empty(), "{road}");
+            assert_eq!(holder(n, &task), None, "{road}: the card is open");
+            assert_eq!(reason(n, &task), "", "{road}");
+            for _ in 0..3 {
+                n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            }
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            let run = &stored["flows"][0]["run"];
+            assert_eq!(
+                (&run["step"], &run["phase"]["kind"], &run["paused"]),
+                (&1.into(), &"at".into(), &"refused".into()),
+                "{road}: at its give, {run}"
+            );
+            assert!(
+                run["loops"].as_array().is_none_or(|l| l.is_empty()),
+                "{road}: {run}"
+            );
+            assert_eq!(reason(n, &task), "", "{road}");
+            started_with(n, &flow, 60 * 60 * 1_000, true);
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            assert_eq!(
+                holder(n, &task).as_deref(),
+                Some(w.agent.as_str()),
+                "{road}: given again"
+            );
+        }
+    }
+
+    /// t-16050: with another agent of the slot the flow gives it the card, and nothing is paused.
+    #[test]
+    fn a_give_taken_from_an_agent_that_acts_without_asking_goes_to_another_one() {
+        let (w, agents) = with_agents("flow-unasking-other", &["chat", "talk"]);
+        let n = &w.n;
+        n.mesh
+            .give_back_untyped_of_last_run(&n.dir.join("data"), |_| None);
+        started_with(n, &without_given_back(), 60 * 60 * 1_000, false);
+        let first = agents[0].clone();
+        *w.gives.between.lock().unwrap() = Some(Box::new(move |n| {
+            n.ctx.sup().skip_permissions_for_test(&first)
+        }));
+        let task = agent_task(n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        for _ in 0..3 {
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        }
+        assert_eq!(holder(n, &task).as_deref(), Some(agents[1].as_str()));
+        assert_eq!(w.gives.made.lock().unwrap().len(), 1, "given once");
     }
 
     /// t-15769: a leader's grant ends, or the agent begins to act without asking, while the card is being claimed for a free agent. Nothing

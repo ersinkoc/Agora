@@ -304,11 +304,16 @@ impl Kept {
         Row::of(given, None).is_some_and(|row| self.rows().gives.iter().any(|r| r.is(&row)))
     }
 
-    /// Where a flow's run on this node's own board gave `given`, while its prompt waits.
+    /// Where a flow's run on this node's own board gave `given`, while its prompt waits, or right after its claim.
     pub(crate) fn step_of(&self, given: &Given) -> Option<FlowStep> {
         let row = Row::of(given, None)?;
-        let rows = self.rows();
-        rows.gives.iter().find(|r| r.is(&row))?.step().cloned()
+        if let Some(kept) = self.rows().gives.iter().find(|r| r.is(&row)) {
+            return kept.step().cloned();
+        }
+        let gave = self.gave.lock().unwrap_or_else(|e| e.into_inner());
+        gave.as_ref()
+            .filter(|(task, revision, _)| *task == row.task && *revision == row.revision)
+            .map(|(.., step)| step.clone())
     }
 
     /// The prompt of `given` went out or goes out now, or its card is given back or no longer the agent's: nothing is left to do at a

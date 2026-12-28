@@ -363,7 +363,11 @@ pub(super) fn withdraw_from_unasking(ctx: &ControlContext) -> usize {
     }
     lapsed.retain(|g| flow_includes_unasking(mesh, g) != Some(true));
     let taken = mesh.dispatches().take_gives(&lapsed);
-    give_back_untyped(ctx, mesh, taken, v1::DispatchFailureReason::LeaderChanged)
+    let cause = v1::DispatchFailureReason::LeaderChanged;
+    // t-16050: put back at a flow's give, uncounted: the flow does not choose this agent again while it acts without asking.
+    give_back_taken(ctx, mesh, taken, cause, |given, reason| {
+        mesh.give_back_at_its_give(given, reason, false);
+    })
 }
 
 /// ADR-0155 slice 2 (t-2128 S4): drops every leader give `ended` says no longer stands that has not reached its agent: a terminal agent's
@@ -466,11 +470,27 @@ pub(crate) fn take_back_project_gives_with(
 pub(crate) fn give_back_untyped(
     ctx: &ControlContext,
     mesh: &crate::mesh_server::MeshServer,
-    (held, queued): (
-        Vec<crate::task_dispatch::Given>,
-        Vec<(u64, crate::task_dispatch::Given)>,
-    ),
+    taken: Taken,
     cause: v1::DispatchFailureReason,
+) -> usize {
+    give_back_taken(ctx, mesh, taken, cause, |given, reason| {
+        mesh.give_back_with_reason(given, reason);
+    })
+}
+
+/// The gives taken out: held, and queued with their tags.
+type Taken = (
+    Vec<crate::task_dispatch::Given>,
+    Vec<(u64, crate::task_dispatch::Given)>,
+);
+
+/// [`give_back_untyped`], each card released by `release`.
+fn give_back_taken(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    (held, queued): Taken,
+    cause: v1::DispatchFailureReason,
+    release: impl Fn(&crate::task_dispatch::Given, v1::DispatchFailureReason),
 ) -> usize {
     let now = crate::grants::now_ms();
     let mut back: Vec<crate::task_dispatch::Given> = held;
@@ -489,7 +509,7 @@ pub(crate) fn give_back_untyped(
             Some(tag) if tag.flow.is_some() => v1::DispatchFailureReason::FlowStopped,
             _ => cause,
         };
-        mesh.give_back_with_reason(given, reason);
+        release(given, reason);
     }
     back.len()
 }
