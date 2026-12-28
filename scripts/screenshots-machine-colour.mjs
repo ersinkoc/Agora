@@ -34,7 +34,7 @@ for (const scheme of ['dark', 'light']) {
   await p.waitForTimeout(900);
   await p.keyboard.press('Escape');
   await p.locator('[role=tab]', { hasText: 'claude · teal' }).first().click();
-  await p.locator('.pane-bar__machine').first().waitFor();
+  await p.locator('.pane-head__machine-mark:visible').first().waitFor();
   await p.waitForTimeout(400);
   await p.screenshot({ path: join(out, `machine-frame-colour-pane-${scheme}.png`), clip: { x: 272, y: 40, width: 630, height: 160 } });
   await demo.close();

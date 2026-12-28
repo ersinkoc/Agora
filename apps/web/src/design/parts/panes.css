@@ -175,7 +175,7 @@
    thresholds are where at least 48 px of the name (about six characters) still shows with the bolt beside it; below them a sliver of
    letters would say less than the avatar does (scripts/e2e-explorer-no-bars.mjs sweeps the widths across them). */
 .pane-bar { container: pane-bar / inline-size; }
-/* ADR-0113 amendment: the machine's frame colour, a line along the bar's whole lower edge (the focus and "needs you" ring is on its
+/* ADR-0113 amendment: a pane without a head card keeps the machine's frame colour as a line along the bar's whole lower edge (the focus and "needs you" ring is on its
    upper edge); tokens only, the agent palette's colours. */
 .pane-bar__machine { position: absolute; z-index: 1; inset-inline: 0; bottom: 0; height: 2px; pointer-events: auto; }
 /* The size container of a tab strip is its whole row, "more" button included (t-2276): measured on the strip alone, the button's coming
@@ -203,6 +203,10 @@
 .pane-head__name { display: flex; min-width: 0; align-items: baseline; gap: var(--space-1); font-size: var(--text-body); font-weight: 600; color: var(--text); }
 .pane-head__where { display: flex; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; }
 .pane-head__machine { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* ADR-0113 amendment, t-15766: the machine's frame colour, a small mark before the machine's name; a card too small for the name has it
+   after the avatar instead, so it is never lost. */
+.pane-head__machine-mark { display: inline-block; width: 0.5rem; height: 0.5rem; margin-inline-end: 0.3125rem; border-radius: 2px; }
+.pane-head__machine-mark--side { display: none; flex: none; margin-inline-end: 0; }
 .pane-head__machine + .pane-head__folder::before { content: '·'; margin-inline: var(--space-1); }
 /* The folder gives way last (as the info row's did, t-4239): the machine shrinks first, and a narrow pane drops it. */
 .pane-head__folder { flex: 0 1 auto; min-width: 4ch; overflow: hidden; text-overflow: ellipsis; }
@@ -214,6 +218,7 @@
   .pane-head { min-height: 2.25rem; margin: 0; padding-block: 0; border-width: 0 0 var(--line-width, 1px); border-radius: 0; }
   .pane-head[data-view='agent'] { border-bottom-width: 0; }
   .pane-head__where { display: none; }
+  .pane-head__machine-mark--side { display: block; }
   .pane-head:not([data-view='agent']) + * { margin-top: 0; }
   .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: 0; border-width: var(--line-width, 1px) 0; border-radius: 0; }
 }
@@ -262,6 +267,7 @@
 }
 @container pane-head (max-width: 28rem) {
   .pane-head__machine { display: none; }
+  .pane-head__machine-mark--side { display: block; }
   .pane-head__machine + .pane-head__folder::before { content: none; }
 }
 /* The plan limits button is in the head; in a pane this narrow it would take the name's room, so there it is at the end of the row under it,
@@ -311,10 +317,15 @@
 }
 @container pane-head (width <= 17rem) { .pane-head--bar [data-head-view='project'] .pane-head__names { @apply sr-only; } }
 /* t-4420 slice B: a frame with one agent pane has no bar; its card is the bar. The name is where the pane is dragged from, ⋯ (and
-   Restore) and Close pane sit at the card's end, and the machine's colour runs along its lower edge. Nothing beside a narrow card marks
+   Restore) and Close pane sit at the card's end, and the machine's colour is the mark it always has. Nothing beside a narrow card marks
    the state, so below 28rem it keeps the state's mark (its word in the tooltip) in place of the pill and leaves Restart and Stop to ⋯;
    below 22rem the avatar alone is the grip, the name its tooltip and accessible name (as a bar's was, e2e-explorer-no-bars). */
-.pane-head--bar { position: relative; }
+/* Where even the avatar's row has no room for it, the mark is a short stroke on the card's own start edge. */
+@container pane-head (width <= 17rem) {
+  .pane-head__who { position: static; }
+  .pane-head__machine-mark--side { position: absolute; z-index: 1; inset-inline-start: 0; inset-block: 25%; width: 3px; height: auto; }
+}
+.pane-head { position: relative; }
 .pane-head__tools { display: flex; flex: none; align-items: center; }
 .pane-head__mark { display: none; flex: none; }
 @container pane-head (max-width: 28rem) {

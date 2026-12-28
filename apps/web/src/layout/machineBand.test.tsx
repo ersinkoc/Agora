@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// ADR-0113 amendment: with two machines or more, an agent's pane bar carries its machine's frame colour, the one the window assigns to
-// that machine; with one machine there is no band. A colour chosen on this device wins.
+// ADR-0113 amendment: with two machines or more, an agent's pane head carries its machine's frame colour before the machine's name (t-15766), the one the window assigns to
+// that machine; with one machine there is no mark. A colour chosen on this device wins.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -35,10 +35,10 @@ const draw = (machines: MachineModel[]) => {
     <Workspace ws={ws} dispatch={none} fleet={[agent]} bindings={{ attention: new Map() }} narrow={false} panels={BUILTIN_REGISTRY} state={state} sources={{}} actions={actions}
       terminalFor={() => ({ connect: () => ({ sendInput() {}, resize() {}, close() {} }) })} welcome={<p />} />
   </div>));
-  return host.querySelector<HTMLElement>('.pane-bar__machine');
+  return host.querySelector<HTMLElement>('.pane-head__machine .pane-head__machine-mark');
 };
 
-describe('the machine band on a pane bar', () => {
+describe('the machine mark on a pane head', () => {
   it('is drawn with the machine\'s assigned colour when the window knows two machines or more', () => {
     const band = draw([machine('laptop'), machine('desk')]);
     expect(band?.dataset.machineColour).toBe(assignMachineColours(['laptop', 'desk'], { v: 1, machines: {} }).get('laptop'));

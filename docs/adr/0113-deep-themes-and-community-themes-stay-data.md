@@ -171,6 +171,9 @@ project), so a person does not type into the wrong machine. Built as follows (t-
 - **Where it shows.** With two machines or more, an agent's pane bar carries a 2 px line of its machine's colour along its lower edge
   (the focus and "needs you" ring keeps the upper edge), and each machine card has a **Frame colour** row of swatches. With one
   machine nothing is shown.
+  *Note of 2026-12-28 (accepted with the shape's pictures, t-15766):* the 2 px line along the bar's lower edge is now a small mark in the
+  same colour before the machine's name in the pane's head, or after the agent's avatar where the pane is too small to show that name.
+  What it means, when it is shown and how it is chosen are unchanged.
 - **Build status.** The web window is built (docs/ux/main-window.md). The terminal client shows each machine's default colour
   (`crates/agora-tui/src/machine_colour.rs`, the same vectors): with two machines or more, the tab in front is followed by a block
   in its machine's colour (in place of the space, so the tabs keep their columns), and under a theme with pane borders the rule

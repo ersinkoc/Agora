@@ -319,14 +319,15 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const project = visibleText(folderNameOf(a) || a.name);
     const colour = byProject ? projectColour(a.projectId) : undefined;
     const stateWord = shown.short ?? t(failed ? 'fleet-failed' : `state-${shown.state}`);
+    // The machine's frame colour is a small mark before its name (t-15766); where the card is too small to say the name, after the avatar.
+    const frame = machineIds.length > 1 && a.machineId ? frameColours.get(a.machineId) : undefined;
+    const machineMark = (side?: boolean) => frame && <span className={`pane-head__machine-mark${side ? ' pane-head__machine-mark--side' : ''}`} data-machine-colour={frame}
+      title={t('pane-machine-colour', { machine: a.machine })} style={{ background: machineColourVar(frame) }} />;
     const headTitle = [project, visibleText(a.name), visibleText(a.machine), shown.word ?? stateWord].filter(Boolean).join(' · ');
     const agentName = <><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</>;
     return (
       <div className={`pane-head${folded ? ` pane-head--bar ${barRing(p)}` : ''}`} data-pane-head="" data-view={p.panel} data-bar-folded={folded ? '' : undefined}
         data-project-tint={colour} style={colour && ({ '--project': swatchColour(colour), '--project-strength': isCustom(colour) ? customVar(colour, 'pane') : `var(--project-${colour}-tint, var(--tint))` } as CSSProperties)}>
-        {folded && machineIds.length > 1 && a.machineId && frameColours.get(a.machineId) &&
-          <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
-            style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}
         {/* A click anywhere on the name turns every pane's card between the agent first and its project first, in the same room. The name
             takes no focus, as before (its menu and its drag give it to the pane); for the keyboard the agent's mark is the button. A
             pointer's click leaves the focus on the pane, so what is typed next never presses it. */}
@@ -336,18 +337,19 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           <button type="button" className="pane-head__turn" data-head-turn="" aria-pressed={byProject} aria-label={t('pane-head-turn')} onMouseDown={(e) => e.preventDefault()}>
             <StateAvatar agent={a} size={byProject ? 'm' : 's'} />
           </button>
+          {machineMark(true)}
           {byProject ? <>
             <span className="pane-head__names">
               <span className="pane-head__project"><ProjectFolder colour={colour} className="size-5" /><bdi className="truncate" data-pane-who-folder="">{project}</bdi></span>
               <span className="pane-head__where" data-pane-who-where=""><span className="pane-head__agent">{agentName}</span>
-                {a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}
+                {a.machine && <span className="pane-head__machine" data-pane-who-machine="">{machineMark()}{visibleText(a.machine)}</span>}
                 {!conversationShowsState && <span className="pane-head__word-state" data-pane-who-state="">{stateWord}</span>}</span>
             </span>
             {folded && !conversationShowsState && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={failed} /></span>}
           </> : <>
             <span className="pane-head__names">
               <span className="pane-head__name">{agentName}</span>
-              <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
+              <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{machineMark()}{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
             </span>
             {!conversationShowsState && <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>}
             {folded && !conversationShowsState && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
@@ -490,7 +492,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     return (
       <div key={`bar:${f.key}`} data-bar-frame={f.key} style={barBox(f.rect)} className={`pane-bar flex items-stretch border-b border-panebar-line bg-panebar text-panebar-ink ${ring}`}
         onPointerDownCapture={() => dispatch({ type: 'focus', pane: front.id })}>
-        {machineIds.length > 1 && a?.machineId && frameColours.get(a.machineId) &&
+        {machineIds.length > 1 && a?.machineId && frameColours.get(a.machineId) && !hasHead(front) &&
           <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
             style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}
         {f.tabs ? (
