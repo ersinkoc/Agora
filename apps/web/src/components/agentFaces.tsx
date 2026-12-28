@@ -5,7 +5,8 @@ import { t } from '../i18n';
 import { agentKind, type AgentTileModel } from '../model';
 import type { Facts } from './CardFace';
 import type { AgentNumberLabel } from '../net/agentNumber';
-import type { ListView } from '../net/listView';
+import { cpuWords } from '../net/agentResources';
+import type { Column, ListView } from '../net/listView';
 import type { AgentRoleV } from '../net/team';
 import { kindWords, visible } from '../net/view';
 import { AgentNumber } from './AgentNumber';
@@ -207,6 +208,54 @@ function DetailFace(face: FaceProps) {
   </>;
 }
 
+const contextWord = (a: AgentTileModel) => {
+  const word = contextLabel(a.session);
+  return word && t(word.key === 'session-context' ? 'agent-use-cpu-percent' : 'agent-use-cpu-under-one', { percent: word.percent });
+};
+
+/** Tiles: read at a glance. The mark, the time, the name, the state and how full the context is; the rest is in the tooltip and on the back. */
+function TileFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
+  const context = contextPercent(a.session);
+  return <span className="agent-tile" data-agent-lines>
+    <span className="flex min-w-0 items-center gap-1.5">
+      <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
+      <span className="flex-1" />
+      <EndMarks agent={a} />
+      <Unread count={unread ?? (mail ? a.unreadMessages : undefined)} />
+    </span>
+    <span className="grid min-w-0"><NameCell agent={{ ...a, parentName: undefined }} number={number} role={role} /></span>
+    <span className="flex min-w-0 items-baseline gap-1.5 text-xs font-normal" data-agent-state-words><span className="agent-state-word">{stateWords(a)}</span>
+      {age && <span className="min-w-0 truncate text-muted" data-agent-age>{age}</span>}
+      {a.parentName && <span className="flex min-w-0 text-muted" title={t('helper-started-by', { name: visible(a.parentName) })}><Icon name="helper" className="size-3 rtl:-scale-x-100" /><span className="sr-only">{t('helper-started-by', { name: visible(a.parentName) })}</span></span>}</span>
+    {context !== undefined && <span className="agent-tile__context" title={t('session-context', { percent: context })}>
+      <span className="agent-meter__track" aria-hidden><span style={{ inlineSize: `${context > 0 ? Math.max(context, 2) : 0}%` }} /></span>
+      <span className="sr-only">{t('list-view-context')}</span><span className="tabular-nums" data-warn={context >= CONTEXT_WARN_PERCENT || undefined}>{contextWord(a)}</span></span>}
+    <LimitChip agent={a} compact fit />
+  </span>;
+}
+
+/** Table: one line, a cell a column (AgentTable.tsx has their heads). A narrow list shows the first columns. */
+function TableFace({ agent: a, number, role, age, unread, mail, task, machine }: FaceProps) {
+  const cell = (column: Column, words?: string, title?: string) => <span data-cell={column} className="min-w-0 truncate" title={title}>{words ?? ''}</span>;
+  const context = contextPercent(a.session);
+  const model = visible(plain(a.model ?? '', 48));
+  return <>
+    <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
+    <span className="agent-table__row" data-agent-lines>
+      <span data-cell="agent" className="flex min-w-0 items-center gap-1.5"><span className="grid min-w-0 flex-1"><NameCell agent={{ ...a, parentName: undefined }} number={number} role={role} /></span>
+        <LimitChip agent={a} compact fit /><EndMarks agent={a} /><Unread count={unread ?? (mail ? a.unreadMessages : undefined)} /></span>
+      <span data-cell="state" className="agent-state-word truncate" data-agent-state-words>{stateWords(a)}</span>
+      {cell('time', age)}
+      <span data-cell="context" className="tabular-nums" data-warn={(context ?? 0) >= CONTEXT_WARN_PERCENT || undefined} title={context === undefined ? undefined : t('session-context', { percent: context })}>{contextWord(a)}</span>
+      {cell('task', task?.task && [task.taskId, visible(plain(task.task, 160))].filter(Boolean).join(' '))}
+      {cell('model', model || kindWords(agentKind(a)), [model, visible(plain(a.effort ?? '', 24))].filter(Boolean).join(' · ') || undefined)}
+      {cell('machine', machine && visible(machine))}
+      {cell('cpu', a.resources && !a.closed ? cpuWords(a.resources.cpuPermille) : undefined)}
+      {cell('files', a.git !== false && a.filesChanged ? String(a.filesChanged) : undefined, a.filesChanged ? t('changes-files', { count: a.filesChanged }) : undefined)}
+    </span>
+  </>;
+}
+
 const same = (prev: FaceProps & { view: ListView }, next: FaceProps & { view: ListView }) => {
   const a = prev.agent, b = next.agent;
   return prev.view === next.view && prev.unread === next.unread && prev.language === next.language && prev.age === next.age && prev.doing === next.doing
@@ -219,12 +268,12 @@ const same = (prev: FaceProps & { view: ListView }, next: FaceProps & { view: Li
     && a.interrupted === b.interrupted && a.machineId === b.machineId && a.workspaceRef?.node === b.workspaceRef?.node
     && a.life === b.life && a.jobs?.running === b.jobs?.running && a.terminal === b.terminal
     && a.activity?.tool === b.activity?.tool && a.activity?.kind === b.activity?.kind
-    && (next.view !== 'detail' || (prev.machine === next.machine && prev.task?.taskId === next.task?.taskId && prev.task?.task === next.task?.task
+    && ((next.view !== 'detail' && next.view !== 'table') || (prev.machine === next.machine && prev.task?.taskId === next.task?.taskId && prev.task?.task === next.task?.task
       && a.plan?.done === b.plan?.done && a.plan?.total === b.plan?.total && a.resources?.atMs === b.resources?.atMs
       && a.branch === b.branch && a.filesChanged === b.filesChanged && a.git === b.git))
     && a.session === b.session && a.skipsPermissions === b.skipsPermissions && a.resumePermissionReason === b.resumePermissionReason;
 };
 
 export const AgentFace = memo(function AgentFace({ view, ...face }: FaceProps & { view: ListView }) {
-  return view === 'line' ? <LineFace {...face} /> : view === 'card' ? <CardFace {...face} /> : view === 'detail' ? <DetailFace {...face} /> : <ClassicFace {...face} />;
+  return view === 'line' ? <LineFace {...face} /> : view === 'card' ? <CardFace {...face} /> : view === 'detail' ? <DetailFace {...face} /> : view === 'tiles' ? <TileFace {...face} /> : view === 'table' ? <TableFace {...face} /> : <ClassicFace {...face} />;
 }, same);

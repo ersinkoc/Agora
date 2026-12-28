@@ -129,16 +129,86 @@ describe('Detailed', () => {
   });
 });
 
+describe('Tiles', () => {
+  it('says the name, the state in words, since when and the context; only a full context\'s figure is amber', () => {
+    chooseListView('tiles');
+    const session = { modes: [], models: [], commands: [], config: [], currentMode: '', currentModel: '', contextTokens: 91_000, contextWindow: 100_000 };
+    act(() => root.render(<Explorer embedded by="project" onBy={noop} spread={new Map()} fleet={fleet.map((a) => ({ ...a, session }))} machines={machines} open={[]} current=""
+      projects={[]} project="" onProject={noop} onToggle={(id) => opened.push(id)} onCollapse={noop} onDismiss={noop} doingOf={(a) => says[a.id]} />));
+    expect(row('ask').dataset.view).toBe('tiles');
+    expect(row('ask').textContent).toContain('Nova');
+    expect(row('ask').textContent).toContain('Needs you');
+    expect(row('ask').textContent).toContain('91%');
+    expect([...row('ask').querySelectorAll('[data-warn]')].map((x) => x.textContent)).toEqual(['91%']);
+    expect(row('work').querySelector('[data-no-ask]')).not.toBeNull();
+    expect(row('ask').title).toContain('wants to change package.json');
+    opened = [];
+    act(() => row('idle').click());
+    expect(opened).toEqual(['laptop/idle']);
+  });
+});
+
+describe('Table', () => {
+  const many: AgentTileModel[] = [
+    { ...fleet[0]!, since: now - 60_000, resources: { ...resources, cpuPermille: 50 } },
+    { ...fleet[1]!, since: now - 7_200_000, resources: { ...resources, cpuPermille: 700 } },
+    { ...fleet[2]!, since: now - 600_000, resources: undefined },
+  ];
+  const show = (list = many) => act(() => root.render(<Explorer embedded by="project" onBy={noop} spread={new Map()} fleet={list} machines={machines} open={[]} current=""
+    projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} doingOf={(a) => says[a.id]} />));
+  const order = () => [...host.querySelectorAll<HTMLElement>('[data-agent-row]')].map((r) => r.dataset.agentRow!.split('/')[1]);
+  const head = (by: string) => host.querySelector<HTMLButtonElement>(`[data-sort=${by}]`)!;
+  const press = (by: string) => act(() => head(by).click());
+
+  it('is one list with who needs you first, and says the counts once above it', () => {
+    chooseListView('table');
+    show();
+    expect(order()).toEqual(['ask', 'work', 'idle']);
+    expect(host.querySelector('[data-group]')).toBeNull();
+    expect(host.querySelector('[data-table-sum]')?.firstChild?.textContent).toBe('3 agents');
+    expect(host.querySelector('[data-table-sum] [data-group-counts-wide]')?.textContent).toBe('Needs you1Working1');
+    expect(host.querySelector('[data-table-sum] [data-group-counts]')?.getAttribute('title')).toContain('1');
+    expect(row('work').querySelector('[data-no-ask]')).not.toBeNull();
+  });
+
+  it('sorts by a press on a head: highest or newest first with the arrow down, then the other way; none stands last both ways', () => {
+    chooseListView('table');
+    show();
+    const arrow = (by: string) => head(by).querySelector('svg')?.getAttribute('class');
+    press('cpu');
+    expect(order()).toEqual(['work', 'ask', 'idle']);
+    expect(head('cpu').getAttribute('aria-pressed')).toBe('true');
+    expect(head('cpu').textContent).toContain('highest or newest first');
+    expect(arrow('cpu')).toContain(' rotate-90');
+    press('cpu');
+    expect(order()).toEqual(['ask', 'work', 'idle']);
+    expect(head('cpu').textContent).toContain('lowest or A first');
+    expect(arrow('cpu')).toContain('-rotate-90');
+    press('time');
+    expect(order()).toEqual(['ask', 'idle', 'work']);
+    press('agent');
+    expect(order()).toEqual(['idle', 'ask', 'work']);
+    expect(JSON.parse(localStorage.getItem(LIST_VIEW_KEY)!)).toEqual({ v: 1, view: 'table', sort: 'agent' });
+  });
+
+  it('keeps the menu of a row and its More', () => {
+    chooseListView('table');
+    show();
+    expect(host.querySelector('[data-agent-more="laptop/ask"]')).not.toBeNull();
+    expect(row('ask').parentElement!.querySelector('[data-agent-rename]')).not.toBeNull();
+  });
+});
+
 describe('the View menu', () => {
   it('names the view, changes the list at once and keeps the choice on this device', () => {
     render();
     expect(button().getAttribute('aria-label')).toBe('View: Card');
     act(() => button().click());
-    expect(menu().map((x) => [x.dataset.label, x.getAttribute('aria-checked')])).toEqual([['Line', 'false'], ['Card', 'true'], ['Detailed', 'false'], ['Working agents in detail', 'false'], ['Classic', 'false'], ['Card designs…', null]]);
+    expect(menu().map((x) => [x.dataset.label, x.getAttribute('aria-checked')])).toEqual([['Line', 'false'], ['Card', 'true'], ['Detailed', 'false'], ['Tiles', 'false'], ['Table', 'false'], ['Working agents in detail', 'false'], ['Classic', 'false'], ['Card designs…', null]]);
     act(() => menu()[0]!.click());
     expect(row('ask').dataset.view).toBe('line');
     expect(button().getAttribute('aria-label')).toBe('View: Line');
-    expect(JSON.parse(localStorage.getItem(LIST_VIEW_KEY)!)).toEqual({ v: 1, view: 'line' });
+    expect(JSON.parse(localStorage.getItem(LIST_VIEW_KEY)!)).toMatchObject({ v: 1, view: 'line' });
     pick('Classic');
     expect(row('ask').dataset.view).toBeUndefined();
     expect(row('ask').querySelector('.agent-state-word')).toBeNull();

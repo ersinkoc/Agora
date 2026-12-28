@@ -11,9 +11,11 @@ type Rows<T> = {
   current?: string;
   viewport: HTMLElement | null;
   windowed: boolean;
+  /** Rows side by side (the Tiles view): 1, 2 or 3, so a chunk of twelve ends a line. */
+  columns?: number;
 };
 
-export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, windowed }: Rows<T>) {
+export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, windowed, columns = 1 }: Rows<T>) {
   const list = useRef<HTMLUListElement>(null);
   const [near, setNear] = useState<ReadonlySet<number>>(new Set());
   const [focused, setFocused] = useState<string>();
@@ -63,7 +65,7 @@ export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, win
       visibility.disconnect();
       sizes.disconnect();
     };
-  }, [chunkCount, viewport, windowed]);
+  }, [chunkCount, viewport, windowed, columns]);
 
   const children: ReactElement[] = [];
   let gridRow = 1;
@@ -77,15 +79,16 @@ export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, win
       return id === current || id === focused;
     });
     const firstGridRow = gridRow;
-    const span = mounted ? batch.length : 1;
+    const lines = Math.ceil(batch.length / columns);
+    const span = mounted ? lines : 1;
     gridRow += span;
     if (windowed) {
       const measured = heights.get(chunk);
-      const estimate = `calc(${batch.length} * var(--explorer-row-size))`;
+      const estimate = `calc(${lines} * var(--explorer-row-size))`;
       children.push(<li key={`spacer:${chunk}`} role="presentation" aria-hidden="true" className="pointer-events-none"
-        data-explorer-spacer={chunk} data-window-rows={batch.length} data-window-visible={mounted}
-        style={{ gridRow: `${firstGridRow} / span ${span}`, gridColumn: 1,
-          minBlockSize: mounted ? 0 : measured?.rows === batch.length ? measured.pixels : estimate }} />);
+        data-explorer-spacer={chunk} data-window-rows={lines} data-window-visible={mounted}
+        style={{ gridRow: `${firstGridRow} / span ${span}`, gridColumn: '1 / -1',
+          minBlockSize: mounted ? 0 : measured?.rows === lines ? measured.pixels : estimate }} />);
     }
     if (!mounted) continue;
     for (const [offset, item] of batch.entries()) {
@@ -95,7 +98,7 @@ export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, win
         key: `row:${id}`,
         'aria-posinset': position,
         'aria-setsize': items.length,
-        style: windowed ? { gridRow: firstGridRow + offset, gridColumn: 1 } : undefined,
+        style: windowed ? { gridRow: firstGridRow + Math.floor(offset / columns), gridColumn: (offset % columns) + 1 } : undefined,
         onFocusCapture: () => setFocused(id),
         onBlurCapture: event => {
           if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -106,5 +109,6 @@ export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, win
     }
   }
   if (items.length === 0) return null;
-  return <ul ref={list} role="list" className={windowed ? `${LIST_CLASS} grid grid-cols-1` : LIST_CLASS}>{children}</ul>;
+  return <ul ref={list} role="list" className={windowed || columns > 1 ? `${LIST_CLASS} grid grid-cols-1` : LIST_CLASS} data-columns={columns > 1 ? columns : undefined}
+    style={columns > 1 ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}>{children}</ul>;
 }

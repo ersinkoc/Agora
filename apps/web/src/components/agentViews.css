@@ -21,7 +21,7 @@
 .agent-meter__track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
 .agent-meter__track > span[data-warn] { background: var(--state-needs-you); }
 /* Where the row is narrow the figures stay whole and the bars go. */
-@container (max-width: 12.5rem) { .agent-meter { grid-template-columns: minmax(0, 1fr) auto; } .agent-meter__track { display: none; } }
+@container (max-width: 12.5rem) { .agent-meter { grid-template-columns: minmax(0, 1fr) auto; } .agent-meter > .agent-meter__track { display: none; } }
 .agent-fact { display: inline-flex; min-width: 0; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
 .agent-fact > svg { flex: none; }
 .agent-facts { display: flex; min-width: 0; flex-wrap: wrap; column-gap: var(--space-3); }
@@ -32,18 +32,53 @@
 .ide-card[data-view='detail'] .strip-bars rect:last-of-type { fill: var(--accent); }
 @media (forced-colors: active) { .agent-meter__track { forced-color-adjust: none; background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; } .agent-meter__track > span, .agent-meter__track > span[data-warn] { background: Highlight; } }
 
+/* Tiles: the list lays them side by side; each is one press. */
+[data-columns] { gap: 6px; }
+[data-columns] > li { min-width: 0; }
+[data-columns] > li:has([data-agent-naming], .ide-card-back) { grid-column: 1 / -1 !important; }
+.agent-tile { display: grid; min-width: 0; flex: 1; gap: 3px; align-content: start; }
+.agent-tile__context { display: flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: var(--text-12); font-weight: 400; }
+.agent-tile__context > :first-child { flex: 1; }
+/* The figure alone says a full context: a bar in amber on many tiles would look like as many that need you. */
+.agent-tile__context > [data-warn] { color: var(--state-needs-you); }
+
+/* Table: the heads and the rows share one set of columns, more of them where the list is wide. */
+.agent-table__row { display: grid; min-width: 0; flex: 1; align-items: center; column-gap: var(--space-2); grid-template-columns: minmax(0, 1fr) 5.25rem; font-size: var(--text-12); font-weight: 400; }
+.agent-table__row > :nth-child(n + 3) { display: none; }
+.agent-table__row [data-agent-name-cell] { font-size: var(--text-13); }
+.agent-table__row > [data-cell]:not([data-cell='agent'], [data-cell='state']) { color: var(--text-muted); }
+.agent-table__row > [data-cell='context'][data-warn] { color: var(--state-needs-you); }
+@container (min-width: 23rem) { .agent-table__row { grid-template-columns: minmax(0, 1fr) 5.25rem 3.5rem 4.25rem; } .agent-table__row > :nth-child(-n + 4) { display: block; } .agent-table__row > [data-cell='agent']:is(span) { display: flex; } }
+@container (min-width: 42rem) { .agent-table__row { grid-template-columns: minmax(7rem, 1.3fr) 5.25rem 3.5rem 4.25rem minmax(5rem, 1.6fr) minmax(4rem, 0.7fr) minmax(4rem, 0.7fr) 3rem 3.25rem; } .agent-table__row > :nth-child(n + 3) { display: block; } }
+.agent-table__sum { display: flex; flex: none; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); color: var(--text-muted); font-size: var(--text-12); }
+/* As far in as a row: the list's edge and the row's own; the mark's room is inside, so both turn to more columns at one width. */
+.agent-table__head { flex: none; padding-inline: calc(var(--space-1) + var(--space-2)); border-bottom: 1px solid var(--border); }
+.agent-table__head > .agent-table__row { padding-inline-start: calc(1.75rem + var(--space-1)); }
+.agent-table__head button { display: flex; min-width: 0; min-height: 28px; align-items: center; gap: 2px; border-radius: var(--radius-xs); color: var(--text-muted); font-weight: 500; text-align: start; }
+.agent-table__head .agent-table__row > button:nth-child(n + 3) { display: none; }
+@container (min-width: 23rem) { .agent-table__head .agent-table__row > button:nth-child(-n + 4) { display: flex; } }
+@container (min-width: 42rem) { .agent-table__head .agent-table__row > button:nth-child(n + 3) { display: flex; } }
+.agent-table__head button:is(:hover, [aria-pressed='true']) { color: var(--text); }
+@media (pointer: coarse) { .agent-table__head button { min-height: var(--tap); } }
+
 [data-list-view='line'] { --explorer-row-size: 2rem; }
+[data-list-view='table'] { --explorer-row-size: 2rem; }
+[data-list-view='tiles'] { --explorer-row-size: 6.25rem; }
 [data-list-view='card'] { --explorer-row-size: 4.5rem; }
 [data-list-view='detail'] { --explorer-row-size: 8rem; }
 :is(.shell-side, .phone-agents) {
-  .ide-card[data-view='line'] { min-height: 30px; align-items: center; margin-block: 0; padding-block: 2px; }
-  .ide-card[data-view='line'] > :is(.state-ring, .kit-avatar, [data-no-ask]) { margin-top: 0; }
-  .ide-card[data-view]:not([data-view='line']):not([data-state='idle']) { padding-block: var(--space-2); }
-  .ide-card[data-view]:not([data-view='line']):not([data-state='idle'], [aria-current='true']) { background: color-mix(in oklab, var(--text) 4%, var(--row-bg, var(--surface-1))); }
-  .ide-card[data-view]:not([data-view='line']):not([data-state='idle'], [aria-current='true']):hover { background: var(--row-hover, var(--surface-2)); }
-  .ide-card[data-view]:not([data-view='line'])[data-state='needs-you'] { border-color: color-mix(in srgb, var(--state-needs-you) 55%, transparent); }
+  .ide-card:is([data-view='line'], [data-view='table']) { min-height: 30px; align-items: center; margin-block: 0; padding-block: 2px; }
+  .ide-card:is([data-view='line'], [data-view='table']) > :is(.state-ring, .kit-avatar, [data-no-ask]) { margin-top: 0; }
+  .ide-card[data-view]:not([data-view='line'], [data-view='table']):not([data-state='idle']) { padding-block: var(--space-2); }
+  .ide-card[data-view]:not([data-view='line'], [data-view='table']):not([data-state='idle'], [aria-current='true']) { background: color-mix(in oklab, var(--text) 4%, var(--row-bg, var(--surface-1))); }
+  .ide-card[data-view]:not([data-view='line'], [data-view='table']):not([data-state='idle'], [aria-current='true']):hover { background: var(--row-hover, var(--surface-2)); }
+  /* In a grid of tiles one without a ground would read as a hole. */
+  .ide-card[data-view='tiles'][data-state='idle']:not([aria-current='true']) { background: color-mix(in oklab, var(--text) 4%, var(--row-bg, var(--surface-1))); }
+  .ide-card[data-view='tiles'][data-state='idle']:not([aria-current='true']):hover { background: var(--row-hover, var(--surface-2)); }
+  .ide-card[data-view='tiles'][data-state='idle'] { padding-block: var(--space-2); }
+  .ide-card[data-view]:not([data-view='line'], [data-view='table'])[data-state='needs-you'] { border-color: color-mix(in srgb, var(--state-needs-you) 55%, transparent); }
 }
-@media (prefers-contrast: more) { :is(.shell-side, .phone-agents) .ide-card[data-view]:not([data-view='line']) { border-color: var(--border); } }
+@media (prefers-contrast: more) { :is(.shell-side, .phone-agents) .ide-card[data-view]:not([data-view='line'], [data-view='table']) { border-color: var(--border); } }
 
 /* A touch screen always shows the row's presses. They stand on the name's line inside the one card, and the lines under it have its whole
    width; Line keeps their room at its end. */
@@ -52,22 +87,27 @@
     --row-tools: calc(3 * var(--tap));
     .group.group:has(> .ide-card.ide-card[data-view]) > [data-agent-actions] { position: absolute; inset-block: 0 auto; inset-inline-end: 0; margin: 0; padding: 0; background: transparent; box-shadow: none; opacity: 1; }
     .group.group:has(> .ide-card.ide-card[data-view]) > [data-agent-actions] .ide-iconbtn { width: var(--tap); height: var(--tap); }
-    .ide-card[data-view] [data-agent-lines] { display: flex; align-items: stretch; }
+    .ide-card[data-view]:not([data-view='tiles'], [data-view='table']) [data-agent-lines] { display: flex; align-items: stretch; }
     .ide-card[data-view] [data-agent-name-cell] { display: flex; }
     .ide-card[data-view] [data-agent-name-cell] > .\@container { width: auto; }
-    .ide-card[data-view='line'] { min-height: var(--tap); padding-inline-end: var(--row-tools); }
-    .ide-card[data-view='line'] [data-agent-lines] { align-items: center; }
-    .ide-card.ide-card[data-view]:not([data-view='line']) { padding-block: 0 var(--space-2); }
-    .ide-card[data-view]:not([data-view='line']) [data-agent-lines] > :first-child { min-height: var(--tap); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
+    .ide-card:is([data-view='line'], [data-view='table']) { min-height: var(--tap); padding-inline-end: var(--row-tools); }
+    .ide-card:is([data-view='line'], [data-view='table']) [data-agent-lines] { align-items: center; }
+    .ide-card.ide-card[data-view]:not([data-view='line'], [data-view='table']) { padding-block: 0 var(--space-2); }
+    .ide-card[data-view]:not([data-view='line'], [data-view='table']) [data-agent-lines] > :first-child { min-height: var(--tap); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
     /* The state stands close under the name; its words end before the presses begin. An idle agent, which has its time beside the name
        elsewhere, says both there too: the presses make that room anyway. */
-    .ide-card[data-view]:not([data-view='line']) [data-agent-state-words].sr-only { position: static; width: auto; height: 1rem; clip: auto; clip-path: none; white-space: nowrap; color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
-    .ide-card[data-view]:not([data-view='line']) [data-agent-age] { display: none; }
-    .ide-card[data-view]:not([data-view='line']) [data-agent-state-words] { margin-top: calc(var(--space-3) * -1); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
-    .ide-card[data-view]:not([data-view='line']) > :is(.state-ring, .kit-avatar) { margin-top: calc((var(--tap) - 1.75rem) / 2); }
-    .ide-card[data-view]:not([data-view='line']) > [data-no-ask] { align-self: flex-end; }
+    .ide-card[data-view]:not([data-view='line'], [data-view='table']) [data-agent-state-words].sr-only { position: static; width: auto; height: 1rem; clip: auto; clip-path: none; white-space: nowrap; color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
+    .ide-card[data-view]:not([data-view='line'], [data-view='table'], [data-view='tiles']) [data-agent-age] { display: none; }
+    .ide-card[data-view]:not([data-view='line'], [data-view='table'], [data-view='tiles']) [data-agent-state-words] { margin-top: calc(var(--space-3) * -1); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
+    .ide-card[data-view]:not([data-view='line'], [data-view='table']) > :is(.state-ring, .kit-avatar) { margin-top: calc((var(--tap) - 1.75rem) / 2); }
+    .ide-card[data-view]:not([data-view='line'], [data-view='table']) > [data-no-ask] { align-self: flex-end; }
+    /* Tiles and the Table: the menu and More stand there without a pointer over them; Rename is in More. */
+    .group.group:has(> .ide-card.ide-card:is([data-view='tiles'], [data-view='table'])) > [data-agent-actions] > * { display: grid; }
+    .group.group:has(> .ide-card.ide-card:is([data-view='tiles'], [data-view='table'])) > [data-agent-actions] > :is([data-agent-rename], [data-no-ask-copy]) { display: none; }
+    .ide-card:is([data-view='tiles'], [data-view='table']) { --row-tools: calc(2 * var(--tap)); }
+    .agent-table__head { padding-inline-end: calc(2 * var(--tap) + var(--space-1)); }
   }
   .phone-agents { --row-tools: var(--tap); }
 }
 @media (hover: none) and (pointer: coarse) { @container shell-side (max-width: 24rem) { .shell-side [data-agent-count] { --row-tools: var(--tap); } } }
-@media (pointer: coarse) { [data-list-view='line'] { --explorer-row-size: var(--tap); } [data-list-view='card'] { --explorer-row-size: 6rem; } [data-list-view='detail'] { --explorer-row-size: 9rem; } }
+@media (pointer: coarse) { [data-list-view='line'] { --explorer-row-size: var(--tap); } [data-list-view='card'] { --explorer-row-size: 6rem; } [data-list-view='detail'] { --explorer-row-size: 9rem; } [data-list-view='table'] { --explorer-row-size: var(--tap); } [data-list-view='tiles'] { --explorer-row-size: 7.5rem; } }

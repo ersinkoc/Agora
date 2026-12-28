@@ -56,9 +56,24 @@ import { figureShortWords, figureTitle, staleResources } from '../net/agentResou
 import './agentTree.css';
 import { AgentFace } from './agentFaces';
 import { ViewMenu } from './ViewMenu';
-import { drawsOwnDesign, rowView, useListView, useWorkingDetail } from '../net/listView';
+import { drawsOwnDesign, rowView, tileColumns, useListView, useTableSort, useWorkingDetail } from '../net/listView';
+import { inTableOrder, TableHead } from './AgentTable';
 
 const LARGE_FLEET = 120;
+/** How many tiles stand side by side in `viewport` as wide as it is now; 1 while the list shows no tiles. */
+function useTileColumns(viewport: HTMLElement | null, on: boolean): number {
+  const [columns, setColumns] = useState(2);
+  useLayoutEffect(() => {
+    if (!on || !viewport) return;
+    const measure = () => setColumns(tileColumns(viewport.clientWidth, matchMedia?.('(hover: none)').matches ?? false));
+    measure();
+    if (typeof ResizeObserver !== 'function') return;
+    const seen = new ResizeObserver(measure);
+    seen.observe(viewport);
+    return () => seen.disconnect();
+  }, [viewport, on]);
+  return on ? columns : 1;
+}
 /** Detailed draws the board task in hand: the board is read only then. */
 const TASK_LINE: Layout = { ...presets.board!, lines: [['task']] };
 
@@ -69,7 +84,7 @@ const TASK_LINE: Layout = { ...presets.board!, lines: [['task']] };
 // the counts.
 // Open (t-15767), the agents below say who works, so the head has what needs you, which may be scrolled away, and how many there are, unless
 // that is one or all of them need you.
-function GroupCounts({ list, spread: sp, open }: { list: readonly AgentTileModel[]; spread?: ProjectSpread; open?: boolean }) {
+function GroupCounts({ list, spread: sp, open, total = true }: { list: readonly AgentTileModel[]; spread?: ProjectSpread; open?: boolean; /** Whether the number of agents stands with them. */ total?: boolean }) {
   const live = list.filter((a) => !a.closed);
   const needs = live.filter((a) => a.state === 'needs-you').length;
   const { working, away } = workingCounts(live);
@@ -124,10 +139,10 @@ function GroupCounts({ list, spread: sp, open }: { list: readonly AgentTileModel
       {changing && <span className="inline-flex flex-none" data-project-changing><Icon name="warn" className="size-3.5" /></span>}
       {needs > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="needs-you" />{needs}</span>}
       {!open && working > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="working" />{working}</span>}
-      {(!open || (live.length !== 1 && live.length !== needs)) && <span className="flex-none">{live.length}</span>}
+      {total && (!open || (live.length !== 1 && live.length !== needs)) && <span className="flex-none">{live.length}</span>}
     </span>
     {fold && <span aria-hidden className="inline-flex items-center gap-0.5" data-group-counts-one>
-      {needs > 0 ? <><StatusMark state="needs-you" />{needs}</> : live.length}
+      {needs > 0 ? <><StatusMark state="needs-you" />{needs}</> : total && live.length}
     </span>}
   </span>;
 }
@@ -181,12 +196,15 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const listView = useListView(cards);
   const workingDetail = useWorkingDetail();
   const { viewOf, ownOf, layouts } = useMemo(() => cardViews(cards, look), [cards, look]);
-  const work = useCardWork(...layouts, listView === 'detail' || (workingDetail && listView !== 'design') ? TASK_LINE : undefined);
+  const work = useCardWork(...layouts, listView === 'detail' || listView === 'table' || (workingDetail && (listView === 'line' || listView === 'card')) ? TASK_LINE : undefined);
   const sessionFor = useCardSessions();
   const machineOf = useMemo(() => new Map(machines.map(m => [m.id, m])), [machines]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const windowed = fleet.length >= LARGE_FLEET && typeof IntersectionObserver === 'function' && typeof ResizeObserver === 'function';
   const rowWindow = { viewport, current, windowed };
+  const columns = useTileColumns(viewport, listView === 'tiles');
+  const tileWindow = { ...rowWindow, columns };
+  const sort = useTableSort();
   const foldedKeys = useFoldedGroups();
   // A search opens every group, so a fold kept from another day hides no result; what is folded during it is its own and goes with it.
   const searching = filter.trim() !== '';
@@ -327,6 +345,10 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   };
   const removal = useProjectRemoval(runningIn);
   const askRemove = removal.ask;
+  // The Table has no groups: every agent the filter leaves, in one order, with the ones a restart stopped under them.
+  const table = listView === 'table';
+  const tableRows = useMemo(() => table ? [...tree.values()].flatMap((folders) => [...folders.values()].flat()) : [], [table, tree]);
+  const tableStopped = useMemo(() => table ? [...interrupted.values()].flat() : [], [table, interrupted]);
   const now = Date.now();
   // ADR-0060: an agent its machine's restart interrupted, with Resume or Start again; shown in every grouping.
   const stoppedRow = (a: AgentTileModel) => <li key={a.id}>
@@ -372,7 +394,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
       {...(gives ? { give: gives } : {})} {...(sheet ? { sheet: true } : {})}
       onLess={() => lessOf(a, place, true)} onGone={() => { if (!sheet) lessOf(a, place, false); }} onDone={() => lessOf(a, place, false)} /> : undefined;
-    return <li key={a.id} data-helper={depth || undefined} className={depth === 0 ? undefined : depth === 1 ? 'relative ms-4' : 'relative ms-8'}>
+    return <li key={a.id} data-helper={listView === 'tiles' ? undefined : depth || undefined} className={depth === 0 || listView === 'tiles' ? undefined : depth === 1 ? 'relative ms-4' : 'relative ms-8'}>
     <div className="group relative flex items-center">
     {back && !sheet ? back
     : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
@@ -389,7 +411,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     </div>
     : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} data-view={view === 'design' ? undefined : view} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
       {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number, role: roles.get(a.id), doing, now, stale, title: session?.title }} /> :
-        <AgentFace view={view} {...(view === 'detail' ? { task: work?.get(a.id), machine: underMachine || by === 'machine' ? undefined : a.machine } : {})} unread={showsUnread(a) ? a.unreadMessages : undefined} mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={number} role={roles.get(a.id)} doing={doing} language={getLanguage()}
+        <AgentFace view={view} {...(view === 'detail' || view === 'table' ? { task: work?.get(a.id), machine: view === 'detail' && (underMachine || by === 'machine') ? undefined : a.machine } : {})} unread={showsUnread(a) ? a.unreadMessages : undefined} mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={number} role={roles.get(a.id)} doing={doing} language={getLanguage()}
           age={a.since && !stale && !a.away ? agoShort(a.since, now) : undefined}
           figure={use && figureShortWords(use)} old={use && staleResources(use, now)}
           title={use && figureTitle(use, machine?.machine?.cpuCount ?? 0, now)} />}
@@ -417,7 +439,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // The old frame's agents that need you, first and in every grouping but by state (which already puts them first): the decision the person owes.
   // In the window shell it is not repeated (t-4238): the rail's Needs you place and the status bar say it, and each such agent is first in
   // its group with its ask on its card; a folded group's head still counts it.
-  const waiting = by === 'state' || embedded ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
+  const waiting = by === 'state' || embedded || table ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
     && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(searchFold(filter.trim()))) || matchesAgentNumber(a.id, searchFold(filter.trim())))));
   const groupCounts = (list: readonly AgentTileModel[], open: boolean, sp?: ProjectSpread) => <GroupCounts list={list} open={open} spread={sp} />;
   // The group's line (agentTree.css) joins its agents: a group with one draws none.
@@ -463,7 +485,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {!folded.has(key) && <div className="ide-group__body">
         {starter && !watching && <ProjectStartNotes row={row} starter={starter} machines={machinesNow} />}
         {live.length === 0 && stopped.length === 0 && !starter?.pending.has(row.key) && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
-        <ExplorerRows {...rowWindow} items={leaderFirst(live, roles)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+        <ExplorerRows {...tileWindow} items={leaderFirst(live, roles)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
         {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
           <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
           <ExplorerRows {...rowWindow} items={stopped} idOf={agentId} renderRow={stoppedRow} />
@@ -496,11 +518,13 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         onClick={() => saveFixedOrder(!fixedOrder)}><Icon name="lock" /></button>}
       {embedded && pickable.length > 0 && <ProjectPicker projects={pickable} project={project} onProject={onProject} onAdd={adding && !watching ? () => setAddOpen(true) : undefined} />}
     </div>
-    {embedded && <GroupTabs by={by} onChange={onBy} />}
+    {embedded && !table && <GroupTabs by={by} onChange={onBy} />}
+    {table && <div className="agent-table__sum" data-table-sum><span className="min-w-0 flex-1 truncate">{t('ide-status-agents', { count: tableRows.length })}</span><GroupCounts list={tableRows} total={false} /></div>}
+    {table && <TableHead />}
     {!embedded && pickable.length > 0 && <label className="flex-none px-2 pb-2 text-xs text-muted"><span className="sr-only">{t('filter-project')}</span>
       <select value={project} onChange={e => onProject(e.target.value)} className="w-full rounded-xs py-1 text-[0.8125rem]"><option value="">{t('filter-all-projects')}</option>{pickable.map(([id, p]) => <option key={id} value={id}>{t('filter-project-machines', { name: visible(p.name), count: p.machines.size })}</option>)}</select>
     </label>}
-    {!embedded && <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>}
+    {!embedded && !table && <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>}
     {/* The list scrolls only up and down (the maintainer, 2026-12-07: a sideways scrollbar under it in the window shell). Its rows cut
         their text (min-width 0 on every row, the offline time and Resume at most part of a row), and nothing wider can still scroll
         sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
@@ -510,8 +534,14 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>
         <div className="ide-group__head flex items-center gap-2 px-2 py-1 font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-xs font-normal text-muted">{waiting.length}</span></div>
-        <div className="ide-group__body"><ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, 'waiting')} /></div>
+        <div className="ide-group__body"><ExplorerRows {...tileWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, 'waiting')} /></div>
       </section>}
+      {table && <ExplorerRows {...rowWindow} items={inTableOrder(tableRows, sort, work)} idOf={agentId} renderRow={a => agentRow(a, 0)} />}
+      {table && tableStopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
+        <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
+        <ExplorerRows {...rowWindow} items={tableStopped} idOf={agentId} renderRow={stoppedRow} />
+      </div>}
+      {!table && <>
       {rows && rows.pinned.length > 0 && heading(t('sidebar-pinned'), 'pinned')}
       {rows?.pinned.map(projectSection)}
       {rows && rows.pinned.length > 0 && rows.recent.length > 0 && heading(t(fixedOrder ? 'sidebar-projects-title' : 'sidebar-recent'), 'recent')}
@@ -519,7 +549,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {rows && rows.other.length > 0 && <section data-sidebar-other className="ide-group" aria-label={t('sidebar-other-agents')}>
         <div className="ide-group__head px-2 py-1 font-medium" data-sidebar-heading="other">{t('sidebar-other-agents')}</div>
         <div className="ide-group__body">
-          <ExplorerRows {...rowWindow} items={rows.other.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+          <ExplorerRows {...tileWindow} items={rows.other.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
           <ExplorerRows {...rowWindow} items={rows.other.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
         </div>
       </section>}
@@ -539,7 +569,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
             {colour && <span className={groupActions} data-group-actions><ProjectColourMenu projectId={g.key} name={title} colour={colour} className="ide-iconbtn size-6" /></span>}
           </div>
           {!folded.has(key) && <div className="ide-group__body">
-            <ExplorerRows {...rowWindow} items={leaderFirst(g.agents.filter((a) => !a.closed), roles)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+            <ExplorerRows {...tileWindow} items={leaderFirst(g.agents.filter((a) => !a.closed), roles)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
             {g.agents.some((a) => a.closed) && <div role="group" aria-label={t('interrupted-section')}>
               <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
               <ExplorerRows {...rowWindow} items={g.agents.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
@@ -587,7 +617,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
                 {groupName(title)}
                 {shut ? groupCounts(list, false, sp) : sharedAcross(sp) && <ProjectChip spread={sp} compact />}
               </button>
-              {!shut && <ExplorerRows {...rowWindow} items={helperTree(leaderFirst(list, roles))} idOf={row => row.agent.id}
+              {!shut && <ExplorerRows {...tileWindow} items={helperTree(leaderFirst(list, roles))} idOf={row => row.agent.id}
                 renderRow={({ agent: a, depth }) => agentRow(a, depth, 'list', true)} />}
             </div>;
           })}
@@ -598,6 +628,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
           </div>}
         </section>;
       })}
+      </>}
       {closed.length > 0 && <section className="ide-group" aria-label={t('closed-section')}>
         <div className="ide-group__head flex items-center">
           <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has('~closed')} onClick={() => fold('~closed')}>
@@ -627,7 +658,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         }} />}
         </div>}
       </section>}
-      {fleet.length > 0 && (by === 'machine' ? tree.size === 0 : rows ? rows.pinned.length + rows.recent.length + rows.other.length === 0 : flat.length === 0) && closed.length === 0 && <p className="muted px-3 py-2">{t('filter-none')}</p>}
+      {fleet.length > 0 && (table ? tableRows.length + tableStopped.length === 0 : by === 'machine' ? tree.size === 0 : rows ? rows.pinned.length + rows.recent.length + rows.other.length === 0 : flat.length === 0) && closed.length === 0 && <p className="muted px-3 py-2">{t('filter-none')}</p>}
       {fleet.length === 0 && machines.length > 0 && !(rows && rows.pinned.length + rows.recent.length > 0) && <p className="muted px-3 py-2">{t(watching ? 'fleet-watch-empty' : 'fleet-empty')}</p>}
     </nav>
     {canAdd && <div className="flex-none border-t border-line p-1 max-lg:hidden">

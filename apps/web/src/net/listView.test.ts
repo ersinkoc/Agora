@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { drawsOwnDesign, parseListView, rowView, VIEWS, viewFor } from './listView';
+import { drawsOwnDesign, nextSort, parseListView, rowView, tileColumns, VIEWS, viewFor } from './listView';
 
 it('reads a view it knows, and nothing else', () => {
   expect(parseListView('{"v":1,"view":"line"}')).toEqual({ v: 1, view: 'line' });
@@ -28,4 +28,22 @@ it('gives Card to who chose nothing, and leaves a list with chosen designs as it
 
 it('draws an agent’s own design in Card and Detailed, never in Line', () => {
   expect(VIEWS.filter(drawsOwnDesign)).toEqual(['card', 'detail']);
+});
+
+it('sorts a column from its highest, newest or neediest first, names from A, and the other way at a second press', () => {
+  expect(nextSort(undefined, 'context')).toBe('-context');
+  expect(nextSort('-context', 'context')).toBe('context');
+  expect(nextSort('context', 'context')).toBe('-context');
+  expect(nextSort('-context', 'agent')).toBe('agent');
+  expect(nextSort('agent', 'agent')).toBe('-agent');
+  // Who needs you first is where the Table starts, so a press on State turns it.
+  expect(nextSort(undefined, 'state')).toBe('state');
+  expect(nextSort('agent', 'state')).toBe('-state');
+  expect(parseListView('{"v":1,"view":"table","sort":"-cpu"}')).toEqual({ v: 1, view: 'table', sort: '-cpu' });
+  expect(parseListView('{"v":1,"view":"table","sort":"price"}')).toEqual({ v: 1, view: 'table' });
+});
+
+it('puts as many tiles side by side as have room, fewer for a finger', () => {
+  expect([220, 288, 420].map((w) => tileColumns(w, false))).toEqual([1, 2, 3]);
+  expect([220, 288, 420, 700].map((w) => tileColumns(w, true))).toEqual([1, 2, 2, 3]);
 });

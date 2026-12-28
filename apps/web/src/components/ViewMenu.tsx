@@ -22,10 +22,13 @@ const BARS: Record<View, readonly (readonly [number, number, number])[]> = {
   line: [[4, 4, 24], [4, 8.5, 24], [4, 13, 24], [4, 17.5, 24]],
   card: [[7, 5, 12], [7, 8, 18], [7, 14, 12], [7, 17, 18]],
   detail: [[7, 5, 12], [7, 8, 18], [7, 11, 18], [7, 14, 9], [7, 17, 14]],
+  tiles: [[6, 5, 6], [19, 5, 6], [6, 14, 6], [19, 14, 6]],
+  table: [[4, 4, 24], [4, 9, 9], [15, 9, 5], [22, 9, 6], [4, 13, 9], [15, 13, 5], [22, 13, 6], [4, 17, 9], [15, 17, 5], [22, 17, 6]],
 };
-const CARDS: Record<View, readonly (readonly [number, number])[]> = { line: [], card: [[2, 8], [11.5, 8]], detail: [[2, 18]] };
+const CARDS: Record<View, readonly (readonly [number, number, number, number])[]> = { line: [], card: [[4, 2, 24, 8], [4, 11.5, 24, 8]], detail: [[4, 2, 24, 18]],
+  tiles: [[4, 2.5, 11, 8], [17, 2.5, 11, 8], [4, 11.5, 11, 8], [17, 11.5, 11, 8]], table: [] };
 export const ViewPicture = ({ view }: { view: View }) => <svg className="view-picture" viewBox="0 0 32 22" aria-hidden="true" focusable="false">
-  {CARDS[view].map(([y, h]) => <rect key={y} data-card x="4" y={y} width="24" height={h} rx="1.5" />)}
+  {CARDS[view].map(([x, y, w, h], i) => <rect key={i} data-card x={x} y={y} width={w} height={h} rx="1.5" />)}
   {BARS[view].map(([x, y, w], i) => <rect key={i} data-first={i === 0 || undefined} x={x} y={y} width={w} height="1.5" rx="0.75" />)}
 </svg>;
 
