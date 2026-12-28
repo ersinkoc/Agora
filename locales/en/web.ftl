@@ -6459,6 +6459,22 @@ chat-find-previous = Previous match
 chat-find-next = Next match
 chat-find-close = Close the search
 chat-find-older = Search older messages
+# The person's own questions in a conversation, to go to one: bars at its edge, or a list.
+chat-questions = Your questions
+chat-questions-none = You have not asked anything here yet.
+chat-questions-steps = { $count ->
+    [one] 1 step
+   *[other] { $count } steps
+}
+chat-questions-more = { $count ->
+    [one] 1 more
+   *[other] { $count } more
+}
+# A message of images with no words.
+chat-questions-images = { $count ->
+    [one] 1 image
+   *[other] { $count } images
+}
 prompt-expand = Large editor
 prompt-length = { $count ->
     [one] 1 character

@@ -6035,6 +6035,13 @@ chat-find-previous = Önceki eşleşme
 chat-find-next = Sonraki eşleşme
 chat-find-close = Aramayı kapat
 chat-find-older = Daha eski mesajlarda arayın
+# Kişinin konuşmadaki kendi soruları, birine gitmek için: kenarda çubuklar ya da bir liste.
+chat-questions = Sorularınız
+chat-questions-none = Burada henüz bir şey sormadınız.
+chat-questions-steps = { $count } adım
+chat-questions-more = { $count } tane daha
+# Yazısı olmayan, yalnızca resimli mesaj.
+chat-questions-images = { $count } resim
 prompt-expand = Geniş düzenleyici
 prompt-length = { $count } karakter
 brief-title = Uzmanlık

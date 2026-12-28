@@ -1,6 +1,6 @@
 import * as Dialog from './kit/Dialog';
 import { restoreDialogFocus } from './kit/dialogFocus';
-import { historyAsk, searchAsk } from '../net/historyAsk';
+import { historyAsk, questionsAsk, searchAsk } from '../net/historyAsk';
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import { useLanguage } from '../useLanguage';
@@ -75,7 +75,7 @@ const AgentActions = memo(function AgentActions({ id, name, closed, can, reply, 
   const items: MenuItem[] = [
     ...(mail ? [mail] : []),
     ...(reply ? [{ label: t('last-reply-copy'), icon: 'copy' as const, run: () => lastReplyAsk.ask(id) }] : []),
-    ...(history ? [{ label: t('chat-find-open'), icon: 'search' as const, run: () => searchAsk.ask(id) }, { label: t('chat-browse'), icon: 'history' as const, run: () => historyAsk.ask(id) }] : []),
+    ...(history ? [{ label: t('chat-find-open'), icon: 'search' as const, run: () => searchAsk.ask(id) }, { label: t('chat-questions'), icon: 'person' as const, run: () => questionsAsk.ask(id) }, { label: t('chat-browse'), icon: 'history' as const, run: () => historyAsk.ask(id) }] : []),
     ...(images ? [{ label: t('image-send-one'), icon: 'image' as const, run: images }] : []),
     ...(leader ? [leader] : []),
     ...(leader?.roles ? [leader.roles] : []),

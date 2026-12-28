@@ -357,6 +357,12 @@ written and as it reads, and starts at the match nearest above what the reader h
 current one stronger; a message whose match has no place in the drawn text (a link's address), and every match in a browser that cannot
 mark, is framed instead. Enter and Shift+Enter go on and back, Escape closes it. Nothing older is read by itself: "Search older messages"
 reads one page per press. A match the reader is on stays theirs when messages arrive. Typing does not draw the log again.
+**Your questions** (t-16198), from two questions up: thin bars beside a wide conversation, one for each message the person sent, at most
+24 (more share a bar). The one being read is the accent's, the one pointed at or focused says its first words, its time, its steps and how
+long it took, and a press goes there. The bars are one Tab stop; the arrows, Home and End move inside. They stand only where the pane is
+at least 900 px wide with room beside the column, never over text, and never on a touch screen; elsewhere a button in the header, and on
+the phone the agent's menu, opens the same questions as a list, with "Load earlier messages" where there are any. The line the machine
+types into a terminal agent about waiting messages is not a question of the person's, and is not among them.
 **Large editor** expands the message field and shows a character count.
 
 Screens: `docs/ux/screens/terminal-chat-{dark,light}.png`, `terminal-chat-start-{dark,light}.png`,

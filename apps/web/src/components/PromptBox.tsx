@@ -14,7 +14,8 @@ import { EmptyChat, FilesChanged, Item, PlanStrip, Turn, WorkingLine } from './C
 import { bringInto } from './bringInto';
 import { ChatSearch, type RevealLine } from './ChatSearch';
 import { shownFor } from '../net/chatFind';
-import { searchAsk } from '../net/historyAsk';
+import { QuestionBars, QuestionList, useQuestions, useRailRoom } from './ChatQuestions';
+import { questionsAsk, searchAsk } from '../net/historyAsk';
 import { ChatStartCards } from './ChatStartCards';
 import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
@@ -499,6 +500,15 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const pluginHolds = !!fromPlugin && (!pluginArmed || !pluginSettled || !pluginSeen);
   const pluginLines = fromPlugin ? text.split('\n').length : 0;
   const all = useMemo(() => transcript(lines), [lines]);
+  const mine = useQuestions(all);
+  const railRoom = useRailRoom(log, bar && mine.length > 1);
+  const [listing, setListing] = useState<string>();
+  const listAsked = useSyncExternalStore(questionsAsk.subscribe, questionsAsk.get, questionsAsk.get);
+  useEffect(() => {
+    if (bar || listAsked !== agent.id) return;
+    questionsAsk.done();
+    setListing(agent.id);
+  }, [bar, listAsked, agent.id]);
   // F519065: History says "Nothing said yet." only when the chat holds the conversation from its beginning, as the log does.
   const empty = historyEmpty({ source: !!source, away: machineAway && !agent.closed, machine: agent.machine, older: !stale && !!source?.older, lines, trimmed: held.trimmed, past });
   const view = useMemo(() => windowed(all, shown), [all, shown]);
@@ -951,6 +961,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && t({ ok: 'prompt-sent', queued: 'prompt-queued', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed', too_long: 'prompt-queue-too-long' }[sent]);
   const sentWords = sent === 'failed' ? refusalSentence(refused, PROMPT_OUTCOME, agent.machine || undefined) : sentText;
 
+  const olderNow = held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && !machineAway ? { state: past, load: loadOlder } : undefined;
+
   return (
     <div ref={pane} data-chat-pane="" className="flex h-full min-h-0 flex-col bg-surface-0">
       {/* Keyed by the agent: another agent on screen gets a fresh bar, so nothing left open carries over; usage updates keep it. */}
@@ -960,12 +972,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         </div>
         <div className="ms-auto flex items-center gap-1.5">
           {usage && <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />}
+          {mine.length > 1 && !railRoom && <button type="button" className="ide-iconbtn pointer-coarse:size-11" onClick={() => setListing(agent.id)} aria-label={t('chat-questions')} title={t('chat-questions')} data-question-list-open><Icon name="person" className="size-4" /></button>}
           {lines.length > 0 && <button ref={findButton} type="button" className="ide-iconbtn pointer-coarse:size-11" aria-expanded={finding === agent.id} onClick={() => setFinding((f) => f === agent.id ? undefined : agent.id)} aria-label={t('chat-find-open')} title={t('chat-find-open')} data-chat-search-open><Icon name="search" className="size-4" /></button>}
           <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} empty={empty} />
         </div>
       </div> : <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} agentId={agent.id} trigger={false} empty={empty} />}
       {finding === agent.id && <ChatSearch key={agent.id} items={all} log={log} reveal={revealLine} onClose={() => { setFinding(undefined); (findButton.current ?? log.current)?.focus(); }}
-        older={held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && !machineAway ? { state: past, load: loadOlder } : undefined} />}
+        older={olderNow} />}
+      {listing === agent.id && <QuestionList items={all} list={mine} reveal={revealLine} older={olderNow} onClose={() => setListing(undefined)} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {linkHint.hint}
         <div ref={log} onScroll={onScroll} {...linkHint.on} className={`min-h-0 flex-1 overflow-y-auto px-3 py-3 ${follow.following ? '' : 'scroll-pb-14'}`} aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
@@ -1002,6 +1016,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             {rows.every((r) => (r.changed?.length ?? 0) < changes.length) && <FilesChanged lines={changes} whole onGo={goFile} onReview={review} />}
           </div>
         </div>
+        {railRoom && mine.length > 1 && <QuestionBars key={`b${agent.id}`} items={allNow} list={mine} log={log} reveal={revealLine} />}
         {!follow.following && lines.length > 0 && (
           <button type="button" ref={jumpButton} onClick={toLatest} className="terminal-jump absolute bottom-2 start-1/2 -translate-x-1/2 transition-opacity motion-reduce:transition-none">
             <Icon name="chevronDown" className="size-3.5" />{follow.unseen > 0 ? t('chat-jump-new', { count: follow.unseen }) : t('chat-jump')}
