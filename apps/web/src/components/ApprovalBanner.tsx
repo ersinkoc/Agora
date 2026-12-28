@@ -1,4 +1,5 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { onRequestRemoval } from './conversationFocus';
+import { useLayoutEffect, useEffect, useRef, type RefObject } from 'react';
 import { pinnedOnScreen } from '../net/pinnedOnScreen';
 import type { ApprovalModel } from '../net/view';
 import { PlainRequest, useOwnGuard, type RequestAgent } from './ApprovalCard';
@@ -47,6 +48,10 @@ export function ApprovalBanner({ approval: x, agent, guard, onResolve, pinned }:
 }) {
   const own = useOwnGuard(x, agent);
   const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const request = box.current;
+    if (request) return () => onRequestRemoval(request);
+  }, [pinned]);
   usePinnedOnScreen(box, x.id, !!pinned);
   const g = guard ?? own;
   const send = (go: () => AnswerResult) => g.answer(x.id, go);
@@ -58,7 +63,7 @@ export function ApprovalBanner({ approval: x, agent, guard, onResolve, pinned }:
     : <PlainRequest approval={x} density="card" surface="banner" agent={agent} alert narrowable guard={g}
     onAnswer={onResolve ? (ok, always) => send(() => (always ? onResolve(x, true, undefined, true) : onResolve(x, ok))) : undefined} />;
   // Above a terminal it sits in the pane with a margin of its own; above a composer the composer's column holds it.
-  return pinned ? <div ref={box} data-pinned-request={x.id}>{card}</div> : <div className="px-2 pt-2 empty:hidden">{card}</div>;
+  return pinned ? <div ref={box} tabIndex={-1} data-pinned-request={x.id}>{card}</div> : <div className="px-2 pt-2 empty:hidden">{card}</div>;
 }
 
 // Every banner one surface draws (a pane, the full-size screen), under that surface's guard.

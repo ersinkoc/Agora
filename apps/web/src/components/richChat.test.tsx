@@ -201,6 +201,19 @@ describe('Stop turn', () => {
     await act(async () => { b.click(); });
     expect(cancelTurn).toHaveBeenCalledWith('n/a', false);
   });
+  it('keeps focus while Stop is pending and ignores a second press', async () => {
+    let finish!: (ok: boolean) => void;
+    const cancelTurn = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    mount(rich(), agent({ state: 'working' }), { cancelTurn });
+    const stop = host.querySelector<HTMLButtonElement>('[data-stop-turn]')!;
+    stop.focus();
+    act(() => stop.click());
+    expect(document.activeElement).toBe(stop);
+    expect(stop.getAttribute('aria-disabled')).toBe('true');
+    act(() => stop.click());
+    expect(cancelTurn).toHaveBeenCalledTimes(1);
+    await act(async () => finish(true));
+  });
   it('says when the turn did not stop', async () => {
     mount(rich(), agent({ state: 'working' }), { cancelTurn: async () => false });
     await act(async () => { (buttonNamed(/Stop turn/) as HTMLElement).click(); });

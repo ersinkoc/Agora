@@ -19,6 +19,7 @@ import { refusalSentence } from '../net/errorText';
 import { IME_GRACE_MS, sendsOnEnter } from './composer';
 import { useComposerClear } from './composerClear';
 import { Icon } from './Icon';
+import { onButtonRemoval } from './conversationFocus';
 import { PinnedShort, SHORT_PANE_PX, useBelow } from './ApprovalRequest';
 import { NoAskBadge } from './NoAskBadge';
 import { AsksLessChip } from './AllowAlways';
@@ -216,6 +217,12 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const log = useRef<HTMLDivElement>(null);
   const linkHint = useLinkHint();
   const field = useRef<HTMLTextAreaElement>(null);
+  const jumpButton = useCallback((el: HTMLButtonElement | null) => {
+    if (el) return () => onButtonRemoval(el, () => log.current);
+  }, []);
+  const stopButton = useCallback((el: HTMLButtonElement | null) => {
+    if (el) return () => onButtonRemoval(el, () => field.current);
+  }, []);
   const pinned = useRef<HTMLDivElement>(null);
   // #1082: a pane too short for a request card and the conversation draws what it waits on as one row (`PinnedShort`).
   const pane = useRef<HTMLDivElement>(null);
@@ -908,7 +915,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const sentWords = sent === 'failed' ? refusalSentence(refused, PROMPT_OUTCOME, agent.machine || undefined) : sentText;
 
   return (
-    <div ref={pane} className="flex h-full min-h-0 flex-col bg-surface-0">
+    <div ref={pane} data-chat-pane="" className="flex h-full min-h-0 flex-col bg-surface-0">
       {/* Keyed by the agent: another agent on screen gets a fresh bar, so nothing left open carries over; usage updates keep it. */}
       {bar ? <div className="@container flex flex-none flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-1.5" data-chat-header>
         <div className="min-w-0 flex-auto">
@@ -956,7 +963,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           </div>
         </div>
         {!follow.following && lines.length > 0 && (
-          <button type="button" onClick={toLatest} className="terminal-jump absolute bottom-2 start-1/2 -translate-x-1/2 transition-opacity motion-reduce:transition-none">
+          <button type="button" ref={jumpButton} onClick={toLatest} className="terminal-jump absolute bottom-2 start-1/2 -translate-x-1/2 transition-opacity motion-reduce:transition-none">
             <Icon name="chevronDown" className="size-3.5" />{follow.unseen > 0 ? t('chat-jump-new', { count: follow.unseen }) : t('chat-jump')}
           </button>
         )}
@@ -1102,7 +1109,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
               works with nothing typed it is a square that stops the turn. Stop turn ends this turn only: the agent stays and can be asked
               again, not the same as stopping the agent. Their names stay in words for a screen reader and in the tooltip. */}
           {canStop && !text.trim() && !imagesAlone
-            ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} disabled={stopping === 'busy'} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
+            ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} ref={stopButton} aria-disabled={stopping === 'busy' || undefined} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
             </button>
             : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={imagesBlocked || busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>

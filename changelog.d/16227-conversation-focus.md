@@ -1,0 +1,1 @@
+- Keyboard focus stays in the conversation after you stop a turn, answer a request, or jump to the latest message.

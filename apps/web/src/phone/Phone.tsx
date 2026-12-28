@@ -15,7 +15,8 @@ import { SegmentedControl } from '../components/kit/SegmentedControl';
 import { PublicNames, PublicReach } from '../components/SignedIn';
 import { shownState } from '../components/StateBadge';
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextActions } from '../components/boardTaskNavigation';
-import { Suspense, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { onRequestRemoval } from '../components/conversationFocus';
+import { Suspense, useLayoutEffect, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import type { ActionResult } from '../net/refusal';
 import { SkipApproval } from '../components/SkipApproval';
@@ -160,6 +161,10 @@ const asksShown = (asks: readonly PhoneAsk[], status: (id: string) => string, ar
 // it waited, then Review and Deny. Review unfolds it whole in place, and only then is Allow beside it (the dwell restarts on the unfold).
 function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: { ask: PhoneAsk; guard: AnswerGuard; onResolve?: Resolve; onOpen?: () => void; onFold?: (folded: boolean) => void; onRead?: () => void }) {
   const { approval: x, agent, machine, docked } = ask;
+  useLayoutEffect(() => {
+    const request = document.getElementById(`phone-ask-${x.id}`);
+    if (request) return () => onRequestRemoval(request);
+  }, [x.id]);
   if (ask.folded && onFold) {
     const title = askTitle(x, visible(agent?.name || approvalName(x)));
     return <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-fold kit-tone-needs">
@@ -302,6 +307,10 @@ function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: { dock: 
   // A new request is announced politely (not as an alert) and takes nothing from where the user is; but a focus that was on a button
   // of the request that went moves to the bar instead of falling to the page.
   const box = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const dock = box.current;
+    if (dock) return () => onRequestRemoval(dock);
+  }, []);
   const had = useRef(false);
   const first = useRef(true);
   useEffect(() => {

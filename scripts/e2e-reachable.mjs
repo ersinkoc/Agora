@@ -159,6 +159,7 @@ try {
         if (!ok) throw new Error(what);
       });
     }
+    else if (s.focus) await page.locator(s.focus).focus();
     else if (s.key) await page.keyboard.press(s.key);
     // A file picker opened from a button gets one 1x1 PNG by default; `fill` puts words in a text box.
     else if (s.chooseImage) {
