@@ -243,6 +243,13 @@ note.
   that stood still is the word for giving it again (t-15681). This
   is the fail-closed reading (agent-224): the board cannot tell a prompt that never arrived from a person's take-back, so neither ends
   the run nor gives the card again.
+- **A shared give its machine no longer allows** (t-16033) is not read that way, because the machine says so with the give-back
+  (`dispatch_failure_reason` `FLOW_STOPPED`: its policy, the agent acting without asking, or the statement's device). While the flow is
+  still in force, the hub writes one commit in which the card is open and the run stands at that give again, paused (refused), and tells the
+  leader why. The owner enabling the flow gives the card again. A give of a review task goes to the next reviewer instead, as one left
+  without a word does. A machine that says no reason is read as before.
+- **A card the person takes out of To do while the flow stands still** is theirs (t-16033): a flow that takes from To do lets go of it when it
+  is enabled again, and takes the next one.
 - **A shared give is recorded before the card is claimed** (t-15678), since a check runs only for the agent recorded. When the record
   cannot be written nothing is claimed or typed, and the hub gives the card again 5 seconds later (`board.not_saved`).
   The record goes only when the hub refused the claim or answered that it took the card back at that claim; no answer leaves it.

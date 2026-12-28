@@ -544,7 +544,8 @@ pub struct Runner<'a> {
 
 /// t-15681: the owner enabled `flow` again while the card `run` waits for lay open, given back by nobody: its give never reached an
 /// agent, or was taken back. The run goes back to the one give that leads to this wait and gives it again. False when the run waits for
-/// something else, or several gives lead here; then it goes on as it stood.
+/// something else, or several gives lead here; then it goes on as it stood. Also where the run is to stand while it is paused because
+/// the machine no longer allowed the give (t-16033).
 pub fn give_again(flow: &Flow, run: &mut RunState) -> bool {
     let at = run.step;
     // Stopped between the give and the wait: the run still stands at its give.

@@ -48,10 +48,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ended is given back once the machine's link has been up for 30 seconds here (`LINK_SETTLED_MS`, `crates/agora-hub/src/hub/flows.rs`). No
   message says "that was all": a machine that needs longer to send what the hub missed can still be judged early, and then the card is open
   again and given anew. A real mark needs a field in `schema/`.
-- **A flow's give held in a queue ends as Blocked when the machine's policy no longer allows it** (t-15740, 2026-12-27). The card is given
-  back and the flow parks it, so a person has to move it to To do again. The other end is to pause the run as refused, at the step, so
-  enabling the flow again gives it again. That changes how the run reads a give-back. Seen beside it: the card's history says
-  "work · blocked" twice.
+- **On a machine's own board, a flow's give taken back because its agent acts without asking ends as Blocked** when the flow has no
+  `given_back` edge (t-15740, 2026-12-28), so a person has to move the card to To do again. A shared board pauses there; t-16050 mends it.
 - **A flow paused because a machine never took it says only "refused" on the card** (t-15829, **decision**, 2026-12-27). The leader is told the reason. A
   word of its own on the card (`TaskFlowRun.paused_why`) needs the maintainer's yes, as the word for a check that ran past its time does.
 - **A shared flow that was stopped, or reached its end date, while an agent works on a card pauses at that card's check when it is started

@@ -305,7 +305,8 @@ impl FlowRuntime {
 
     /// t-15681: the same `flow` was enabled again, and the card its run waits for lies open on `mesh` with no reason: no agent said no to
     /// it (the give never reached one, or was taken back when the flow could not go on). The run gives it again, as the owner asks by
-    /// enabling. A card the person returned meanwhile is a decision, read as one.
+    /// enabling. A card the person returned meanwhile is a decision, read as one. So is one they took out of To do (t-16033): the flow
+    /// took it from there, so it lets go of it and takes the next one.
     pub fn give_again(&mut self, flow: &Flow, mesh: &Mesh, project: &str) {
         let (Some(task), Some(run)) = (self.task.as_deref(), self.run.as_mut()) else {
             return;
@@ -315,6 +316,13 @@ impl FlowRuntime {
             // Stopped between the give and the wait: when the give was made is not known, so a card the person ever returned is not given
             // again by itself; it reads as given back, and the leader hears of it.
             Phase::Given { .. } => 0,
+            // Its give was taken back when its machine no longer allowed it (t-16033), or never went out: it stands at the give already.
+            Phase::At => {
+                if takes_only_to_do(flow) && put_back(mesh, project, task) {
+                    self.let_go();
+                }
+                return;
+            }
             _ => return,
         };
         if !left_without_a_word(mesh, project, task)
@@ -322,7 +330,20 @@ impl FlowRuntime {
         {
             return;
         }
+        if takes_only_to_do(flow) && put_back(mesh, project, task) {
+            self.let_go();
+            return;
+        }
         agora_core::flow_run::give_again(flow, run);
+    }
+
+    /// The flow holds no card any more, and its next `take` finds one.
+    fn let_go(&mut self) {
+        self.run = None;
+        self.task = None;
+        self.given_agent = None;
+        self.review_task = None;
+        self.refused_why = None;
     }
 
     /// t-15681: the machine slept or its clock was set ([`crate::flow_stand::Awake::parted`]): a run that waits for a card its agent holds
@@ -824,6 +845,29 @@ fn left_without_a_word(mesh: &Mesh, project: &str, review: &str) -> bool {
             && e.fields
                 .as_ref()
                 .is_none_or(|f| f.release_reason.is_empty())
+    })
+}
+
+/// Whether every card of `flow` comes from To do.
+fn takes_only_to_do(flow: &Flow) -> bool {
+    !flow.steps.iter().any(|s| {
+        matches!(
+            &s.kind,
+            Kind::Take {
+                column: TakeColumn::Blocked,
+                ..
+            }
+        )
+    })
+}
+
+/// t-16033: whether the open card `task`, which a flow took from To do, stands there no more: only the person moves it out.
+fn put_back(mesh: &Mesh, project: &str, task: &str) -> bool {
+    mesh.board_task(project, task).is_ok_and(|e| {
+        e.status == TaskStatus::Open
+            && e.fields
+                .as_ref()
+                .is_none_or(|f| f.stage != v1::TaskStage::Todo as i32)
     })
 }
 
@@ -1444,7 +1488,8 @@ fn decide_step(
             // A run that just ended frees the flow for its next take.
             if let Some(Phase::Ended(why)) = rt.run.as_ref().map(|r| &r.phase) {
                 let why: EndWhy = *why;
-                if let Some(run) = rt.run.as_ref() {
+                // The step that blocked it said so already: the card's history says it once.
+                if let Some(run) = rt.run.as_ref().filter(|_| why != EndWhy::Blocked) {
                     taken.push(acted(why.into(), run));
                 }
                 log.push(format!(

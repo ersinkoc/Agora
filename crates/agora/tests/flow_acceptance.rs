@@ -1847,6 +1847,9 @@ enum LetGo {
     Confirmed,
 }
 
+/// What the leader hears of a flow whose give its machine no longer allows.
+const NOT_ALLOWED: &str = "no longer lets the flow give";
+
 /// Row 4: the give waits behind the turn of a structured agent when the flow may give no more: the card is open again and the agent never
 /// reads it. Allowed again, the flow gives it once more and that prompt arrives, once.
 fn a_queued_give<'a>(world: &'a World, name: &'static str, how: LetGo) -> Row<'a> {
@@ -1890,15 +1893,22 @@ fn a_queued_give<'a>(world: &'a World, name: &'static str, how: LetGo) -> Row<'a
         std::thread::sleep(std::time::Duration::from_secs(1));
         assert!(row.hands["dev"].prompts(&card).is_empty());
     }
-    if matches!(how, LetGo::PolicyOff | LetGo::Restart) {
+    if how == LetGo::Restart {
         // The machine's word alone: the flow goes on, and the card it could not give waits for a person, who gives it back to the flow.
         // After a restart the flow could give it once more by itself (ADR-0169 Amendment I, Proposed); today it does not.
         wait("the leader told", || {
             row.hand("lead").flow_notices() == [format!("{BLOCKED}{card}")]
         });
+        row.command(to_do(row.project, card.clone()));
+    } else if how == LetGo::PolicyOff {
+        // t-16033: nobody said no to the card, so it is not parked: the run waits at its give for the owner, and goes on from there.
+        wait("the leader told", || {
+            let told = row.hand("lead").flow_notices();
+            told.len() == 1 && told[0].contains(NOT_ALLOWED) && told[0].ends_with(&card)
+        });
         std::fs::write(&policy, "flow = give_and_check\n").unwrap();
         std::thread::sleep(std::time::Duration::from_secs(1));
-        row.command(to_do(row.project, card.clone()));
+        row.enable(&flow);
     } else if !goes_on {
         if how == LetGo::Expiry {
             row.hears_of_the_end();

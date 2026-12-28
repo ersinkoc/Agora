@@ -2573,3 +2573,236 @@ fn an_old_reading_of_one_window_hides_no_limit_of_another() {
     assert_eq!(s.sent().0.len(), 1, "given once it has reset");
     s.end();
 }
+
+/// t-16033: a flow's give to `n2/d2` is claimed and waits there for the agent's turn.
+fn waits_on_its_machine(tag: &str) -> (Stand, String) {
+    let mut s = Stand::new(tag, &format!("{HOLD}take\"\n"), D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    (s, task)
+}
+
+fn claim_of(s: &Stand, task: &str) -> u64 {
+    let request = v::TaskRead {
+        project_id: "p".into(),
+        task_id: task.into(),
+    };
+    s.hub
+        .task_read(&request, None, s.now)
+        .unwrap()
+        .claim_revision
+}
+
+/// The machine gives `task` back at `claim`: its prompt never reached the agent, for `reason`.
+fn given_back_untyped(
+    s: &Stand,
+    task: &str,
+    claim: u64,
+    reason: v::DispatchFailureReason,
+) -> crate::board::Answer {
+    s.hub.board_call(
+        "n2",
+        &v::BoardCall {
+            from_agent: "d2".into(),
+            project_id: "p".into(),
+            tool: "task_dispatch_release".into(),
+            arguments_json: format!(r#"{{"task_id":"{task}","claim_revision":"{claim}"}}"#),
+            dispatch_failure_reason: reason as i32,
+            ..Default::default()
+        },
+        s.now + 1_500,
+    )
+}
+
+fn why_given_back(s: &Stand, task: &str) -> String {
+    let card = s.hub.boards.board_task("p", task).unwrap();
+    card.fields.map(|f| f.release_reason).unwrap_or_default()
+}
+
+const NOT_ALLOWED: &str = "no longer lets the flow give";
+
+/// t-16033: the machine's policy no longer allows a give that waits there: the run is paused as refused, at that give, the card stays open
+/// and nobody parks it, and the leader hears why, once. The owner enabling the flow gives the card again.
+#[test]
+fn a_give_its_machine_no_longer_allows_pauses_the_run_at_that_give() {
+    let (mut s, task) = waits_on_its_machine("not-allowed");
+    let claim = claim_of(&s, &task);
+    let gone = v::DispatchFailureReason::FlowStopped;
+    assert!(done(&given_back_untyped(&s, &task, claim, gone)));
+    let run = s.run().run.expect("the card stays the flow's");
+    assert_eq!(
+        (run.step, run.paused),
+        (1, Some(agora_core::flow_run::Pause::Refused)),
+        "at the give"
+    );
+    posts(&mut s);
+    let mut told = Vec::new();
+    for at in 2..90 {
+        s.drive(at * 1_000);
+        told.extend(posts(&mut s));
+    }
+    assert_eq!(s.status(&task), TaskStatus::Open);
+    assert_eq!(why_given_back(&s, &task), "", "not Blocked");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!((told[0].0, told[0].1.as_str()), ("n2", "lead"));
+    assert!(told[0].2.contains(NOT_ALLOWED), "{told:?}");
+    s.now += 100_000;
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), task, "given again");
+    assert_eq!(s.status(&task), TaskStatus::Claimed);
+    s.end();
+}
+
+/// t-16033: the pause is in the commit that opens the card, so a hub that starts again right then parks nothing either.
+#[test]
+fn a_give_no_longer_allowed_stays_paused_when_the_hub_starts_again() {
+    let (mut s, task) = waits_on_its_machine("not-allowed-restart");
+    let claim = claim_of(&s, &task);
+    let gone = v::DispatchFailureReason::FlowStopped;
+    assert!(done(&given_back_untyped(&s, &task, claim, gone)));
+    again(&mut s, None);
+    s.now += 10_000;
+    for at in 0..5 {
+        s.drive(at * 1_000);
+    }
+    assert_eq!(why_given_back(&s, &task), "");
+    let paused = s.run().run.and_then(|r| r.paused);
+    assert_eq!(paused, Some(agora_core::flow_run::Pause::Refused));
+    s.end();
+}
+
+/// t-16033, the controls: a machine that says nothing of the cause (one of before the reasons), and a report at a claim that is no longer
+/// the card's, move the run as they always did.
+#[test]
+fn a_give_back_with_no_word_of_the_cause_ends_as_before() {
+    let (s, task) = waits_on_its_machine("not-allowed-old");
+    let claim = claim_of(&s, &task);
+    let unsaid = v::DispatchFailureReason::Unspecified;
+    assert!(done(&given_back_untyped(&s, &task, claim, unsaid)));
+    assert_eq!(s.run().run.and_then(|r| r.paused), None);
+    for at in 2..5 {
+        s.drive(at * 1_000);
+    }
+    assert_eq!(why_given_back(&s, &task), "blocked", "as before");
+    let request = v::TaskRead {
+        project_id: "p".into(),
+        task_id: task.clone(),
+    };
+    let history = s.hub.task_read(&request, None, s.now).unwrap().history;
+    let blocked = history.iter().filter(|e| e.text.contains("· blocked ·"));
+    assert_eq!(blocked.count(), 1, "said once: {history:?}");
+    s.end();
+
+    let (s, task) = waits_on_its_machine("not-allowed-stale");
+    let before = s.run();
+    let stale = claim_of(&s, &task) + 1;
+    let gone = v::DispatchFailureReason::FlowStopped;
+    assert!(!done(&given_back_untyped(&s, &task, stale, gone)));
+    assert_eq!(s.run(), before, "nothing moved");
+    assert_eq!(s.status(&task), TaskStatus::Claimed);
+    s.end();
+}
+
+/// t-16033: while the flow stood, the person put the card back in the Backlog. The owner enabling the flow does not give it over their
+/// head; the flow goes on with the next card, and takes this one once it is in To do again.
+#[test]
+fn a_card_the_person_put_back_meanwhile_is_not_given_again() {
+    let (mut s, task) = waits_on_its_machine("not-allowed-person");
+    let next = s.add("Second", v::TaskStage::Todo);
+    let claim = claim_of(&s, &task);
+    let gone = v::DispatchFailureReason::FlowStopped;
+    assert!(done(&given_back_untyped(&s, &task, claim, gone)));
+    let to = |stage: v::TaskStage| {
+        v::board_edit::Edit::Change(v::BoardTaskChange {
+            task_id: task.clone(),
+            stage: Some(stage as i32),
+            ..Default::default()
+        })
+    };
+    board_edit(&s, to(v::TaskStage::Unspecified));
+    s.enable().unwrap();
+    s.drive(2_000);
+    assert_eq!(s.claimed(), next, "the next card, not the one put back");
+    assert_eq!(s.status(&task), TaskStatus::Open);
+    board_edit(&s, to(v::TaskStage::Todo));
+    let done_next = format!(r#"{{"task_id":"{next}","summary":"done"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_complete", &done_next)));
+    for at in 3..6 {
+        s.drive(at * 1_000);
+    }
+    assert_eq!(s.claimed(), task, "in To do again");
+    s.end();
+}
+
+/// t-16033: a card that opens while the flow is stopped, by any hand but a person's move, stays in To do, so the flow goes on with it when it
+/// is enabled again: its agent's session ended, the person returned the work, the machine gave the give back untyped, or an agent handed
+/// the card on and its new holder ended.
+#[test]
+fn a_card_nobody_took_out_of_to_do_goes_on_when_the_flow_is_enabled_again() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let ask = "review\"\n\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = { to = \"give\", max = 2 }\n";
+    for road in ["ended", "returned", "untyped", "handed-on"] {
+        let returned = road == "returned";
+        let rest = if returned {
+            format!("{HOLD}{ask}")
+        } else {
+            format!("{HOLD}take\"\n")
+        };
+        let mut s = Stand::new(&format!("to-do-{road}"), &rest, both, returned);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.add("Second", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), card, "{road}");
+        s.drive(1_000);
+        let holder = s.run().given_agent.unwrap();
+        let (node, agent) = holder.split_once('/').unwrap();
+        let sha256 = s.run().sha256;
+        if returned {
+            let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+            assert!(done(&s.call(node, agent, "task_complete", &report)));
+            s.drive(2_000);
+        }
+        stop(&s, &sha256);
+        match road {
+            "ended" => say(&s, node, vec![ended(agent)]),
+            "returned" => review(&s, &card, v::TaskReviewDecision::Return),
+            "untyped" => {
+                let claim = claim_of(&s, &card);
+                let args = format!(r#"{{"task_id":"{card}","claim_revision":"{claim}"}}"#);
+                assert!(done(&s.call(node, agent, "task_dispatch_release", &args)));
+            }
+            _ => {
+                let (to_node, to) = [("n1", "d1"), ("n2", "d2")]
+                    .into_iter()
+                    .find(|(_, other)| *other != agent)
+                    .unwrap();
+                let hand =
+                    format!(r#"{{"to":"{to_node}/{to}","task_id":"{card}","summary":"half"}}"#);
+                assert!(done(&s.call(node, agent, "handoff", &hand)));
+                say(&s, to_node, vec![ended(to)]);
+            }
+        }
+        // What an agent that ended held goes back with the next call of the board.
+        assert!(done(&s.call("n2", "lead", "task_list", "{}")), "{road}");
+        let row = s.hub.boards.board_task("p", &card).unwrap();
+        assert_eq!(row.status, TaskStatus::Open, "{road}");
+        let stage = row.fields.map_or(0, |f| f.stage);
+        assert_eq!(stage, v::TaskStage::Todo as i32, "{road}");
+        s.now += 100_000;
+        s.enable().unwrap();
+        // Not let go of and taken afresh: it is first in To do, so only the run itself shows that.
+        let kept = s.run();
+        assert_eq!(kept.task.as_deref(), Some(card.as_str()), "{road}");
+        assert!(kept.run.is_some(), "{road}");
+        for at in 0..4 {
+            s.drive(at * 1_000);
+        }
+        assert_eq!(s.claimed(), card, "{road}: the same card goes on");
+        s.end();
+    }
+}

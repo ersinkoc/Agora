@@ -343,9 +343,24 @@ impl Hub {
                     settings.push(super::task_transfer::kept_row(project, task, &left, book));
                 }
             }
-            self.release_shared_claim(
+            // t-16033: in one commit with the release, or the flow would read the open card as given back.
+            let stopped = agora_protocol::v1::DispatchFailureReason::FlowStopped;
+            let paused = if call.dispatch_failure_reason() == stopped {
+                let before = self.boards.checkpoint(project);
+                self.pause_at_untyped_give(project, task, &agent, now_ms)
+                    .map(|sha256| (sha256, before))
+            } else {
+                None
+            };
+            let released = self.release_shared_claim(
                 g, project, key, task, &agent, revision, entry, &settings, now_ms,
-            )
+            );
+            match (&released, paused) {
+                (Ok(()), Some((sha256, _))) => self.paused_at_untyped_give(project, task, sha256),
+                (Err(_), Some((_, before))) => self.boards.restore(project, before),
+                (_, None) => {}
+            }
+            released
         })();
         let is_error = result.is_err();
         let result = match result {

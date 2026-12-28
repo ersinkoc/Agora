@@ -136,6 +136,7 @@ type Cause = (String, usize, &'static str);
 
 /// A refused check whose machine never took the flow, in what the leader is told; the card says `refused`.
 const UNTAKEN: &str = "untaken";
+const NOT_ALLOWED: &str = "not_allowed";
 
 /// A project and a flow's hash.
 type Key = (String, [u8; 32]);
@@ -252,6 +253,8 @@ pub struct Standing {
     seen: BTreeMap<Key, Seen>,
     /// t-15829: the flows paused because the machine of a check never took them.
     untaken: std::collections::BTreeSet<Key>,
+    /// t-16033: the flows paused because the machine of a give no longer allowed it.
+    not_allowed: std::collections::BTreeSet<Key>,
     owed: Vec<Owed>,
 }
 
@@ -329,6 +332,9 @@ fn text(cause: &Cause) -> String {
         UNTAKEN => {
             "the machine of a check did not take the flow as it was started; it may not trust the device the flow was started on"
         }
+        NOT_ALLOWED => {
+            "the machine of its agent no longer lets the flow give the task there; its settings may not allow flows now"
+        }
         _ => "the machine or the board refused its next step",
     };
     format!(
@@ -352,10 +358,15 @@ impl Standing {
         let Some(mut cause) = cause(flow, rt) else {
             self.seen.remove(&key);
             self.untaken.remove(&key);
+            self.not_allowed.remove(&key);
             return None;
         };
-        if cause.2 == "refused" && self.untaken.contains(&key) {
+        if cause.2 != "refused" {
+            self.not_allowed.remove(&key);
+        } else if self.untaken.contains(&key) {
             cause.2 = UNTAKEN;
+        } else if self.not_allowed.contains(&key) {
+            cause.2 = NOT_ALLOWED;
         }
         let fresh = || Seen {
             cause: cause.clone(),
@@ -397,11 +408,17 @@ impl Standing {
         self.untaken.insert((project.to_string(), sha256));
     }
 
+    /// t-16033: the run was paused as refused because the machine of its give no longer allowed it: the leader is told that.
+    pub fn not_allowed(&mut self, project: &str, sha256: [u8; 32]) {
+        self.not_allowed.insert((project.to_string(), sha256));
+    }
+
     /// This flow holds no card, so it stands still for nothing.
     pub fn clear(&mut self, project: &str, sha256: [u8; 32]) {
         let key = (project.to_string(), sha256);
         self.seen.remove(&key);
         self.untaken.remove(&key);
+        self.not_allowed.remove(&key);
     }
 
     /// Keeps only the flows in force.
@@ -409,6 +426,8 @@ impl Standing {
         self.seen
             .retain(|(project, sha256), _| in_force(project, sha256));
         self.untaken
+            .retain(|(project, sha256)| in_force(project, sha256));
+        self.not_allowed
             .retain(|(project, sha256)| in_force(project, sha256));
     }
 

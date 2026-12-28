@@ -3169,6 +3169,50 @@ impl Hub {
         }
     }
 
+    /// t-16033: the machine of `agent` gives `task` back because the flow may no longer give it there (its `flow` policy, the agent's mode,
+    /// the device the flow was started on): nobody said no to the card. The run that gave it stands at that give again, paused as refused,
+    /// and the owner enabling the flow gives it once more. Set in the boards only: the caller stores it with the card's release, or puts
+    /// the boards back. A review is given to the next reviewer by the run itself (t-15675); a run past its end is left to the runner.
+    /// Returns the flow whose run it was.
+    pub(super) fn pause_at_untyped_give(
+        &self,
+        project: &str,
+        task: &str,
+        agent: &str,
+        now_ms: u64,
+    ) -> Option<[u8; 32]> {
+        let (kept, mut flow) = self
+            .boards
+            .flows(project)
+            .into_iter()
+            .find(|(kept, flow)| {
+                flow.run.state == FlowState::Enabled
+                    && flow.run.task.as_deref() == Some(task)
+                    && flow.run.given_agent.as_deref() == Some(agent)
+                    && now_ms < kept.expires_at_ms
+            })?;
+        let read = self.flow_read(project, &kept)?;
+        let run = flow.run.run.as_mut().filter(|r| r.paused.is_none())?;
+        if !agora_core::flow_run::give_again(&read.flow, run) {
+            return None;
+        }
+        run.paused = Some(agora_core::flow_run::Pause::Refused);
+        self.boards.set_flow(project, Some(flow));
+        Some(kept.sha256)
+    }
+
+    /// The run [`Self::pause_at_untyped_give`] paused is stored: said in the log, and to the leader at the next pass.
+    pub(super) fn paused_at_untyped_give(&self, project: &str, task: &str, sha256: [u8; 32]) {
+        crate::log_line!(
+            "flow: {project}: task {task}: its machine no longer allows the give (flow.policy_off); the run waits for the owner"
+        );
+        self.flow_gives
+            .standing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .not_allowed(project, sha256);
+    }
+
     /// t-15895: how long the machine of the reviewer that `run` waits for was not connected, since it got the review.
     fn reviewer_away(
         &self,
