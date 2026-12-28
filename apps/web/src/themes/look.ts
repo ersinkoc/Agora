@@ -149,6 +149,7 @@ export const noExtras = (): LookExtras => ({ regions: {}, terminal: {}, syntax: 
 export const FLOOR = {
   danger: 'danger', 'on-danger': 'danger', 'diff-removed': 'diff-removed',
   'approval-card': 'approval-card', approval: 'approval-card', 'focus-ring': 'focus-ring', focus: 'focus-ring',
+  'needs-fill': 'needs-you', 'on-needs': 'needs-you',
   'needs-you': 'needs-you', attention: 'needs-you', 'plugin-marker': 'plugin-marker',
 } as const satisfies Record<string, string>;
 export type FloorItem = (typeof FLOOR)[keyof typeof FLOOR];

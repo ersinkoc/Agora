@@ -222,6 +222,14 @@ describe('format 2', () => {
     }
   });
 
+  it.each(['needs-fill', 'on-needs'])('reserves %s for the answer in both file formats', (name) => {
+    const tokens = { [name]: '#000000' };
+    expect(issues(readTheme({ 'agora-theme': 1, name: 'Test', scheme: 'dark', tokens })))
+      .toContainEqual({ code: 'floor', field: `tokens.${name}`, item: 'needs-you' });
+    expect(issues(readTheme(v2({ dark: { tokens } }))))
+      .toContainEqual({ code: 'floor', field: `dark.tokens.${name}`, item: 'needs-you' });
+  });
+
   it('refuses a theme that sets what no theme can change, saying why', () => {
     const cases: [Record<string, unknown>, string, string][] = [
       [{ dark: { tokens: { danger: '#ff0000' } } }, 'dark.tokens.danger', 'danger'],

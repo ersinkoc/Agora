@@ -1,3 +1,4 @@
+import { DropMenu, PictureChoice } from './Choices';
 import { useState, type ReactNode } from 'react';
 import { GitHubDraftEditor } from '../ProjectGitHubDrafts';
 import { t } from '../../i18n';
@@ -85,6 +86,8 @@ function Groups({ by, onBy }: { by: Group; onBy: (g: Group) => void }) {
 }
 
 export function KitGallery() {
+  const [scheme, setScheme] = useState<'dark' | 'light'>('dark');
+  const [group, setGroup] = useState<'agent' | 'column' | 'machine'>('column');
   const [by, setBy] = useState<Group>('machine');
   const [notify, setNotify] = useState(true);
   const [free, setFree] = useState(true);
@@ -106,6 +109,15 @@ export function KitGallery() {
             <Button key="back" variant="soft">{t('board-review-return')}</Button>,
             <Button key="yes" variant="tint">{t('board-review-accept')}</Button>,
           ]} />
+      </Section>
+      <Section title={t('theme-label')}>
+        <PictureChoice label={t('theme-label')} value={scheme} onChange={setScheme}
+          items={(['dark', 'light'] as const).map(value => ({
+            value, label: t(`theme-${value}`),
+            picture: <span data-theme={value} className="kit-gallery__scheme"><i /><i /><i /></span>,
+          }))} />
+        <Row><DropMenu label={t('board-group-label')} value={group} onChange={setGroup}
+          items={(['column', 'agent', 'machine'] as const).map(value => ({ value, label: t(`board-group-${value}`) }))} /></Row>
       </Section>
       <Section title={t('kit-states')}>
         <Row>

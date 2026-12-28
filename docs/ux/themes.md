@@ -232,6 +232,7 @@ that sets any of these, by these names anywhere in it, is refused with the reaso
 | Name in a file | What it is |
 | --- | --- |
 | `danger`, `on-danger` | The one red for errors and danger, and its label (`--danger`, `--on-danger`) |
+| `needs-fill`, `on-needs` | Only a button answering “Needs you” uses this fixed amber fill (`#fbbf24`) and ink (`#1c1300`) |
 | `diff-removed` | The removed-line colour (the same red) |
 | `approval-card`, `approval` | A request from an agent: its frame, colours and text, and the action it asks about |
 | `focus-ring`, `focus` | The focus ring |

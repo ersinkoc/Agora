@@ -92,6 +92,7 @@ An agent's effort is **Efor** wherever it is shown.
   above (in a chat, a quote stands on its own ground, and what a failed tool call printed on the danger tint, ADR-0138 Amendment A). A soft tint of a state colour is allowed as the background of the thing in that state,
   and a soft tint of a project's colour as the background of the head card in project-first view (ADR-0113).
 - **One meaning per colour** (ADR-0102). Amber means only "needs you" (plus the quota warning sign, with its triangle and percentage).
+  Only a button answering “Needs you” uses the fixed `--needs-fill` (#fbbf24) and `--on-needs` (#1c1300), with an edge in `--state-needs-you` (ADR-0024 E).
   Red is the one **danger** role (`--danger`, the fixed `--diff-removed`, never a theme colour): a failed agent, errors shown to the
   person, deleted files and lines, destructive actions (Forget, Remove, Delete, a destructive dialog's primary button) and acting without
   asking (the risk sign, an Allow that lets an agent act without asking, a switch that turns it on). The accent is the brand: selection,

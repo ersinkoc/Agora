@@ -160,6 +160,11 @@ describe('widget kit colours (ADR-0102)', () => {
         for (const r of ROLES) for (const [name, c] of [[r, d.fg[r]], ['text', t.text], ['text-muted', t['text-muted']]] as const) {
           expect(at(c, d.tint[r]), `${theme.id}: ${name} on tint-${r}`).toBeGreaterThanOrEqual(4.5);
         }
+        expect(uses(".kit-picture[aria-checked='true']", 'box-shadow')).toBe('accent');
+        expect(uses('.kit-picture__tick', 'background')).toBe('accent');
+        expect(uses('.kit-picture__tick', 'color')).toBe('on-accent');
+        expect(at(t['on-accent'], t.accent)).toBeGreaterThanOrEqual(3);
+        for (const s of SURFACES) expect(at(t.accent, t[s])).toBeGreaterThanOrEqual(3);
         expect(at(value(tokensCss, 'on-needs'), value(tokensCss, 'needs-fill'))).toBeGreaterThanOrEqual(4.5);
         for (const s of SURFACES) expect(at(d.fg.needs, t[s])).toBeGreaterThanOrEqual(3);
         for (const n of ['violet', 'teal', 'sky', 'slate'] as const) {

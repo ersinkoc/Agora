@@ -359,6 +359,8 @@
     {"id": "gallery.kit-soft", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit] .kit-btn--soft"},
     {"id": "gallery.kit-tint", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit] .kit-btn--tint"},
     {"id": "gallery.kit-need", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit] .kit-btn--need"},
+    {"id": "gallery.kit-picture", "steps": [{"hash": "#/gallery"}, {"click": "[data-kit] .kit-picture:last-child"}], "expect": "[data-kit] .kit-picture:last-child[aria-checked=true] .kit-picture__tick"},
+    {"id": "gallery.kit-drop", "steps": [{"hash": "#/gallery"}, {"click": "[data-kit] .kit-drop"}], "expect": "[role=menuitemradio][aria-checked=true]"},
     {"id": "gallery.kit-meter", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit] [role=meter][aria-valuenow='86'] [data-level=high]"},
     {"id": "gallery.kit-segments", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit] [role=progressbar][aria-valuenow='3']:has-text('3/5')"},
     {"id": "gallery.kit-priority", "steps": [{"hash": "#/gallery"}], "expect": "[data-kit] .kit-priority[data-level='4']"},
