@@ -714,8 +714,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   screen (`terminal/ended.rs`, `EndedOutput::keep`) to panic, its entry would keep the emulator, not a copy, until the agent runs again
   or 24 hours pass, for at most 16 agents.
 - **`hub_dial`'s `a_message_between_agents_on_one_machine_reaches_the_hub_and_a_window_on_its_own`** (Windows, AERO, 2026-12-25). Red once
-  beside the file's other tests on all 16 cores: "did not reach the hub within 2 s"; green 19 of 19 alone and in 5 whole runs of the file.
-  That it was only load is a reading, not proven.
+  beside the file's other tests on all 16 cores ("did not reach the hub within 2 s"); green 19/19 alone and 5/5 whole runs. Now reports
+  line, elapsed, the 2 s limit (against the 1 s window slack) and load on timeout.
 - **Windows waits under load** (t-13262, t-15337). Why the terminal echo exceeded 2 s and four fork launches exceeded 10 s is unknown.
 
 - **`a_short_notice_left_in_the_box_gets_its_enter_once_it_is_seen_whole` in `mesh_notice.rs`** waited 30 s for two tries that leave
@@ -754,10 +754,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the bar, right after the window went from 1440 to 800 px; the log ends at "scrolling into view if needed"). Not seen again: 48 trials of
   that moment on macOS with the processor slowed up to 20x (at most 0.94 s, 11 to 13 layouts, no loop; 0.3.98 did the same work) and 38
   whole runs on two Linux machines. If it recurs, the line before the error says whether the page answered and drew (`docs/design/testing.md`).
-- The shared 20 s wait in `crates/agora/tests/hub_dial.rs` failed once on gmktec under heavy load (`e4ce46439`).
-  The caller was not recorded. On blackview (t-13417), four concurrent copies of the whole file on three CPUs
-  passed 56/56 each (224 checks, one test thread per copy). That gives only four trials per caller.
-  Record the caller and load if it returns. Start delays were traced to manifest reloads (`c4263d047`, t-10929).
+- The shared 20 s wait in `crates/agora/tests/hub_dial.rs` failed once on gmktec under heavy load (`e4ce46439`) without a recorded caller.
+  Now reports caller line, elapsed, 20 s limit and load if it recurs.
   The adapter flood and cancellation tests were fixed in `3ddf8b051` and `6623e6311`. The separate restore drill
   measured 0.5 s unloaded and 2.4–2.8 s with eight busy processes. A starved core can miss the approved 5 s target.
   Keep that target (the maintainer, 2026-12-16).

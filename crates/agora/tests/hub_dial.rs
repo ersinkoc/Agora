@@ -348,10 +348,25 @@ impl Hubside {
     }
 }
 
+fn load_note() -> String {
+    agora_platform::load_average_1m().map_or_else(|| "unknown".into(), |l| format!("{l:.2}"))
+}
+
+#[track_caller]
 fn wait(what: &str, mut ok: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let start = Instant::now();
+    let limit = Duration::from_secs(20);
+    let end = start + limit;
+    let caller = std::panic::Location::caller();
     while !ok() {
-        assert!(Instant::now() < end, "timed out waiting for {what}");
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for {what} at {}:{} after {:.2?} (limit {limit:.0?}, load={})",
+            caller.file(),
+            caller.line(),
+            start.elapsed(),
+            load_note()
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -6403,11 +6418,17 @@ fn a_message_between_agents_on_one_machine_reaches_the_hub_and_a_window_on_its_o
     );
     assert_ne!(sent["isError"], true, "{sent}");
     // Nothing else happens on the node: the message alone must get there, well within the window's one second plus slack.
-    let end = Instant::now() + Duration::from_secs(2);
+    let start = Instant::now();
+    let limit = Duration::from_secs(2);
+    let end = start + limit;
     while posted().is_empty() {
         assert!(
             Instant::now() < end,
-            "the message between agents on one machine did not reach the hub within 2 s"
+            "the message between agents on one machine did not reach the hub at {}:{} after {:.2?} (limit {limit:.0?}, against 1 s window slack, load={})",
+            file!(),
+            line!(),
+            start.elapsed(),
+            load_note()
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -6434,7 +6455,14 @@ fn a_message_between_agents_on_one_machine_reaches_the_hub_and_a_window_on_its_o
             }
         }
     });
-    assert!(seen, "the window did not get the message live within 2 s");
+    assert!(
+        seen,
+        "the window did not get the message live at {}:{} after {:.2?} (limit {limit:.0?}, against 1 s window slack, load={})",
+        file!(),
+        line!(),
+        start.elapsed(),
+        load_note()
+    );
 }
 
 /// #1020, ADR-0103: a message sent before a window opens is in the window's snapshot. Agents message each other with no window open;
