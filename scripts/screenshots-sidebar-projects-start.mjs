@@ -35,7 +35,7 @@ let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 const shot = async (el, name) => { const path = join(out, name); await el.screenshot({ path }); console.log(path); };
 const spills = (el) => el.evaluate((e) => [e, ...e.querySelectorAll('*')].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX === 'visible'
-  && x.tagName !== 'INPUT' && !x.classList.contains('kit-avatar')).map((x) => `${x.tagName.toLowerCase()}.${[...x.classList].join('.')}`));
+  && x.tagName !== 'INPUT' && !x.matches('.kit-avatar, .state-ring, :has(> .kit-avatar:only-child), :has(> .state-ring:only-child)')).map((x) => `${x.tagName.toLowerCase()}.${[...x.classList].join('.')}`));
 const fits = async (el, what) => { const s = await spills(el); check(s.length === 0, `${what}: nothing spills sideways${s.length ? ` (${s.slice(0, 4).join(', ')})` : ''}`); };
 try {
   for (const theme of ['dark', 'light']) {

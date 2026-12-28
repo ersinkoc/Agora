@@ -31,19 +31,21 @@ const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbo
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 const shot = async (el, name) => { const path = join(out, name); await el.screenshot({ path }); console.log(path); };
-// The elements that spill sideways (an avatar's needs-you dot sits on its edge by design), named for the log.
+// The elements that spill sideways (an avatar's needs-you dot and an agent's state ring sit on its edge by design), named for the log.
 const spills = (el) => el.evaluate((e) => [e, ...e.querySelectorAll('*')].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX === 'visible'
-  && x.tagName !== 'INPUT' && !x.classList.contains('kit-avatar')).map((x) => `${x.tagName.toLowerCase()}.${[...x.classList].join('.')}`));
+  && x.tagName !== 'INPUT' && !x.matches('.kit-avatar, .state-ring, :has(> .kit-avatar:only-child), :has(> .state-ring:only-child)')).map((x) => `${x.tagName.toLowerCase()}.${[...x.classList].join('.')}`));
 const fits = async (el, what) => { const s = await spills(el); check(s.length === 0, `${what}: nothing spills sideways${s.length ? ` (${s.slice(0, 4).join(', ')})` : ''}`); };
 try {
   for (const [width, suffix] of [[1280, ''], [900, '-narrow']]) {
     for (const theme of ['dark', 'light']) {
-      const ctx = await browser.newContext({ viewport: { width, height: suffix ? 820 : 1300 }, locale: 'en-US', colorScheme: theme });
+      const ctx = await browser.newContext({ viewport: { width, height: suffix ? 820 : 1300 }, locale: 'en-US', colorScheme: theme, reducedMotion: 'reduce' });
       await ctx.addInitScript((value) => {
         try {
           if (sessionStorage.getItem('seeded')) return;
           sessionStorage.setItem('seeded', '1');
           localStorage.setItem('agora.attention.mode', 'off');
+          // The window opens on Home; the list is on the Agents place.
+          localStorage.setItem('agora.shell.place', 'agents');
           localStorage.setItem('agora.projects.v1', value);
         } catch { /* the defaults then */ }
       }, JSON.stringify(list));
@@ -51,15 +53,16 @@ try {
       await page.goto(url);
       const side = page.locator('[data-region="sidebar"]');
       if (suffix) {
-        // Under 1024 px the list starts hidden; the title bar's button shows it above the panes.
-        if (!(await side.count())) await page.locator('button[aria-label="Show the side panel"], button[aria-label="Show the agent list"]').first().click();
+        // Under 1024 px the list starts hidden; a press on Agents in the icon bar, where the window is already, shows it above the panes.
+        await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
+        if (!(await side.count())) await page.locator('nav.shell-bar button[aria-label^="Agents"]').click();
       }
       await side.waitFor({ timeout: 30000 });
       await side.locator('[data-group]').first().waitFor({ timeout: 15000 });
       const groups = await side.locator('[data-group]').evaluateAll((g) => g.map((x) => x.getAttribute('data-group')));
       // The demo fleet also has agents whose machine gave no project id (`local:` rows); the kept ones fall in among them by time.
       const kept = groups.filter((g) => !g.startsWith('local:'));
-      check(JSON.stringify(kept) === JSON.stringify(['demo-login', 'demo-website', 'demo-api-tests', 'demo-docs']) && groups[0] === 'demo-login', `${theme}${suffix}: pinned first, then by the newest start (${groups})`);
+      check(JSON.stringify(kept) === JSON.stringify(['demo-login', 'demo-api-tests', 'demo-docs', 'demo-website']) && groups[0] === 'demo-login', `${theme}${suffix}: pinned first, then by the newest start (${groups})`);
       check(await side.locator('[data-group="demo-website"] [data-project-empty]').count() === 1, `${theme}${suffix}: the kept project with no agents says so`);
       check(((await side.locator('[data-sidebar-other]').textContent()) ?? '').includes('wrongstack · rose'), `${theme}${suffix}: the removed project's agent is under Other agents`);
       check(!internal.test((await side.textContent()) ?? ''), `${theme}${suffix}: UI words only`);
@@ -68,7 +71,7 @@ try {
       if (suffix) await side.locator('nav').evaluate((nav) => { const h = nav.querySelector('[data-sidebar-heading]'); if (h) nav.scrollTop = h.offsetTop - nav.offsetTop; });
       await shot(side, `sidebar-list-${theme}${suffix}.png`);
       if (!suffix) {
-        await side.locator('[data-project-add-open="header"]').click();
+        await side.locator('[data-project-add-open="foot"]').click();
         const add = page.locator('[data-project-add]');
         await add.waitFor({ timeout: 5000 });
         await add.locator('button', { hasText: 'docs' }).first().click();

@@ -51,7 +51,7 @@ try {
     } else check(true, `${theme}: every tab fits, no "more" button`);
     const strip = page.locator('.pane-bar').first();
     if (!checkOnly) await strip.screenshot({ path: join(out, `pane-tabs-strip-${theme}.png`) });
-    const back = page.locator('.tab-strip .pane-tab[aria-selected="false"]').first();
+    const back = page.locator('.tab-strip .pane-tab[aria-selected="false"]:not([data-cut])').first();
     if (await back.count()) {
       await back.hover();
       await page.waitForTimeout(200);
