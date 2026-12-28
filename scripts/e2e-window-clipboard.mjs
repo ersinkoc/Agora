@@ -43,7 +43,11 @@ document.querySelector('#copy').onclick = async () => {
       const copy = page.getByRole('button', { name: 'Copy' });
       await copy.click();
       await page.waitForFunction(() => document.querySelector('output')?.textContent === 'copied');
-      assert.equal(await copy.evaluate((el) => el === document.activeElement), true);
+      if (engine === 'webkit' && process.platform === 'darwin') {
+        console.log(`SKIP ${engine} ${scheme} Copy button focus: macOS WebKit does not focus a button on click`);
+      } else {
+        assert.equal(await copy.evaluate((el) => el === document.activeElement), true);
+      }
       await page.locator('#paste').focus();
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+v' : 'Control+v');
       await page.waitForFunction((expected) => document.querySelector('#paste')?.value === expected, text);
