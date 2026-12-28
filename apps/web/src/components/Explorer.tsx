@@ -56,8 +56,8 @@ import { figureShortWords, figureTitle, staleResources } from '../net/agentResou
 import './agentTree.css';
 import { AgentFace } from './agentFaces';
 import { ViewMenu } from './ViewMenu';
-import { drawsOwnDesign, rowView, tileColumns, useListView, useTableSort, useWorkingDetail } from '../net/listView';
-import { inTableOrder, TableHead } from './AgentTable';
+import { drawsOwnDesign, rowView, tileColumns, useListView, useWorkingDetail } from '../net/listView';
+import { TableHead, TableRows } from './AgentTable';
 
 const LARGE_FLEET = 120;
 /** How many tiles stand side by side in `viewport` as wide as it is now; 1 while the list shows no tiles. */
@@ -204,7 +204,6 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const rowWindow = { viewport, current, windowed };
   const columns = useTileColumns(viewport, listView === 'tiles');
   const tileWindow = { ...rowWindow, columns };
-  const sort = useTableSort();
   const foldedKeys = useFoldedGroups();
   // A search opens every group, so a fold kept from another day hides no result; what is folded during it is its own and goes with it.
   const searching = filter.trim() !== '';
@@ -394,7 +393,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
       {...(gives ? { give: gives } : {})} {...(sheet ? { sheet: true } : {})}
       onLess={() => lessOf(a, place, true)} onGone={() => { if (!sheet) lessOf(a, place, false); }} onDone={() => lessOf(a, place, false)} /> : undefined;
-    return <li key={a.id} data-helper={listView === 'tiles' ? undefined : depth || undefined} className={depth === 0 || listView === 'tiles' ? undefined : depth === 1 ? 'relative ms-4' : 'relative ms-8'}>
+    return <li key={a.id} data-wide={(back && !sheet) || isNaming(a.id, place) || undefined} data-helper={listView === 'tiles' ? undefined : depth || undefined} className={depth === 0 || listView === 'tiles' ? undefined : depth === 1 ? 'relative ms-4' : 'relative ms-8'}>
     <div className="group relative flex items-center">
     {back && !sheet ? back
     : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
@@ -536,7 +535,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         <div className="ide-group__head flex items-center gap-2 px-2 py-1 font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-xs font-normal text-muted">{waiting.length}</span></div>
         <div className="ide-group__body"><ExplorerRows {...tileWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, 'waiting')} /></div>
       </section>}
-      {table && <ExplorerRows {...rowWindow} items={inTableOrder(tableRows, sort, work)} idOf={agentId} renderRow={a => agentRow(a, 0)} />}
+      {table && <TableRows agents={tableRows} work={work}>{(rows) => <ExplorerRows {...rowWindow} items={rows} idOf={agentId} renderRow={a => agentRow(a, 0)} />}</TableRows>}
       {table && tableStopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
         <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
         <ExplorerRows {...rowWindow} items={tableStopped} idOf={agentId} renderRow={stoppedRow} />

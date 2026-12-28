@@ -2,7 +2,7 @@
 // t-15603: the Agents list's views. What Classic says is still said by Card, a view is chosen in the list, and a chosen design is never lost.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { AgentResourcesV } from '../net/agentResources';
@@ -189,6 +189,43 @@ describe('Table', () => {
     press('agent');
     expect(order()).toEqual(['idle', 'ask', 'work']);
     expect(JSON.parse(localStorage.getItem(LIST_VIEW_KEY)!)).toEqual({ v: 1, view: 'table', sort: 'agent' });
+  });
+
+  it('keeps its order while the pointer or the keyboard is in the rows, and is in order again when they leave', () => {
+    vi.useFakeTimers();
+    try {
+      chooseListView('table');
+      const busy = (...cpu: number[]) => show(many.slice(0, cpu.length).map((a, i) => ({ ...a, resources: { ...resources, cpuPermille: cpu[i]! } })));
+      busy(50, 700);
+      if (head('cpu').getAttribute('aria-pressed') !== 'true') press('cpu');
+      if (!head('cpu').textContent?.includes('highest')) press('cpu');
+      expect(order()).toEqual(['work', 'ask']);
+      const over = (type: string, pointerType: string, relatedTarget: Element) => act(() => {
+        const e = new MouseEvent(type, { bubbles: true, relatedTarget }); Object.defineProperty(e, 'pointerType', { value: pointerType });
+        row('ask').dispatchEvent(e); });
+      over('pointerover', 'mouse', document.body);
+      busy(900, 700);
+      expect(order()).toEqual(['work', 'ask']);
+      // One that starts meanwhile stands last.
+      busy(900, 700, 990);
+      expect(order()).toEqual(['work', 'ask', 'idle']);
+      over('pointerout', 'mouse', document.body);
+      expect(order()).toEqual(['idle', 'ask', 'work']);
+      // A finger's click comes after it has left, so its order stays a moment longer.
+      over('pointerover', 'touch', document.body);
+      busy(900, 999, 990);
+      over('pointerout', 'touch', document.body);
+      expect(order()).toEqual(['idle', 'ask', 'work']);
+      act(() => vi.advanceTimersByTime(700));
+      expect(order()).toEqual(['work', 'idle', 'ask']);
+      act(() => row('ask').focus());
+      busy(999, 10, 20);
+      expect(order()).toEqual(['work', 'idle', 'ask']);
+      // A press on a head orders at once.
+      press('agent');
+      expect(order()).toEqual(['idle', 'ask', 'work']);
+      act(() => row('ask').blur());
+    } finally { vi.useRealTimers(); }
   });
 
   it('keeps the menu of a row and its More', () => {

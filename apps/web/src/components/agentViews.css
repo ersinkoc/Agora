@@ -35,7 +35,7 @@
 /* Tiles: the list lays them side by side; each is one press. */
 [data-columns] { gap: 6px; }
 [data-columns] > li { min-width: 0; }
-[data-columns] > li:has([data-agent-naming], .ide-card-back) { grid-column: 1 / -1 !important; }
+[data-columns] > li[data-wide] { grid-column: 1 / -1 !important; }
 .agent-tile { display: grid; min-width: 0; flex: 1; gap: 3px; align-content: start; }
 .agent-tile__context { display: flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: var(--text-12); font-weight: 400; }
 .agent-tile__context > :first-child { flex: 1; }

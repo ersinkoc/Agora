@@ -219,7 +219,8 @@ and its menu has each view with a picture and a line about it (`components/ViewM
   three stand beside each other as the list is wide; a finger's screen has fewer, so ⋯ has its room.
 - **Table:** no groups, one agent a line, in columns as far as the width goes: agent, state, time, context, task, model, machine, processor,
   files. A press on a head sorts by it, the highest, the newest or who needs you first (names from A), with the arrow down; a second press
-  turns it, with the arrow up. What an agent does not say stands last both ways. Above it stand the number of agents and the counts of the
+  turns it, with the arrow up. What an agent does not say stands last both ways. While the
+  pointer or the keyboard is in the rows the order stays, so no reading puts another agent under a press; it is made anew when they leave. Above it stand the number of agents and the counts of the
   group heads. The tabs that group the list are not shown.
 - **Working agents in detail:** an on/off of its own in the menu, for Line and Card: agents at work are drawn as in Detailed, the others as
   the view has them. It is not offered with a card design, which is never drawn over.
