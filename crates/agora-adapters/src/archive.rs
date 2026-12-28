@@ -236,7 +236,8 @@ fn plain_parts(path: &Path) -> Option<Vec<&str>> {
     (!parts.is_empty()).then_some(parts)
 }
 
-/// Writes the one plain file `cmd` (a relative path, `/`-separated) of the gzip-compressed tar `archive` to `out`, at most
+/// Writes the one plain file `cmd` (a relative path, `/`-separated; `./name`, as the signed lists write it, is `name`) of the
+/// gzip-compressed tar `archive` to `out`, at most
 /// `max_program` bytes of it. Every entry is checked before the walk ends (see the module docs); on any refusal what was written
 /// to `out` must be thrown away by the caller.
 pub fn extract_program(
@@ -245,8 +246,11 @@ pub fn extract_program(
     out: &mut impl Write,
     max_program: u64,
 ) -> Result<u64, ArchiveError> {
-    let wanted: Vec<&str> = cmd.split('/').filter(|p| !p.is_empty()).collect();
-    if wanted.is_empty() || wanted.iter().any(|p| *p == "." || *p == "..") {
+    let wanted: Vec<&str> = cmd
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    if wanted.is_empty() || wanted.contains(&"..") {
         return Err(ArchiveError::UnsafePath);
     }
     // Seen after any error, however the tar reader wraps it.
@@ -483,6 +487,48 @@ mod tests {
         assert_eq!(
             take(&tar_gz(&[file("./pkg/agent", b"ok")]), "pkg/agent", 1024).unwrap(),
             b"ok"
+        );
+    }
+
+    /// The signed lists write the program as `./name`: the same file as `name`, as in an entry's own name. Nothing else is let in.
+    #[test]
+    fn a_dot_folder_in_the_wanted_path_is_no_name() {
+        for (entry, cmd) in [
+            ("agent", "./agent"),
+            ("./agent", "agent"),
+            ("./agent", "./agent"),
+            ("a/b", "a/./b"),
+            ("a/./b", "./a/b"),
+        ] {
+            assert_eq!(
+                take(&tar_gz(&[file(entry, b"ok")]), cmd, 1024).as_deref(),
+                Ok(&b"ok"[..]),
+                "{entry} as {cmd}"
+            );
+        }
+        for bad in ["./../agent", "a/./../agent", "..", ".", "./", ""] {
+            assert_eq!(
+                take(&tar_gz(&[file("agent", b"ok")]), bad, 1024),
+                Err(ArchiveError::UnsafePath),
+                "{bad}"
+            );
+        }
+        // Two spellings of one file leave it open which is meant.
+        for other in ["./agent", ".//agent"] {
+            assert_eq!(
+                take(
+                    &tar_gz(&[file("agent", b"good"), file(other, b"evil")]),
+                    "./agent",
+                    1024
+                ),
+                Err(ArchiveError::Duplicate),
+                "{other}"
+            );
+        }
+        // A backslash is no separator here.
+        assert_eq!(
+            take(&tar_gz(&[file("a/b", b"ok")]), ".\\a\\b", 1024),
+            Err(ArchiveError::Missing)
         );
     }
 

@@ -199,6 +199,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   before its numbers are kept; a file system that keeps no time of making and gives the old file number again; an ended agent whose row
   stands on the same path as a running one of the new project (both rows name the folder by its path, so its files are shown for both);
   a link in the place of a folder with neither Git nor a project file, that leads to another such folder (t-15664).
+- **Two spellings an agent package's `.tar.gz` is still refused for** (by reading, no listed package known to need them). A `cmd` with
+  backslashes (`.\pkg\tool.exe`, as the converter writes Windows entries) finds nothing in a `.tar.gz`
+  (`archive_program_missing`). And an archive made with `tar -C dir .` holds an entry named only `./` for the folder itself, which the
+  spec refuses as `archive_unsafe_path`: harmless, but then the whole package cannot be installed.
 - **A WrongStack conversation held by a run outside Agora can still be picked** (ADR-0154 Amendment A, t-15493). The node
   refuses a conversation its own agents hold or are loading, but looks for no sign of a `wstack` started by hand on the same
   conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session

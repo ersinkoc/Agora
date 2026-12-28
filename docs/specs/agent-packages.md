@@ -202,7 +202,8 @@ typing at. Code: `crates/agora-adapters/src/agent_install.rs` (the logic, with t
    any link leads out of it (`archive_unsafe_path`), when the program is a link, a folder or a special file (`archive_not_a_file`),
    appears twice (`archive_duplicate`), is missing (`archive_program_missing`) or larger than the reader's bound
    (`archive_too_large`), when more than 100 000 entries or 800 MiB of inflated bytes would be walked (`archive_too_much`), and when
-   it is not a gzip-compressed tar (`archive_unreadable`). A leading `./` in the archive's names is no name. For an `archive-tree` entry
+   it is not a gzip-compressed tar (`archive_unreadable`). A `.` folder, in the archive's names or in `cmd`
+   (`./name`), is no name; what a person signs holds `cmd` as the list spells it. For an `archive-tree` entry
    (ADR-0142 Amendment C) the same pass writes every listed file under `root` (`archive::extract_tree`): every whole-archive check
    above holds, a device, FIFO or other special entry anywhere refuses it (`archive_not_a_file`), every entry under `root` but a
    folder must be listed (`archive_unlisted`: what a vendor adds after the review stops the install), and a listed file must be a

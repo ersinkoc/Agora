@@ -517,6 +517,27 @@ fn the_program_a_tar_gz_names_is_installed_and_verified() {
     nothing_live(&home, "none");
 }
 
+/// A `cmd` with a leading `.` folder (`./fake-agent-1.2.3/bin/fake-agent`, as the signed lists spell the programs of Cursor, Amp and
+/// Autohand) installs like any other, and the action a person signs names it as the list does.
+#[test]
+fn a_cmd_with_a_leading_dot_folder_installs_and_is_signed_as_listed() {
+    const CMD: &str = "./fake-agent-1.2.3/bin/fake-agent";
+    let home = Home::new();
+    let body = tar_gz(&[("fake-agent-1.2.3/bin/fake-agent", &bytes(GOOD))]);
+    let mut o = Opts::new("1.2.3", "");
+    o.sha = hex(digest::digest(&digest::SHA256, &body).as_ref());
+    o.cmd = Some(CMD);
+    o.url = TAR_GZ;
+    let p = plan(&list(&o), "fake-agent", o.platform, &home.0).unwrap();
+    assert_eq!(action(&p, "n1", 3).archive_path, CMD);
+    let done = run_archive(&home, &body, CMD).unwrap();
+    assert_eq!(
+        std::fs::read(done.dir.join(program())).unwrap(),
+        bytes(GOOD)
+    );
+    assert!(launcher(&home).exists());
+}
+
 #[test]
 fn a_crafted_or_wrong_archive_installs_nothing() {
     let good = bytes(GOOD);
