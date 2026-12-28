@@ -1,0 +1,17 @@
+{
+  "checks": [
+    "six characters, 30 agents and exact 16/24/40 pixel samples",
+    "all characters, states, display modes, download links and keyboard focus",
+    "dark/light desktop and phone screenshots, no horizontal overflow",
+    "manual pause and OS reduced-motion preference stop animation",
+    "12 SVGs below 1 KB with no embedded or remote content; exported animation respects reduced motion",
+    "no browser errors or failed local asset requests"
+  ],
+  "browser": "159.0.8154.113",
+  "screenshots": [
+    "preview-1440-dark.webp",
+    "preview-1440-light.webp",
+    "preview-390-dark.webp",
+    "preview-390-light.webp"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "characters": [
+    {
+      "id": "visor",
+      "emoji": "🤖",
+      "svg": "svg/visor.svg",
+      "working": "svg/visor-working.svg"
+    },
+    {
+      "id": "pilot",
+      "emoji": "🧑‍🚀",
+      "svg": "svg/pilot.svg",
+      "working": "svg/pilot-working.svg"
+    },
+    {
+      "id": "scout",
+      "emoji": "👾",
+      "svg": "svg/scout.svg",
+      "working": "svg/scout-working.svg"
+    },
+    {
+      "id": "orb",
+      "emoji": "🛸",
+      "svg": "svg/orb.svg",
+      "working": "svg/orb-working.svg"
+    },
+    {
+      "id": "console",
+      "emoji": "💻",
+      "svg": "svg/console.svg",
+      "working": "svg/console-working.svg"
+    },
+    {
+      "id": "spark",
+      "emoji": "✨",
+      "svg": "svg/spark.svg",
+      "working": "svg/spark-working.svg"
+    }
+  ]
+}

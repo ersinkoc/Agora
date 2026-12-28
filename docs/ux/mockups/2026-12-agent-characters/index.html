@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="tr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ajan karakterleri · Taslak</title>
+  <link rel="stylesheet" href="../../../../apps/web/src/design/tokens.css">
+  <link rel="stylesheet" href="preview.css">
+</head>
+<body>
+  <main>
+    <header>
+      <div><p class="eyebrow">KARAKTER ATÖLYESİ / 01</p><h1>Ekibin bir yüzü olsun.</h1><p class="intro">Altı küçük karakter. Aynı ekip, biraz daha kişilik.</p></div>
+      <button id="theme" type="button" aria-pressed="false">Açık tema</button>
+    </header>
+    <section aria-labelledby="family-title">
+      <div class="section-head"><h2 id="family-title">Karakter ailesi</h2><span class="note">Rengi kadar, şekliyle de tanınır.</span></div>
+      <div id="family" class="family"></div>
+    </section>
+    <section class="workbench" aria-labelledby="workbench-title">
+      <div class="stage">
+        <div class="section-head"><h2 id="workbench-title">Bir karakter, her hâliyle</h2><span class="tag">Canlı önizleme</span></div>
+        <div id="hero" class="hero"></div>
+        <div class="stage-name"><strong id="chosen-name"></strong><span id="chosen-state" role="status" aria-live="polite"></span></div>
+        <div id="states" class="segments" role="group" aria-label="Örnek durum"></div>
+        <div class="motion-control"><input id="motion" type="checkbox" checked><label for="motion">Hareketi göster</label><span id="motion-note" class="note"></span></div>
+      </div>
+      <div class="contexts">
+        <h2>İhtiyaca göre bir görünüm</h2>
+        <div id="modes" class="segments" role="group" aria-label="Kimlik görünümü"></div>
+        <div id="context-list" class="context-list"></div>
+        <p class="note">Karakter kimliği anlatır. Dış halka durumu gösterir. İsim her görünümde yanında kalır.</p>
+        <div class="downloads"><a id="download-static" download>SVG indir ↗</a><a id="download-working" download>Hareketli SVG ↗</a></div>
+      </div>
+    </section>
+    <section aria-labelledby="scale-title">
+      <div class="section-head"><h2 id="scale-title">Küçükken de karakterli</h2><span class="note">Gerçek boyut · 16 / 24 / 40 px</span></div>
+      <div id="scales" class="scales"></div>
+    </section>
+    <section aria-labelledby="fleet-title">
+      <div class="section-head"><h2 id="fleet-title">30 ajan bir arada</h2><span class="note">Aynı ailedeki ajanı adı ve numarası ayırır.</span></div>
+      <div id="fleet" class="fleet"></div>
+    </section>
+    <details><summary>GPT Image ile ilk çizim</summary><p class="note">SVG ailesinin görsel referansı. Ürün için hazırlanan küçük dosyalar yukarıda.</p><img class="concept" src="concept.webp" alt="Altı özgün robot kafa karakterinin GPT Image konsept çizimi" loading="lazy"></details>
+    <footer>Görsel taslak · Uygulamaya henüz bağlanmadı · Hareket azaltma tercihini izler</footer>
+  </main>
+  <script src="characters.js"></script>
+  <script src="preview.js"></script>
+</body>
+</html>
