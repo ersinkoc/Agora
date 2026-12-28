@@ -1979,7 +1979,7 @@ same commit.
 | The window (`windowMain-*.js` and the chunks it imports, t-6575), gzip: loaded at once with a session, else behind the sign-in screen | 776,000 (761,000 until 2026-12-19, 732,000 until the t-6760 follow-up) | in the entry | in the entry | in the entry |
 | A window opened with a session: the entry and the window, gzip | 987,000 (972,000 until 2026-12-19, 935,000 until the t-6760 follow-up, t-6575 before) | 868,735 | 1,036,271 | 1,058,413 |
 | Office and its renderer (`Office-*.js`, `OfficeRenderer-*.js` and their static imports outside the window, counted once), gzip. Only 3D asks for the renderer | 221,000 (213,000 until the t-6760 follow-up) | 192,644 | 196,320 | 203,704 |
-| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,890,000 (1,860,000 until 2026-12-25's ADR-0210 raise; 1,800,000 until 2026-12-20's Nightfall raise, t-12096; 1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
+| The whole `dist` as the binary embeds it (`crates/agora/build.rs`: raw deflate at level 9 where smaller) | 1,920,000 (1,890,000 until the new look, 2026-12-28; 1,860,000 until 2026-12-25's ADR-0210 raise; 1,800,000 until 2026-12-20's Nightfall raise, t-12096; 1,760,000 until 2026-12-19's Amendment C build; 1,620,000 until the shipped font, t-10263; 1,580,000 until the t-6760 follow-up, 1,660,000 until t-6517) | 1,377,090 | 1,556,635 | 1,586,500 |
 
 **Where to look first (2026-12-24, t-15178).** On tree `0279fdd0f4d6` the window's 37 chunks take 766,353 of
 776,000 gzip bytes. The embedded build has 14,268 bytes left. Check what must load at startup before adding to either.
@@ -2047,6 +2047,13 @@ unused groups of CSS brought it to 1,788,018 bytes. Adding 5 % to that measureme
 **The font without the weights nobody sees (t-15599, 2026-12-26).** The two Inter files held the weights 100 to 900, and the window
 draws 400 to 900. Cut to those, with every character kept, they went from 123,088 to 90,796 bytes. In Chromium at twice the pixel
 density, eight weights at five sizes in both themes came out the same pixel for pixel. The limit stays at 1,890,000.
+
+**Raised for the new look (2026-12-28).** Round 47 stood at 1,866,866 bytes as embedded. The look's parts are styles and words in two
+languages: with all of them it measures 1,889,621.
+A search for what the look leaves unused found under 1 KB: the styles without a user are the code colours' and the terminal's own
+names, and 13 texts of about 1.9 KB before packing. The component gallery and the demo's data (36 KB) stay in the program: the browser
+scripts open them on the files we ship, and without them the tests would run on another build than people get. The maintainer approved
+1,920,000 ("boyut evet", 2026-12-28, relayed by the project leader). It is a line to keep, not room to fill. The gzip budgets stay.
 
 **Raised for the pause of all agents and what waits beside it (ADR-0210, 2026-12-25).** With the pause's window part the whole app as
 embedded came to 1,862,367, 2,367 over 1,860,000; the part itself takes about 7,200: its dialog 2,186, its texts in two languages 1,788,
