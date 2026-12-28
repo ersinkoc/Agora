@@ -114,29 +114,30 @@ try {
     const opens = await page.evaluate(from => window.fixtureOpens.slice(from), prior);
     return { opens, hex: data.toString('hex') };
   };
+  const linkModifier = process.platform === 'darwin' ? 'Meta' : 'Control';
   const measure = (row, mod) => measureGesture(() => click(row, 3, mod));
   const one = url => ({ opens: [[url, '_blank', 'noopener,noreferrer']], hex: '' });
-  assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'));
+  assert.deepEqual(await measure(0, linkModifier), one('https://example.test/plain'));
   assert.deepEqual(await measure(1, 'Meta'), one('https://example.test/osc'));
   assert.deepEqual(await measure(0), { opens: [], hex: '' });
   await mark('~');
   await until(async () => (await rows.first().innerText()).includes('TRACKED'), 'mouse mode acknowledged');
-  const ordinary = await measure(2, 'Control');
+  const ordinary = await measure(2, linkModifier);
   assert.equal(ordinary.opens.length, 0);
   assert.ok(ordinary.hex.startsWith('1b5b3c'), `tracked non-link sent ${ordinary.hex}`);
   const plainClick = await measure(0);
   assert.equal(plainClick.opens.length, 0);
   assert.ok(plainClick.hex.startsWith('1b5b3c'), 'tracked plain click remains remote');
-  assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'), 'tracked plain address');
+  assert.deepEqual(await measure(0, linkModifier), one('https://example.test/plain'), 'tracked plain address');
   assert.deepEqual(await measure(1, 'Meta'), one('https://example.test/osc'), 'tracked OSC 8 link');
   const quiet = { opens: [], hex: '' };
   const localPress = async (row, action) => {
     await hover(row, 3);
-    await page.keyboard.down('Control');
+    await page.keyboard.down(linkModifier);
     await page.mouse.down();
     await action();
     await page.mouse.up();
-    await page.keyboard.up('Control');
+    await page.keyboard.up(linkModifier);
   };
   assert.deepEqual(await measureGesture(() => localPress(0, async () => {
     await tell('status', 'status updated', 'unrelated row updated');
@@ -148,19 +149,19 @@ try {
     await page.mouse.move(2, 2);
   })), quiet, 'release outside the terminal');
   assert.deepEqual(await measureGesture(() => localPress(0, async () => {
-    await page.keyboard.up('Control');
-    await page.keyboard.down('Control');
+    await page.keyboard.up(linkModifier);
+    await page.keyboard.down(linkModifier);
   })), quiet, 'modifier released before mouseup');
   assert.deepEqual(await measureGesture(() => localPress(0, async () => {
     await page.locator('.xterm-screen').dispatchEvent('pointercancel', { bubbles: true });
   })), quiet, 'pointer cancellation');
-  assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'), 'fresh press after cancellation');
+  assert.deepEqual(await measure(0, linkModifier), one('https://example.test/plain'), 'fresh press after cancellation');
   const addedModifier = await measureGesture(async () => {
     await hover(0, 3);
     await page.mouse.down();
-    await page.keyboard.down('Control');
+    await page.keyboard.down(linkModifier);
     await page.mouse.up();
-    await page.keyboard.up('Control');
+    await page.keyboard.up(linkModifier);
   });
   assert.deepEqual(addedModifier.opens, [], 'modifier added after a remote press');
   assert.match(addedModifier.hex, /^1b5b3c/);
@@ -171,13 +172,13 @@ try {
     await hover(0, 3);
     await page.mouse.down();
     await tell('untrack', 'UNTRACKED', 'mouse mode disabled');
-    await page.keyboard.down('Control');
+    await page.keyboard.down(linkModifier);
     await page.mouse.up();
-    await page.keyboard.up('Control');
+    await page.keyboard.up(linkModifier);
   });
   assert.deepEqual(disabledTracking.opens, [], 'a remote press stays remote after tracking is disabled');
   assert.match(disabledTracking.hex, /^1b5b3c/);
-  assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'), 'fresh press after disabling tracking');
+  assert.deepEqual(await measure(0, linkModifier), one('https://example.test/plain'), 'fresh press after disabling tracking');
   // t-5244 F2570/F2571: the address shown while the pointer is over a link is the one a Ctrl+click opens, whole, never the program's
   // own spelling of it.
   await page.locator('.xterm-helper-textarea').focus();
@@ -200,7 +201,7 @@ try {
     [2, 'https://login.bank.example.secure-session-verification-step-0001.account-review-and-confirmation.evil.test/'],
   ]) {
     assert.deepEqual(await until(() => shownAt(row), `address ${row}`), { text: href, cut: false }, `the address shown for row ${row}`);
-    assert.deepEqual(await measure(row, 'Control'), one(href), `the address opened for row ${row}`);
+    assert.deepEqual(await measure(row, linkModifier), one(href), `the address opened for row ${row}`);
   }
   // An address with a user name in front of its host (long enough to push the host out of sight) is no link to open: no address is
   // shown for it and a click opens nothing.
@@ -209,7 +210,7 @@ try {
   await page.mouse.move(...await point(3, 3));
   await until(() => page.locator('.xterm-cursor-pointer').count(), 'user name link hover');
   assert.equal(await box.count(), 0, 'no address shown for a link with a user name');
-  assert.deepEqual(await measure(3, 'Control'), { opens: [], hex: '' }, 'a link with a user name opens nothing');
+  assert.deepEqual(await measure(3, linkModifier), { opens: [], hex: '' }, 'a link with a user name opens nothing');
   console.log('terminal link gesture checks passed');
 } finally {
   await stack?.close();
