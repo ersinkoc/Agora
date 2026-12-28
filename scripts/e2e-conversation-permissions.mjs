@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { openConversation } from './e2e-conversation-shared.mjs';
 import { startStack } from './browser-harness.mjs';
 
 const words = {
@@ -97,7 +98,7 @@ async function decision(page, selector, text, phone) {
 if (process.env.PERF_HEADED === '1' || process.env.AGORA_REMOTE_ORIGIN) throw new Error('Local headless harness only');
 const stack = await startStack();
 try {
-  const { page, run, home, proj, origin, bin, errors } = stack;
+  const { page, run, home, proj, bin, errors } = stack;
   page.setDefaultTimeout(15000);
   const fake = join(dirname(bin), process.platform === 'win32' ? 'agora-fake-agent.exe' : 'agora-fake-agent');
   function start(kind, spec) {
@@ -122,45 +123,14 @@ try {
       await page.waitForTimeout(100);
     }
   }
-  async function open(id, lang, width) {
-    const split = width === 'pane';
-    if (split) width = 1440;
-    await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
-    await page.evaluate(lang => {
-      localStorage.setItem('ui.language', lang);
-      localStorage.setItem('agora.attention.mode', 'off');
-    }, lang);
-    if (split) {
-      await page.evaluate(agent => {
-        localStorage.setItem('agora.workspace.v1', JSON.stringify({
-          version: 1, layout: { version: 1, root: { type: 'split', direction: 'row', ratios: [0.648, 0.352], children: [
-            { type: 'pane', id: 'p1', panel: 'agent', bind: { agent } },
-            { type: 'pane', id: 'p2', panel: 'empty' },
-          ] } }, focus: 'p1', touched: true,
-        }));
-        localStorage.setItem('agora.shell.place', 'agents');
-      }, 'laptop/' + id);
-    }
-    const route = split ? '#/agents' : '#/agent/' + encodeURIComponent('laptop/' + id);
-    await page.goto(origin + '/?guard=' + lang + (split ? 'pane' + id : width) + route);
-    await page.locator('form textarea').first().waitFor();
-    await page.evaluate(() => document.fonts.ready);
-    if (split) {
-      const pane = page.locator('[data-pane]').filter({ has: page.locator('form textarea') });
-      const { width } = await pane.boundingBox();
-      console.log('desktop pane', width);
-      assert.ok(Math.abs(width - 476) <= 12, 'narrow desktop pane');
-    }
-  }
-
-  await open(remember, 'en', 1440);
+  await openConversation(stack, remember, 'en', 1440);
   say(remember, 'ask:read_file|guide.txt');
   await page.locator('[data-pinned-approvals]').getByRole('button', { name: /^Allow always/ }).click();
   await sign(page, '[data-asks-less]', words.en.less);
   await settled(remember);
   // One unfinished plan persists in this conversation. The strip appears when its card
   // has scrolled out of view. Widths 476 and 390 both use the phone view today.
-  await open(guide, 'en', 1440);
+  await openConversation(stack, guide, 'en', 1440);
   say(guide, 'plan');
   await page.locator('[data-plan]').first().waitFor();
   await settled(guide);
@@ -168,7 +138,7 @@ try {
     for (const width of [1440, 476, 390, 'pane']) {
       const phone = width === 476 || width === 390;
       const selector = phone ? '.phone-asks .phone-req' : '[data-pinned-approvals]';
-      await open(guide, lang, width);
+      await openConversation(stack, guide, lang, width);
       for (const scheme of ['light', 'dark']) {
         console.log(lang, width, scheme);
         await page.emulateMedia({ colorScheme: scheme });
@@ -206,7 +176,7 @@ try {
         await page.locator(selector).waitFor({ state: 'hidden' });
         await settled(guide);
       }
-      await open(remember, lang, width);
+      await openConversation(stack, remember, lang, width);
       say(remember, 'ask:run_command|ls');
       const dock = page.locator(phone ? '.phone-dock' : '[data-pinned-approvals]');
       const deny = dock.getByRole('button', { name: text.deny, exact: true });
