@@ -10,7 +10,7 @@ import { parseHunks } from '../net/diff';
 import { blocks, inlines, type Block, type Inline } from '../net/markdown';
 import { titleSays, toolView, type ToolAction } from '../net/tool';
 import { actionOf, changedFiles, stepsSummary, type GroupFlag, type TranscriptItem, type WorkThought } from '../net/transcript';
-import { changesInSight, callMs, currentStep, foldReads, outputTail, pathParts, planProgress, planSteps, stepColour, type StepColour, type StepRow, type StepStatus } from '../net/chatView';
+import { changesInSight, callMs, currentStep, foldReads, outputTail, pathParts, planBars, planProgress, planSteps, stepColour, type StepColour, type StepRow, type StepStatus } from '../net/chatView';
 import { duration, preciseDuration } from '../net/time';
 import { useHighlightedCode } from '../highlight/useHighlight';
 import { Icon, type IconName } from './Icon';
@@ -65,15 +65,40 @@ export function CopyButton({ text, label, className = '' }: { text: string; labe
   );
 }
 
+// A box whose content can be wider or taller than it (a table, code): the keyboard reaches it, as a named group, only while there is something
+// to scroll to (t-16191). Its size and its content's are watched, never read while drawing.
+function ScrollBox({ label, className, children }: { label: string; className: string; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => setScrolls(el.scrollWidth > el.clientWidth + 1 || (getComputedStyle(el).overflowY !== 'hidden' && el.scrollHeight > el.clientHeight + 1)));
+    watch.observe(el);
+    if (el.firstElementChild) watch.observe(el.firstElementChild);
+    return () => watch.disconnect();
+  }, []);
+  return <div ref={box} className={className} {...(scrolls ? { tabIndex: 0, role: 'group', 'aria-label': label } : {})} data-scroll-box>{children}</div>;
+}
+
 function CodeBlock({ lang, text }: { lang: string; text: string }) {
   const shown = visible(text);
   const html = useHighlightedCode(lang, shown);
+  const [wrap, setWrap] = useState(false);
+  const name = lang || t('chat-code');
+  // A theme may still give code blocks a line of its own; without one they stand on their ground alone.
   return (
-    <div className="overflow-hidden rounded-s border border-codeblock-line bg-codeblock text-codeblock-ink">
-      <div className="flex h-7 items-center justify-between gap-2 border-b border-codeblock-line ps-3 pe-1 text-xs text-muted pointer-coarse:h-11"><span className="font-mono">{lang || t('chat-code')}</span><CopyButton text={text} /></div>
-      <pre dir="ltr" className="m-0 max-h-96 overflow-auto p-3 font-mono text-xs leading-5">
-        {html ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{shown}</code>}
-      </pre>
+    <div className="overflow-hidden rounded-m border border-codeblock-line bg-codeblock text-codeblock-ink" data-code-block>
+      <div className="flex h-8 items-center gap-2 ps-3 pe-1 text-xs text-muted pointer-coarse:h-11">
+        <span className="min-w-0 flex-1 truncate font-mono">{name}</span>
+        <button type="button" className="ide-iconbtn h-6 w-auto px-2 text-xs pointer-coarse:h-11" aria-pressed={wrap} onClick={() => setWrap((w) => !w)} data-wrap>{t('changes-wrap')}</button>
+        <CopyButton text={text} />
+      </div>
+      <ScrollBox label={name} className="max-h-96 overflow-auto rounded-m">
+        <pre dir="ltr" className={`m-0 px-3 pt-0.5 pb-3 font-mono text-xs leading-5 ${wrap ? 'wrap-anywhere whitespace-pre-wrap' : 'w-max min-w-full'}`}>
+          {html ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{shown}</code>}
+        </pre>
+      </ScrollBox>
     </div>
   );
 }
@@ -83,19 +108,19 @@ function BlockView({ block }: { block: Block }) {
     case 'heading': return <p className="m-0 mt-1 text-[0.9375rem] font-semibold text-ink"><Inlines parts={block.inlines} /></p>;
     case 'list': {
       const items = block.items.map((it, i) => <li key={i} className="whitespace-pre-wrap"><Inlines parts={it} /></li>);
-      return block.ordered ? <ol start={block.start} className="m-0 grid list-decimal gap-0.5 ps-5 marker:text-muted">{items}</ol> : <ul className="m-0 grid list-disc gap-0.5 ps-5 marker:text-muted">{items}</ul>;
+      return block.ordered ? <ol start={block.start} className="m-0 grid list-decimal gap-1 ps-5 marker:font-semibold marker:text-accent">{items}</ol> : <ul className="m-0 grid list-disc gap-1 ps-5 marker:text-muted">{items}</ul>;
     }
-    case 'quote': return <blockquote className="m-0 border-s-2 border-line ps-3 whitespace-pre-wrap text-muted"><Inlines parts={block.inlines} /></blockquote>;
+    case 'quote': return <blockquote className="m-0 rounded-m bg-surface-2 px-3.5 py-2.5 whitespace-pre-wrap text-ink"><Inlines parts={block.inlines} /></blockquote>;
     case 'code': return <CodeBlock lang={block.lang} text={block.text} />;
     case 'table': return block.head && block.rows ? (
       // A link in its last row reaches past it to a finger on a touch screen (#1073): that must not make the table scroll up and down.
-      <div className="overflow-x-auto rounded-s border border-line pointer-coarse:overflow-y-hidden">
+      <ScrollBox label={t('chat-table')} className="overflow-x-auto pointer-coarse:overflow-y-hidden">
         <table className="w-full border-collapse text-start text-[0.8125rem]">
-          <thead className="bg-surface-1"><tr>{block.head.map((c, i) => <th key={i} className="border-b border-line px-3 py-1.5 text-start font-semibold text-ink"><Inlines parts={c} /></th>)}</tr></thead>
-          <tbody>{block.rows.map((r, i) => <tr key={i} className="border-t border-line first:border-t-0">{r.map((c, j) => <td key={j} className="px-3 py-1.5 align-top"><Inlines parts={c} /></td>)}</tr>)}</tbody>
+          <thead><tr>{block.head.map((c, i) => <th key={i} className="border-b border-line py-1.5 pe-3.5 text-start align-bottom text-xs font-semibold text-muted last:pe-0"><Inlines parts={c} /></th>)}</tr></thead>
+          <tbody>{block.rows.map((r, i) => <tr key={i} className="border-t border-line first:border-t-0">{r.map((c, j) => <td key={j} className="py-2 pe-3.5 align-top last:pe-0"><Inlines parts={c} /></td>)}</tr>)}</tbody>
         </table>
-      </div>
-    ) : <pre dir="ltr" className="m-0 overflow-x-auto font-mono text-xs leading-5">{visible(block.text)}</pre>;
+      </ScrollBox>
+    ) : <ScrollBox label={t('chat-table')} className="overflow-x-auto"><pre dir="ltr" className="m-0 w-max min-w-full font-mono text-xs leading-5">{visible(block.text)}</pre></ScrollBox>;
     default: return <p className="m-0 break-words whitespace-pre-wrap"><Inlines parts={block.inlines} /></p>;
   }
 }
@@ -122,12 +147,12 @@ const footOf = (pressed: boolean): string => `${FOOT} ${pressed ? 'pointer-coars
 // What the agent said, with the Markdown it writes drawn as such. It grows in place while it streams: the parsed blocks of text that did
 // not change keep their elements, so nothing above the end moves or flickers. `last`: the last words of a turn that is over; its foot has a
 // row of its own, any other reply's lies over its top corner (so the room between two of them stays the same).
-const Reply = memo(function Reply({ text, atMs, last = false, tookMs }: { text: string; atMs: number; last?: boolean; tookMs?: number }) {
+const Reply = memo(function Reply({ id, text, atMs, last = false, tookMs }: { id: string; text: string; atMs: number; last?: boolean; tookMs?: number }) {
   useLanguage();
   const parsed = useMemo(() => blocks(text), [text]);
   const [pressed, press] = usePressed();
   return (
-    <div className="chat-agent group/msg relative isolate max-w-3xl" title={fullStamp(atMs)} data-role="agent" onClick={press}>
+    <div className="chat-agent group/msg relative isolate max-w-3xl" title={fullStamp(atMs)} data-role="agent" data-line={id.slice(1)} onClick={press}>
       <span className="sr-only">{t('chat-agent')}: </span>
       <div className="grid gap-2 leading-relaxed">{parsed.map((b, i) => <BlockView key={i} block={b} />)}</div>
       <div className={`${footOf(pressed)} ${last ? 'mt-1' : `absolute end-0 top-0 rounded-s bg-surface-0 ps-2 ${pressed ? 'pointer-coarse:static' : ''}`}`} data-reply-foot>
@@ -197,7 +222,7 @@ export const UserText = memo(function UserText({ line, state }: { line: ChatLine
   const words = line.text !== '' || !line.images?.length;
   const [pressed, press] = usePressed();
   return (
-    <div onClick={press} className="group/msg ms-auto flex max-w-[88%] flex-col items-end gap-1 max-md:max-w-full" data-user-message>
+    <div onClick={press} className="group/msg ms-auto flex max-w-[88%] flex-col items-end gap-1 max-md:max-w-full" data-user-message data-line={line.id}>
       <div className={`max-w-full rounded-l rounded-ee-xs border bg-personentry text-personentry-ink px-3.5 py-2.5 ${state ? 'border-dashed border-[var(--person-entries-line,var(--line-accent))] opacity-80' : 'border-personentry-line'}`} title={fullStamp(line.atMs)} data-role="user" data-queued={state}>
         {!words && <span className="sr-only">{t('chat-you')}: </span>}
         {line.images && <SentImages images={line.images} />}
@@ -675,15 +700,14 @@ export function PlanStrip({ lines, turnOver, onGo, log }: { lines: readonly Chat
     return () => watch.disconnect();
   }, [log, lines]);
   if (!strip || stale || cardShown) return null;
-  const progress = t('chat-plan-progress', { done: strip.done, total: strip.total });
   return (
-    <button type="button" onClick={onGo} aria-label={strip.step ? t('chat-plan-show-step', { done: strip.done, total: strip.total, step: visible(strip.step) }) : t('chat-plan-show', { done: strip.done, total: strip.total })} className="mx-auto flex h-7 w-full max-w-(--chat-column) min-w-0 items-center gap-2 rounded-s px-1 text-start text-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink pointer-coarse:min-h-11" data-plan-strip>
-      <Icon name="board" className="size-3.5 flex-none" />
-      {/* One run of text, so the dot has one space each side (as in every " · " line) and the step's end is what truncates. */}
-      <span className="min-w-0 truncate">
-        {`${t('chat-plan-label')} · ${progress}`}
-        {strip.step && <>{' · '}<bdi className="text-ink">{visible(strip.step)}</bdi></>}
-      </span>
+    <button type="button" onClick={onGo} className="mx-auto flex h-7 w-full max-w-(--chat-column) min-w-0 items-center gap-2.5 rounded-s px-1 text-start text-xs text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink pointer-coarse:min-h-11" data-plan-strip>
+      <span aria-hidden className="flex w-20 flex-none gap-0.5" data-plan-bars>{planBars(strip.done, strip.total).map((s, i) => <span key={i} className={`h-0.75 flex-1 rounded-full ${s === 'done' ? 'bg-finished' : s === 'now' ? 'bg-working' : 'bg-line-strong'}`} />)}</span>
+      {/* Its name is what it shows, after what it opens (t-16191). */}
+      <span className="sr-only">{t('chat-plan-show')}: </span>
+      <bdi className="min-w-0 truncate font-medium text-ink">{strip.step ? visible(strip.step) : t('chat-plan-label')}</bdi>
+      <span className="flex-none tabular-nums">{t('chat-plan-progress', { done: strip.done, total: strip.total })}</span>
+      <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" />
     </button>
   );
 }
@@ -764,7 +788,7 @@ const PermissionRecord = memo(function PermissionRecord({ line, onShow }: { line
   useLanguage();
   const outcome = line.outcome ?? 'pending';
   return (
-    <div role="note" aria-live={outcome === 'pending' && onShow ? 'off' : undefined} className={`flex max-w-3xl flex-wrap items-center gap-x-2.5 gap-y-1 rounded-m border px-3 py-1.5 text-[0.8125rem] ${outcome === 'pending' ? 'border-(--line-needs) bg-tint-needs' : 'border-(--chat-edge) bg-surface-1'}`} data-permission={outcome} title={fullStamp(line.atMs)}>
+    <div role="note" aria-live={outcome === 'pending' && onShow ? 'off' : undefined} className={`flex max-w-3xl flex-wrap items-center gap-x-2.5 gap-y-1 rounded-m border border-transparent py-1.5 text-[0.8125rem] ${outcome === 'pending' ? 'bg-tint-needs px-3' : ''}`} data-permission={outcome} title={fullStamp(line.atMs)}>
       <span aria-hidden className={`grid size-5 flex-none place-items-center ${OUTCOME_TONE[outcome]}`}><Icon name={OUTCOME_ICON[outcome]} className="size-3.5" /></span>
       <span className="min-w-0 flex-1 break-words">
         {/* ADR-0101: an approval answered "always" says so (the agent remembers it). */}
@@ -786,7 +810,7 @@ export function Item({ item, running, ended, live, flag, open, diffs, lastReply,
   switch (item.kind) {
     case 'date': return <DateRule atMs={item.atMs} />;
     case 'user': return <UserText line={item.line} state={queued} />;
-    case 'reply': return <Reply text={item.text} atMs={item.atMs} last={lastReply} tookMs={tookMs} />;
+    case 'reply': return <Reply id={item.id} text={item.text} atMs={item.atMs} last={lastReply} tookMs={tookMs} />;
     case 'thought': return <ToolSteps lines={NO_LINES} thoughts={[{ ...item, before: 0 }]} running={running} />;
     case 'permission': return <PermissionRecord line={item.line} onShow={onShowRequest} />;
     case 'steps': {

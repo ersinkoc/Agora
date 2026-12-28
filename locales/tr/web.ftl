@@ -3572,6 +3572,7 @@ projects-missing-fix = Klasörü geri koyun ya da ilk commit'ini yapın, sonra o
 empty-usage-hint = Bir ajan çalıştıktan sonra token, bağlam, süre ve plan limitleri burada görünür.
 loading-label = Yükleniyor
 chat-code = Kod
+chat-table = Tablo
 usage-total-tokens = { $short } token kullanıldı
 chat-steps-needs-you = Sizi bekliyor
 chat-steps-failed = Hatayla bitti
@@ -3581,8 +3582,7 @@ chat-turn-took = { $time } sürdü
 chat-thought-for = { $time } düşündü
 chat-plan-progress = { $done } / { $total } tamam
 # The plan strip's name for a screen reader (t-11614 F10): what pressing it does, then the progress and the step in hand.
-chat-plan-show = Planı göster: { $done } / { $total } tamam
-chat-plan-show-step = Planı göster: { $done } / { $total } tamam, { $step }
+chat-plan-show = Planı göster
 chat-review-changes = Değişiklikleri incele
 chat-diff-show-all = Tüm { $count } satırı göster
 chat-state-since = { $state } · { $time }

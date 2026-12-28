@@ -89,7 +89,7 @@ An agent's effort is **Efor** wherever it is shown.
 - **State is color + shape + motion + text.** Never color alone (color-blind safe, WCAG 2.2 AA).
 - **Colour is a surface, never a stripe** (ADR-0102). State and identity show as soft tinted backgrounds, hairline borders, pills and
   avatars, never as a thick bar on one side of a card, row or tile. The only edge bars are content conventions: the diff's 2 px line bar
-  above and a quote in a chat (what a failed tool call printed has the danger tint alone, ADR-0138 Amendment A). A soft tint of a state colour is allowed as the background of the thing in that state,
+  above (in a chat, a quote stands on its own ground, and what a failed tool call printed on the danger tint, ADR-0138 Amendment A). A soft tint of a state colour is allowed as the background of the thing in that state,
   and a soft tint of a project's colour as the background of the head card in project-first view (ADR-0113).
 - **One meaning per colour** (ADR-0102). Amber means only "needs you" (plus the quota warning sign, with its triangle and percentage).
   Red is the one **danger** role (`--danger`, the fixed `--diff-removed`, never a theme colour): a failed agent, errors shown to the

@@ -3788,6 +3788,7 @@ projects-missing-fix = Put the folder back or make its first commit, then restar
 empty-usage-hint = Tokens, context, time and plan limits appear here once an agent has worked.
 loading-label = Loading
 chat-code = Code
+chat-table = Table
 usage-total-tokens = { $count ->
     [one] { $short } token used
    *[other] { $short } tokens used
@@ -3800,8 +3801,7 @@ chat-turn-took = took { $time }
 chat-thought-for = Thought for { $time }
 chat-plan-progress = { $done } of { $total } done
 # The plan strip's name for a screen reader (t-11614 F10): what pressing it does, then the progress and the step in hand.
-chat-plan-show = Show the plan: { $done } of { $total } done
-chat-plan-show-step = Show the plan: { $done } of { $total } done, { $step }
+chat-plan-show = Show the plan
 chat-review-changes = Review changes
 chat-diff-show-all = Show all { $count } lines
 chat-state-since = { $state } · { $time }

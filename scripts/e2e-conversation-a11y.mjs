@@ -28,11 +28,8 @@ function fixture() {
   });
 }
 
-// ba6699a67. Only the two scrolling blocks in the long fixture.
-// A new target for the same rule is still a failure. Drop a rule as soon as its last case passes.
-const known = new Map([
-  ['scrollable-region-focusable', /^\.(?:overflow-x-auto|max-h-96)$/],
-]);
+// None since t-16001. A new target for the same rule is still a failure. Drop a rule as soon as its last case passes.
+const known = new Map();
 const seen = new Map();
 function classify(error, label, hasAnswer) {
   if (!error.message.startsWith('axe:')) throw error;

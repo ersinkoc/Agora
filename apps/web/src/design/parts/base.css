@@ -110,7 +110,7 @@
   --color-personentry-line: var(--person-entries-line, var(--personentry-edge));
   --color-codeblock: var(--code-blocks-surface, var(--surface-1));
   --color-codeblock-ink: var(--code-blocks-text, var(--text));
-  --color-codeblock-line: var(--code-blocks-line, var(--border));
+  --color-codeblock-line: var(--code-blocks-line, transparent);
 }
 
 @layer base {

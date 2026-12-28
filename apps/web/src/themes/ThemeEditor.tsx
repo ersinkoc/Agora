@@ -435,7 +435,7 @@ function Preview({ look, scheme }: { look: Look; scheme: Scheme }) {
             <div className="grid gap-2 p-2">
               <div className="chat-agent" data-preview="agent-entries">{t('theme-preview-agent')}</div>
               <div className="ms-auto rounded-l rounded-ee-xs border border-personentry-line bg-personentry px-2.5 py-1.5 text-personentry-ink" data-preview="person-entries">{t('theme-preview-person')}</div>
-              <div className="overflow-hidden rounded-s border border-codeblock-line bg-codeblock font-mono text-codeblock-ink" data-preview="code-blocks">
+              <div className="overflow-hidden rounded-m border border-codeblock-line bg-codeblock font-mono text-codeblock-ink" data-preview="code-blocks">
                 <pre className="m-0 p-2 text-xs"><span className="hljs-keyword">const</span> n = <span className="hljs-number">42</span>; <span className="hljs-comment">{'// ok'}</span></pre>
               </div>
               <div className="flex flex-wrap items-center gap-2">

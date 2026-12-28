@@ -113,6 +113,14 @@ export function foldReads<T extends { action: ToolAction; line: Pick<ChatLine, '
   return out;
 }
 
+/** How far a plan is, as at most twelve bars: the done ones, the one in hand, the rest. A longer plan shares the twelve out, and never looks
+ * finished, nor begun, before it is. */
+export function planBars(done: number, total: number): ('done' | 'now' | 'rest')[] {
+  const n = Math.min(total, 12);
+  const full = Math.floor((done / Math.max(total, 1)) * n);
+  return Array.from({ length: n }, (_, i) => (i < full ? 'done' : i === full ? 'now' : 'rest'));
+}
+
 /** A path as a folder and a file name (either slash), so a row can dim the one and keep the other whole. */
 export function pathParts(path: string): { dir: string; base: string } {
   const cut = path.replace(/\\/g, '/').lastIndexOf('/');

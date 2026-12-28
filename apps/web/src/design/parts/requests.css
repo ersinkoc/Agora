@@ -14,6 +14,8 @@
   /* Redesign PR 4: one approval request in three densities (row, card, full), on the callout: the same tint, icon chip and button
      order everywhere. The ask is never cut where it can be answered: one mono chip that wraps. */
   .approval-req-host { container-type: inline-size; }
+  /* t-16001: in a conversation a request stands on its tint, with no line around it; its words, order, place and buttons are as everywhere. */
+  [data-pinned-approvals] .approval-req { border-color: transparent; }
   .approval-req__title { @apply flex min-w-0 items-start gap-2; }
   .approval-req__title > .kit-avatar { margin-block-start: 0.0625rem; }
   .approval-req__text { @apply flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5; }

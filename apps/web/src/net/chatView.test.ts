@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChatLine } from './chat';
-import { asksUnderHeader, atOf, foldReads, groupTurns, initial, pairDiffs, pathParts, planProgress, stepColour } from './chatView';
+import { asksUnderHeader, atOf, foldReads, planBars, groupTurns, initial, pairDiffs, pathParts, planProgress, stepColour } from './chatView';
 import { transcript } from './transcript';
 import { preciseDuration } from './time';
 
@@ -134,5 +134,15 @@ describe('small helpers', () => {
     expect(preciseDuration(0)).toBe('0.0 s');
     expect(preciseDuration(12_000)).toBe('12 s');
     expect(preciseDuration(125_000)).toBe('2 min 5 s');
+  });
+});
+
+describe('the plan strip\'s bars', () => {
+  it('draws a bar per step up to twelve, and a longer plan never looks begun or finished before it is', () => {
+    expect(planBars(2, 4)).toEqual(['done', 'done', 'now', 'rest']);
+    expect(planBars(4, 4)).toEqual(['done', 'done', 'done', 'done']);
+    expect(planBars(0, 0)).toEqual([]);
+    expect(planBars(1, 30)).toEqual(['now', ...Array<string>(11).fill('rest')]);
+    expect(planBars(29, 30)).toEqual([...Array<string>(11).fill('done'), 'now']);
   });
 });
