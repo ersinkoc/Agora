@@ -9,9 +9,9 @@ workspace changes, and write to your agents. Nodes keep agents running and buffe
 Pre-alpha. See the [changelog](CHANGELOG.md) for released changes and the [capability matrix](docs/capabilities.md)
 for what's implemented and where it has been tested.
 
-[![Home shows a request to run the checkout tests with Deny and Allow, two working agents, and a list of items awaiting review](docs/screenshots/0.3.101/home-dark.png)](docs/screenshots/README.md#the-window-in-03101)
+[![Home shows a request to run the checkout tests with Deny and Allow, two working agents, a report to review, and unread messages](docs/screenshots/0.3.109/home-dark.png)](docs/screenshots/README.md#the-window-in-03109)
 
-The screenshots show the 0.3.101 window with a sample project and simulated agents.
+The screenshots show the 0.3.109 window with a sample project and simulated agents.
 
 ## Get started
 
@@ -63,11 +63,11 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
 
 ## What works today
 
-<a href="docs/screenshots/0.3.101/agents-light.png"><img src="docs/screenshots/0.3.101/agents-light.png" width="74%" alt="Agents shows four agents grouped by project. The terminal shows the project history and four passing cart and checkout tests, with Team chat on the right."></a>
-<a href="docs/screenshots/0.3.101/phone-dark.png"><img src="docs/screenshots/0.3.101/phone-dark.png" width="21%" alt="On a phone, Home shows the request and its Deny and Allow buttons above the agents on each machine. The bottom bar opens Home, Agents, Projects, Team chat and Machines."></a>
+<a href="docs/screenshots/0.3.109/agents-light.png"><img src="docs/screenshots/0.3.109/agents-light.png" width="74%" alt="Agents shows four agents grouped by project. The terminal shows the project history and four passing cart and checkout tests, with Team chat on the right."></a>
+<a href="docs/screenshots/0.3.109/phone-dark.png"><img src="docs/screenshots/0.3.109/phone-dark.png" width="21%" alt="On a phone, Home shows the request and its Deny and Allow buttons above the agents on each machine. The bottom bar opens Home, Agents, Projects, Team chat and Machines."></a>
 
 - **One window for every agent.** An icon bar of places (Home, Agents, Projects, Team chat, Usage, Machines,
-  Map), a list beside the main area, and a right sidebar with Needs you, Changes, Projects, Team chat, Usage and
+  Office), a list beside the main area, and a right sidebar with Needs you, Changes, Projects, Team chat, Usage and
   Clipboard. View live terminals and conversations side by side (a Claude Code, Codex or WrongStack terminal can be read as a
   conversation too), answer requests, and browse workspace files, Git diffs, and commit history. Usage shows tokens, context and
   the plan limits of Claude, Codex and Antigravity logins, counted once for a login used on several machines.
@@ -90,8 +90,8 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
   a project, to one agent, or from **Everyone** to the running agents of several projects at once. Agents read it as information,
   not as an order. [Team chat](docs/ux/team-chat-everyone.md)
 
-  <a href="docs/screenshots/0.3.101/board-dark.png"><img src="docs/screenshots/0.3.101/board-dark.png" width="49%" alt="The webshop board shows tasks in Backlog, To do, Doing and Review. The review card offers Return to Backlog and Accept."></a>
-  <a href="docs/screenshots/0.3.101/team-chat-light.png"><img src="docs/screenshots/0.3.101/team-chat-light.png" width="49%" alt="Team chat shows the webshop room, its messages and a thread about checkout with five replies."></a>
+  <a href="docs/screenshots/0.3.109/board-dark.png"><img src="docs/screenshots/0.3.109/board-dark.png" width="49%" alt="The webshop board shows tasks in Backlog, To do, Doing and Review. The review card offers Return to Backlog and Accept."></a>
+  <a href="docs/screenshots/0.3.109/team-chat-light.png"><img src="docs/screenshots/0.3.109/team-chat-light.png" width="49%" alt="Team chat shows the webshop room, its messages and a thread about checkout with five replies."></a>
 
 - **Reconnect to live agents.** Closing a client or losing the hub link leaves agent processes running.
   On Linux, macOS and Windows, unconfined terminal and structured agents launched through the background holder
@@ -103,7 +103,7 @@ For an SSH-only machine, the hub can maintain a reverse tunnel and install and e
 - **See it at a glance.** The map draws your Agora as a small 3D campus: a building per machine, each agent at a desk,
   the agents that need you easy to spot, and lighting that follows the time of day.
 
-  <a href="docs/screenshots/0.3.101/office-dark.png"><img src="docs/screenshots/0.3.101/office-dark.png" width="74%" alt="The 3D map shows the Laptop and Build server buildings in evening light. The campus panel lists the agent that needs you, recent activity and project work."></a>
+  <a href="docs/screenshots/0.3.109/office-dark.png"><img src="docs/screenshots/0.3.109/office-dark.png" width="74%" alt="The 3D map shows the Laptop and Build server buildings in evening light. The campus panel lists the agent that needs you, recent activity and project work."></a>
 
 - **Choose a client.** The embedded web app works on desktop and phone-sized screens and ships in English
   and Turkish. The TUI covers terminals, chat, Team chat, and approvals. The Tauri desktop app wraps the web

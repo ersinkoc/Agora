@@ -1,5 +1,31 @@
 # Screenshots
 
+## The window in 0.3.109
+
+The webshop project runs on two demo machines, Laptop and Build server. The examples use
+`agora-fake-agent` for Claude Code and Codex. The shell runs the sample project's tests.
+Each pair shows the English window in dark and light themes at 2×, with a 1440 × 900 desktop
+viewport and a 390 × 844 phone viewport.
+
+- **Home** shows the request to run the checkout tests as a card, the agents at work, and what waits
+  for review or is unread.
+- **Agents** shows the project's agents as cards joined by one line, the shell's terminal and Team chat.
+- **Board** shows the price rounding change awaiting review.
+- **Team chat** opens the thread about shipping costs in the webshop room.
+- **Office** shows both machines in 3D, in evening light and daylight.
+- **Phone** shows the same request above the list of agents grouped by machine.
+
+![](0.3.109/home-dark.png) ![](0.3.109/home-light.png)
+![](0.3.109/agents-dark.png) ![](0.3.109/agents-light.png)
+![](0.3.109/board-dark.png) ![](0.3.109/board-light.png)
+![](0.3.109/team-chat-dark.png) ![](0.3.109/team-chat-light.png)
+![](0.3.109/office-dark.png) ![](0.3.109/office-light.png)
+![](0.3.109/phone-dark.png) ![](0.3.109/phone-light.png)
+
+To repeat the capture, run `scripts/screenshots-readme.mjs` as its head says, once for each
+`SHOTS_THEMES` value (`dark` and `light`), so each starts from a fresh demo. Check the terminal
+and the map for local names and paths, then compress the PNGs to 256 colours.
+
 ## The window in 0.3.101
 
 The webshop project runs on two demo machines, Laptop and Build server. The examples use
@@ -20,12 +46,6 @@ viewport and a 390 × 844 phone viewport.
 ![](0.3.101/team-chat-dark.png) ![](0.3.101/team-chat-light.png)
 ![](0.3.101/office-dark.png) ![](0.3.101/office-light.png)
 ![](0.3.101/phone-dark.png) ![](0.3.101/phone-light.png)
-
-To repeat the capture, use the setup in `scripts/screenshots-readme.mjs` with a fresh demo for
-each `SHOTS_THEMES` value (`dark` and `light`) and an explicit output directory. In the capture
-copy, open `#/office` and wait for `.office-viewport canvas` at the old Office button step.
-Check the terminal and the map for local names and paths, then compress the PNGs with
-`pngquant` at 256 colours.
 
 ## The window in 0.3.87
 

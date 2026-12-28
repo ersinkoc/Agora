@@ -1,16 +1,16 @@
-// The repository README's pictures (docs/screenshots/0.3.87/; 0.3.62/ and 0.3.61/ keep the releases before): the window shell on a
+// The repository README's pictures (docs/screenshots/0.3.109/; the folders beside it keep the releases before): the window shell on a
 // throw-away hub with two machines and agents that stand in for real ones, at 1440 × 900 and 2× (a phone at 390 × 844, 2×), in both
-// themes. The shots: Home with a request (the README's first picture), Agents with an agent card design and Team chat beside a live
+// themes. The shots: Home with a request (the README's first picture), Agents with Team chat beside a live
 // terminal, the Board with a report waiting in Review, Team chat's project room, the 3D Office, and the phone's Home.
 // The names are made up: the machines are "Laptop" and "Build server", the project is "webshop" and the agents' kinds are shown as
 // Claude Code and Codex, which here are the test agent (`agora-fake-agent`), so nothing needs an account. Before each shot the page's
 // text is checked for this machine's name, the user's name and folder, and the test agent's own words; a hit stops the run. The text
 // check cannot read a terminal's or the Office's canvas: look at every picture before it is committed.
 //   (cd apps/web && npm run gen && npm run build); cargo build -p agora -p agora-fake-agent
-//   PW_DIR=... node scripts/screenshots-readme.mjs [outdir]        # default docs/screenshots/0.3.87
+//   TMPDIR=/tmp PW_DIR=... node scripts/screenshots-readme.mjs [outdir]        # default docs/screenshots/0.3.109
 // The committed pictures are then made smaller with libimagequant (256 colours, dithered; no visible change, about 60 % less), here
 // through Pillow: python3 -c "import glob; from PIL import Image; [Image.open(f).convert('RGB').quantize(256,
-//   method=Image.Quantize.LIBIMAGEQUANT).save(f, optimize=True) for f in glob.glob('docs/screenshots/0.3.87/*.png')]"
+//   method=Image.Quantize.LIBIMAGEQUANT).save(f, optimize=True) for f in glob.glob('docs/screenshots/0.3.109/*.png')]"
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,7 +22,7 @@ import { relaySocket, settleHubRecord, startStack } from './browser-harness.mjs'
 import { goPlace } from './e2e-frame.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const out = process.argv[2] ?? join(root, 'docs/screenshots/0.3.87');
+const out = process.argv[2] ?? join(root, 'docs/screenshots/0.3.109');
 const only = process.env.SHOTS_THEMES?.split(',') ?? ['dark', 'light'];
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -58,7 +58,8 @@ async function mesh(bin, env, socket) {
 }
 
 // The project: one id, so both machines' copies share a board and Team chat; a short history with a made-up author.
-const demo = mkdtempSync(join(tmpdir(), 'agora-demo-'));
+// Home shows the folder with changes, so its path is in the picture: run with TMPDIR=/tmp, or the check below stops at your own folder.
+const demo = mkdtempSync(join(tmpdir(), 'demo-'));
 const laptopDir = join(demo, 'code/webshop');
 const projectUuid = randomUUID();
 const buildDir = join(demo, 'build/webshop');
@@ -215,8 +216,6 @@ try {
     await page.goto(`${origin}/#/`);
     await page.evaluate((dark) => {
       localStorage.removeItem('agora.shell'); localStorage.setItem('agora.shell.place', 'home'); localStorage.setItem('agora.fleet.group', 'project');
-      // The Agents list in the "activity" card design: a large mark, the state and what the agent does now.
-      localStorage.setItem('fleet.cardThemes.v1', JSON.stringify({ selected: 'activity', custom: [] }));
       // The Office's light set by the theme, not by the hour the pictures are taken: evening in dark, day in light.
       localStorage.setItem('agora.office.timeOfDay', dark ? 'evening' : 'day');
     }, scheme === 'dark');
@@ -227,7 +226,7 @@ try {
     const needs = page.locator('.shell-end [role=tab][aria-label^="Needs you"]');
     if ((await needs.count()) && (await needs.getAttribute('aria-selected')) !== 'true') await needs.click();
     await shot(`home-${scheme}`, scheme);
-    // Agents: the list in a card design on the left, the shell's terminal in the main area, Team chat in the right sidebar.
+    // Agents: the list on the left, the shell's terminal in the main area, Team chat in the right sidebar.
     await goPlace(page, 'Agents');
     // A row's click opens its agent in the panes or closes it there: open the shell's, and in front.
     const row = page.locator(`aside.shell-side [data-agent-row="laptop/${shell}"]`);
@@ -236,7 +235,7 @@ try {
     // The shell's terminal written afresh once its pane is shown at this width (the phone pass before left it narrow, and a line
     // written narrow stays wrapped).
     await page.waitForTimeout(800);
-    for (const line of ['clear', 'git log --oneline', 'npm test']) { run(['agent', 'prompt', shell, line]); await sleep(400); }
+    for (const line of ['export npm_config_update_notifier=false', 'clear', 'git log --oneline', 'npm test']) { run(['agent', 'prompt', shell, line]); await sleep(400); }
     await sleep(2500);
     await page.waitForTimeout(800);
     const chat = page.locator('.shell-end [role=tab][aria-label^="Team chat"]');
@@ -262,7 +261,8 @@ try {
     if (await first.count()) await first.click();
     await shot(`team-chat-${scheme}`, scheme);
     // The 3D Office: each machine a building, each agent at a desk.
-    await goPlace(page, 'Office');
+    await page.goto(`${origin}/#/office`);
+    await page.locator('.office-viewport canvas').first().waitFor({ timeout: 30000 });
     await page.waitForTimeout(4000);
     await shot(`office-${scheme}`, scheme);
     // The phone: Home with the request waiting.
