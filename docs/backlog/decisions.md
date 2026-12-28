@@ -26,6 +26,10 @@ this page's history at 3284eebb2).
 
 ## Waiting for an answer
 
+- [ADR-0199 Amendment C](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md) (t-16000). A picture sent to an agent shows
+  only in the browser that sent it, and one the agent gives shows nowhere. We recommend that a window may ask the agent's machine for the
+  pictures of a conversation it may read, kept there up to 30 days. Three questions: may viewers see them too, may the machine keep them,
+  and the schema (one request, one answer, one capability, a wider meaning of one field). It blocks t-16000's second part.
 - [ADR-0206](../adr/0206-which-board-can-read-a-task.md) (t-13517). A window shows a machine's own card but says the task is gone when it
   is opened. The hub could say which board can read a card before a window offers anything. We recommend option A of the record: one
   read-only question to the hub. Schema: one request and one answer. It was never put to the maintainer.

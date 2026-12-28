@@ -305,3 +305,58 @@ sends the image blocks alone when the text is empty, and refuses a prompt that w
 an image alone for an agent whose machine offers both capabilities (`ComposerImages.wordless`); such a bubble is its images only, with
 no Copy, waiting or not; a saved conversation says "2 images sent with this message"; the TUI says "You: 2 images (PNG · 240 KB, …)"
 (`tui-chat-images`).
+
+## Amendment C: a window asks the agent's machine for a picture of the conversation (proposed, 2026-12-27)
+
+Status: Proposed. Nothing here is built, in code or in the schema, before the maintainer's decision. Designed by aero/agent-5 (t-16000).
+
+**The gap.** Only the browser that sent an image can show it. The same person's phone, another browser and another member who follows the
+conversation see a tile with a size. A picture the agent itself gives (a screenshot from a tool step) is shown nowhere.
+
+**The change.**
+
+1. **One read command.** `AgentImageRead { agent_id, attachment_id, index }`, answered with `{ mime, size, total, data }`, pieces of at most
+   512 KiB as in `AgentAttach`. Capability `chat.image_read.v1`, offered by the node. The hub routes it and keeps nothing; the answer goes only
+   to the asker. An id the machine does not hold, or no longer holds, is `attach.unknown`, and so is one of another agent. No path is ever
+   given back. The numbers are chosen, and checked free on `main`, right before the schema step.
+2. **Who may ask.** Whoever may read that agent's conversation, checked at the hub and on the node at each request, as for the conversation
+   itself. *This changes a rule of Amendment A*, whose threat model says that a later read by id must need the right to prompt the agent. See
+   question 1.
+3. **What the machine keeps.** Today an image's file goes when the agent answered or ended, so the node must keep a copy for reading:
+   `<data>/chat-images/<agent>/<id>`, apart from the agent's own 32 MiB, private to the account, never in the agent's read set. Bounds: 64 MiB
+   an agent, 512 MiB a machine, 30 days; the oldest go first. It goes with the agent when that is removed from the list. A window draws the
+   tile again for one that is gone.
+4. **The agent's own pictures.** Only bytes that the agent's adapter handed over in the protocol (an ACP `image` block in a reply or a tool
+   result). The node decides the type by the leading bytes, keeps the image under an id of its own and names it in `ChatEntry.attachments` of
+   that entry, at most 6 an entry and 8 MiB each. **A path or an address that an agent writes in its words is never opened or fetched**: that
+   would let a page the agent read choose a file of the machine to show in a window. The field's published comment says "a person's text
+   entry" today; its meaning widens only under the new capability, as in Amendment B. An older window drops the field on any other entry, so
+   it shows the words as today. A reply of a picture alone has empty words there, which Amendment B accepted for a person's message.
+5. **Types.** PNG, JPEG, GIF and WebP by their bytes. SVG never. The window draws them only as an `<img>` from a `data:` address, so the page's
+   policy stays as it is.
+6. **When a window asks.** Only for a picture in view, one at a time, after input and the conversation's own frames. Up to 512 KiB (one
+   piece) by itself; a larger one stays a tile until a press, so a phone does not load 8 MiB unasked. A picture this browser sent itself comes
+   from its own copy and is not asked for.
+
+**Threat model (to add with the build).** A viewer sees pictures of a conversation it may read (question 1). An id guessed or taken from
+another agent's conversation reads nothing: 16 random bytes, looked up under the named agent only. A model's picture is untrusted data: type
+by bytes, bounds before writing, never a path. A window that asks without end is held by the hub's command rate and one open read a
+connection. The pictures pass the hub in clear, as typing and uploads do (the maintainer's answer 3, 2026-12-20). A person's screenshot now
+stays on the agent's machine up to 30 days, where today it goes with the answer or the agent.
+
+**Alternatives.**
+
+- *The hub keeps them:* every machine's screenshots in one place; the hub keeps no conversation today (ADR-0038).
+- *The pictures inside the conversation's frames:* every reader would load every picture, on every open.
+- *The node makes small copies:* needs an image decoder on the node, a new dependency that reads untrusted bytes.
+- *`files.read` on the kept file:* gives a window a path, and a right to files that a viewer must not have.
+
+**Not measured yet.** Which ACP kinds hand over image blocks in a reply or a tool result, and how large they are. That needs a person's real
+sessions; without it, build items 1 to 3 first and item 4 after.
+
+**Questions for the maintainer.**
+
+1. May everyone who may read a conversation, viewers included, see its pictures? *Recommended: yes.* The words about the picture are already
+   theirs to read. The other answer, only those who may write to the agent, keeps Amendment A's rule.
+2. May the agent's machine keep the pictures up to 30 days (64 MiB an agent, 512 MiB a machine)? *Recommended: yes.*
+3. Schema: one command, one answer and one capability, and the wider meaning of `ChatEntry.attachments`. Yes?
