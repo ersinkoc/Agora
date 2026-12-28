@@ -710,7 +710,7 @@ span.machine-jobs__agent { cursor: default; }
   margin-inline-end: var(--shell-canvas-gap); background: var(--surface-0);
   border-start-end-radius: var(--radius-l); border-end-end-radius: var(--radius-l);
 }
-:root:not([data-layout='flat']) .shell-end :is(.inspector, .rail) { border-color: var(--edge); background: transparent; }
+:root:not([data-layout='flat']) .shell-end :is(.inspector, .rail-frame) { border-color: var(--edge); background: transparent; }
 :root:not([data-layout='flat']) .shell-end .inspector__panel { border-color: var(--edge); background: var(--side); }
 @media (min-width: 1024px) {
   :root:not([data-layout='flat']) .shell-end .inspector__panel { margin-block: var(--space-3); margin-inline: 0 var(--space-3); border-radius: var(--radius-m); }

@@ -1,4 +1,5 @@
 // What the phone's screens share: the frame around one, what each is given, a machine's name, and what an agent is doing.
+import { useScrollFocus } from '../components/useScrollFocus';
 import { InitialConnection } from '../net/agentLife';
 import { PublicReach } from '../components/SignedIn';
 import { useContext, type ReactNode } from 'react';
@@ -17,7 +18,8 @@ import { activityText } from '../net/activityText';
 
 export type Resolve = (approval: ApprovalModel, approved: boolean, choice?: StartChoice, always?: boolean) => unknown;
 
-export function PhoneShell({ top, bottom, dock, children, label, waitForView }: { waitForView?: boolean; top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string }) {
+export function PhoneShell({ focusScroll = false, top, bottom, dock, children, label, waitForView }: { focusScroll?: boolean; waitForView?: boolean; top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string }) {
+  const focus = useScrollFocus<HTMLElement>(focusScroll);
   const initial = useContext(InitialConnection);
   const inPlaces = useContext(InPhonePlaces);
   const { height, top: offset } = useVisibleHeight(!inPlaces);
@@ -26,7 +28,7 @@ export function PhoneShell({ top, bottom, dock, children, label, waitForView }: 
     <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset } : undefined}>
       <WindowHeader className="phone__top" data-tip-below="" {...topDrag()}>{top}</WindowHeader>
       <div data-phone-update-slot="" />
-      <main className="phone__main" aria-label={label}>{useContext(PhoneLinkRow)}<PublicReach variant="row" />
+      <main {...focus} className="phone__main" aria-label={label}>{useContext(PhoneLinkRow)}<PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}
         {!(waitForView && initial) && children}</main>

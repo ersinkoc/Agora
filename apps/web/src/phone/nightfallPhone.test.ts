@@ -55,13 +55,13 @@ describe('Nightfall on the phone', () => {
 
   it("draws the bar's current place as the brand's gradient, and leaves the buttons to the kit", () => {
     const gradient = /background:\s*linear-gradient\(135deg, var\(--brand-from\), var\(--brand-to\)\);\s*color:\s*var\(--on-brand\)/;
-    expect(rules.find((r) => r.sel === `${GUARD} .phone__nav[aria-current='page'] > span:first-child`)?.body).toMatch(gradient);
+    expect(rules.find((r) => r.sel === `${GUARD} .phone__nav[aria-current='page'] > span.relative`)?.body).toMatch(gradient);
     // A request's Review is the kit's primary button, which is the gradient on every canvas screen (N2e-2): one source.
     expect(block).not.toContain('kit-btn--primary');
   });
 
   it('gives every place the same tile, so the labels share a line whichever place is current', () => {
     const tiles = rules.filter((r) => /padding/.test(r.body));
-    expect(tiles.map((r) => r.sel)).toEqual([`${GUARD} .phone__nav > span:first-child`]);
+    expect(tiles.map((r) => r.sel)).toEqual([`${GUARD} .phone__nav > span.relative`]);
   });
 });

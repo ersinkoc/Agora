@@ -71,7 +71,7 @@ afterEach(() => {
 const draw = () => act(() => root.render(<Console agents={[agent('n1/a')]} machines={[]} approvals={[]} messages={[]} terminalFor={() => demoSource('x')}
   onOpen={() => {}} link="live" />));
 const end = () => host.querySelector<HTMLElement>('.shell .shell-end');
-const railOpen = () => end()?.querySelector<HTMLButtonElement>('.rail button[aria-expanded]');
+const railOpen = () => end()?.querySelector<HTMLButtonElement>('.rail-frame > button[aria-expanded]');
 
 describe('the right sidebar and the main area\'s floor (t-4132)', () => {
   it('folds to its rail by itself in a narrow window, says why, and opens again by itself with room', () => {

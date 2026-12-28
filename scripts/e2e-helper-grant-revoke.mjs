@@ -67,7 +67,7 @@ try {
   const later = page.locator('.attention-card').getByRole('button', { name: 'Later', exact: true });
   await sleep(500);
   if (await later.count()) await later.first().click();
-  await page.getByRole('button', { name: /^Read the whole request from/ }).locator('visible=true').first().click();
+  await page.getByRole('button', { name: /^Review: read the whole request from/ }).locator('visible=true').first().click();
   const review = page.locator('[data-review-dialog]');
   await review.getByRole('radio', { name: 'More like this' }).or(review.getByRole('button', { name: 'More like this' })).first().click();
   const moreText = await review.locator('[data-grant-more]').textContent();

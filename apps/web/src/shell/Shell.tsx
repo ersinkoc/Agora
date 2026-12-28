@@ -180,11 +180,11 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       <footer className="shell-status" data-region="status-line" aria-label={t('console-activity')}>
         <button type="button" onClick={() => props.nav.go('machines')}><span aria-hidden className={`shell-dot ${online > 0 ? 'shell-dot--on' : ''}`} />{machinesWords}</button>
         {working + away > 0 && <button type="button" onClick={() => props.nav.go('agents')}
-          aria-label={working === 0 ? t('shell-status-away-name', { count: away }) : [t('shell-status-working-name', { count: working }), away > 0 && t('shell-status-and-away', { count: away })].filter(Boolean).join(', ')}>
+          aria-description={working === 0 ? t('shell-status-away-name', { count: away }) : [t('shell-status-working-name', { count: working }), away > 0 && t('shell-status-and-away', { count: away })].filter(Boolean).join(', ')}>
           <span aria-hidden className={`shell-dot ${working > 0 ? 'shell-dot--working' : ''}`} />
           {[working > 0 && t('shell-status-working', { count: working }), away > 0 && t('count-away', { count: away })].filter(Boolean).join(' · ')}</button>}
-        {needs > 0 && <button type="button" className="shell-status__needs" aria-label={t('shell-status-needs-name', { count: needs })} onClick={() => props.nav.go('home')}><span aria-hidden className="shell-dot shell-dot--asking" />{t('shell-status-needs', { count: needs })}</button>}
-        {unread > 0 && <button type="button" aria-label={t('shell-status-unread-name', { count: unread })} onClick={() => props.nav.go('chat')}>{t('shell-status-unread', { count: unread })}</button>}
+        {needs > 0 && <button type="button" className="shell-status__needs" aria-description={t('shell-status-needs-name', { count: needs })} onClick={() => props.nav.go('home')}><span aria-hidden className="shell-dot shell-dot--asking" />{t('shell-status-needs', { count: needs })}</button>}
+        {unread > 0 && <button type="button" aria-description={t('shell-status-unread-name', { count: unread })} onClick={() => props.nav.go('chat')}>{t('shell-status-unread', { count: unread })}</button>}
         <WorkStatus state={props.state} nav={props.nav} />
         <span className="shell-status__gap" aria-hidden />
         {places.map((p) => p.Status && <p.Status key={p.id} {...props} />)}

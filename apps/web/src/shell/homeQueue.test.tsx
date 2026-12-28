@@ -208,7 +208,8 @@ describe("Home's Needs you, every request at once", () => {
     const { go } = draw({ item: homeNeedsItem('r1'), approvals: two });
     const all = list().querySelector<HTMLButtonElement>('[data-home-needs-all]')!;
     expect(all.textContent).toBe('All');
-    expect(all.getAttribute('aria-label')).toBe('Show every request as a card');
+    expect(all.getAttribute('aria-description')).toBe('Show every request as a card');
+    expect(all.hasAttribute('aria-label')).toBe(false);
     expect(all.hasAttribute('aria-current')).toBe(false);
     act(() => all.click());
     expect(go).toHaveBeenCalledWith('home', HOME_NEEDS_ALL);

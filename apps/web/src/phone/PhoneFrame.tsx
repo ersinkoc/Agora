@@ -85,8 +85,8 @@ export function PhoneBar({ current, needs }: { current?: PhoneTab; needs: number
   const tab = (id: PhoneTab, href: string, icon: IconName, label: string, count = 0) => (
     <a key={id} className="phone__nav" href={href} data-phone-tab={id} aria-current={current === id ? 'page' : undefined}
       aria-label={count > 0 ? t('phone-bar-home', { count }) : undefined}>
+      <span className="truncate order-last">{label}</span>{count > 0 && " "}
       <span className="relative inline-flex"><Icon name={icon} className="size-5" />{count > 0 ? <span aria-hidden className="phone__badge">{count}</span> : null}</span>
-      <span className="truncate">{label}</span>
     </a>
   );
   return <>

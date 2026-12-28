@@ -60,7 +60,8 @@
   @media (min-width: 700px) and (max-width: 1023.98px) {
     .inspector__panel { position: static; inset: auto; z-index: auto; flex: none; width: min(45vw, clamp(16rem, 32vw, 22rem)); box-shadow: none; }
   }
-  .rail { @apply flex w-11 flex-none flex-col items-center gap-1 border-s border-edge bg-surface-1 py-2; }
+  .rail { @apply flex flex-col items-center gap-1; }
+  .rail-frame { @apply flex w-11 flex-none flex-col items-center gap-1 border-s border-edge bg-surface-1 py-2; }
   .rail__btn { @apply relative inline-grid size-9 place-items-center rounded-s text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink; }
   /* A row of the file manager (its folder tree and its list): the chosen one is an accent tint; the one with keyboard focus has a ring on
      all four sides, inside the row so the list's edge never cuts it (no bar on one side, redesign PR 7). */

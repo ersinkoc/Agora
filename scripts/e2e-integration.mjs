@@ -89,7 +89,7 @@ try {
     const later = page.locator('.attention-card').getByRole('button', { name: 'Later', exact: true });
     if (await later.count()) await later.first().click();
     // Redesign PR 5: the card is a summary; Allow is in Review, after its own dwell (approvals.md "Start and switch requests").
-    await page.getByRole('button', { name: /^Read the whole request from/ }).locator('visible=true').first().click();
+    await page.getByRole('button', { name: /^Review: read the whole request from/ }).locator('visible=true').first().click();
     const review = page.locator('[data-review-dialog]');
     await review.getByRole('button', { name: 'Allow', exact: true }).and(page.locator(':enabled')).waitFor({ timeout: 5000 });
     await review.getByRole('button', { name: 'Allow', exact: true }).click();

@@ -107,9 +107,9 @@ function Tally({ counts, chip, words }: { counts: StateCounts; chip?: boolean; w
 function NeedsYouChip({ point, count, machine, short, onFocus }: { point: string; machine?: string; short?: boolean; count: number; onFocus: () => void }) {
   if (count === 0) return null;
   // t-3145: a narrow stage shows the mark and the count only (office.css); the words stay the button's name.
-  const words = t('office-tally-needs-you', { count });
+  const words = t('shell-status-needs-name', { count });
   return <button type="button" className="office-tag office-needs-chip" data-point={point} data-sig={`needs-you:${count}`} hidden={machine === undefined}
-    title={machine ?? t('state-needs-you')} aria-label={machine ? `${machine} · ${words}` : words} onClick={onFocus}>
+    title={machine ?? t('state-needs-you')} aria-label={machine ? (short ? `${machine} · ${words}` : `${words} · ${machine}`) : words} onClick={onFocus}>
     {short && machine && <MiddleEllipsis name={machine} />}
     <Mark state="needs-you" />
     <span className="office-wide-only" aria-hidden="true">{words}</span><span className="office-narrow-only" aria-hidden="true">{count}</span>

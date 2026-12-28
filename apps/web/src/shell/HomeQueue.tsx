@@ -81,7 +81,7 @@ export function HomeSecond(p: PlaceProps) {
       {/* Its head's "All" opens every request as a full card on one page (the maintainer's Q1, 2026-12-20, t-11691). */}
       {needs.length + (state.flowEnds ?? 0) > 0 && <ListGroup label={t('attention-title')} count={needsCount(state) + (actions.pairing?.cards.length ?? 0)} tone="needs"
         action={<button type="button" className="kit-btn kit-btn--ghost kit-btn--sm kit-group__action" data-home-needs-all=""
-          aria-current={nav.item === HOME_NEEDS_ALL ? 'page' : undefined} aria-label={t('home-needs-all-label')} title={t('home-needs-all-label')}
+          aria-current={nav.item === HOME_NEEDS_ALL ? 'page' : undefined} aria-description={t('home-needs-all-label')} title={t('home-needs-all-label')}
           onClick={() => choose(HOME_NEEDS_ALL)}>{t('home-needs-all')}</button>} />}
       {needs.map((it) => {
         if (it.kind === 'approval') {

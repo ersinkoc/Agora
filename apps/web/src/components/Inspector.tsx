@@ -171,15 +171,17 @@ export function Inspector({ figuresOf, fleet = [], machines, now = Date.now(), a
         {active === 'needs' && figuresOf && <AgentFigures agent={figuresOf} now={now} />}
       </div>
     </section>}
-    {!across && <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>
-      {items.map(tabButton)}
+    {!across && <div className="rail-frame">
+      <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>
+        {items.map(tabButton)}
+      </nav>
       <span className="flex-1" />
       <button type="button" className="rail__btn" onClick={() => onOpenChange(!open)} aria-expanded={open} aria-controls={open ? 'inspector-panel' : undefined}
         aria-label={t(open ? 'ide-hide-panel' : 'ide-show-details')} data-tip={!open && foldedNote ? `${t('ide-show-details')} · ${foldedNote}` : t(open ? 'ide-hide-panel' : 'ide-show-details')}
         aria-description={!open && foldedNote ? foldedNote : undefined} data-folded-for-room={!open && foldedNote ? '' : undefined}>
         <Icon name="panelRight" className="size-[1.125rem]" />
       </button>
-    </nav>}
+    </div>}
   </aside>;
 }
 

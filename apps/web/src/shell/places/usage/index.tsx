@@ -2,6 +2,7 @@
 // area; All plans, or the chosen project, in the main area. Plan limits are only what the tools reported (ADR-0091); tokens are since
 // each agent started; no money. The word is "plan", never "route".
 import { SideHead } from '../../sideHead';
+import { useScrollFocus } from '../../../components/useScrollFocus';
 import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
@@ -71,7 +72,7 @@ function UsageStatus({ state, nav }: PlaceProps) {
     bar ? t('shell-status-plan-title', { name, percent, window: windowLabel(bar.window), detail: resetsText(bar.resetsAtMs, now) }) : name,
     ...(more > 0 ? [t('shell-plan-warnings', { count: more + 1 })] : []),
   ].join(' ');
-  return <button type="button" className="shell-status__warn" title={title} aria-label={title} onClick={() => nav.go('usage', planItem(plan))}>
+  return <button type="button" className="shell-status__warn" title={title} aria-description={title} onClick={() => nav.go('usage', planItem(plan))}>
     <span aria-hidden className="shell-dot shell-dot--needs" />
     <span className="truncate">{bar ? t('shell-status-plan', { name, percent, when: resetShortText(bar.resetsAtMs, now) }) : t('shell-status-plan-bare', { name, percent })}</span>
     {more > 0 && <span className="shell-status__more">{t('shell-status-plan-more', { count: more })}</span>}
@@ -178,7 +179,10 @@ function UsageSummary({ cards, projects, now }: Pick<ReturnType<typeof useUsage>
 function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<typeof useUsage> & { chosen?: string; at?: AllPlansAt }) {
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
-  return <div className={`shell-usage${at === 'page' ? ' shell-scroll' : ` shell-usage--${at}`}`} data-usage-all={at}>
+  const focus = useScrollFocus<HTMLDivElement>(at === 'page');
+  return <div {...focus} role={focus.tabIndex === 0 ? 'region' : undefined}
+    aria-label={focus.tabIndex === 0 ? t('shell-usage-all') : undefined}
+    className={`shell-usage${at === 'page' ? ' shell-scroll' : ` shell-usage--${at}`}`} data-usage-all={at}>
     <header className="shell-usage__head">{at === 'page' && <h2 className="shell-main__title">{t('shell-usage-all')}</h2>}<span className="shell-meta">{t('shell-usage-reported')}</span></header>
     <UsageSummary cards={cards} projects={projects} now={now} />
     {cards.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
@@ -233,7 +237,9 @@ function useProjectView(projectId: string | undefined): ProjectQuotaView | null 
 function ProjectUsage({ project, projectId, plans }: { project: UsageProject; projectId?: string; plans: readonly Plan[] }) {
   const view = useProjectView(projectId);
   const allowed = view?.allowed ?? [];
-  return <div className="shell-scroll shell-usage">
+  const focus = useScrollFocus<HTMLDivElement>();
+  return <div {...focus} role={focus.tabIndex === 0 ? 'region' : undefined}
+    aria-label={focus.tabIndex === 0 ? visible(project.name) : undefined} className="shell-scroll shell-usage">
     <header className="shell-usage__head"><h2 className="shell-main__title">{visible(project.name)}</h2>
       {/* F519061: no tokens reported yet is said so, as the project's row says it, never "0 tokens". */}
       <span className="shell-meta">{project.tokens > 0

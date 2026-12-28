@@ -68,7 +68,7 @@ export function PhoneDetails({ tab, item, message, project, page, approvals = []
     },
   } : {};
   return (
-    <PhoneShell label={title} waitForView={tab !== 'clipboard'} bottom={bottom}
+    <PhoneShell label={title} focusScroll={tab === 'usage'} waitForView={tab !== 'clipboard'} bottom={bottom}
       top={<>
         {!place && <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>}
         {tab === 'messages' && chatTitle.under !== undefined

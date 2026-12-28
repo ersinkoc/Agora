@@ -53,9 +53,10 @@ describe('the status bar\'s plan', () => {
     const button = host.querySelector('button');
     // t-4479: the reset as Usage says it (t-4422), short; the long form ("Resets in 1 h 20 min (…)") in its tooltip.
     expect(button?.textContent).toBe(`${t('shell-status-plan', { name: 'Build server', percent: 97, when: resetShortText(NOW + 80 * MIN, NOW) })}+1`);
+    expect(button?.hasAttribute('aria-label')).toBe(false);
     expect(button?.getAttribute('title')).toContain(resetsText(NOW + 80 * MIN, NOW));
-    expect(button?.getAttribute('aria-label')).toContain(t('shell-plan-warnings', { count: 2 }));
-    expect(button?.getAttribute('aria-label')).toContain('Five hours');
+    expect(button?.getAttribute('aria-description')).toContain(t('shell-plan-warnings', { count: 2 }));
+    expect(button?.getAttribute('aria-description')).toContain('Five hours');
     act(() => button?.click());
     expect(go).toHaveBeenCalledWith('usage', 'plan:machine:codex:build');
   });

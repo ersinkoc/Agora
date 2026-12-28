@@ -164,7 +164,7 @@ start-approval-remote-for-run = Çalışması bitene kadar (en fazla 24 saat)
 start-approval-remote-clock = O makine yanıtı reddetti. Saati bu cihazınkinden ileride olabilir: "Çalışması bitene kadar" veya daha uzun bir süre seçip yeniden yanıtlayın.
 start-approval-remote-nested = Başlattığı ajanlar da, hangi makineden olursa olsun, sorabilir (her biri bu izin içinde)
 approval-review = İncele
-approval-review-for = { $name } isteğinin tamamını oku
+approval-review-for = İncele: { $name } isteğinin tamamını oku
 approval-review-close = Kapat
 start-summary-outside = kendi klasörünün dışında
 start-summary-more = { $count ->
@@ -2608,7 +2608,7 @@ phone-back = Listeye dön
 phone-back-more = Diğer menüsüne dön
 # ADR-0024 Amendment C, S7a (t-11055): the phone bar's Home with its count, and Back to Home from More and Settings.
 phone-back-home = Ana sayfaya dön
-phone-bar-home = Ana sayfa, sizi bekleyenler: { $count }
+phone-bar-home = Ana sayfa, { $count } bekleyen var
 # t-11613: Home folds its request cards after the first three; this unfolds the rest in place.
 phone-needs-show-more = { $count } öğe daha göster
 phone-back-chat = Ekip sohbetine dön

@@ -73,6 +73,9 @@ describe('the right sidebar in the window shell (t-3974)', () => {
     expect(end()?.dataset.open).toBe('false');
     expect(end()?.querySelector('#inspector-panel')).toBeNull();
     // Closed: the rail of the same subjects.
+    const toggle = end()?.querySelector('.rail-frame > button[aria-expanded="false"]');
+    expect(toggle).toBeTruthy();
+    expect(toggle?.closest('[role="tablist"]')).toBeNull();
     expect(end()?.querySelector('.rail[role="tablist"]')?.getAttribute('aria-orientation')).toBe('vertical');
     expect(end()?.querySelectorAll('[role="tab"]').length).toBe(5);
     // Drawn again (a reload): still closed.

@@ -38,7 +38,7 @@ const draw = (needs: number, unread: number, s = state()) => {
   const went: PlaceId[] = [];
   act(() => root.render(<Shell places={places(needs, unread)} props={{ state: s, sources: {}, actions: {} as HostActions, host: { workspace: () => null, panel: () => null, agentList: () => null }, nav: { place: 'home', go: (p) => { went.push(p); } } }} start={null} end={null} />));
   const bar = host.querySelector('footer.shell-status') as HTMLElement;
-  return { bar, went, fact: (name: RegExp) => [...bar.querySelectorAll('button')].find((b) => name.test(b.getAttribute('aria-label') ?? '')) };
+  return { bar, went, fact: (name: RegExp) => [...bar.querySelectorAll('button')].find((b) => name.test(b.getAttribute('aria-description') ?? '')) };
 };
 
 describe('the status bar\'s live facts (t-3977)', () => {
@@ -47,6 +47,8 @@ describe('the status bar\'s live facts (t-3977)', () => {
     const working = fact(/^3 agents working$/);
     const needs = fact(/^2 agents need you$/);
     const unread = fact(/^8 unread messages in Team chat$/);
+    // The visible words name each button. The longer explanation stays available separately.
+    for (const button of [working, needs, unread]) expect(button?.hasAttribute('aria-label')).toBe(false);
     expect(working?.textContent).toBe('3 working');
     expect(needs?.textContent).toBe('2 need you');
     expect(unread?.textContent).toBe('8 unread');

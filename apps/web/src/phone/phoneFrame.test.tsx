@@ -112,6 +112,7 @@ describe("the phone's bottom bar", () => {
     // Home carries the one count, the attention badge (agent-272's read, F1: principle 4); the other places carry none, however many
     // agents run.
     expect(items[0]?.getAttribute('aria-label')).toBe('Home, 3 need you');
+    expect(items[0]?.textContent).toBe('Home 3');
     expect(items[0]?.querySelector('.phone__badge')?.textContent).toBe('3');
     expect(items.slice(1).map((el) => el.querySelector('.phone__badge'))).toEqual([null, null, null, null]);
     expect(items.slice(1).map((el) => el.getAttribute('aria-label'))).toEqual([null, null, null, null]);
