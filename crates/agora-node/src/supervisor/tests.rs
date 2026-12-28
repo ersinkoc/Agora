@@ -1,5 +1,14 @@
 use super::*;
 
+/// A failed assertion must also let the fixture's child finish waiting.
+struct ReleaseFileOnDrop(PathBuf);
+
+impl Drop for ReleaseFileOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.0, "ready");
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod hold_rest_tests {
@@ -6113,20 +6122,40 @@ mail = "stop"
         Supervisor,
         restart::RestartStep,
     ) {
+        restart_planned_with_gate(name, false)
+    }
+
+    fn restart_planned_with_gate(
+        name: &str,
+        gated: bool,
+    ) -> (
+        std::path::PathBuf,
+        AgentId,
+        std::path::PathBuf,
+        Supervisor,
+        restart::RestartStep,
+    ) {
         let (root, repo, mut sup) = rig(name);
         let pid_file = root.join("adapter.pid");
+        let gate = root.join("session-ready");
+        let wait = if gated {
+            std::fs::write(&gate, "ready").unwrap();
+            format!("--session-waits={}", gate.display())
+        } else {
+            "--slow-start".into()
+        };
         adapter_kind(
             &mut sup,
             "slow",
-            &[
-                "--slow-start".into(),
-                format!("--pid-file={}", pid_file.display()),
-            ],
+            &[wait, format!("--pid-file={}", pid_file.display())],
         );
         let id = sup
             .start(&req(&repo, &root, "slow", "crashy"), Instant::now())
             .unwrap();
         let _ = std::fs::remove_file(&pid_file);
+        if gated {
+            std::fs::remove_file(&gate).unwrap();
+        }
         sup.set_defer_restarts(true);
         let mut events = Vec::new();
         sup.restart_adapter(&id, Instant::now(), &mut events);
@@ -6185,31 +6214,42 @@ mail = "stop"
         }
     }
 
-    /// t-6088 B3b: a restart the node's loop starts runs its adapter's handshake (2 s) with the lock let go: the lock is taken at once
-    /// meanwhile, and a resume of the agent is refused. Its put-back says it started, and it runs, rooted at its new adapter.
+    /// t-6088 B3b: the adapter cannot finish its handshake until the test releases it. While it waits, the supervisor's lock is free
+    /// and a resume is refused. Its put-back says it started, and it runs, rooted at its new adapter.
     #[test]
     fn a_restart_left_to_the_nodes_loop_holds_no_lock_through_its_handshake() {
-        let (root, id, pid_file, sup, mut step) = restart_planned("restart-unlocked");
+        let (root, id, pid_file, sup, mut step) =
+            restart_planned_with_gate("restart-unlocked", true);
+        let gate = root.join("session-ready");
         let sup = Arc::new(Mutex::new(sup));
+        let release = ReleaseFileOnDrop(gate);
         let restarting = std::thread::spawn(move || {
             let spawned = step.spawn();
             (step, spawned)
         });
         let pid = pid_in(&pid_file);
-        let (mut longest, mut looked) = (Duration::ZERO, 0);
-        while !restarting.is_finished() {
-            let at = Instant::now();
-            let mut s = sup.lock().unwrap();
-            longest = longest.max(at.elapsed());
-            assert!(matches!(
-                s.resume(&id, Instant::now()),
-                Err(SupervisorError::StillRunning(_))
-            ));
-            looked += 1;
-            drop(s);
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        assert!(
+            !restarting.is_finished(),
+            "the handshake passed its closed gate"
+        );
+        let unlocked = match sup.try_lock() {
+            Ok(mut s) => {
+                assert!(matches!(
+                    s.resume(&id, Instant::now()),
+                    Err(SupervisorError::StillRunning(_))
+                ));
+                true
+            }
+            Err(std::sync::TryLockError::WouldBlock) => false,
+            Err(e) => panic!("the supervisor's lock is poisoned: {e}"),
+        };
+        // Let the process go and join even when the lock assertion will fail.
+        drop(release);
         let (step, spawned) = restarting.join().unwrap();
+        assert!(
+            unlocked,
+            "the supervisor's lock was held during the gated handshake"
+        );
         let mut events = Vec::new();
         let mut s = sup.lock().unwrap();
         assert!(s
@@ -6218,11 +6258,6 @@ mail = "stop"
         assert!(events
             .iter()
             .any(|e| matches!(e, SupervisorEvent::Started { agent } if *agent == id)));
-        assert!(looked >= 10, "looked {looked} times during the handshake");
-        assert!(
-            longest < Duration::from_millis(500),
-            "the lock was held {longest:?} during the handshake"
-        );
         assert!(!s.still_starting(&id));
         assert!(s.list().iter().any(|v| v.id == id && v.running));
         assert!(matches!(s.mesh_root(&id), MeshRoot::Process(p) if p == pid));
@@ -8169,21 +8204,31 @@ mod host_launch_tests {
         if !agora_platform::PTY_SUPPORTED {
             return;
         }
-        let (root, repo, mut sup, _program) = rig("cold", HOST);
-        let started = Instant::now();
-        let a = sup
-            .start(&start_request(&repo, &root), Instant::now())
-            .unwrap();
-        let text = wrote(&root);
-        // The probe was started on its own thread; this launch did not use its answer.
-        assert_eq!(text.lines().next().map(str::trim_end), Some("ARGS"));
-        assert_eq!(var(&text, "AGORA_HOST_PROTOCOL"), None);
-        assert_eq!(sup.report_token(&a), None);
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(3),
-            "the launch waited for the probe"
-        );
-        // The planned launch started the probe on its own thread: its answer comes, for the next launch.
+        let (root, repo, mut sup, program) = rig("cold", HOST);
+        enum Event {
+            Probe,
+            Waiting,
+            Launched,
+        }
+        let (events, seen) = std::sync::mpsc::channel();
+        let (release, gate) = std::sync::mpsc::channel();
+        let gate = Mutex::new(gate);
+        // This instance's probe has no process deadline: it answers only after the test has seen the screen launch. Dropping the
+        // sender after a failed assertion also releases it. The real program below still proves the launch's arguments/environment.
+        let probes = Arc::get_mut(&mut sup.host_probes).unwrap();
+        let probe_events = events.clone();
+        probes.test_answer = Some(Arc::new(move || {
+            let _ = probe_events.send(Event::Probe);
+            gate.lock()
+                .unwrap()
+                .recv()
+                .map_err(|_| crate::host_probe::NotHost::Failed)?;
+            Ok(HOST.as_bytes().to_vec())
+        }));
+        let wait_events = events.clone();
+        probes.test_waiting = Some(Arc::new(move || {
+            let _ = wait_events.send(Event::Waiting);
+        }));
         let spec = sup
             .kinds
             .get("hosty")
@@ -8192,15 +8237,52 @@ mod host_launch_tests {
             .host
             .clone()
             .unwrap();
-        let program = root.join("host-tool.sh");
-        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let launched_root = root.clone();
+        let launching = std::thread::spawn(move || {
+            let a = sup
+                .start(&start_request(&repo, &launched_root), Instant::now())
+                .unwrap();
+            let text = wrote(&launched_root);
+            let _ = events.send(Event::Launched);
+            (sup, a, text)
+        });
+        let (mut probed, mut launched, mut waited) = (false, false, false);
+        while !probed || !launched {
+            // A missing event's watchdog, never a comparison of launch/probe duration.
+            match seen
+                .recv_timeout(Duration::from_secs(30))
+                .expect("the launch/probe gave no event")
+            {
+                Event::Probe => probed = true,
+                Event::Launched => launched = true,
+                Event::Waiting => {
+                    waited = true;
+                    break;
+                }
+            }
+        }
+        release.send(()).unwrap();
+        let (mut sup, a, text) = launching.join().unwrap();
+        let report_token = sup.report_token(&a);
+        // Stop the launched child before reporting a deliberately restored blocking fault.
+        sup.stop(&a).unwrap();
+        assert!(!waited, "the launch entered a blocking probe wait");
+        assert_eq!(text.lines().next().map(str::trim_end), Some("ARGS"));
+        assert_eq!(var(&text, "AGORA_HOST_PROTOCOL"), None);
+        assert_eq!(report_token, None);
+        let until = Instant::now() + Duration::from_secs(30);
         while sup.host_probes.cached(&program, &spec).is_none() {
             assert!(
                 Instant::now() < until,
-                "no probe was started after the launch"
+                "the released probe never kept its answer"
             );
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(20));
         }
+        assert!(matches!(
+            sup.host_probes.cached(&program, &spec),
+            Some(crate::host_probe::Choice::Host { .. })
+        ));
+        drop(sup);
         let _ = std::fs::remove_dir_all(&root);
     }
 

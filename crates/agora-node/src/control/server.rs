@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[cfg(test)]
+use super::tests::accept_tests::observed_listen as local_listen;
+
 /// How long one wait for a client lasts; nothing needs a look in between.
 const ACCEPT_LOOK: Duration = Duration::from_secs(60);
 

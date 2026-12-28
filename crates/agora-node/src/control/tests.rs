@@ -2415,8 +2415,73 @@ mod idempotency_tests {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod accept_tests {
+pub(in crate::control) mod accept_tests {
     use super::*;
+
+    std::thread_local! {
+        // Taken on the thread that calls start, so other tests' listeners are never observed.
+        static NEXT_WAIT: std::cell::RefCell<Option<std::sync::mpsc::Sender<WaitEvent>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    enum WaitEvent {
+        Waiting { with_stop: bool },
+        Returned { connected: bool },
+    }
+
+    pub(in crate::control) struct ObservedListener {
+        inner: agora_platform::LocalListener,
+        waiting: Option<std::sync::mpsc::Sender<WaitEvent>>,
+    }
+
+    impl std::ops::Deref for ObservedListener {
+        type Target = agora_platform::LocalListener;
+
+        fn deref(&self) -> &Self::Target {
+            &self.inner
+        }
+    }
+
+    pub(in crate::control) fn observed_listen(path: &Path) -> io::Result<ObservedListener> {
+        Ok(ObservedListener {
+            inner: agora_platform::local_listen(path)?,
+            waiting: NEXT_WAIT.with(|next| next.borrow_mut().take()),
+        })
+    }
+
+    impl ObservedListener {
+        pub(in crate::control) fn accept_until_stop(
+            &self,
+            timeout: Duration,
+            stop: &agora_platform::LocalAcceptStop,
+        ) -> io::Result<Option<LocalStream>> {
+            if let Some(waiting) = &self.waiting {
+                let _ = waiting.send(WaitEvent::Waiting { with_stop: true });
+            }
+            let result = self.inner.accept_until_stop(timeout, stop);
+            self.returned(&result);
+            result
+        }
+
+        pub(in crate::control) fn accept_timeout(
+            &self,
+            timeout: Duration,
+        ) -> io::Result<Option<LocalStream>> {
+            if let Some(waiting) = &self.waiting {
+                let _ = waiting.send(WaitEvent::Waiting { with_stop: false });
+            }
+            let result = self.inner.accept_timeout(timeout);
+            self.returned(&result);
+            result
+        }
+
+        fn returned(&self, result: &io::Result<Option<LocalStream>>) {
+            if let Some(waiting) = &self.waiting {
+                let _ = waiting.send(WaitEvent::Returned {
+                    connected: matches!(result, Ok(Some(_))),
+                });
+            }
+        }
+    }
 
     fn server(name: &str) -> (ControlServer, PathBuf) {
         // Short: Unix socket paths are limited to about 100 bytes.
@@ -2457,34 +2522,54 @@ mod accept_tests {
 
     #[test]
     fn a_new_connection_is_served_without_waiting_for_a_poll() {
-        // #958: the accept loop slept 100 ms after every empty try, so a command on a new connection (the uplink opens one for each
-        // subscription the hub routes) waited 0-100 ms before it was read: p95 about 95 ms. Measured against the same command on a
-        // connection already open, so a slow runner moves both and only the accept wait is left in the difference.
+        // #958: after an empty try the old loop slept before trying again. Observe the real listener's readiness wait before opening
+        // the connection: that connection must wake the wait and get an answer. No polling turn or elapsed-time margin is involved.
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;
         }
+        let (waiting, waits) = std::sync::mpsc::channel();
+        NEXT_WAIT.with(|next| *next.borrow_mut() = Some(waiting));
         let (server, dir) = server("new");
-        let sock = server.path().to_path_buf();
-        let mut kept = Client::connect(&sock).unwrap();
-        list(&mut kept);
-        let (mut open, mut new) = (Vec::new(), Vec::new());
-        for _ in 0..60 {
-            let t = Instant::now();
-            list(&mut kept);
-            open.push(t.elapsed());
-            let t = Instant::now();
-            let mut c = Client::connect(&sock).unwrap();
-            list(&mut c);
-            new.push(t.elapsed());
+        if server.accept_stop.is_none() {
+            // The fallback's short timeout may expire before this test thread runs again; this order proof covers the signal road.
+            eprintln!("SKIP accept order: no stop signal; the POLL readiness-timeout fallback is not covered here");
+            drop(server);
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
         }
-        let (open, new) = (p95(open), p95(new));
-        drop(kept);
+        let sock = server.path().to_path_buf();
+        // A watchdog for a missing event, not a latency requirement. A polling loop never sends this event.
+        let with_stop = match waits
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the accept loop did not enter a readiness wait")
+        {
+            WaitEvent::Waiting { with_stop } => with_stop,
+            WaitEvent::Returned { .. } => panic!("the wait returned before it began"),
+        };
+        // This order proof covers the stop-signal road, whose idle wait has no short polling timeout.
+        assert_eq!(with_stop, server.accept_stop.is_some());
+        eprintln!(
+            "accept readiness road: {}",
+            if with_stop {
+                "stop signal"
+            } else {
+                "timeout fallback"
+            }
+        );
+        let mut client = Client::connect(&sock).unwrap();
+        assert!(
+            matches!(
+                waits
+                    .recv_timeout(Duration::from_secs(90))
+                    .expect("the accept wait did not return"),
+                WaitEvent::Returned { connected: true }
+            ),
+            "the same wait did not return the new connection"
+        );
+        list(&mut client);
+        drop(client);
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(
-            new < open + Duration::from_millis(40),
-            "a new connection p95 {new:?}, an open one p95 {open:?}"
-        );
     }
 
     #[test]

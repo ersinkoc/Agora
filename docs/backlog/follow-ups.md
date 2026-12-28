@@ -14,10 +14,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agent.chat-image-limit` and `agent.chat-send-again` both failed with `locator.click: Timeout 8000ms exceeded`; the picture of the
   first shows "fake-adapter · mint wants to run a command" over the chat, asked for in an earlier row. Alone, and in the next whole walk
   (311 of 311), both were reached. If it comes again, look at which row leaves the request open.
-- **The test of a new connection to the node went red once** (2026-12-28, blackview, in a whole run of the node's tests).
-  `a_new_connection_is_served_without_waiting_for_a_poll` (`crates/agora-node/src/control/tests.rs`) allows a new connection 40 ms more than
-  an open one (p95 of 60 calls); it saw 69.9 ms against 6.8 ms. Alone on the same tree 10 of 10 were green. A busy machine is the guess, not
-  shown. If it comes again, note what else ran.
 - **A lone pane's head has free room beside the avatar at 340 to 360 px** (2026-12-28, t-15999's mend). Below 22rem the agent's name
   gives way to the avatar, and about 80 px stay empty. For the new look: use them, for a short name or larger buttons.
 - **A check still pauses after a handoff to another machine** (t-15843, **decision**: ADR-0169 Amendment K, proposed).
@@ -176,11 +172,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   backslashes (`.\pkg\tool.exe`, as the converter writes Windows entries) finds nothing in a `.tar.gz`
   (`archive_program_missing`). And an archive made with `tar -C dir .` holds an entry named only `./` for the folder itself, which the
   spec refuses as `archive_unsafe_path`: harmless, but then the whole package cannot be installed.
-- **Two node tests with a time in them went red once on a busy machine** (round 40, 2026-12-28, blackview, one whole run of agora-node beside
-  another project's tests; the load a few minutes later was 19). `a_launch_before_the_probe_has_answered_does_not_wait_for_it_and_is_the_screen_launch` ("the launch waited for the probe") and
-  `a_restart_left_to_the_nodes_loop_holds_no_lock_through_its_handshake` (a lock waited for 868 ms, allowed 500). On the quiet machine each
-  was green 5 of 5 alone and the whole library 3005/0; macOS and Windows were green at once. That the load was the cause is likely, not
-  shown. Both compare wall-clock times.
 - **A WrongStack conversation held by a run outside Agora can still be picked** (ADR-0154 Amendment A, t-15493). The node
   refuses a conversation its own agents hold or are loading, but looks for no sign of a `wstack` started by hand on the same
   conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session

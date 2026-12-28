@@ -197,6 +197,9 @@ impl Answer {
     }
 }
 
+#[cfg(test)]
+type TestAnswer = std::sync::Arc<dyn Fn() -> Result<Vec<u8>, NotHost> + Send + Sync>;
+
 /// The probes' answers, kept per program file and host specification while the file is unchanged, and the probes running now.
 #[derive(Default)]
 pub struct Probes {
@@ -204,6 +207,11 @@ pub struct Probes {
     running: Mutex<HashSet<Key>>,
     /// Told when a probe started by [`Self::warm`] ended.
     ended: Condvar,
+    /// Only this instance's test can replace its answer or observe a blocking entry.
+    #[cfg(test)]
+    pub(crate) test_answer: Option<TestAnswer>,
+    #[cfg(test)]
+    pub(crate) test_waiting: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Takes a probe out of `running` however its thread ends, so a start never waits for one that is gone.
@@ -247,6 +255,10 @@ impl Probes {
         if let Some(choice) = self.cached(program, spec) {
             return choice;
         }
+        #[cfg(test)]
+        if let Some(waiting) = &self.test_waiting {
+            waiting();
+        }
         self.run(program, spec)
     }
 
@@ -286,6 +298,10 @@ impl Probes {
 
     /// [`Self::warm`], then waits at most `limit` for that probe. For a thread that holds no lock.
     fn wait(self: &std::sync::Arc<Self>, program: &Path, spec: &HostSpec, limit: Duration) {
+        #[cfg(test)]
+        if let Some(waiting) = &self.test_waiting {
+            waiting();
+        }
         self.warm(program, spec);
         let key = (program.to_path_buf(), spec.clone());
         let running = locked(&self.running);
@@ -303,7 +319,13 @@ impl Probes {
                 why: NotHost::Missing,
             };
         };
+        #[cfg(not(test))]
         let answer = probe(program, spec);
+        #[cfg(test)]
+        let answer = self
+            .test_answer
+            .as_ref()
+            .map_or_else(|| probe(program, spec), |answer| answer());
         let choice = choose(spec, answer.as_deref().map_err(|why| *why));
         locked(&self.kept).insert(
             (program.to_path_buf(), spec.clone()),
