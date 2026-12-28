@@ -29,6 +29,20 @@ export function chipsToCut(widths: readonly { key: string; width: number }[], cu
   return cut;
 }
 
+/** The room the row must leave the strip (t-16226): for the chips that never leave, the last one that may, and "+N" when others are cut;
+ *  without that last one where `most` has no room for it. */
+export function chipsRoom(widths: readonly { key: string; width: number }[], cutFirst: readonly string[], most: number, gap: number, more: number): number {
+  const drawn = widths.filter((w) => w.width > 0);
+  const stay = drawn.filter((w) => !cutFirst.includes(w.key));
+  const last = drawn.find((w) => w.key === [...cutFirst].reverse().find((k) => drawn.some((d) => d.key === k)));
+  const span = (ws: readonly { width: number }[]) => {
+    const extra = ws.length < drawn.length ? more : 0;
+    return ws.reduce((sum, w) => sum + w.width, 0) + extra + gap * Math.max(0, ws.length + (extra > 0 ? 1 : 0) - 1);
+  };
+  const whole = last ? span([...stay, last]) : span(stay);
+  return whole <= most ? whole : span(stay);
+}
+
 /** The chips in their order; those in `cutFirst` leave the row, first named first, when the row has no room for them. */
 export function ChipStrip({ slots, cutFirst }: { slots: readonly ChipSlot[]; cutFirst: readonly string[] }) {
   const strip = useRef<HTMLDivElement>(null);
@@ -42,7 +56,11 @@ export function ChipStrip({ slots, cutFirst }: { slots: readonly ChipSlot[]; cut
     if (!el) return;
     const widths = [...el.querySelectorAll<HTMLElement>(':scope > [data-chip-slot]')].map((s) => ({ key: s.dataset.chipSlot ?? '', width: s.firstElementChild ? s.offsetWidth : 0 }));
     const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
-    const next = chipsToCut(widths, cutFirst, el.clientWidth, gap, moreRef.current?.offsetWidth ?? 0);
+    const more = moreRef.current?.offsetWidth ?? 0;
+    // What stands beside the strip: a name that is cut (the branch) can go down to its icon, anything else keeps its width.
+    const around = [...(el.parentElement?.children ?? [])].reduce((sum, c) => sum + (c === el ? 0 : c.classList.contains('min-w-0') ? (c.firstElementChild?.getBoundingClientRect().width ?? 0) + 2 * (parseFloat(getComputedStyle(c).paddingInlineStart) || 0) : (c as HTMLElement).offsetWidth), 0);
+    el.style.minWidth = `${Math.ceil(chipsRoom(widths, cutFirst, (el.parentElement?.clientWidth ?? 0) - around, gap, more))}px`;
+    const next = chipsToCut(widths, cutFirst, el.clientWidth, gap, more);
     setCut((cur) => (cur.size === next.size && [...next].every((k) => cur.has(k)) ? cur : next));
   };
   useLayoutEffect(() => measure.current());
@@ -50,7 +68,8 @@ export function ChipStrip({ slots, cutFirst }: { slots: readonly ChipSlot[]; cut
     const el = strip.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => measure.current());
-    ro.observe(el);
+    // The row, not the strip: the strip's own least width is set here, and an observer that resizes what it watches is called again.
+    ro.observe(el.parentElement ?? el);
     // A font that arrives late changes the chips, not the row's own box.
     const stopFonts = onFontsLoaded(() => measure.current());
     return () => { stopFonts(); ro.disconnect(); };

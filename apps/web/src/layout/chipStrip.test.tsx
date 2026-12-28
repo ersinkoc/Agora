@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ChipStrip, chipsToCut } from './ChipStrip';
+import { ChipStrip, chipsRoom, chipsToCut } from './ChipStrip';
 
 const w = (key: string, width: number) => ({ key, width });
 
@@ -27,6 +27,18 @@ describe('chipsToCut', () => {
 
   it('cuts every chip it may when even one does not fit, leaving only +N', () => {
     expect([...chipsToCut([w('model', 100), w('unread', 60)], order, 20, 6, 30)]).toEqual(['model', 'unread']);
+  });
+});
+
+describe('chipsRoom (t-16226)', () => {
+  const w = [{ key: 'no-ask', width: 31 }, { key: 'confined', width: 110 }, { key: 'model', width: 80 }, { key: 'none', width: 0 }];
+  it('asks for the chips that never leave, the last one that may, and "+N"', () => {
+    expect(chipsRoom(w, ['model', 'confined'], 300, 0, 33)).toBe(31 + 110 + 33);
+    expect(chipsRoom(w, ['model', 'confined'], 150, 0, 33)).toBe(31 + 33);
+  });
+  it('asks for no "+N" when nothing else is there, and for nothing when no chip is', () => {
+    expect(chipsRoom(w.slice(0, 2), ['confined'], 300, 0, 33)).toBe(141);
+    expect(chipsRoom([], ['confined'], 300, 0, 33)).toBe(0);
   });
 });
 

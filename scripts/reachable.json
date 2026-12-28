@@ -219,7 +219,8 @@
     {"id": "draft.folder", "steps": [{"hash": "#/agents"}, {"place": "Agents"}, {"click": "[data-project-add-open=foot]"}, {"fill": "[data-project-add] input[aria-label=\"Working folder\"]", "text": "/unfinished"}, {"key": "Escape"}, {"click": "[data-project-add-open=foot]"}], "expect": "[data-project-add] input[aria-label=\"Working folder\"][value=\"/unfinished\"]"},
     {"id": "update.status-line", "steps": [{"hash": "#/projects/{project}/tasks"}, {"updateNotice": true}], "expect": "[data-region=status-line] [data-updated-reload]"},
     {"id": "draft.reload", "steps": [{"hash": "#/agents"}, {"place": "Agents"}, {"click": "[data-project-add-open=foot]"}, {"fill": "[data-project-add] input[aria-label=\"Working folder\"]", "text": "/unfinished"}, {"key": "Escape"}, {"updateNotice": true}, {"click": "[data-updated-reload]"}], "expect": "[data-danger] button:text-is('Keep editing')"},
-    {"id": "last-output.desktop", "steps": [{"hash": "#/agent/{ended}", "reloadAfterExit": true}], "expect": "[data-last-screen]:has-text('Done.')"}
+    {"id": "last-output.desktop", "steps": [{"hash": "#/agent/{ended}", "reloadAfterExit": true}], "expect": "[data-last-screen]:has-text('Done.')"},
+    {"id": "agent.pane-warning", "steps": [{"hash": "#/"}, {"place": "Agents"}, {"click": "[data-agent-row='laptop/agent-5']"}], "expect": "[data-agent-info] [data-chip-slot='no-ask']:not([data-chip-cut]) [data-no-ask]"}
   ],
   "tablet": [
     {"id": "project.specialist.draft-undo", "steps": [{"hash": "#/projects/{project}/team"}, {"click": "[data-specialists] button:has-text('New specialist')"}, {"fill": "[data-specialists] textarea", "text": "Check the labels"}, {"hash": "#/projects/{project}/tasks"}, {"click": "main [data-project-view='team']"}], "expect": "[data-specialist-draft] button"},

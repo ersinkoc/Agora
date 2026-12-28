@@ -44,7 +44,7 @@ export function AgentUseFigure({ name, resources: r, cpuCount, now: given, class
   return <>
     <button ref={button} type="button" className={`${className}${stale ? ' italic' : ''}`} title={title} aria-expanded={open} aria-haspopup="dialog"
       data-agent-use-figure="" data-stale={stale ? '' : undefined} onClick={() => setOpen((o) => !o)}>
-      {figureWords(r)}
+      <span className="truncate">{figureWords(r)}</span>
     </button>
     {open && <Popover anchor={button} label={t('agent-use-breakdown-title', { name })} data-agent-use-breakdown=""
       onClose={(refocus) => { setOpen(false); if (refocus) button.current?.focus(); }}>

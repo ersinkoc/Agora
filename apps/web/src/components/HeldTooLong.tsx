@@ -14,5 +14,5 @@ export function HeldTooLong({ agent, className = 'kit-tag flex-none', now = Date
       : []),
     ...(h.commits > 0 ? [t('held-too-long-commits', { count: h.commits })] : []),
   ].join(' · ');
-  return <span className={className} data-held-too-long title={t('held-too-long-title')}>{words}</span>;
+  return <span className={className} data-held-too-long title={`${words}. ${t('held-too-long-title')}`}><span className="truncate">{words}</span></span>;
 }

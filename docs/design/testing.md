@@ -93,6 +93,7 @@ machine-away views, the card design editor, task numbers (Board, details, Team c
 | Map, the theme editor and every place's subject as panes (a tab, a split, Tools ▾, +, the palette, after a reload) | `e2e-place-panes` | shell | yes |
 | A chat's message box in a crowded window | `e2e-pane-composer` | default | yes, and WebKit |
 | The Agents list, tabs and file rows without a bar on one side, in a narrow pane and on a touch screen | `e2e-explorer-no-bars` (built demo) | shell | WebKit only |
+| A narrow pane's warnings ("runs without asking", "asks less", "confined") and its **+N** at 476 and 390 px | `e2e-pane-warnings` (demo) | shell | no |
 | A pane's tabs with whole names, or behind **+N**, from 1100 to 1920 px | `e2e-tab-names` (demo) | shell | yes, and WebKit |
 | Nothing crosses a tab's frame: pane tabs with every mark at 1440, 1024 and 390 px and in narrow panes, and the window's other tab rows | `e2e-tab-frame` | shell | yes, and WebKit |
 | The Agents list at 220, 288 and 480 px, 100 and 125 %: a project's name whole or at its floor, its counts and + ⋯ in its head, each agent once, line two one fact, and a second pass in Turkish (t-4238; an empty context box counted as a second until t-6626) | `e2e-agents-list-fit` (fixture) | shell | yes |

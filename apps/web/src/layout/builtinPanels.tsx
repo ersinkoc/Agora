@@ -54,9 +54,9 @@ import { typingPlaces } from '../terminal/typingChoice';
 
 const AgentTasks = lazyPart(() => import('../components/AgentTasks').then((m) => ({ default: m.AgentTasks })));
 const Office = lazyPart(() => import('../office/Office'));
-/** t-2935: which header chips leave first when the row has no room: the account, the shared items, the model, then the rest; the
- *  "does not ask" mark and the unread count leave last. */
-const HEADER_CHIPS_CUT_FIRST = ['tokens', 'elapsed', 'started-by', 'account', 'prompt', 'shared', 'model', 'runs-inside', 'confined', 'asks-less', 'unread', 'no-mail', 'wakes-on-mail', 'no-ask'] as const;
+/** t-2935: which header chips leave first when the row has no room: what is only worth knowing, then what limits it ("confined" last of all).
+ *  "Runs without asking" and "asks less" are not named, so they never leave (t-16226). */
+const HEADER_CHIPS_CUT_FIRST = ['tokens', 'elapsed', 'started-by', 'account', 'prompt', 'shared', 'model', 'runs-inside', 'wakes-on-mail', 'no-mail', 'unread', 'confined'] as const;
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 /** The window's actions before they are given to one pane (which adds its own `rebind`). */
@@ -112,19 +112,19 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
           t-4420 (R5-3): the pane's head card above names the agent, its machine and project and its state, so this row keeps the rest:
           the branch, the chips and the files changed. */}
       <div className="agent-info info-cells flex h-6 flex-none items-stretch overflow-hidden border-b border-line bg-surface-1 text-xs text-muted" data-agent-info="">
-        <AgentMenuArea agent={a} where="pane" className="flex min-w-0 flex-1 items-stretch overflow-hidden" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
+        <AgentMenuArea agent={a} where="pane" className="flex min-w-[max(min(16.5rem,70%),45%)] flex-1 items-stretch overflow-hidden" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
           {a.branch && <span className="info-cell flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
           {a.shared && <span role="img" className="info-cell inline-flex flex-none items-center" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
           {/* t-2935: the chips take the room the row leaves; those that do not fit leave it, least needed first, into one "+N" menu, so
-              they never run over the agent's state. What it may do without asking, and messages waiting for it, leave last. */}
+              they never run over the agent's state. What it may do without asking comes first and never leaves (t-16226). */}
           <ChipStrip cutFirst={HEADER_CHIPS_CUT_FIRST} slots={[
+            { key: 'no-ask', node: <NoAskBadge agent={a} /> },
+            { key: 'asks-less', node: <AsksLessChip agent={a} /> },
+            { key: 'confined', node: <ConfinedChip agent={a} /> },
             { key: 'runs-inside', node: <RunsInsideChip agent={a} /> },
             { key: 'prompt', node: <PromptInfo key={a.id} agent={a} /> },
             { key: 'model', node: <ModelChip agent={a} /> },
             { key: 'shared', node: <SharedChip agent={a} /> },
-            { key: 'no-ask', node: <NoAskBadge agent={a} /> },
-            { key: 'asks-less', node: <AsksLessChip agent={a} /> },
-            { key: 'confined', node: <ConfinedChip agent={a} /> },
             { key: 'unread', node: <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} /> },
             { key: 'no-mail', node: <NoMailChip agent={a} /> },
             { key: 'wakes-on-mail', node: <WakesOnMailChip agent={a} /> },
@@ -137,12 +137,12 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
         {/* ADR-0197 window step 3 (t-11669): what the agent uses, "12% CPU · 1.2 GB", with its breakdown behind it; only with a reading. */}
         {!a.closed && <AgentUseFigure name={visible(a.name)} resources={a.resources} helpers={a.helpers} now={now} jobs={a.jobs && { ...a.jobs, machineId: a.machineId, machine: a.machine }}
           cpuCount={ctx.state.machines.find((m) => m.id === a.machineId)?.machine?.cpuCount ?? 0}
-          className="info-cell info-cell--end flex flex-none cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />}
+          className="info-cell info-cell--end flex min-w-7 cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />}
         <AgentQuotaButton agent={a} className="info-cell info-cell--end flex flex-none cursor-pointer items-center justify-center hover:text-ink" />
         {(a.filesChanged ?? 0) > 0 && (loadDiff
-          ? <button type="button" className="ide-chip info-cell--end flex-none hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>
-          : <span className="ide-chip info-cell--end flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>)}
-        <HeldTooLong agent={a} className="ide-chip info-cell--end flex-none" />
+          ? <button type="button" className="ide-chip info-cell--end min-w-7 shrink-3 hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}><span className="truncate">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></button>
+          : <span className="ide-chip info-cell--end min-w-7 shrink-3"><span className="truncate">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></span>)}
+        <HeldTooLong agent={a} className="ide-chip info-cell--end min-w-7 shrink-3" />
       </div>
       <CloseConfirm agent={a} where="pane" />
       {!asksUnderHeader(a) ? null : <ApprovalBanners approvals={approvals.filter((x) => x.agentId === a.id)} agent={a} guard={banners} onResolve={onResolve} />}
