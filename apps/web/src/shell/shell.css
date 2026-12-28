@@ -816,6 +816,8 @@ span.machine-jobs__agent { cursor: default; }
   :root[data-density='compact']:not([data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .needs-page__title) { font-size: calc(var(--text-16) * 1.25); }
   :root[data-density='compact']:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) { padding: var(--space-3) var(--space-4); }
 }
+/* The head over the map keeps no gap at its foot at any density: the map stands right under it. */
+:root .shell-main[data-place='machines'] .shell-machines-mapped > .shell-scroll.shell-scroll { padding-block-end: 0; }
 
 /* Nightfall's panes (ADR-0024 Amendment D, slice N2e-6, the Agents mockup): in a canvas window each pane (or tab group) stands on
    the canvas in the card tone, set apart by space (`--pane-split`, the layout's background left as the canvas), the bar's line the edge.
