@@ -4552,7 +4552,7 @@ board-batch-return-result-all = All of them are back in Backlog.
 office-view = 3D
 office-campus-no-locations = No machines have this project open
 # t-3145: on a narrow stage the camera controls are one menu.
-office-loading = Opening the map…
+office-loading = Opening the office…
 # t-2950: a "Needs you" row in the Office opens the request's own card in place.
 office-answer-for = Answer { $name }'s request
 # t-3326 (Office round 4, gap 20): the floor's board tag in words, a column with its count ("3 in backlog · 2 in progress").
@@ -5472,7 +5472,8 @@ team-chat-room-facts = { $agents ->
 shell-places = Places
 shell-place-agents = Agents
 shell-place-board = Projects
-shell-place-office = Map
+shell-place-office = Office
+office-search-aliases = Map Harita Ofis
 shell-group-machines = Machines
 shell-group-projects = Projects
 shell-group-agents = Agents

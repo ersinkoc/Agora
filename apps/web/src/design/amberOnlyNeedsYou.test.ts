@@ -16,7 +16,7 @@ const AMBER =
 const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/agentViews.css': { uses: 2, why: 'an agent that needs the person in the Agents list: its state word and its card\'s edge (t-15603)' },
   'components/cardThemes.css': { uses: 2, why: 'the state stripe and request on a card waiting for the person, and the same request on its back' },
-  'office/office.css': { uses: 16, why: 'waiting agents and their timers, the machine and floor waiting badges, the request card, Answer and the phone waiting summary' },
+  'office/office.css': { uses: 17, why: 'waiting agents and their timers, the machine and floor waiting badges, the request card, Answer and the phone waiting summary' },
   'components/kit/Button.tsx': { uses: 1, why: 'the answer variant' },
   'design/tokens.css': { uses: 5, why: 'the token itself, Dark and Light' },
   'flows/flow.ts': { uses: 3, why: 'a card waiting in a flow for the person: its Review decision (asked, or waited for with the report handed in) or a Go on? (t-6005, ADR-0169)' },

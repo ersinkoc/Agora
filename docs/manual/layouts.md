@@ -67,23 +67,24 @@ from refuses it; run `agora wing trust --from-hub` on that machine and accept th
 If you press Esc while picking an element in **Preview**, use **Last note · Select to copy** to copy the note in
 the same session. A new selection starts with an empty note. **Forget note** clears the saved text.
 
-## The map in 3D
+## The 3D office
 
-In **Map**, look under **Just now** for requests. A history icon and **Asked earlier** mark a past request.
+In **Office**, look under **Just now** for requests. A history icon and **Asked earlier** mark a past request.
 **Needs you** means the agent is waiting now, even if you already answered an earlier request from it.
 
-Choose **Map** on the left to open the 3D campus. To open a map in a pane, choose **More → Tools → Map** in the top bar,
+Choose **Office** on the left. Desktop starts in **3D** and a phone starts in **Plan**. Each remembers your last choice. Choose **Map** for the flat view.
+In the command palette, **Map** and **Harita** also find **Office**. To open a map in a pane, choose **More → Tools → Map** in the top bar,
 then select **3D** in the pane. On pages with a map icon in the title bar, choose it to fill the window with the map.
 Choose **Back to the window** or press Esc to return.
 Machines are buildings, projects are floors, and each
 running agent gets a desk. Choose a building, floor or agent from the scene or the directory. A building of one floor opens on that
 floor, with the building in the location bar. A building of several floors fills the view, and its list shows each floor's agents
-that need you, work and do neither, its tasks in progress, and its last change while the map was open. Floors with an agent that
+that need you, work and do neither, its tasks in progress, and its last change while Office was open. Floors with an agent that
 needs you come first.
-**How to read the map** under the title explains the pictures and the state colours.
+**Symbols and keys** under the title explains the pictures and the state colours.
 
 Use **Time** at the bottom of the scene to keep the lighting on **Day**, **Evening** or **Night**.
-The default, **Follow my local time**, uses the clock on the device displaying the map. Day starts at 06:00,
+The default, **Follow my local time**, uses the clock on the device displaying Office. Day starts at 06:00,
 evening at 17:00 and night at 20:00. In the evening and at night, lamps light the workspaces and paths,
 and screens cast a cool glow on desks.
 
@@ -102,7 +103,7 @@ message. Otherwise it shows how long the agent has been in that state. Agents wi
 and their desk label says so. On a floor, the board wall's label names the project board and counts its Backlog, In progress, Review and Done tasks in the colours of the wall's columns (the wall draws at most four cards a column); click it to open the board. The **Hub** is where your machines meet
 (messages between machines go through it), and the **GitHub** building holds your projects' pull requests and issues.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
-also pan, Shift, Ctrl or ⌘ with the arrows turns the view, and + and − or Page Up and Page Down zoom; **How to read the map**
+also pan, Shift, Ctrl or ⌘ with the arrows turns the view, and + and − or Page Up and Page Down zoom; **Symbols and keys**
 names these keys. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
 
 The panel beside the scene (**Campus**, **Places** and **Traffic**) lists one line per row; hover a row to read all of it. **Hide the
@@ -111,7 +112,7 @@ choose, the panel starts hidden where it would squeeze a narrow scene beside it.
 
 **Campus** shows how many buildings are online (and of how many, when one is not), working and idle agents, agents who need you, and work
 in the backlog, in progress or in review. A building's and a floor's tag count the same way: the agents that need you, work, are idle
-and have finished. Idle means on a break, with no task in progress, everywhere on the map; an agent idle while it holds a task is
+and have finished. Idle means on a break, with no task in progress, everywhere in Office; an agent idle while it holds a task is
 listed under **Stalled** in Campus instead; at its desk it stands with its arms down and its head bent. An agent that finishes
 stretches once, and its screen and the back of its monitor show a green tick. Pick a project to see its floors across machines.
 Select any location to visit its floor, or open the shared board from the project summary.
@@ -121,11 +122,11 @@ the latest delivery through the pneumatic network. Use **Traffic** for individua
 The **GitHub** building opens the existing GitHub tracker for the selected project. After
 the first successful read, new or updated pull requests and issues seen in later checks travel
 from GitHub to the machine tracking that repository. Without a previous complete list, an
-item first seen in a list may already have existed, so the map only announces confirmed
+item first seen in a list may already have existed, so Office only announces confirmed
 changes to items it already knew. In the GitHub building you can also select an online
 workspace to read its local commit history. A local commit does not establish that it was
 pushed. When the tracker offers **Add to task board**, it opens an investigation task for that
-pull request or issue. The map shows the acknowledged task and traces its delivery to
+pull request or issue. Office shows the acknowledged task and traces its delivery to
 a board on campus. Select **Open project board** to continue the existing assignment
 workflow. When **Draft action** is available, a project owner can also save a private
 GitHub action draft from the building. A draft stays in the queue until a separate

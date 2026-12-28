@@ -65,23 +65,24 @@ makine onu reddeder; o makinede `agora wing trust --from-hub` çalıştırıp ci
 **Önizleme** bölümünde öğe seçerken Esc tuşuna basarsanız aynı oturumda **Son not · Kopyalamak için seçin** ile
 notu kopyalayabilirsiniz. Yeni seçim boş bir notla başlar. Saklanan metni silmek için **Notu unut** seçeneğini kullanın.
 
-## 3B harita
+## 3B ofis
 
-**Harita** bölümünde istekleri **Az önce** listesinde bulabilirsiniz. Geçmiş simgesi ve **Daha önce sordu** ifadesi
+**Ofis** bölümünde istekleri **Az önce** listesinde bulabilirsiniz. Geçmiş simgesi ve **Daha önce sordu** ifadesi
 geçmiş bir isteği gösterir. **Sizi bekliyor**, önceki isteğini yanıtlamış olsanız bile ajanın şu anda yanıt beklediği
 anlamına gelir.
 
-3B kampüsü açmak için soldaki **Harita** seçeneğini kullanın. Haritayı bir bölmede açmak için üst çubukta
+Soldaki **Ofis** seçeneğini açın. İlk açılışta masaüstünde **3B**, telefonda **Plan** görünür. İkisi de son seçiminizi ayrı ayrı hatırlar. Düz görünüm için **Harita**’yı seçin.
+Komut paletinde **Harita** veya **Map** yazarak da **Ofis**’i bulabilirsiniz. Haritayı bir bölmede açmak için üst çubukta
 **Diğer → Araçlar → Harita** yolunu izleyip bölmede **3B**’yi seçin. Bazı sayfaların başlık çubuğundaki harita simgesi
 haritayı pencerenin tamamında açar. Geri dönmek için **Pencereye dön** düğmesini kullanın veya Esc tuşuna basın.
 Makineler binalarla, projeler katlarla gösterilir. Çalışan her ajanın bir masası vardır.
 Sahneden veya rehberden bir bina, kat ya da ajan seçin. Tek katlı bina doğrudan o katta açılır. Konum çubuğunda bina görünür.
-Çok katlı bina görünümü doldurur. Listede her katta sizi bekleyen, çalışan ve bu iki durumda olmayan ajanları, süren görevleri ve harita açıkken gerçekleşen son değişikliği görürsünüz.
+Çok katlı bina görünümü doldurur. Listede her katta sizi bekleyen, çalışan ve bu iki durumda olmayan ajanları, süren görevleri ve Ofis açıkken gerçekleşen son değişikliği görürsünüz.
 Sizi bekleyen ajanların bulunduğu katlar önce gelir.
-Başlığın altındaki **Haritayı okuma** bölümünde görseller ve durum renkleri açıklanır.
+Başlığın altındaki **Simgeler ve tuşlar** bölümünde görseller ve durum renkleri açıklanır.
 
 Aydınlatmayı sabitlemek için sahnenin altındaki **Zaman** menüsünde **Gündüz**, **Akşam** veya **Gece** seçeneğini kullanın.
-Varsayılan **Yerel saatime uy** seçeneği haritayı görüntüleyen cihazın saatini kullanır. Gündüz 06.00’da, akşam 17.00’de, gece 20.00’de başlar.
+Varsayılan **Yerel saatime uy** seçeneği Ofis’i görüntüleyen cihazın saatini kullanır. Gündüz 06.00’da, akşam 17.00’de, gece 20.00’de başlar.
 Akşam ve gece lambalar çalışma alanlarını ve yolları aydınlatır. Ekranlardan masalara soğuk tonlu bir ışık yansır.
 
 Bina etiketi sizi bekleyen, çalışan ve bu iki durumda olmayan ajanların sayısını penceredeki durum simgeleriyle gösterir.
@@ -103,7 +104,7 @@ Duvarda sütun başına en fazla dört kart görünür. Panoyu açmak için etik
 
 Görünümü döndürmek için sürükleyin. Yakınlaştırmak için tekerleği veya iki parmağınızı kullanın. Kaydırmak için sağ tuşla sürükleyin.
 Sahne odaktayken ok tuşlarıyla kaydırabilir, Shift, Ctrl veya ⌘ ile birlikte ok tuşlarını kullanarak döndürebilirsiniz.
-+ ve − ya da Page Up ve Page Down ile yakınlaştırıp uzaklaştırın. Bu tuşlar **Haritayı okuma** bölümünde de listelenir.
++ ve − ya da Page Up ve Page Down ile yakınlaştırıp uzaklaştırın. Bu tuşlar **Simgeler ve tuşlar** bölümünde de listelenir.
 Kampüsü ekran boyutunda gezmek için **Tam ekran** seçeneğini kullanın. Ajanın normal denetimlerine erişmek ve istekleri yanıtlamak için ajanı masasından açın.
 
 Sahnenin yanındaki panelde (**Kampüs**, **Rehber** ve **Trafik**) her kayıt tek satırda görünür. Tamamını okumak için işaretçiyi satırın üzerine getirin.
@@ -112,7 +113,7 @@ Siz seçim yapana kadar panel dar bir sahneyi sıkıştıracaksa gizli başlar. 
 
 **Kampüs** çevrimiçi bina sayısını, çevrimdışı bina varsa toplamı, çalışan, boşta olan ve sizi bekleyen ajanları, bekleyen, süren ve incelemedeki işleri gösterir.
 Bina ve kat etiketleri sizi bekleyen, çalışan, boşta olan ve işini bitiren ajanları aynı biçimde sayar.
-Harita genelinde boşta olmak, devam eden görevi olmadan mola vermek anlamına gelir.
+Ofis genelinde boşta olmak, devam eden görevi olmadan mola vermek anlamına gelir.
 Görevi sürerken boşta kalan ajan **Kampüs** içinde **Durdu** altında listelenir. Masasında kolları aşağıda, başı eğik durur.
 İşini bitiren ajan bir kez gerinir. Ekranında ve monitörünün arkasında yeşil bir onay işareti görünür.
 Bir projeyi seçerek farklı makinelerdeki katlarını görün. Bir konumu seçerek kata gidin veya proje özetinden paylaşılan panoyu açın.
@@ -121,10 +122,10 @@ Mesajları tek tek görmek için **Trafik** bölümünü kullanın.
 
 **GitHub** binası seçili projenin GitHub takibini açar.
 İlk başarılı okumadan sonraki kontrollerde görülen yeni veya güncellenmiş pull request ve issue’lar GitHub’dan depoyu izleyen makineye gider.
-Önceki liste tam değilse ilk kez görülen bir öğe daha önce de var olmuş olabilir. Bu durumda harita yalnızca bildiği öğelerdeki doğrulanmış değişiklikleri duyurur.
+Önceki liste tam değilse ilk kez görülen bir öğe daha önce de var olmuş olabilir. Bu durumda Ofis yalnızca bildiği öğelerdeki doğrulanmış değişiklikleri duyurur.
 GitHub binasında çevrimiçi bir çalışma alanı seçip yerel commit geçmişini okuyabilirsiniz. Yerel commit’in bulunması uzak depoya gönderildiğini kanıtlamaz.
 **Görev listesine ekle** seçeneği varsa ilgili pull request veya issue için inceleme görevi açar.
-Harita kabul edilen görevi gösterir ve kampüsteki panoya teslimini izler. Atamaya devam etmek için **Proje görevlerini aç** seçeneğini kullanın.
+Ofis kabul edilen görevi gösterir ve kampüsteki panoya teslimini izler. Atamaya devam etmek için **Proje görevlerini aç** seçeneğini kullanın.
 **İşlem taslağı oluştur** seçeneği varsa proje sahibi binadan özel bir GitHub işlem taslağı kaydedebilir.
 Taslak ayrı bir karar verilene kadar kuyrukta kalır. Bağlantı ayarları ve kontrol sıklığı için `agora manual github` komutuna bakın.
 

@@ -34,7 +34,7 @@
 .office-tour-caption {
   position: absolute;
   left: 50%;
-  top: 1rem;
+  top: var(--space-4);
   z-index: 5;
   transform: translateX(-50%);
   display: inline-flex;
@@ -113,10 +113,10 @@
   flex: none;
   width: 0.47rem;
   height: 0.47rem;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   background: var(--office-status, var(--state-idle));
 }
-.office-building-tag .office-dot { border-radius: 22%; width: 0.55rem; height: 0.55rem; }
+.office-building-tag .office-dot { border-radius: min(22%, var(--radius-xs)); width: 0.55rem; height: 0.55rem; }
 .office-dot[data-online='true'] { --office-status: var(--state-finished); }
 .office [data-state='working'] { --office-status: var(--state-working); }
 .office [data-state='needs-you'] { --office-status: var(--state-needs-you); }
@@ -271,7 +271,7 @@
 .office-needs-name { white-space: nowrap; }
 .office-needs-row .office-row small.office-needs-place { display: flex; white-space: nowrap; }
 .office-needs-place > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.office-needs-waited { flex: none; padding-inline-start: 0.25em; }
+.office-needs-waited { flex: none; padding-inline-start: var(--space-1); }
 .office-needs-head { display: flex; align-items: stretch; gap: var(--space-1); min-width: 0; }
 .office-needs-head > .office-row { flex: 1; min-width: 0; }
 .office-needs-head > .office-button { flex: none; align-self: center; }
@@ -413,7 +413,7 @@
 .office-checkpoint { display: block; color: var(--text-muted); font-size: var(--text-12); }
 .office-checkpoint > span:first-child { color: var(--text); font-weight: 600; }
 /* t-3339: a locked file and who holds it, on a floor's list. */
-.office-lease { display: grid; gap: 0.125rem; margin: 0; padding-block: var(--space-1); font-size: var(--text-12); }
+.office-lease { display: grid; gap: calc(var(--space-1) / 2); margin: 0; padding-block: var(--space-1); font-size: var(--text-12); }
 .office-lease code { overflow-wrap: anywhere; }
 .office-lease small { color: var(--text-muted); font-size: inherit; }
 
@@ -432,7 +432,7 @@
   height: 0.75rem;
   transform: translate(-50%, -50%);
   border: 2px solid var(--text);
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   box-shadow: 0 0 0 1px var(--surface-0);
   opacity: 0.8;
 }
@@ -583,24 +583,24 @@
   .office-stage:has(.office-legend[open]) :is(.office-hud, .office-labels) { visibility: hidden; }
 }
 .office-tally { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }
-.office-tally .state { gap: 0.2rem; font-size: var(--text-12); font-weight: 650; }
+.office-tally .state { gap: var(--space-1); font-size: var(--text-12); font-weight: 650; }
 .office-tally .state--idle { color: var(--text-muted); }
 .office-tag .office-tally svg, .office-agent-tag > .state__mark { width: 0.75rem; height: 0.75rem; }
 .office-tag-note { color: var(--text-muted); font-weight: 500; }
 .office-building-body .office-tag-note { font-size: var(--text-12); }
 /* A machine's tag says which projects it holds: a second line of small, quiet chips, each count its agents here. */
-.office-building-body { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.office-building-body { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; gap: calc(var(--space-1) / 2); min-width: 0; }
 /* t-4242 (R3-5): the chips stay inside the tag's text column (never over the tally); a chip that does not fit beside the one before it
    goes to the next line, and a name longer than the column ends in an ellipsis. */
-.office-project-chips { display: flex; flex-wrap: wrap; gap: 2px var(--space-1); min-width: 0; max-width: min(13rem, 100%); overflow: hidden; }
+.office-project-chips { display: flex; flex-wrap: wrap; gap: calc(var(--space-1) / 2) var(--space-1); min-width: 0; max-width: min(13rem, 100%); overflow: hidden; }
 .office-project-chip {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 0.2rem;
+  gap: var(--space-1);
   min-width: 0;
   max-width: min(7.5rem, 100%);
-  padding: 0 0.25rem;
+  padding: 0 var(--space-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-s);
   background: var(--surface-2);
@@ -612,14 +612,14 @@
 .office-project-more { flex: none; }
 .office-project-agents { color: var(--text-muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 /* A Project work row's floors: one small link per machine, so the row goes straight to where the work lives. */
-.office-project-floors { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-2) var(--space-1) 2.4rem; }
+.office-project-floors { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-2) var(--space-1) calc(var(--space-8) + var(--space-2)); }
 .office-project-floor {
   display: inline-flex;
   max-width: 100%;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--space-1);
   min-height: 1.5rem;
-  padding: 0 0.4rem;
+  padding: 0 var(--space-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-s);
   background: var(--surface-2);
@@ -674,7 +674,7 @@
 .office-building-tag[data-changed='true'] { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
 .office-change-note { color: var(--text-muted); font-weight: 500; }
 .office-agent-tag { align-items: flex-start; text-align: start; }
-.office-agent-tag > .state__mark { flex: none; margin-block-start: 0.2rem; color: var(--office-status); }
+.office-agent-tag > .state__mark { flex: none; margin-block-start: var(--space-1); color: var(--office-status); }
 .office-agent-tag small { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .office-agent-tag[data-state='needs-you'] small { color: var(--state-needs-you); }
 /* Audit round 4 Gap 17: a stalled agent (idle with a task in progress) reads in full ink, not the muted grey of a rest. */
@@ -685,7 +685,7 @@
 .office-legend summary { cursor: pointer; color: var(--text-muted); list-style: none; }
 .office-legend summary::-webkit-details-marker { display: none; }
 .office-legend summary::before { content: '?'; display: inline-grid; place-items: center; width: 1rem; height: 1rem; margin-inline-end: var(--space-1);
-  border: 1px solid var(--border); border-radius: 50%; font-size: 0.65rem; font-weight: 700; }
+  border: 1px solid var(--border); border-radius: var(--radius-full); font-size: 0.65rem; font-weight: 700; }
 .office-legend summary:hover, .office-legend[open] summary { color: var(--text); }
 .office-legend dl { display: grid; gap: var(--space-1); margin: var(--space-2) 0 0; max-width: 17rem; }
 .office-legend dl div { display: grid; grid-template-columns: 5.5rem 1fr; gap: var(--space-2); }
@@ -703,8 +703,8 @@
 .office-board-words { color: var(--text-muted); font-size: var(--text-12); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .office-board-counts.office-narrow-only { display: none; }
 @container office-stage (max-width: 28rem) { .office-board-counts.office-narrow-only { display: inline-flex; } }
-.office-board-counts > span { display: inline-flex; align-items: center; gap: 0.2rem; color: var(--text-muted); }
-.office-board-counts > span::before { content: ''; width: 0.45rem; height: 0.45rem; border-radius: 0.1rem; background: var(--office-column, var(--text-muted)); }
+.office-board-counts > span { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); }
+.office-board-counts > span::before { content: ''; width: 0.45rem; height: 0.45rem; border-radius: min(22%, var(--radius-xs)); background: var(--office-column, var(--text-muted)); }
 .office-board-counts > [data-status='claimed'] { --office-column: var(--state-working); }
 .office-board-counts > [data-status='review'] { --office-column: var(--accent); }
 .office-board-counts > [data-status='done'] { --office-column: var(--state-finished); }
@@ -722,16 +722,16 @@
 /* Audit round 3: a message row's route stays on one line; the close-up's wait under its request card; the way back is a button. */
 .office-change-route { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* Round 5: each name shortens its kind and keeps its colour word (the part that tells two agents of one kind apart). */
-.office-route-names { display: flex; align-items: baseline; gap: 0 0.3em; min-width: 0; }
+.office-route-names { display: flex; align-items: baseline; gap: 0 var(--space-1); min-width: 0; }
 /* t-4362: where the two names do not fit beside each other with their colour words whole, "→ receiver" goes to a second line. */
 .office-route-names:has(.office-route-to) { flex-wrap: wrap; }
-.office-route-to { display: inline-flex; align-items: baseline; gap: 0.3em; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.office-route-to { display: inline-flex; align-items: baseline; gap: var(--space-1); flex: 0 1 auto; min-width: 0; max-width: 100%; }
 /* t-4242 (R3-5): a name is clipped to its own box, so it never draws over the arrow. t-4362 (round 3 close audit, gap 8): only the
    head ("claude") gives way, down to an ellipsis; the tail ("· amber") is never cut, the name's own floor (RouteName) holding its
    room. The arrow keeps its room. */
 .office-route-name { display: inline-flex; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
 .office-route-head { flex: 0 100 auto; min-width: 1.2em; overflow: hidden; text-overflow: ellipsis; }
-.office-route-tail { flex: none; padding-inline-start: 0.25em; }
+.office-route-tail { flex: none; padding-inline-start: var(--space-1); }
 .office-route-arrow { flex: none; }
 .office-agent-waiting { margin: 0; color: var(--state-needs-you); font-size: var(--text-12); font-weight: 600; }
 /* Audit round 4 Gap 16: what the work changed, with the way to the window's Changes. */
@@ -741,7 +741,7 @@
 .office-unread { display: inline-block; margin-inline-start: var(--space-1); padding: 0 var(--space-1); border: 1px solid var(--border);
   border-radius: var(--radius-xs); background: var(--surface-2); color: var(--text-muted); font-size: var(--text-12);
   font-weight: 600; line-height: 1.4; vertical-align: 0.1em; white-space: nowrap; }
-.office-building-unread { display: inline-flex; flex: none; align-items: center; gap: 0.2rem; margin-inline-end: var(--space-2);
+.office-building-unread { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); margin-inline-end: var(--space-2);
   font-variant-numeric: tabular-nums; }
 .office-tag .office-building-unread svg { width: 0.75rem; height: 0.75rem; }
 .office-agent-unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; color: var(--text-muted);
@@ -773,14 +773,18 @@
   font-size: var(--text-13);
   min-height: 2.25rem;
 }
+.office-find .office-search, .office-find .office-project-filter select, .office-find .office-filter {
+  background: var(--surface-0);
+  border-color: var(--edge);
+}
+.office-find :is(.office-filter, .office-project-filter select):hover, .office-find .office-search:hover { border-color: var(--accent); }
 .office-find .office-filter { padding-inline: var(--space-2); gap: var(--space-1); }
 .office-find .office-filter svg, .office-clear svg, .office-messages svg, .office-summary-toggle svg { width: 1rem; height: 1rem; }
 .office-find .office-project-filter select {
   width: 100%;
   height: 100%;
   padding-inline: var(--space-2);
-  background: var(--surface-0);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   color: var(--text);
   text-overflow: ellipsis;
 }
@@ -797,8 +801,32 @@
 .office-messages::after { content: ''; width: 1.65rem; height: 1rem; border-radius: var(--radius-s); background: radial-gradient(circle at 30% center, var(--surface-1) 28%, transparent 31%), var(--text-muted); }
 .office-messages[aria-checked='true']::after { background: radial-gradient(circle at 70% center, var(--on-accent) 28%, transparent 31%), var(--accent); }
 .office-status-line { padding-block-start: 0; }
-.office-status-line .office-campus-summary { margin: 0; }
-.office-inspector .office-section h3 { font-weight: 650; }
+.office-status-line .office-campus-summary {
+  margin: 0;
+  column-gap: var(--space-2);
+}
+.office-status-line .office-campus-summary span { white-space: normal; }
+.office-overview > .office-section { border-color: var(--edge); }
+.office-overview > .office-section + .office-section { padding-block-start: var(--space-2); }
+.office-inspector .office-section h3 {
+  font-size: var(--text-strong);
+  font-weight: 650;
+  line-height: 1.4;
+}
+.office-machines h3 .office-numeric {
+  display: inline-block;
+  padding-inline: var(--space-2);
+  border-radius: var(--pill);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.office-machine-wait {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--pill);
+  background: var(--tint-needs);
+}
 .office-needs-head, [data-office-needs-sidebar] .office-row {
   border: 1px solid var(--line-needs);
   border-radius: var(--radius-s);
@@ -827,7 +855,7 @@
 .office-machine svg, .office-machine-projects svg { width: 1rem; height: 1rem; flex: none; }
 .office-machine > svg, .office-machine-projects svg { color: var(--text-muted); }
 .office-machine-mark { flex: none; padding: var(--space-2); background: var(--surface-2); color: var(--text-muted); border-radius: var(--radius-xs); }
-.office-machine-info { min-width: 0; flex: 1; display: grid; }
+.office-machine-info { min-width: 0; flex: 1; display: grid; gap: calc(var(--space-1) / 2); }
 .office-machine-info strong { min-width: 0; }
 .office-result.office-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: var(--space-1); }
 .office-result > .middle-ellipsis { align-items: end; }
@@ -847,15 +875,23 @@
   min-height: 2rem;
   max-width: 100%;
   background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  border: 1px solid var(--edge);
+  border-radius: var(--pill-in);
   color: var(--text);
   font-size: var(--text-12);
 }
 .office-machine-projects .office-numeric { flex: none; }
 .office[data-plan] .office-inspector { display: block; width: 100%; border: 0; }
 .office[data-plan] .office-machines .office-list { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--space-3); }
-.office[data-plan] .office-machines li { padding: var(--space-2); border: 1px solid var(--border); background: var(--surface-0); border-radius: var(--radius-s); }
+.office[data-plan] .office-machines li {
+  padding: var(--space-2);
+  border: 1px solid var(--edge);
+  background: var(--surface-0);
+  border-radius: var(--radius-m);
+}
+.office[data-plan] .office-machine-info strong { font-size: var(--text-strong); }
+.office[data-plan] .office-machine-projects { padding-block-start: var(--space-1); }
+.office[data-plan] .office-machine-projects button { gap: var(--space-1); padding-inline: var(--space-3); }
 .office[data-plan] .office-machines li[data-waiting] { border-color: var(--line-needs); }
 .office-inspector .office-changes li > .office-row > span:nth-child(2) { display: grid; gap: 0; }
 .office-inspector .office-changes li > .office-row > span:nth-child(2) small { min-width: 0; }
@@ -908,7 +944,7 @@
   .office-find .office-search, .office-find .office-filter, .office-find select, .office-machine-projects button, .office-clear, .office-messages { min-height: var(--tap); }
 }
 .office-find .office-project-filter { position: relative; }
-.office-find .office-project-filter select { appearance: none; padding-inline-end: 1.5rem; }
+.office-find .office-project-filter select { appearance: none; padding-inline-end: var(--space-6); }
 .office-find .office-project-filter > svg { position: absolute; inset-inline-end: var(--space-1); top: 50%; transform: translateY(-50%); width: 1rem; height: 1rem; color: var(--text-muted); pointer-events: none; }
 .office-needs-head [data-office-answer], .office .office-summary-answer {
   border-radius: var(--radius-xs);
@@ -936,6 +972,7 @@
 
 .office-queue-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1); }
 .office-queue-title h3 { margin: 0; }
+.office-queue-title { margin-block-end: var(--space-1); }
 .office-jump { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--tap); }
 .office-jump svg { width: 1rem; height: 1rem; }
 .office-campus-summary .office-jump { font-size: inherit; }

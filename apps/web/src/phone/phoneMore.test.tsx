@@ -64,21 +64,21 @@ describe("the phone's More", () => {
   // and Preview on an agent's screen); only Team chat and Machines left it, for the bar itself.
   it('lists what it listed before with its live fact, then Lock; no second Search', () => {
     draw([obs('n1', 84)], { onLock: () => undefined, onStart: () => undefined });
-    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Changes', 'Clipboard', 'Usage', 'Map', 'Settings', 'Start an agent', 'Lock']);
+    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Changes', 'Clipboard', 'Usage', 'Office', 'Settings', 'Start an agent', 'Lock']);
     const fact = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name)?.querySelector('[data-more-fact]')?.textContent;
     // The shared folder's 4 files once, and the other folder's 6.
     expect(fact('Changes')).toBe('10 files changed');
     expect(fact('Usage')).toBe('laptop 84%');
     expect(host.querySelector('[data-phone-more]')?.textContent).not.toContain('Search');
     const href = (name: string) => rows().find((r) => r.querySelector('b')?.textContent === name)?.getAttribute('href');
-    expect(['Changes', 'Clipboard', 'Usage', 'Map', 'Settings'].map(href)).toEqual(['#/changes', '#/clipboard', '#/usage', '#/office', '#/device']);
+    expect(['Changes', 'Clipboard', 'Usage', 'Office', 'Settings'].map(href)).toEqual(['#/changes', '#/clipboard', '#/usage', '#/office', '#/device']);
   });
 
   it('says no fact where there is none: nothing changed, no plan reported', () => {
     act(() => root.render(<QuotaProvider obs={[]} machines={new Map()} fixedNow={NOW}>
       <PhoneHome view="more" agents={[agent('d')]} machines={machines} approvals={[]} link="live" onOpen={() => undefined} />
     </QuotaProvider>));
-    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Changes', 'Clipboard', 'Usage', 'Map', 'Settings']);
+    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['Changes', 'Clipboard', 'Usage', 'Office', 'Settings']);
     expect([0, 2].map((i) => rows()[i]?.querySelector('[data-more-fact]'))).toEqual([null, null]);
   });
 

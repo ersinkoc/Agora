@@ -30,7 +30,13 @@ describe("the phone's Map", () => {
     setLanguage(lang);
     act(() => root.render(<PhoneOffice state={state} onBack={() => {}} />));
     expect(preload).not.toHaveBeenCalled();
+    const title = () => host.querySelector('.phone-title')?.textContent;
+    expect(title()).toBe(lang === 'tr' ? 'Ofis' : 'Office');
     expect(halves()).toEqual([[office, 'false'], ['Plan', 'true'], [flat, 'false']]);
+    act(() => host.querySelectorAll<HTMLButtonElement>('[role=radio]')[2]!.click());
+    expect(title()).toBe(flat);
+    act(() => host.querySelectorAll<HTMLButtonElement>('[role=radio]')[0]!.click());
+    expect(title()).toBe(lang === 'tr' ? 'Ofis' : 'Office');
   });
 
   it('prepares only the 3D choice on contact, without switching until the click', () => {

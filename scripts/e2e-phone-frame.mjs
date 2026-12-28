@@ -7,7 +7,7 @@
 //      which starts short: t-4419), on the first screen and above the bars at the bottom; there is no bar repeating it and there are no
 //      stat tiles. A low disk is one line under the agents, its machine link 44 px.
 //   3. Home's header has Settings and More, and every place of the bar has More (t-11613); More (t-4421) keeps what it listed before
-//      S7a but Team chat and Machines (Changes, Clipboard, Usage, Map, Settings, then Start, Preview and Lock where offered), each row a
+//      S7a but Team chat and Machines (Changes, Clipboard, Usage, Office, Settings, then Start, Preview and Lock where offered), each row a
 //      finger tall and none cut, with no Search; Changes opens from it and its Back returns to More, and More's to Home; More marks no place of the bar. Needs you
 //      (#/needs) is Home with every request as a card, Home marked, no Back. Agents lists the agents and no request. Team chat and
 //      Machines are places of the bar, marked and with no Back. An agent's screen has the Clipboard, whose Back returns to the agent.
@@ -179,7 +179,7 @@ try {
               short: rows.filter((r) => r.getBoundingClientRect().height < 43.5).length, cut: rows.flatMap((r) => [...r.querySelectorAll('b, [data-more-fact]')]).filter((x) => x.scrollWidth > x.clientWidth + 1).map((x) => x.textContent),
               search: (document.querySelector('[data-phone-more]')?.textContent ?? '').includes('Search'), current: document.querySelector('.phone__bottom [aria-current="page"]')?.getAttribute('data-phone-tab') };
           });
-          check(m.names.slice(0, 5).join(',') === 'Changes,Clipboard,Usage,Map,Settings' && !m.search && !m.current, `${tag}: More keeps what it listed before S7a and marks no place (t-11613, N3; ${m.names.join(' | ')}, ${m.current})`);
+          check(m.names.slice(0, 5).join(',') === 'Changes,Clipboard,Usage,Office,Settings' && !m.search && !m.current, `${tag}: More keeps what it listed before S7a and marks no place (t-11613, N3; ${m.names.join(' | ')}, ${m.current})`);
           check(!!m.facts[0], `${tag}: Changes says its live fact (${m.facts.join(' | ')})`);
           check(m.short === 0 && m.cut.length === 0, `${tag}: every row takes a finger and none is cut${m.cut.length ? ` (${m.cut.join(', ')})` : ''}`);
           if (shots) await more.screenshot({ path: join(shots, `phone-frame-more-${scheme}.png`) });

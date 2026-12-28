@@ -1,6 +1,6 @@
 # The words of the 3D Office. They load with it, so neither the sign-in screen nor the window carries them
 # (docs/design/performance.md). A word another place shows too belongs in web.ftl; partWords.test.ts finds it.
-office-title = Map
+office-title = Office
 office-campus = Campus
 office-campus-project = Filter by project
 office-campus-all-projects = All projects
@@ -26,7 +26,7 @@ office-fields = Time and labels
 office-fullscreen = Full screen
 office-exit-fullscreen = Exit full screen
 office-unavailable = 3D is unavailable. Use the directory to open a machine, project or agent.
-office-scene = 3D map. Drag to orbit, scroll or pinch to zoom, use arrow keys to move, and + and − to zoom.
+office-scene = 3D office. Drag to orbit, scroll or pinch to zoom, use arrow keys to move, and + and − to zoom.
 office-controls = Click to inspect · Drag to orbit · Scroll or pinch to zoom
 office-controls-touch = Tap to inspect · Drag to orbit · Pinch to zoom
 office-pause = Pause motion
@@ -90,7 +90,7 @@ office-message-route = { $from } → { $to }
 office-workspace = Workspace
 office-places = Places
 office-activity = Messages
-office-navigation = Map navigation
+office-navigation = Office navigation
 office-search = Find a machine, project or agent
 office-search-empty = No matching places
 office-waiting = Needs you ({ $count })
@@ -206,7 +206,7 @@ office-labels-more = { $count ->
     [one] One more agent: show it in the directory
    *[other] { $count } more agents: show them in the directory
 }
-office-legend = How to read the map
+office-legend = Symbols and keys
 office-legend-building = A building
 office-legend-building-means = One of your machines
 office-legend-floor = A floor

@@ -123,7 +123,7 @@ function useAddMachine({ state, actions }: Pick<PlaceProps, 'state' | 'actions'>
 }
 
 // All machines' tabs (ADR-0024 Amendment C, S3) and a machine's item: shell/machineItem.ts, which the address reads too.
-const ALL_KEYS: Record<AllMachinesTab, string> = { health: 'machine-tab-health', plans: 'shell-usage-plans', map: 'shell-place-office' };
+const ALL_KEYS: Record<AllMachinesTab, string> = { health: 'machine-tab-health', plans: 'shell-usage-plans', map: 'map-panel' };
 
 const PART_KEYS = MACHINE_PART_KEYS;
 

@@ -19,7 +19,7 @@ A project opens on Overview at `#/projects/<project>`. Its other tabs add a part
 All projects has the address `#/projects/*`. The old `#/changes` link opens `#/projects/*/changes`.
 All machines' Plans and Map tabs are `#/machines/plans` and `#/machines/map`, and a machine's id is one encoded part.
 On a phone the same address opens the Machines page on that machine, and `#/machines/map` opens the Map screen on its flat map.
-Usage and the Map keep `#/usage` and `#/office` until their icons go.
+Usage and Office keep `#/usage` and `#/office` until their icons go.
 A person's move adds a step to Back. An automatic first choice (the first project, the first unread room or
 Home's first request) replaces the address instead, as does the first place shown on load. Back, Forward, a reload
 and a copied link open the place, item and tab named by the address. Older links such as `#/board`, `#/messages`,
@@ -27,7 +27,7 @@ and a copied link open the place, item and tab named by the address. Older links
 into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav.ts`).
 
 - **Icon bar** (left, icons only, 52 px, by default; 76 px with the names under them, Settings → Appearance): Home, Agents, Projects (Changes is its tab since S4), Team chat,
-  Usage, Machines, Map, and Settings at the foot. Each has its count as a badge (Home has Needs you's, in the needs-you colour, with one pulse
+  Usage, Machines, Office, and Settings at the foot. Each has its count as a badge (Home has Needs you's, in the needs-you colour, with one pulse
   for a new request; Usage a "!" for a plan at 80 % or more; Team chat and the status bar's unread count a post that reached several agents
   once, ADR-0147 Amendment B, while an agent on an older machine adds its whole count). Clicking the current place again, or Ctrl B,
   folds its second area. A window under 640 px high gets the icons-only form, so the bar rarely scrolls; if it does, it never scrolls
@@ -1074,7 +1074,7 @@ sign: everything it says is on screen too.
 - Scope selector (all machines or one project); connected node count.
 - Approvals indicator with count; opens the approvals queue (`approvals.md`).
 - Global kill switch (stop all agents) behind a confirmation.
-- The icon bar offers **Map**, **Settings** and **Machines**. A page outside the shell has links to Settings
+- The icon bar offers **Office**, **Settings** and **Machines**. A page outside the shell has links to Settings
   and Machines. Its **Map** button on a desktop opens the 3D Office over the window (ADR-0129).
   **Back to the window** or Esc leaves the Office place open.
 - **Settings** is a place of the window with its sections in three groups (t-11054, [settings.md](settings.md)); on a phone a list of the same sections, each opening as its own screen (t-5516). The section heading and scope precede its cards. Setting rows put the name and hint at the start and the control at the end.

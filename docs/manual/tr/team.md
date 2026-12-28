@@ -41,7 +41,7 @@ Projede hiç kimseye rol verilmemişse komut `version 0` yazdırır ve durumu st
 ## Pencerede
 
 Rolü olan ajanın adından sonra küçük bir rol etiketi görünür. Bunu yan çubuktaki ajan listesinde, bölme başlığında ve sekmelerde,
-görev kartında ve ayrıntılarında, Ekip sohbeti satırlarında, haritada, **Makineler** sayfasında ve telefonun ana ekranında görebilirsiniz.
+görev kartında ve ayrıntılarında, Ekip sohbeti satırlarında, Ofis’te, **Makineler** sayfasında ve telefonun ana ekranında görebilirsiniz.
 Liderin etiketi dolgulu, diğerlerininki çerçevelidir. Ajan rolü aldığı çalışmayı sürdürmüyorsa (`not_running`, `not_bound`) veya makinesi çevrimdışıysa
 etiket soluk ve kesik çizgili görünür. Nedenini görmek için işaretçiyi etiketin üzerine getirin.
 Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede yalnızca bir harf görünür.

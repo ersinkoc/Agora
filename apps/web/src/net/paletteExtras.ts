@@ -67,6 +67,8 @@ export function paletteExtras(x: PaletteExtras): PaletteItem[] {
   return [
     ...x.machines.map((m) => ({ id: `machine-${m.id}`, label: t('palette-open-machine', { name: visible(m.name) }), run: () => x.go(machinesHash(m.id)), group: 'places' as const, icon: 'machine' as const })),
     ...(x.phone ? [] : x.projects.map((p) => ({ id: `project-${p.id}`, label: t('palette-open-project', { name: visible(p.name) }), run: () => x.showProject(p.id), group: 'places' as const, icon: 'folder' as const }))),
+    { id: 'place-office', label: t('shell-place-office'), searchText: t('office-search-aliases'), queryOnly: true,
+      run: () => x.go('#/office'), group: 'places', icon: 'office' },
     ...(x.hub && x.canPair ? [{ id: 'pair', label: t('pair-window-allow'), run: x.showPairing, icon: 'plus' as const }] : []),
     ...(x.hub && x.passwordSet && x.lock ? [{ id: 'lock', label: t('lock-now'), run: x.lock, icon: 'lock' as const }] : []),
     { id: 'settings', label: t('palette-settings'), run: () => x.go('#/device'), group: 'go', icon: 'settings' },

@@ -39,7 +39,7 @@ role in prints `version 0` and says so on stderr.
 ## In the window
 
 Look for a role chip beside an agent's name in the sidebar, on a pane's head and tabs, on task cards and in task details,
-in Team chat, on the map, in **Machines** and on the phone's Home. The leader's chip is filled and the other roles are outlined.
+in Team chat, in Office, in **Machines** and on the phone's Home. The leader's chip is filled and the other roles are outlined.
 A muted chip with a dashed outline means the assigned run is inactive (`not_running`, `not_bound`) or the machine is offline.
 Point to the chip for the reason. Where space is tight the chip shows one letter. Its tooltip and a screen reader give
 the full role. An agent with no role has no chip.

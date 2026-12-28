@@ -1,0 +1,1 @@
+- Find **Office** in the sidebar and the phone menu. Search for Map or Harita in the command palette to open it. The flat view keeps the name **Map**. Machine counts and waiting requests are easier to spot in Plan.

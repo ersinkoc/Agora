@@ -43,7 +43,7 @@ export async function openLayout(page) {
 /** Opens the 3D Office: the old frame's map button, or under the shell the Office place in the icon bar (t-4268: the top bar no longer
  *  repeats it). */
 export async function openOffice(page) {
-  if (await shellShown(page)) await goPlace(page, 'Map');
+  if (await shellShown(page)) await goPlace(page, 'Office');
   else await page.getByRole('button', { name: 'Map and 3D Office' }).first().click();
 }
 

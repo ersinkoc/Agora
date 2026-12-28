@@ -31,7 +31,7 @@ try {
   const hashNow = () => page.evaluate(() => window.location.hash);
   // Old and new addresses, each from Home: the place it names is the one marked, and the address is the place's new one.
   const table = [['#/board', 'Projects', '#/projects'], ['#/projects', 'Projects', '#/projects'], ['#/changes', 'Projects', '#/projects/*/changes'],
-    ['#/messages', 'Team chat', '#/chat'], ['#/chat', 'Team chat', '#/chat'], ['#/usage', 'Usage', '#/usage'], ['#/office', 'Map', '#/office'],
+    ['#/messages', 'Team chat', '#/chat'], ['#/chat', 'Team chat', '#/chat'], ['#/usage', 'Usage', '#/usage'], ['#/office', 'Office', '#/office'],
     ['#/needs', 'Home', '#/home'], ['#/approvals/gone', 'Home', '#/home'], ['#/home', 'Home', '#/home'], ['#/agents', 'Agents', '#/agents'], ['#/machines', 'Machines', '#/machines']];
   for (const [address, place, written] of table) {
     await goPlace(page, 'Home');

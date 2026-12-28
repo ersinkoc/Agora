@@ -4277,13 +4277,13 @@ board-batch-return-result-all = Hepsi Bekleyenlere döndü.
 office-view = 3B
 office-campus-no-locations = Bu proje hiçbir makinede açık değil
 # t-3145: on a narrow stage the camera controls are one menu.
-office-loading = Harita açılıyor…
+office-loading = Ofis açılıyor…
 # t-2950: a "Needs you" row in the Office opens the request's own card in place.
 office-answer-for = { $name } isteğini yanıtla
 # t-3326 (Ofis 4. tur, eksik 20): katın görev listesi etiketi, sütun ve sayısı ("3 yapılacak · 2 devam ediyor").
 office-more-buildings = { $count ->
-    [one] Bir makine daha haritada yok.
-   *[other] { $count } makine daha haritada yok.
+    [one] Haritada gösterilmeyen bir makine daha var.
+   *[other] Haritada gösterilmeyen { $count } makine daha var.
 }
 # Office round 5: the arrow between a message's sender and its recipient, drawn on its own so each name can shorten.
 office-route-arrow = →
@@ -5167,7 +5167,8 @@ team-chat-room-facts = { $machines } makinede { $agents } ajan
 shell-places = Yerler
 shell-place-agents = Ajanlar
 shell-place-board = Projeler
-shell-place-office = Harita
+shell-place-office = Ofis
+office-search-aliases = Harita Map Office
 shell-group-machines = Makineler
 shell-group-projects = Projeler
 shell-group-agents = Ajanlar

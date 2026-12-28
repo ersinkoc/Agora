@@ -1,6 +1,6 @@
 # Turkish: the words of the 3D Office. They load with it, so neither the sign-in screen nor the window carries them
 # (docs/design/performance.md). A word another place shows too belongs in web.ftl; partWords.test.ts finds it.
-office-title = Harita
+office-title = Ofis
 office-campus = Kampüs
 office-campus-project = Projeye göre filtrele
 office-campus-all-projects = Tüm projeler
@@ -8,7 +8,7 @@ office-campus-work = Proje işleri
 office-campus-no-work = Etkin görev yok
 office-campus-locations = Projenin bulunduğu binalar
 office-campus-routes = Binalar arası trafik
-office-campus-no-routes = Binalar arasında yakın zamanda mesaj yok
+office-campus-no-routes = Son zamanlarda binalar arasında mesaj gönderilmedi.
 office-campus-route-count = Son teslimatlar ({ $count })
 office-campus-task-count = { $count } etkin görev
 office-machine = Bina
@@ -20,7 +20,7 @@ office-fields = Saat ve etiketler
 office-fullscreen = Tam ekran
 office-exit-fullscreen = Tam ekrandan çık
 office-unavailable = 3B kullanılamıyor. Listeden makine, proje veya ajan açabilirsiniz.
-office-scene = 3B harita. Döndürmek için sürükleyin, yakınlaşmak için kaydırın veya iki parmak kullanın, hareket etmek için ok tuşlarına, yakınlaşıp uzaklaşmak için + ve − tuşlarına basın.
+office-scene = 3B ofis. Döndürmek için sürükleyin, yakınlaşmak için kaydırın veya iki parmak kullanın, hareket etmek için ok tuşlarına, yakınlaşıp uzaklaşmak için + ve − tuşlarına basın.
 office-controls = İncelemek için tıklayın · Döndürmek için sürükleyin · Yakınlaşmak için kaydırın veya iki parmak kullanın
 office-controls-touch = İncelemek için dokunun · Döndürmek için sürükleyin · Yakınlaşmak için iki parmak kullanın
 office-pause = Hareketi duraklat
@@ -45,12 +45,12 @@ office-just-now = Az önce
 # t-2949: how long ago a change was, under a minute (never "0 sec").
 office-changed-now = az önce
 office-last-change = Son değişiklik
-office-task-open = Yapılacak
-office-task-claimed = Devam ediyor
+office-task-open = Bekleyen
+office-task-claimed = Yapılıyor
 office-task-review = İnceleme
 office-task-done = Bitti
-office-board-count-open = { $count } yapılacak
-office-board-count-claimed = { $count } devam ediyor
+office-board-count-open = { $count } bekleyen
+office-board-count-claimed = { $count } yapılıyor
 office-board-count-review = { $count } incelemede
 office-board-count-done = { $count } bitti
 office-more-floors = { $count ->
@@ -72,7 +72,7 @@ office-message-route = { $from } → { $to }
 office-workspace = Çalışma alanı
 office-places = Rehber
 office-activity = Mesajlar
-office-navigation = Haritada gezinme
+office-navigation = Ofiste gezinme
 office-search = Makine, proje veya ajan ara
 office-search-empty = Eşleşen konum yok
 office-waiting = Sizi bekliyor ({ $count })
@@ -81,7 +81,7 @@ office-route-in = { $machine } içinde
 office-route-between = { $from } → { $to }
 office-result-count = { $total } sonuçtan { $count } tanesi gösteriliyor
 office-agent = Ajan
-office-message-empty = Burada yakın zamanda mesaj yok
+office-message-empty = Son zamanlarda burada mesaj gönderilmedi.
 office-messages-all = Tüm mesajlar
 office-messages-here = Bu konumdakiler
 office-visit-sender = Gönderen
@@ -109,13 +109,13 @@ office-files-short = { $count ->
 }
 # Office round 5: a floor whose agents share a workspace says its changed files once, above them.
 office-floor-files = { $count ->
-    [one] Ajanlarının paylaştığı çalışma alanında 1 dosya değişti
-   *[other] Ajanlarının paylaştığı çalışma alanında { $count } dosya değişti
+    [one] Ajanların ortak çalışma alanında 1 dosya değişti
+   *[other] Ajanların ortak çalışma alanında { $count } dosya değişti
 }
 # Audit round 4 Gap 17: an agent idle while it holds a task in progress: work that stopped.
 office-stalled = Durdu
-office-stalled-note = Üzerindeki görev sürerken boşta
-office-stalled-for = Üzerindeki görev sürerken { $time } boyunca boşta
+office-stalled-note = Görevi devam ediyor ama ajan boşta.
+office-stalled-for = Görevi devam ediyor ama ajan { $time } boyunca boşta kaldı.
 office-stalled-time = { $time } boşta
 office-stalled-ended = { $when } bitti
 office-stalled-ended-unknown = bitti
@@ -168,7 +168,7 @@ office-campus-buildings-some = { $count } binadan { $online } tanesi çevrimiçi
 office-campus-working = { $count } çalışıyor
 office-campus-idle = { $count } boşta
 office-asked-now = Az önce sordu
-office-labels-busiest = En meşgul { $count }
+office-labels-busiest = En yoğun { $count } ajan
 office-time-label = Zaman
 office-time-auto = Yerel saat
 office-time-day = Gündüz
@@ -176,7 +176,7 @@ office-time-evening = Akşam
 office-time-night = Gece
 office-tour = Tur
 office-tour-stop-label = { $step }/{ $total } · { $title }
-office-tour-more = Listede { $count } tane daha
+office-tour-more = Rehberde { $count } tane daha
 office-labels-compact = Kısa
 office-labels-full = Tam
 office-labels-needs-only = Yalnızca sizi bekleyenler
@@ -184,22 +184,22 @@ office-labels-more = { $count ->
     [one] Bir ajan daha: listede göster
    *[other] { $count } ajan daha: listede göster
 }
-office-legend = Haritayı okuma
+office-legend = Simgeler ve tuşlar
 office-legend-building = Bina
-office-legend-building-means = Makinelerinden biri
+office-legend-building-means = Makinelerinizden biri
 office-legend-floor = Kat
 office-legend-floor-means = O makinede açık bir proje
 office-legend-desk = Masa
 office-legend-desk-means = O projede çalışan bir ajan
-office-legend-lights-means = O katta sizi bekleyen bir ajan varsa kehribar rengi, çalışan varsa çalışma rengi
-office-legend-hub-means = Makinelerinin buluştuğu yer: makineler arası mesajlar oradan geçer
-office-legend-github-means = Projelerinin pull request ve issue'ları
+office-legend-lights-means = Katta bir ajan sizi bekliyorsa ışık kehribar renginde, bir ajan çalışıyorsa çalışma renginde yanar.
+office-legend-hub-means = Makineleriniz arasındaki mesajlar buradan geçer.
+office-legend-github-means = Projelerinizdeki pull request’ler ve issue’lar
 office-legend-garden = Bahçe
 office-legend-garden-means = İşi olmayan ajanlar burada mola verir
-office-legend-board-means = Projenin görevleri: Yapılacak, Devam ediyor, İnceleme ve Bitti sütunlarında kaç görev olduğu; etiketi projenin görevlerini açar
+office-legend-board-means = Bekleyen, Yapılıyor, İnceleme ve Bitti sütunlarındaki görev sayılarını gösterir. Görevleri açmak için etiketi seçin.
 office-legend-offline = Çevrimdışı makine
 office-legend-keys = Kamera tuşları
-office-legend-keys-means = Sahne seçiliyken: ok tuşları görünümü kaydırır, Shift ile ok tuşu döndürür, + ve − (ya da Page Up ve Page Down) yakınlaştırıp uzaklaştırır.
+office-legend-keys-means = Sahne seçiliyken ok tuşlarıyla görünümü kaydırın. Döndürmek için Shift ile bir ok tuşuna, yakınlaştırıp uzaklaştırmak için + ve − ya da Page Up ve Page Down tuşlarına basın.
 office-walk-enter = İçeride yürü
 office-walk-exit = Yürüyüşten çık
 office-walk-help = WASD: yürü · Sürükle: etrafa bak · E: incele · Esc: çık

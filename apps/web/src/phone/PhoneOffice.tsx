@@ -23,8 +23,8 @@ const Office = lazyPart(() => import('../office/Office'));
 // `flat`: it opens on the flat map (the address `#/machines/map`, t-12473), for this visit only.
 export function PhoneOffice({ state, onBack, loadHistory, flat = false }: { state: OfficeState; onBack: () => void; flat?: boolean; loadHistory?: PanelSources['loadHistory'] }) {
   const go = useContext(DemoNavigation);
-  const title = t('shell-place-office');
   const [view, chooseView, showView] = useOfficeView('phone', flat);
+  const title = t(view === 'map' ? 'map-panel' : 'shell-place-office');
   const toAgent = (id: string) => { go(agentHash(id)); };
   return (
     <PhoneShell label={title} waitForView

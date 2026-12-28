@@ -106,9 +106,9 @@ describe('i18n', () => {
   });
   it('has a later part\'s words in the person\'s language as soon as its code is there, never English first (t-15541)', () => {
     setLanguage('tr');
-    expect([t('office-title'), t('keys-title')]).toEqual(['Harita', 'Klavye']);
+    expect([t('office-title'), t('keys-title')]).toEqual(['Ofis', 'Klavye']);
     setLanguage('en');
-    expect([t('office-title'), t('keys-title')]).toEqual(['Map', 'Keyboard']);
+    expect([t('office-title'), t('keys-title')]).toEqual(['Office', 'Keyboard']);
   });
   it('has a Turkish message for every English one', () => {
     const ids = (src: string) => [...src.matchAll(/^([a-z0-9-]+) =/gm)].map((m) => m[1]);

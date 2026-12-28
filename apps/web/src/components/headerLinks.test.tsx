@@ -75,7 +75,7 @@ describe('the map button in the title bar', () => {
   it('opens the map on its 3D Office from the window, named in English and in Turkish', async () => {
     try { localStorage.clear(); } catch { /* none here */ }
     await act(async () => { root.render(<><HeaderLinks /><Console {...props} /></>); });
-    const place = host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Map"]');
+    const place = host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Office"]');
     await act(async () => { place?.click(); });
     expect(host.querySelector('main[data-place="office"] [data-office-views] button[aria-checked="true"]')?.textContent).toBe('3D');
     await act(async () => { host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Agents"]')?.click(); });
