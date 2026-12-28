@@ -222,6 +222,8 @@ and its menu has each view with a picture and a line about it (`components/ViewM
   turns it, with the arrow up. What an agent does not say stands last both ways. While the
   pointer or the keyboard is in the rows the order stays, so no reading puts another agent under a press; it is made anew when they leave. Above it stand the number of agents and the counts of the
   group heads. The tabs that group the list are not shown.
+  In a narrow list the state stands at the end and takes what its word needs, so the name keeps the rest; the plan limit is its percentage
+  alone, with its words in the tooltip.
 - **Working agents in detail:** an on/off of its own in the menu, for Line and Card: agents at work are drawn as in Detailed, the others as
   the view has them. It is not offered with a card design, which is never drawn over.
 - **A design of its own**, given to one agent, project or machine, is drawn inside Card and Detailed; the list stays in the view it has. Line,

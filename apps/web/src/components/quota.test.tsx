@@ -146,6 +146,11 @@ describe('plan limits in the window', () => {
     expect(draw([obs({ usedPercent: 79 })], <LimitChip agent={agent({})} />)).toBe('');
     // Near the end it stands on the kit's own amber ground, whose words are measured (kitContrast.test.ts), not on a see-through one.
     expect(draw([obs({ usedPercent: 97 })], <LimitChip agent={agent({})} />)).toContain('bg-tint-needs');
+    // The Table's cell has room for the percentage alone; the words stay its name and its tooltip.
+    const figure = draw([obs({ usedPercent: 97 })], <LimitChip agent={agent({})} compact figure />);
+    expect(figure).toContain('>97%<');
+    expect(figure).not.toContain('Limit 97%');
+    expect(figure).toMatch(/aria-label="[^"]*97% of the plan limit used/);
     const chip = draw([obs({ usedPercent: 82 })], <LimitChip agent={agent({})} />);
     expect(chip).toContain('Limit 82%');
     expect(chip).toContain('role="img"');

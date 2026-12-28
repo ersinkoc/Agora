@@ -13,6 +13,8 @@
 [data-state='needs-you'] .agent-state-word { color: var(--state-needs-you); }
 [data-state='working'] .agent-state-word { color: var(--state-working); }
 [data-state='finished'] .agent-state-word { color: var(--state-finished); }
+/* What the word says, not what was last known: "Machine away" is no working agent. */
+.agent-state-word:is([data-shown='unknown'], [data-shown='idle']) { color: var(--text-muted); }
 
 /* Detailed: a figure and its bar, drawn at once and never moving. */
 .agent-meter { display: grid; grid-template-columns: 3.25rem minmax(1.5rem, 1fr) auto; align-items: center; gap: var(--space-2); height: 1rem; font-size: var(--text-12); font-weight: 400; }
@@ -42,14 +44,16 @@
 /* The figure alone says a full context: a bar in amber on many tiles would look like as many that need you. */
 .agent-tile__context > [data-warn] { color: var(--state-needs-you); }
 
-/* Table: the heads and the rows share one set of columns, more of them where the list is wide. */
-.agent-table__row { display: grid; min-width: 0; flex: 1; align-items: center; column-gap: var(--space-2); grid-template-columns: minmax(0, 1fr) 5.25rem; font-size: var(--text-12); font-weight: 400; }
+/* Table: the heads and the rows share one set of columns, more of them where the list is wide. In a narrow list the state stands at the end
+   and takes what its word needs, so the name keeps the rest; with more columns it has room for its longest word in every language
+   ("Makine çevrimdışı"). */
+.agent-table__row { display: grid; min-width: 0; flex: 1; align-items: center; column-gap: var(--space-2); grid-template-columns: minmax(0, 1fr) auto; font-size: var(--text-12); font-weight: 400; }
 .agent-table__row > :nth-child(n + 3) { display: none; }
 .agent-table__row [data-agent-name-cell] { font-size: var(--text-13); }
 .agent-table__row > [data-cell]:not([data-cell='agent'], [data-cell='state']) { color: var(--text-muted); }
 .agent-table__row > [data-cell='context'][data-warn] { color: var(--state-needs-you); }
-@container (min-width: 23rem) { .agent-table__row { grid-template-columns: minmax(0, 1fr) 5.25rem 3.5rem 4.25rem; } .agent-table__row > :nth-child(-n + 4) { display: block; } .agent-table__row > [data-cell='agent']:is(span) { display: flex; } }
-@container (min-width: 42rem) { .agent-table__row { grid-template-columns: minmax(7rem, 1.3fr) 5.25rem 3.5rem 4.25rem minmax(5rem, 1.6fr) minmax(4rem, 0.7fr) minmax(4rem, 0.7fr) 3rem 3.25rem; } .agent-table__row > :nth-child(n + 3) { display: block; } }
+@container (min-width: 23rem) { .agent-table__row { grid-template-columns: minmax(0, 1fr) 6.75rem 3.5rem 3.75rem; } .agent-table__row > :nth-child(-n + 4) { display: block; } .agent-table__row > [data-cell='agent']:is(span) { display: flex; } }
+@container (min-width: 42rem) { .agent-table__row { grid-template-columns: minmax(7rem, 1.3fr) 6.75rem 3.5rem 3.75rem minmax(5rem, 1.6fr) minmax(4rem, 0.7fr) minmax(4rem, 0.7fr) 3rem 3.25rem; } .agent-table__row > :nth-child(n + 3) { display: block; } }
 .agent-table__sum { display: flex; flex: none; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); color: var(--text-muted); font-size: var(--text-12); }
 /* As far in as a row: the list's edge and the row's own; the mark's room is inside, so both turn to more columns at one width. */
 .agent-table__head { flex: none; padding-inline: calc(var(--space-1) + var(--space-2)); border-bottom: 1px solid var(--border); }

@@ -124,7 +124,7 @@ function LineFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
       <span className="sr-only" data-agent-state-words>{stateWords(a)}{age ? ` · ${age}` : ''}</span>
       <LimitChip agent={a} compact fit />
       {mail ? <span className="flex-none text-xs font-normal text-ink" data-agent-mail>{mail}</span> : <Unread count={unread} />}
-      {a.state === 'needs-you' ? <span aria-hidden className="agent-state-word">{stateWords(a)}</span>
+      {a.state === 'needs-you' ? <span aria-hidden className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
         : age && <span aria-hidden className="flex-none text-xs font-normal text-muted" data-agent-age>{age}</span>}
     </span>
     <EndMarks agent={a} />
@@ -133,7 +133,7 @@ function LineFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
 
 const StateLine = ({ agent: a, age }: Pick<FaceProps, 'agent' | 'age'>) =>
   <span className="flex h-4 min-w-0 items-baseline gap-1.5 text-xs leading-4 font-normal" data-agent-state-words>
-    <span className="agent-state-word">{stateWords(a)}</span>
+    <span className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
     {age && <span className="flex-none text-muted">{age}</span>}
   </span>;
 
@@ -224,7 +224,7 @@ function TileFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
       <Unread count={unread ?? (mail ? a.unreadMessages : undefined)} />
     </span>
     <span className="grid min-w-0"><NameCell agent={{ ...a, parentName: undefined }} number={number} role={role} /></span>
-    <span className="flex min-w-0 items-baseline gap-1.5 text-xs font-normal" data-agent-state-words><span className="agent-state-word">{stateWords(a)}</span>
+    <span className="flex min-w-0 items-baseline gap-1.5 text-xs font-normal" data-agent-state-words><span className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
       {age && <span className="min-w-0 truncate text-muted" data-agent-age>{age}</span>}
       {a.parentName && <span className="flex min-w-0 text-muted" title={t('helper-started-by', { name: visible(a.parentName) })}><Icon name="helper" className="size-3 rtl:-scale-x-100" /><span className="sr-only">{t('helper-started-by', { name: visible(a.parentName) })}</span></span>}</span>
     {context !== undefined && <span className="agent-tile__context" title={t('session-context', { percent: context })}>
@@ -243,8 +243,8 @@ function TableFace({ agent: a, number, role, age, unread, mail, task, machine }:
     <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
     <span className="agent-table__row" data-agent-lines>
       <span data-cell="agent" className="flex min-w-0 items-center gap-1.5"><span className="grid min-w-0 flex-1"><NameCell agent={{ ...a, parentName: undefined }} number={number} role={role} /></span>
-        <LimitChip agent={a} compact fit /><EndMarks agent={a} /><Unread count={unread ?? (mail ? a.unreadMessages : undefined)} /></span>
-      <span data-cell="state" className="agent-state-word truncate" data-agent-state-words>{stateWords(a)}</span>
+        <LimitChip agent={a} compact figure /><EndMarks agent={a} /><Unread count={unread ?? (mail ? a.unreadMessages : undefined)} /></span>
+      <span data-cell="state" className="agent-state-word truncate" data-shown={shownState(a).state} title={stateWords(a)} data-agent-state-words>{shownState(a).short ?? stateWords(a)}</span>
       {cell('time', age)}
       <span data-cell="context" className="tabular-nums" data-warn={(context ?? 0) >= CONTEXT_WARN_PERCENT || undefined} title={context === undefined ? undefined : t('session-context', { percent: context })}>{contextWord(a)}</span>
       {cell('task', task?.task && [task.taskId, visible(plain(task.task, 160))].filter(Boolean).join(' '))}
