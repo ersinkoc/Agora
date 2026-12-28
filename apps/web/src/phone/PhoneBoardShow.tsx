@@ -20,7 +20,7 @@ export function PhoneBoardShow({ board, queryKey }: { board: BoardModel; queryKe
     <Button ref={button} size="sm" aria-haspopup="dialog" aria-expanded={open} aria-label={on ? t('phone-board-show-on', { count: on }) : label} data-phone-board-show=""
       onClick={() => setOpen(true)}><Icon name="more" className="size-4" />{label}{on > 0 && <span className="kit-count" aria-hidden>{on}</span>}</Button>
     {open && <PhoneSheet title={label} shownTitle data-phone-board-sheet="" opener={button} onClose={() => setOpen(false)}>
-      <BoardFilters board={board} queryKey={queryKey} rows />
+      <BoardFilters board={board} queryKey={queryKey} />
       {on > 0 && <div className="px-3 pt-2"><Button className="min-h-11" onClick={() => set({ ...unfiltered(query), text: query.text })}>{t('board-filter-clear')}</Button></div>}
     </PhoneSheet>}
   </>;

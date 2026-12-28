@@ -4765,12 +4765,36 @@ board-filter-count = { $count } of { $total ->
 board-filter-none-title = No task matches
 board-filter-none-hint = Try other words, or clear the filter.
 board-filter-clear = Clear the filter
+board-filter-tasks =
+    { $count ->
+        [one] Filter 1 task
+       *[other] Filter { $count } tasks
+    }
+board-filter-clear-short = Clear
+board-filter-off = Take off { $name }
+board-filter-more = More filters
+board-filter-priority = Priority
+board-chip-lead = { $name }:
+board-chip-title = { $name }: { $choice }
+board-group-lead = Columns by
+board-sort-lead = Order
+projects-agents-on = { $count } agents on { $machines } machines
+projects-tasks-done =
+    { $count ->
+        [one] { $done } of 1 task done
+       *[other] { $done } of { $count } tasks done
+    }
+projects-open-team =
+    { $count ->
+        [one] Open the team, 1 agent
+       *[other] Open the team, { $count } agents
+    }
 board-sort-label = Sort
 board-sort-added = Added
 board-sort-newest = Newest
 board-sort-title = A–Z
 board-group-label = Group
-board-group-column = Column
+board-group-column = Stage
 board-group-agent = Agent
 board-group-machine = Machine
 board-lane-no-machine = No machine yet

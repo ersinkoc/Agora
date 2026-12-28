@@ -1,0 +1,1 @@
+- A project's page starts with its agents, their machines and how many tasks are done, and its tabs have pictures. The filters above its tasks are one line: search, agent, label, what the columns are and their order. Machine, role and priority are in ⋯, and a filter in force shows with an × that takes it off.

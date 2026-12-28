@@ -9,8 +9,9 @@ agent's reply or a task's details. Use `agora manual mesh` for tool arguments.
 
 A project opens on its **Overview**: what needs you and what waits for Review come first, then its agents, how its tasks stand,
 its changes and the tokens its agents used. The tabs under the project's name are Overview, Tasks, Flow, Team, Workspaces,
-Changes, GitHub and Project settings; a tab the project does not have is not shown, and Project settings is always last. Above the columns, chips set
-the sort order, the grouping and the agent, machine, role, label and priority filters. The list beside the project starts with
+Changes, GitHub and Project settings; a tab the project does not have is not shown, and Project settings is always last. The line above
+the columns has the search, the agent and label filters, what the columns are and their order; **⋯** has the machine, role and
+priority filters. A filter in force stays in the line with an × that takes it off, and **Clear** takes off all of them. The list beside the project starts with
 **All projects**; its chips **All** and **Mine** (projects where one of your own agents works) narrow it.
 
 If **This board's saved copy could not be read** appears above **Tasks**, the shared board is unavailable.
@@ -192,7 +193,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Action | Web | Terminal client |
 | --- | --- | --- |
 | Open and select | **Projects** → project → **Tasks**. Click the card, or focus its title with Tab and press Enter or Space to select it and focus its actions. | `b` from the agent list, then ↑/↓ or `k`/`j`. |
-| Find and group | Type in the filter (a task's number, as `t-6641` or `6641`, finds it too) or use agent and machine chips. Sort by Added, Newest or A–Z. Group by Column, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. `/` filters by a task's number, title, label, agent or machine (Enter keeps it, Esc clears it). Each card ends with its number. |
+| Find and group | Type in the filter (a task's number, as `t-6641` or `6641`, finds it too) or choose an agent or a label; machine, role and priority are in **⋯**. **Order** is Added, Newest or A–Z. **Columns by** is Stage, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. `/` filters by a task's number, title, label, agent or machine (Enter keeps it, Esc clears it). Each card ends with its number. |
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens project settings. |
 | Details | **Details** reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. Press `t` to take back an assignment. On a shared board, the owner can also use `t` to return a card the flow blocked to **To do**. Confirm with `y`. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |

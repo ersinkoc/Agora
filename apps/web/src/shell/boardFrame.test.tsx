@@ -144,8 +144,8 @@ describe('the Board\'s second area is its frame (R4-1)', () => {
     expect(host.querySelector(`main [role="radiogroup"][aria-label="${t('board-sort-label')}"]`)).toBeNull();
     expect(host.querySelector(`main [role="radiogroup"][aria-label="${t('board-group-label')}"]`)).toBeNull();
     expect(host.querySelector('main [data-board-tools] input[type="search"]')).not.toBeNull();
-    expect(select(t('board-sort-label'))).not.toBeNull();
-    const group = select(t('board-group-label'));
+    expect(select(t('board-sort-lead'))).not.toBeNull();
+    const group = select(t('board-group-lead'));
     expect([...(group?.options ?? [])].map((o) => o.value)).toContain('agent');
     const columns = host.querySelectorAll('main [data-board-lanes] section[data-column]').length;
     act(() => {

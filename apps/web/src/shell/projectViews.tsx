@@ -8,6 +8,7 @@ import { BoardNoticesContext, BoardPickupContext, BoardReviewSwitchContext, Proj
 import { flowKey, useProjectFlow } from '../flows/flowSource';
 import type { BoardModel } from '../net/view';
 import type { BoardPage } from './projectPage';
+import type { IconName } from '../components/Icon';
 
 /** A project's sections other than Overview and Changes, as `projectViewsOf` lists them. */
 export type ProjectView = Exclude<BoardPage, 'overview' | 'changes'>;
@@ -43,6 +44,9 @@ export function useProjectViews(board: BoardModel): ProjectView[] {
   const settings = !!review || (!!board.reviewEnabled && (!!notices || !!pickup));
   return projectViewsOf(board, { team: !!team, flow, github, settings });
 }
+
+/** A tab's picture before its word. */
+export const TAB_ICON: Record<BoardPage, IconName> = { overview: 'grid', columns: 'board', flow: 'flow', team: 'agents', workspaces: 'folder', changes: 'diff', github: 'branch', settings: 'settings' };
 
 /** A tab's word. */
 export const projectTabWord = (page: BoardPage): string => (page === 'overview' ? t('projects-tab-overview') : page === 'changes' ? t('ide-tab-changes') : t(VIEW[page].key));

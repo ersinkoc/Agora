@@ -33,7 +33,7 @@ import { stageOf, Card } from './BoardCard';
 /** A board's columns. With `queryKey` the filter is the one the window's second area also shows (t-4304, `boardQuery.ts`): the agent,
  *  machine, role, label and priority filters, the order and the grouping are then there (t-4357), and so is Add task (the second area's
  *  head asks for its dialog here); this bar keeps the search. `ownAdd`: a phone has no second area, so Add task stays in this bar. */
-export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, onOpenFlow }: { board: BoardModel; onNavigate?: () => void; queryKey?: string; ownAdd?: boolean; /** Beside the search: the phone's Show. */ tools?: ReactNode; /** t-6005: opens the project's Flow page. */ onOpenFlow?: () => void }) {
+export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, order, onOpenFlow }: { board: BoardModel; onNavigate?: () => void; queryKey?: string; ownAdd?: boolean; /** Beside the search: the window's filters, the phone's Show. */ tools?: ReactNode; /** At the row's end: the window's columns, order and more filters. */ order?: ReactNode; /** t-6005: opens the project's Flow page. */ onOpenFlow?: () => void }) {
   const [shown, setShown] = useState<Record<string, number>>({});
   const [ownQuery, setOwnQuery] = useState<BoardQuery>(ALL_TASKS);
   const shared = useSharedBoardQuery(queryKey);
@@ -295,7 +295,7 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, onOpe
         if (card && task && !event.target.closest('[data-review-choose]')) { setMoveStatus(''); drag.start(event, task, card, plainProse(task.title, TITLE_MAX)); }
       }}
       onClickCapture={event => { if (drag.ignoreClick.current) { event.preventDefault(); event.stopPropagation(); } }}>
-      <BoardTools add={<>{tools}{add}</>} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
+      <BoardTools add={<>{tools}{add}</>} order={order} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} side={!!shared} />
       <BoardLateEdits projectId={board.projectId} />
       {onOpenFlow && <BoardFlowLine flowKey={flowKeyOf(board)} tasks={board.tasks} onOpen={onOpenFlow} />}
       {tabLane && matching > 0 && <LaneTabs lanes={lanes} chosen={tabLane.id} idOf={tabId} panel={panelId} onChoose={id => { setReviewMove(undefined); setLaneTab(id); }} />}

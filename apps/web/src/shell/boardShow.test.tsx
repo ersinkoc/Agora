@@ -14,6 +14,8 @@ import { setSharedBoardQuery } from '../components/boardQuery';
 import { ALL_TASKS } from '../components/boardChores';
 import type { PlaceProps } from './place';
 import { preloadBoard } from './DeferredBoard';
+import { TeamContext, type TeamSource } from '../components/teamSource';
+import { teamKey } from '../net/team';
 
 // A project's pages come on their own (t-15604): in before the first draw, as once the window is idle.
 beforeAll(preloadBoard);
@@ -89,5 +91,63 @@ describe('the Board\'s filters are chips above the columns (ADR-0024 Amendment C
     draw('workspaces');
     draw();
     expect(cards()).toBe(some);
+  });
+
+  it('takes one filter off with its ×, and Clear takes off all of them', () => {
+    draw();
+    const all = cards();
+    const label = t('board-filter-agent');
+    const first = () => host.querySelector<HTMLSelectElement>(`main [data-board-show] select[aria-label="${label}"]`)?.options[1]?.value ?? '';
+    expect(host.querySelector('main [data-board-filter-on]')).toBeNull();
+    expect(host.querySelector('main [data-board-filter-clear]')).toBeNull();
+    choose(label, first());
+    expect(cards()).toBeLessThan(all);
+    act(() => host.querySelector<HTMLButtonElement>('main [data-board-filter-on] button')?.click());
+    expect(cards()).toBe(all);
+    choose(label, first());
+    act(() => host.querySelector<HTMLButtonElement>('main [data-board-filter-clear]')?.click());
+    expect(cards()).toBe(all);
+    expect(host.querySelector('main [data-board-filter-on]')).toBeNull();
+  });
+
+  it('keeps the machine filter in ⋯ until it is in force', () => {
+    draw();
+    const label = t('board-filter-machine');
+    expect(host.querySelector(`main [data-board-show] select[aria-label="${label}"]`)).toBeNull();
+    const press = (name: string) => act(() => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((b) => b.textContent?.includes(name))?.click());
+    act(() => host.querySelector<HTMLButtonElement>(`main [data-board-show] button[aria-label="${t('board-filter-more')}"]`)?.click());
+    press(label);
+    const machine = [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].map((b) => b.textContent ?? '').find((x) => demoMachines.some((m) => x.includes(m.name)));
+    expect(machine).toBeTruthy();
+    press(machine ?? '');
+    expect(host.querySelector(`main [data-board-filter-on] select[aria-label="${label}"]`)).not.toBeNull();
+  });
+
+  it('names what a choice is of in its tooltip and to a screen reader', () => {
+    draw();
+    const chip = host.querySelector<HTMLElement>(`main [data-board-show] select[aria-label="${t('board-group-lead')}"]`)?.closest('label');
+    expect(chip?.title).toBe('Columns by: Stage');
+    expect(host.querySelector('main .project-ring')?.getAttribute('aria-label') ?? t('projects-tasks-done', { done: 0, count: 0 })).toContain('done');
+  });
+
+  it('offers Role in ⋯ once somebody has one, and a filter in force is in the line again after another tab', () => {
+    const board = demoBoards.find((b) => b.projectId === 'demo-login')!;
+    const [node, held] = ['desk', 'desk/a1'];
+    const tasks = board.tasks.map((x, i) => (i ? x : { ...x, status: 'claimed' as const, ownerId: held, owner: 'claude · one' }));
+    const team = { projectId: board.projectId, writer: '', version: '1', members: [{ identity: { node, agent: 'a1', firstRun: 'run' }, role: 'reviewer' }] };
+    const source = { teams: new Map([[teamKey(board.projectId, undefined), team]]), agents: [{ id: held, machineId: node, firstRunId: 'run' }], online: new Set([node]), speaks: () => false } as unknown as TeamSource;
+    const show = (section: string) => act(() => root.render(<TeamContext.Provider value={source}><main><Main {...props(section)} state={{ ...state(), boards: demoBoards.map((b) => (b === board ? { ...b, tasks } : b)) }} /></main></TeamContext.Provider>));
+    const row = (name: string) => [...document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find((b) => b.textContent?.includes(name));
+    show('columns');
+    act(() => host.querySelector<HTMLButtonElement>(`main [data-board-show] button[aria-label="${t('board-filter-more')}"]`)?.click());
+    expect(row(t('board-filter-role'))).toBeTruthy();
+    act(() => row(t('board-filter-role'))?.click());
+    act(() => row(t('team-role-reviewer'))?.click());
+    const chip = () => host.querySelector(`main [data-board-filter-on] select[aria-label="${t('board-filter-role')}"]`);
+    expect(chip()).not.toBeNull();
+    show('workspaces');
+    expect(chip()).toBeNull();
+    show('columns');
+    expect(chip()).not.toBeNull();
   });
 });

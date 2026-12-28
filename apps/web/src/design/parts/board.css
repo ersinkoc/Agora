@@ -54,3 +54,21 @@
   background: color-mix(in oklab, var(--surface-1) 25%, transparent);
 }
 :root:not([data-layout='flat']) .shell-main [data-board-lanes] > section > h3 { padding-inline: var(--space-2); border-bottom-color: var(--edge); }
+
+/* A project's head and the board's one row of tools (ADR-0024 Amendment E): the ring of done work, the agents' faces, and the filter
+   chips, whose × is the chip's second half. */
+.project-head__end { display: flex; align-items: center; gap: var(--space-3); }
+.project-ring { width: 1.875rem; height: 1.875rem; flex: none; transform: rotate(-90deg); }
+.project-ring circle { fill: none; stroke: color-mix(in oklab, var(--text) 18%, transparent); stroke-width: 4.5; }
+.project-ring circle[data-done] { stroke: var(--state-finished); stroke-linecap: round; }
+.project-faces { display: inline-flex; align-items: center; gap: var(--space-1); padding: 0; border: 0; background: none; color: inherit; }
+button.project-faces { cursor: pointer; border-radius: var(--pill-in); }
+.board-chip { display: inline-flex; min-width: 0; min-height: 1.875rem; padding-inline: var(--space-2); border: 1px solid var(--edge); border-radius: var(--radius-s); background: var(--surface-1); font-size: var(--text-13); }
+.board-chip:hover { background: var(--surface-2); }
+.board-chip[data-on], .board-chip--off { border-color: var(--line-accent); background: var(--tint-accent); }
+[data-board-filter-on] > .board-chip[data-on] { border-start-end-radius: 0; border-end-end-radius: 0; border-inline-end: 0; }
+.board-chip--off { align-items: center; border-start-start-radius: 0; border-end-start-radius: 0; border-inline-start: 0; color: var(--text-muted); cursor: pointer; }
+/* A tool row beside the open right panel: the words before a choice and the pictures give way, so it stays one line. */
+.board-chip select { field-sizing: content; }
+@container (max-width: 54rem) { .board-chip__lead { display: none; } }
+@media (pointer: coarse) { .board-chip { min-height: 2.75rem; } .board-chip--off { min-width: 2.75rem; justify-content: center; } }

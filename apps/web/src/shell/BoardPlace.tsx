@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { Details } from '../components/Inspector';
 import { takeOpenTask, useOpenTaskAsk, usePendingOpenTask } from '../components/boardQuery';
 import { Icon } from '../components/Icon';
-import { DetailTabs, ListGroup, ListRow, SegmentedControl } from '../components/kit';
+import { DetailTabs, ListGroup, ListRow, SegmentedControl, Tile } from '../components/kit';
 import { projectNames } from '../net/projectNames';
 import type { PanelState } from '../layout/panels';
 import { ALL_BOARDS, type Place, type PlaceProps } from './place';
@@ -14,7 +14,8 @@ import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { BoardAddTask } from './BoardAddTask';
 import { BoardProjectPage, BoardTasks } from './DeferredBoard';
 import { boardPageOf, type BoardPage } from './projectPage';
-import { projectTabWord, useProjectTabs } from './projectViews';
+import { StateAvatar } from '../components/StateAvatar';
+import { TAB_ICON, projectTabWord, useProjectTabs } from './projectViews';
 import { ProjectOverview, agentsOfProject, projectNeeds, reviewOf } from './projectOverview';
 import { boardKey, projectBoard } from '../net/view';
 import { isProjectRemoved, isQuietProject, projectListEntry, putBackProject, runningInProject, useProjectList } from '../net/projectList';
@@ -258,20 +259,46 @@ function BoardShown(p: PlaceProps & { board: PanelState['boards'][number]; page?
   }, [openAsk, page, board.projectId, go]);
   const own = agentsOfProject(state.fleet, board.projectId);
   const changed = changesForProject(state.changed, board.projectId);
-  const facts = [t('projects-task-count', { count: board.tasks.length }), ...(own.length > 0 ? [t('ide-status-agents', { count: own.length })] : [])].join(' · ');
+  const machines = new Set(own.map((a) => a.machine).filter(Boolean)).size;
+  const total = board.tasks.length;
+  const done = board.tasks.filter((x) => x.status === 'done').length;
+  const facts = [...(own.length > 0 ? [machines > 1 ? t('projects-agents-on', { count: own.length, machines }) : t('ide-status-agents', { count: own.length })] : []),
+    done > 0 ? t('projects-tasks-done', { done, count: total }) : t('projects-task-count', { count: total })].join(' · ');
+  const counts: Partial<Record<BoardPage, number>> = { columns: total, changes: changed.length, team: own.length };
   return <div className="shell-scroll">
-    <MainHead title={board.project} facts={facts} lead={<Icon name="folder" className="size-5 text-muted" />} action={<BoardAddTask board={board} onTasks={() => openTab('columns')} />} />
+    <MainHead title={board.project} facts={facts} lead={<Tile icon="folder" colour="violet" />} action={<span className="project-head__end">
+      {done > 0 && <DoneRing done={done} total={total} />}
+      {own.length > 0 && <HeadAgents agents={own} onOpen={tabs.includes('team') ? () => openTab('team') : undefined} />}
+      <BoardAddTask board={board} onTasks={() => openTab('columns')} />
+    </span>} />
     {p.removed && <p role="status" data-board-not-listed="" className="m-0 mt-1 flex items-center gap-2 text-sm text-muted">
       <span>{t('shell-board-not-listed')}</span>
       <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(board.projectId, board.project)}>{t('project-put-back')}</button>
     </p>}
-    <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', ...(id === 'changes' ? { count: changed.length } : {}) }))} current={page}
+    <DetailTabs tabs={tabs.map((id) => ({ id, label: <><Icon name={TAB_ICON[id]} className="size-3.5" />{projectTabWord(id)}</>, settings: id === 'settings', count: counts[id] }))} current={page}
       label={t('projects-tabs')} onSelect={openTab} attrs={(id) => ({ 'data-project-view': id })} />
     {page === 'overview' && <ProjectOverview board={board} state={state} onNeeds={() => p.nav.go('home')} onOpen={openTab} />}
     {page === 'columns' && <BoardTasks board={board} onNavigate={() => p.nav.go('agents')} onOpenFlow={() => openTab('flow')} />}
     {page === 'changes' && <div className="mt-3"><DetailsBody {...p} state={{ ...state, changed }} tab="changes" /></div>}
     {page !== 'overview' && page !== 'columns' && page !== 'changes' && <div className="mt-3"><BoardProjectPage board={board} page={page} machines={state.machines} onTasks={() => openTab('columns')} /></div>}
   </div>;
+}
+
+/** How much of the project's work is done, as a ring. */
+function DoneRing({ done, total }: { done: number; total: number }) {
+  return <svg viewBox="0 0 36 36" className="project-ring" role="img" aria-label={t('projects-tasks-done', { done, count: total })}>
+    <title>{t('projects-tasks-done', { done, count: total })}</title>
+    <circle cx="18" cy="18" r="15" /><circle cx="18" cy="18" r="15" pathLength="100" strokeDasharray={`${Math.round(100 * done / total)} 100`} data-done="" />
+  </svg>;
+}
+
+/** The project's agents at the head's end, the first four with their state; a press opens its Team. */
+const HEAD_AGENTS = 4;
+function HeadAgents({ agents, onOpen }: { agents: PanelState['fleet']; onOpen?: () => void }) {
+  const faces = <>{agents.slice(0, HEAD_AGENTS).map((a) => <StateAvatar key={a.id} agent={a} />)}{agents.length > HEAD_AGENTS && <span className="kit-tag">+{agents.length - HEAD_AGENTS}</span>}</>;
+  return onOpen
+    ? <button type="button" className="project-faces" aria-label={t('projects-open-team', { count: agents.length })} title={t('projects-open-team', { count: agents.length })} data-project-faces="" onClick={onOpen}>{faces}</button>
+    : <span className="project-faces" aria-hidden="true">{faces}</span>;
 }
 
 /** The agents with uncommitted changes in a project's folders (`''`: the ones with no project). A project's Changes tab and Overview read it. */

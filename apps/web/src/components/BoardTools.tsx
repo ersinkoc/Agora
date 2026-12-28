@@ -4,15 +4,15 @@ import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from
 import { t } from '../i18n';
 import type { BoardModel } from '../net/view';
 import { OWNER_MAX, plain } from './boardColumns';
-import { BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, filterChoices, filtering, roleChoices, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery } from './boardChores';
-import { FilterField, SegmentedControl } from './kit';
+import { BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, filterChoices, filtering, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery } from './boardChores';
+import { Button, FilterField, SegmentedControl } from './kit';
 import type { MachineColour } from '../net/machineColour';
 import { rolesByAgent, teamBoard, teamKey } from '../net/team';
 import { visible } from '../net/hidden';
 import { PRIORITIES, priorityKey } from '../net/boardEdit';
 import { MachineDot } from './BoardCard';
 
-export function BoardTools({ query, onChange, shown, tasks, groups, colours, add, side = false }: {
+export function BoardTools({ query, onChange, shown, tasks, groups, colours, add, order, side = false }: {
   query: BoardQuery;
   onChange: (q: BoardQuery) => void;
   shown: number;
@@ -20,6 +20,8 @@ export function BoardTools({ query, onChange, shown, tasks, groups, colours, add
   groups: readonly BoardGroup[];
   colours: ReadonlyMap<string, MachineColour>;
   add?: ReactNode;
+  /** The row's end, after the count: how the columns are made and ordered. */
+  order?: ReactNode;
   /** The window's second area holds the agent, machine, role, label and priority filters, the order and the grouping (t-4304, t-4357). */
   side?: boolean;
 }) {
@@ -54,10 +56,10 @@ export function BoardTools({ query, onChange, shown, tasks, groups, colours, add
   const hasPriority = tasks.some(task => task.fields?.priority) || query.priority !== undefined;
   const ranked = hasPriority || tasks.some(task => task.fields?.rank);
   return (
-    <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-x-3 gap-y-2 overflow-auto border-b border-edge bg-surface-0 px-3 py-2">
+    <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-2 overflow-auto border-b border-edge bg-surface-0 px-3 py-2">
       <FilterField inputRef={input} value={query.text} maxLength={FILTER_MAX} label={t('board-filter-label')}
-        placeholder={compact ? undefined : hint} aria-description={hint} title={hint}
-        className="flex-[1_1_14rem]" onChange={(text) => onChange({ ...query, text })} />
+        placeholder={order ? t('board-filter-tasks', { count: tasks.length }) : compact ? undefined : hint} aria-description={hint} title={hint}
+        className={order ? 'max-w-60 flex-[1_1_8rem]' : 'flex-[1_1_14rem]'} onChange={(text) => onChange({ ...query, text })} />
       {add}
       {!side && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <SegmentedControl label={t('board-sort-label')} value={query.sort} onChange={(sort) => onChange({ ...query, sort })}
@@ -91,6 +93,8 @@ export function BoardTools({ query, onChange, shown, tasks, groups, colours, add
         </div>}
       </div>}
       {filtering(query) && <span role="status" className="text-caption text-muted">{t('board-filter-count', { count: shown, total: tasks.length })}</span>}
+      {order && filtering(query) && <Button size="sm" variant="ghost" data-board-filter-clear="" aria-label={t('board-filter-clear')} onClick={() => { onChange(unfiltered(query)); input.current?.focus(); }}>{t('board-filter-clear-short')}</Button>}
+      {order}
     </div>
   );
 }

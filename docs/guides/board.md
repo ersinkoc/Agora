@@ -12,9 +12,9 @@ If the project is missing, [start an agent](add-an-agent.md) in its folder, then
 - **Doing** shows work an agent has taken. **Blocked** shows tasks waiting for another task to finish.
 - **Review**, when enabled, holds reports waiting for a decision. **Done** holds finished tasks.
 
-Filter, sort and group tasks above the columns. The first sort choice is **Added**
+Filter and order tasks in the line above the columns. The first choice of **Order** is **Added**
 or **Task order** when cards have a priority or a custom order. You can also choose **Newest** or **A–Z**.
-Group by **Column**, **Agent** or, for a project on multiple machines, **Machine**.
+Set **Columns by** to **Stage**, **Agent** or, for a project on multiple machines, **Machine**.
 
 ## 2. Add tasks
 

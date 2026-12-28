@@ -10,8 +10,9 @@ görev numarasına tıklamak da aynısını yapar. Araçların aldığı değerl
 
 Bir proje **Genel bakış** ile açılır: önce sizi bekleyenler ve İnceleme'de bekleyen görevler, sonra projenin ajanları, görevlerin durumu,
 değişiklikler ve ajanların kullandığı token gelir. Proje adının altındaki sekmeler Genel bakış, Görevler, Akış, Ekip, Çalışma alanları,
-Değişiklikler, GitHub ve Proje ayarları'dır; projede olmayan sekme gösterilmez, Proje ayarları her zaman sonda durur. Sütunların üstündeki çipler
-sıralamayı, gruplamayı ve ajan, makine, rol, etiket ve öncelik süzgeçlerini belirler. Projenin yanındaki liste **Tüm projeler** ile başlar;
+Değişiklikler, GitHub ve Proje ayarları'dır; projede olmayan sekme gösterilmez, Proje ayarları her zaman sonda durur. Sütunların üstündeki
+satırda arama, ajan ve etiket süzgeçleri, sütunların neye göre ayrıldığı ve sırası bulunur; makine, rol ve öncelik süzgeçleri **⋯**
+içindedir. Açık olan süzgeç satırda × ile durur, × onu kaldırır; **Temizle** hepsini kaldırır. Projenin yanındaki liste **Tüm projeler** ile başlar;
 **Tümü** ve **Benim** (kendi ajanlarınızdan birinin çalıştığı projeler) çipleri listeyi daraltır.
 
 **Görevler** üzerinde **Bu görev listesinin kayıtlı kopyası okunamadı** uyarısı görünüyorsa paylaşılan görev listesi kullanılamaz.
@@ -193,7 +194,7 @@ Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını v
 | İşlem | Web | Terminal istemcisi |
 | --- | --- | --- |
 | Açma ve seçme | **Projeler** → proje → **Görevler**. Karta tıklayın veya Tab ile başlığına gelip Enter ya da Boşluk tuşuna basarak kartı seçin ve işlemlerine geçin. | Ajan listesinde `b`, ardından ↑/↓ veya `k`/`j` kullanın. |
-| Bulma ve gruplama | Süzgece yazın (görevin numarası, `t-6641` ya da `6641`, onu da bulur) veya ajan ve makine etiketlerini kullanın. Eklenme, En yeni veya A–Z ile sıralayın. Sütun, Ajan veya Makine ile gruplayın. | `a` ajan süzgecini, `M` makine süzgecini, `G` gruplamayı değiştirir. `/` görevin numarasına, başlığına, etiketine, ajanına ya da makinesine göre süzer (Enter korur, Esc temizler). Her kart numarasıyla biter. |
+| Bulma ve gruplama | Süzgece yazın (görevin numarası, `t-6641` ya da `6641`, onu da bulur) veya bir ajan ya da etiket seçin; makine, rol ve öncelik **⋯** içindedir. **Sıra** Eklenme, En yeni veya A–Z olabilir. **Sütunlar** Aşama, Ajan veya Makine'ye göre ayrılır. | `a` ajan süzgecini, `M` makine süzgecini, `G` gruplamayı değiştirir. `/` görevin numarasına, başlığına, etiketine, ajanına ya da makinesine göre süzer (Enter korur, Esc temizler). Her kart numarasıyla biter. |
 | Verme veya sunma | Bekleyen kartında varsa **Bir ajana ver** veya **Boştaki bir ajana sun** seçeneğini kullanın. | Bekleyen sütununda Enter veya `g` ile verin. `m` sunmayı açar veya kapatır. `S` proje ayarlarını açar. |
 | Ayrıntılar | **Ayrıntılar** görev açıklamasını, bağımlılıkları ve geçmişi gösterir. Bir bağımlılık başlığını ve numarasını gösterir; ayrıntılarını okumak için tıklayın. | `d` ayrıntıları açar. Atamayı geri almak için `t` tuşuna basın. Paylaşılan panoda sahip, akışın engellediği kartı aynı tuşla **Sıradaki** sütununa taşıyabilir. `y` ile onaylayın. |
 | Görev ekleme | Paylaşılan panoda **Görev ekle** seçeneğini kullanın. | Paylaşılan panoda `N` tuşuna basın. |
