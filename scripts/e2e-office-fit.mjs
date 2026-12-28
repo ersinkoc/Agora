@@ -42,6 +42,26 @@ const MEASURE = () => {
   const over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
   const shown = (e) => { const b = r(e); return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const out = { tags: 0, chips: 0, routes: 0, problems: [] };
+  // The scene can change from daylight to night behind the controls. Require
+  // a solid ground and 4.5:1 text in either theme. Canvas resolves CSS Color 4.
+  const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const rgba = color => {
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = color;
+    pixel.fillRect(0, 0, 1, 1);
+    return pixel.getImageData(0, 0, 1, 1).data;
+  };
+  const linear = n => n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4;
+  const luminance = ([r, g, b]) => 0.2126 * linear(r / 255) + 0.7152 * linear(g / 255) + 0.0722 * linear(b / 255);
+  const controls = [...document.querySelectorAll('.office-actions button, .office-label-mode, .office-panel-show')].filter(shown);
+  if (!controls.some(el => el.matches('button'))) out.problems.push('no visible scene buttons');
+  for (const el of controls) {
+    const { color, backgroundColor } = getComputedStyle(el);
+    const bg = rgba(backgroundColor);
+    const a = luminance(rgba(color)), b = luminance(bg);
+    const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    if (bg[3] !== 255 || ratio < 4.5) out.problems.push(`scene control "${el.innerText.trim()}" needs opaque contrast: ${color} on ${backgroundColor}`);
+  }
   for (const tag of document.querySelectorAll('.office-building-tag')) {
     if (!shown(tag)) continue;
     out.tags += 1;

@@ -12,6 +12,9 @@
 .office-stage {
   position: relative;
   container: office-stage / inline-size;
+  /* Controls float over the scene, whose light changes independently of the theme. */
+  --fill: var(--surface-1);
+  --field: var(--surface-1);
   min-width: 0;
   min-height: 17rem;
   flex: 1;
