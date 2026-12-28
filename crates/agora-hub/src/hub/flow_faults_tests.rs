@@ -1093,6 +1093,103 @@ fn an_agent_with_a_spent_plan_limit_does_not_hurry_the_other_one() {
     s.end();
 }
 
+fn spent_notices(s: &mut Stand) -> Vec<String> {
+    let mut got = Vec::new();
+    for (_, rx) in &mut s.links {
+        while let Ok(item) = rx.try_recv() {
+            if let crate::router::ToNode::Command { request, .. } = item {
+                if let Some(Cmd::MeshPost(p)) = request.command {
+                    if p.from_agent == "flow" {
+                        got.push(p.body);
+                    }
+                }
+            }
+        }
+    }
+    got
+}
+
+/// t-16032: the leader hears once for each new wait of a card on plan limits: never twice for the same wait, and again after the flow
+/// is stopped and started again, started again, or replaced by another flow.
+#[test]
+fn a_new_plan_limit_wait_is_told_once_each_time() {
+    let only: &[(&str, &str, u8)] = &[("n1", "d1", 3)];
+    let mut s = Stand::new("spent-told", &format!("{HOLD}take\"\n"), only, false);
+    crate::project_quota::save(
+        s.hub.store(),
+        &v::ProjectQuotaSettings {
+            project_id: "p".into(),
+            share: true,
+            routes: vec!["n1/shell".into()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let link = s.hub.router().register_with_capabilities(
+        "n1",
+        vec![
+            "task.dispatch".to_string(),
+            agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+            agora_protocol::handshake::QUOTA_ROUTES_V1.to_string(),
+        ],
+    );
+    s.links[0] = link;
+    s.hub.lock().view.apply(&Event {
+        producer_id: "n1".into(),
+        seq: 50,
+        at_ms: s.now,
+        body: Some(Body::QuotaRouteObserved(v::QuotaRouteObserved {
+            kind: "shell".into(),
+            window: "five_hour".into(),
+            level: "exhausted".into(),
+            resets_at_ms: s.now + 3_600_000,
+            observed_at_ms: s.now,
+            attribution: "default_login".into(),
+            source: "statusline".into(),
+            ..Default::default()
+        })),
+    });
+    let task = s.add("First", v::TaskStage::Todo);
+    let want = format!(
+        "[flow triage] {}",
+        agora_mesh::flow_drive::spent_notice(&task)
+    );
+    let base_flow = s.flow.clone();
+
+    s.enable().unwrap();
+    let sha1 = s.run().sha256;
+    // Same wait twice: told once.
+    s.drive(0);
+    assert_eq!(spent_notices(&mut s), std::slice::from_ref(&want));
+    s.drive(1_000);
+    s.drive(60_000);
+    assert!(spent_notices(&mut s).is_empty());
+
+    // Stopped and started again with no pass in between: told once more.
+    stop(&s, &sha1);
+    s.enable().unwrap();
+    s.drive(61_000);
+    assert_eq!(spent_notices(&mut s), std::slice::from_ref(&want));
+    s.drive(62_000);
+    assert!(spent_notices(&mut s).is_empty());
+
+    // Started again without stopping: told once more.
+    s.enable().unwrap();
+    s.drive(63_000);
+    assert_eq!(spent_notices(&mut s), std::slice::from_ref(&want));
+    s.drive(64_000);
+    assert!(spent_notices(&mut s).is_empty());
+
+    // Another flow on the same card: told once more.
+    s.flow = [&base_flow[..], b"# other\n"].concat();
+    s.enable().unwrap();
+    s.drive(65_000);
+    assert_eq!(spent_notices(&mut s), std::slice::from_ref(&want));
+    s.drive(66_000);
+    assert!(spent_notices(&mut s).is_empty());
+    s.end();
+}
+
 /// Who was asked for a give is forgotten with its flow, however often the owner sets up another version of it.
 #[test]
 fn who_was_asked_is_kept_for_flows_in_force_only() {

@@ -328,6 +328,9 @@ struct ReadFlow {
 /// The flows read, each by its project and hash.
 type ReadFlows = HashMap<(String, [u8; 32]), Arc<ReadFlow>>;
 
+/// A project's flow and task whose plan-limit wait the leader was told of.
+type SpentKey = (String, [u8; 32], String);
+
 /// t-15842: how long the runner waits before it sends a notice again that its machine had no room for: one sender may post thirty times
 /// a minute to one machine's agents, and the hub's flows are one sender there.
 const NOTICE_AGAIN_MS: u64 = 60_000;
@@ -365,9 +368,9 @@ pub(crate) struct FlowGives {
     /// The last reason a give or a check of a project's task waited, said once in the log (by project and task: a task is in one
     /// flow's run only).
     said: Mutex<HashMap<(String, String), &'static str>>,
-    /// t-6571: the task whose give waits on plan limits each project's leader was told of, and when it may be told again (`u64::MAX`
-    /// once a post went). One a project, as its run gives one task at a time.
-    spent_told: Mutex<HashMap<(String, String), u64>>,
+    /// t-6571, t-16032: the task whose give waits on plan limits each project's flow's leader was told of, and when it may be told again
+    /// (`u64::MAX` once a post went). Cleared when its give goes out, when its flow stops or is started again, or when its run stops.
+    spent_told: Mutex<HashMap<SpentKey, u64>>,
     /// ADR-0176: what the runner last told of each shared flow's use.
     use_told: Mutex<agora_mesh::flow_drive::UseTold>,
     /// t-15681: which shared flows stand still, what each leader was told of it, and the notices still owed.
@@ -1079,6 +1082,14 @@ impl Hub {
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
         }
+        // t-16032: a flow started again (or any flow it replaced; `in_force` is `after`, with replaced flows already out) begins a fresh wait.
+        self.flow_gives
+            .spent_told
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(p, sha, _), _| {
+                p != project || (*sha != kept.sha256 && in_force.contains(sha))
+            });
         if let Some(ended) = unconfirmed {
             for n in agora_mesh::flow_drive::not_confirmed_notices(
                 &self.boards.team(project),
@@ -1145,11 +1156,18 @@ impl Hub {
                 crate::log_line!("flow: shared board {project} not stored: {e:?}");
                 return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
             }
+            self.flow_gives
+                .spent_told
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(project.to_string(), kept.sha256, stop.task_id.clone()));
             return Ok(flow_info(project, &kept, state));
         }
         // Its run waits where it stands; the same flow enabled again goes on with it (t-6003 Q4).
         let mut bodies = Vec::new();
+        let mut stopped = Vec::with_capacity(stopping.len());
         for (kept, mut flow) in stopping {
+            stopped.push(kept.sha256);
             flow.run.move_to(FlowState::Stopped);
             self.boards.set_flow(project, Some(flow));
             bodies.push(Body::FlowChanged(flow_changed(
@@ -1164,6 +1182,12 @@ impl Hub {
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
         }
+        // t-16032: a later start of a stopped flow tells a waiting card's plan limit again.
+        self.flow_gives
+            .spent_told
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(p, sha, _), _| p != project || !stopped.contains(sha));
         // The machines keep the flow from the owner's statement: they are told it is stopped (S3d-1b), after the team statement.
         self.carry_team_statement(g, project, None);
         Ok(flow_info(project, &kept, FlowState::Stopped))
@@ -1182,6 +1206,11 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|flow, _| enabled.contains(flow));
+        self.flow_gives
+            .spent_told
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(p, sha, _), _| enabled.iter().any(|(ep, es)| ep == p && es == sha));
         self.note_links(now_ms);
         for (project, sha256) in &enabled {
             self.settle_ended_holder(project, sha256, now_ms);
@@ -2565,11 +2594,17 @@ impl Hub {
     /// starts again, so the give waits for an agent in between, does not tell it twice, and a later task that waits is told too. It is
     /// used up only when a post went; with none, it is tried again [`SPENT_RETRY_MS`] later. Its look and its mark take `spent_told`
     /// apart: only [`flow_give`](Self::flow_give) calls it, under the hub's lock, so no other call runs between them.
-    fn tell_spent(&self, project: &str, statement: &v1::FlowStatement, task: &str, now_ms: u64) {
-        let key = (project.to_string(), task.to_string());
-        let told = |told: &HashMap<(String, String), u64>| {
-            told.get(&key).is_some_and(|again| now_ms < *again)
-        };
+    fn tell_spent(
+        &self,
+        project: &str,
+        sha256: [u8; 32],
+        statement: &v1::FlowStatement,
+        task: &str,
+        now_ms: u64,
+    ) {
+        let key = (project.to_string(), sha256, task.to_string());
+        let told =
+            |told: &HashMap<SpentKey, u64>| told.get(&key).is_some_and(|again| now_ms < *again);
         if told(
             &self
                 .flow_gives
@@ -2928,7 +2963,7 @@ impl Hub {
                 self.give_waits(project, name, &give.task, "again");
             } else {
                 self.give_waits(project, name, &give.task, "plan_limit");
-                self.tell_spent(project, statement, &give.task, now_ms);
+                self.tell_spent(project, kept.sha256, statement, &give.task, now_ms);
             }
             return;
         };
@@ -3012,7 +3047,7 @@ impl Hub {
             .spent_told
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&task_key);
+            .remove(&(project.to_string(), kept.sha256, give.task.clone()));
         crate::log_line!(
             "flow: {project} {name}: task {}: given to {node}/{agent}, waiting for its claim",
             give.task

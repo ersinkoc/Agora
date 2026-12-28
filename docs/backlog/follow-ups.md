@@ -40,9 +40,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A flow that ended with no card in hand is not shown to a window opened later** (t-15686, from reading, 2026-12-27). An ended flow leaves
   the snapshot, and only a card paused as `expired` still says it. A window that was open at the end does show it. Keeping the last ended
   flow in the snapshot needs a field in `schema/`.
-- **The leader hears only once that a card's give waits on plan limits** (t-15826, from reading, 2026-12-27). After the flow is stopped or
-  started again, or in another flow, the same card's wait is not told again until its give went out or the hub restarted (`tell_spent`,
-  `crates/agora-hub/src/hub/flows.rs`).
 
 - **A flow judges by the clock whether a machine that linked again has told the hub all it missed** (t-15779, 2026-12-27). A card whose agent
   ended is given back once the machine's link has been up for 30 seconds here (`LINK_SETTLED_MS`, `crates/agora-hub/src/hub/flows.rs`). No
