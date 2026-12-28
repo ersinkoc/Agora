@@ -20,7 +20,6 @@ import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost
 import { projectBoard } from '../net/view';
 import { visible } from '../net/hidden';
 import type { TerminalSource } from '../terminal/source';
-import { TypingGrantsStatus } from '../terminal/TypingGrantChip';
 import { DiffDialog } from './DiffDialog';
 import type { PromptSend } from './chatActions';
 import type { ChatSource } from '../net/chat';
@@ -35,9 +34,8 @@ import { Explorer } from './Explorer';
 import { Button, EmptyState } from './kit';
 import type { PairingUi } from './Pairing';
 import { HeaderLinks } from './HeaderLinks';
-import { Icon, type IconName } from './Icon';
+import { Icon } from './Icon';
 import { BrandMark } from './kit/BrandMark';
-import { PublicReach } from './SignedIn';
 import { Inspector } from './Inspector';
 import { saveGroupBy } from '../net/fleetPrefs';
 import { projectSpread } from '../net/fleet';
@@ -45,7 +43,6 @@ import { loadRailTab, saveRailTab, type RailTab } from './rail';
 import { ThemePicker } from './ThemePicker';
 import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import { loadLayout, saveLayout } from '../net/layout';
-import { forgetWords } from '../net/forget';
 import type { Refusal } from '../net/errorText';
 import { Resizer } from './Resizer';
 import type { StartChoice } from './StartApproval';
@@ -58,7 +55,6 @@ import { useCommands } from '../keys/registry';
 import { shownKey, useKeymap } from '../keys/view';
 import { loadWorkspace, saveWorkspace } from '../layout/store';
 import { useOnScreen } from '../net/onScreen';
-import { MORE_ROWS, waitingElsewhere } from '../net/openUrl';
 import { soundPrefs } from '../net/sounds';
 import { canPlaySounds } from './chime';
 import { useSoundPrefs } from './SoundSettings';
@@ -72,11 +68,9 @@ import { type ToolPanel, changedFolders, isToolPanel, soleTarget, toolTarget } f
 import { Menu, type MenuItem } from '../layout/Menu';
 import { BUILTIN_REGISTRY, type HostActions } from '../layout/builtinPanels';
 import { usePlugins } from '../plugins/usePlugins';
-import { SafeModeNote } from '../plugins/PluginsDialog';
-import { SAFE } from '../plugins/safe';
 import { withPlugins } from '../plugins/registry';
 import { PluginPresentation } from '../plugins/PluginPresentation';
-import { GLOBAL_PANEL_COMMANDS, TOOL_PANELS, panelAvailable, type PanelSources, type PanelState, type PreviewActions, type PreviewState } from '../layout/panels';
+import { type PanelSources, type PanelState, type PreviewActions, type PreviewState } from '../layout/panels';
 import { CloseAgentContext } from './CloseAgent';
 import { LastReplyContext } from './LastReply';
 import { TranscriptContext } from '../net/transcriptView';
@@ -84,6 +78,8 @@ import { ChatActionsContext } from './chatActions';
 import { setChatFocus } from './chatFocus';
 import { GiveContext } from './GiveTask';
 import { Shell } from '../shell/Shell';
+import { ShellNotes } from '../shell/notes';
+import { toolRows, useTopMore } from '../shell/topMore';
 import { PLACES } from '../shell/places';
 import { addressOfPlace } from '../net/placeAddress';
 import { RAIL_PX, barWidth, endFits, isNarrow, loadItem, loadPlace, loadSidebarChoices, parsePlace, savePlace, saveSidebarChoices, writeAddress, shownSideWidth, sideCap, sideMax, subscribeNarrow, useBarVariant, useCanvasInset, useSideWidth, useWindowHeight, useWindowWidth, type SidebarChoices } from '../shell/nav';
@@ -94,9 +90,6 @@ import { EndedInSideContext } from '../shell/sideShown';
 import { ALL_BOARDS, type PlaceId, type PlaceProps, type SettingsHost, type ShellHost } from '../shell/place';
 
 const MAX_AUTO_PINNED = 4;
-// The tools' and panels' icons in the menus (t-3977), as the palette draws them (keys/commands.ts).
-const TOOL_MENU_ICON: Record<(typeof TOOL_PANELS)[number], IconName> = { terminal: 'terminal', changes: 'diff', files: 'files', manager: 'folder' };
-const PANEL_MENU_ICON: Partial<Record<string, IconName>> = { fleet: 'home', approvals: 'bell', tasks: 'board', messages: 'chat', usage: 'gauge', preview: 'monitor', map: 'map', theme: 'palette' };
 // The icon rail of the right panel (rem, so it grows with the text size like the rail itself, `w-11`), always there; the panel's own width comes on top when it is open.
 // The workspace without its agents-overview (Home) panes: what the shell draws of it.
 function withoutHomePanes(ws: WorkspaceState): WorkspaceState {
@@ -110,16 +103,6 @@ const wide = () => wideFrom(1024);
 // Below this width the panes are tabs of one group (no tiling on a phone; ADR-0068).
 
 export interface ConsoleProject { id: string; name: string }
-
-/** The top bar's More (⋯): Preview, the addresses agents asked to open, Layout, Tools and the theme (ADR-0024 Amendment D move 3). */
-function TopMore({ items, preview, open, onOpen }: { items: () => MenuItem[]; preview?: boolean; open?: boolean; onOpen?: () => void }) {
-  // The dot: a preview suggestion the Preview pane has not shown yet (ADR-0088 Amendment B, t-10930), or an address an agent not on
-  // screen asked to open that More has not listed yet (ADR-0196 (C), t-11453); said in the button's name too, both counted as one name.
-  const label = preview && open ? t('shell-top-more-new-both') : preview ? t('shell-top-more-new-preview') : open ? t('shell-top-more-new-open') : t('shell-top-more');
-  return <Menu label={label} items={items} className="ide-iconbtn" onOpen={onOpen}>
-    <Icon name="more" />{(preview || open) && <span className="ide-iconbtn__dot" {...(preview ? { 'data-preview-unseen': '' } : {})} {...(open ? { 'data-open-new': '' } : {})} aria-hidden />}
-  </Menu>;
-}
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
@@ -500,11 +483,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const { resume, resuming, resumeError } = useResume(onResume, link !== 'live');
 
   const showPanel = (panel: string) => dispatch({ type: 'show', panel });
-  const toolItems = (includePreview: boolean): MenuItem[] => [
-    ...TOOL_PANELS.map((p) => ({ label: t(`palette-open-${p}`), icon: TOOL_MENU_ICON[p], command: `tool.${p}`, run: () => openTool(p) })),
-    ...GLOBAL_PANEL_COMMANDS.filter(({ id }) => panelAvailable(id, includePreview && !!previews))
-      .map(({ id, label }, i) => ({ label: t(label), icon: PANEL_MENU_ICON[id] ?? 'layout', command: `panel.${id}`, divider: i === 0, run: () => showPanel(id) })),
-  ];
+  const toolItems = (includePreview: boolean) => toolRows(includePreview && !!previews, openTool, showPanel);
   // The + of a tab group offers the same panels as the launcher, together with the start actions.
   const plusItems = (): MenuItem[] => [
     ...(onStart ? [{ label: t('action-start-agent'), run: () => onStart() }] : []),
@@ -638,47 +617,12 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           calm={shownInMain ? t('shell-sidebar-nothing-else') : undefined} without={shellAt.place === 'home' ? 'needs' : undefined} notice={notice} changed={changed} boards={boards} messages={messages} {...(heldMessages ? { heldMessages } : {})} usage={usage} projects={projects} onOpen={onOpen}
           onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined}
           onRequest={(id) => goPlace('home', homeNeedsItem(id))} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={openSide} quiet={quietSide} onTabsAsked={() => setHomeTabs(true)} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />
-  // A tool, a preset or the preview opens in the panes, and the panes are the Agents place: go there first.
-  const inAgents = (items: MenuItem[]): MenuItem[] => items.map((item) => ({
-    ...item, ...(item.run ? { run: () => { goPlace('agents'); item.run?.(); } } : {}), ...(item.items ? { items: inAgents(item.items) } : {}),
-  }));
-  const showPreview = () => { goPlace('agents'); showPanel('preview'); };
-  // ADR-0196 (C): an address an agent the window does not show asked to open. More lists the agent, newest first, and its row brings the
-  // agent, where the pane's line has Open; the menu never opens an address itself.
-  // On screen here is an agent whose view is in a visible pane of the Agents place: the panes are drawn only there. (The sounds' `onScreen`
-  // keeps the panes' agents in every place, so it is not read here.)
-  const drawnHere = new Set(shellAt.place === 'agents' ? viewPanes.map((p) => agentOf(p, bindings)).filter((x): x is string => !!x) : []);
-  const elsewhere = waitingElsewhere(previews?.state.offers ?? [], drawnHere);
-  // The dot means new: an offer More has listed (the menu was opened while it waited) no longer lights it; the row stays while it lives.
-  const offerKey = (o: { agentId: string; offerId: string }) => `${o.agentId}\n${o.offerId}`;
-  const [offersListed, setOffersListed] = useState<ReadonlySet<string>>(() => new Set());
-  const newOffer = elsewhere.some((o) => !offersListed.has(offerKey(o)));
-  const listOffers = () => { if (newOffer) setOffersListed(new Set(elsewhere.map(offerKey))); };
-  // A row is the agent's name, and its host as the muted hint, cut short first (a sentence would lose its verb to the cut in Turkish). The
-  // host is plain ASCII (the machine refuses any other, agora-node open_url.rs). The whole sentence is the row's title and name.
-  const offerRows: MenuItem[] = elsewhere.slice(0, MORE_ROWS).map((o) => {
-    const name = visible(agents.find((a) => a.id === o.agentId)?.name ?? o.agentId);
-    return {
-      label: name, hint: o.host, hintFirst: true, title: t('open-url-more-row', { agent: name, address: o.host }), icon: 'globe' as const,
-      run: () => onOpen(o.agentId),
-    };
+  const topMore = useTopMore({
+    agents, previews, onOpen, goPlace, showPanel, layoutItems: shellLayout.items, toolItems: () => toolItems(false), onTheme: () => setThemeAsked((n) => n + 1),
+    // On screen here is an agent whose view is in a visible pane of the Agents place: the panes are drawn only there. (The sounds' `onScreen`
+    // keeps the panes' agents in every place, so it is not read here.)
+    drawnHere: new Set(shellAt.place === 'agents' ? viewPanes.map((p) => agentOf(p, bindings)).filter((x): x is string => !!x) : []),
   });
-  // The agents past the rows: one row that counts them and opens the Agents place.
-  const offersPast = elsewhere.length - offerRows.length;
-  if (offersPast > 0) offerRows.push({ label: t('open-url-more-rest', { count: offersPast }), icon: 'agents', run: () => goPlace('agents') });
-  const moreItems = (): MenuItem[] => {
-    // t-4268 (the t-4232 gap audit): More is always there with Preview and Layout. ADR-0024 Amendment D move 3 (the maintainer's "evet",
-    // 2026-12-20): Tools ▾ and the theme button left the top bar for More, with the same rows, commands and keys, at every width.
-    // The map, Settings and Machines are places of the icon bar, so neither the bar nor More repeats them. Retry is not here (t-5390):
-    // while the link is down it is offered once, in the offline banner of Home or of the Agents list.
-    return [
-      ...(previews ? [{ label: t('preview-panel'), icon: 'monitor' as const, command: 'panel.preview', run: showPreview, ...(previews.state.unseen ? { hint: t('preview-suggestion-new') } : {}) }] : []),
-      ...offerRows,
-      { label: t('layout-menu'), icon: 'layout', items: inAgents(shellLayout.items()) },
-      { label: t('layout-tools'), icon: 'terminal' as const, items: inAgents(toolItems(false)) },
-      { label: t('theme-chooser-open'), icon: 'palette' as const, run: () => setThemeAsked((n) => n + 1) },
-    ];
-  };
   const shellProps: PlaceProps = {
     state: panelState, sources: panelSources, actions: shellActions,
     // In Agents the item is the agent in the focused pane, so the breadcrumb follows the panes.
@@ -717,7 +661,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           {/* ADR-0024 Amendment D move 3: Tools and the theme are rows of More (before: Tools ▾ and the theme button, t-3974 (2)). The
               icon bar's places (the map, Settings, Machines) are not repeated here. */}
           <span className="shell-top__more">
-            <TopMore items={moreItems} preview={!!previews?.state.unseen} open={newOffer} onOpen={listOffers} />
+            {topMore}
           </span>
           {shellLayout.dialogs}
           {themeAsked > 0 && <ThemePicker key={themeAsked} trigger={false} open onOpenChange={(open) => { if (!open) setThemeAsked(0); }} />}
@@ -729,19 +673,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           {/* One of the top bar's quiet end icons (ADR-0024 Amendment D decision 4): its word is its name, its sentence the tooltip. */}
           {onLock && <button type="button" className="ide-iconbtn" onClick={onLock} aria-label={t('lock-now')} title={t('lock-now-hint')}><Icon name="lock" /></button>}
         </>}
-        status={<>
-          {forgetError && <span role="alert" className="truncate text-danger">{forgetWords(forgetError)}</span>}
-          {/* t-4403: a typing grant for a whole project or machine, once here rather than in every pane it covers. */}
-          <TypingGrantsStatus machines={machines} projects={fleet} />
-          <PublicReach variant="bar" />
-          <PluginPresentation plugins={plugins.plugins} panes={allPanes} openPane={(id) => {
-            goPlace('agents');
-            if (ws.zoom && ws.zoom !== id) dispatch({ type: 'restore' });
-            dispatch({ type: 'activate', pane: id });
-          }} narrow={narrow} />
-          {SAFE && <span className="flex-1" />}
-          {SAFE && <SafeModeNote bar />}
-        </>} />
+        status={<ShellNotes forgetError={forgetError} machines={machines} fleet={fleet} plugins={plugins.plugins} panes={allPanes} narrow={narrow} openPane={(id) => {
+          goPlace('agents');
+          if (ws.zoom && ws.zoom !== id) dispatch({ type: 'restore' });
+          dispatch({ type: 'activate', pane: id });
+        }} />} />
       {start}
       {history && loadHistory && find(history) && <HistoryDialog agent={find(history) as AgentTileModel} load={loadHistory} onClose={() => setHistory(undefined)} />}
       {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} held={heldFiles(boards, find(browsing) as AgentTileModel)} onClose={() => setBrowsing(undefined)} />}

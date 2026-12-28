@@ -6,7 +6,8 @@ import { setLanguage, t } from '../i18n';
 
 vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
 
-import { doingOf, PhoneDetails } from './Phone';
+import { PhoneDetails } from './Phone';
+import { doingOf } from './PhoneScreen';
 import { BoardEditContext } from '../components/boardContexts';
 import { TeamContext, type TeamSource } from '../components/teamSource';
 import { teamKey } from '../net/team';

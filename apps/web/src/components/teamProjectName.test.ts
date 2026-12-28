@@ -4,7 +4,7 @@ import { agora } from '../gen/agora.js';
 import { setLanguage } from '../i18n';
 import { chatRooms, projectNames } from '../net/chatRooms';
 import { applyEvent, fromSnapshot, recentMessages, TEAM_CHANNEL, tiles } from '../net/view';
-import { projectNames as projectListNames } from '../shell/places';
+import { projectNames as projectListNames } from '../net/projectNames';
 import { recipients } from './TeamChatComposer';
 import { toName } from './TeamChatMailbox';
 import { toLabel } from './TeamChat';

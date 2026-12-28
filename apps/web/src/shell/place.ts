@@ -1,6 +1,6 @@
 // The window shell (t-3703, docs/ux/mockups/2026-12-shell): an icon bar of places on the far left, a second area whose content follows
 // the chosen place, and the main area that shows what is chosen there. A place is plain data plus two drawings; the shell (Shell.tsx)
-// draws the bar from the list in places.tsx and gives every place the same props. Pure types, so a place is written and tested alone.
+// draws the bar from the list in places.tsx (each place has a module of its own beside it) and gives every place the same props. Pure types, so a place is written and tested alone.
 import type { MachinePart } from './machineItem';
 import type { ComponentType, ReactNode } from 'react';
 import type { IconName } from '../components/Icon';

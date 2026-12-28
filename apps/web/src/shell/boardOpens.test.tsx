@@ -11,7 +11,8 @@ import { demoAgents, demoApprovals, demoBoards, demoMachines } from '../fixtures
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import type { MachineModel } from '../net/view';
-import { ALL_BOARDS, PLACES } from './places';
+import { PLACES } from './places';
+import { ALL_BOARDS } from './place';
 import type { PlaceProps } from './place';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

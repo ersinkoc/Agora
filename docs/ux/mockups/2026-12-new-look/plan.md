@@ -117,6 +117,10 @@ Tests that read these files as text have to follow: `amberOnlyNeedsYou.test.ts` 
 reads `places.tsx`, `homeTerminalPalette.test.tsx` and `appSessionState.test.ts` read `App.tsx`. Proof as for the styles (t-15612): the same
 screens bit for bit, all reachable rows, the same bytes give or take the module heads.
 
+As built (t-16269), two differences: the phone's shared frame and More are modules of their own (`phone/PhoneScreen.tsx`, `phone/PhoneMore.tsx`), as
+the screens would otherwise import the file that lists them, and `phone/Phone.tsx` is only that list. The phone's switch of pages is
+`phone/phonePages.tsx`, the demo's data `demoWindow.ts`.
+
 **Second landing: the look**, in this order, one commit each, the window whole after every one:
 
 1. **The bar.** Names, counts, groups, fold. `nav.ts`: `barWidth` 224 or 62 instead of 76 or 52. The stored `agora.shell.bar` keeps its

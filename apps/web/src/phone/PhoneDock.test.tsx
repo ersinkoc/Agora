@@ -15,7 +15,8 @@ import type { ApprovalModel } from '../net/view';
 import type { PairingUi } from '../components/Pairing';
 import { chatHash, phoneScreen } from './nav';
 import { msgKey, upgradeMessageKey } from '../components/TeamChatMailbox';
-import { DOCK_DWELL_MS, PhoneAgent, PhoneDetails, PhoneHome } from './Phone';
+import { PhoneAgent, PhoneDetails, PhoneHome } from './Phone';
+import { DOCK_DWELL_MS } from './PhoneRequests';
 import { PhonePlaces } from './PhoneFrame';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

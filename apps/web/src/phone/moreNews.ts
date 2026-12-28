@@ -1,5 +1,5 @@
 // t-11886 (t-11453, agent-272's read): what the phone's More has that is new, for its ⋯ link wherever a phone screen draws it (Home,
-// Agents, a place's header, a page's bar) and for More itself. The window's More ⋯ says the same (components/Console.tsx, TopMore): a
+// Agents, a place's header, a page's bar) and for More itself. The window's More ⋯ says the same (shell/topMore.tsx): a
 // preview suggestion the Preview pane has not shown, and an address an agent asked to open (ADR-0196 (C)) that More has not listed. The
 // app publishes the offers and the preview's state here; seeing More lists the offers waiting then, so the dot goes out and the rows
 // stay while they live. The phone counts what its own More listed: the window's More keeps its own list.

@@ -10,7 +10,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, MachineModel } from '../net/view';
-import { DOCK_DWELL_MS, PhoneDetails, PhoneHome } from './Phone';
+import { PhoneDetails, PhoneHome } from './Phone';
+import { DOCK_DWELL_MS } from './PhoneRequests';
 import { demoBoards } from '../fixtures';
 import { TeamContext } from '../components/teamSource';
 import { FlowContext } from '../flows/flowSource';

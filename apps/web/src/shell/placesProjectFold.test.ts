@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { agentsTrail, changesForProject, PLACES, projectNames } from './places';
+import { PLACES } from './places';
+import { agentsTrail } from './AgentsPlace';
+import { changesForProject } from './BoardPlace';
+import { projectNames } from '../net/projectNames';
 import type { PanelState } from '../layout/panels';
 import type { PlaceProps } from './place';
 

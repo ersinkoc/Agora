@@ -25,9 +25,9 @@ import { ColourDialogHost } from './components/ColourChoice';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
 import { DemoNavigation, useDemoNavigation } from './demoNavigation';
 import { demoData, loadedDemo, useDemo } from './demoData';
+import { DEMO_KINDS, demoFilesOf, demoInspect, demoListOn, demoLoadDiff, demoSessionsOf, demoStartMachines, demoStartProjects } from './demoWindow';
 import { QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
-import { demoDiff, demoFiles } from './demoWorkspace';
 import { chooseLanguage, getLanguage, subscribeLanguage, t } from './i18n';
 import { nextNeedingMe, type AgentTileModel, type ResumeAction } from './model';
 import { diffSource, type DiffSource } from './net/diff';
@@ -51,7 +51,7 @@ import { TypingRestoreCard } from './terminal/TypingRestoreCard';
 import { useGrantRereads } from './terminal/TypingGrantChip';
 import { useGrantFlow } from './net/useGrantFlow';
 import type { TerminalSource } from './terminal/source';
-import { parentPath, restartDigest, signDirectory, signWorkspacesClean, STOP_LEFT_IT, type DirectoryInfo, type DirectoryListing } from './net/directory';
+import { restartDigest, signDirectory, signWorkspacesClean, STOP_LEFT_IT, type DirectoryInfo, type DirectoryListing } from './net/directory';
 import { CloneBoard, signFolderCreate, signRepoClone, type FolderActions } from './net/repoClone';
 import { demoFolderActions, withFolderActions } from './demoClone';
 import { canCleanSelected, outcomesOf, selectedFolders, workspacesOf } from './net/workspaces';
@@ -92,7 +92,7 @@ import { loadReach, openAddress } from './net/hubReach';
 import { Console, type ConsoleProject } from './components/Console';
 import type { SettingsHost, ShellHost } from './shell/place';
 import { NetworkView } from './components/NetworkView';
-import { shownBoard } from './shell/places';
+import { shownBoard } from './shell/BoardPlace';
 import { settingsTarget } from './shell/places/settings/sections';
 import { chatLine, type ChatSource } from './net/chat';
 import { commitsOf, type CommitItem } from './net/history';
@@ -171,9 +171,9 @@ import { presetsSync } from './net/presetsSync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
-import { PhoneAgent, PhoneDetails, PhoneHome, PhoneOffice, PhonePreview } from './phone/DeferredPhone';
+import { phonePages } from './phone/phonePages';
 import { PhonePlaces, usePhone } from './phone/PhoneFrame';
-import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, backOf, chatHash, followHash, needsYou, phoneProjectHash, phoneScreen, type Trail } from './phone/nav';
+import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, chatHash, followHash, needsYou, phoneProjectHash, phoneScreen, type Trail } from './phone/nav';
 import { ShellAnnouncesRequests } from './components/ApprovalRequest';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
@@ -235,47 +235,6 @@ function optionForbidden(e: unknown): string {
 }
 
 // The icon of each tool in the command palette (the same ones the tool panes use).
-
-// The development page's start window (no hub): between them the kinds show every part of it: earlier conversations (Claude Code has some,
-// goose none in this folder, Aider's cannot be listed), accounts and settings (Codex), options, an untested one, and some that are missing.
-const DEMO_SKIP = [{ id: 'skip-permissions', label: 'option-skip-permissions', skipsPermissions: true }];
-const DEMO_KINDS: KindChoice[] = [
-  { kind: 'claude-code', name: 'Claude Code', installed: true, level: 3, sessions: true, options: DEMO_SKIP,
-    settings: [{ id: 'model', label: 'setting-model', values: ['opus', 'sonnet', 'haiku'], defaultValue: 'sonnet' }, { id: 'effort', label: 'setting-effort', values: ['low', 'medium', 'high'], defaultValue: 'medium' }] },
-  { kind: 'codex', name: 'Codex', installed: true, level: 2, accounts: true, sessions: true, options: DEMO_SKIP,
-    settings: [{ id: 'model', label: 'setting-model', values: [], defaultValue: '' }, { id: 'effort', label: 'setting-effort', values: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultValue: 'medium' }] },
-  { kind: 'shell', name: 'Shell', installed: true, level: 1 }, { kind: 'opencode', name: 'opencode', installed: true, level: 3, sessions: true },
-  { kind: 'goose', name: 'goose', installed: true, level: 3, sessions: true }, { kind: 'aider', name: 'Aider', installed: true, level: 2, sessions: true }, { kind: 'cursor', name: 'Cursor CLI', installed: true, level: 2, options: DEMO_SKIP },
-  { kind: 'registry-amp', name: 'Amp', installed: true, level: 3 }, { kind: 'gemini', name: 'Gemini CLI', installed: false, level: 2, program: 'gemini' },
-  { kind: 'copilot', name: 'GitHub Copilot CLI', installed: false, level: 2, program: 'copilot' }, { kind: 'kiro', name: 'Kiro CLI', installed: false, level: 2, program: 'kiro-cli' },
-];
-// Its machines: one of each system, more than fit side by side (the list); `?demo-few-machines` has two (side by side).
-const demoStartMachines = () => (new URLSearchParams(window.location.search).has('demo-few-machines') ? loadedDemo().demoMachines : [...loadedDemo().demoMachines.map((m) => ({ ...m, online: true })),
-  ...([['macbook', 'MacBook Pro', 'macos', 2], ['ubuntu', 'Ubuntu 24.04', 'linux', 5], ['studio', 'Mac Studio', 'macos', 0], ['office', 'Windows 11 (office desktop)', 'windows', 0]] as const)
-    .map(([id, name, os, agentsRunning]) => ({ id, name, os, agentsRunning, online: true, lastSeenMs: Date.now() }))]);
-const demoStartProjects = () => [...loadedDemo().demoProjects,
-  { node: 'macbook', projectId: 'p4', label: 'ios-app', path: '/Users/dev/Projects/ios-app' }, { node: 'macbook', projectId: 'p5', label: 'design-tokens', path: '/Users/dev/Projects/design-tokens' },
-  { node: 'winpc', projectId: 'p6', label: 'desktop-client', path: 'C:\\Users\\dev\\source\\desktop-client' }, { node: 'office', projectId: 'p7', label: 'reports', path: 'D:\\Work\\reports' },
-  { node: 'ubuntu', projectId: 'p8', label: 'api', path: '/srv/api' }];
-const DEMO_FOLDERS: Record<string, string[]> = {
-  '/Users/dev': ['Desktop', 'Documents', 'Downloads', 'Projects'], '/Users/dev/Projects': ['design-tokens', 'ios-app', 'website'], '/Users/dev/Projects/ios-app': ['App', 'Tests'], '/Users': ['dev', 'Shared'],
-  'C:\\Users\\dev': ['Desktop', 'Documents', 'Downloads', 'source'], 'C:\\Users\\dev\\source': ['desktop-client', 'scripts'], 'C:\\Users\\dev\\source\\desktop-client': ['src', 'tests'], 'C:\\Users': ['dev', 'Public'], 'C:\\': ['Program Files', 'Users', 'Windows'],
-  'D:\\Work\\reports': ['2025', '2026'], 'D:\\Work': ['archive', 'reports'], 'D:\\': ['Work'],
-  '/': ['home', 'srv'], '/srv': ['api', 'ci', 'web'], '/srv/api': ['cmd', 'internal'],
-};
-const demoListOn = async (node: string, path: string) => {
-  const system = demoStartMachines().find((m) => m.id === node)?.os;
-  const at = path || (system === 'macos' ? '/Users/dev' : system === 'windows' ? 'C:\\Users\\dev' : '');
-  const names = DEMO_FOLDERS[at];
-  return names ? { path: at, parent: parentPath(at), entries: names.map((name) => ({ name, isGit: /^(api|web|website|ios-app|design-tokens|desktop-client|reports)$/.test(name) })), truncated: false } : loadedDemo().demoList(at);
-};
-const demoSessionsOf = async (kind: string) => {
-  if (kind === 'aider') throw new Error('the demo machine does not answer');
-  return kind === 'goose' ? [] : loadedDemo().demoSessions(Date.now());
-};
-// Its folders: docs has changed its project identity (a second choice under the folder), Downloads and notes are not Git folders.
-const demoInspect = async (path: string) => ({ path, projectId: 'demo', gitRoot: /\/(Downloads|notes)$/.test(path) ? '' : path, branch: 'main', portable: false,
-  ...(path.endsWith('/docs') ? { previousProjectId: 'demo-before' } : {}) });
 
 // No offers: one array, so the phone's store sees no change while there are none (t-11886).
 const NO_OFFERS: readonly OpenUrlOffer[] = [];
@@ -2216,26 +2175,12 @@ export function App() {
     <PhonePlaces current={phonePlace} needs={phoneNeeds} link={phone && hub ? initialConnection ?? link : 'live'} cached={live?.snapshotAtMs !== undefined} onRetry={api?.retry}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' || settingsDemo ? <GalleryRoute hash={hash} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
-        : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : shownDemoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
-          {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
-          {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
-          {...(screenNow.kind === 'details' && screenNow.project !== undefined ? { project: screenNow.project } : {})}
-          {...(screenNow.kind === 'details' && screenNow.page !== undefined ? { page: screenNow.page } : {})} approvals={approvalsNow}
-          heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []}
-          // t-4269, S7a (t-11055): Projects and Team chat's folders are places of the phone's bottom bar.
-          bottom={phonePlace === 'projects' || phonePlace === 'chat'} />
-        : phoneOffice ? <PhoneOffice key={phoneFlatMap ? 'flat' : 'office'} flat={phoneFlatMap} onBack={() => go(phoneFlatMap ? trail.current.mapFrom ?? '#/machines' : backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
-          fleet: agents, machines: live ? machines(live) : shownDemoMachines, approvals: approvalsNow, boards: boardList,
-          messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: noticeShown,
-        }} />
-        : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : shownDemoMachines} agents={agents} preferredNode={previewFrom.current.node} />
-        : current !== undefined && phone
-        ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : shownDemoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
-          source={terminal} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')}
-          helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
-          onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)}
-          {...(previews ? { previews, onPreview: openPhonePreview } : {})}
-          onClipboard={() => { clipboardFrom.current = hash; go(PHONE_DETAILS.clipboard); }} />
+        : phone ? phonePages({
+          screenNow, phonePlace, phoneDetails, phoneOffice, phoneFlatMap, phonePreview, current, hash, hub, api, live, demo, link, initialConnection,
+          changes, agents, selectedAgent, shownDemoMachines, boardList, approvalsNow, locations, noticeShown, untrustedOn, terminal, fullChat,
+          previews, startWindow, pairing, go, open, openPalette, openStart, openPhonePreview, lockNow, answerRequest, sendPrompt, chooseOption,
+          loadDiff, loadHistory, filesOf, helperGrants, revokeGrant, resumeAgent, trail, previewFrom, clipboardFrom,
+        })
         : current !== undefined
         ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} onResolve={answerRequest} notice={noticeShown} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined}
           cpuCount={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.machine?.cpuCount ?? 0 : 0} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
@@ -2243,11 +2188,6 @@ export function App() {
           helpers={selectedAgent ? agents.filter((c) => c.parentId === selectedAgent.id && !c.closed).length : 0} onBack={() => go('#/')}
           onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)}
           {...(previews ? { previews, machines: live ? machines(live) : shownDemoMachines, onPreview: () => { toWindow(); requestPanel('preview'); } } : {})} />
-        : phone
-        ? <PhoneHome view={screenNow.kind === 'needs' || screenNow.kind === 'agents' || screenNow.kind === 'more' ? screenNow.kind : 'home'} agents={agents} machines={live ? machines(live) : shownDemoMachines} approvals={approvalsNow} boards={boardList} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
-          link={hub ? initialConnection ?? link : 'live'} onOpen={open} onCommand={openPalette} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} previewUnseen={!!previews?.state.unseen} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
-          onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)}
-          onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} />
         : <Console agents={agents} machines={live ? machines(live) : shownDemoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={noticeShown} link={hub ? initialConnection ?? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
@@ -2365,12 +2305,6 @@ export function App() {
     </WindowFrame.Provider>
   );
 }
-
-// The demo window (no hub): the login-fix workspace of the demo agents, so the review screen, the file browser and the tool panes can be
-// seen and tested. Another demo workspace is a clean, empty folder.
-const demoLoadDiff = async (a: AgentTileModel, path?: string) => (a.workspaceRef?.id === 'login-fix' ? demoDiff(path) : '');
-const emptyFiles: WorkspaceFiles = { list: async () => [], read: async () => { throw new Error('not found'); } };
-const demoFilesOf = (a: AgentTileModel) => (a.workspaceRef ? (a.workspaceRef.id === 'login-fix' ? demoFiles : emptyFiles) : undefined);
 
 export function pickupAgentKinds(
   agents: ReadonlyArray<{ projectId?: string; kind?: string }>,

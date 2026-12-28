@@ -12,7 +12,7 @@ import { needsAttention } from '../model';
 import { visible } from '../net/hidden';
 import { sameProject } from '../terminal/typingGrant';
 import { usageView } from '../net/usageView';
-import { changesForProject } from './places';
+import { changesForProject } from './BoardPlace';
 import { projectsOf } from './places/usage/plans';
 import type { PanelState } from '../layout/panels';
 import type { BoardModel } from '../net/view';
