@@ -3908,8 +3908,8 @@ tool-wrote-lines = { $count ->
 # One step's own word when its call failed, and how many changes a folded work line holds that are not shown under it.
 chat-step-failed = failed
 chat-steps-changes-inside = { $count ->
-    [one] 1 change inside
-   *[other] { $count } changes inside
+    [one] 1 more change inside
+   *[other] { $count } more changes inside
 }
 # ADR-0138: the pill in a step group's header when calls in it failed.
 chat-steps-failed-pill = { $count } failed

@@ -182,18 +182,36 @@ describe('a group of tool calls (ADR-0138)', () => {
     expect(h.querySelector('[data-kinds]')?.textContent).toBe('Thought, read 2 files');
   });
 
-  it('keeps the changes of a line that made more than three among its steps, and says how many are inside', () => {
+  it('keeps the first three changes of a line in sight, and says how many more are inside', () => {
     const edit = (id: number) => tool(id, `Edit ${id}.ts`, { file_path: `${id}.ts` }, { callKind: 'edit', status: 'completed' });
     const change = (id: number): ChatLine => ({ id: id + 100, atMs: 0, role: 'agent', kind: 'diff', text: '@@ -1 +1 @@\n-a\n+b\n', path: `${id}.ts` });
     const show = (ids: number[]) => {
-      act(() => root.render(<Item key={ids.length} item={{ kind: 'steps', id: 's', lines: ids.map(edit) }} diffs={new Map(ids.map((id) => [id, change(id)]))} notice={() => null} />));
+      act(() => root.render(<Item item={{ kind: 'steps', id: 's', lines: ids.map(edit) }} diffs={new Map(ids.map((id) => [id, change(id)]))} notice={() => null} />));
       return host;
     };
     expect(show([1, 2, 3]).querySelectorAll('[data-diff-card]')).toHaveLength(3);
+    const line = host.querySelector('[data-steps]') as HTMLDetailsElement;
+    const cards = [...host.querySelectorAll('[data-diff-card]')];
+    act(() => { line.open = true; });
     expect(host.querySelector('[data-changes-inside]')).toBeNull();
     expect(host.querySelectorAll('ol [data-diff-path]')).toHaveLength(0);
-    expect(show([1, 2, 3, 4]).querySelectorAll('[data-diff-card]')).toHaveLength(0);
-    expect(host.querySelector('[data-changes-inside]')?.textContent).toBe('4 changes inside');
-    expect(host.querySelectorAll('ol [data-diff-path]')).toHaveLength(4);
+    expect([...show([1, 2, 3, 4]).querySelectorAll('[data-diff-card]')]).toEqual(cards);
+    expect(host.querySelector('[data-steps]')).toBe(line);
+    expect(line.open).toBe(true);
+    expect(host.querySelector('[data-changes-inside]')?.textContent).toBe('1 more change inside');
+    expect(host.querySelectorAll('ol [data-diff-path]')).toHaveLength(1);
+  });
+
+  it('stays open, the same line, when its first change arrives', () => {
+    const edit = tool(1, 'Edit 1.ts', { file_path: '1.ts' }, { callKind: 'edit', status: 'completed' });
+    const change: ChatLine = { id: 101, atMs: 0, role: 'agent', kind: 'diff', text: '@@ -1 +1 @@\n-a\n+b\n', path: '1.ts' };
+    const show = (diffs: ReadonlyMap<number, ChatLine>) => act(() => root.render(<Item item={{ kind: 'steps', id: 's', lines: [edit] }} diffs={diffs} notice={() => null} />));
+    show(new Map());
+    const line = host.querySelector('[data-steps]') as HTMLDetailsElement;
+    act(() => { line.open = true; });
+    show(new Map([[1, change]]));
+    expect(host.querySelector('[data-steps]')).toBe(line);
+    expect(line.open).toBe(true);
+    expect(host.querySelectorAll('[data-diff-card]')).toHaveLength(1);
   });
 });

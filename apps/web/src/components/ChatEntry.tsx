@@ -513,7 +513,7 @@ export const ToolSteps = memo(function ToolSteps({ lines, thoughts = NO_THOUGHTS
   // With the node's per-call status (ADR-0090) what runs is read from the calls themselves; without it, from the agent's own state.
   const rich = lines.some((l) => l.status !== undefined);
   const opens = flag !== undefined && flag !== 'call-failed';
-  const inside = cards?.length ? 0 : items.filter((i) => i.diff).length;
+  const inside = items.filter((i) => i.diff && !i.inSight).length;
   const spinning = rich ? !ended && lines.some((l) => l.status === 'in_progress') : running;
   const failed = lines.filter((l) => l.status === 'failed').length;
   const now = live && rich && !ended && !opens ? [...items].reverse().find((i) => i.line.status === 'in_progress') : undefined;
@@ -791,8 +791,11 @@ export function Item({ item, running, ended, live, flag, open, diffs, lastReply,
     case 'permission': return <PermissionRecord line={item.line} onShow={onShowRequest} />;
     case 'steps': {
       const cards = diffs?.size ? changesInSight(item.lines, diffs) : NO_LINES;
-      const steps = <ToolSteps lines={item.lines} thoughts={item.thoughts} running={running} ended={ended} live={live} flag={flag} open={open} diffs={diffs} cards={cards} />;
-      return cards.length ? <div className="flex min-w-0 flex-col gap-1.5">{steps}{cards.map((d) => <DiffEntry key={d.id} line={d} onReview={onReview} />)}</div> : steps;
+      // One shape with and without cards: the line, and every step the reader opened in it, stays the same element when a change arrives.
+      return <div className="flex min-w-0 flex-col gap-1.5">
+        <ToolSteps lines={item.lines} thoughts={item.thoughts} running={running} ended={ended} live={live} flag={flag} open={open} diffs={diffs} cards={cards} />
+        {cards.map((d) => <DiffEntry key={d.id} line={d} onReview={onReview} />)}
+      </div>;
     }
     case 'plan': return <PlanEntry line={item.line} latest={item.latest} />;
     case 'diff': return <DiffEntry line={item.line} onReview={onReview} />;

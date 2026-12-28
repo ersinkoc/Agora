@@ -3682,7 +3682,7 @@ tool-did-write = Yazıldı
 tool-wrote-lines = { $count } satır
 # Çağrısı başarısız olan tek bir adımın kendi sözü ve kapalı satırın içinde kalan, altında gösterilmeyen değişikliklerin sayısı.
 chat-step-failed = başarısız
-chat-steps-changes-inside = içinde { $count } değişiklik
+chat-steps-changes-inside = içinde { $count } değişiklik daha
 # ADR-0138: adım grubunun başlığında, içindeki çağrılardan biri başarısız olduğunda görünen etiket.
 chat-steps-failed-pill = { $count } başarısız
 chat-steps-call-failed = { $count ->

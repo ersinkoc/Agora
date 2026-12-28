@@ -945,9 +945,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
               const end = items[items.length - 1];
               // A group right before a request that waits for you, or whose agent ended with an error, opens and says so.
               const draw = (item: TurnItem, i: number) => <Item key={item.id} item={item} running={working && !over && item === end} live={working && !over && item === end} ended={item.kind === 'steps' && item.lines.some((l) => endedCalls.has(l.id))} diffs={attached}
-                lastReply={over && item === end} tookMs={over && item === end ? took : undefined}
+                lastReply={over && item === end && !changed?.length} tookMs={over && item === end ? took : undefined}
                 flag={item.kind === 'steps' ? flagOf(agent, item === newestSteps, item.lines, items[i + 1]) : undefined} onShowRequest={showRequest} onReview={review} notice={drawNotice} />;
-              return <Turn key={row.id} name={agent.name}>{items.map(draw)}{over && <FilesChanged lines={changed ?? []} onGo={goFile} onReview={review} />}</Turn>;
+              return <Turn key={row.id} name={agent.name}>{items.map(draw)}<FilesChanged lines={changed ?? []} onGo={goFile} onReview={review} /></Turn>;
             })}
             {working && lines.length > 0 && <WorkingLine lines={lines} drawn={drawnLive} />}
             {earlierSource && earlierOpen?.agent === agent.id && <EarlierChat downloadable={!stale} load={earlierSource} trigger={earlierOpen.trigger} close={() => setEarlierOpen(undefined)} />}

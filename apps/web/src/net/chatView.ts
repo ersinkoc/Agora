@@ -67,11 +67,12 @@ export function turnMs(startMs: number, items: readonly TurnItem[]): number | un
   return startMs > 0 && end - startMs >= 1000 ? end - startMs : undefined;
 }
 
-/** t-16001: the changes of a work line that stand in sight under it, as cards. With more than this many they stay in their steps' rows. */
+/** t-16001: the changes of a work line that stand in sight under it, as cards: the first ones that came, so one
+ *  that is shown stays while more arrive. The others stay in their steps' rows. */
 export const CARDS_IN_SIGHT = 3;
 export function changesInSight(lines: readonly ChatLine[], attached: ReadonlyMap<number, ChatLine>): ChatLine[] {
   const diffs = lines.flatMap((l) => { const d = attached.get(l.id); return d ? [d] : []; });
-  return diffs.length <= CARDS_IN_SIGHT ? diffs : [];
+  return diffs.sort((a, b) => a.id - b.id).slice(0, CARDS_IN_SIGHT);
 }
 
 /** ADR-0138: the colour a tool step is drawn in (its round icon and its segment of the group's strip): its kind's, or the red when the

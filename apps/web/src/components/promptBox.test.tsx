@@ -329,6 +329,13 @@ describe('an empty conversation in a low pane', () => {
 
 // t-16001: a file changed in two turns: each turn's line goes to that turn's own change, the conversation's line to the last one.
 describe('the changed files of a turn', () => {
+  it('are drawn while the turn runs, with the way to the review', () => {
+    const source: ChatSource = { connect(on) { on([user(1), { id: 2, atMs: 1, role: 'agent', kind: 'diff', text: '@@ -1 +1 @@\n-a\n+b\n', path: 'src/a.ts' }], true); return { close() {} }; } };
+    act(() => root.render(<PromptBox agent={agent({ state: 'working' })} source={source} send={async () => true} onReview={() => {}} />));
+    expect(host.querySelectorAll('[data-turn] [data-files-changed]')).toHaveLength(1);
+    expect(host.querySelector('[data-files-changed]')?.textContent).toContain('Review changes');
+  });
+
   it('go to the change made in that turn, not to a later turn\'s', () => {
     const diff = (id: number): ChatLine => ({ id, atMs: 1, role: 'agent', kind: 'diff', text: `@@ -1,1 +1,1 @@\n-a${id}\n+b${id}\n`, path: 'src/a.ts' });
     const source: ChatSource = { connect(on) { on([user(1), diff(2), diff(3), user(4), diff(5), user(6)], true); return { close() {} }; } };
