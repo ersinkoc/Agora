@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { openConversation } from './e2e-conversation-shared.mjs';
-import { startStack } from './browser-harness.mjs';
+import { tabKey, startStack } from './browser-harness.mjs';
 
 const words = {
   en: { deny: 'Deny', allow: 'Allow', review: 'Review and decide', ask: 'wants to run a command', free: 'Runs without asking', less: 'Asks less' },
@@ -88,9 +88,10 @@ async function decision(page, selector, text, phone) {
   };
   await bounds();
   await deny.focus();
-  await page.keyboard.press('Tab');
+  const tab = tabKey();
+  await page.keyboard.press(tab);
   assert.ok(await allow.evaluate(el => document.activeElement === el), 'Tab from Deny to Allow');
-  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press(`Shift+${tab}`);
   assert.ok(await deny.evaluate(el => document.activeElement === el), 'Shift+Tab back to Deny');
   return { deny, allow, bounds };
 }

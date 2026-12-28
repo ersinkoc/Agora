@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { startStack, checkA11y } from './browser-harness.mjs';
+import { tabKey, startStack, checkA11y } from './browser-harness.mjs';
 import { openConversation } from './e2e-conversation-shared.mjs';
 
 // The fake's plan has a short diff and a two-word answer. Extend only those fixtures on the
@@ -72,9 +72,11 @@ async function walk(page, log) {
   const before = await page.locator('form:has(textarea)').first().evaluateAll(els => els.length ? getComputedStyle(els[0]).borderColor : null);
   let visited = 0;
   for (let i = 0; i < 8; i++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(tabKey());
     const status = await page.evaluate(async before => {
-      await new Promise(resolve => requestAnimationFrame(resolve));
+      // WebKit can move the newly focused control into view at the end of
+      // the first frame. Measure the painted result of Tab, as for theme changes.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const el = document.activeElement;
       if (!el.closest('[data-conversation-check], .phone-asks, .phone-dock')) return 'end';
       const box = el.getBoundingClientRect();
@@ -159,9 +161,17 @@ try {
     await send('ask');
     await page.locator(width === 390 ? '.phone-dock' : '[data-pinned-approvals]').waitFor();
     if (width === 390) await page.locator('.phone-dock').getByRole('button', { name: lang === 'en' ? 'Review and decide' : 'İncele ve karar ver', exact: true }).click();
-    const deny = page.locator(width === 390 ? '.phone-asks' : '[data-pinned-approvals]').getByRole('button', { name: lang === 'en' ? 'Deny' : 'Reddet', exact: true });
+    const request = page.locator(width === 390 ? '.phone-asks' : '[data-pinned-approvals]');
+    const deny = request.getByRole('button', { name: lang === 'en' ? 'Deny' : 'Reddet', exact: true });
     await deny.waitFor();
     await check('permission');
+    // WebKit can tab out to browser chrome. Returning to the page restarts the
+    // decision dwell (T44). Focus via non-action text, then let click wait for
+    // Deny to be enabled. Only one press may answer the request.
+    if (!await page.evaluate(() => document.hasFocus())) {
+      await request.locator('.approval-req__ask').click();
+      await page.waitForFunction(() => document.hasFocus());
+    }
     await deny.click();
     await page.locator('[data-permission=denied]').waitFor();
     const stop = page.locator('[data-stop-turn]');

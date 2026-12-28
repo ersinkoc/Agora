@@ -1,7 +1,7 @@
 // By hand on a local scratch stack with the English UI. Only keyboard input after each page loads.
 // Build apps/web and agora + agora-fake-agent first, then run node scripts/e2e-keyboard-walk.mjs.
 import assert from 'node:assert/strict';
-import { startStack } from './browser-harness.mjs';
+import { tabKey, startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 
 if (process.env.AGORA_REMOTE_ORIGIN) throw Error('This walk needs a disposable local stack');
@@ -9,7 +9,7 @@ const stack = await startStack({ meshRelay: true });
 const p = stack.page;
 const errors = [];
 p.on('pageerror', e => errors.push(e.message));
-const key = k => p.keyboard.press(k);
+const key = k => p.keyboard.press(k === 'Tab' ? tabKey() : k);
 const active = s => p.evaluate(s => document.activeElement.matches(s), s);
 const focused = s => p.waitForFunction(s => document.activeElement.matches(s), s, { timeout: 4000 });
 const visible = s => p.locator(s).first().waitFor({ timeout: 8000 });
@@ -89,6 +89,8 @@ async function desktop() {
   console.log('ok   palette, settings and Import');
   await page(1440, '#/agents');
   const agents = '.shell-place[title="Agents"]';
+  await visible(agents + '[aria-current=page][aria-expanded]');
+  await tabTo(agents);
   const expanded = await p.locator(agents).getAttribute('aria-expanded');
   await key('Control+b');
   await visible(agents + '[aria-expanded="' + (expanded === 'true' ? 'false' : 'true') + '"]');
@@ -115,6 +117,12 @@ async function desktop() {
 }
 async function phone() {
   await page(390);
+  // Playwright's Windows WebKit skips native links with both Tab and Alt+Tab.
+  // Keep the link walk on macOS WebKit and every other browser.
+  if (process.platform === 'win32' && process.env.E2E_ENGINE === 'webkit') {
+    console.log('SKIP phone navigation and Changes focus: Windows WebKit skips native links in its Tab order');
+    return;
+  }
   for (const name of ['projects', 'chat', 'machines', 'home', 'agents', 'machines', 'projects', 'home']) {
     const selector = '[data-phone-tab=' + name + ']';
     await hit(selector);
@@ -133,6 +141,14 @@ async function board() {
   const title = '[data-task-select]';
   const details = '[data-task-id] button[aria-label^="Details for"]';
   const dialog = '[data-board-task-dialog]';
+  async function tabInside() {
+    await key('Tab');
+    // WebKit can stop on the scrollable dialog itself. Focus must stay
+    // inside it, and the next Tab must reach a descendant.
+    await p.waitForFunction(s => document.activeElement?.closest(s) != null, dialog, { timeout: 4000 });
+    if (await active(dialog)) await key('Tab');
+    await focused(dialog + ' :focus');
+  }
   await page(1440);
   await hit('nav.shell-bar button[title=Projects]');
   await visible('[data-project-view=columns]');
@@ -142,8 +158,7 @@ async function board() {
   await tabTo('[data-task-id] button:not([data-task-select])');
   await hit(title);
   await focused(dialog + ' button[aria-label=Close]');
-  await key('Tab');
-  await focused(dialog + ' :focus');
+  await tabInside();
   await key('Escape');
   await focused(title);
   console.log('ok   Details button returns');
@@ -152,8 +167,7 @@ async function board() {
   await menu('Details');
   await key('Enter');
   await focused(dialog + ' button[aria-label=Close]');
-  await key('Tab');
-  await focused(dialog + ' :focus');
+  await tabInside();
   await key('Escape');
   await focused(title);
   console.log('ok   Details from the card menu returns to its title');
@@ -168,6 +182,8 @@ async function board() {
   await visible('[data-map-project]');
   await hit('[data-map-project]');
   await visible('[role=dialog]');
+  // The project's part of the window arrives a moment after the dialog's head.
+  await visible('[role=dialog] [data-project-tab]');
   if (!await p.locator(title).count()) {
     await tabTo('[data-project-tab][aria-selected=true]');
     for (let i = 0; i < 10 && !await active('[data-project-tab=tasks]'); i++) await key('ArrowRight');
@@ -175,8 +191,7 @@ async function board() {
   await visible(details);
   await hit(details);
   await focused(dialog + ' button[aria-label=Close]');
-  await key('Tab');
-  await focused(dialog + ' :focus');
+  await tabInside();
   assert.equal(await p.locator('[role=dialog]').count(), 2);
   await key('Escape');
   await focused(details);

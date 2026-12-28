@@ -27,6 +27,11 @@ import { guardInstalledAgentManifests } from './test-manifest-guard.mjs';
 import { nameNetworkDeath } from './e2e-network.mjs';
 import { tellTimeouts } from './e2e-timeout.mjs';
 
+// macOS WebKit includes buttons in sequential keyboard navigation with Option+Tab.
+export function tabKey() {
+  return process.env.E2E_ENGINE === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+}
+
 // Some scripts make their Git fixtures before startStack creates its scratch home. Module imports run before those script bodies:
 // isolate Git here, once, so their first init/commit reads no personal config, signing choice, identity or template. A config-only
 // template writes the fixture's identity and signing setting into each new repository (also clones), without hooks or sample files.
