@@ -399,10 +399,13 @@ fn a_confined_job_whose_scope_is_refused_never_runs_and_later_ones_find_the_bus_
     rig.left_no_unit();
 
     let end = rig.until_a_job_runs(false);
-    assert!(
-        end["memory_peak_bytes"].is_null(),
-        "no scope's figures: {end}"
+    assert_eq!(
+        end.get("memory_cap_bytes"),
+        Some(&Value::Null),
+        "a cap without a scope: {end}"
     );
+    // The node's own reading of a job that lives long enough for a look, or nothing; 0 is never told as a figure.
+    assert_ne!(end["memory_peak_bytes"], 0, "{end}");
     std::os::unix::fs::symlink(real_bus(), rig.dir.join("s/bus")).unwrap();
     rig.until_a_job_runs(true);
     rig.left_no_unit();
