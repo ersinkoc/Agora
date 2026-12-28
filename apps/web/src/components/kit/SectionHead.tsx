@@ -22,7 +22,7 @@ export function SectionHead({ title, hint, tile, level = 2, actions }: Props) {
   const Heading = `h${level}` as const;
   return <div className="kit-section-head">
     {tile}
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 grow basis-36">
       <Heading className="m-0 truncate" title={title}>{title}</Heading>
       {hint && <p className="m-0 truncate text-caption text-muted" title={hint}>{hint}</p>}
     </div>
