@@ -418,8 +418,14 @@ pub fn own_status_line(settings: &str) -> Option<OwnStatusLine> {
     {
         return None;
     }
-    // A line that already runs the reporter (copied from a settings file the node wrote) is not chained to itself.
-    if command.contains("agent statusline") {
+    // A line that already runs the reporter (copied from a settings file the node wrote) is not chained to itself: the reporter's two
+    // words, each a word of its own, as the node writes them in any shell. A person's own command that merely holds those letters
+    // inside its words (`my-agent statusline.sh`) is theirs.
+    let words: Vec<&str> = command.split_whitespace().collect();
+    if words
+        .windows(2)
+        .any(|w| w[0] == "agent" && w[1] == "statusline")
+    {
         return None;
     }
     let small = |k: &str| line.get(k).and_then(|n| n.as_u64()).filter(|n| *n <= 3600);

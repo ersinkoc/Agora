@@ -127,6 +127,34 @@ fn only_a_command_status_line_of_the_persons_own_is_chained() {
     assert!(own_status_line(&long).is_none());
 }
 
+/// ADR-0091 step 4: only the reporter itself is left out of the chain, the two words `agent statusline` each a word of its own, as
+/// the node writes them (any shell). A person's own command that merely holds those letters inside its words (`my-agent
+/// statusline.sh`) is theirs, and is chained.
+#[test]
+fn a_persons_own_command_that_merely_holds_the_reporters_words_is_chained() {
+    // The control: the node's own reporter, copied from a settings file the node wrote, is never chained to itself.
+    for reporter in [
+        r#"{"statusLine": {"type": "command", "command": "'/opt/agora' agent statusline --window '300:a:b' --chain 'line.sh'"}}"#,
+        r#"{"statusLine": {"type": "command", "command": "& 'C:\\Program Files\\agora\\agora.exe' agent statusline --window '300:a:b'; exit $LASTEXITCODE"}}"#,
+    ] {
+        assert!(own_status_line(reporter).is_none(), "{reporter}");
+    }
+    for (settings, command) in [
+        (
+            r#"{"statusLine": {"type": "command", "command": "my-agent statusline.sh --fast"}}"#,
+            "my-agent statusline.sh --fast",
+        ),
+        (
+            r#"{"statusLine": {"type": "command", "command": "python agent statusline.py"}}"#,
+            "python agent statusline.py",
+        ),
+    ] {
+        let own = own_status_line(settings)
+            .unwrap_or_else(|| panic!("the person's own line is chained: {settings}"));
+        assert_eq!(own.command, command);
+    }
+}
+
 /// A command with quotes, spaces, `$` and a newline reaches the reporter as one argument, exactly, through a POSIX shell.
 #[cfg(unix)]
 #[test]
