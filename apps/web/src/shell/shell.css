@@ -292,6 +292,8 @@
 .pane-views__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--pill-in); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border); }
 :root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab { border-inline-end-color: transparent; }
 :root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab[aria-selected='true'] { border-start-start-radius: var(--radius-s); border-start-end-radius: var(--radius-s); background-image: linear-gradient(var(--tab-front), var(--tab-front)); box-shadow: inset 0 2px 0 var(--tab-front-line); }
+/* Forced colours take the ground and the line of the tab in front: a border says it. */
+@media (forced-colors: active) { .shell-main .ide-tab[aria-selected='true'] { border-block-start: 2px solid Highlight; } }
 @container pane-body (max-height: 30rem) {
   .shell-main .pane-head { padding-block: 0; border-bottom-color: var(--border); }
   .shell-main .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: 0; border-color: var(--border); }
