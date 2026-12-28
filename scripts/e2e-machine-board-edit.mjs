@@ -214,6 +214,22 @@ try {
   check(await until(async () => (await columnOf(fifth)) === 'done'), 'the owner marks the open card done: desk moves it to Done');
   await shoot('finished');
 
+  // ---- t-16003: a card of desk's own board is given to an agent there, from the card, and lands on that board.
+  const sixth = (await ma.tool('task_create', { title: 'Tell the translators' }))?.task_id;
+  check(!!sixth && await until(async () => (await columnOf(sixth)) === 'backlog'), `the agent adds an open sixth card (${sixth})`);
+  const giveButton = card(sixth).getByRole('button', { name: 'Give to an agent: “Tell the translators”' });
+  check(await until(async () => (await giveButton.count()) > 0, 10000), 'Give is offered on a card of desk\'s own board');
+  await giveButton.click();
+  const give = page.locator('[data-give-dialog]');
+  await give.waitFor();
+  await give.locator('button').filter({ hasText: 'desk' }).first().click();
+  await shoot('give');
+  await give.getByRole('button', { name: 'Give the task', exact: true }).click();
+  await give.getByRole('button', { name: 'Done', exact: true }).click();
+  const given = await until(async () => { const row = (await ma.tool('task_list', { task_id: sixth }))?.[0]; return row?.status === 'claimed' ? row : false; });
+  check(!!given && String(given.owner).endsWith(a), `the agent holds the given card on desk's own board (${JSON.stringify(given).slice(0, 160)})`);
+  check(await until(async () => (await columnOf(sixth)) === 'doing'), 'the card is in Doing on that board');
+
   // ---- desk restarts: the board keeps what the owner did.
   await desk.restart();
   await openBoard();

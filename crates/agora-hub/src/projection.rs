@@ -239,6 +239,9 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // also needs `task.dispatch`, above). A node board's `task.transfer.v1` cannot tell: a node offers it only while it writes a board.
     agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
     agora_protocol::handshake::TASK_DISPATCH_REF_V1,
+    // ADR-0095 Amendment A (t-16003): the window offers Give for a card on a machine's own board only where that machine takes a give
+    // bound to its board; without the word here no window ever offered it.
+    agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
     agora_protocol::handshake::BOARD_HISTORY_V1,
     // ADR-0100 Amendment A (t-4606): a window asks for a fresh screen (frame kind 5) only on a terminal whose machine takes it.
     agora_protocol::handshake::TERMINAL_REPAINT_V1,

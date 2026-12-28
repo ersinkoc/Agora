@@ -37,10 +37,9 @@ const FROM_WELCOME = new Set([
   'usage.quota_view.v1', 'team.specialists.v1',
 ]);
 // Words the window checks on a machine that no machine offers yet: the hub publishes them in the step that makes a machine offer them.
-const NOT_OFFERED_YET = new Set([
-  // ADR-0095 Amendment A (t-2315): a local card's Give bound to its writer; no node offers it yet.
-  'task.dispatch.local_writer.v1',
-]);
+// None now. An entry left here once its machines offer the word hides the feature on every real hub, as Give on a machine's own board was
+// (t-16003): the step that makes a machine offer a word takes it out.
+const NOT_OFFERED_YET = new Set<string>([]);
 
 // Every protocol or published word quoted in the window's own code (tests and generated code left out).
 const wordsInWindow = (() => {
