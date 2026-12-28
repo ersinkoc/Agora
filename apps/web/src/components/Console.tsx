@@ -613,7 +613,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // or, with none chosen, all of them): it lists the others, or says nothing else waits.
   const shownInMain = mainNeeds(shellAt.place, approvals, fleet, pairing?.cards ?? []);
   const sideNeeds = withoutMain(shownInMain, { approvals, attention, pairing });
-  const inspector = <Inspector fleet={fleet} machines={machines} now={now} pairing={sideNeeds.pairing} attention={sideNeeds.attention} approvals={sideNeeds.approvals}
+  const inspector = <Inspector figuresOf={shellAt.place === 'agents' ? current : undefined} fleet={fleet} machines={machines} now={now} pairing={sideNeeds.pairing} attention={sideNeeds.attention} approvals={sideNeeds.approvals}
           calm={shownInMain ? t('shell-sidebar-nothing-else') : undefined} without={shellAt.place === 'home' ? 'needs' : undefined} notice={notice} changed={changed} boards={boards} messages={messages} {...(heldMessages ? { heldMessages } : {})} usage={usage} projects={projects} onOpen={onOpen}
           onResolve={onResolve} stale={link !== 'live'} onReview={loadDiff ? setReviewing : undefined}
           onRequest={(id) => goPlace('home', homeNeedsItem(id))} onPane={loadDiff ? (id) => openTool('changes', id) : undefined} open={detailsShown} onOpenChange={openSide} quiet={quietSide} onTabsAsked={() => setHomeTabs(true)} tab={railTab} onTab={setRailTab} foldedNote={foldedForRoom ? t('shell-sidebar-folded-for-room') : undefined} />

@@ -2736,6 +2736,9 @@ agent-use-cpu-title = Bu makinenin işlemci zamanı: { $value }
 agent-use-total = Bu ajanlar
 agent-use-rest = Makinenin geri kalanı: { $value } CPU, { $size } bellek
 agent-use-read = Okunma: { $time }
+agent-figures-label = { $name }, rakamlar
+agent-figures-tokens = Kullanılan token
+agent-figures-context = Bağlam: { $used } / { $size }
 # The pane head's figure and the breakdown behind it (t-11669 step 3, docs/ux/agent-resources.md section 4).
 agent-use-figure-title = Bu makinenin işlemci zamanı: { $value } · bellek: { $size }
 agent-use-breakdown-title = { $name } ne kullanıyor

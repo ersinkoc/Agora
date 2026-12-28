@@ -1,6 +1,7 @@
 import { InitialConnection } from '../net/agentLife';
 import { StateAvatar } from './StateAvatar';
 import { useContext, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { AgentFigures } from './AgentFigures';
 import { FlowEndCards, useFlowEndCount } from './FlowEndCard';
 import { GiveNotices, GiveRefusedCards, useGiveNoticeCount } from './GiveRefusedCard';
 import { needsPanel } from '../net/needsPanel';
@@ -44,9 +45,11 @@ type Tab = RailTab;
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
 // that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
 // content, so the rail never clips (app.css).
-export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, heldMessages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, quiet, onTabsAsked, tab, onTab, pairing, foldedNote, calm, without }: {
+export function Inspector({ figuresOf, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, heldMessages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, open, onOpenChange, quiet, onTabsAsked, tab, onTab, pairing, foldedNote, calm, without }: {
   // t-4267: what the Needs you tab says when it lists nothing because the main area shows what needs you ("Nothing else waits.").
   calm?: string;
+  // The agent whose figures stand under what waits: the focused pane's, while the panes are on screen (t-15766).
+  figuresOf?: AgentTileModel;
   fleet?: readonly AgentTileModel[];
   // The machines the person can see, for Usage's glance at each one's CPU, memory and disk.
   machines?: readonly MachineModel[];
@@ -165,6 +168,7 @@ export function Inspector({ fleet = [], machines, now = Date.now(), attention, a
       </nav>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={heldMessages ?? messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onRequest={onRequest} onPane={onPane} calm={calm} />
+        {active === 'needs' && figuresOf && <AgentFigures agent={figuresOf} now={now} />}
       </div>
     </section>}
     {!across && <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>

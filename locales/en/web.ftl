@@ -2862,6 +2862,10 @@ agent-use-cpu-title = { $value } of this machine's processor time
 agent-use-total = These agents
 agent-use-rest = The rest of the machine: { $value } CPU, { $size } memory
 agent-use-read = Read { $time }
+# The focused agent's figures in the right panel (t-15766).
+agent-figures-label = { $name }, figures
+agent-figures-tokens = Tokens used
+agent-figures-context = Context: { $used } of { $size }
 # The pane head's figure and the breakdown behind it (t-11669 step 3, docs/ux/agent-resources.md section 4).
 agent-use-figure-title = { $value } of this machine's processor time · { $size } of memory
 agent-use-breakdown-title = What { $name } uses

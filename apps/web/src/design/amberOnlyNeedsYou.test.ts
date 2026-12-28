@@ -66,14 +66,14 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'shell/projectOverview.tsx': { uses: 1, why: "a project's Overview: the Needs you tile is the only tinted one (ADR-0024 Amendment C, S4)" },
   'shell/Shell.tsx': { uses: 1, why: "the icon bar draws a needs-you place's badge amber (t-3703)" },
   'shell/HomeQueue.tsx': { uses: 3, why: "Home's queue (t-11053): its Needs you group's count, and the bell and the machine of a request or a join whose asker the window does not know" },
-  'shell/shell.css': { uses: 12, why: "the request card's warm tone (Nightfall N2e-2), the status line's \"N need you\" dot and its halo (Nightfall N2c), the Needs you badge and its one pulse for a new request, Usage's plan-near-its-limit mark and the status line's plan warning (the quota sign), a waiting agent's dot (t-3703), the status line's \"N need you\" fact (t-3977), and a disk running low in the machine health view (ADR-0136, #1280)" },
+  'shell/shell.css': { uses: 13, why: "the focused agent's context ring at 80 % or more, as the context meter's (t-15766), the request card's warm tone (Nightfall N2e-2), the status line's \"N need you\" dot and its halo (Nightfall N2c), the Needs you badge and its one pulse for a new request, Usage's plan-near-its-limit mark and the status line's plan warning (the quota sign), a waiting agent's dot (t-3703), the status line's \"N need you\" fact (t-3977), and a disk running low in the machine health view (ADR-0136, #1280)" },
 };
 
 // Not amber: the rail's Needs you tab, whose id is the word `'needs'` too. Each file's count is exact, so a tone added beside a tab id fails
 // here as any other would.
 const TAB_ID: Record<string, { uses: number; why: string }> = {
   'components/rail.ts': { uses: 4, why: "the tab id: in the RailTab type, the tab's entry in the sidebar, the fallback tab and the tab order" },
-  'components/Inspector.tsx': { uses: 4, why: 'the tab id: opening the Needs you tab and showing its list; no move to it while it is left out (t-5470)' },
+  'components/Inspector.tsx': { uses: 5, why: 'the tab id: opening the Needs you tab and showing its list and the figures under it (t-15766); no move to it while it is left out (t-5470)' },
   'components/Console.tsx': { uses: 4, why: 'the tab id: the first tab, and the tab left out on Home (t-5470, t-11053); Review opening it; the Office\'s "in the sidebar" line opening it (t-4478)' },
   'shell/BoardPlace.tsx': { uses: 2, why: "the side panel's Needs you view's tab, in the types of the views a place's main area draws and of their bodies (t-3703, S4)" },
   'shell/HomeQueue.tsx': { uses: 2, why: 'the word of a request or a join among Home\'s items (t-11053), and the side panel\'s Needs you list drawn as Home\'s every-request page (t-11691)' },

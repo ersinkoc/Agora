@@ -1,0 +1,1 @@
+- Beside an agent, the **Needs you** panel shows that agent's figures under what waits: how full its context is, tokens used, processor and memory.

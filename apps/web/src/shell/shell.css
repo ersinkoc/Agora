@@ -784,6 +784,18 @@ span.machine-jobs__agent { cursor: default; }
   :root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout, .needs-page__card .approval-diff__part) { border-color: var(--edge); }
 }
 
+/* The focused agent's figures, under what waits (t-15766, AgentFigures.tsx). */
+.agent-figures { display: grid; gap: var(--space-2); margin-block-start: var(--space-4); font-size: var(--text-12); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.agent-figures__name { margin: 0; overflow: hidden; font-size: inherit; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.agent-figures__context { display: flex; align-items: center; gap: var(--space-3); }
+.agent-figures__context svg { flex: none; width: 2.75rem; fill: none; stroke: var(--border); stroke-width: 5; transform: rotate(-90deg); }
+.agent-figures__context circle + circle { stroke: var(--accent); }
+.agent-figures__context [data-high] circle + circle { stroke: var(--state-needs-you); }
+.agent-figures__context span > * { display: block; }
+.agent-figures b { font-size: var(--text-16); color: var(--text); }
+.agent-figures dl, .agent-figures dd { margin: 0; }
+.agent-figures dl > div { display: flex; justify-content: space-between; gap: var(--space-2); line-height: 1.75; }
+.agent-figures dd { color: var(--text); font-weight: 600; }
 /* The room of the frame (t-15766): the list's rows, heads and a page's edges take less of a wide window under a mouse or trackpad. A theme's
    `density: roomy` keeps the sizes every window had before; under a finger and on the phone nothing here applies. The top bar keeps its
    44 px: the Mac app centres the window's own buttons in it (ADR-0048 Amendment D). */
