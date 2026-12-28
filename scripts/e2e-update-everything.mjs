@@ -71,7 +71,9 @@ const [, ma, mi, pa] = version(BASE).map(Number);
 const baseV = `${ma}.${mi}.${pa}`;
 const badV = `${ma}.${mi}.${pa + 1}`;
 const newV = version(NEW)[0];
-if (newV !== `${ma}.${mi}.${pa + 2}`) throw new Error(`AGORA_NEW_BINARY is ${newV}; it must be ${ma}.${mi}.${pa + 2} (the machines run ${baseV})`);
+// A published version and the one right after it leave no number for (a)'s release: (a) is left out then, and the run says so.
+const nextOnly = newV === badV;
+if (!nextOnly && newV !== `${ma}.${mi}.${pa + 2}`) throw new Error(`AGORA_NEW_BINARY is ${newV}; it must be ${ma}.${mi}.${pa + 2}, or ${badV} to leave (a) out (the machines run ${baseV})`);
 if (statSync(NEW).size > 200 * 1024 * 1024) throw new Error(`AGORA_NEW_BINARY is over a release's 200 MiB: strip it (strip -S ${NEW})`);
 // Windows: the program for (b) (see the top). Unix builds its own shell script.
 const HUBLESS = process.env.AGORA_HUBLESS_BINARY ?? join(dirname(NEW), `${basename(NEW, EXE)}-hubless${EXE}`);
@@ -132,7 +134,7 @@ try {
     writeFileSync(rs, 'fn main() {}\n');
     execFileSync('rustc', ['--edition', '2021', '-O', '-o', trueProgram, rs]);
   }
-  publish(badV, trueProgram);
+  if (!nextOnly) publish(badV, trueProgram);
   // (b) the newer program for everything but the hub, which never starts (it ends before it writes `run/hub.version`).
   let hubless = HUBLESS;
   if (process.platform !== 'win32') {
@@ -291,14 +293,18 @@ try {
   };
   const programIs = (file, v) => version(file)[0] === v;
 
-  step(`(a) ${badV}: the hub's machine puts it back, and the run stops there`);
-  await addRelease(badV);
-  const a = await everything(badV, 'Stopped here. Nothing after this step was changed.', 'a');
-  check(a.includes(`${badV} did not start on the machine`), `the window says ${badV} was put back on the hub's machine`);
-  check(programIs(program, baseV), `the hub's machine runs ${baseV} again`);
-  check(hubVersionFile().includes(baseV), `your Agora was not restarted (${baseV})`);
-  check(programIs(otherProgram, baseV), `the other machine was not asked (${baseV})`);
-  await bothAnswer(`after (a)`);
+  if (nextOnly) {
+    console.log(`NOTE: (a) is left out: no version lies between ${baseV} and ${newV}`);
+  } else {
+    step(`(a) ${badV}: the hub's machine puts it back, and the run stops there`);
+    await addRelease(badV);
+    const a = await everything(badV, 'Stopped here. Nothing after this step was changed.', 'a');
+    check(a.includes(`${badV} did not start on the machine`), `the window says ${badV} was put back on the hub's machine`);
+    check(programIs(program, baseV), `the hub's machine runs ${baseV} again`);
+    check(hubVersionFile().includes(baseV), `your Agora was not restarted (${baseV})`);
+    check(programIs(otherProgram, baseV), `the other machine was not asked (${baseV})`);
+    await bothAnswer(`after (a)`);
+  }
 
   step(`(b) ${newV} whose hub never starts: your Agora and its machine go back to ${baseV}`);
   if (process.platform === 'win32') writeFileSync(join(home, 'hubless.flag'), 'x'); // read by the hubless program, beside its `bin`
