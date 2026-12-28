@@ -259,6 +259,8 @@ note.
   from there. A full queue: another agent of the slot is asked, or this one after 5 s, 10 s and so on. No prompt taken at all: another agent, and
   with none the run is paused (refused). On a machine's own board such a card is read as given back; an agent with a full queue is
   not chosen there.
+  When the machine says so only after the run went on (the wait's time ran out, a message went out), nothing done since is undone (t-16148):
+  back at the first wait the give is made again with the run's counts kept, and at a later wait the card is read as given back.
 - A shared give made again carries the note of the one that never reached its agent, unless the hub started again in between.
 - **On a machine's own board** a give taken back because its agent began to act without asking (t-16050) puts the run at that give again, in
   one commit with the open card: the flow gives it to another agent of the slot, or with none pauses there (refused) until the owner enables

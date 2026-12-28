@@ -97,6 +97,8 @@ struct Asked {
     before: FlowRuntime,
     /// The note the give carries.
     note: Option<agora_core::flow_run::Note>,
+    /// The run with that give in it, as it is stored with the claim ([`agora_mesh::flow_drive::Give::after`]).
+    after: Option<agora_core::flow_run::RunState>,
     /// The agents of the slot that ran when the give was last sent, and the one it went to.
     candidates: Vec<String>,
     /// Those of them whose plan limit was not spent then: only they are asked.
@@ -109,11 +111,21 @@ struct Asked {
     in_a_turn: std::collections::BTreeSet<String>,
 }
 
+/// t-16122: a give that went out ([`Hub::gave_from`]).
+struct Gave {
+    /// The run it was made from, with what the flow used since.
+    before: FlowRuntime,
+    /// That run with the give in it.
+    after: agora_core::flow_run::RunState,
+    note: Option<agora_core::flow_run::Note>,
+}
+
 impl Asked {
     fn new(before: &FlowRuntime) -> Self {
         Self {
             before: before.clone(),
             note: None,
+            after: None,
             candidates: Vec::new(),
             askable: Vec::new(),
             last: String::new(),
@@ -477,6 +489,23 @@ impl FlowGives {
         let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
         asked.keys().map(|(_, sha256)| *sha256).collect()
     }
+}
+
+/// t-16148: whether `now` did nothing since the give that made it `after`: it stands at that give, or at the wait right behind it for the
+/// first time. Further on (a wait's time ran out, a message went out), putting the run back whole would do that again and forget its counts.
+fn just_gave(
+    flow: &agora_core::flow::Flow,
+    after: &agora_core::flow_run::RunState,
+    now: &agora_core::flow_run::RunState,
+) -> bool {
+    use agora_core::{flow::Kind, flow_run::Phase};
+    let (step, entered) = match (&now.phase, flow.steps.get(after.step).map(|s| &s.kind)) {
+        (Phase::Given { .. }, _) => (after.step, after.steps_used),
+        (_, Some(Kind::Give { next, .. })) => (next.to, after.steps_used.saturating_add(1)),
+        _ => return false,
+    };
+    (now.step, now.steps_used, now.loop_count) == (step, entered, after.loop_count)
+        && now.loops == after.loops
 }
 
 /// t-15962: whether an agent the hub shows in `state` is in a turn or waits for the person, by the rule a machine's own board goes by
@@ -2951,6 +2980,7 @@ impl Hub {
                 asked.refused.clear();
             }
             asked.note.clone_from(&give.note);
+            asked.after.clone_from(&give.after.run);
             asked.candidates = candidates;
             asked.askable = askable;
             asked.in_a_turn = busy;
@@ -3243,15 +3273,19 @@ impl Hub {
         let read = self.flow_read(project, &kept)?;
         flow.run.run.as_ref().filter(|r| r.paused.is_none())?;
         let gave = self.gave_from(project, agent, &flow.run);
+        let run = flow.run.run.as_mut()?;
         match gave {
             // The very run the give's answer names, so the wait of that answer holds.
-            Some((before, _)) if why == Refused => flow.run = before,
+            Some(gave) if why == Refused && just_gave(&read.flow, &gave.after, run) => {
+                flow.run = gave.before;
+            }
             gave => {
-                let run = flow.run.run.as_mut()?;
                 if !agora_core::flow_run::give_again(&read.flow, run) {
                     return None;
                 }
-                run.carried = gave.and_then(|(_, note)| note);
+                run.carried = gave
+                    .filter(|gave| gave.after.step == run.step)
+                    .and_then(|gave| gave.note);
             }
         }
         let paused = why == FlowStopped && now_ms < kept.expires_at_ms;
@@ -3262,14 +3296,9 @@ impl Hub {
         Some((kept.sha256, paused))
     }
 
-    /// The run as it stood when it gave its card to `agent`, the last give of the flow of `run`, and the note that give carried, while `run`
-    /// only waits for that card. `None` after a restart, or when the run went further.
-    fn gave_from(
-        &self,
-        project: &str,
-        agent: &str,
-        run: &FlowRuntime,
-    ) -> Option<(FlowRuntime, Option<agora_core::flow_run::Note>)> {
+    /// The last give of the flow of `run`, when it went to `agent` and `run` waits for its card, at whichever wait ([`just_gave`]). `None`
+    /// after a restart.
+    fn gave_from(&self, project: &str, agent: &str, run: &FlowRuntime) -> Option<Gave> {
         use agora_core::flow_run::Phase;
         let phase = &run.run.as_ref()?.phase;
         if !matches!(phase, Phase::Given { .. } | Phase::Waiting { .. }) {
@@ -3284,14 +3313,16 @@ impl Hub {
         let same = asked.last == agent
             && asked.before.task == run.task
             && asked.before.review_task == run.review_task;
-        same.then(|| {
-            let before = FlowRuntime {
+        let after = asked.after.clone().filter(|_| same)?;
+        Some(Gave {
+            before: FlowRuntime {
                 used: run.used.clone(),
                 state: run.state,
                 stopped: run.stopped.clone(),
                 ..asked.before.clone()
-            };
-            (before, asked.note.clone())
+            },
+            after,
+            note: asked.note.clone(),
         })
     }
 

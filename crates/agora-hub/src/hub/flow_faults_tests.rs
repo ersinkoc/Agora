@@ -3136,6 +3136,45 @@ fn a_give_its_agent_could_not_take_after_the_claim_goes_to_another_one_or_later(
     }
 }
 
+/// t-16148: the machine's refusal comes only after the run went on from the wait behind that give (its time ran out, the leader was told). At
+/// a later wait the run is not put back before the old give, so nothing is said twice. Back at the first wait, the card is given once more
+/// with what the run had counted.
+#[test]
+fn a_refusal_that_comes_late_does_not_undo_what_the_flow_did_since() {
+    for (name, next) in [
+        ("on", "\"more\"\n\n[[steps]]\nid = \"more\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\""),
+        ("back", "{ to = \"hold\", max = 3 }"),
+    ] {
+        let rest = format!(
+            "{HOLD}take\"\nseconds = 60\ntimeout = \"tell\"\n\n\
+             [[steps]]\nid = \"tell\"\nkind = \"message\"\nto = \"leader\"\ntext = \"Late.\"\nnext = {next}\n"
+        );
+        let mut s = Stand::new(&format!("late-refusal-{name}"), &rest, D2, false);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), card);
+        s.drive(1_000);
+        s.now += 70_000;
+        s.drive(0);
+        s.drive(1_000);
+        let late = s.run().run.unwrap();
+        assert_eq!(late.step, if name == "on" { 4 } else { 2 }, "{name}");
+        let claim = claim_of(&s, &card);
+        let why = v::DispatchFailureReason::Refused;
+        assert!(done(&given_back_untyped(&s, &card, claim, why)));
+        let now = s.run().run;
+        if name == "on" {
+            assert_ne!(now.map(|r| r.step), Some(1), "back at the old give");
+        } else {
+            let now = now.unwrap();
+            assert_eq!((now.step, now.loop_count), (1, 1), "given again, counted on");
+            assert_eq!(now.loops, late.loops);
+        }
+        s.end();
+    }
+}
+
 /// t-16122: the note a give carries (here the words for work the person returned) is in the give made again too, not lost with the one that
 /// never reached its agent.
 #[test]
