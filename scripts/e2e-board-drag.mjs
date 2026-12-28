@@ -17,7 +17,8 @@ const shots = process.env.AGORA_SCREENSHOTS ? resolve(process.env.AGORA_SCREENSH
 if (shots) mkdirSync(shots, { recursive: true });
 
 const html = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main id="root"></main><script type="module" src="/__board_drag_fixture.tsx"></script></body></html>';
-const fixtureId = join(web, '__board_drag_fixture.tsx');
+// Vite names a module with forward slashes, on Windows too.
+const fixtureId = join(web, '__board_drag_fixture.tsx').replaceAll('\\', '/');
 const fixture = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -123,6 +124,9 @@ try {
     if (cancel) await page.keyboard.press('Escape');
     await page.mouse.up();
   };
+  // The first page is slow on a cold machine: Vite prepares the packages for it. Only this one may take longer.
+  await page.goto(`http://127.0.0.1:${port}/__board_drag`, { timeout: 60_000 });
+  await card('one').waitFor({ timeout: 60_000 });
   for (const [size, viewport] of [['1440', { width: 1440, height: 900 }], ['1024', { width: 1024, height: 768 }], ['phone', { width: 390, height: 844 }]]) {
     compact = size === '1024';
     for (const colorScheme of ['dark', 'light']) {
