@@ -11,6 +11,7 @@ import { refusalKey, type ActionResult } from '../net/refusal';
 import { applyCommand, filterCommands, slashQuery, stepIndex, uniqueCommands } from '../net/slash';
 import { endedGroups, flagOf, transcript, windowed } from '../net/transcript';
 import { EmptyChat, FilesChanged, Item, PlanStrip, Turn, WorkingLine } from './ChatEntry';
+import { ChatStartCards } from './ChatStartCards';
 import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
 import { ChatActionsContext, MAX_QUEUED_PROMPT_BYTES, PROMPT_OUTCOME, turnStopWords, promptFailure, utf8Bytes, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
@@ -854,6 +855,16 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     setText(next.text + text); setCaret(next.caret);
     field.current?.focus();
   };
+  // Its cards (t-16175): the request goes under what the person typed; a second card takes the place of the first one's untouched request.
+  const cardText = useRef<{ before: string; text: string }>(undefined);
+  const pickCard = (request: string) => {
+    const before = cardText.current?.text === text ? cardText.current.before : text;
+    const next = withWordsBack(before, request);
+    cardText.current = { before, text: next };
+    caretTo.current = next.length;
+    setText(next); setCaret(next.length);
+    field.current?.focus();
+  };
   // The plan strip (F10) takes the reader to the latest plan's card, opening any fold around it.
   const toPlan = () => {
     const target = [...(log.current?.querySelectorAll<HTMLElement>('[data-plan]') ?? [])].pop();
@@ -883,7 +894,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         <div ref={log} onScroll={onScroll} {...linkHint.on} className="min-h-0 flex-1 overflow-y-auto px-3 py-3" aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
           <div className={`mx-auto flex max-w-(--chat-column) flex-col gap-3 [&>*]:shrink-0 ${lines.length === 0 ? 'min-h-full' : ''}`}>
             {lines.length === 0 && !(machineAway && !agent.closed) && (send && !agent.closed
-              ? <EmptyChat name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} note={source ? undefined : t('prompt-intro-watching')} />
+              ? <EmptyChat name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} cards={<ChatStartCards agent={agent} onPick={pickCard} />} note={source ? undefined : t('prompt-intro-watching')} />
               // t-13964: an ended agent is never invited to take a request; with its machine away, its conversation shows once it is back.
               : <p className="muted m-0" data-chat-empty-line="" role={reading ? 'status' : undefined}>
                 {agent.closed && machineAway ? t('terminal-past-away', { name: isolated(agent.machine) })

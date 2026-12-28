@@ -886,6 +886,12 @@ chat-empty = Henüz bir şey söylenmedi. Aşağıdan ona ne yapacağını söyl
 chat-empty-watching = Henüz bir şey söylenmedi.
 # t-11614 F12: boş bir konuşmanın başlığı, ajanın sunduğu komutların üstünde. { $name } ajanın adı.
 chat-empty-title = { $name } ne yapsın, söyleyin
+# t-16175: boş bir konuşmanın kartları. Projenin en çok dört açık görevinin üstündeki başlık; düğmenin ekran okuyucu adı; basınca mesaj
+# kutusuna konan istek (kişi orada okur ve gönderir). { $id } görevin numarası (t-12), { $title } başlığı.
+chat-start-cards = Ya da bu projenin açık bir görevinden başlayın
+chat-start-card = Mesaj kutusuna koy: “{ $title }”
+chat-start-request = Bu projenin { $id } numaralı görevini al ve üzerinde çalış: “{ $title }”
+chat-start-request-untitled = Bu projenin { $id } numaralı görevini al ve üzerinde çalış.
 chat-log = Konuşma
 chat-plan-steps =
     { $count ->

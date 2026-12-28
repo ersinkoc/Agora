@@ -8,9 +8,12 @@ import type { BoardNoticeApi, BoardRecoverApi } from '../net/boardRecover';
 import type { CommandBody } from '../net/live';
 import type { NoticeSettings } from '../net/notices';
 import type { PickupSettings } from '../net/pickup';
-import type { MachineModel } from '../net/view';
+import type { BoardModel, MachineModel } from '../net/view';
 
 export const BoardEditContext = createContext<BoardEditApi | undefined>(undefined);
+
+/** t-16175: the boards the window holds, for a place deep in it that offers their cards (an empty conversation). */
+export const WindowBoardsContext = createContext<readonly BoardModel[] | undefined>(undefined);
 
 /** F518994: while the window's link is away, the last live edits in their away form (`awayBoardEdit`), for an open dialog alone: the
  *  board's buttons read BoardEditContext and stay as they are while away. */

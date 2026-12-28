@@ -63,7 +63,7 @@ earlier conversation, the plugin's prepared text and its guard, the desktop drop
 | Files changed (`[data-files-changed]`, Review changes) | log end | Unchanged. |
 | "Working…" (`role=status`) | log end | Says the current step when there is one: "Running a command · 12 s"; else "Working…". |
 | Jump to latest / "N new" | over the log | Unchanged. It also leaves only the newest page drawn (t-16010), as sending does; "Show earlier" draws the rest again. |
-| Empty conversation line | log top | Centered in the log: the agent's avatar, "Tell {name} what to do", and up to three of the commands the agent advertised (never invented ones) as chips that put "/command " in the box and focus it (nothing is sent). With none, the title alone. |
+| Empty conversation line | log top | Centered in the log: the agent's avatar, "Tell {name} what to do", and up to three of the commands the agent advertised (never invented ones) as chips that put "/command " in the box and focus it (nothing is sent). With none, the title alone. Over the commands, up to four of the project's open tasks that nobody holds and that wait on nothing (t-16175; those marked To do first, then by priority): a press puts a request naming the task under what is in the box and focuses it; nothing is sent and no task is claimed. Without such a task, or for an agent without the board's tools, the page has none of this. |
 
 New, added only: a **plan strip** (F10). While the latest plan has steps not done, one quiet line sits right above the composer:
 "Plan · 1 of 2 · fix the bug". Pressing it scrolls the log to the plan's card (opening the turn it sits in). It goes when every step is

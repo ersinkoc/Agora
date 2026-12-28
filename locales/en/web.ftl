@@ -944,6 +944,12 @@ chat-empty = Nothing said yet. Tell it what to do below.
 chat-empty-watching = Nothing said yet.
 # t-11614 F12: an empty conversation's title, above the commands the agent offers. { $name } is the agent's name.
 chat-empty-title = Tell { $name } what to do
+# t-16175: an empty conversation's cards. The heading over up to four of the project's open tasks; a button's name for a screen reader; and what
+# a press puts into the message box (the person reads it there and sends it). { $id } is a task's number (t-12), { $title } its title.
+chat-start-cards = Or start from an open task of this project
+chat-start-card = Put in the message box: “{ $title }”
+chat-start-request = Take task { $id } from this project's board and work on it: “{ $title }”
+chat-start-request-untitled = Take task { $id } from this project's board and work on it.
 chat-log = Conversation
 chat-plan-steps =
     { $count ->

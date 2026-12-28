@@ -3,7 +3,7 @@ import { UpdateAllAgentsButton, type AgentUpdates } from './components/MachineAg
 import { BoardReviewContext } from './components/BoardReview';
 import { authorizeLocalReview } from './net/localReview';
 import { manualAddress } from './net/manualLink';
-import { AcknowledgeHandoffContext, BoardEditAwayContext, BoardEditContext, BoardNoticeContext, type BoardNoticesApi, BoardNoticesContext, type BoardPickupApi, BoardPickupContext, BoardRecoverContext, type BoardReviewSwitchApi, BoardReviewSwitchContext, ProjectGitHubContext } from './components/boardContexts';
+import { AcknowledgeHandoffContext, BoardEditAwayContext, BoardEditContext, BoardNoticeContext, type BoardNoticesApi, BoardNoticesContext, type BoardPickupApi, BoardPickupContext, BoardRecoverContext, type BoardReviewSwitchApi, BoardReviewSwitchContext, ProjectGitHubContext, WindowBoardsContext } from './components/boardContexts';
 import { TeamContext, type TeamSource, awayTeamSource } from './components/teamSource';
 import { GalleryRoute } from './GalleryRoute';
 import { ShowAcceptedTasks } from './components/SharedBoards';
@@ -2191,7 +2191,7 @@ export function App() {
     } : undefined}>
     <ShowAcceptedTasks.Provider value={role === 'owner'}>
     <BoardNoticesContext.Provider value={boardNotices}>
-    <TaskRefContext.Provider value={taskRefs}>
+    <TaskRefContext.Provider value={taskRefs}><WindowBoardsContext.Provider value={boardList}>
     <BoardReviewSwitchContext.Provider value={boardReviewSwitch}>
     <BoardPickupContext.Provider value={boardPickup}>
     <BoardEditContext.Provider value={boardEditing}><BoardEditAwayContext.Provider value={boardEditAway}>
@@ -2342,7 +2342,7 @@ export function App() {
     </BoardEditAwayContext.Provider></BoardEditContext.Provider>
     </BoardPickupContext.Provider>
     </BoardReviewSwitchContext.Provider>
-    </TaskRefContext.Provider>
+    </WindowBoardsContext.Provider></TaskRefContext.Provider>
     </BoardNoticesContext.Provider>
     </ShowAcceptedTasks.Provider>
     </BoardReviewContext.Provider>
