@@ -145,7 +145,7 @@ try {
   await board.getByRole('radio', { name: 'Agent', exact: true }).click();
   await board.locator('[data-lane="-"]').waitFor();
   await shoot('board-tools');
-  await board.getByRole('radio', { name: 'Column', exact: true }).click();
+  await board.getByRole('radio', { name: 'Stage', exact: true }).click();
   await board.getByRole('searchbox', { name: 'Filter tasks' }).fill('');
   await board.locator('[data-task-id]').nth(1).waitFor();
 
