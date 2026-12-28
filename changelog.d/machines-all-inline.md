@@ -1,0 +1,1 @@
+- The Machines list shows agents, projects and resource readings together. Press a machine's name to open its full page, or the quiet space in its row to see held readings and the existing actions without leaving the list. Update machines now sits beside Add a machine. The Health tab is now called All.

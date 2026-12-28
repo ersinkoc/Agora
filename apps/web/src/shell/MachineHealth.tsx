@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { useLanguage } from '../useLanguage';
 import { levelOf, machineHealth, nextCpuStreak, type CpuStreak, type HealthLevel, type HealthReason, type MachineHealth } from '../net/machineHealth';
@@ -78,7 +78,7 @@ export const HealthRing = memo(function HealthRing({ level, percent, summary, sh
 
 /** One machine's CPU, memory and fullest disk on one line, each a word, a value and a thin bar (the glance's figures, ADR-0136). The
  *  CPU's and the memory's bars take the tone of their reasons, so the words and the bars never disagree. */
-function Meters({ m, reasons = [] }: { m: MachineModel; reasons?: readonly HealthReason[] }) {
+export function MachineHealthMeters({ m, reasons = [] }: { m: MachineModel; reasons?: readonly HealthReason[] }) {
   const g = m.machine && glanceOf(m.machine);
   if (!g) return <span className="text-caption text-muted">{t('usage-machine-none')}</span>;
   const meter = (label: string, percent: number | undefined, tone = '') => percent === undefined ? null :
@@ -94,30 +94,31 @@ function Meters({ m, reasons = [] }: { m: MachineModel; reasons?: readonly Healt
 }
 
 /** A foldable group of machines, as the Agents list's groups are: a head with its name and count, a body of rows. */
-function Group({ id, label, count, open, onFold, children }: { id: string; label: string; count: number; open: boolean; onFold: () => void; children: ReactNode }) {
+function Group({ id, label, count, open, onFold, children, headless = false }: { id: string; label: string; count: number; open: boolean; onFold: () => void; children: ReactNode; headless?: boolean }) {
   if (count === 0) return null;
   return <section className="ide-group" data-health-group={id}>
-    <div className="ide-group__head flex items-center">
+    {!headless && <div className="ide-group__head flex items-center">
       <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={open} onClick={onFold}>
         <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${open ? 'rotate-90' : 'rtl:rotate-180'}`} />
         <span className="min-w-0 flex-1 truncate">{label}</span>
         <span className="text-xs font-normal text-muted">{count}</span>
       </button>
-    </div>
-    {open && <div className="ide-group__body">{children}</div>}
+    </div>}
+    {(open || headless) && <div className="ide-group__body">{children}</div>}
   </section>;
 }
 
 /** The second area while the ring is chosen. Machines in four groups so many of them stay readable: those that need a look (worst
  *  first, each with its reasons in words), those that are fine, those without figures, and those offline (folded at first, when last seen). A
  *  row opens its machine in Machines. */
-export function HealthSide({ health, machines, now, live, onOpenMachine, inMain = false }: {
+export function HealthSide({ health, machines, now, live, onOpenMachine, inMain = false, renderRow }: {
   health: MachineHealth; machines: readonly MachineModel[]; now: number;
   /** Machines' Health tab (ADR-0024 Amendment C, S3): the same groups in the main area, under the place's head, without the side's head and foot. */
   inMain?: boolean;
   /** The window hears from the hub: without it the figures are the last ones known, said as such, and no machine is marked online. */
   live: boolean;
   onOpenMachine: (id?: string) => void;
+  renderRow?: (machine: MachineModel, reasons: readonly HealthReason[]) => ReactNode;
 }) {
   const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['offline']));
   const fold = (id: string) => setFolded((f) => { const n = new Set(f); if (!n.delete(id)) n.add(id); return n; });
@@ -130,7 +131,9 @@ export function HealthSide({ health, machines, now, live, onOpenMachine, inMain 
   const fine = online.filter((m) => m.machine && !byMachine.has(m.id)).sort(byName);
   const missing = online.filter((m) => !m.machine).sort(byName);
   const offline = machines.filter((m) => !m.online).sort(byName);
-  const row = (m: MachineModel, body?: ReactNode) =>
+  const headless = !!renderRow && fine.length > 0 && fine.length === machines.length;
+  const row = (m: MachineModel, body?: ReactNode) => renderRow
+    ? <Fragment key={m.id}>{renderRow(m, byMachine.get(m.id) ?? [])}</Fragment> :
     <button key={m.id} type="button" className="ide-card machine-health-row" data-machine-health-row={m.id} onClick={() => onOpenMachine(m.id)}>
       <span className="machine-health-row__name"><span aria-hidden className={`shell-dot ${live && m.online ? 'shell-dot--on' : ''}`} /><b>{visible(m.name)}</b></span>
       {body}
@@ -140,22 +143,22 @@ export function HealthSide({ health, machines, now, live, onOpenMachine, inMain 
     <div className={`machine-health-side${inMain ? ' machine-health-side--main' : ''}`} data-machine-health-side={inMain ? 'main' : ''}>
       {!live ? <p className="m-0 px-1 text-caption text-muted" data-health-stale="">{t('machine-health-stale-note')}</p>
         : health.reasons.length === 0 && <p className="m-0 px-1 text-caption text-muted">{healthSummary(health)}</p>}
-      <Group id="attention" label={t('machine-health-group-attention')} count={attention.length} open={!folded.has('attention')} onFold={() => fold('attention')}>
+      <Group id="attention" label={t('machine-health-group-attention')} count={attention.length} open={!folded.has('attention')} onFold={() => fold('attention')} headless={headless}>
         {attention.map((m) => {
           const reasons = byMachine.get(m.id) ?? [];
           return row(m, <>
             <span className="machine-health-row__reasons">{reasons.map((r, i) => <span key={i} data-kind={r.kind}>{reasonText(r)}</span>)}</span>
-            <Meters m={m} reasons={reasons} />
+            <MachineHealthMeters m={m} reasons={reasons} />
           </>);
         })}
       </Group>
-      <Group id="fine" label={t('machine-health-group-fine')} count={fine.length} open={!folded.has('fine')} onFold={() => fold('fine')}>
-        {fine.map((m) => row(m, <Meters m={m} />))}
+      <Group id="fine" label={t('machine-health-group-fine')} count={fine.length} open={!folded.has('fine')} onFold={() => fold('fine')} headless={headless}>
+        {fine.map((m) => row(m, <MachineHealthMeters m={m} />))}
       </Group>
-      <Group id="missing" label={t('usage-machine-none')} count={missing.length} open={!folded.has('missing')} onFold={() => fold('missing')}>
+      <Group id="missing" label={t('usage-machine-none')} count={missing.length} open={!folded.has('missing')} onFold={() => fold('missing')} headless={headless}>
         {missing.map((m) => row(m))}
       </Group>
-      <Group id="offline" label={t('machine-health-group-offline')} count={offline.length} open={!folded.has('offline')} onFold={() => fold('offline')}>
+      <Group id="offline" label={t('machine-health-group-offline')} count={offline.length} open={!folded.has('offline')} onFold={() => fold('offline')} headless={headless}>
         {offline.map((m) => row(m, m.lastSeenMs > 0 && <span className="text-caption text-muted" data-last-seen="">{t('machine-last-seen', { when: ago(m.lastSeenMs, now) })}</span>))}
       </Group>
     </div>

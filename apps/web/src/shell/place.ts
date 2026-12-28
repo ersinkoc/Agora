@@ -26,6 +26,11 @@ export interface ShellNav {
 }
 
 /** What only the window can draw for a place: the panes (Agents' main area), a built-in panel by id, the Agents list. */
+export interface MachineListLayout {
+  readonly head: (fleetAction: ReactNode) => ReactNode;
+  readonly body?: (controls: (id: string, where: 'row' | 'expanded') => ReactNode) => ReactNode;
+}
+
 export interface ShellHost {
   /** The window's panes (terminals, conversations, tools), drawn only while Agents is the place. */
   readonly workspace: () => ReactNode;
@@ -46,6 +51,8 @@ export interface ShellHost {
    *  release, requests to join, standby). Undefined where the window has none. */
   readonly updateAllAgents?: ReactNode;
   readonly machine?: (id: string | undefined, part: MachinePart) => ReactNode;
+  /** All machines shares the existing action dialogs while the place draws its header and rows. */
+  readonly machineList?: (layout: MachineListLayout) => ReactNode;
 }
 
 /** One part of the header's breadcrumb after the place's name (t-3845): its words and, for every part but the last, where it leads. */

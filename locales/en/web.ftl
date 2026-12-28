@@ -7060,3 +7060,22 @@ agent-tasks-empty-none = Add a task in Projects, then give it to this agent.
 agent-tasks-offers = Waiting on the board
 agent-tasks-give = Give
 agent-tasks-give-label = Give to this agent: “{ $title }”
+
+# Machines, All: the local row and its door to the existing full machine page.
+machine-list-all = All
+machine-list-machine = Machine
+machine-list-now = Right now
+machine-list-toggle = Details for { $name }
+machine-list-all-agents = All agents ({ $count })
+machine-list-all-projects = Show all { $count } projects
+machine-list-jobs = { $count ->
+    [one] 1 job
+   *[other] { $count } jobs
+    }
+machine-list-uses-most = Uses the most now
+machine-list-about = About it
+machine-list-do-here = Do here
+machine-list-version = Version
+machine-list-link = Connection
+machine-list-permissions = Permissions and settings
+machine-list-away = Its agents may still be working. These are the last facts received.

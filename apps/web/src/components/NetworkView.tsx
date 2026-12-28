@@ -21,7 +21,7 @@ import { localNetworkHint, offerFor, updatable, updateErrorKey, type UpdateActio
 import { t } from '../i18n';
 import { countedAgents } from '../net/counts';
 import type { MenuItem } from '../layout/Menu';
-import { contextMenu } from '../layout/ContextMenu';
+import { contextMenu, openContextMenu } from '../layout/ContextMenu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { bytesLabel, diskAlerts, isOld, type MachineModel } from '../net/view';
@@ -34,10 +34,11 @@ import { keeperOlder, restartable } from '../net/nodeRestart';
 import { ForgetMachines } from './ForgetMachines';
 import { HelperGrants, type HelperGrant } from './HelperGrants';
 import { Icon } from './Icon';
-import { BrandMark, Button, Callout, ListRow, Pill, StatusPill } from './kit';
+import { BrandMark, Button, Callout, ListRow, Pill, StatusPill, Tooltip } from './kit';
 import { NoAskBadge } from './NoAskBadge';
 import { PairWindowControl, type PairingUi } from './Pairing';
 import type { MachinePart } from '../shell/machineItem';
+import type { MachineListLayout } from '../shell/place';
 import { PairRequest } from './PairRequest';
 import { MachinesReleaseLine } from './ReleaseNotice';
 import { RootStepLines, RootStepNotice } from './RootStep';
@@ -59,7 +60,7 @@ import { MachineTypingLine } from './MachineTyping';
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
 
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, confirmAddressFirst, agentUpdates, pauses }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, list, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, confirmAddressFirst, agentUpdates, pauses }: {
   /** ADR-0166 item 6 (t-5518 step 2): the owner's updates of the agents on a machine, run from here; absent, not offered. */
   agentUpdates?: AgentUpdates;
   /** With `focus`: only this part of the machine's details, under the Machines place's own head and tabs (no card head). */
@@ -68,6 +69,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
    *  release, what is left to do as administrator, requests to join, standby), with their dialogs; the place has its own head, Add and
    *  machine rows, so the intro, the hub's summary, the add steps and the cards are left out. */
   fleetLines?: boolean;
+  /** All reuses these dialogs and already-read offers; opening a row mounts no readers. */
+  list?: MachineListLayout;
   /** ADR-0073 Amendment A (t-6196): the owner's rename of a machine (the hub keeps it); the answer is the error code, or undefined. */
   rename?: (id: string, name: string) => Promise<string | undefined>;
   /** ADR-0019 Amendment D (t-6297, t-6340): the owner's restart of a machine's Agora (or HubRestartPlain); rejects with the refusal's code. */
@@ -192,16 +195,27 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
   const selected = all.find((m) => m.id === focus);
   const focusedOnline = selected?.online ? selected : undefined;
   const canAdd = owner ?? !!pairing;
-  return <div ref={view} tabIndex={-1} className={fleetLines ? 'machines machines--lines' : 'machines'}>
-    {!selected && <>
+  const cardActions = (m: MachineModel) => ({
+    onRename: rename ? () => setRenaming(m) : undefined,
+    onRestart: restart && restartable(m, hubCanPlainRestart) ? (opener?: HTMLElement) => setRestarting({ id: m.id, opener }) : undefined,
+    onPause: pauses && canAdd && m.online && m.capabilities?.includes(AGENTS_PAUSE_CAPABILITY) ? (opener?: HTMLElement) => setPausing({ id: m.id, opener }) : undefined,
+    onCleanUp: workspaces && canCleanWorkspaces(m) ? (opener?: HTMLElement) => setCleaning({ machine: m, opener }) : undefined,
+    updateTo: offers?.byMachine.get(m.id)?.version,
+    onUpdate: offers?.byMachine.has(m.id) ? (opener?: HTMLElement) => {
+      const offer = offers.byMachine.get(m.id);
+      if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion, opener });
+    } : undefined,
+  });
+  const fleetButton = offers && offers.byMachine.size > 1 && <Button onClick={(event) => setFleet({
+    opener: event.currentTarget,
+    entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
+    hubVersion: offers.hubVersion,
+  })}><Icon name="download" />{t('fleet-update-open')}</Button>;
+  const lines = !selected && <>
       <div className="machines__head">
         {/* t-11071: the intro keeps a readable width (16rem); the buttons wrap under it rather than squeezing it to a word a line. */}
         {!fleetLines && <p className="muted m-0 min-w-0 flex-[1_1_16rem]">{t('machines-intro')}</p>}
-        {offers && offers.byMachine.size > 1 && <Button onClick={(event) => setFleet({
-          opener: event.currentTarget,
-          entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
-          hubVersion: offers.hubVersion,
-        })}><Icon name="download" />{t('fleet-update-open')}</Button>}
+        {!list && fleetButton}
         {!fleetLines && agentUpdates && linkLive && <UpdateAllAgentsButton machines={all.filter((m) => m.online)} updates={agentUpdates} />}
         {canAdd && !fleetLines && <Button variant="primary" aria-expanded={adding} aria-controls="machines-add" onClick={() => (adding ? setAdding(false) : add())}><Icon name="plus" />{t('machines-add')}</Button>}
       </div>
@@ -243,16 +257,20 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       <StandbyWarning machines={machines} />
       <AutoTakeoverStrip machines={machines} now={now} onSet={opener => setAutoTakeover({ off: false, opener })} onOff={opener => setAutoTakeover({ off: true, opener })} />
 
-    </>}
+    </>;
+  return <div ref={view} tabIndex={-1} className={list ? 'machines machines--list' : fleetLines ? 'machines machines--lines' : 'machines'}>
+    {list?.head(fleetButton)}
+    {list ? <div className="machines machines--lines">{lines}</div> : lines}
+    {list?.body?.((id, where) => {
+      const m = all.find((machine) => machine.id === id);
+      return m && <MachineListActions m={m} where={where} acts={{ ...cardActions(m), onStart, onNewTerminal }}
+        onForget={onForget ? (opener) => setForgetting({ list: [m], cleanup: false, opener }) : undefined} />;
+    })}
     {!fleetLines && <ul className={selected ? 'm-0 grid list-none p-0' : 'machines__grid'}>
       {(selected ? [selected] : machines).map((m) => <li key={m.id}>
         <MachineCard m={m} now={now} focused={focus === m.id} part={focus === m.id ? part : undefined} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={canAdd} confirmAddressFirst={confirmAddressFirst} linkLive={linkLive} hubMachineName={all.find((x) => x.id === hubHome)?.name}
           onForget={onForget ? opener => setForgetting({ list: [m], cleanup: false, opener }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
-          onRename={rename ? () => setRenaming(m) : undefined}
-          pauses={pauses} onPause={pauses && canAdd && m.online && m.capabilities?.includes(AGENTS_PAUSE_CAPABILITY) ? opener => setPausing({ id: m.id, opener }) : undefined}
-          onRestart={restart && restartable(m, hubCanPlainRestart) ? opener => setRestarting({ id: m.id, opener }) : undefined}
-          onCleanUp={workspaces && canCleanWorkspaces(m) ? opener => setCleaning({ machine: m, opener }) : undefined}
-          updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? opener => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion, opener }); } : undefined}
+          {...cardActions(m)} pauses={pauses}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
           takeOverItems={takeOverItems(m, takeOver, setTakingOver)}
           onStartGrant={(ask, reload) => setStarting({ ask, reload })}
@@ -309,14 +327,41 @@ function Stat({ value, label, needs }: { value: ReactNode; label: string; needs?
 
 /** What a machine's menus can do; each is offered only where the window has it. */
 export interface MachineActs {
-  onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
+  onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: (opener?: HTMLElement) => void;
   /** ADR-0073 Amendment A (t-6196): the owner gives the machine a name of their own. */
   onRename?: () => void;
-  updateTo?: string; onUpdate?: () => void; takeOver?: MenuItem[];
+  updateTo?: string; onUpdate?: (opener?: HTMLElement) => void; takeOver?: MenuItem[];
   /** ADR-0019 Amendment D (t-6297): the owner restarts the machine's Agora (online, and it takes a restart from the window). */
-  onRestart?: () => void;
+  onRestart?: (opener?: HTMLElement) => void;
   /** ADR-0210: pausing all agents of the machine before a restart. */
-  onPause?: () => void;
+  onPause?: (opener?: HTMLElement) => void;
+}
+/** Buttons only: no grant/resource readers are mounted by an inline row. The parent owns every existing question. */
+function MachineListActions({ m, where, acts: a, onForget }: { m: MachineModel; where: 'row' | 'expanded'; acts: MachineActs; onForget?: (opener: HTMLElement) => void }) {
+  if (where === 'row') return <div className="machine-list__actions">
+    {m.online && a.onStart && <Tooltip text={t('machine-start-here')}><Button size="sm" data-machine-list-start onClick={() => a.onStart?.(m.id)}><Icon name="plus" /><span className="machine-list__start-label">{t('machine-start-here')}</span></Button></Tooltip>}
+    <Button size="sm" variant="ghost" aria-label={t('machine-more', { name: visible(m.name) })} aria-haspopup="menu"
+      onClick={(event) => {
+        const button = event.currentTarget;
+        const rect = button.getBoundingClientRect();
+        const items = machineMenuItems(m, { ...a,
+          onUpdate: a.onUpdate && (() => a.onUpdate?.(button)),
+          onRestart: a.onRestart && (() => a.onRestart?.(button)),
+          onPause: a.onPause && (() => a.onPause?.(button)),
+          onCleanUp: a.onCleanUp && (() => a.onCleanUp?.(button)),
+        });
+        if (!m.online && onForget) items.push({ label: t('forget-machine-action'), danger: true, run: () => onForget(button) });
+        openContextMenu(t('machine-more', { name: visible(m.name) }), items, rect.right, rect.bottom, button);
+      }}><Icon name="more" /></Button>
+  </div>;
+  return <div className="machine-list__commands">
+    {m.online && a.onNewTerminal && <Button size="sm" onClick={() => a.onNewTerminal?.(m.id)}><Icon name="terminal" />{t('machine-new-terminal')}</Button>}
+    {m.online && a.onUpdate && a.updateTo && <Button size="sm" onClick={(e) => a.onUpdate?.(e.currentTarget)}><Icon name="download" />{t('machine-update-menu', { version: a.updateTo })}</Button>}
+    {m.online && a.onPause && <Button size="sm" onClick={(e) => a.onPause?.(e.currentTarget)}><Icon name="clock" />{t('pause-menu')}</Button>}
+    {m.online && a.onRestart && <Button size="sm" data-machine-list-restart onClick={(e) => a.onRestart?.(e.currentTarget)}><Icon name="refresh" />{t('machine-restart-menu')}</Button>}
+    {m.online && a.onCleanUp && <Button size="sm" onClick={(e) => a.onCleanUp?.(e.currentTarget)}><Icon name="stack" />{t('machine-clean-up')}</Button>}
+    <a className="kit-btn kit-btn--sm" href={`${machinesHash(m.id)}/permissions`}>{t('machine-list-permissions')}<Icon name="chevron" /></a>
+  </div>;
 }
 /** A machine card's ⋯: Copy machine ID, Agent settings, then what the window can do there (clean up, update, take over). */
 export function machineMoreItems(m: MachineModel, a: MachineActs): MenuItem[] {

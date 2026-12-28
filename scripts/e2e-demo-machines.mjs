@@ -29,12 +29,13 @@ try {
       await ctx.close();
     }
   }
-  // t-12446: the update demo supplies a real fleet line above the tabs. Exercise both optional blocks independently.
-  for (const [width, height] of [[1440, 900], [1024, 700], [1024, 420], [390, 844]]) {
+  // Keep the plain update demo too. All now puts Update all in the header, so its optional notice area may be empty.
+  // A real kept-release notice exercises showing/hiding that area independently of the tabs and Add steps.
+  for (const withNotice of [false, true]) for (const [width, height] of [[1440, 900], [1024, 700], [1024, 420], [390, 844]]) {
     const phone = width === 390;
     const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, isMobile: phone });
     page.setDefaultTimeout(10000);
-    await page.goto(`${base}?demo-update&demo-lan#/machines/map`);
+    await page.goto(`${base}?demo-update&demo-lan${withNotice ? '&demo-release=ready' : ''}#/machines/map`);
     if (phone) {
       // t-12473: on a phone the map's address opens the flat map in the Office's place; it has no All machines tabs.
       await page.locator('.phone-office .fleet-map-frame').waitFor();
@@ -52,7 +53,14 @@ try {
           await page.locator(`main .kit-tabs [data-tab="${tab}"]`).click();
           await page.locator(`[data-machines-tab="${tab}"]`).waitFor();
           if ((await add.getAttribute('aria-expanded') === 'true') !== open) await add.click();
-          await page.locator('main .machines--lines').evaluate((el, show) => { el.style.display = show ? '' : 'none'; }, lines);
+          const notices = page.locator('main .machines--lines');
+          await notices.evaluate(el => { el.style.display = ''; });
+          const naturalLines = await notices.evaluate(el => !!el.offsetHeight);
+          if (withNotice) {
+            assert.ok(naturalLines, 'the real kept-release notice must occupy its own row');
+            await notices.locator('[data-release=ready]').waitFor();
+          }
+          await notices.evaluate((el, show) => { el.style.display = show ? '' : 'none'; }, lines);
           await page.evaluate(() => document.fonts.ready);
           if (tab === 'map') {
             await page.locator('main [data-machines-tab] [data-office-views] [role=radio]').last().click();
@@ -73,14 +81,14 @@ try {
               gap: frame && Math.round(main.getBoundingClientRect().bottom - frame.getBoundingClientRect().bottom),
               min: parseFloat(getComputedStyle(document.documentElement).fontSize) * 17, map: frame?.querySelector('.fleet-map').offsetHeight };
           });
-          sizes.push(size);
+          sizes.push({ ...size, naturalLines });
           const capture = async (name) => {
             if (!process.env.AGORA_SCREENSHOTS || !lines) return;
             await page.locator('main').evaluate((main) => { main.firstElementChild.scrollTop = 0; });
             for (const colorScheme of ['light', 'dark']) {
               await page.emulateMedia({ colorScheme });
               await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
-              await page.screenshot({ path: join(process.env.AGORA_SCREENSHOTS, `${name}-${width}-${height}-${open}-${colorScheme}.png`), animations: 'disabled' });
+              await page.screenshot({ path: join(process.env.AGORA_SCREENSHOTS, `${name}-${withNotice ? 'release' : 'plain'}-${width}-${height}-${open}-${colorScheme}.png`), animations: 'disabled' });
             }
           };
           if (tab !== 'plans') await capture(tab);
@@ -98,9 +106,9 @@ try {
             await page.locator('main [data-machines-tab] [data-office-views] [role=radio]').last().click();
           }
         }
-        const label = `${width}x${height} add=${open} lines=${lines}`;
+        const label = `${width}x${height} notice=${withNotice} add=${open} lines=${lines}`;
         const map = sizes[2];
-        if (!sizes.every((s) => s.height === map.height && s.position.every((v, i) => Math.abs(v - map.position[i]) <= 1) && s.open === open && s.lines === lines)
+        if (!sizes.every((s) => s.height === map.height && s.position.every((v, i) => Math.abs(v - map.position[i]) <= 1) && s.open === open && s.lines === (lines && s.naturalLines))
           || Math.abs(map.inset - sizes[0].inset) > 1 || Math.abs(map.gap) > 1 || !(map.map >= map.min) || (height === 420 && open && !map.scroll)) {
           failures.push(`${label}: ${JSON.stringify(sizes)}`);
         }

@@ -113,17 +113,24 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   the crumb (t-4270) and in its title with its task count, its bar holding only the search (t-4357); its columns sit on the main area's surface as titled groups with no frame (a head with its hairline, the columns parted by space; in Nightfall each column is a faint tinted surface, the card tone at a quarter over the canvas, with no frame and no head hairline, ADR-0024 Amendment D slice N2e-4, and both come back with more contrast or forced colours), and its tasks are Home's cards (ADR-0024 Amendment B S5; high contrast brings the frames back), and All projects every board with the ones other people write; Team chat shows the chosen room's,
   conversation's or agent's messages under its head, oldest first, with the composer under them (t-4360; its head's title is the page title's size and wraps to two lines rather than cut the name, and an open message's head and its actions are one block under one hairline, its thread's rows parted by tone: ADR-0024 Amendment B S5); Changes is today's panel under a head ("Changes · 2 agents · 5 files", the chosen project by its name; t-4422), each agent's or shared folder's change one of Home's cards holding its row and its files (ADR-0024 Amendment B S5; the right sidebar's Changes tab keeps plain rows), and Office is
   today's panel. Machines starts with a head ("Machines · 2 of 3 online", or the chosen machine with its system, its state and how many
-  agents run there). All machines puts **Update all agents** beside **Add a machine** in its heading, stacking the two when
-  space is short. On a phone the machine card gives **Manage** a full line above **Start an agent here** and **New terminal**.
+  agents run there). All machines puts **Update machines…**, **Update all agents** and **Add a machine** together in its heading,
+  wrapping when space is short. On a phone the machine card gives **Manage** a full line above **Start an agent here** and **New terminal**.
   All machines (ADR-0024 Amendment C, S3) then shows the lines about every machine the Machines page
   had above its cards (Update all, the release line, what is left to do as administrator, requests to join,
-  standby), and three tabs: **Health** (Machine health's groups:
-  needs a look, fine, no figures, offline; a row opens its machine), **Plans** (Usage's All plans) and **Map** (the map, flat or 3D by its
+  standby), and three tabs: **All**, **Plans** (Usage's All plans) and **Map** (the map, flat or 3D by its
   own switch); a chosen machine has **Overview** (its resources and agents), **Updates** (update, restart, workspaces cleanup, agents'
   updates, forget), **Permissions** (flow, typing, take over, helpers) and **Settings** last (name, ID, agent settings, frame colour),
   each drawn by the same parts as the old Manage page, with its dialogs. The item is the machine's id then its tab (`<id>/updates`;
-  Overview is the id alone), or All machines' tab (`plans`, `map`; Health is none); the address is `#/machines/` and that item, one
-  module for both (`shell/machineItem.ts`). A place host without the machine parts (`ShellHost.machine`)
+  Overview is the id alone), or All machines' tab (`plans`, `map`; All is none); the address is `#/machines/` and that item, one
+  module for both (`shell/machineItem.ts`). **All** keeps Machine health's needs-a-look, fine, no-figures and offline groups; only a
+  sole fine group has no heading. Its rows show the machine's linked name, system and short last-heard time (the full wording remains in the
+  tooltip and for screen readers), agents, up to two projects and CPU, memory and disk. Five machines fit at 1440 × 900 with every
+  inline detail closed. The name opens the complete machine page with one press. Blank row space is a separate keyboard disclosure:
+  it shows up to three agents using the most CPU, their held readings, all projects, version, connection and the existing action
+  buttons. **+N** projects opens that same detail; **All agents** opens the full table. Disclosure makes no new request. Update,
+  pause, restart and cleanup keep their existing questions and conditions; **More** keeps the existing menu and an offline machine's
+  Forget question. Narrow windows stack the columns; the phone keeps its machine page. A host with machine parts but without the
+  optional `ShellHost.machineList` keeps the previous Health rows. A place host without the machine parts (`ShellHost.machine`)
   lists one machine per row, each one of Home's cards (ADR-0024 Amendment B S5) (the one chosen in its second area alone) (the hub's first, then a standby, then online before offline), its facts and gauges at
   the start and its open projects, agents and terminals at the end, with Manage opening its page. Usage's All plans starts with the online plan closest to its limit, its fullest fresh window and reset time,
   and the agent with the most reported tokens since each agent started. A missing reading leaves that summary out. At 80% a plan

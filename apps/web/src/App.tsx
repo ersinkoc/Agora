@@ -2080,6 +2080,7 @@ export function App() {
   const machineHost: ShellHost['machine'] = (id, part) => (id === undefined
     ? <NetworkView {...machinesProps} hubName={window.location.host} fleetLines />
     : <NetworkView {...machinesProps} hubName={window.location.host} focus={id} part={part} />);
+  const machineListHost: ShellHost['machineList'] = list => <NetworkView {...machinesProps} hubName={window.location.host} fleetLines list={list} />;
   const settingsHost: SettingsHost = {
     openFlow: openSettingsFlow,
     openUpdates: () => go('#/machines'),
@@ -2194,7 +2195,7 @@ export function App() {
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}
-          projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} machine={machineHost}
+          projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} machine={machineHost} machineList={machineListHost}
           updateAllAgents={agentUpdates && machinesProps.live && <UpdateAllAgentsButton machines={machinesProps.machines.filter((m) => m.online)} updates={agentUpdates} />}
           initialProjectAddress={address?.place === 'board' ? address : undefined} />}
     </PhonePlaces>

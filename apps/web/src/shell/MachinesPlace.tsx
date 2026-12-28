@@ -27,6 +27,7 @@ import { machinesHash } from '../net/paletteExtras';
 import { MainHead } from './mainHead';
 import { HealthSide, useMachineHealth } from './MachineHealth';
 import { MachinesPlans } from './places/usage';
+import { MachinesList } from './MachinesList';
 
 export type MachineRole = 'hub' | 'standby' | 'machine';
 export const machineRole = (m: Pick<MachineModel, 'hubLocal' | 'following'>): MachineRole => (m.hubLocal ? 'hub' : m.following ? 'standby' : 'machine');
@@ -123,7 +124,7 @@ function useAddMachine({ state, actions }: Pick<PlaceProps, 'state' | 'actions'>
 }
 
 // All machines' tabs (ADR-0024 Amendment C, S3) and a machine's item: shell/machineItem.ts, which the address reads too.
-const ALL_KEYS: Record<AllMachinesTab, string> = { health: 'machine-tab-health', plans: 'shell-usage-plans', map: 'map-panel' };
+const ALL_KEYS: Record<AllMachinesTab, string> = { health: 'machine-list-all', plans: 'shell-usage-plans', map: 'map-panel' };
 
 const PART_KEYS = MACHINE_PART_KEYS;
 
@@ -146,21 +147,24 @@ function MachineDetail({ m, part, state, nav, host }: { m: MachineModel; part: M
 
 // All machines (ADR-0024 Amendment C, S3): their Health (needs a look, fine, offline), their Plans (Usage's All plans) and the Map, as
 // tabs under one head; a machine's own figures are its Overview.
-function AllMachines({ tab, state, nav, host, head }: { tab: AllMachinesTab; head: ReactNode } & Pick<PlaceProps, 'state' | 'nav' | 'host'>) {
+function AllMachines({ tab, state, nav, host, head }: { tab: AllMachinesTab; head: (fleetAction: ReactNode) => ReactNode } & Pick<PlaceProps, 'state' | 'nav' | 'host'>) {
   const health = useMachineHealth(state.machines);
+  const tabs = <DetailTabs label={t('shell-all-machines')} current={tab} onSelect={(x) => nav.go('machines', x === 'health' ? undefined : x)}
+    tabs={ALL_TABS.map((x) => ({ id: x, label: t(x === 'health' && !host.machineList ? 'machine-tab-health' : ALL_KEYS[x]) }))} />;
   return (
-    <div className={tab === 'map' ? 'shell-machines-mapped' : 'shell-scroll'}>
+    <div className={tab === 'map' ? 'shell-machines-mapped' : 'shell-scroll shell-machines-all'}>
       <div className={tab === 'map' ? 'shell-scroll' : 'contents'}>
-        {head}
-        {host.machine?.(undefined, 'overview')}
-        <DetailTabs label={t('shell-all-machines')} current={tab} onSelect={(x) => nav.go('machines', x === 'health' ? undefined : x)}
-          tabs={ALL_TABS.map((x) => ({ id: x, label: t(ALL_KEYS[x]) }))} />
+        {host.machineList ? host.machineList({ head, body: tab === 'health' ? controls => <>{tabs}<div className="shell-machines-tab" data-machines-tab="health">
+          <MachinesList machines={state.machines} fleet={state.fleet} health={health} now={state.now} live={state.link === 'live'} controls={controls} onOpenMachine={id => nav.go('machines', id)} />
+        </div></> : undefined }) : <>{head(undefined)}{host.machine?.(undefined, 'overview')}</>}
+        {(tab !== 'health' || !host.machineList) && tabs}
       </div>
-      <div className="shell-machines-tab" data-machines-tab={tab}>
-        {tab === 'health' ? <HealthSide inMain health={health} machines={state.machines} now={state.now} live={state.link === 'live'} onOpenMachine={(id) => nav.go('machines', id)} />
-          : tab === 'plans' ? <MachinesPlans fleet={state.fleet} machines={state.machines} />
-          : host.panel('map')}
-      </div>
+      {tab === 'health' && !host.machineList && <div className="shell-machines-tab" data-machines-tab="health">
+        <HealthSide health={health} machines={state.machines} now={state.now} live={state.link === 'live'} inMain onOpenMachine={id => nav.go('machines', id)} />
+      </div>}
+      {tab !== 'health' && <div className="shell-machines-tab" data-machines-tab={tab}>
+        {tab === 'plans' ? <MachinesPlans fleet={state.fleet} machines={state.machines} /> : host.panel('map')}
+      </div>}
     </div>
   );
 }
@@ -177,7 +181,7 @@ function MachinesMain({ state, actions, nav, host }: PlaceProps) {
   // With the machines' own parts at hand, All machines is its tabs; a window without them keeps the rows.
   if (host?.machine && all.length > 0) {
     return <AllMachines tab={at.all ?? 'health'} state={state} nav={nav} host={host}
-      head={<><MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={<span className="shell-machine-actions">{host.updateAllAgents}{add.button}</span>} />{add.steps}</>} />;
+      head={(fleetAction) => <><MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={<span className="shell-machine-actions">{fleetAction}{host.updateAllAgents}{add.button}</span>} />{add.steps}</>} />;
   }
   if (list.length === 0) return <div className="shell-scroll"><EmptyState icon="machine" title={t('shell-machines-empty')} line={t('shell-machines-empty-hint')} action={add.button} />{add.steps}</div>;
   // t-4422: "Machines · 2 of 3 online", or the chosen machine with its state (how many agents run there, or offline).

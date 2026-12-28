@@ -6561,3 +6561,19 @@ agent-tasks-empty-none = Projeler'de bir görev ekleyin, sonra bu ajana verin.
 agent-tasks-offers = Projenin bekleyen görevleri
 agent-tasks-give = Ver
 agent-tasks-give-label = Bu ajana ver: “{ $title }”
+
+# Makineler: yerinde açılan satır ve mevcut tam makine sayfası.
+machine-list-all = Tümü
+machine-list-machine = Makine
+machine-list-now = Şu anda
+machine-list-toggle = { $name } ayrıntıları
+machine-list-all-agents = Tüm ajanlar ({ $count })
+machine-list-all-projects = { $count } projenin tümünü göster
+machine-list-jobs = { $count } iş
+machine-list-uses-most = Şu anda en çok kullanan
+machine-list-about = Bu makine
+machine-list-do-here = Burada yap
+machine-list-version = Sürüm
+machine-list-link = Bağlantı
+machine-list-permissions = İzinler ve ayarlar
+machine-list-away = Ajanları çalışmayı sürdürüyor olabilir. Son alınan bilgiler gösteriliyor.

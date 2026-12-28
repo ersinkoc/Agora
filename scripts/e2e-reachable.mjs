@@ -69,8 +69,10 @@ try {
       if (!['window', 'gallery'].includes(s.demoPage)) throw new Error('unknown machine demo page');
       const hash = s.demoPage === 'gallery' ? '#/gallery' : '#/demo';
       // The gallery is prepared at window boot. Enter it as its own address, not inside the demo's in-memory navigation.
-      if (new URL(page.url()).hash !== hash || !new URL(page.url()).searchParams.has('demo-machines')) {
+      if (s.resetDemo || new URL(page.url()).hash !== hash || !new URL(page.url()).searchParams.has('demo-machines')) {
         await page.goto(`${origin}/?${demoQuery}&reachable-machine-page=${s.demoPage}${hash}`);
+        // Navigating to the same fragment may preserve the document and local disclosure state.
+        if (s.resetDemo) await page.reload();
         if (s.demoPage === 'gallery') await page.locator('[data-machines]').first().waitFor();
         else await page.locator('nav.shell-bar').waitFor();
       }
@@ -99,6 +101,55 @@ try {
       }
     } else if (s.place) await goPlace(page, s.place);
     else if (s.waitFor) return page.locator(s.waitFor).waitFor({ state: 'visible', ...(s.wait ? { timeout: s.wait } : {}) });
+    else if (s.hover) {
+      await page.mouse.move(0, 0);
+      await page.locator(s.hover).locator('visible=true').first().hover();
+    }
+    else if (s.dragText) {
+      const box = await page.locator(s.dragText).locator('visible=true').first().boundingBox();
+      if (!box || box.width < 5) throw new Error('Missing selectable text');
+      await page.mouse.move(box.x + 1, box.y + box.height / 2);
+      await page.mouse.down();
+      try { await page.mouse.move(box.x + box.width - 1, box.y + box.height / 2, { steps: 12 }); }
+      finally { await page.mouse.up(); }
+      if (!await page.evaluate(() => window.getSelection()?.toString().trim())) throw new Error('No text was selected');
+    }
+    else if (s.narrowMachineProjects || s.machineProjectMore) {
+      const viewport = page.viewportSize();
+      const sidebar = page.locator('[data-sidebar-switch]').locator('visible=true').first();
+      const reopen = await sidebar.getAttribute('aria-pressed') === 'true';
+      try {
+        if (reopen) await sidebar.click();
+        if (s.narrowMachineProjects) await page.setViewportSize({ width: 1100, height: 900 });
+        const row = page.locator('[data-machine-health-row=laptop]');
+        if (s.narrowMachineProjects) {
+          if (await row.locator('.machine-list__projects').isVisible()) throw new Error('Narrow project summary was expected to fold');
+          await row.locator('.machine-list__chevron').click();
+        } else await row.locator('.machine-list__projects button').click();
+        const projects = row.locator('[data-machine-inline] .machine-list__all-projects');
+        await projects.waitFor(); await projects.scrollIntoViewIfNeeded();
+        if (await projects.locator('.machine-list__project').count() < 3) throw new Error('Not all sample projects reached the inline detail');
+      } finally {
+        if (viewport) await page.setViewportSize(viewport);
+        if (reopen) await sidebar.click();
+      }
+    }
+    else if (s.machineColumns) {
+      await page.locator('main [data-machine-list] .machine-list__columns').waitFor();
+      await page.evaluate(() => {
+        const fields = ['identity', 'agents', 'projects', 'figures', 'actions'];
+        const headers = [...document.querySelector('.machine-list__columns').children];
+        for (const [i, field] of fields.entries()) {
+          const header = headers[i];
+          if (getComputedStyle(header).display === 'none') continue;
+          for (const id of ['laptop', 'winpc']) {
+            const cell = document.querySelector(`[data-machine-health-row="${id}"] .machine-list__${field}`);
+            if (!cell || !cell.getBoundingClientRect().width) throw new Error(`Missing ${id} ${field}`);
+            if (Math.abs(header.getBoundingClientRect().x - cell.getBoundingClientRect().x) > .5) throw new Error(`Unaligned ${id} ${field}`);
+          }
+        }
+      });
+    }
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
     else if (s.follow) {
       const link = page.locator(s.follow).locator('visible=true').first();

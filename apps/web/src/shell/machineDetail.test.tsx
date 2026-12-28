@@ -12,6 +12,7 @@ import type { HostActions } from '../layout/builtinPanels';
 import type { MachineModel } from '../net/view';
 import { machineItem, type MachinePart } from './machineItem';
 import { NetworkView } from '../components/NetworkView';
+import type { PairingUi } from '../components/Pairing';
 import { PLACES } from './places';
 import { Shell } from './Shell';
 import type { PlaceProps, ShellHost } from './place';
@@ -32,9 +33,9 @@ afterEach(() => {
 });
 
 const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals: [], attention: [], changed: [], messages: [], boards: [], projects: [], now: Date.now(), link: 'live' };
-const draw = (item: string | undefined, machine?: ShellHost['machine'], go = vi.fn(), updateAllAgents?: ShellHost['updateAllAgents']) => {
+const draw = (item: string | undefined, machine?: ShellHost['machine'], go = vi.fn(), updateAllAgents?: ShellHost['updateAllAgents'], machineList?: ShellHost['machineList']) => {
   const props: PlaceProps = { state, sources: {}, actions: { openAgent: () => {} } as unknown as HostActions, nav: { place: 'machines', item, go },
-    host: { workspace: () => null, panel: () => null, agentList: () => null, ...(machine ? { machine, updateAllAgents } : {}) } };
+    host: { workspace: () => null, panel: () => null, agentList: () => null, ...(machine ? { machine, machineList, updateAllAgents } : {}) } };
   act(() => root.render(<Shell places={PLACES} props={props} start={null} end={null} onSide={() => {}} />));
   return go;
 };
@@ -85,6 +86,15 @@ describe('a machine’s details in the Machines place', () => {
 });
 
 describe('All machines in the Machines place', () => {
+  it('uses the All list seam while retaining the fleet action in the same header', () => {
+    const machine = vi.fn(() => null);
+    const machineList: ShellHost['machineList'] = layout => <>{layout.head(<button data-test-fleet>Update machines</button>)}{layout.body?.(() => null)}</>;
+    draw(undefined, machine, vi.fn(), undefined, machineList);
+    expect(tabs().map(t => t.textContent)).toEqual(['All', 'Plans', 'Map']);
+    expect(host.querySelectorAll('main .shell-main-head [data-test-fleet]')).toHaveLength(1);
+    expect(host.querySelector('main [data-machine-list] [data-machine-page]')).not.toBeNull();
+    expect(machine).not.toHaveBeenCalled();
+  });
   it('has Health, Plans and Map as tabs under one head, Health first', () => {
     const go = draw(undefined, () => null);
     expect(tabs().map((t) => t.textContent)).toEqual(['Health', 'Plans', 'Map']);
@@ -134,4 +144,31 @@ describe('one part of a machine’s details, as the window draws it', () => {
     expect(host.querySelector('[data-part="overview"] p.text-muted')?.textContent).not.toBe('');
     expect(host.querySelector('[data-part="overview"]')?.getAttribute('aria-label')).toBe(demoMachines.find((m) => m.id === 'build')?.name);
   });
+});
+
+
+it('preserves a pending browser trust choice across All, Map and Plans', async () => {
+  const onAnswer = vi.fn(async () => 'ok' as const);
+  const pairing: PairingUi = {
+    cards: [{ id: 'm7-pending-browser', pairId: new Uint8Array([1]), kind: 'browser', name: 'Pending browser',
+      address: '127.0.0.1', number: '123456', expiresMs: state.now + 3_600_000,
+      device: { deviceId: 'm7-browser', name: 'Browser', publicKey: new Uint8Array(32).fill(1) } }],
+    recent: [], offline: false, canTrust: true, onAnswer,
+  };
+  const machineList: ShellHost['machineList'] = layout => <NetworkView machines={state.machines} agents={state.fleet}
+    hubName="hub" now={state.now} owner fleetLines pairing={pairing} list={layout} />;
+  const machine: ShellHost['machine'] = () => null;
+  const go = vi.fn();
+  draw(undefined, machine, go, undefined, machineList);
+  // The actual card computes the public device fingerprint before offering the trust choice.
+  await vi.waitFor(() => expect(host.querySelector('main input[type=checkbox]')).not.toBeNull());
+  const trust = host.querySelector<HTMLInputElement>('main input[type=checkbox]')!;
+  expect(trust).not.toBeNull(); expect(trust.checked).toBe(false);
+  act(() => trust.click()); expect(trust.checked).toBe(true);
+  for (const item of ['map', 'plans', undefined]) {
+    draw(item, machine, go, undefined, machineList);
+    expect(host.querySelector('main input[type=checkbox]')).toBe(trust);
+    expect(trust.checked).toBe(true);
+  }
+  expect(onAnswer).not.toHaveBeenCalled();
 });
