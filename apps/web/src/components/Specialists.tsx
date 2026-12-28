@@ -22,7 +22,7 @@ type Catalogue = agora.v1.SpecialistCatalogue.$Properties;
 type Definition = agora.v1.SpecialistDefinition.$Properties;
 type Request = agora.v1.SpecialistRequest.$Properties;
 type Props = { project: string; node: string; version: string; rows: TeamRow<AgentTileModel>[]; send: NonNullable<TeamSource['send']> };
-const field = 'rounded-m border border-edge bg-surface-0 p-2 text-sm text-ink min-w-0';
+const field = 'rounded-s border border-input-line bg-input p-2 text-sm text-input-ink min-w-0';
 
 
 type Answer = 'saved' | 'refused' | 'uncertain';

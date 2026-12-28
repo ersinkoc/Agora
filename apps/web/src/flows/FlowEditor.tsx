@@ -23,7 +23,8 @@ const laneStep = (lanes: number, hasCap: boolean) => (hasCap && lanes > 1 ? CAP_
 /** A gutter's width: as many lanes as its arcs use and one more, or none (the steps keep the room, which a phone needs). */
 const gutterOf = (lanes: number, hasCap: boolean) => (lanes === 0 ? 0 : laneStep(lanes, hasCap) * (Math.min(lanes, LANES) + 1));
 
-const FIELD_CLASS = 'min-h-9 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm pointer-coarse:min-h-11';
+// A field's ground, line and corners are the window's own (parts/base.css); here only its size.
+const FIELD_CLASS = 'min-h-9 min-w-0 px-2 text-sm pointer-coarse:min-h-11';
 
 /** Whether a flow's text holds a TOML comment (a `#` outside every string), which a change in the editor does not keep. */
 export function hasComment(text: string): boolean {

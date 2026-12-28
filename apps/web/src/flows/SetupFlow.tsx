@@ -656,7 +656,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
                   const selected = p.binding && 'agent' in p.binding ? p.binding.agent : undefined;
                   return <div key={p.slot} className="flow-part" data-flow-part={p.slot}>
                     <span className="text-sm">{slotWord(p.slot)}</span>
-                    <select className="min-h-9 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm pointer-coarse:min-h-11" value={bindingValue(p.binding)} disabled={locked || !flow}
+                    <select className="min-h-9 min-w-0 px-2 text-sm pointer-coarse:min-h-11" value={bindingValue(p.binding)} disabled={locked || !flow}
                       aria-label={t('flow-part-choose', { part: slotWord(p.slot) })} ref={(el) => { if (el) selects.current.set(p.slot, el); }}
                       onChange={(e) => choose(p.slot, e.target.value)}>
                       <option value="">{t('flow-part-unbound')}</option>
@@ -924,7 +924,7 @@ function Limit({ label, value, values, disabled, onChange, data, word }: {
   const all = values.includes(value) ? values : [...values, value].sort((a, b) => a - b);
   return <label className="flow-limit" htmlFor={id}>
     <span className="text-caption text-muted">{label}</span>
-    <select id={id} className="min-h-9 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm pointer-coarse:min-h-11" value={value} disabled={disabled} data-flow-limit={data}
+    <select id={id} className="min-h-9 min-w-0 px-2 text-sm pointer-coarse:min-h-11" value={value} disabled={disabled} data-flow-limit={data}
       onChange={(e) => onChange(Number(e.target.value))}>{all.map((v) => <option key={v} value={v}>{word ? word(v) : v}</option>)}</select>
   </label>;
 }
