@@ -1,0 +1,1 @@
+- Home shows requests to join in the same order as the side list, alongside the other requests.

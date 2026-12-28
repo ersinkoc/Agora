@@ -14,7 +14,6 @@ import { BoardReview, BoardReviewContext, reviewMayDecide } from '../components/
 import { Details } from '../components/Inspector';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { Button } from '../components/kit';
-import { PairCards } from '../components/Pairing';
 import { requestShown, useAnswerGuard } from '../components/useAnswerGuard';
 import { FleetConsole } from '../components/FleetConsole';
 import { FlowEndCards } from '../components/FlowEndCard';
@@ -175,16 +174,19 @@ function ReviewDetail({ entry: { board, task } }: { entry: ReviewEntry }) {
 function HomeAsks({ p, lists }: { p: PlaceProps; lists: ReturnType<typeof useHomeLists> }) {
   const { needs, reviews, unread } = lists;
   const { state, actions, nav } = p;
-  const approvals = needs.flatMap((it) => (it.kind === 'approval' ? [it.approval] : []));
-  const waiting = needs.flatMap((it) => (it.kind === 'agent' ? [it.agent] : []));
-  const agentOf = (id: string | undefined) => (id ? state.fleet.find((a) => a.id === id) : undefined);
+  const approvalIds = needs.flatMap(it => it.kind === 'approval' ? [it.approval.id] : []);
+  const pairing = actions.pairing;
   const stale = state.link !== 'live';
   const listShown = useContext(SideShownContext);
   const giveKeys = useContext(GiveNotices).notices.map((n) => n.key);
   // The "All" page's guard, as one list: a card that moves or a request that comes starts every card's wait again (T44); so does what stands
   // above the cards and can push them down: the window's notice, a refused give, and the flows named in the facts line.
-  const guard = useAnswerGuard(approvals.map((a) => a.id), (status) => JSON.stringify([approvals.map((a) => [requestShown(a, agentOf(a.agentId)), status(a.id)]),
-    waiting.map((a) => [a.id, a.state]), actions.pairing?.cards.map((c) => c.id) ?? [], state.notice ?? '', giveKeys, state.flowEnds ?? 0]), stale);
+  // The relative position of a join can change even when no approval changes.
+  const guard = useAnswerGuard(approvalIds, (status) => JSON.stringify([needs.map(it => {
+    if (it.kind === 'approval') return [it.key, requestShown(it.approval, it.agent), status(it.approval.id)];
+    if (it.kind === 'agent') return [it.key, it.agent.state];
+    return it.key;
+  }), state.notice ?? '', giveKeys, state.flowEnds ?? 0]), stale);
   const live = state.fleet.filter((a) => !a.closed);
   const machines = new Set(live.map((a) => a.machineId || a.machine)).size;
   // The title counts agents alone (needsCount without its flow ends); a flow that ended and a machine asking to join are named in the facts
@@ -224,11 +226,18 @@ function HomeAsks({ p, lists }: { p: PlaceProps; lists: ReturnType<typeof useHom
       <GiveRefusedCards />
     </div>
     <div className="home-asks__cards" data-home-ask-cards="">
-      {approvals.map((a) => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => actions.openAgent(agent.id) : undefined}
-        onReview={() => nav.go('home', homeNeedsItem(a.id))} onResolve={resolve ? (ok, choice, always) => resolve(a, ok, choice, always) : undefined} />; })}
-      {actions.pairing && <PairCards ui={actions.pairing} />}
-      {waiting.map((a) => <button key={a.id} type="button" className="home-asks__waiting" onClick={() => actions.openAgent(a.id)}>
-        <StateAvatar agent={a} say /><span className="min-w-0 grow truncate font-medium">{visible(a.name)}</span><span className="kit-btn kit-btn--sm">{t('home-asks-open')}</span></button>)}
+      {needs.map(it => {
+        if (it.kind === 'pair') return pairing && <PairRequest key={it.key} inline onHeightChange={guard.restart} request={it.card}
+          offline={pairing.offline} trust={pairing.canTrust} onAnswer={(a, r, tr) => pairing.onAnswer(it.card, a, r, tr)} />;
+        if (it.kind === 'approval') {
+          const { approval: a, agent } = it;
+          return <ApprovalCard key={it.key} approval={a} agent={agent} guard={guard} onOpen={agent ? () => actions.openAgent(agent.id) : undefined}
+            onReview={() => nav.go('home', homeNeedsItem(a.id))} onResolve={resolve ? (ok, choice, always) => resolve(a, ok, choice, always) : undefined} />;
+        }
+        const a = it.agent;
+        return <button key={it.key} type="button" className="home-asks__waiting" onClick={() => actions.openAgent(a.id)}>
+          <StateAvatar agent={a} say /><span className="min-w-0 grow truncate font-medium">{visible(a.name)}</span><span className="kit-btn kit-btn--sm">{t('home-asks-open')}</span></button>;
+      })}
     </div>
     {/* A flow's end stands in the side list when that is shown, here when it is folded, never in both (t-15686). */}
     {!listShown && <div className="grid gap-2 empty:hidden"><FlowEndCards /></div>}

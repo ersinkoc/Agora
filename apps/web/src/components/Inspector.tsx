@@ -243,7 +243,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
         {needs === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
         {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="min-w-0 font-medium"><MiddleEllipsis name={a.name} /></span><StateBadge state={a.state} /></button>)}
         {notice && <p role="alert" className="text-danger">{notice}</p>}
-        {pairing && <PairCards ui={pairing} />}
+        {pairing && <PairCards ui={pairing} onHeightChange={guard.restart} />}
         {approvals.map(a => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => onOpen(agent.id) : undefined}
           onReview={onRequest ? () => onRequest(a.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} twoLines />; })}
         <GiveRefusedCards />

@@ -786,13 +786,13 @@ span.machine-jobs__agent { cursor: default; }
    on the base tokens whatever a theme's card colours say (ADR-0113's floor: they hold Deny and Allow), with no outline (the theme's
    edge, none on a canvas), and the change sits in the darker inset. With more contrast asked for or colours forced (the app's own
    condition, `app.css`), and in a window drawn flat (Classic, High contrast), the lines stay as they are. The phone draws its own (phone.css). */
-:root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout) {
+:root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout, .home-asks__cards > .pair-card) {
   --kit-tint: color-mix(in oklab, var(--state-needs-you) 7%, var(--surface-0));
   background: var(--kit-tint); box-shadow: var(--shadow);
 }
 :root:not([data-layout='flat']) .shell .needs-page__card .approval-diff__part { background: var(--inset); }
 @media not ((prefers-contrast: more) or (forced-colors: active)) {
-  :root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout, .needs-page__card .approval-diff__part) { border-color: var(--edge); }
+  :root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout, .home-asks__cards > .pair-card, .needs-page__card .approval-diff__part) { border-color: var(--edge); }
 }
 
 /* The focused agent's figures, under what waits (t-15766, AgentFigures.tsx). */

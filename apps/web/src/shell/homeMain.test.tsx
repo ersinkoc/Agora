@@ -313,6 +313,78 @@ describe('Home, the page of every request', () => {
   const facts = () => main().querySelector('.home-asks__facts')?.textContent ?? '';
   const cards = () => [...main().querySelectorAll<HTMLElement>('[data-home-ask-cards] .approval-req')];
 
+  for (const [page, item] of [['Home', undefined], ['All', 'all']] as const) {
+    for (const cause of ['expiry', 'name taken']) it(page + ' holds an answer after the join above changes height on ' + cause, async () => {
+      vi.setSystemTime(0);
+      // jsdom has no layout. Report the two sizes when Replace appears or goes away.
+      const heights = new Map<Element, (height: number) => void>();
+      vi.stubGlobal('ResizeObserver', class {
+        notify: ResizeObserverCallback;
+        constructor(notify: ResizeObserverCallback) { this.notify = notify; }
+        observe(el: Element) {
+          heights.set(el, height => this.notify([{ target: el, borderBoxSize: [{ blockSize: height }] } as unknown as ResizeObserverEntry], this));
+        }
+        unobserve(el: Element) { heights.delete(el); }
+        disconnect() { heights.clear(); }
+      });
+      try {
+        const resolve = vi.fn(() => true);
+        const show = (nameTaken: boolean) => draw({ item, resolve, fleet: waits, approvals: [later], pairing: {
+          ...galleryPairing, cards: galleryPairing.cards.map(c => ({ ...c, expiresMs: 2_000, nameTaken })),
+        } });
+        const expiry = cause === 'expiry';
+        show(expiry);
+        const pair = main().querySelector('.pair-card')!;
+        const box = () => !!pair.querySelector('input[type=checkbox]');
+        const size = () => act(() => { heights.get(pair)?.(box() ? 200 : 150); });
+        expect(box()).toBe(expiry);
+        await wait(1_000);
+        size();
+        size();
+        expect(button('Allow')!.hasAttribute('aria-disabled')).toBe(false);
+        if (expiry) await wait(1_000);
+        else show(true);
+        expect(box()).toBe(!expiry);
+        size();
+        act(() => button('Allow')!.click());
+        expect(resolve).not.toHaveBeenCalled();
+        await wait(ATTENTION_DWELL_MS + 10);
+        act(() => button('Allow')!.click());
+        expect(resolve).toHaveBeenCalledTimes(1);
+      } finally { vi.unstubAllGlobals(); }
+    });
+  }
+
+
+  it('keeps joining machines and requests in the same expiry order as the side list', async () => {
+    const resolve = vi.fn(() => true);
+    vi.setSystemTime(0);
+    const approvals = [other, ask()];
+    const pairing = (expiresMs: number): PairingUi => ({
+      ...galleryPairing, cards: galleryPairing.cards.map(c => ({ ...c, expiresMs })),
+    });
+    const check = (expected: string[]) => {
+      const side = [...host.querySelectorAll('[data-home-queue] .kit-row__label')].slice(0, 3)
+        .map(row => row.textContent?.includes('desk') ? 'machine' : 'request');
+      const grid = [...main().querySelectorAll('[data-home-ask-cards] > *')]
+        .map(card => card.matches('.pair-card') ? 'machine' : 'request');
+      expect(side).toEqual(expected);
+      expect(grid).toEqual(side);
+    };
+    draw({ approvals, fleet: waits, pairing: pairing(3_000), resolve });
+    check(['request', 'machine', 'request']);
+    await wait(ATTENTION_DWELL_MS + 10);
+    expect(button('Allow', cards()[0])!.hasAttribute('aria-disabled')).toBe(false);
+    // Only the join moves. The two requests retain their own relative order.
+    draw({ approvals, fleet: waits, pairing: pairing(1_000), resolve });
+    check(['machine', 'request', 'request']);
+    act(() => button('Allow', cards()[0])!.click());
+    expect(resolve).not.toHaveBeenCalled();
+    await wait(ATTENTION_DWELL_MS + 10);
+    act(() => button('Allow', cards()[0])!.click());
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
   it('counts one agent with two requests as one, and names a machine that wants to join beside it, not in the count', () => {
     draw({ approvals: [ask(), other], fleet: waits, pairing: galleryPairing });
     expect(cards()).toHaveLength(2);

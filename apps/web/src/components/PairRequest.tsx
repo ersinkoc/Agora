@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { fingerprint } from '../net/devices';
 import { span } from '../net/fleet';
@@ -20,6 +20,7 @@ export function PairRequest(props: {
   request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
   // Shown in place (the gallery, the queue) instead of floating over the window.
   inline?: boolean;
+  onHeightChange?: () => void;
   // As wide as its page (My machines): who asks at the start, the number and its presses at the end; narrow, they stack as usual.
   wide?: boolean;
   // `approve` answers yes; `replace` says an enrolled machine of the same name is replaced. Resolves to what the hub said.
@@ -39,10 +40,11 @@ export function PairRequest(props: {
   return <PairRequestInner key={props.request.id} {...props} />;
 }
 
-function PairRequestInner({ request, onAnswer, trust, inline, wide, offline, now: clock, moreWaiting, onLater }: {
+function PairRequestInner({ onHeightChange, request, onAnswer, trust, inline, wide, offline, now: clock, moreWaiting, onLater }: {
   request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
   // Shown in place (the gallery, the queue) instead of floating over the window.
   inline?: boolean;
+  onHeightChange?: () => void;
   // As wide as its page (My machines): who asks at the start, the number and its presses at the end; narrow, they stack as usual.
   wide?: boolean;
   // `approve` answers yes; `replace` says an enrolled machine of the same name is replaced. Resolves to what the hub said.
@@ -93,16 +95,17 @@ function PairRequestInner({ request, onAnswer, trust, inline, wide, offline, now
     busyRef.current = false;
     if (mounted.current) act({ type: 'answered', answer: r });
   };
-  return <PairCardView request={request} state={state} inline={inline} wide={wide} offline={offline} now={clock ?? ticked} moreWaiting={moreWaiting} onLater={onLater}
+  return <PairCardView onHeightChange={onHeightChange} request={request} state={state} inline={inline} wide={wide} offline={offline} now={clock ?? ticked} moreWaiting={moreWaiting} onLater={onLater}
     print={print} trust={offer ? { on: alsoTrust, set: setAlsoTrust } : undefined}
     onApprove={() => act({ type: 'approve' })} onBack={() => act({ type: 'back' })} onSend={(a) => void send(a)} onReplace={(on) => act({ type: 'replace', on })} />;
 }
 
 // The card as a pure function of its state (render is pure): what it shows for the request, the clock, the link and the owner's steps.
-export function PairCardView({ request, state, inline, wide, offline, now, onApprove, onBack, onSend, onReplace, moreWaiting, onLater, print, trust }: {
+export function PairCardView({ onHeightChange, request, state, inline, wide, offline, now, onApprove, onBack, onSend, onReplace, moreWaiting, onLater, print, trust }: {
   request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
   state: PairCardState;
   inline?: boolean;
+  onHeightChange?: () => void;
   wide?: boolean;
   offline?: boolean;
   now: number;
@@ -117,6 +120,20 @@ export function PairCardView({ request, state, inline, wide, offline, now, onApp
   trust?: { on: boolean; set: (on: boolean) => void };
 }) {
   const { step, failed, replace, trustFailed } = state;
+  // A join may expire or gain a Replace choice above an answer (T44). Watch the box itself:
+  // a countdown tick at the same height must not keep the answers below it locked.
+  const watchHeight = useCallback((card: HTMLElement | null) => {
+    if (!card || !onHeightChange || typeof ResizeObserver === 'undefined') return;
+    let height: number | undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry?.borderBoxSize[0]?.blockSize;
+      if (next === undefined) return;
+      if (height !== undefined && next !== height) onHeightChange();
+      height = next;
+    });
+    observer.observe(card, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [onHeightChange]);
   const name = peerText(request.name);
   const left = request.expiresMs === undefined ? undefined : Math.max(0, Math.ceil((request.expiresMs - now) / 1000));
   const expired = left === 0;
@@ -132,7 +149,7 @@ export function PairCardView({ request, state, inline, wide, offline, now, onApp
   // an overlay and takes the one overlay shadow.
   const where = wide ? 'pair-card--wide w-full ' : inline ? 'w-full max-w-[24rem] ' : 'pair-card--float fixed bottom-4 end-4 z-40 w-[min(24rem,calc(100vw-2rem))] ';
   return (
-    <section role="dialog" tabIndex={-1} aria-labelledby={id} aria-describedby={`${id}-compare`} className={`${where}pair-card kit-tone-needs`}>
+    <section ref={watchHeight} role="dialog" tabIndex={-1} aria-labelledby={id} aria-describedby={`${id}-compare`} className={`${where}pair-card kit-tone-needs`}>
       <div className="pair-card__who">
         <div className="flex items-center gap-2.5">
           <span aria-hidden className="kit-chip"><Icon name={request.kind === 'machine' ? 'machine' : 'globe'} /></span>

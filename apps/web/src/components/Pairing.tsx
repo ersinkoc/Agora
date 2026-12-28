@@ -26,8 +26,8 @@ export interface PairingUi {
 }
 
 // The full cards, one after the other. Used where there is no queue to put them in (the phone list, a page that is not Home).
-export function PairCards({ ui, inline = true }: { ui: PairingUi; inline?: boolean }) {
-  return <>{ui.cards.map((c) => <PairRequest key={c.id} inline={inline} request={c} offline={ui.offline} trust={ui.canTrust} onAnswer={(a, r, tr) => ui.onAnswer(c, a, r, tr)} />)}</>;
+export function PairCards({ ui, inline = true, onHeightChange }: { onHeightChange?: () => void; ui: PairingUi; inline?: boolean }) {
+  return <>{ui.cards.map((c) => <PairRequest key={c.id} inline={inline} onHeightChange={onHeightChange} request={c} offline={ui.offline} trust={ui.canTrust} onAnswer={(a, r, tr) => ui.onAnswer(c, a, r, tr)} />)}</>;
 }
 
 // "A machine named X was approved": one line each, a little while after the request ended. The name is what the machine called itself.

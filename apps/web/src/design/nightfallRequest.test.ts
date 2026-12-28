@@ -21,7 +21,7 @@ const block = (() => {
 
 describe("Nightfall's request card", () => {
   it('is warm at 7 % over a card, on the desktop shell only', () => {
-    expect(block).toContain(":root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout) {");
+    expect(block).toContain(":root:not([data-layout='flat']) .shell :is(.needs-page__card, .approval-req.kit-callout, .home-asks__cards > .pair-card) {");
     expect(block).toContain('color-mix(in oklab, var(--state-needs-you) 7%, var(--surface-0))');
     expect(block).toContain('.needs-page__card .approval-diff__part { background: var(--inset); }');
   });
