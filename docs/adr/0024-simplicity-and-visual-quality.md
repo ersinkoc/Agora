@@ -404,8 +404,9 @@ t-12050; each slice states its figure).
 
 ## Amendment E (2026-12-26, t-15602): everything has a name
 
-Status: Proposed. It waits for the maintainer's word on the pictures; no code is written before it. Drafted by agent-36. The drawing, the
-before-and-after of every place and menu, the contrast and the build order are in
+Status: Accepted (the maintainer, 2026-12-28, 14:20, relayed by agent-305: "üçü de evet", to the drawings as they are: this one, the
+shape of t-15766 and the agent list as a tree of t-15767). None of the departures below was refused. Drafted by agent-36. What a person
+sees changes only after 0.3.108 is out. The drawing, the before-and-after of every place and menu, the contrast and the build order are in
 [mockups/2026-12-new-look](../ux/mockups/2026-12-new-look/README.md).
 
 **Why.** The maintainer, 2026-12-26: pages are hard to use, menus hard to find, the board's columns, tasks and buttons hard to see, and
@@ -452,5 +453,5 @@ lasting guard: `scripts/reachable.json` stays green, and a row leaves it only wi
 
 **Alternative, not proposed.** The same drawing with a faint line round cards and between rows (`&lines=on` in the drawing).
 
-**Consequences once accepted.** `visual-language.md`, `main-window.md`, `shell-chrome.md`, `settings.md`, `task-board.md` and `phone.md`
+**Consequences.** `visual-language.md`, `main-window.md`, `shell-chrome.md`, `settings.md`, `task-board.md` and `phone.md`
 change with the slices that build them. The kit comes first, then the bar, then a page at a time (the drawing's `plan.md`).

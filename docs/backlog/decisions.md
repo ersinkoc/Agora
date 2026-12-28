@@ -62,6 +62,14 @@ The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that lett
 
 ## Decided, waiting on the build
 
+### 2026-12-28 · The new look, the shape and the agent list as a tree (ADR-0024 Amendment E, t-15602, t-15766, t-15767)
+
+The maintainer answered "üçü de evet" (relayed by agent-305, 28 December, 14:20), to the three sets of drawings as they are.
+[ADR-0024 Amendment E](../adr/0024-simplicity-and-visual-quality.md#amendment-e-2026-12-26-t-15602-everything-has-a-name) is Accepted.
+The slices come in the order the project leader gives them and in one release, after 0.3.108. What an approval says, its order, its place
+and its presses stay as they are. Not part of the answer, and still open: the conversation's head (t-16001, slices 3 and 4) and moving the
+phone's frame colour (t-15766, slice 7).
+
 ### 2026-12-25 · Everything that waited, 31 answers
 
 The maintainer answered every row in dialogs on 25 December, each as recommended (in agent-305's window). The build state is in each record

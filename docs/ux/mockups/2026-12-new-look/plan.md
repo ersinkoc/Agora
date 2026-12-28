@@ -1,6 +1,6 @@
 # The new window, built in slices
 
-A proposal (t-15602). Nothing here starts before the maintainer has chosen the pictures. Sizes are a guess from the files' lengths:
+Accepted with the pictures on 2026-12-28 (t-15602); nothing a person sees changes before 0.3.108 is out. Sizes are a guess from the files' lengths:
 S is one file or two, M a page, L a page with its own state.
 
 ## The rule over every picture

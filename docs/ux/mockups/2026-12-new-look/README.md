@@ -2,7 +2,8 @@
 
 Asked for by the maintainer on 2026-12-26: pages are hard to use, menus hard to find, the board's columns, tasks and buttons hard to
 see, and Settings must become far more visual. The direction, **everything has a name**, was chosen by the project leader on 2026-12-26
-from the first two pages. **It waits for the maintainer's word; no code of the window is written before it.**
+from the first two pages. **The maintainer accepted it on
+2026-12-28 ("üçü de evet", relayed by agent-305); ADR-0024 Amendment E holds the decisions.**
 
 Drawn with today's tokens and made-up data (5 machines, 30 agents, 70 tasks), English and Turkish, dark and light, 1440 and 390.
 
@@ -162,12 +163,12 @@ The Start page's first values are today's: the last choice for the project, else
 it is "Asks for permission" each time. "Work in its own copy" starts off each time. A machine without the project's folder says so on its row. "Start here" opens the page with that machine, or project,
 chosen.
 
-## Departures from the rules, open
+## Departures from the rules, accepted with the drawing
 
 - `visual-language.md`: small tinted tiles for sections; a 224 px bar; each other one in ADR-0024 Amendment E.
 - `visual-language.md`: in light, an amber **fill** is the bright amber with dark ink; amber text stays the dark one.
 - ADR-0024 Amendment C, "at most six places": Usage and Office are places today and stay so here, and Needs you is a row again. It is
-  a way into Home's queue with its count, not a second list. This needs the maintainer's yes with the pictures.
+  a way into Home's queue with its count, not a second list.
 
 ## New in the drawing, not in today's window
 
