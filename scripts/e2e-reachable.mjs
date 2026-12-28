@@ -63,8 +63,18 @@ try {
   let projectId;
   let machineId, ended;
   let tabletPeer;
+  const demoQuery = 'demo-machines&demo-renamed&demo-restart&demo-update&demo-everything&demo-release=ready';
   const step = async (s) => {
-    if (s.hash !== undefined) {
+    if (s.demoPage) {
+      if (!['window', 'gallery'].includes(s.demoPage)) throw new Error('unknown machine demo page');
+      const hash = s.demoPage === 'gallery' ? '#/gallery' : '#/demo';
+      // The gallery is prepared at window boot. Enter it as its own address, not inside the demo's in-memory navigation.
+      if (new URL(page.url()).hash !== hash || !new URL(page.url()).searchParams.has('demo-machines')) {
+        await page.goto(`${origin}/?${demoQuery}&reachable-machine-page=${s.demoPage}${hash}`);
+        if (s.demoPage === 'gallery') await page.locator('[data-machines]').first().waitFor();
+        else await page.locator('nav.shell-bar').waitFor();
+      }
+    } else if (s.hash !== undefined) {
       if (s.hash.includes('{project}') && !projectId) {
         await goPlace(page, 'Projects');
         projectId = await page.locator('[data-board-projects] [data-shell-project]').first().getAttribute('data-shell-project');
@@ -88,8 +98,17 @@ try {
         await page.reload();
       }
     } else if (s.place) await goPlace(page, s.place);
-    else if (s.waitFor) return page.locator(s.waitFor).waitFor({ state: 'visible' });
+    else if (s.waitFor) return page.locator(s.waitFor).waitFor({ state: 'visible', ...(s.wait ? { timeout: s.wait } : {}) });
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
+    else if (s.follow) {
+      const link = page.locator(s.follow).locator('visible=true').first();
+      const href = await link.getAttribute('href');
+      if (!href?.startsWith('#/')) throw new Error('follow needs a window address');
+      await link.click();
+      await page.waitForURL(url => url.hash === href);
+    }
+    // The isolated demo records Copy without touching the person's operating-system clipboard.
+    else if (s.copied !== undefined) await page.waitForFunction(text => window.__reachableCopy === text, s.copied);
     else if (s.rightClick) await page.locator(s.rightClick).locator('visible=true').first().click({ button: 'right' });
     // An option of a list, by its value. One the list does not offer fails the row.
     else if (s.pick) await page.locator(s.pick).locator('visible=true').first().selectOption(s.value);
@@ -123,7 +142,8 @@ try {
     // A tab or toggle that is already chosen is left alone, so a second click does not close it.
     else if (s.select) {
       const el = page.locator(s.select).locator('visible=true').first();
-      if ((await el.getAttribute('aria-selected')) !== 'true' && (await el.getAttribute('aria-current')) !== 'page') await el.click();
+      const detailsOpen = await el.evaluate(el => el.tagName === 'SUMMARY' && el.parentElement?.open === true);
+      if (!detailsOpen && (await el.getAttribute('aria-selected')) !== 'true' && (await el.getAttribute('aria-current')) !== 'page') await el.click();
     }
     else if (s.startStandby) {
       // Only after the owner has allowed the scratch machine to take over. No login service is installed.
@@ -256,6 +276,7 @@ try {
       try {
         await closeOverlays();
         if (e.landscape) await page.setViewportSize({ width: 844, height: 390 });
+        if (e.steps.some(s => s.copied !== undefined)) await page.evaluate(() => { window.__reachableCopy = undefined; });
         for (const s of e.steps) {
           await step(s);
           if (s.fill && s.text === 'ask') request = new URL(page.url()).hash;
@@ -432,7 +453,7 @@ try {
   }
 
   // The mailbox sample has a thread, an attachment and reported plan windows. No sign-in or delivery.
-  if (list.demoMailbox.some(row => !only || row.id.startsWith(only))) {
+  if ([...list.demoMailbox, ...list.machineDemo].some(row => !only || row.id.startsWith(only))) {
     const mobile = page;
     const guest = await desktop.browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
     try {
@@ -443,7 +464,10 @@ try {
       page.on('websocket', () => { connected = true; });
       // Make Copy text offer the message for manual copying. Never write the host clipboard.
       await page.addInitScript(() => {
-        Object.defineProperty(navigator, 'clipboard', { value: undefined });
+        if (new URL(location.href).searchParams.has('demo-machines')) localStorage.setItem('agora.attention.mode', 'off');
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: new URL(location.href).searchParams.has('demo-machines') ? {
+          writeText: async text => { window.__reachableCopy = text; },
+        } : undefined });
         document.execCommand = () => false;
       });
       // The named demo exports stay local to this signed-out context. A channel and two matching
@@ -452,7 +476,23 @@ try {
         const original = JSON.stringify(route.request().url() + '?original');
         return route.fulfill({ contentType: 'text/javascript', body: `
           export * from ${original};
-          import { demoMessages, demoQuota } from ${original};
+          import { demoMessages, demoQuota, demoMachines, demoApprovals, demoRestartCapabilities, galleryMachines, galleryPairing } from ${original};
+          if (new URL(location.href).searchParams.has('demo-machines')) {
+          if (location.hash !== '#/gallery') demoApprovals.splice(0);
+          for (const machine of demoMachines) {
+            if (machine.online) machine.capabilities = [...new Set([...(machine.capabilities ?? []), ...demoRestartCapabilities()])];
+          }
+          if (!demoMachines.some(m => m.id === 'reachable-missing')) demoMachines.push({
+            id: 'reachable-missing', name: 'No readings fixture', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: Date.now(),
+          });
+          // Samples in this signed-out context have no node or hub behind their callbacks.
+          galleryMachines[0].capabilities.push('agent.start_grant.v1');
+          const pairing = galleryPairing;
+          pairing.canTrust = true;
+          pairing.cards[0].device = { deviceId: 'reachable-sample', name: 'Sample device', publicKey: new Uint8Array(65).fill(4) };
+          pairing.onOpen = async () => { pairing.window = { open: true, closesAtMs: Date.now() + 600000, pending: 1 }; return true; };
+          pairing.onClose = async () => { pairing.window = { open: false, closesAtMs: 0, pending: 1 }; return true; };
+          }
           demoMessages.push({ from: 'claude · amber', fromId: 'a1', to: '#review',
             body: '[#review] Check the draft', atMs: Date.now() - 1800000, crossMachine: false });
           for (const machineId of ['laptop', 'build']) demoQuota.push({
@@ -464,7 +504,8 @@ try {
       await page.goto(`${origin}/?demo-mailbox#/demo`);
       await page.locator('nav.shell-bar').waitFor();
       await walk(list.demoMailbox, 'sample');
-      check(!connected, 'sample mailbox never opens a hub connection');
+      await walk(list.machineDemo, 'sample machines');
+      check(!connected, 'sample mailbox and machines never open a hub connection');
     } finally {
       await guest.close();
       page = mobile;
