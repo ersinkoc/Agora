@@ -86,9 +86,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Commands sent to another machine still say `agora node`** (0.3.99). The browser and hub CLI may address an older machine that does not know `agora wing`. Keep those copyable commands and the mixed local/remote takeover instruction on the old spelling until the oldest supported machine version understands `wing`; then switch the output, tests and guides together.
 
-- **Two port tests can wait too short on a loaded machine** (WHITE, 2026-12-24). In `agora/tests/front_door.rs`,
-  `two_first_starts_at_once_get_a_port_each` and `a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept` can be red on a busy
-  disk: a hub that needs more than the 20 s `agora` gives it was seen on blackview while another build ran.
 - **confined_job_scope can be red once in a while on blackview** (2026-12-26). In a whole run of `agora` the four `a_confined_job_*` tests
   failed together, and alone the same target failed 1 of 5 and 2 of 5 on different tests a few minutes later; on the pristine main it
   failed the same way, so nothing brought it in. The node's own lines say the scope was "not made" (`No such file or directory`,

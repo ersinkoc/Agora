@@ -714,6 +714,33 @@ fn saved_address(home: &Path) -> String {
     line.trim_matches('"').to_string()
 }
 
+/// These tests race ports, not a cold certificate/database migration. Prepare storage without starting a role or saving settings.
+fn prepare_hub(home: &Path) {
+    let settings = home.join("machine.toml");
+    let existed = settings.exists();
+    let before = existed.then(|| std::fs::read(&settings).unwrap());
+    let dir = home.join("hub");
+    let (code, _, err) = run(home, &["hub", "code", "--hub-dir", dir.to_str().unwrap()]);
+    assert_eq!(code, 0, "hub fixture preparation failed: {err}");
+    assert!(dir.join("ca.pem").is_file() && dir.join("hub.db").is_file());
+    assert_eq!(
+        settings.exists(),
+        existed,
+        "preparation saved machine settings"
+    );
+    assert_eq!(
+        std::fs::read(&settings).ok(),
+        before,
+        "preparation changed machine settings"
+    );
+    for role in ["hub", "node"] {
+        assert!(
+            !home.join("run").join(format!("{role}.lock")).exists(),
+            "preparation started {role}"
+        );
+    }
+}
+
 /// Two homes set up in the same second look for a free port before either hub listens, so both find the same one. The one that does not
 /// get it goes on to the next; it never takes the other's hub for its own.
 #[test]
@@ -726,6 +753,11 @@ fn two_first_starts_at_once_get_a_port_each() {
     let mut starts = homes.each_ref().map(|h| FirstStart::new(h));
     for s in &mut starts {
         s.until(&["press Enter:"]);
+        assert!(s.seen.contains("press Enter:"), "{}", s.seen);
+    }
+    // Both programs entered fresh setup. A pre-existing hub.db before that would deliberately refuse first setup.
+    for home in &homes {
+        prepare_hub(home);
     }
     // The second one looks when the first has chosen and saved its port, and its hub, just being started, does not listen yet. (Looking in
     // the very same moment, each could see the other's try and go round it.)
@@ -768,6 +800,9 @@ fn a_saved_port_that_another_home_takes_meanwhile_is_named_and_kept() {
         machine_at(h, &addr);
         Down(h.to_path_buf())
     });
+    for home in &homes {
+        prepare_hub(home);
+    }
     let ran = std::thread::scope(|s| {
         homes
             .each_ref()
