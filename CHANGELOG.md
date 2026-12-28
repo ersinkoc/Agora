@@ -6,6 +6,85 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.107
+
+### In short
+- Every agent has a **Tasks** view: what waits for your decision, what it works on, what it was given and what it finished.
+- Pictures you send to an agent are shown at a readable size, and a press opens one large.
+- A flow says when a task waits for a plan limit and until when, and gives a task to a free agent before a busy one.
+- The terminal client shows and stops every active flow on a board.
+- The Linux packages of Cursor, Amp and Autohand are no longer refused when you install them.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses, says so, and goes on when you start it again.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- On Windows, Git Bash itself can lose the first key typed after a terminal changes its size; this is not from Agora.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### An agent's tasks
+- Beside Terminal, Conversation, Files and Changes, and on the phone, **Tasks** shows an agent's cards: what waits for your decision, with the decision in place; what it works on, since when and at which step of a flow; what it was given and has not begun; and what it finished. What a flow or somebody else decides stands under **In review**.
+- A card on a machine's own board can be given to an agent from the window and from the terminal client, as on a shared board.
+- The view's button counts what is open. An agent with no card is offered the ones waiting on the board.
+- A web address in a report opens, on the board too.
+
+### Conversations with agents
+- Pictures you send to an agent are shown at a readable size. A press opens one large; there you can go through the pictures of the same message and save one.
+- In a long conversation, **Jump to latest** and sending a message put away the older messages you had opened, so the window stays quick. **Show earlier** brings them back.
+
+### Flows: giving tasks
+- A task that waits because every agent of its part has used up its plan says so and when the limit resets, on the card, the board's flow line and the Flow page, and in the terminal client. Before, the card said the task was with that agent.
+- On a shared board a flow gives a task to an agent that is free before one that is busy or waiting for you.
+- A card given back to its flow stays with that flow until it gives the card again; another agent can no longer take it in between.
+- When an agent gives a flow's task back with a reason, the next agent the flow gives it to reads that reason.
+
+### Flows: checks and reviews
+- A flow with a check no longer stops at every task on a machine's own board without Review: the check runs in the folder of the agent that reported the task. A flow that stands there goes on when you start it again.
+- When a reviewer keeps a review for two hours without reporting it, the flow tells the project's leader once. The time its computer sleeps does not count.
+- A check whose agent gives up the task just as the check ends pauses the flow at once, instead of only after the check's time limit.
+- A flow started again with a new end date applies it to work already under way: a nearer date ends a running check on time, a later one no longer cuts a check short or takes back a waiting task.
+- Agents read more clearly what a flow expects of them: what happens after their report, not to pass the task on by themselves, and not to give back a review they cannot do.
+- When a reviewer sent work back and the flow has no step for that, the leader hears exactly that, and a flow's message to the leader names the task.
+
+### Flows: in the window and the terminal
+- When a flow cannot be started or stopped, the message says why, in the window and in the terminal client.
+- The terminal client shows every active flow on a board and lets the owner stop each. It shows the default limits instead of `0`, and a state it does not know as Unknown.
+- On the board of a machine of its own, a card in a flow says its step in words, and its owner can stop the flow for that one task there.
+- A card whose report waits for your decision says "Waiting for your review" in every kind of flow.
+- On a phone, the Flow page shows why a task paused and what to do next, **Open board** leads back to the project's tasks, and long flow names wrap.
+- In a narrow window the Flow details use the whole width, and what a team's leader may do is no longer cut off.
+
+### The window
+- A project's own pages (tasks, Flow, Team, settings) load on their own once the window is drawn, or at once when it is opened at a project. The first load is smaller.
+- Fixed: in the Mac app and in some browsers, when a page of the window could not be loaded once, Reload could keep saying that Agora was updated, until Agora was opened anew.
+- Switching a diff between unified and side by side keeps its colours and does not repeat the work.
+- The 3D Office keeps its camera buttons together when the side panels leave little room.
+- While one window waits for a busy activity log, other windows are no longer held up.
+
+### Messages and the board
+- When an older version of Agora kept an agent's unread mail, the senders are told about every item it never read.
+- When the archive of a shared board is full, it no longer drops a card that another card still reviews.
+
+### Machines
+- When a network drive goes away while Agora reads a folder on it, the changes of the other agents' folders keep coming.
+- On Windows, when Agora will end with the terminal that started it, every later `agora`, `agora web` and `agora desktop` says so too, not only the first start.
+- `agora down` in the instant a part of Agora ended by itself counts as the stop you asked for, with exit code 0.
+- `agora doctor` names a file in your `manifests` folder as passed over exactly when your machine passes it over.
+- When you tell a machine to follow a new Agora at the moment it learns of a newer one by itself, the newer one stays. A takeover also looks once more, after copying the data, whether another machine took over meanwhile.
+- Installing an agent package whose program is listed as `./name`, as those of Cursor, Amp and Autohand on Linux are, no longer stops with `archive_unsafe_path`.
+- Your own status line is run under Agora again when its command only holds the words of Agora's own, as `my-agent statusline.sh` does.
+
 ## 0.3.106
 
 ### In short

@@ -1,1 +1,0 @@
-- On a phone, **Open board** takes you from a flow with no matching work in To do back to the project’s tasks. Long flow names wrap, and the last note and the button to hide a finished flow are easier to tap.

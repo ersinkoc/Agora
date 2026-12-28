@@ -1,1 +1,0 @@
-- The Office keeps the camera buttons together when the side panels leave little room, so Full screen no longer sits on a row of its own.

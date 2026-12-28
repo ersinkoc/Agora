@@ -1,1 +1,0 @@
-- On a phone, the Flow page now shows why a task paused and what to do next when the reason is known. Previously you had to hover over the pause message.
