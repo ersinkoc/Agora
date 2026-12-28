@@ -108,6 +108,18 @@ describe("an agent pane's head card names the agent (t-4420)", () => {
     expect(info?.textContent).not.toContain('webshop');
   });
 
+  it('has the agent\'s plan limits in the head of every view that shows the agent itself, not in the row under it (t-15766)', () => {
+    const limits = `button[aria-label="${t('usage-limits-title')}"]`;
+    for (const view of ['agent', 'conversation'] as const) {
+      draw(view);
+      expect(head()?.querySelectorAll(limits), view).toHaveLength(1);
+      // Its twin for a narrow pane is there too; the pane's width shows one of the two (panes.css; scripts/e2e-explorer-no-bars.mjs).
+      expect(host.querySelectorAll(`[data-agent-info] ${limits}:not(.agent-info__limits)`), view).toHaveLength(0);
+    }
+    draw('files');
+    expect(head()?.querySelector(limits)).toBeNull();
+  });
+
   it("frames the agent's screen under the card", () => {
     draw('agent');
     expect(host.querySelector('[data-pane="p1"] [data-agent-screen]')).not.toBeNull();

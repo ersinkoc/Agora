@@ -138,7 +138,8 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
         {!a.closed && <AgentUseFigure name={visible(a.name)} resources={a.resources} helpers={a.helpers} now={now} jobs={a.jobs && { ...a.jobs, machineId: a.machineId, machine: a.machine }}
           cpuCount={ctx.state.machines.find((m) => m.id === a.machineId)?.machine?.cpuCount ?? 0}
           className="info-cell info-cell--end flex min-w-7 cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />}
-        <AgentQuotaButton agent={a} className="info-cell info-cell--end flex flex-none cursor-pointer items-center justify-center hover:text-ink" />
+        {/* Only in a pane too narrow for it in the head beside the agent's name (panes.css, t-15766). */}
+        <AgentQuotaButton agent={a} className="info-cell info-cell--end agent-info__limits flex-none cursor-pointer items-center justify-center hover:text-ink" />
         {(a.filesChanged ?? 0) > 0 && (loadDiff
           ? <button type="button" className="ide-chip info-cell--end min-w-7 shrink-3 hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}><span className="truncate">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></button>
           : <span className="ide-chip info-cell--end min-w-7 shrink-3"><span className="truncate">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></span>)}

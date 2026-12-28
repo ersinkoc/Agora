@@ -132,7 +132,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       <header className="shell-top" data-own-frame={ownFrame ? '' : undefined} data-fold={fold > 0 ? String(fold) : undefined} {...topDrag()}>
         <div className="shell-top__start" {...topDrag()}>
         {start}
-        <nav className="shell-crumb" aria-label={t('shell-crumb')}>
+        <nav className={`shell-crumb${trail.length > 0 ? '' : ' sr-only'}`} aria-label={t('shell-crumb')}>
           {trail.length > 0
             ? <button type="button" className="shell-crumb__place" onClick={() => { place.leave?.(props); props.nav.go(place.id); }}>{t(place.labelKey)}</button>
             : <span className="shell-crumb__place" aria-current="location">{t(place.labelKey)}</span>}

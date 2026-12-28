@@ -240,29 +240,37 @@
 /* t-4420: below 20rem the state pill leaves the card (the pane's bar or tab beside it still marks the state), so the name and the buttons
    keep their room. */
 @container pane-head (max-width: 20rem) { .pane-head__state { display: none; } }
-/* t-5501: make room for the name early. The actions keep their icons below 44rem and the views below 40rem. The labels stay
+/* t-5501: make room for the name early. The actions keep their icons below 48rem and the views below 42rem. The labels stay
    available to assistive technology and in the buttons’ tooltips. */
-@container pane-head (max-width: 44rem) {
+@container pane-head (max-width: 48rem) {
   [data-pane-restart] .pane-head__word, [data-pane-stop] .pane-head__word { max-width: 0; overflow: hidden; }
   [data-pane-restart], [data-pane-stop] { gap: 0; padding: 0 var(--space-1); }
 }
-@container pane-head (max-width: 40rem) {
+@container pane-head (max-width: 42rem) {
   .pane-head__word { max-width: 0; overflow: hidden; }
   .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
 }
 /* Turkish words for the views and actions are about 90 px longer (Değişiklikler, Yeniden başlat), so the same steps come about 6rem
-   earlier: at 46rem the name was cut to "sh…" while every word stayed (the 0.3.89 polish pass). */
-@container pane-head (max-width: 50rem) {
+   earlier: at 46rem the name was once cut to "sh…" while every word stayed (the 0.3.89 polish pass). */
+@container pane-head (max-width: 54rem) {
   :lang(tr) [data-pane-restart] .pane-head__word, :lang(tr) [data-pane-stop] .pane-head__word { max-width: 0; overflow: hidden; }
   :lang(tr) [data-pane-restart], :lang(tr) [data-pane-stop] { gap: 0; padding: 0 var(--space-1); }
 }
-@container pane-head (max-width: 46rem) {
+@container pane-head (max-width: 48rem) {
   :lang(tr) .pane-head__word { max-width: 0; overflow: hidden; }
   :lang(tr) .pane-head__btn { gap: 0; padding: 0 var(--space-1); }
 }
 @container pane-head (max-width: 28rem) {
   .pane-head__machine { display: none; }
   .pane-head__machine + .pane-head__folder::before { content: none; }
+}
+/* The plan limits button is in the head; in a pane this narrow it would take the name's room, so there it is at the end of the row under it,
+   as it was in every pane before t-15766. Both ask the pane's width, so it is always in one of the two. */
+.agent-info__limits { display: none; }
+@container pane-body (max-width: 28rem) {
+  .pane-head__limits { display: none; }
+  .info-cells.agent-info.agent-info.agent-info { display: flex; }
+  .agent-info__limits { display: flex; }
 }
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }
 /* The same card with the project first, in large type, so the project a command goes to is read at a glance. It takes

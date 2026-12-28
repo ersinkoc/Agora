@@ -9,6 +9,7 @@ import { t } from '../i18n';
 import { endedWithError, type AgentTileModel } from '../model';
 import { Icon, type IconName } from '../components/Icon';
 import { RoleBadge, StatusMark, StatusPill } from '../components/kit';
+import { AgentQuotaButton } from '../components/Quota';
 import { ProjectFolder } from '../components/ProjectMark';
 import { folderNameOf } from '../net/fleet';
 import { useProjectColourOf } from '../net/projectColour';
@@ -354,6 +355,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
         </span>
         <span className="flex-1" />
         {views.length > 1 && <PaneViews views={views} panel={p.panel} onPick={(panel) => dispatch({ type: 'bind', pane: p.id, panel, bind: { agent: bound as string } })} />}
+        {/* Its plan limits: a button here, so the row of facts under the head is drawn only when it has a fact (t-15766). */}
+        {['agent', 'terminal', 'conversation'].includes(p.panel) && <AgentQuotaButton agent={a} className="pane-head__btn pane-head__limits" />}
         {canRestart && <button type="button" className="pane-head__btn" data-pane-restart="" title={t('agent-restart')} onClick={(event) => { event.currentTarget.focus(); closeAsk.ask(a.id, 'pane', true); }}>
           <Icon name="play" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
         {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={(event) => { event.currentTarget.focus(); closeAsk.ask(a.id, 'pane'); }}>

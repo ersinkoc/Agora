@@ -465,9 +465,9 @@ describe('no bar on one side (the stylesheet and the components)', () => {
   it('folds a narrow pane by its own width and keeps the avatar when the name goes', () => {
     expect(css).toMatch(/\.pane-bar \{ container: pane-bar \/ inline-size; \}/);
     // t-4359: the views are the head card's; a narrow head keeps their icons, the words squeezed (still the buttons' names).
-    expect(css).toMatch(/@container pane-head \(max-width: 40rem\) \{\s*\.pane-head__word \{ max-width: 0; overflow: hidden; \}/);
+    expect(css).toMatch(/@container pane-head \(max-width: 42rem\) \{\s*\.pane-head__word \{ max-width: 0; overflow: hidden; \}/);
     // t-5501: Restart and Stop become icons before the view labels to give the agent name more room.
-    expect(css).toMatch(/@container pane-head \(max-width: 44rem\) \{\s*\[data-pane-restart\] \.pane-head__word, \[data-pane-stop\] \.pane-head__word \{ max-width: 0; overflow: hidden; \}\s*\[data-pane-restart\], \[data-pane-stop\] \{ gap: 0; padding: 0 var\(--space-1\); \}/);
+    expect(css).toMatch(/@container pane-head \(max-width: 48rem\) \{\s*\[data-pane-restart\] \.pane-head__word, \[data-pane-stop\] \.pane-head__word \{ max-width: 0; overflow: hidden; \}\s*\[data-pane-restart\], \[data-pane-stop\] \{ gap: 0; padding: 0 var\(--space-1\); \}/);
     expect(css).toMatch(/@container tab-strip \(max-width: 11rem\) \{[^}]*\{ min-width: auto; \}\s*\.ide-tab \[data-pane-name\] \{ @apply sr-only; \}/);
     expect(css).not.toMatch(/\[data-pane-name\] \{ display: none/); // hidden from sight only: it stays the tab's accessible name
   });

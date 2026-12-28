@@ -109,7 +109,7 @@ function identity() {
   const spill = (v) => (v ? v.scrollWidth - v.clientWidth : 0);
   const cards = [...document.querySelectorAll('[data-pane-head]')].map((h) => ({ width: Math.round(h.getBoundingClientRect().width),
     over: h.scrollWidth > h.clientWidth + 1, spill: spill(h.querySelector('[data-pane-views]')),
-    grip: h.classList.contains('pane-head--bar') ? spill(h.querySelector('[data-pane-who]')) : 0, buttons: [...h.querySelectorAll('button')].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().width)]) }));
+    grip: h.classList.contains('pane-head--bar') ? spill(h.querySelector('[data-pane-who]')) : 0, buttons: [...h.querySelectorAll('button')].filter((b) => getComputedStyle(b).display !== 'none').map((b) => [b.textContent, Math.round(b.getBoundingClientRect().width)]) }));
   return { bars: out, heads, cards };
 }
 
@@ -206,7 +206,10 @@ for (const scheme of ['dark', 'light']) {
     for (const h of heads) check(h.crumbs === 0 && h.folder >= 24, `${scheme} ${setup}: a ${h.width} px agent header shows its folder (${h.folder} px), not single letters`, JSON.stringify(h));
     const r = await page.evaluate(inspect, '.tab-strip [role=tab]');
     check(r.problems.length === 0, `${scheme} ${setup}: narrow tabs have no bar on one side`, r.problems.join('\n  '));
-    const bad = [];
+    // t-15766: at every width an agent's pane has its plan limits once: in the head, or in the row under it where the head has no room.
+    const limits = () => page.evaluate(() => [...document.querySelectorAll('[data-pane]:has(> .pane-head[data-view=agent])')].map((pane) => ({ width: Math.round(pane.getBoundingClientRect().width),
+      buttons: [...pane.querySelectorAll('.pane-head__limits, .agent-info__limits')].filter((b) => { const r = b.getBoundingClientRect(); return r.width >= 20 && r.right <= pane.getBoundingClientRect().right; }).length })));
+    const bad = [], lost = [];
     let seen = 0;
     for (let width = 1240; width >= 1030; width -= 10) {
       await page.setViewportSize({ width, height: 800 });
@@ -216,8 +219,10 @@ for (const scheme of ['dark', 'light']) {
       await page.waitForFunction((w) => innerWidth === w, width);
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       for (const b of (await page.evaluate(identity)).bars) { seen++; if (!named(b)) bad.push(`${width}: ${JSON.stringify(b)}`); }
+      for (const l of await limits()) if (l.buttons !== 1) lost.push(`${width}: ${JSON.stringify(l)}`);
     }
     check(seen >= 40 && bad.length === 0, `${scheme} ${setup}: across ${seen} bar widths from about 290 to 190 px, a bar shows the avatar and at least 48 px of the name, or the avatar alone`, bad.join('\n  '));
+    check(lost.length === 0, `${scheme} ${setup}: every agent pane keeps its plan limits button, once`, lost.join('\n  '));
     await ctx.close();
   }
   // 4: a touch screen that keeps this window (a tablet in landscape): the rows and tabs grow to the touch size, still without bars.

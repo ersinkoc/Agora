@@ -205,8 +205,7 @@ export function QuotaPlanCard({ plan, now, current, showAgents, shortReset }: { 
     {offline ? <p className="m-0 text-xs text-muted">{latestSeen > 0
       ? t('shell-usage-not-seen', { when: ago(latestSeen, now) }) : t('shell-usage-not-seen-yet')}</p>
       : <div className="flex min-w-0 items-start gap-3">
-        <QuotaRings windows={plan.windows} />
-        <ul className="m-0 grid min-w-0 flex-1 list-none divide-y divide-line p-0">
+        <ul className="m-0 grid min-w-0 flex-1 list-none gap-1 p-0">
           {RING_WINDOWS.map((window) => {
             const bar = plan.windows.find((b) => b.window === window);
             return bar ? <Bar key={window} b={bar} now={now} shortReset={shortReset} /> : (

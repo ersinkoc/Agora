@@ -18,7 +18,7 @@ const body = (sel: string) => rules.find((r) => r.sel === sel)?.body ?? '';
 describe("Nightfall's panes", () => {
   it('is the last block of shell.css, with rules in it', () => {
     expect(at).toBeGreaterThan(-1);
-    expect(rules.length).toBeGreaterThanOrEqual(7);
+    expect(rules.length).toBeGreaterThanOrEqual(6);
   });
 
   it('draws only in a canvas window, and only in the main area', () => {
@@ -32,12 +32,12 @@ describe("Nightfall's panes", () => {
     for (const { sel } of rules) expect(sel.startsWith(THEME_FREE), sel).toBe(true);
   });
 
-  it('sets the panes apart by space over the canvas, each a card with large corners', () => {
+  it('sets the panes apart by space over the canvas, and lets them fill the page (t-15766)', () => {
     const root = body(`${THEME_FREE} .shell-main [data-layout-root][data-tiled]`);
     expect(root).toContain('--pane-split: var(--space-2)');
     expect(root).toContain('background: transparent');
+    expect(root).not.toContain('margin');
     expect(body(`${THEME_FREE} .shell-main .pane-body`)).toContain('background: var(--color-card)');
-    expect(body(`${THEME_FREE} .shell-main .pane-bar`)).toContain('border-start-start-radius: var(--radius-l)');
     expect(body(`${THEME_FREE} .shell-main .pane-bar`)).toContain('border-bottom-color: var(--pane-bar-line, var(--edge))');
   });
 
@@ -50,8 +50,8 @@ describe("Nightfall's panes", () => {
     expect(css).toMatch(/:root:not\(\[data-layout='flat'\]\) \.shell-main \{\n  --card-base: var\(--surface-1\);/);
   });
 
-  it("frames the agent's screen with the edge, never the terminal itself", () => {
-    expect(body(`${THEME_FREE} .shell-main .agent-screen`)).toContain('border-color: var(--edge)');
+  it("lets the agent's screen fill its pane with no frame of its own, and never touches the terminal itself", () => {
+    expect(body(`${THEME_FREE} .shell-main .agent-screen`)).toBe(' margin: 0; border: 0; border-radius: 0; ');
     expect(flat).not.toMatch(/xterm|terminal-host/);
     expect(flat).not.toMatch(/filter|backdrop-filter/);
   });

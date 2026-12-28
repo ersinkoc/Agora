@@ -292,7 +292,7 @@
 .shell-main .pane-views[data-sliding] .pane-head__btn[aria-pressed='true'] { background: transparent; box-shadow: none; }
 .pane-views__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--pill-in); background: var(--surface-raised); box-shadow: 0 0 0 1px var(--border); }
 :root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab { border-inline-end-color: transparent; }
-:root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab[aria-selected='true'] { border-start-start-radius: var(--radius-s); border-start-end-radius: var(--radius-s); }
+:root:not([data-tab-style='filled'], [data-tab-style='pill']) .shell-main .ide-tab[aria-selected='true'] { border-start-start-radius: var(--radius-s); border-start-end-radius: var(--radius-s); background-image: linear-gradient(var(--tab-front), var(--tab-front)); box-shadow: inset 0 2px 0 var(--tab-front-line); }
 @container pane-body (max-height: 30rem) {
   .shell-main .pane-head { padding-block: 0; border-bottom-color: var(--border); }
   .shell-main .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: 0; border-color: var(--border); }
@@ -805,25 +805,22 @@ span.machine-jobs__agent { cursor: default; }
   :root[data-density='compact']:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) { padding: var(--space-3) var(--space-4); }
 }
 
-/* Nightfall's panes (ADR-0024 Amendment D, slice N2e-6, the Agents mockup): in a canvas window each pane (or tab group) is one soft card
-   on the canvas: its bar and its body in the card tone with large corners (a pane folded to its bar takes them on its head too, whose focus line then follows them), set apart by space (`--pane-split`, the layout's background
-   left as the canvas), the bar's line the edge. The agent's screen sits in it as the deep inset: the theme's terminal colour with its
-   corners and no line (`.agent-screen`'s frame is the edge; the terminal's own size and padding do not change). More contrast and forced
+/* Nightfall's panes (ADR-0024 Amendment D, slice N2e-6, the Agents mockup): in a canvas window each pane (or tab group) stands on
+   the canvas in the card tone, set apart by space (`--pane-split`, the layout's background left as the canvas), the bar's line the edge.
+   One frame, not three (t-15766): the panes fill the page and the agent's screen fills its pane, in the theme's terminal colour. More contrast and forced
    colours draw the lines again. A theme that sets its own pane spacing, lines or bars at the bottom (`data-pane-gaps`,
    `data-pane-borders`, `data-tab-bar`) keeps its choice, and a window drawn flat (Classic, High contrast) keeps today's panes. */
 :root:not([data-layout='flat'], [data-pane-gaps], [data-pane-borders], [data-tab-bar='bottom']) .shell-main [data-layout-root][data-tiled] {
-  --pane-split: var(--space-2); margin: var(--space-2); background: transparent;
+  --pane-split: var(--space-2); background: transparent;
 }
 :root:not([data-layout='flat'], [data-pane-gaps], [data-pane-borders], [data-tab-bar='bottom']) .shell-main .pane-bar {
-  border-start-start-radius: var(--radius-l); border-start-end-radius: var(--radius-l); border-bottom-color: var(--pane-bar-line, var(--edge));
+  border-bottom-color: var(--pane-bar-line, var(--edge));
 }
 :root:not([data-layout='flat'], [data-pane-gaps], [data-pane-borders], [data-tab-bar='bottom']) .shell-main .pane-body {
-  background: var(--color-card); border-end-start-radius: var(--radius-l); border-end-end-radius: var(--radius-l);
+  background: var(--color-card);
 }
-:root:not([data-layout='flat'], [data-pane-gaps], [data-pane-borders], [data-tab-bar='bottom']) .shell-main .pane-body:has(> .pane-head--bar) { border-radius: var(--radius-l); }
-:root:not([data-layout='flat'], [data-pane-gaps], [data-pane-borders], [data-tab-bar='bottom']) .shell-main .pane-body > .pane-head--bar { border-start-start-radius: var(--radius-l); border-start-end-radius: var(--radius-l); }
 :root:not([data-layout='flat'], [data-pane-gaps], [data-pane-borders], [data-tab-bar='bottom']) .shell-main .pane-typing { border-top-color: var(--edge); background: transparent; }
-:root:not([data-layout='flat'], [data-pane-gaps], [data-pane-borders], [data-tab-bar='bottom']) .shell-main .agent-screen { border-color: var(--edge); }
+:root:not([data-layout='flat'], [data-pane-gaps], [data-pane-borders], [data-tab-bar='bottom']) .shell-main .agent-screen { margin: 0; border: 0; border-radius: 0; }
 /* With more contrast or forced colours each card is outlined again (an outline: it takes no room, and the bar's focus and "needs you"
    marks are inset shadows it leaves alone); drawn a line inside the edge, the bar's outline covers its own bottom line. */
 @media (prefers-contrast: more) or (forced-colors: active) {

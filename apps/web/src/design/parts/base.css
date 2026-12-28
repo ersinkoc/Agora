@@ -223,17 +223,17 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) { --tint-chosen-at: 10%; }
 }
-:root, [data-theme] { --edge: transparent; --edge-strong: transparent; --card-shadow: var(--shadow); --pill: var(--radius-s); --pill-in: var(--radius-xs); --pill-track: var(--surface-2); --chip-fill: color-mix(in srgb, var(--text) 4%, transparent); --chip-on: color-mix(in oklab, var(--accent) 20%, var(--surface-1));
+:root, [data-theme] { --edge: transparent; --edge-strong: transparent; --tab-front: var(--fill); --tab-front-line: transparent; --card-shadow: var(--shadow); --pill: var(--radius-s); --pill-in: var(--radius-xs); --pill-track: var(--surface-2); --chip-fill: color-mix(in srgb, var(--text) 4%, transparent); --chip-on: color-mix(in oklab, var(--accent) 20%, var(--surface-1));
   --fill: color-mix(in srgb, var(--text) 8%, transparent); --field: color-mix(in srgb, var(--text) 6%, transparent);
   /* N5 (decision 8): the chat's one 760 px column, its boxes and the person's bubble without a line (`--chat-edge` follows `--edge`). */
   --chat-column: 47.5rem; --chat-edge: var(--edge); --personentry-edge: transparent; --chat-stack-gap: var(--space-3); }
 :root[data-layout='flat'], :root[data-layout='flat'] [data-theme] {
-  --edge: var(--border); --edge-strong: var(--border-strong); --card-shadow: none; --pill-track: var(--surface-0); --chip-fill: transparent; --chip-on: var(--tint-accent); --fill: var(--surface-2); --field: var(--surface-1);
+  --edge: var(--border); --edge-strong: var(--border-strong); --tab-front: transparent; --tab-front-line: var(--accent); --card-shadow: none; --pill-track: var(--surface-0); --chip-fill: transparent; --chip-on: var(--tint-accent); --fill: var(--surface-2); --field: var(--surface-1);
   --tint-chosen: var(--tint-accent);
   --chat-column: 60rem; --personentry-edge: var(--line-accent); --chat-stack-gap: var(--space-2);
 }
 @media (prefers-contrast: more), (forced-colors: active) {
-  :root, [data-theme] { --edge: var(--border); --edge-strong: var(--border-strong); --personentry-edge: var(--line-accent); }
+  :root, [data-theme] { --edge: var(--border); --edge-strong: var(--border-strong); --tab-front-line: var(--accent); --personentry-edge: var(--line-accent); }
 }
 :root,
 [data-theme] {

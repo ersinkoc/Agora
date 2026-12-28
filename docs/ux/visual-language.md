@@ -209,9 +209,9 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   chosen segment sinks into the canvas tone (`surface-0`) inside its track and keeps its ring, and a setting's select and plain button
   are soft chips in the inset tone whose line is `--edge` (a theme's own inputs or buttons line still draws; slice N2e-4,
   `design/nightfallPlaces.test.ts`). An agent pane's views are the mockup's pill (move 5, slice N2e-5): 2rem high, the chosen view
-  sunk into the canvas tone in its word at 650, its ring the edge. The Agents place's panes (slice N2e-6) are each one soft card
-  on the canvas, bar and body in the card tone with `radius-l`, set apart by `space-2` with no line between them, and the agent's screen
-  sits in it as the inset (the theme's terminal colour, `radius-m`, its frame the edge); a theme's own pane spacing, lines or bottom
+  sunk into the canvas tone in its word at 650, its ring the edge. The Agents place's panes are one
+  frame, not three (t-15766; slice N2e-6 before it): bar and body in the card tone fill the page, set apart by `space-2` with no line
+  between them, and the agent's screen fills its pane in the theme's terminal colour, with no margin or corners of its own; a theme's own pane spacing, lines or bottom
   bars win, and more contrast and forced colours outline each card (`shell/nightfallPanes.test.ts`). **Tone, not lines**
   (Amendment B, K3; t-15766): a quiet button or chip stands on `--fill`, a field on `--field` (the text colour at 8 and 6 % over what lies
   under it), and the lines of buttons, fields, badges, heads and cards are `--edge`: none on a canvas. What floats (menus, dialogs, tips),

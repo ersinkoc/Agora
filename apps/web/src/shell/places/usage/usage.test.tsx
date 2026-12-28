@@ -167,7 +167,6 @@ describe('the Usage place', () => {
   it('opens on All plans: a card per plan with its windows, then tokens by project', () => {
     const html = draw(<usagePlace.Main {...props()} />);
     expect(html.match(/data-quota-plan/g)).toHaveLength(4);
-    expect(html.match(/aria-hidden="true" focusable="false"/g)).toHaveLength(3);
     expect(html).toContain('No reading yet');
     expect(html).toContain('Not seen since');
     expect(html).toContain('Tokens by project');

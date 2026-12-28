@@ -62,10 +62,15 @@ describe('plan limits in the window', () => {
     expect(html.match(/role="progressbar"/g)).toHaveLength(2);
   });
 
+  const RINGS: readonly QuotaBar[] = [['five_hour', 82, 'high'], ['seven_day', 100, 'exhausted']].map(([window, percent, level]) => ({
+    key: String(window), machineId: 'n1', machine: 'Laptop', tool: 'codex', window, state: 'fresh', percent, level, resetsAtMs: at + MIN, ageMs: MIN }) as QuotaBar);
   it('draws the five-hour window inside the weekly ring, using each percentage of a full turn', () => {
     const html = draw([obs({ usedPercent: 82 }), obs({ window: 'seven_day', usedPercent: 100 })], <QuotaSection fleet={[]} />);
-    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*><g data-window="five_hour" data-state="fresh">.*?r="17".*?data-tone="high".*?stroke-dasharray="82 100"/);
-    expect(html).toMatch(/<g data-window="seven_day" data-state="fresh">.*?r="27".*?data-tone="exhausted".*?stroke-dasharray="100 100"/);
+    // The card's bars say it all (t-15766); the ring stays where there is no room for bars.
+    expect(html).not.toContain('data-window="five_hour" data-state');
+    const rings = renderToStaticMarkup(<QuotaRings windows={RINGS} />);
+    expect(rings).toMatch(/<svg[^>]*aria-hidden="true"[^>]*><g data-window="five_hour" data-state="fresh">.*?r="17".*?data-tone="high".*?stroke-dasharray="82 100"/);
+    expect(rings).toMatch(/<g data-window="seven_day" data-state="fresh">.*?r="27".*?data-tone="exhausted".*?stroke-dasharray="100 100"/);
     expect(html).toContain('Used up · 100%');
   });
 

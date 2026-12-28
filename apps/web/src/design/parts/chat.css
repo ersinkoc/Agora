@@ -35,10 +35,12 @@
 .hljs-meta, .hljs-doctag, .hljs-subst { color: var(--syntax-meta); }
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: 600; }
-/* The agent pane's info row is one slim line, so its facts are cells of the row's own height with a hairline between them, not framed chips:
+/* The agent pane's info row is one slim line, so its facts are cells of the row's own height, apart by their room (a hairline where lines are drawn), not framed chips:
    a frame's top and bottom lay on the row's own lines and drew them double. A cell closes with its line; those at the row's end open with it. */
-.info-cells .info-cell, .info-cells .ide-chip { height: 100%; min-height: 0; padding: 0 var(--space-2); border: 0 solid var(--border); border-inline-end-width: var(--line-width, 1px); border-radius: 0; }
+.info-cells .info-cell, .info-cells .ide-chip { height: 100%; min-height: 0; padding: 0 var(--space-2); border: 0 solid var(--edge); border-inline-end-width: var(--line-width, 1px); border-radius: 0; background: none; }
 .info-cells .info-cell--end { border-inline-width: var(--line-width, 1px) 0; }
+/* With nothing to say (no branch, no chip, no figure, no changed file) the row is not drawn (t-15766). */
+.info-cells:not(:has(> :not(:first-child, .agent-info__limits), [data-crumb], [data-shared-mark], [data-chip-slot]:not(:empty))) { display: none; }
 .info-cells [data-chip-strip] { align-items: stretch; gap: 0; }
 .info-cells :is([data-chip-slot], [data-chip-more], [data-chip-more] > *) { height: 100%; }
 .info-cells :is(button, [tabindex]):focus-visible { outline-offset: -2px; }

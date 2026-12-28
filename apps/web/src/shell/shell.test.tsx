@@ -120,7 +120,8 @@ describe('the frame', () => {
     const html = renderToStaticMarkup(<Shell places={PLACES} props={props('machines')} start={null} end={null} />);
     expect(html).toContain('aria-current="page" aria-label="Machines"');
     expect(html).toMatch(/aria-label="Agents, \d+"/);
-    expect(html).toContain('class="shell-crumb"');
+    // A path of one step says what the page's own title says: it is read out, not drawn (t-15766).
+    expect(html).toContain('class="shell-crumb sr-only"');
     expect(html).toContain('data-place="machines"');
   });
 });
