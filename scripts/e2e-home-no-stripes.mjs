@@ -34,7 +34,7 @@ const base = `http://127.0.0.1:${server.address().port}/#/demo`;
 // What is checked, in the page: each root and every element under it, with its two pseudo-elements.
 function inspect() {
   // Only what is laid out counts: a tile with no box shows no stripe, and must not stand in for one that is missing.
-  const roots = [...document.querySelectorAll('.fleet-console .tile, .fleet-console .fleet-ask, .fleet-summary .kit-stat, .needs-page__card, .home-working .tile')]
+  const roots = [...document.querySelectorAll('.fleet-console .tile, .fleet-console .fleet-ask, .fleet-summary .kit-stat, .needs-page__card, .home-asks__cards .approval-req, .home-asks__waiting, .home-working .tile')]
     .filter((el) => el.getClientRects().length > 0);
   const px = (v) => Number.parseFloat(v) || 0;
   // The theme's card shadow, as computed (Nightfall raises cards with a neutral outer shadow, ADR-0024 Amendment D; a flat window has none).
@@ -79,7 +79,7 @@ function inspect() {
       if (s.boxShadow !== 'none' && s.boxShadow !== cardShadow) problems.push(`${name(r)}: shadow ${s.boxShadow}`);
     }
   }
-  return { count: { tiles: roots.filter((r) => r.classList.contains('tile')).length, cards: roots.filter((r) => r.classList.contains('fleet-ask') || r.classList.contains('needs-page__card')).length, stats: roots.filter((r) => r.classList.contains('kit-stat')).length }, problems };
+  return { count: { tiles: roots.filter((r) => r.classList.contains('tile')).length, cards: roots.filter((r) => r.classList.contains('fleet-ask') || r.matches('.needs-page__card, .home-asks__cards > *, .home-asks__cards .approval-req')).length, stats: roots.filter((r) => r.classList.contains('kit-stat')).length }, problems };
 }
 
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
@@ -96,10 +96,11 @@ for (const [vname, viewport, phone] of [['desktop', { width: 1440, height: 900 }
     // The shell's Home has no stat tiles (t-4241: the status bar and the request card say those counts), nor has the phone's (t-4269:
     // the request first, then the agents); the old frame's has.
     const shell = !phone && (await page.locator('nav.shell-bar').count()) > 0;
-    // The window's Home: first as it opens (the request, the Working cards), then its Overview (the agents' tiles). Each view must hold
+    // The window's Home: first as it opens (every request as a card, the Working cards), then one request whole, then its Overview (the agents' tiles). Each view must hold
     // what it is there to show; the old frame's Home holds both at once, as the phone's list does its own.
-    const views = shell ? [['request', '.needs-page__card'], ['overview', '.fleet-groups']] : [['home', phone ? '.phone-list' : '.fleet-groups']];
+    const views = shell ? [['requests', '[data-home-ask-cards] .approval-req'], ['request', '.needs-page__card'], ['overview', '.fleet-groups']] : [['home', phone ? '.phone-list' : '.fleet-groups']];
     for (const [view, ready] of views) {
+      if (view === 'request') await page.locator('[data-home-queue] .kit-row').first().click();
       if (view === 'overview') await page.locator('.shell-side [data-overview]').click();
       await page.waitForSelector(ready);
       await page.waitForTimeout(800);
@@ -115,7 +116,7 @@ for (const [vname, viewport, phone] of [['desktop', { width: 1440, height: 900 }
       })) problems.push('a long activity line pushes Working cards outside Home');
       // The desktop demo has tiles and a request card; the phone draws its own list (redesign PR 13) and no counts.
       const enough = phone ? count.stats === 0
-        : view === 'request' ? count.cards >= 1 && count.tiles >= 1 && count.stats === 0
+        : view.startsWith('request') ? count.cards >= 1 && count.tiles >= 1 && count.stats === 0
         : view === 'overview' ? count.tiles >= 4 && count.stats === 0
         : count.tiles >= 4 && count.cards >= 1 && count.stats >= 5;
       const label = shell ? `${vname} ${view}` : vname;

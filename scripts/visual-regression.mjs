@@ -50,8 +50,8 @@ const pages = [
   // unseen; and whether the full-page capture kept it differed between runs (2026-12-19).
   { name: 'gallery', hash: '#/gallery', ready: '.gallery', quiet: true },
   // Home: the window shell's agents (t-4241), the phone's list (t-4269); neither has stat tiles.
-  // Home opens on its queue's first request, whole (t-11053 S5c); the phone keeps its own Home list.
-  { name: 'home', hash: '#/demo', ready: '[data-needs-page], .phone-list', quiet: true },
+  // Home opens on the page of every request as a card (t-16411); the phone keeps its own Home list.
+  { name: 'home', hash: '#/demo', ready: '[data-home-asks], .phone-list', quiet: true },
   // The window with one empty pane: the welcome alone, with no pane bar (layout.md). Its background is the window's, never the line colour
   // between tiled panes (the review of #1206).
   // A phone has no panes (phone.md), so it is captured on a desktop only. The window shell (t-3703) shows the panes in its Agents place.

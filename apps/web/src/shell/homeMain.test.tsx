@@ -9,6 +9,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { demoAgents, demoMachines, demoStartApproval, galleryPairing } from '../fixtures';
 import type { PairingUi } from '../components/Pairing';
+import { GiveNotices, type GiveNoticeModel } from '../components/GiveRefusedCard';
 import { setLanguage } from '../i18n';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
@@ -20,7 +21,7 @@ import { FlowEnds } from '../components/FlowEndCard';
 import type { FlowEnd } from '../net/flowEnds';
 import { SideShownContext } from './sideShown';
 import { PLACES } from './places';
-import { homeNeedsItem, needsQueue } from '../net/homeQueue';
+import { HOME_NEEDS_ALL, homeNeedsItem, needsQueue } from '../net/homeQueue';
 import { Shell } from './Shell';
 import type { PlaceProps } from './place';
 
@@ -54,12 +55,12 @@ const later = ask({ id: 'n1/p2', localId: 'p2', action: 'Edit src/auth.rs', deta
 const edit = JSON.stringify({ file_path: 'src/auth.rs', old_string: 'let token = req.header("x-token")?;', new_string: 'let token = req.cookie("session")?;' });
 
 type Go = PlaceProps['nav']['go'];
-type Draw = { item?: string; approvals?: ApprovalModel[]; link?: PanelState['link']; resolve?: HostActions['resolve'] | null; go?: Go & ReturnType<typeof vi.fn<Go>>; extra?: React.ReactNode; fleet?: PanelState['fleet']; pairing?: PairingUi };
-const draw = ({ item, approvals = [ask(), later], link = 'live', resolve, go = vi.fn<Go>(), extra, fleet = demoAgents, pairing }: Draw = {}) => {
-  const state: PanelState = { fleet, machines: demoMachines as MachineModel[], approvals, attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link };
+type Draw = { item?: string; approvals?: ApprovalModel[]; link?: PanelState['link']; resolve?: HostActions['resolve'] | null; go?: Go & ReturnType<typeof vi.fn<Go>>; extra?: React.ReactNode; fleet?: PanelState['fleet']; pairing?: PairingUi; notice?: string; flowEnds?: number; gives?: GiveNoticeModel[] };
+const draw = ({ item, approvals = [ask(), later], link = 'live', resolve, go = vi.fn<Go>(), extra, fleet = demoAgents, pairing, notice, flowEnds, gives = [] }: Draw = {}) => {
+  const state: PanelState = { fleet, machines: demoMachines as MachineModel[], approvals, attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link, notice, flowEnds };
   const actions = { openAgent: () => {}, pairing, ...(resolve === null ? {} : { resolve: resolve ?? vi.fn(() => true) }) } as unknown as HostActions;
-  const props: PlaceProps = { state, sources: {}, actions, nav: { place: 'home', item: item === undefined || item === 'overview' ? item : homeNeedsItem(item), go }, host: { workspace: () => null, panel: () => null, agentList: () => null } };
-  act(() => root.render(<AnswerHoldsProvider listed={approvals.map((x) => x.id)}><Shell places={PLACES} props={props} start={null} end={null} />{extra}</AnswerHoldsProvider>));
+  const props: PlaceProps = { state, sources: {}, actions, nav: { place: 'home', item: item === undefined || item === 'overview' ? item : item === 'all' ? HOME_NEEDS_ALL : homeNeedsItem(item), go }, host: { workspace: () => null, panel: () => null, agentList: () => null } };
+  act(() => root.render(<GiveNotices.Provider value={{ notices: gives, onDismiss: () => {} }}><AnswerHoldsProvider listed={approvals.map((x) => x.id)}><Shell places={PLACES} props={props} start={null} end={null} />{extra}</AnswerHoldsProvider></GiveNotices.Provider>));
   return { go, actions };
 };
 const main = () => host.querySelector('main') as HTMLElement;
@@ -358,6 +359,25 @@ describe('Home, the page of every request', () => {
     act(() => button('Allow', cards()[0])!.click());
     expect(resolve).toHaveBeenCalledTimes(1);
   });
+
+  // On this page and on "All" alike: what comes above the cards moves them, so a press on its way lands on nothing.
+  const give = { key: 'g1', refusal: { code: 'agent.not_found' }, agent: 'claude · rose', machine: 'Laptop', task: 't-1' } as unknown as GiveNoticeModel;
+  for (const [page, item] of [['Home', undefined], ['All', 'all']] as const) for (const [what, more] of [
+    ['the window’s notice', { notice: 'Something went wrong' }], ['a refused give', { gives: [give] }], ['a flow at its end', { flowEnds: 1 }]] as const) {
+    if (item && what === 'a flow at its end') continue; // "All" names no flow above its cards.
+    it(`${page}: ${what} that comes above the cards restarts their dwell`, async () => {
+      const resolve = vi.fn(() => true);
+      const shown = { item, approvals: [ask(), other], fleet: waits, resolve };
+      draw(shown);
+      await wait(ATTENTION_DWELL_MS + 10);
+      draw({ ...shown, ...more, gives: 'gives' in more ? [...more.gives] : [] });
+      act(() => button('Allow')!.click());
+      expect(resolve).not.toHaveBeenCalled();
+      await wait(ATTENTION_DWELL_MS + 10);
+      act(() => button('Allow')!.click());
+      expect(resolve).toHaveBeenCalledTimes(1);
+    });
+  }
 
   it('counts working as the status bar does: an agent on an offline machine is not working', () => {
     const fleet = waits.map((a, i) => (a.state === 'working' && i === waits.findIndex((b) => b.state === 'working') ? { ...a, away: true } : a));

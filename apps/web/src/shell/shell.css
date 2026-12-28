@@ -604,7 +604,7 @@ span.machine-jobs__agent { cursor: default; }
    thing that stands out. It takes the card's column: its head runs from the card's left edge to its right, the count at the card's end.
    After a request card, whose page already ends with its own space, it adds none, so the step is the Overview's between its groups. */
 .home-working { display: grid; gap: 1px; margin-top: var(--space-6); }
-.needs-page + .home-working { margin-top: 0; }
+.needs-page + .home-working, .home-asks__below .home-working { margin-top: 0; }
 .home-working > .kit-group { padding-inline: 0; }
 /* Home's list ends with its Overview row, so the rule the overview row draws under itself has nothing to divide there. */
 [data-home-queue] .kit-row--overview { margin-bottom: 0; }

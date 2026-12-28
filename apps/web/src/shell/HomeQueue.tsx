@@ -18,7 +18,7 @@ import { PairCards } from '../components/Pairing';
 import { requestShown, useAnswerGuard } from '../components/useAnswerGuard';
 import { FleetConsole } from '../components/FleetConsole';
 import { FlowEndCards } from '../components/FlowEndCard';
-import { GiveRefusedCards } from '../components/GiveRefusedCard';
+import { GiveNotices, GiveRefusedCards } from '../components/GiveRefusedCard';
 import { Icon } from '../components/Icon';
 import { ListGroup, ListRow } from '../components/kit';
 import { AgentTile } from '../components/AgentTile';
@@ -180,9 +180,11 @@ function HomeAsks({ p, lists }: { p: PlaceProps; lists: ReturnType<typeof useHom
   const agentOf = (id: string | undefined) => (id ? state.fleet.find((a) => a.id === id) : undefined);
   const stale = state.link !== 'live';
   const listShown = useContext(SideShownContext);
-  // The "All" page's guard, as one list: a card that moves or a request that comes starts every card's wait again (T44).
+  const giveKeys = useContext(GiveNotices).notices.map((n) => n.key);
+  // The "All" page's guard, as one list: a card that moves or a request that comes starts every card's wait again (T44); so does what stands
+  // above the cards and can push them down: the window's notice, a refused give, and the flows named in the facts line.
   const guard = useAnswerGuard(approvals.map((a) => a.id), (status) => JSON.stringify([approvals.map((a) => [requestShown(a, agentOf(a.agentId)), status(a.id)]),
-    waiting.map((a) => [a.id, a.state]), actions.pairing?.cards.map((c) => c.id) ?? []]), stale);
+    waiting.map((a) => [a.id, a.state]), actions.pairing?.cards.map((c) => c.id) ?? [], state.notice ?? '', giveKeys, state.flowEnds ?? 0]), stale);
   const live = state.fleet.filter((a) => !a.closed);
   const machines = new Set(live.map((a) => a.machineId || a.machine)).size;
   // The title counts agents alone (needsCount without its flow ends); a flow that ended and a machine asking to join are named in the facts
