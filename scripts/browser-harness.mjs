@@ -17,7 +17,7 @@
 import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { devNull, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -129,6 +129,10 @@ const portFree = (port) => new Promise((resolve) => {
 // On POSIX, each managed child is spawned detached as its own process-group leader so we signal `-c.pid` and sweep any remaining members
 // strictly while closing this still-running child (or right at the exit event we waited for), never for a child that ended earlier.
 const detached = process.platform !== 'win32';
+// t-16200: a CLI call through `run` slower than this is named, and its stack's work folder kept. One bound for every command: an
+// `agent start` on WHITE took 6.8 s with nothing wrong (its node needs 6.1 s to its control socket there), and the stall that
+// asked for this took about 85 s. 15 s keeps such stalls and leaves an ordinary slow start alone.
+const SLOW_CALL_MS = 15000;
 const ended = (c) => c.exitCode !== null || c.signalCode !== null || c.pid === undefined; // no pid: it never started
 const killChild = (c, signal = 'SIGTERM') => {
   if (c.pid === undefined) return;
@@ -217,12 +221,33 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   const userHome = join(work, 'u');
   const env = { ...process.env, ...scratchHomeEnv(userHome), ...(hostname ? { HOSTNAME: hostname } : {}), AGORA_HOME: home, AGORA_LANG: 'en', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
   assertScratchHome(env, userHome);
-  const run = (args) => execFileSync(bin, args, { env }).toString();
+  // t-16200: one `agora agent prompt` on WHITE once took about 85 s and the home that could say why was gone. A CLI call slower
+  // than SLOW_CALL_MS prints one line (its command words only, never the text, a code or a token; how long; when), and `close`
+  // then keeps the work folder, with every process's output in <work>/logs when there is no `logDir`. No call fails for it.
+  const slowCalls = [];
+  const logFds = []; // closed once the children are stopped: on Windows an open file keeps the work folder from being removed
+  const timedRun = (args, runEnv) => {
+    const began = Date.now();
+    try {
+      return execFileSync(bin, args, { env: runEnv }).toString();
+    } finally {
+      const ms = Date.now() - began;
+      if (ms > SLOW_CALL_MS) {
+        const words = [];
+        for (const a of args) { if (words.length === 2 || !/^[a-z][a-z-]*$/.test(a)) break; words.push(a); }
+        slowCalls.push(ms);
+        console.log(`slow CLI call: agora ${words.join(' ')} took ${ms} ms, started ${new Date(began).toISOString()}`);
+      }
+    }
+  };
+  const run = (args) => timedRun(args, env);
   // `logDir`: the hub's and the first node's output go to <logDir>/{hub,node}.log (appended), and each `addNode` node's to
   // <logDir>/node-<id>.log, for a script that reads them afterwards.
   const output = (name) => {
-    if (!logDir) return 'ignore';
-    const fd = openSync(join(logDir, `${name}.log`), 'a');
+    const dir = logDir ?? join(work, 'logs');
+    mkdirSync(dir, { recursive: true });
+    const fd = openSync(join(dir, `${name}.log`), 'a');
+    logFds.push(fd);
     return ['ignore', fd, fd];
   };
   const children = [];
@@ -243,6 +268,11 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       await browser?.close().catch(() => {});
       for (const c of [...children].reverse()) await stopChild(c, graceMs);
       process.off('exit', onExit);
+      for (const fd of logFds.splice(0)) { try { closeSync(fd); } catch { /* closed already */ } }
+      if (slowCalls.length) {
+        console.log(`kept ${work} for ${slowCalls.length} slow CLI call(s); output in ${logDir ?? join(work, 'logs')}`);
+        return;
+      }
       // On Windows a process that was just killed still holds its files for a moment.
       try { rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 }); } catch (e) { console.log(`left ${work}: ${e.code}`); }
     })();
@@ -455,7 +485,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
         writeFileSync(join(nodeHome, 'data/policy'), policy);
       }
       const nodeEnv = { ...env, AGORA_HOME: nodeHome, ...(host ? { HOSTNAME: host } : {}) };
-      const nodeRun = args => execFileSync(bin, args, { env: nodeEnv }).toString();
+      const nodeRun = args => timedRun(args, nodeEnv);
       const enrollment = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
       nodeRun(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', enrollment, '--id', id]);
       let child;

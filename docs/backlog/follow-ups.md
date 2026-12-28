@@ -667,6 +667,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The second start of a home took about 500 ms more, because the check of `<home>/bin/agora-browser.exe` read the new copy whole.
   Mended the same day: with the note beside it (ADR-0196) the second start's median went from 610 to 146 ms (eight homes each).
   Left: the first start of a new program file, and the first start after a boot.
+  Seen beside it on 0.3.107 (2026-12-28, t-16200): a browser harness's scratch node on WHITE, a debug build, logged "start: 6.1 s
+  until the control socket", and its first `agent start` of a fake ACP agent took 6.8 s.
 
 ## Previews (ADR-0088)
 
