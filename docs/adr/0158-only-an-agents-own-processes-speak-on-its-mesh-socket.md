@@ -144,7 +144,9 @@ as any agent of the same user.
 - **What.** Only `initialize`, `ping` and `tools/list` are answered, from an empty conversation and an empty broker: the list is the one
   every agent gets, nothing of the project is read, and the agent does not count as connected. When the start has ended the
   connection's own conversation begins, its run is bound, and a client that listed the tools is told `notifications/tools/list_changed`,
-  so it asks for the whole list. Any other call waits for the start, at most 20 s, and is then answered `mesh.timeout`.
+  so it asks for the whole list. A request for a method nobody answers, neither the conversation (`agora_mesh::mcp::METHODS`) nor the
+  node (`agora/...`), is answered method not found at once: opencode 2.x asks `server/discover` before `initialize` and waited the
+  whole 20 s for it (t-16052). Any other call waits for the start, at most 20 s, and is then answered `mesh.timeout`.
 - **A start that fails** ends the connections made under it. A first start, a resume and the node's own restart go the same way. A
   terminal agent's start names no process, so nothing changes for one.
 

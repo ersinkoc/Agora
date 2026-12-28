@@ -1634,7 +1634,9 @@ fn list_changed() -> Message {
 
 /// t-15569: a connection made while its agent's session is being opened ([`Door::Handshake`]). `initialize`, `ping` and `tools/list`
 /// are answered from a conversation and a broker of its own, both empty: nothing of the project is read, and nothing says the agent is
-/// connected. Any other call waits for the start's end, at most [`START_CALL_WAIT`].
+/// connected. So is a request for a method nobody here answers (t-16052: opencode 2.x asks `server/discover` before `initialize`, and
+/// waits for the answer): method not found at once, from the conversation's own list ([`agora_mesh::mcp::METHODS`]). Any other call,
+/// one the conversation or the node ([`super::NODE_METHOD_PREFIX`]) answers, waits for the start's end, at most [`START_CALL_WAIT`].
 struct Early {
     agent: AgentId,
     conn: McpConnection,
@@ -1756,7 +1758,9 @@ impl Early {
             Line::Refuse(err) => return send(writer, &err).ok().map(|()| true),
             Line::Batch(_) => return Some(false),
         };
-        if !matches!(method.as_str(), "initialize" | "ping" | "tools/list") {
+        let unknown = !agora_mesh::mcp::knows_method(&method)
+            && !method.starts_with(super::NODE_METHOD_PREFIX);
+        if !unknown && !matches!(method.as_str(), "initialize" | "ping" | "tools/list") {
             return Some(false);
         }
         let Outcome::Reply(mut msg) = self.conn.handle(text, &mut self.empty, now_ms()) else {

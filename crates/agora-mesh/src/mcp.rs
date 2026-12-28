@@ -1051,6 +1051,15 @@ fn reply(id: &Value, result: Value) -> Outcome {
     })
 }
 
+/// The methods a connection's own conversation answers ([`McpConnection::handle`]). Any other request is answered method not found,
+/// from this one list: by the conversation, and by the node during a start (t-16052).
+pub const METHODS: &[&str] = &["initialize", "ping", "tools/list", "tools/call"];
+
+/// Whether [`METHODS`] holds `method`.
+pub fn knows_method(method: &str) -> bool {
+    METHODS.contains(&method)
+}
+
 fn rpc_error(id: &Value, code: i64) -> Outcome {
     Outcome::Reply(Message::ErrorResponse {
         id: id.clone(),
@@ -1582,6 +1591,9 @@ impl McpConnection {
             // Other notifications (`notifications/initialized`) and stray responses.
             return Outcome::Silent;
         };
+        if !knows_method(&method) {
+            return rpc_error(&id, METHOD_NOT_FOUND);
+        }
         match method.as_str() {
             "initialize" => {
                 let wanted = params

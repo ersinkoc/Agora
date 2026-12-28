@@ -766,6 +766,10 @@ fn launch_notice(text: &str, agent: &AgentId, held: &mut LaunchesHeld) -> bool {
 
 type LaunchSlot = Mutex<Option<Arc<dyn SharedLaunch>>>;
 
+/// What every JSON-RPC method the node answers itself on an agent's socket begins with (the `*_METHOD` names here): a call under it
+/// waits during a start like any other the agent's conversation knows (t-16052).
+pub const NODE_METHOD_PREFIX: &str = "agora/";
+
 /// ADR-0118: a terminal agent's hooks report its state with this JSON-RPC method on its own socket (never a tool: no tool list names
 /// it), as the first line of a fresh connection, which is answered and closed.
 pub const REPORT_STATE_METHOD: &str = "agora/report_state";
@@ -2755,6 +2759,8 @@ mod ask_tests;
 mod bound_dispatch_tests;
 #[cfg(test)]
 mod checkpoint_tools_tests;
+#[cfg(test)]
+mod early_method_tests;
 #[cfg(test)]
 mod first_call_tests;
 #[cfg(test)]

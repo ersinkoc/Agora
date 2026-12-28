@@ -1,0 +1,1 @@
+- An OpenCode 2.x agent starts in a few seconds instead of after 20 seconds: Agora answers the question OpenCode asks first while the agent is still starting.
