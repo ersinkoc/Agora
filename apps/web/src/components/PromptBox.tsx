@@ -48,6 +48,7 @@ import { ComposerImagesContext } from '../terminal/paneImages';
 import { COMPOSER_MAX_IMAGES, composerNoteWords, useComposerImages, type ComposerImage } from './composerImages';
 import { ComposerImageRow } from './ComposerImageRow';
 import { onFontsLoaded } from '../design/fontsLoaded';
+import { Menu, type MenuItem } from '../layout/Menu';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
@@ -74,8 +75,10 @@ const PAGE = 120;
 /** #908: how long the agent must be out of its turn before a call that never said it finished is drawn stopped: longer than the node's
  *  150 ms coalescing of a call's updates and the skew between the state and the conversation streams. */
 export const STOP_GRACE_MS = 1000;
-// t-11614: below this width of the composer its settings are one chip (SessionBar `compact`).
-const COMPOSER_NARROW_PX = 560;
+// t-11614: below this width of the composer (a phone) its settings are one chip (SessionBar `compact`).
+const COMPOSER_NARROW_PX = 380;
+// t-16001: the box is the large one by itself once its text takes more rows than this.
+const COMPOSER_ROWS = 8;
 // "Sent." is said for this long and then goes (no animation, so nothing to reduce); "Queued" stays while the queue strip shows it (its
 // own rule, `queuedNote`), and a failure until the next send.
 export const SENT_NOTE_MS = 4000;
@@ -774,40 +777,22 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     setSent(outcome);
     setSentSeq((n) => n + 1);
     // Only what was sent is cleared: text typed while the send was in flight stays.
-    if (res.ok) { setExpanded(false); setText((now) => (now.trim() === body ? '' : now)); toLatest(); }
+    if (res.ok) { setExpanded(undefined); setText((now) => (now.trim() === body ? '' : now)); toLatest(); }
   };
   // The composer grows with what is typed, up to a limit, then scrolls.
-  const [expanded, setExpanded] = useState(false);
-  // t-11614: one row at rest, as many as the text has up to 8.
-  const rowCount = Math.min(8, Math.max(1, text.split('\n').length));
+  // t-16001: `expanded` is what the person chose for this message; without a choice the box is the large one while its text is longer than
+  // COMPOSER_ROWS (`grown`: lines the text wraps to count too, so that is measured, and holds until the box is empty).
+  const [expanded, setExpanded] = useState<boolean | undefined>(undefined);
+  const [grown, setGrown] = useState(false);
+  const typedRows = text.split('\n').length;
+  const large = expanded ?? (grown || typedRows > COMPOSER_ROWS);
+  const blank = text === '';
+  useEffect(() => { if (blank) setGrown(false); }, [blank]);
+  // t-11614: one row at rest, as many as the text has up to 8 (12 in the large box).
+  const rowCount = Math.min(large ? 12 : COMPOSER_ROWS, typedRows);
   const form = useRef<HTMLFormElement>(null);
   const narrow = useBelow(form, COMPOSER_NARROW_PX, 'width');
-  // The hint "Enter sends, Shift+Enter…" is shown where it fits beside the controls in one line; where it would take a line of its own it
-  // is the text box's description only, so a reader still hears it. Measured: how many controls the row has varies by agent. Off, it
-  // remembers the row's width then, and is tried again once the row is wider.
-  const toolRow = useRef<HTMLDivElement>(null);
-  const hintEl = useRef<HTMLSpanElement>(null);
-  const [hintOffAt, setHintOffAt] = useState<number | undefined>(undefined);
-  useLayoutEffect(() => {
-    const row = toolRow.current;
-    if (!row) return;
-    const check = () => {
-      const hint = hintEl.current, first = row.firstElementChild as HTMLElement | null;
-      const width = row.clientWidth;
-      if (hintOffAt !== undefined) { if (width > hintOffAt) setHintOffAt(undefined); return; }
-      // Wrapped means below the first line: the items are centred on it, so a hint on that line starts above the first item's bottom.
-      if (hint && first && width > 0 && hint.offsetTop >= first.offsetTop + first.offsetHeight) setHintOffAt(width);
-    };
-    check();
-    if (typeof ResizeObserver === 'undefined') return;
-    // A control that comes or goes wraps the row or unwraps it, which changes its height: the observer sees that too.
-    const ro = new ResizeObserver(check);
-    ro.observe(row);
-    return () => ro.disconnect();
-  }, [hintOffAt]);
-  // A font that arrives late (the window's own Inter after a wider fallback) can make the room the hint did not have: it is tried again.
-  // An effect of its own, once: in the one above, each try would ask for the next.
-  useEffect(() => onFontsLoaded(() => setHintOffAt(undefined)), []);
+  // t-16001: "Enter sends, Shift+Enter…" is Send's tooltip and the text box's description, so a reader hears it; it takes no room.
   const hintId = useId();
   useComposerClear(form);
   // An ended agent takes no request: its box goes, unless it holds a draft, which stays readable (and can be copied) but not sent.
@@ -823,6 +808,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const fit = () => {
       el.style.height = '';
       if (el.scrollHeight > el.clientHeight + 1) el.style.height = `${el.scrollHeight}px`;
+      const line = parseFloat(getComputedStyle(el).lineHeight);
+      if (line > 0 && el.scrollHeight > (COMPOSER_ROWS + 0.9) * line) setGrown(true);
     };
     fitBox.current = fit;
     fit();
@@ -831,7 +818,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const ro = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [text, rowCount, expanded, boxShown]);
+  }, [text, rowCount, large, boxShown]);
   // A font that arrives late wraps the text again at the same width. An effect of its own, so typing asks for nothing more.
   useEffect(() => onFontsLoaded(() => fitBox.current()), []);
   // t-10753: with its machine away the session row says so, not the last state it reported ("Idle").
@@ -907,6 +894,17 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     field.current.setSelectionRange(caretTo.current, caretTo.current);
     caretTo.current = undefined;
   }, [text]);
+  // t-16001: what "+" beside the box holds. The names in the "/" menu start the message, so "/" goes in front of what is typed.
+  const moreOf = (): MenuItem[] => [
+    ...(imageTarget ? [{ label: t('image-add'), title: t('image-add-label', { count: COMPOSER_MAX_IMAGES }), icon: 'image' as const, run: () => imagePick.current?.click() }] : []),
+    ...(commands.length > 0 ? [{ label: t('prompt-commands'), hint: '/', icon: 'terminal' as const, run: () => {
+      if (!text.startsWith('/')) setText(text === '' ? '/' : `/ ${text}`);
+      caretTo.current = 1; setCaret(1); setSlashOff(false); setSlashAt(0);
+      field.current?.focus();
+      if (text.startsWith('/')) field.current?.setSelectionRange(1, 1);
+    } }] : []),
+    { label: t(large ? 'prompt-shrink' : 'prompt-expand'), icon: large ? 'restore' as const : 'maximize' as const, run: () => { setExpanded(!large); if (!fromPlugin) field.current?.focus(); } },
+  ];
   // An empty conversation's command chips (t-11614 F12): "/command " goes in front of whatever is in the box, the box takes the focus,
   // nothing is sent.
   const pickCommand = (c: CommandModel) => {
@@ -1110,7 +1108,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           onFocus={() => { if (fromPlugin) setPluginArmed(true); }} onPointerDown={() => { if (fromPlugin) setPluginArmed(true); }} onScroll={readToEnd}
           aria-label={t('prompt-label')} aria-describedby={agent.closed ? undefined : hintId} placeholder={t(commands.length > 0 ? 'prompt-placeholder-commands' : 'prompt-label')} rows={expanded ? 12 : rowCount}
           {...(commands.length > 0 ? { role: 'combobox' as const, 'aria-autocomplete': 'list' as const, 'aria-haspopup': 'listbox' as const, 'aria-expanded': menuOpen, 'aria-controls': menuOpen ? 'slash-menu' : undefined, 'aria-activedescendant': menuOpen ? `slash-opt-${at}` : undefined } : {})}
-          className={`w-full resize-none border-0 bg-transparent p-1 text-ink outline-none focus-visible:outline-none ${expanded ? "max-h-[36dvh]" : "max-h-[24dvh]"}`}
+          className={`w-full resize-none border-0 bg-transparent p-1 text-ink outline-none focus-visible:outline-none ${large ? "max-h-[36dvh]" : "max-h-[24dvh]"}`}
           readOnly={agent.closed}
           onCompositionEnd={() => { composedAt.current = Date.now(); }}
           onKeyDown={(e) => {
@@ -1132,16 +1130,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             if (sendsOnEnter({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode }, Date.now() - composedAt.current)) void go();
           }} />}
         <div className="flex items-end gap-3">
-        <div ref={toolRow} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
-          {send && !agent.closed && <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-pressed={expanded}
-            title={t('prompt-expand')} aria-label={t('prompt-expand')} onClick={() => { setExpanded(!expanded); if (!fromPlugin) field.current?.focus(); }}>
-            <Icon name={expanded ? 'restore' : 'maximize'} className="size-4" />
-          </button>}
-          {imageTarget && <button type="button" className="ide-iconbtn pointer-coarse:size-11" title={t('image-add')} aria-label={t('image-add-label', { count: COMPOSER_MAX_IMAGES })}
-            onClick={() => imagePick.current?.click()} data-composer-image-add>
-            <Icon name="image" className="size-4" />
-          </button>}
-          {expanded && <span className="text-xs text-muted tabular-nums">{t('prompt-length', { count: text.length })}</span>}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+          {send && !agent.closed && <span className="inline-flex" data-composer-more><Menu label={t('prompt-more')} items={moreOf} align="start" className="ide-iconbtn pointer-coarse:size-11"><Icon name="plus" className="size-4" /></Menu></span>}
+          {large && <span className="text-xs text-muted tabular-nums">{t('prompt-length', { count: text.length })}</span>}
           {agent.session && <SessionBar key={agent.id} part="controls" compact={narrow} agentKey={agent.id} launchSettings={agent.launchSettings} session={agent.session} disabled={agent.closed} choose={choose} setConfig={actions.setConfig} approvals={actions.approvals} launchedFree={agent.skipsPermissions} />}
           {/* With a session the bar draws the sign beside Mode (`launchedFree`); without one it leads the row. */}
           {!agent.session && <NoAskBadge agent={agent} look="tag" />}
@@ -1156,20 +1147,21 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           <span role="status" data-send-wait="" className={waiting ? 'text-xs text-muted' : 'sr-only'}>{waiting && t('prompt-waiting-confirmation')}</span>
           {!busy && sentWords && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentWords}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{stopFailed}</span>}
-          {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}
-          {send && !agent.closed && <span ref={hintEl} id={hintId} className={hintOffAt === undefined ? 'text-xs text-muted' : 'sr-only'} data-prompt-hint>{t('prompt-hint')}</span>}
+          {send && !agent.closed && <span id={hintId} className="sr-only" data-prompt-hint>{t('prompt-hint')}</span>}
           {!send && agent.closed && <span className="text-xs text-muted" data-prompt-hint>{t('prompt-closed')}</span>}
         </div>
-          {/* One round button at the end, as in other coding tools: an arrow up sends (while the agent works it queues), and while the agent
-              works with nothing typed it is a square that stops the turn. Stop turn ends this turn only: the agent stays and can be asked
-              again, not the same as stopping the agent. Their names stay in words for a screen reader and in the tooltip. */}
-          {canStop && !text.trim() && !imagesAlone
-            ? <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} ref={stopButton} aria-disabled={stopping === 'busy' || undefined} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
+          {/* At the end, as in other coding tools: an arrow up sends (while the agent works it queues), and while the agent works a square
+              stops the turn. With nothing typed the square stands alone in Send's place; with something typed both are there (t-16001), Send
+              where it always is. Stop turn ends this turn only: the agent stays and can be asked again, not the same as stopping the
+              agent. Their names stay in words for a screen reader and in the tooltip. */}
+          <div className="flex flex-none items-center gap-1.5">
+          {canStop && <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} ref={stopButton} aria-disabled={stopping === 'busy' || undefined} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
-            </button>
-            : send && !agent.closed && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={t('prompt-send')} disabled={imagesBlocked || busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
+            </button>}
+          {send && !agent.closed && (!canStop || !!text.trim() || imagesAlone) && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={`${t('prompt-send')}. ${t('prompt-hint')}`} disabled={imagesBlocked || busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
               <Icon name="arrowUp" className="size-4" /><span className="sr-only">{t('prompt-send')}</span>
             </button>}
+          </div>
         </div>
       </form>
       </div>

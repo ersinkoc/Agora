@@ -136,7 +136,7 @@ copy any older lines you want to keep first.
 
 ## Write and search messages
 
-When a message box is available, choose **Large editor** for a longer request and a character count.
+When a message box is available, press **+** and choose **Large editor** for a longer request and a character count.
 Press Shift+Enter for a new line. Press Enter or choose **Send** when the draft is ready.
 
 To find an older reply, scroll to the top of the conversation. **Show earlier** reveals messages

@@ -43,6 +43,11 @@ earlier conversation, the plugin's prepared text and its guard, the desktop drop
 
 ## 2. What is on screen today, and where it goes
 
+Since t-16001 the composer's second row differs from this table: Expand and the image button are rows of a **+** menu, the model and its
+effort are one chip, the one chip for all settings is for a phone only (under 380 px), the hint is only Send's tooltip, the box's
+description and a line in Settings → Keyboard, and Stop turn stays in sight while something is typed. What is so now:
+[main-window.md](main-window.md).
+
 | Today | Where it is | In the proposal |
 |---|---|---|
 | Text box (`form textarea`, `aria-label` "What should it do?") | composer | Same element. Starts at 1 row (44 px with padding), grows to 8, then scrolls; Expand still gives 12 rows. |

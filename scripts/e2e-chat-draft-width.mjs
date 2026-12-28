@@ -24,7 +24,7 @@ try {
   const open = async (id) => {
     await page.evaluate((a) => { window.location.hash = `#/agent/laptop%2F${a}`; }, id);
     await page.waitForSelector('form textarea', { timeout: 30000 });
-    await page.waitForSelector('[data-composer-image-add]', { timeout: 30000 });
+    await page.waitForSelector('[data-composer-image-pick]', { state: 'attached', timeout: 30000 });
     await page.waitForTimeout(500);
   };
   const box = () => page.inputValue('form textarea');
@@ -36,7 +36,8 @@ try {
   };
 
   await open(one);
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('[data-composer-image-add]')]);
+  await page.click('[data-composer-more] button');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click("[role=menu] [aria-label^='Add images']")]);
   await chooser.setFiles({ name: 'screen.gif', mimeType: 'image/gif', buffer: GIF });
   await page.locator('[data-composer-image]').waitFor({ timeout: 10000 });
   for (let i = 0; i < 5; i++) {

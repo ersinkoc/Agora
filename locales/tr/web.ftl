@@ -2104,6 +2104,7 @@ keys-fixed-safe-mode = Güvenli kip
 keys-fixed-navigation = Pencerede gezinmek
 keys-fixed-terminal = Terminalde kopyalama, bulma ve yapıştırma
 keys-fixed-editing = Metin düzenleme
+keys-fixed-message = Mesaj kutusunda
 keys-context-tabs = Odaktaki sekmeler
 keys-no-keys = Tuş yok
 keys-import-file = Ya da bir dosya seçin
@@ -3705,6 +3706,7 @@ session-effort = Efor
 session-on = Açık
 session-off = Kapalı
 session-more = Diğer ayarlar
+session-model-effort = Model ve efor
 # t-11614: the name of a narrow composer's one settings chip, before the values in use ("Session settings: Fake 1 · Default · Medium").
 session-settings = Oturum ayarları
 prompt-queued = Bu turun bitmesi bekleniyor.
@@ -6043,6 +6045,9 @@ chat-questions-more = { $count } tane daha
 # Yazısı olmayan, yalnızca resimli mesaj.
 chat-questions-images = { $count } resim
 prompt-expand = Geniş düzenleyici
+prompt-more = Mesaja ekle
+prompt-commands = Komutlar
+prompt-shrink = Küçük düzenleyici
 prompt-length = { $count } karakter
 brief-title = Uzmanlık
 brief-hint = Bu başlangıç için ilk mesajı düzenleyin. Ajanın akışta hangi adımları üstlenebileceğini ekip rolü belirler.

@@ -99,17 +99,6 @@ describe('a font that arrives late', () => {
     expect(host.querySelector<HTMLElement>('[data-end]')?.dataset.fold).toBe('0');
   });
 
-  it('shows the chat box\'s hint again where it fits now', async () => {
-    measured(Element.prototype, 'clientWidth', () => 400);
-    measured(HTMLElement.prototype, 'offsetHeight', () => 20);
-    measured(HTMLElement.prototype, 'offsetTop', (el) => (el.dataset.promptHint !== undefined && late ? 24 : 0));
-    draw(<PromptBox agent={agent} send={async () => true} />);
-    const hint = () => host.querySelector<HTMLElement>('[data-prompt-hint]')?.className;
-    expect(hint()).toBe('sr-only');
-    await arrive();
-    expect(hint()).not.toBe('sr-only');
-  });
-
   it('fits the chat box to the lines its text takes now', async () => {
     measured(Element.prototype, 'clientHeight', () => 24);
     measured(Element.prototype, 'scrollHeight', () => (late ? 24 : 48));

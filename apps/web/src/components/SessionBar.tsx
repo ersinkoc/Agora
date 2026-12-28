@@ -189,18 +189,14 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
       <span className="flex-none">{word}</span>{' '}<span className="min-w-0 truncate font-medium text-ink">{shown}</span>
     </span>
   );
-  const picker = (kind: OptionKind, list: readonly SessionOptionModel[], current: string) => {
-    const parts = pickerParts(kind, list, current);
-    if (!parts) return null;
-    const { word, shown, items } = parts;
-    if (disabled) return readChip(kind, word, shown, kind === 'mode');
-    return (
-      <Menu label={`${word}: ${shown}`} items={items} align="start" className={kind === 'mode' ? 'ide-chip h-7 max-w-full min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink' : 'ide-chip h-7 max-w-56 min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink'}>
-        {/* The space (not drawn between flex items) keeps the button's text its name, "Mode Build" in "Mode: Build" (WCAG 2.5.3, t-10983). */}
-        <span className="flex-none">{word}</span>{' '}<span className="min-w-0 truncate font-medium text-ink">{shown}</span><Icon name="chevronDown" className="size-3" />
-      </Menu>
-    );
-  };
+  // t-16001: a chip shows the value alone, and says what it is in its name and tooltip; `word` puts it before the value, where the value says
+  // too little by itself ("Default", or an effort without its model).
+  const openChip = (key: string, label: string, shown: string, items: MenuItem[], word?: string, wide = false) => (
+    <Menu key={key} label={label} items={items} align="start" className={`ide-chip h-7 min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink ${wide ? 'max-w-full' : 'max-w-72'}`}>
+      {/* The space (not drawn between flex items) keeps the button's text its name, "Mode Build" in "Mode: Build" (WCAG 2.5.3, t-10983). */}
+      {word && <><span className="flex-none">{word}</span>{' '}</>}<span className="min-w-0 truncate font-medium text-ink">{shown}</span><Icon name="chevronDown" className="size-3 flex-none" />
+    </Menu>
+  );
   // ADR-0090: the agent's own settings. Choosing one sends `AgentSetConfig`; one the node marks as acting without asking is sent the same
   // way and waits for the owner's approval card (Amendment A).
   const groups = useMemo(() => configGroups(session), [session]);
@@ -236,11 +232,15 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
     const now = configChoices(o).find((c) => c.id === o.current);
     return now ? choiceName(o, now) : visible(o.current) || t('session-not-reported');
   };
-  const configChip = (o: ConfigOptionModel) => disabled ? readChip(o.id, configWord(o), configShown(o)) : (
-    <Menu key={o.id} label={`${configWord(o)}: ${configShown(o)}`} items={configItems(o)} align="start" className="ide-chip h-7 max-w-56 min-w-0 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink">
-      <span className="flex-none">{configWord(o)}</span>{' '}<span className="min-w-0 truncate font-medium text-ink">{configShown(o)}</span><Icon name="chevronDown" className="size-3" />
-    </Menu>
-  );
+  // A control in the row: the older picker or one of the agent's own settings, the same to draw.
+  interface Control { id: string; word: string; shown: string; items: MenuItem[]; plain: boolean }
+  const older = (kind: OptionKind, list: readonly SessionOptionModel[], current: string): Control | undefined => {
+    const parts = pickerParts(kind, list, current);
+    return parts ? { id: kind, ...parts, plain: current === 'default' } : undefined;
+  };
+  const own = (o: ConfigOptionModel): Control => ({ id: o.id, word: configWord(o), shown: configShown(o), items: configItems(o), plain: o.current === 'default' });
+  const chipOf = (c: Control, named: boolean, wide = false) => disabled ? readChip(c.id, c.word, c.shown, wide)
+    : openChip(c.id, `${c.word}: ${c.shown}`, c.shown, c.items, named || c.plain ? c.word : undefined, wide);
   const moreItems: MenuItem[] = groups.more.map((o) => ({ label: `${configWord(o)}: ${configShown(o)}`, items: configItems(o) }));
   // An absent list means an older node or no settings chosen. Only then consult this browser’s memory.
   // Keep the live pickers in charge of any setting the agent reports.
@@ -264,20 +264,34 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
   const free = launchedFree ? <NoAskBadge key="free" agent={{ skipsPermissions: true }} look="tag" />
     : !disabled && actsFreely(session) ? <NoAskBadge key="free" agent={{ skipsPermissions: true }} session look="tag" cause={freeCause} approved={skippingNow(session).every((x) => approvedHere(agentKey, x.option, x.value))} />
     : null;
-  const modePicker = !groups.replaces.mode ? picker('mode', session.modes, session.currentMode) : null;
-  const modeChip = groups.chips.some((o) => o.category === 'mode');
+  const ownOf = (category: ConfigOptionModel['category']) => { const o = groups.chips.find((c) => c.category === category); return o && own(o); };
+  const mode = !groups.replaces.mode ? older('mode', session.modes, session.currentMode) : ownOf('mode');
+  const model = !groups.replaces.model ? older('model', session.models, session.currentModel) : ownOf('model');
+  const effort = ownOf('thought_level');
+  // t-16001: the model and its effort are one chip and one menu, each part under its own name. After a long list of models the efforts
+  // would be out of sight, so they come first there.
+  const both = (m: Control, e: Control) => {
+    const part = (c: Control, divider: boolean) => c.items.map((x, i) => (i === 0 ? { ...x, heading: c.word, divider } : x));
+    const effortFirst = m.items.length > 8;
+    // "Default" says nothing of whose it is, so it keeps its word here as well.
+    const shown = [m, e].map((c) => (c.plain ? `${c.word} ${c.shown}` : c.shown)).join(', ');
+    return openChip('model-effort', `${t('session-model-effort')}: ${shown}`, shown, effortFirst ? [...part(e, false), ...part(m, true)] : [...part(m, false), ...part(e, true)]);
+  };
+  // By the setting itself, not its id: an older mode picker is called "mode" too, and a setting of that id must not fall out of the row.
+  const drawn = new Set(['mode', 'model', 'thought_level'].map((c) => groups.chips.find((o) => o.category === c)));
   // What a change answered: drawn after the controls, as one chip or as the row.
   const notes = <>
     {waits.some((w) => w.state === 'asking') && <span role="status" className="text-xs text-needs-you">{t('session-waiting-approval-note')}</span>}
     {failed && <span role="status" className="text-xs text-danger">{t(failed)}</span>}
   </>;
+  // The mode is last, so what the agent may do without asking stands beside it, and what the composer puts after the bar ("Asks less") too.
   const controls = <>
-    {!modePicker && !modeChip && free}
-    {modePicker}{modePicker && free}
-    {!groups.replaces.model && picker('model', session.models, session.currentModel)}
-    {groups.chips.map((o) => (o.category === 'mode' ? [configChip(o), free] : configChip(o)))}
-    {disabled ? groups.more.map(configChip) : moreItems.length > 0 && <Menu label={t('session-more')} items={moreItems} align="start" className="ide-chip h-7 cursor-pointer session-chip rounded-s px-2.5 hover:border-accent hover:text-ink"><span>{t('session-more')}</span><Icon name="chevronDown" className="size-3" /></Menu>}
+    {!mode && free}
+    {model && effort && !disabled ? both(model, effort) : <>{model && chipOf(model, false)}{effort && chipOf(effort, true)}</>}
+    {groups.chips.filter((o) => !drawn.has(o)).map((o) => chipOf(own(o), true))}
+    {disabled ? groups.more.map((o) => chipOf(own(o), true)) : moreItems.length > 0 && openChip('more', t('session-more'), t('session-more'), moreItems)}
     {started.map(([id, value]) =><span key={id} className="ide-chip h-7 session-chip rounded-s px-2.5" title={t('session-started-hint')}>{t('session-started-with', { name: settingName({ id, label: `setting-${id}`, values: [], defaultValue: '' }, t), value })}</span>)}
+    {mode && chipOf(mode, false, true)}{mode && free}
     {notes}
   </>;
   const word = stateWord ?? (state ? t(`state-${state}`) : '');
@@ -317,7 +331,8 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
     const values = [...parts.map((x) => x.shown), ...groups.chips.map(configShown)];
     const summary = values.join(' · ');
     return (
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5" role="group" aria-label={t('session-header')} data-session-compact="">
+      // It asks for little and takes what is left (`flex-[999_1_8rem]`), so on a phone it stays on the line of the "+" with the sign in it.
+      <div className="flex min-w-0 flex-[999_1_8rem] flex-wrap items-center gap-x-2 gap-y-1.5" role="group" aria-label={t('session-header')} data-session-compact="">
         {/* The sign and the chip stay on one line: the chip's values shorten, the sign never sits alone on a row above it. */}
         <div className="flex min-w-0 max-w-full items-center gap-x-2 [&>span:last-child]:min-w-0">
         {free}

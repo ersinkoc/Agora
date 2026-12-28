@@ -25,13 +25,13 @@ const type = (v: string) => act(() => {
 });
 
 describe('the composer', () => {
-  it('starts at one row and grows with the text up to eight', () => {
+  it('starts at one row and grows with the text up to eight, and to twelve in the large box', () => {
     act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
     expect(box()?.rows).toBe(1);
     type('a\nb\nc');
     expect(box()?.rows).toBe(3);
     type(Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n'));
-    expect(box()?.rows).toBe(8);
+    expect(box()?.rows).toBe(12);
   });
 
   it('says "Sent." for a while, then nothing; a second send says it for its whole time again', async () => {
@@ -68,28 +68,46 @@ describe('the composer', () => {
     expect(box()?.style.height).toBe('');
   });
 
-  it('shows the Enter hint beside the controls, and makes it the box\'s description only where it would take a line of its own', () => {
-    // The row's items are centred on their line: the 28 px expand button from 0 to 28, the 16 px hint on the same line from 6.
-    const hintLine = { top: 6 };
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
-    const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.hasAttribute('data-prompt-hint') ? hintLine.top : 0;
-    });
-    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.hasAttribute('data-prompt-hint') ? 16 : 28;
-    });
+  it('is the large box by itself for a text over eight rows, until it is empty or the person chooses', () => {
+    act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
+    const counted = () => /characters/.test(host.querySelector('form')?.textContent ?? '');
+    const choose = (word: string) => {
+      act(() => (host.querySelector('[data-composer-more] button') as HTMLElement).click());
+      act(() => ([...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((r) => r.textContent === word))?.click());
+    };
+    type(Array(8).fill('a').join('\n'));
+    expect([box()?.rows, counted()]).toEqual([8, false]);
+    type(Array(10).fill('a').join('\n'));
+    expect([box()?.rows, counted()]).toEqual([10, true]);
+    choose('Small editor');
+    expect([box()?.rows, counted()]).toEqual([8, false]);
+    choose('Large editor');
+    expect(box()?.rows).toBe(12);
+  });
+
+  it('is the large box for one long line that wraps past eight rows, and small again once empty', () => {
+    const style = vi.spyOn(window, 'getComputedStyle').mockReturnValue({ lineHeight: '20px' } as CSSStyleDeclaration);
+    let tall = 180;
+    const scroll = vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockImplementation(() => tall);
     try {
-      const hint = () => host.querySelector('[data-prompt-hint]') as HTMLElement;
       act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
-      expect(hint().className).not.toContain('sr-only');
-      act(() => root.unmount());
-      root = createRoot(host);
-      // The row measured with the hint wrapped below the controls (its check runs as the row is laid out or resized).
-      hintLine.top = 34;
-      act(() => root.render(<PromptBox agent={agent()} send={async () => true} />));
-      expect(hint().className).toContain('sr-only');
-      expect(box()?.getAttribute('aria-describedby')).toBe(hint().id);
-    } finally { width.mockRestore(); top.mockRestore(); height.mockRestore(); }
+      tall = 170; type('eight rows');
+      expect(box()?.className).toContain('24dvh');
+      tall = 190; type('nine rows');
+      expect(box()?.className).toContain('36dvh');
+      tall = 20; type('');
+      expect(box()?.className).toContain('24dvh');
+    } finally { style.mockRestore(); scroll.mockRestore(); }
+  });
+
+  it('opens the agent\'s commands from the "+" menu, in front of what is typed', () => {
+    const session = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0, commands: [{ name: 'review', description: '', inputHint: '' }] };
+    act(() => root.render(<PromptBox agent={agent({ session } as never)} send={async () => true} />));
+    type('the cart');
+    act(() => (host.querySelector('[data-composer-more] button') as HTMLElement).click());
+    act(() => ([...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((r) => r.textContent?.startsWith('Commands')))?.click());
+    expect(box()?.value).toBe('/ the cart');
+    expect(host.querySelectorAll('[data-slash-option]')).toHaveLength(1);
   });
 
   it('keeps a failure until the next send', async () => {
@@ -127,6 +145,8 @@ describe('the composer', () => {
     const hint = host.querySelector('[data-prompt-hint]') as HTMLElement;
     expect(hint.textContent).toBe('Enter sends, Shift+Enter starts a new line.');
     expect(box()?.getAttribute('aria-describedby')).toBe(hint.id);
+    expect(hint.className).toBe('sr-only');
+    expect(host.querySelector('[data-send]')?.getAttribute('title')).toBe('Send. Enter sends, Shift+Enter starts a new line.');
   });
 });
 
@@ -167,6 +187,33 @@ describe('the settings of a narrow composer', () => {
     const sign = group.querySelector('[data-no-ask]');
     expect(sign).not.toBeNull();
     expect(sign?.closest('button[aria-haspopup=menu]')).toBeNull();
+  });
+
+  it('put the model and its effort in one menu when the composer is wide, each under its name', () => {
+    const setConfig = vi.fn(async () => true);
+    act(() => root.render(<SessionBar part="controls" agentKey="n/a" session={session} setConfig={setConfig} />));
+    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Model and effort: Opus 5.5, High"]');
+    expect(chip?.textContent).toBe('Opus 5.5, High');
+    act(() => chip?.click());
+    expect([...document.querySelectorAll('[data-menu-heading]')].map((h) => h.textContent)).toEqual(['Model', 'Effort']);
+    act(() => ([...document.querySelectorAll<HTMLElement>('[role=menuitemradio]')].find((e) => e.textContent === 'Low'))?.click());
+    expect(setConfig).toHaveBeenCalledWith('n/a', 'effort', 'low');
+  });
+
+  it('say whose a default is, in the chip of two as in a chip of one', () => {
+    const config = (session.config ?? []).map((o) => (o.category === 'thought_level' ? { ...o, current: 'default', choices: [{ ...o.choices[0]!, id: 'default', name: 'Default' }, ...o.choices] } : o));
+    act(() => root.render(<SessionBar part="controls" agentKey="n/a" session={{ ...session, config }} setConfig={async () => true} />));
+    expect(host.querySelector('button[aria-label^="Model and effort:"]')?.textContent).toBe('Opus 5.5, Effort Default');
+  });
+
+  it('keep a second setting whose id is the older picker\'s name', () => {
+    const model = session.config!.find((o) => o.category === 'model')!;
+    const older = [{ id: 'build', name: 'Build', description: '', skipsPermissions: false }, { id: 'plan', name: 'Plan', description: '', skipsPermissions: false }];
+    act(() => root.render(<SessionBar part="controls" agentKey="n/a" setConfig={async () => true} choose={async () => true}
+      session={{ ...session, modes: older, currentMode: 'build', config: [...session.config!.filter((o) => o.category !== 'mode'), { ...model, id: 'mode', name: 'Helper model' }] }} />));
+    const names = [...host.querySelectorAll('button[aria-haspopup=menu]')].map((b) => b.getAttribute('aria-label') ?? '');
+    expect(names.filter((n) => /Build$/.test(n))).toHaveLength(1);
+    expect(names.filter((n) => /Opus 5\.5$/.test(n))).toHaveLength(1);
   });
 
   it('are the usual row of chips when the composer is wide', () => {

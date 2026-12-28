@@ -421,7 +421,15 @@ try {
   const chatId = stack.run(['agent', 'start', 'imaging-agent', '--cwd', stack.proj]).match(/agent-\d+/)?.[0];
   await page.evaluate((id) => { window.location.hash = `#/agent/laptop%2F${id}`; }, chatId);
   await page.waitForSelector('form textarea', { timeout: 30000 });
-  const addImages = page.locator('[data-composer-image-add]');
+  // Images are a row of the "+" menu beside the box (t-16001); the hidden picker is there once the window knows the machine takes them.
+  const addImages = page.locator('[role=menu] [role=menuitem]', { hasText: words('image-add') });
+  const pickImages = async () => {
+    await page.click('[data-composer-more] button');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), addImages.click()]);
+    return chooser;
+  };
+  await page.waitForSelector('[data-composer-image-pick]', { state: 'attached', timeout: 15000 }).catch(() => {});
+  await page.click('[data-composer-more] button');
   const offeredChat = await addImages.waitFor({ timeout: 15000 }).then(() => true, () => false);
   check(offeredChat && (await addImages.getAttribute('aria-label')) === words('image-add-label').replace('{ $count }', '6'), `I8 the chat composer offers "${words('image-add')}"`);
   const [chatChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), addImages.click()]);
@@ -453,7 +461,7 @@ try {
     && /^GIF image, \d+ B$/.test((await bubbleImages(-1).first().locator('[role=img]').getAttribute('aria-label')) ?? ''), 'I12 the sent message\'s bubble names its image: a GIF tile with its size');
   // A picture this window drew shows as itself. The agent says it is not the image it checks for, which does not matter here: the
   // node named it because the agent took the message.
-  const [pngChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('[data-composer-image-add]')]);
+  const pngChooser = await pickImages();
   await pngChooser.setFiles({ name: 'dot.png', mimeType: 'image/png', buffer: Buffer.from(PNG, 'base64') });
   await page.locator('[data-composer-image] img').waitFor({ timeout: 10000 });
   await page.fill('form textarea', 'and this one');
@@ -484,7 +492,7 @@ try {
   const kinds = await page.locator('[role=log] [data-chat-image]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chat-image')));
   check(tilesBack && kinds.length === 2 && kinds.every((k) => k === 'tile'), `I12 after a reload both bubbles show tiles: the window keeps no picture (${kinds.join(',')})`);
   // I13 (ADR-0199 Amendment B): an image alone, with no words, on a node that takes one.
-  const [aloneChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('[data-composer-image-add]')]);
+  const aloneChooser = await pickImages();
   await aloneChooser.setFiles({ name: 'alone.gif', mimeType: 'image/gif', buffer: GIF });
   await page.locator('[data-composer-image]').waitFor({ timeout: 10000 });
   const sendable = await page.locator('[data-send]').isEnabled();
@@ -507,8 +515,8 @@ try {
   }
   // On a phone the same composer (drawn again at that width): an image waits there too, and its remove button takes it away.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForSelector('[data-composer-image-add]', { timeout: 15000 });
-  const [phoneChooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.click('[data-composer-image-add]')]);
+  await page.waitForSelector('[data-composer-image-pick]', { state: 'attached', timeout: 15000 });
+  const phoneChooser = await pickImages();
   await phoneChooser.setFiles({ name: 'screen.gif', mimeType: 'image/gif', buffer: GIF });
   await page.locator('[data-composer-image]').waitFor({ timeout: 10000 });
   await page.fill('form textarea', 'what is in it?');

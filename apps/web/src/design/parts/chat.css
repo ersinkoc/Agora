@@ -57,7 +57,7 @@
 /* t-11669 step 3: what the agent uses leaves a pane under 352 px (agent-272: 640 px hid it in every split); the full page's bar drops it
    under 640 px (Focus.tsx), and the machine's table still has it. */
 @container agent-body (max-width: 22rem) { .agent-body [data-agent-use-figure] { display: none; } }
-@container agent-body (max-height: 28rem) { .agent-body [data-agent-address], .agent-body [data-prompt-hint] { display: none; } }
+@container agent-body (max-height: 28rem) { .agent-body [data-agent-address] { display: none; } }
 /* The composer's Send (PromptBox): the brand gradient, as the mark and the current place. It is a background image, so the disabled look
    sets the whole background, not its colour. A flat window keeps today's accent Send (Classic's brand colours are the mark's, not its
    accent). */

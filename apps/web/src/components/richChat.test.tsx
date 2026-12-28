@@ -219,7 +219,7 @@ describe('Stop turn', () => {
     await act(async () => { (buttonNamed(/Stop turn/) as HTMLElement).click(); });
     expect(host.textContent).toContain('The turn did not stop.');
   });
-  it('is the round button at the end while nothing is typed; typing turns it into Send (an arrow up), which queues the prompt', () => {
+  it('stands alone at the end while nothing is typed; typing puts Send (an arrow up, which queues the prompt) after it', () => {
     mount(rich(), agent({ state: 'working' }), { cancelTurn: async () => true });
     const box = () => host.querySelector('textarea') as HTMLTextAreaElement;
     const type = (v: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box(), v); box().dispatchEvent(new Event('input', { bubbles: true })); });
@@ -229,14 +229,24 @@ describe('Stop turn', () => {
     expect(stop()?.querySelector('rect')).not.toBeNull();
     expect(send()).toBeNull();
     type('then the changelog');
-    expect(stop()).toBeNull();
+    expect(stop()?.compareDocumentPosition(send() as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(send()?.className).toContain('rounded-full');
     expect((send() as HTMLButtonElement).disabled).toBe(false);
     // Named in words for a screen reader and in its tooltip, though it draws only an arrow.
     expect(send()?.textContent).toBe('Send');
-    expect(send()?.getAttribute('title')).toBe('Send');
+    expect(send()?.getAttribute('title')).toBe('Send. Enter sends, Shift+Enter starts a new line.');
     type('');
     expect(stop()).not.toBeNull();
+    expect(send()).toBeNull();
+  });
+  it('stops the turn and keeps what was typed', async () => {
+    const cancelTurn = vi.fn(async () => true as const);
+    mount(rich(), agent({ state: 'working' }), { cancelTurn });
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'then the changelog'); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { (host.querySelector('[data-stop-turn]') as HTMLElement).click(); });
+    expect(cancelTurn).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('textarea')?.value).toBe('then the changelog');
   });
   it('is a disabled round Send when the agent is idle and nothing is typed', () => {
     mount(rich(), agent({ state: 'idle' }), { cancelTurn: async () => true });
@@ -593,10 +603,10 @@ const mode: ConfigOptionModel = { id: 'mode', name: 'Mode', description: '', cat
 const open = (label: RegExp) => { act(() => (host.querySelector(`button[aria-haspopup=menu][aria-label*="${label.source}"]`) as HTMLElement).click()); };
 
 describe('the agent\'s own settings', () => {
-  it('draws mode, model and effort as menus from the config, in that order, with the window\'s own words', () => {
+  it('draws effort and mode as menus from the config, the mode last, with the window\'s own words', () => {
     const html = renderToStaticMarkup(<SessionBar part="controls" agentKey="n/a" session={{ ...base, config: [effort, mode] }} setConfig={async () => true} />);
     expect(html.indexOf('aria-label="Mode: Plan"')).toBeGreaterThan(-1);
-    expect(html.indexOf('aria-label="Mode: Plan"')).toBeLessThan(html.indexOf('aria-label="Effort: High"'));
+    expect(html.indexOf('aria-label="Mode: Plan"')).toBeGreaterThan(html.indexOf('aria-label="Effort: High"'));
     expect(html).not.toContain('Reasoning'); // the agent's own name for effort is not the window's word
   });
   it('a config mode replaces the older mode picker, which would be the same thing twice', () => {

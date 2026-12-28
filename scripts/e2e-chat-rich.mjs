@@ -41,7 +41,7 @@ try {
   const gone = (locator, ms = 15000) => locator.waitFor({ state: 'detached', timeout: ms }).then(() => true, () => false);
 
   // The agent's settings and commands reach a window that opened after the agent did (the hub replays them after its snapshot).
-  await page.waitForSelector('button[aria-label^="Effort"]', { timeout: 30000 });
+  await page.waitForSelector('form button[aria-label*="ffort: "]', { timeout: 30000 });
   check((await page.locator('button[aria-label^="Mode:"]').count()) === 1, 'the mode is one menu, not the older picker as well as the setting');
   await page.fill('form textarea', '/');
   await page.waitForSelector('[role=listbox] [data-slash-option]');
@@ -49,20 +49,20 @@ try {
   await page.keyboard.press('Escape');
   await page.fill('form textarea', '');
 
-  // t-11614: a composer narrower than 560 px holds the same settings as one chip, whose menu has the same menus; wide again, the row.
-  await page.setViewportSize({ width: 480, height: 900 });
+  // t-11614: a composer narrower than 380 px (a phone) holds the same settings as one chip, whose menu has the same menus; wide again, the row.
+  await page.setViewportSize({ width: 390, height: 844 });
   const one = page.locator('[data-session-compact] button[aria-label^="Session settings:"]');
-  check(await one.waitFor({ timeout: 10000 }).then(() => true, () => false) && (await page.locator('form button[aria-label^="Effort"]').count()) === 0, 'a narrow composer has one "Session settings" chip, no row of chips');
+  check(await one.waitFor({ timeout: 10000 }).then(() => true, () => false) && (await page.locator('form button[aria-label^="Model"], form button[aria-label^="Effort"]').count()) === 0, 'a narrow composer has one "Session settings" chip, no row of chips');
   await one.click();
   check((await page.locator('[role=menu] [role=menuitem]', { hasText: 'Effort' }).count()) === 1, 'its menu holds the Effort menu');
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForSelector('button[aria-label^="Effort"]');
+  await page.waitForSelector('form button[aria-label*="ffort: "]');
 
   // Choosing an effort sends AgentSetConfig; the agent's answer is the new current value.
-  await page.click('button[aria-label^="Effort"]');
-  await page.locator('[role=menu] [role=menuitemradio]').filter({ hasNot: page.locator('[aria-checked=true]') }).first().click();
-  check(await page.waitForFunction(() => !/Effort: Medium/.test(document.querySelector('button[aria-label^="Effort"]')?.getAttribute('aria-label') ?? ''), null, { timeout: 15000 }).then(() => true, () => false), 'choosing an effort changes it');
+  await page.click('form button[aria-label*="ffort: "]');
+  await page.locator('[role=menu] [role=menuitemradio]', { hasText: 'High' }).click();
+  check(await page.waitForFunction(() => /High$/.test(document.querySelector('form button[aria-label*="ffort: "]')?.getAttribute('aria-label') ?? ''), null, { timeout: 15000 }).then(() => true, () => false), 'choosing an effort changes it');
 
   // One turn with thinking, a call that changes in place, and a plan with step status.
   await say('rich');

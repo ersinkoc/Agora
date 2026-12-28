@@ -142,6 +142,7 @@ export function KeyboardSettings({ store = keyStore, mac = IS_MAC }: { store?: K
               <dd><Keys labels={FIXED_KEYS.filter((f) => f.reason === r && shownHere(f.keys, mac)).map((f) => bindingLabel(parseBinding(f.keys) ?? [], mac))} /></dd>
             </div>
           ))}
+          <div className="contents"><dt>{t('keys-fixed-message')}</dt><dd>{t('prompt-hint')}</dd></div>
         </dl>
         <p className="m-0 text-muted">{t('keys-terminal-note')}</p>
       </SettingsBlock></MoreRows>

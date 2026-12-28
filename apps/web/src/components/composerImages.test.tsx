@@ -89,21 +89,27 @@ describe('several files, some left out (t-13750)', () => {
 });
 
 describe("a chat composer's images", () => {
-  it('offers an image button only where the window has a target for the agent', () => {
+  it('offers images in the "+" menu only where the window has a target for the agent', () => {
+    const add = () => {
+      const plus = host.querySelector<HTMLElement>('[data-composer-more] button');
+      act(() => plus?.click());
+      const row = [...document.querySelectorAll('[role=menuitem]')].find((r) => r.textContent === 'Add images')?.getAttribute('aria-label');
+      act(() => plus?.click());
+      return row;
+    };
     const { target } = machine();
     show(target, vi.fn());
-    const add = host.querySelector('[data-composer-image-add]');
-    expect(add?.getAttribute('aria-label')).toBe('Add images (up to 6)');
+    expect(add()).toBe('Add images (up to 6)');
     const input = host.querySelector<HTMLInputElement>('[data-composer-image-pick]');
     expect(input?.accept).toBe('image/png,image/jpeg,image/gif,image/webp');
     expect(input?.multiple).toBe(true);
     show(undefined, vi.fn());
-    expect(host.querySelector('[data-composer-image-add]')).toBeNull();
+    expect(add()).toBeUndefined();
     // A viewer's window (no send) and a closed agent: none, whatever the lookup says.
     act(() => root.render(<ComposerImagesContext.Provider value={() => target}><PromptBox agent={agent()} source={source} /></ComposerImagesContext.Provider>));
-    expect(host.querySelector('[data-composer-image-add]')).toBeNull();
+    expect(add()).toBeUndefined();
     show(target, vi.fn(), agent({ closed: true } as Partial<AgentTileModel>));
-    expect(host.querySelector('[data-composer-image-add]')).toBeNull();
+    expect(add()).toBeUndefined();
   });
 
   it('uploads each image, sends the message naming them, and then lets them go', async () => {

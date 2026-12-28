@@ -14,7 +14,7 @@ with the message as an ACP image block. This page says how the window does it, a
 | Where | The person | The window |
 |---|---|---|
 | An agent's terminal pane | Ctrl/Cmd+V or Alt+V with an image on the clipboard; or drops an image file on the pane | Uploads it to the agent's machine, then types the file's quoted path at the cursor, through the paste guard, as typing. A short note in the pane: **Image sent to laptop** |
-| The chat composer (a conversation) | Pastes, drops, or presses the image button and picks up to 6 | Shows each as a thumbnail with ×. On **Send**, uploads them, then sends the message with their ids. Nothing is uploaded before Send |
+| The chat composer (a conversation) | Pastes, drops, or chooses **Add images** in the **+** menu and picks up to 6 | Shows each as a thumbnail with ×. On **Send**, uploads them, then sends the message with their ids. Nothing is uploaded before Send |
 | The phone, an agent's screen | Taps **Send an image** in the agent's tool row and picks or takes a photo | In a conversation: adds a thumbnail to the composer. In a terminal: uploads it and types its path |
 | The desktop app, a file dropped on another machine's pane | Drops an image file | Step 4b: the shell reads the dropped image (an image only, 8 MiB at most) and the window uploads it. Until then, today's "that pane is on another machine" note stays |
 
@@ -23,7 +23,7 @@ A text paste, a drop of any other file, and a drop on a pane of this machine sta
 ## 2. When the window offers it
 
 - **The machine:** only when the agent's node offers `agent.attach.v1` (the snapshot's capabilities, as `agent.restart.v1` is read today).
-  If the node doesn't offer it, the composer has no image button. A paste or drop of an image then says once, in the pane's note line:
+  If the node doesn't offer it, the **+** menu has no **Add images**. A paste or drop of an image then says once, in the pane's note line:
   **This agent's machine can't take images yet**. The image is never dropped silently (ADR-0199 decision 4).
 - **The kind** (ADR-0199 decision 5): the agent's own kind's `paste_image` and `paste_image_prefix` in its machine's `agent.kinds`
   answer, read once per machine that offers `agent.attach.v1` (`net/pasteKinds.ts`), read again when the machine is back after going

@@ -105,23 +105,23 @@ describe('the acts-freely tag', () => {
     { id: 'mode', name: 'Mode', description: '', category: 'mode', type: 'select', current, skipsPermissions: false, choices: [opt('build', 'Build'), opt('yolo', 'Bypass', true)] },
     { id: 'model', name: 'Model', description: '', category: 'model', type: 'select', current: 'm1', skipsPermissions: false, choices: [opt('m1', 'Model Large')] },
   ];
-  it('follows the Mode menu, before Model, when the agent was switched to a mode that skips', () => {
+  it('follows the Mode menu, after Model, when the agent was switched to a mode that skips', () => {
     const html = renderToStaticMarkup(<SessionBar part="controls" agentKey="n/a" session={{ ...session, currentMode: 'yolo' }} />);
     one(html);
     expect(at(html, 'aria-label="Mode: ')).toBeLessThan(at(html, 'data-no-ask="session"'));
-    expect(at(html, 'data-no-ask="session"')).toBeLessThan(at(html, 'aria-label="Model: '));
+    expect(at(html, 'aria-label="Model')).toBeLessThan(at(html, 'aria-label="Mode: '));
   });
   it('follows the Mode menu for an agent that was started that way, also while its mode is a safe one', () => {
     const html = renderToStaticMarkup(<SessionBar part="controls" agentKey="n/a" session={session} launchedFree />);
     one(html);
     expect(at(html, 'aria-label="Mode: Build"')).toBeLessThan(at(html, 'data-no-ask="started"'));
-    expect(at(html, 'data-no-ask="started"')).toBeLessThan(at(html, 'aria-label="Model: '));
+    expect(at(html, 'aria-label="Model')).toBeLessThan(at(html, 'aria-label="Mode: '));
   });
   it("follows the agent's own Mode setting when that replaces the mode menu", () => {
     const html = renderToStaticMarkup(<SessionBar part="controls" agentKey="n/a" session={{ ...session, modes: [], models: [], config: cfg('yolo') }} setConfig={async () => true} />);
     one(html);
     expect(at(html, 'aria-label="Mode: ')).toBeLessThan(at(html, 'data-no-ask="session"'));
-    expect(at(html, 'data-no-ask="session"')).toBeLessThan(at(html, 'aria-label="Model: '));
+    expect(at(html, 'aria-label="Model')).toBeLessThan(at(html, 'aria-label="Mode: '));
   });
   it('leads the row when there is no Mode control at all', () => {
     const html = renderToStaticMarkup(<SessionBar part="controls" agentKey="n/a" session={{ ...session, modes: [], currentMode: '' }} launchedFree />);

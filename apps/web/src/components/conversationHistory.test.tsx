@@ -27,8 +27,9 @@ it('browses a stable terminal transcript as replies arrive and keeps the editor 
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(field, 'draft');
       field.dispatchEvent(new Event('input', { bubbles: true }));
-      button('Large editor').click();
+      button('Add to the message').click();
     });
+    act(() => [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((r) => r.textContent === 'Large editor')?.click());
     expect(field.rows).toBe(12);
     await act(async () => button('History').click());
     expect(dialog()).toContain('answer');

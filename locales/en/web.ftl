@@ -2205,6 +2205,7 @@ keys-fixed-safe-mode = Safe mode
 keys-fixed-navigation = Moving around the window
 keys-fixed-terminal = A terminal's copy, find and paste
 keys-fixed-editing = Editing text
+keys-fixed-message = In the message box
 keys-context-tabs = The tabs in focus
 keys-no-keys = No keys
 keys-import-file = Or choose a file
@@ -3936,6 +3937,7 @@ session-effort = Effort
 session-on = On
 session-off = Off
 session-more = More settings
+session-model-effort = Model and effort
 # t-11614: the name of a narrow composer's one settings chip, before the values in use ("Session settings: Fake 1 · Default · Medium").
 session-settings = Session settings
 prompt-queued = Waiting for this turn to end.
@@ -6476,6 +6478,9 @@ chat-questions-images = { $count ->
    *[other] { $count } images
 }
 prompt-expand = Large editor
+prompt-more = Add to the message
+prompt-commands = Commands
+prompt-shrink = Small editor
 prompt-length = { $count ->
     [one] 1 character
    *[other] { $count } characters
