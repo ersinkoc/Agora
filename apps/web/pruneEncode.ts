@@ -24,7 +24,7 @@ type Method = keyof typeof HEADS;
 
 export function pruneCodecs(code: string, appDir: string): string {
   const app = sources(appDir).map(file => readFileSync(file, 'utf8')).join('\n');
-  return pruneTypes(pruneUnknowns(pruneMethod(pruneMethod(pruneMethod(code, app, 'encode'), app, 'decode'), app, 'create'), app), app);
+  return slimEncode(pruneTypes(pruneUnknowns(pruneMethod(pruneMethod(pruneMethod(code, app, 'encode'), app, 'decode'), app, 'create'), app), app)).code;
 }
 
 // Message classes and enum tables whose name the app never writes, not even as a type, and that no kept code names.
@@ -88,4 +88,73 @@ export function pruneMethod(code: string, app: string, method: Method): string {
     pos = end;
   }
   return out + code.slice(pos);
+}
+
+// Before it sends a field, a generated encoder asks whether the message has the field itself or only its class's default. The test
+// next to it already leaves a default out: a field with presence (a oneof member, an `optional`, a message) has the default null, and
+// every other test names the very value that is the default. So the question goes (t-16249), and the 64-bit test and zero are written
+// once. Each field's test is held against its default here; one that does not pair, or a line of another shape, stops the build.
+const LONG_ZERO = '$util.Long ? $util.Long.fromBits(0,0,true) : 0';
+const LONG_TEST = ' && (typeof F === "object" ? F.low || F.high : F !== 0)';
+const LEFT_OUT: Record<string, string[]> = {
+  '': ['null', '$util.emptyObject'],
+  ' && F !== ""': ['""'],
+  ' && F !== 0': ['0'],
+  ' && !$Object.is(F, 0)': ['0'],
+  ' && F !== false': ['false'],
+  ' && F.length': ['$util.newBuffer([])'],
+  [LONG_TEST]: [LONG_ZERO],
+};
+const DEFAULT = /^ *(\$?[A-Za-z0-9_]+)\.prototype(\.[A-Za-z0-9_]+|\["[A-Za-z0-9_]+"\]) = (.*);$/gm;
+const SENT = /^( *)(?:(\$?[A-Za-z0-9_]+)\.encode = function .*|if \(message(\.[A-Za-z0-9_]+|\["[A-Za-z0-9_]+"\]) != null(?: && \$Object\.hasOwnProperty\.call\(message, "([A-Za-z0-9_]+)"\))?(.*)\))$/gm;
+const count = (code: string, text: string) => code.split(text).length - 1;
+
+/** The code with those lines made short, and how many fields, 64-bit tests and 64-bit zeros it changed (a list never had the question). */
+export function slimEncode(code: string): { code: string; fields: number; lists: number; longTests: number; longZeros: number } {
+  const stop = (why: string) => new Error(`pruneCodecs: ${why}; read the generated encoders again before changing them`);
+  const defaults = new Map<string, Map<string, string>>();
+  for (const [, cls, field, value] of code.matchAll(DEFAULT)) {
+    const of = defaults.get(cls!) ?? new Map<string, string>();
+    defaults.set(cls!, of.set(field!, value!));
+  }
+  let cls = '';
+  let expected = 0;
+  let fields = 0;
+  let lists = 0;
+  let longTests = 0;
+  let out = code.replace(SENT, (line: string, indent: string, encoder: string | undefined, field: string, name: string | undefined, test: string) => {
+    if (encoder) {
+      cls = encoder;
+      expected += defaults.get(cls)?.size ?? 0;
+      return line;
+    }
+    const value = `message${field}`;
+    const shape = test.split(value).join('F');
+    const def = defaults.get(cls)?.get(field);
+    // A list asks for its length alone, as it is.
+    if (name === undefined && shape === ' && F.length' && def === '$util.emptyArray') {
+      lists++;
+      return line;
+    }
+    if ((field !== `.${name}` && field !== `["${name}"]`) || def === undefined || !LEFT_OUT[shape]?.includes(def)) {
+      throw stop(`${cls}${field} is sent by a test that does not pair with its default (${def})`);
+    }
+    fields++;
+    if (shape !== LONG_TEST) return `${indent}if (${value} != null${test})`;
+    longTests++;
+    return `${indent}if (${value} != null && $long(${value}))`;
+  });
+  const longZeros = count(out, `= ${LONG_ZERO};`);
+  out = out.split(`= ${LONG_ZERO};`).join('= $longZero;');
+  // Every field of every encoder is counted three ways: its default, the question in the code, and the line read.
+  const asked = count(code, 'hasOwnProperty');
+  if (fields === 0 || fields + lists !== expected || fields !== asked) throw stop(`${expected} fields to send, ${lists} lists, ${asked} questions, ${fields} lines changed`);
+  if (/fromBits|typeof message/.test(out)) throw stop('a 64-bit field has another shape');
+  const root = /^const \$root = .*\n/m;
+  if (!root.test(out)) throw stop('no line for the root');
+  return {
+    code: out.replace(root, (line) => `${line}const $longZero = ${LONG_ZERO};\n` +
+      'const $long = (value) => typeof value === "object" ? value.low || value.high : value !== 0;\n'),
+    fields, lists, longTests, longZeros,
+  };
 }

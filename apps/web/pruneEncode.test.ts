@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import protobuf from 'protobufjs';
-import { pruneCodecs, pruneMethod, pruneTypes, pruneUnknowns } from './pruneEncode';
+import { pruneCodecs, pruneMethod, pruneTypes, pruneUnknowns, slimEncode } from './pruneEncode';
 
 describe.each(['encode', 'decode', 'create'] as const)('pruning %s', (method) => {
   const params = method === 'encode' ? 'message, writer, _depth' : 'reader, length, _end, _depth, _target';
@@ -72,15 +72,19 @@ it('names each incoming decoder directly and covers it in the schema walk', () =
 
 // Walk the schema independently of the generated JS scan. Include every oneof arm,
 // even those that the UI does not currently display.
-function receivedTypes() {
+function schemaRoot() {
   const root = new protobuf.Root();
   root.resolvePath = (_, file) => resolve('../../schema', file);
   const files = readdirSync('../../schema/agora/v1')
     .filter(n => n.endsWith('.proto') && n !== 'adapter.proto' && n !== 'replica.proto');
-  root.loadSync(files.map(n => 'agora/v1/' + n)).resolveAll();
+  return root.loadSync(files.map(n => 'agora/v1/' + n)).resolveAll();
+}
+const schema = schemaRoot();
+
+function receivedTypes() {
   const types = new Set<protobuf.Type>();
   for (const name of receiveRoots) {
-    types.add(root.lookupType('agora.v1.' + name));
+    types.add(schema.lookupType('agora.v1.' + name));
   }
   for (const type of types) {
     for (const field of type.fieldsArray) {
@@ -92,21 +96,25 @@ function receivedTypes() {
 
 // Load the generated module during collection, like the static imports above. A cold transform under load
 // must not spend the decoder test's time budget. The imported module outlives its temporary file.
-async function productionModule() {
-  const source = readFileSync('src/gen/agora.js', 'utf8');
-  const code = pruneCodecs(source, 'src');
+async function moduleOf(code: string, root: string) {
   const dir = mkdtempSync(join(tmpdir(), 'web-codecs-'));
   try {
     const file = join(dir, 'pruned.mjs');
     const runtime = createRequire(import.meta.url).resolve('protobufjs/minimal.js');
-    writeFileSync(file, code.replace('"protobufjs/minimal.js"', JSON.stringify(pathToFileURL(runtime).href)));
+    // Generated code calls a nested message's encoder through the runtime's shared root: each module gets a root of its own.
+    writeFileSync(file, code.replace('"protobufjs/minimal.js"', JSON.stringify(pathToFileURL(runtime).href))
+      .replaceAll('$protobuf.roots["default"]', `$protobuf.roots["${root}"]`));
     return await import(/* @vite-ignore */ pathToFileURL(file).href);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-const { agora } = await productionModule();
+const generated = readFileSync('src/gen/agora.js', 'utf8');
+const slim = slimEncode(pruneUnknowns(generated, ''));
+const { agora } = await moduleOf(pruneCodecs(generated, 'src'), 'pruned');
+const { agora: before } = await moduleOf(generated, 'before');
+const { agora: after } = await moduleOf(slim.code, 'after');
 
 it('decodes every incoming type and skips an unknown field in the production module', () => {
   expect(agora.v1.CommandRequest.encode).toBeTypeOf('function');
@@ -123,4 +131,117 @@ it('decodes every incoming type and skips an unknown field in the production mod
     const decoded = agora.v1[type.name].decode(extended);
     expect([...type.encode(decoded).finish()], type.name).toEqual([...bytes]);
   }
+});
+
+describe('the encoders without the question for an own field send the same bytes', () => {
+  const Long = protobuf.util.Long;
+  const types = schema.lookup('agora.v1') as protobuf.Namespace;
+  const messages = types.nestedArray.filter((t): t is protobuf.Type => t instanceof protobuf.Type);
+  type Value = Record<string, unknown>;
+  type Codec = Record<string, { encode(m: Value): protobuf.Writer; decode(b: Uint8Array): Value; create(p: Value): Value }>;
+  const old = before.v1 as Codec;
+  const now = after.v1 as Codec;
+  const window = agora.v1 as Codec;
+  const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex');
+
+  // Mulberry32: the same values in every run.
+  let seed = 16249;
+  const random = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pick = <T,>(of: T[]): T => of[Math.floor(random() * of.length)]!;
+
+  // The zero of each kind comes first; the others are the ends of its range.
+  const SCALARS: Record<string, unknown[]> = {
+    string: ['', 'a', 'ğ→'], bytes: [new Uint8Array(0), Uint8Array.of(0), Uint8Array.of(1, 255)], bool: [false, true],
+    double: [0, -0, 1.5, Infinity, NaN], float: [0, -0, 0.5],
+    int32: [0, 1, -1, 2147483647, -2147483648], sint32: [0, 1, -2147483648], sfixed32: [0, -1],
+    uint32: [0, 1, 4294967295], fixed32: [0, 4294967295],
+  };
+  const UNSIGNED = [0, Long.UZERO, Long.ZERO, 1, Number.MAX_SAFE_INTEGER, 2 ** 32, Long.fromBits(0, 1, true), Long.fromBits(5, 0, true), Long.MAX_UNSIGNED_VALUE];
+  const SIGNED = [0, Long.ZERO, 1, -1, Number.MIN_SAFE_INTEGER, Long.fromBits(0, 1), Long.MAX_VALUE, Long.MIN_VALUE];
+  const single = (f: protobuf.Field, depth: number): unknown[] => {
+    if (f.resolvedType instanceof protobuf.Enum) return [0, 1, 99];
+    if (f.resolvedType instanceof protobuf.Type) return depth > 0 ? [{}, some(f.resolvedType, depth - 1)] : [{}];
+    const of = SCALARS[f.type] ?? (/^u|^fixed64/.test(f.type) ? UNSIGNED : /64$/.test(f.type) ? SIGNED : undefined);
+    if (!of) throw new Error(`no values for ${f.type}`);
+    return of;
+  };
+  const values = (f: protobuf.Field, depth: number): unknown[] => {
+    const one = single(f, depth);
+    if (f.map) return [{}, { '': one[0] }, { k: one[0], ğ: one[one.length - 1] }];
+    return f.repeated ? [[], [one[0]], one] : one;
+  };
+  function some(type: protobuf.Type, depth: number): Value {
+    return Object.fromEntries(type.fieldsArray.filter(() => random() < 0.6).map((f) => [f.name, pick([null, undefined, ...values(f, depth)])]));
+  }
+
+  const same = (type: string, message: Value) => {
+    const was = old[type]!.encode(message).finish();
+    const bytes = hex(was);
+    const got = [now[type]!.encode(message), now[type]!.encode(now[type]!.create(message)), now[type]!.encode(now[type]!.decode(was))];
+    // The window's own module has the encoders the app calls, and those alone.
+    if (window[type]?.encode) got.push(window[type].encode(message));
+    const expected = [bytes, hex(old[type]!.encode(old[type]!.create(message)).finish()), hex(old[type]!.encode(old[type]!.decode(was)).finish())];
+    if (got.length > 3) expected.push(bytes);
+    const sent = got.map((w) => hex(w.finish()));
+    if (sent.join() !== expected.join()) expect({ type, message, sent }).toEqual({ type, message, sent: expected });
+    return was.length;
+  };
+
+  it('changes every field of the schema, and the module has the same types', () => {
+    expect(Object.keys(now).sort()).toEqual(Object.keys(old).sort());
+    const all = messages.flatMap((t) => t.fieldsArray);
+    const lists = all.filter((f) => f.repeated && !f.map).length;
+    expect([slim.fields, slim.lists]).toEqual([all.length - lists, lists]);
+    const long = all.filter((f) => /64$/.test(f.type) && !f.repeated && !f.map && !f.hasPresence).length;
+    expect([slim.longTests, slim.longZeros]).toEqual([long, long]);
+    expect(slim.code).not.toContain('hasOwnProperty');
+  });
+
+  it('for each field alone, at its zero, its ends, null and undefined', () => {
+    for (const type of messages) {
+      expect(same(type.name, {})).toBe(0);
+      for (const f of type.fieldsArray) {
+        for (const none of [null, undefined]) expect(same(type.name, { [f.name]: none })).toBe(0);
+        const lengths = values(f, 1).map((v) => same(type.name, { [f.name]: v }));
+        // What tells "absent" from "zero": a oneof member, an `optional` and a message are sent at their zero, a plain field is not.
+        const present = !f.repeated && !f.map && (!!f.hasPresence || f.resolvedType instanceof protobuf.Type);
+        expect(lengths[0]! > 0, `${type.name}.${f.name} at zero`).toBe(present);
+      }
+    }
+  });
+
+  it('for whole messages, from a fixed seed', () => {
+    for (const type of messages) for (let i = 0; i < 6; i += 1) same(type.name, some(type, 2));
+  });
+
+  it('for the published fixtures', () => {
+    let read = 0;
+    for (const file of readdirSync('../../schema/fixtures', { recursive: true, encoding: 'utf8' })) {
+      const name = /(?:^|[/\\])(?:agora\.v1\.)?(\w+)(?:\.[^/\\]*)?\.bin$/.exec(file)?.[1];
+      if (!name || !old[name]) continue;
+      same(name, old[name].decode(readFileSync(join('../../schema/fixtures', file))));
+      read += 1;
+    }
+    expect(read).toBeGreaterThan(1000);
+  });
+
+  it('refuses a field whose test does not pair with its default, and a line of another shape', () => {
+    const code = (test: string, def: string, own = '$Object.hasOwnProperty.call(message, "a")') => 'const $root = {};\n' +
+      `  M.prototype.a = ${def};\n  M.encode = function (message, writer, _depth) {\n    if (message.a != null && ${own}${test})\n  };\n`;
+    expect(slimEncode(code(' && message.a !== ""', '""')).code).toContain('    if (message.a != null && message.a !== "")\n');
+    expect(slimEncode(code('', 'null')).fields).toBe(1);
+    expect(() => slimEncode(code('', '""'))).toThrow(/does not pair/);
+    expect(() => slimEncode(code(' && message.a !== 0', '1'))).toThrow(/does not pair/);
+    expect(() => slimEncode(code(' && message.b !== 0', '0'))).toThrow(/does not pair/);
+    expect(() => slimEncode(code('', 'null', '$Object.hasOwnProperty.call(message, "b")'))).toThrow(/does not pair/);
+    expect(() => slimEncode(code('', 'null', 'Object.hasOwn(message, "a")'))).toThrow(/does not pair/);
+    expect(() => slimEncode(code('', 'null').replace('!= null', '!== null'))).toThrow(/1 fields to send, 0 lists, 1 questions, 0 lines/);
+    expect(() => slimEncode(`${code('', 'null')}  M.prototype.b = null;\n`)).toThrow(/2 fields to send, 0 lists, 1 questions, 1 lines/);
+    expect(() => slimEncode('nothing here')).toThrow(/0 fields/);
+  });
 });

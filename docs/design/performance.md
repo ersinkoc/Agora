@@ -1986,6 +1986,13 @@ decoders nobody calls, the unused `create` functions, the blocks that keep unkno
 and the types whose name the app never writes. On the tree with the pause dialog that took the window from 775,801 to 772,015 gzip bytes and
 the embedded build from 1,862,699 to 1,858,895. The build stops when the generated code or the app no longer fits these rules.
 
+**Shorter encoders (t-16249, 2026-12-28).** A generated encoder asks of each field whether the message has it itself, although the test
+beside it already leaves out the class's default. `slimEncode` in the same file takes that question out and writes the 64-bit test and
+the 64-bit zero once: the window goes from 710,199 to 701,886 gzip bytes and the embedded build from 1,867,254 to 1,858,996. The build
+holds each field's test against its default and counts the fields; one that does not pair stops it. `pruneEncode.test.ts` compares the
+bytes of every message type with the encoders as generated: each field at its zero and its ends, whole messages from a fixed seed, and the published fixtures.
+Encoding got a little quicker (Node: a terminal input in its command 0.29 to 0.25 µs, a 527 kB snapshot 0.70 to 0.60 ms).
+
 Two proposed cuts (t-7222) would change what we check. Removing Gallery and Catalog from release builds would make
 the visual checks of `#/gallery` run on a different build. In `net/view.ts`, `holdEarly` bounds the encoded events it
 keeps. Using the incoming frame length instead would measure different bytes.
