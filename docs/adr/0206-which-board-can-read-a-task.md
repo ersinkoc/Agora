@@ -2,6 +2,41 @@
 Status: Proposed
 Date: 2026-12-22
 Task: t-13517, F518815–F518819
+Revised: 2026-12-28 (t-16645): option C alone is proposed; A is kept below as the alternative.
+
+## The proposal in short (2026-12-28)
+
+**Let the machine that wrote a card read it.** When the hub is asked for the details of a card that it lists but does not hold, it passes
+the question to the machine whose agents keep the card, and shows that machine's answer. No message changes and no tag is used; a machine
+says that it can answer with one new capability name. The question for the maintainer: **may the window read, and only read, a task's
+description from the machine that keeps it?**
+
+**Who meets it.** Every project that is on one machine, however many machines the hub has. Measured on 2026-12-28 with fake agents: a hub
+with two machines online, the second one with another project. The card is listed; its details could not be loaded. So it has been since
+the window reads details (0.3.54). From 0.3.109 the window says that the description is kept on that machine (t-16645), which is true and
+is all it can do alone.
+
+**What a build of C must hold:**
+
+- **Who may read.** The person must be shown the card in the first place. The hub leaves such rows out for every window with a scope
+  (`scope.rs`, `cut_shared_boards`), so today only the owner of the whole hub reads them, and a scoped window that names one is refused as
+  now, with nothing in the answer that says the card exists. C widens nothing here.
+- **Where the hub sends it.** The window still names no machine. The hub takes the card's own writer (`TaskView.legacy_writer`), never one
+  named by the caller, and only when it holds no card of that id itself.
+- **The node's own check stays.** The machine answers only for a project it holds, under its grant policy for `task.read`, as it does for
+  its durable boards. The hub cannot widen it.
+- **What comes back.** The description, at most 16 KiB, with the node's secrets taken out as in its other answers, and the ids the card
+  waits for. No history and no claim revision, because that board keeps neither: the window must not show an empty history as if there
+  were none, and offers no Edit, Archive, Take back or Mark done from this answer.
+- **Machine offline, or too old.** The hub refuses at once and says which of the two it is. The window shows the card's title, state and
+  holder as now, and says that the machine is away, or that it must be updated. Nothing waits and nothing is sent later.
+- **The card moves meanwhile.** When the project becomes shared, the hub holds the card and answers itself; an answer that arrives after
+  the card's writer changed is dropped.
+- **No store, no write.** Reading creates no board on the machine and moves none to the hub (option B stays rejected).
+- **Order of updating.** A new hub with an old machine says "must be updated"; an old hub with a new machine behaves as today.
+
+**Why C alone and no longer A first.** A costs one request, one answer and a capability, and only explains why the words are missing. C
+costs a capability and shows them. The window can already tell the case apart well enough to say the sentence above.
 
 ## Context
 
@@ -22,7 +57,7 @@ same Git root promoted the task. Both clients then showed its detail and history
 offered Edit and Move. This also worked without enabling Review. Sharing a project changes who
 works on it and should not be required just to open a card.
 
-## Option A (first step): ask the hub before offering an action
+## Option A (no longer proposed): ask the hub before offering an action
 
 Add a read-only query under the negotiated hub capability `board.actions.v1`. Recheck tag availability
 against main when approved. The proposed tags are free on the tested revision.
@@ -111,8 +146,8 @@ every project just to read a card would change storage, failure behaviour and pr
 the Team-only path with Review off does not promise a handover to the shared board. A read should
 neither create a store nor change who can write.
 
-Recommend A for compatibility and C as a second, read-only step. Extend the source answer under
-separate negotiation for a broker that can answer. The hub resolves the visible row to its current
+The 2026-12-22 text recommended A for compatibility and C as a second, read-only step; the revision above proposes C alone, under a
+capability of its own for a broker that can answer. The hub resolves the visible row to its current
 writer and checks the caller's project scope there. The node checks project, task and current local
 authority, filters archived tasks and redacts detail as for durable reads. Expose only available fields,
 never invented history or a claim revision. Discard replies after a writer change, disconnect or
@@ -122,6 +157,9 @@ durable ownership, handover with Review off, revision checks and approvals befor
 This proposal reserves no tags for C.
 
 ## Verification before adoption
+
+For C alone: the rules of "What a build of C must hold", each with a test at the hub and the node; a scoped window that names such a card;
+an offline and an old machine; a project that becomes shared between question and answer. For A as well:
 
 Test equal-looking local and shared rows on one machine, two unrelated repositories with the same
 folder name, promotion, a remaining shared task after a machine leaves, Review boards, stale replies,
