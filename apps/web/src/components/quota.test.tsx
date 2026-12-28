@@ -144,6 +144,8 @@ describe('plan limits in the window', () => {
 
   it('chips an agent only from 80 percent and hints at the start only from 95 without blocking it', () => {
     expect(draw([obs({ usedPercent: 79 })], <LimitChip agent={agent({})} />)).toBe('');
+    // Near the end it stands on the kit's own amber ground, whose words are measured (kitContrast.test.ts), not on a see-through one.
+    expect(draw([obs({ usedPercent: 97 })], <LimitChip agent={agent({})} />)).toContain('bg-tint-needs');
     const chip = draw([obs({ usedPercent: 82 })], <LimitChip agent={agent({})} />);
     expect(chip).toContain('Limit 82%');
     expect(chip).toContain('role="img"');

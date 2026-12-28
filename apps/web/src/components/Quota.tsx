@@ -39,7 +39,8 @@ export function QuotaProvider({ obs, machines, children, fixedNow }: { obs: read
 }
 export const useQuota = (): QuotaValue => useContext(Ctx);
 
-/** "Limit 82 %" on an agent's card or row, only from 80 percent and only for a fresh observation; amber, stronger from 95 percent.
+/** "Limit 82 %" on an agent's card or row, only from 80 percent and only for a fresh observation; amber, stronger from 95 percent, on the
+ *  kit's own amber ground: a see-through one let a row's grey in and left the words at 4.1:1 in Light.
  *  `fit`: "82 %" without the word until the nearest `@container` (an Agents-list row) is 16rem wide; never the sign alone: the percentage
  *  is what tells it from other signs (#945; an agent that acts without asking is a red bolt, NoAskBadge). */
 export function LimitChip({ agent, compact, fit }: { agent: AgentTileModel; compact?: boolean; fit?: boolean }) {
@@ -47,7 +48,7 @@ export function LimitChip({ agent, compact, fit }: { agent: AgentTileModel; comp
   const chip = useMemo(() => (obs.length ? chipFor(agent, obs, now) : undefined), [agent, obs, now]);
   if (!chip || agent.closed) return null; // a closed agent uses nothing more of the plan
   const full = `${t('quota-chip-title', { kind: toolName(agentKindOf(agent)), what: windowLabel(chip.window), percent: chip.percent })}${chip.resetsAtMs > now ? ` ${resetsText(chip.resetsAtMs, now)}` : ''}`;
-  const tone = chip.level === 'critical' ? 'border-needs-you bg-needs-you/15 font-semibold text-needs-you' : 'border-needs-you/60 text-needs-you';
+  const tone = chip.level === 'critical' ? 'border-needs-you bg-tint-needs font-semibold text-needs-you' : 'border-needs-you/60 text-needs-you';
   return <span role="img" aria-label={full} title={full} className={`ide-chip w-fit flex-none justify-self-start ${tone} ${compact ? 'text-xs' : ''} ${fit ? 'self-start px-1.5 @3xs:px-2' : 'self-center'}`} data-level={chip.level}>
     <Icon name="warn" className="size-3.5" />
     <span aria-hidden className={fit ? 'hidden @3xs:inline' : undefined}>{t('quota-chip', { percent: chip.percent })}</span>
@@ -82,7 +83,7 @@ function Bar({ b, now, shortReset }: { b: QuotaBar; now: number; shortReset?: bo
   const percent = b.percent ?? 0;
   const stale = b.state === 'stale';
   const warning = percent === 100 ? 'text-danger border-danger bg-danger/15 font-semibold'
-    : `text-needs-you ${b.level === 'critical' ? 'border-needs-you bg-needs-you/15 font-semibold' : 'border-needs-you/60'}`;
+    : `text-needs-you ${b.level === 'critical' ? 'border-needs-you bg-tint-needs font-semibold' : 'border-needs-you/60'}`;
   const fill = stale ? 'bg-unknown' : percent === 100 ? 'bg-danger' : b.level === 'normal' ? 'bg-accent' : 'bg-needs-you';
   const value = t(!stale && percent === 100 ? 'quota-used-up-percent' : 'quota-percent', { percent });
   const text = stale ? `${value}, ${t('quota-stale')}` : value;
