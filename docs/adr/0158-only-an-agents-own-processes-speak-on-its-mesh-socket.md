@@ -124,6 +124,11 @@ as any agent of the same user.
   (before any prompt), placing the MCP server two levels below the adapter process (`agora acp-bridge` → `agy acp` →
   `agora mesh stdio`, the same depth and timing as `opencode-acp`), and ends the MCP child when `agy acp` exits. macOS and
   Windows are not yet measured for `antigravity-acp` (still in follow-ups).
+  Windows (WHITE, 2026-12-28, t-6706; opencode 2.6.7 installed with bun, no login, a scratch node of 0.3.107 with no hub, a scratch
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `XDG_*`): opencode-acp's MCP server is four levels below the adapter process, `agora
+  acp-bridge -- opencode acp` → `opencode` (bun's shim) → `opencode.exe acp` → `opencode.exe serve --stdio --port 0` → `agora mesh
+  stdio --socket <data>\m\agent-N.sock`, started at `session/new` as on macOS. `agora agent stop` left nothing of the chain. Its
+  handshake waited 20 s on the start's held calls: opencode 2.x sends `server/discover` before `initialize` (t-16052).
 - **Tests:** the fake adapter's and the fake ACP agent's `--relay-session` carry a test's connections to the socket their session's
   `mcpServers` names, from inside the adapter's tree (`crates/agora-fake-agent/src/relay.rs`).
 
