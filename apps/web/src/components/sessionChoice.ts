@@ -31,8 +31,10 @@ export function elapsedShort(ms: number): string | undefined {
   return ms < 3_600_000 ? inUnit(Math.floor(ms / 60_000), 'minute') : duration(Math.floor(ms / 60_000) * 60_000);
 }
 
-// "12.3k", "1.2M": a token count short enough for a chip.
+// Turkish short notation uses B for thousands, easily confused with bytes.
+const turkishCount = new Intl.NumberFormat('tr', { notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1 });
 export function shortCount(n: number, locale = getLanguage()): string {
+  if (locale === 'tr') return turkishCount.format(n);
   return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
 }
 

@@ -16,7 +16,9 @@ describe('i18n', () => {
   it('uses the selected language for compact counts and singular or plural labels', () => {
     for (const language of ['en', 'tr']) {
       setLanguage(language);
-      expect(shortCount(12500)).toBe(new Intl.NumberFormat(language, { notation: 'compact', maximumFractionDigits: 1 }).format(12500));
+      const trCount = language === 'tr';
+      expect(shortCount(48_200)).toBe(trCount ? '48,2 bin' : '48.2K');
+      expect(shortCount(1_200_000)).toBe(trCount ? '1,2 milyon' : '1.2M');
       for (const count of [0, 1, 2]) {
         const tr = language === 'tr';
         const characters = tr ? 'karakter' : count === 1 ? 'character' : 'characters';
