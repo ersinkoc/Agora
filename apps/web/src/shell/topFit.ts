@@ -56,7 +56,7 @@ const kindOf = (e: Element): TopItem['kind'] =>
 
 /** The end group's ref and its fold level. It measures when something in the group changed (an item came or went, a
  *  text, the fold) and when its size changes. `down`: the
- *  link is not live. While it retries, the link flips connecting ↔ offline about every 1.4 s and Retry is gone for a moment each time; its
+ *  link is not live. Before t-16926 the link flipped connecting ↔ offline at each retry, about every 1.4 s, and Retry was gone for a moment each time; its
  *  last width stays, so the fold does not open and close with each retry (mac/agent-67, the 0.3.60 freeze). */
 export function useTopFit(down = false): [RefObject<HTMLDivElement | null>, FoldLevel] {
   const ref = useRef<HTMLDivElement>(null);

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { CONTROL_KIND, decodeFrame, encodeFrame, EVENT_KIND, STREAM_CONTROL, STREAM_EVENTS } from './frame';
-import { connectLive, defaultBackoff, OPEN_WITHIN_MS, PING_EVERY_MS, PONG_WITHIN_MS, RETRY_CAP_MS, RETRY_FAST_ATTEMPTS, RETRY_SLOW_CAP_MS, type LinkState, type Socket } from './live';
+import { connectLive, defaultBackoff, OPEN_WITHIN_MS, PING_EVERY_MS, PONG_WITHIN_MS, RETRY_CAP_MS, RETRY_FAST_ATTEMPTS, RETRY_SLOW_CAP_MS, shownLink, type LinkState, type Socket } from './live';
 
 class FakeSocket implements Socket {
   binaryType = '';
@@ -213,4 +213,11 @@ describe('coming back quickly', () => {
     t.poke();
     expect(t.sockets).toHaveLength(1);
   });
+});
+
+it('a lost link is shown as lost through every try, until it is live again (t-16926)', () => {
+  const shown: LinkState[] = [];
+  let was: LinkState = 'connecting';
+  for (const now of ['connecting', 'live', 'offline', 'connecting', 'offline', 'connecting', 'live', 'connecting'] as const) shown.push(was = shownLink(was, now));
+  expect(shown).toEqual(['connecting', 'live', 'offline', 'offline', 'offline', 'offline', 'live', 'connecting']);
 });

@@ -24,6 +24,10 @@ import { lapseDue } from './certLapse';
 
 export type LinkState = 'connecting' | 'live' | 'offline';
 
+/** The link as the window shows it: once lost it stays "offline" until it is live again, through every new try to connect. Each try lasts
+ *  a moment, and showing it undimmed the list and took the offline card away for that moment, again and again (t-16926). */
+export const shownLink = (was: LinkState, now: LinkState): LinkState => (now === 'connecting' && was === 'offline' ? 'offline' : now);
+
 // The subset of WebSocket the client uses, so tests can stand in for the network.
 export interface Socket {
   binaryType: string;

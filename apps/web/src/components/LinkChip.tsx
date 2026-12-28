@@ -10,8 +10,8 @@ const WORDS: Record<LinkChipState, { short: string; sentence: string }> = {
   behind: { short: 'shell-link-behind', sentence: 'link-behind' },
 };
 
-/** Keep the live region mounted before the loss. Retrying alternates between connecting and offline,
- *  so only a live connection can end the announcement and arm it for the next loss. */
+/** Keep the live region mounted before the loss. A retry never reads as a new loss (`shownLink`):
+ *  only a live connection can end the announcement and arm it for the next loss. */
 export function LinkNotice({ state }: { state: 'live' | 'offline' | 'connecting' }) {
   const [lost, setLost] = useState(false);
   useEffect(() => {

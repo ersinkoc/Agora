@@ -38,7 +38,7 @@ import { preloadMachineJobs } from './components/DeferredMachineJobs';
 import { JOB_CAPABILITY, jobIdBytes } from './net/jobs';
 import { PairRequest } from './components/PairRequest';
 import { InitialConnection, WindowCutOff } from './net/agentLife';
-import { CommandError, connectLive, type CommandBody, type Live, type LinkState } from './net/live';
+import { CommandError, connectLive, shownLink, type CommandBody, type Live, type LinkState } from './net/live';
 import { attachOpenChanges } from './net/openChanges';
 import { GrantDialog } from './components/GrantDialog';
 import { signGrant, type GrantAsk } from './net/grant';
@@ -1189,8 +1189,9 @@ export function App() {
     // (net/sessionMemory.ts; the rest went when that session ended, below).
     forgetSession('start');
     const bundle = watchBundle(bundleEntry(document));
+    setLink('connecting'); // another hub's lost link says nothing of this one
     const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)),
-      onState: (state) => { setLink(state); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onPerson: (person) => { if (person) setDraftOwner(hub.url, person); setMyPersonId(person); setTellScope(person ? tellScope(hub.url, person) : undefined); }, onCapabilities: setHubCapabilities,
+      onState: (state) => { setLink((was) => shownLink(was, state)); bundle.link(state === 'live'); }, onPair: pairing.dispatch, onRole: setRole, onPerson: (person) => { if (person) setDraftOwner(hub.url, person); setMyPersonId(person); setTellScope(person ? tellScope(hub.url, person) : undefined); }, onCapabilities: setHubCapabilities,
       onCloneProgress: (line) => cloneBoard.progress(line), onCloneFinished: (f) => cloneBoard.finished(f),
       onRejected: () => {
         forgetToken(hub.token);

@@ -1,0 +1,1 @@
+- While your Agora cannot be reached, the agent list stays dimmed and the card with Retry stays in place, instead of blinking at every try to connect.

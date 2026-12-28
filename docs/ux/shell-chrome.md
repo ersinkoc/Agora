@@ -66,7 +66,7 @@ Left to right, on a three-column grid so the search is centred on the window (as
    (Amendment D decision 4: "three quiet end icons", with More).
 
 The map (Office), Settings and Machines are places in the icon bar, so the top bar does not repeat them (t-4268, from the t-4232 gap
-audit). While the link is down More's rows stay as they are through each retry (connecting ↔ offline), so its rows and focus do not
+audit). While the link is down More's rows stay as they are through each retry (once lost, the link stays offline until it is live), so its rows and focus do not
 move with the retries (the 0.3.60 freeze). When the right side does not fit (the Windows app at 150 % zoom and 1280 px, offline:
 white/agent-85's WebView2 check of t-4268), the connection becomes a dot, its word kept as the tooltip and the name a screen reader
 says, and the bar's gaps narrow. The fold is

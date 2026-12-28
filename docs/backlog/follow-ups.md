@@ -852,9 +852,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a card moved or the person came back to the window (`useAnswerGuard`), so the first click into a window that was not in front only brings
   it back. The buttons are drawn as off meanwhile, but nothing says "press again". A few quiet words would change what an approval says, so
   they wait for the maintainer.
-- **The dimmed agent list flashes while the hub is away** (measured 2026-12-28 on the Mac, WebKit and Chrome). At each try to connect again,
-  about every 1.4 s, the list goes from 0.55 to full strength for 10 to 130 ms and back. `e2e-offline-conversation` reads the row once and
-  is red when it meets such a moment (WebKit, light, 2 of 2). Keep the list dimmed until the link is live.
 - **Mac WebKit checks that also failed on `6936ac55d`** (Playwright 1.66.1, WebKit 2413, 2026-12-28).
   The paths below are under `scripts/`. Remove each line when its fix lands.
   - `e2e-agent-ring.mjs:95` still reports Working 60 seconds after going offline. Check whether

@@ -52,7 +52,7 @@ export function PhonePlaces({ current, needs, children, link = 'live', cached, o
   const machines = current === 'machines';
   const { height, top } = useVisibleHeight(!!current && !machines);
   // Keep the first connection visible. Once a snapshot exists, a brief reconnect (often on unlock)
-  // should not move the page. A retry alternates offline and connecting within the same interruption.
+  // should not move the page. A retry stays within the same interruption.
   const interrupted = !!cached && link !== 'live';
   const [prolonged, setProlonged] = useState(false);
   useEffect(() => {

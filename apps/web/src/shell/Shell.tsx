@@ -100,7 +100,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const itemLabel = props.nav.item !== undefined ? place.itemLabel?.(props.state, props.nav.item) : undefined;
   const trail: readonly Crumb[] = place.trail ? place.trail(props) : itemLabel ? [{ label: itemLabel }] : [];
   // t-5390: while the link is down nothing here is known to be online. The status bar says so with the time the window last heard from
-  // the hub, the same in each connecting ↔ offline flip of the retries; only a window that never had the hub says it is connecting.
+  // the hub, the same through every retry (`shownLink`); only a window that never had the hub says it is connecting.
   const online = live ? props.state.machines.filter((m) => m.online).length : 0;
   const since = props.host.offlineSince;
   const machinesWords = live

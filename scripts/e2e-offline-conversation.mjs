@@ -65,6 +65,18 @@ try {
   assert.equal(await main.getByText(/Nothing said yet/).count(), 0, 'no "Nothing said yet" under a kept view');
   assert.equal(await main.locator('[data-chat-empty]').count(), 0, 'no empty conversation\'s invitation under a kept view (t-11614)');
 
+  // The window dials again about every second and a half: nothing it shows of the link may blink at a try (t-16926).
+  const seen = await page.evaluate(async (id) => {
+    const out = new Set();
+    for (const end = performance.now() + 6000; performance.now() < end; await new Promise(requestAnimationFrame)) {
+      let opacity = 1;
+      for (let e = document.querySelector(`[data-agent-row$="/${id}"]`); e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+      out.add(JSON.stringify({ opacity, chip: document.querySelector('[data-link-state]')?.dataset.linkState, card: !!document.querySelector('[data-offline-card]') }));
+    }
+    return [...out];
+  }, agent);
+  assert.deepEqual(seen, [JSON.stringify({ opacity: 0.55, chip: 'offline', card: true })], 'the window looks the same through every try to connect');
+
   const shots = process.env.AGORA_SCREENSHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
   const engine = process.env.E2E_ENGINE === 'webkit' ? 'webkit' : 'chromium';
