@@ -12,6 +12,7 @@ import { soundPrefs } from '../net/sounds';
 import { setShowCommandNames } from '../keys/commandNames';
 import { LINE_HEIGHTS, SCROLLBACKS, setTerminalPrefs, terminalPrefs } from '../terminal/prefs';
 import { themeStore, type Mode } from '../themes/store';
+import type { Corners, Room } from '../themes/shape';
 
 export const SETTINGS_FILE_KIND = 'agora-settings';
 export const SETTINGS_FILE_VERSION = 1;
@@ -38,6 +39,8 @@ interface Triggers { needsYou: boolean; finished: boolean }
 /** Every register row this browser keeps, by its id (a test holds this list to the register). */
 export const TRANSFERS: Readonly<Record<string, Transfer<unknown>>> = {
   'color-scheme': row<Mode>({ read: () => themeStore.state().mode, valid: oneOf<Mode>(['system', 'dark', 'light']), apply: (v) => { themeStore.setMode(v); return true; } }),
+  corners: row<Corners>({ read: () => themeStore.shape().corners, valid: oneOf<Corners>(['theme', 'sharp', 'balanced', 'round']), apply: (v) => { themeStore.setShape({ corners: v }); return true; } }),
+  room: row<Room>({ read: () => themeStore.shape().room, valid: oneOf<Room>(['theme', 'compact', 'roomy']), apply: (v) => { themeStore.setShape({ room: v }); return true; } }),
   language: row<LanguagePreference>({ read: getLanguagePreference, valid: oneOf<LanguagePreference>(['system', 'en', 'tr']), apply: (v) => { chooseLanguage(v); return true; } }),
   'place-names': row<boolean>({ read: () => loadBarVariant() === 'labels', valid: bool, apply: (v) => { saveBarVariant(v ? 'labels' : 'icons'); return true; } }),
   // The browser's notifications need its permission, which only a press in Settings asks for: a file turns them on only where it was given.

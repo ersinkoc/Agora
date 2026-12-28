@@ -624,3 +624,59 @@ describe('fields of a newer window (security review F4)', () => {
     expect((hub.json().themes as unknown[]).length).toBe(1);
   });
 });
+
+describe('shape sync key (t-16271)', () => {
+  it('round-trips a valid shape choice and ignores invalid shapes without losing themes', () => {
+    const raw = JSON.stringify({
+      'agora-theme-sync': 1,
+      themes: [],
+      themesRemoved: [],
+      packs: [],
+      packsRemoved: [],
+      choice: { dark: 'dark', light: 'light', at: 5 },
+      shape: { corners: 'balanced', room: 'compact', at: 12 },
+    });
+    const read = readSync(raw);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect(read.remote.shape).toEqual({ corners: 'balanced', room: 'compact', at: 12 });
+
+    const merged = merge(
+      { themes: { themes: [], removed: [], choice: { dark: 'dark', light: 'light' }, choiceAt: 0 }, packs: { packs: [], removed: [] }, shape: { corners: 'sharp', room: 'roomy', at: 10 } },
+      read.remote,
+    );
+    expect(merged.shape).toEqual({ corners: 'balanced', room: 'compact', at: 12 });
+    expect(merged.value.shape).toEqual({ corners: 'balanced', room: 'compact', at: 12 });
+
+    const bad = readSync(JSON.stringify({
+      'agora-theme-sync': 1,
+      themes: [],
+      choice: { dark: 'dark', light: 'light', at: 5 },
+      shape: { corners: 'unknown', room: 'compact', at: 99 },
+    }));
+    expect(bad.ok).toBe(true);
+    if (!bad.ok) return;
+    expect(bad.remote.shape).toBeUndefined();
+    expect(bad.remote.shapeRaw).toEqual({ corners: 'unknown', room: 'compact', at: 99 });
+    expect(bad.remote.choice).toEqual({ dark: 'dark', light: 'light', at: 5 });
+
+    const kept = merge(
+      { themes: { themes: [], removed: [], choice: { dark: 'dark', light: 'light' }, choiceAt: 0 }, packs: { packs: [], removed: [] }, shape: { corners: 'sharp', room: 'roomy', at: 100 } },
+      bad.remote,
+    );
+    expect(kept.shape).toBeUndefined();
+    expect(kept.value.shape).toEqual({ corners: 'unknown', room: 'compact', at: 99 });
+  });
+
+  it('prefers the remote shape on a timestamp tie and omits shape when neither side set one', () => {
+    const local = { themes: { themes: [], removed: [], choice: { dark: 'dark', light: 'light' }, choiceAt: 0 }, packs: { packs: [], removed: [] } };
+    const none = merge(local, { themes: [], packs: [], invalid: [], themesRemoved: [], packsRemoved: [] });
+    expect('shape' in none.value).toBe(false);
+
+    const tied = merge(
+      { ...local, shape: { corners: 'sharp', room: 'compact', at: 50 } },
+      { themes: [], packs: [], invalid: [], themesRemoved: [], packsRemoved: [], shape: { corners: 'round', room: 'roomy', at: 50 } },
+    );
+    expect(tied.shape).toEqual({ corners: 'round', room: 'roomy', at: 50 });
+  });
+});

@@ -43,6 +43,7 @@ describe('the settings file', () => {
 
   it('brings the same choices into another browser', () => {
     themeStore.setMode('dark');
+    themeStore.setShape({ corners: 'sharp', room: 'compact' });
     chooseLanguage('tr');
     soundPrefs.set({ on: true, finished: false });
     attentionPrefs.setRemind(30);
@@ -54,9 +55,10 @@ describe('the settings file', () => {
     fresh();
     expect(terminalPrefs().lineHeight).toBe(1);
     const r = importSettings(text);
-    expect(r).toEqual({ bad: false, applied: 14, skipped: 0, notNow: [] });
+    expect(r).toEqual({ bad: false, applied: 16, skipped: 0, notNow: [] });
     expect(loadBarVariant()).toBe('labels');
     expect(themeStore.state().mode).toBe('dark');
+    expect(themeStore.shape()).toMatchObject({ corners: 'sharp', room: 'compact' });
     expect(getLanguagePreference()).toBe('tr');
     expect(soundPrefs.get()).toMatchObject({ on: true, finished: false, needsYou: true });
     expect(desktopNotifyPrefs.get()).toMatchObject({ finished: false, needsYou: true });

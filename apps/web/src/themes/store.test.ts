@@ -209,4 +209,19 @@ describe('the person\'s themes', () => {
     expect(s.copy(slate, 'one more')).toEqual({ ok: false, full: true });
     expect(new Set(s.state().user.map((u) => u.id)).size).toBe(MAX_USER_THEMES);
   });
+
+  it('reloads shape changes from another tab and resets shape back to theme defaults (t-16271)', () => {
+    const kv = memory();
+    const tabA = createThemeStore({ kv });
+    const tabB = createThemeStore({ kv });
+    tabA.setShape({ corners: 'sharp' });
+    tabB.reload();
+    expect(tabB.shape().corners).toBe('sharp');
+    tabB.setShape({ room: 'compact' });
+    expect(tabB.shape()).toMatchObject({ corners: 'sharp', room: 'compact' });
+    const beforeReset = tabB.shape().at;
+    tabB.reset();
+    expect(tabB.shape()).toMatchObject({ corners: 'theme', room: 'theme' });
+    expect(tabB.shape().at).toBeGreaterThan(beforeReset);
+  });
 });

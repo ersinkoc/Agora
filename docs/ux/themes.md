@@ -14,7 +14,9 @@ fetches on its owner's command (build step 5).
 
 A saved light or dark (`agora.theme` in the browser) is set before the first paint by a small script of its own,
 `apps/web/src/themes/themeFirst.js`, so a window never opens in the system's scheme first. It sets the scheme only: a theme of your own
-or from a pack brings its colours with the main script a moment later.
+or from a pack brings its colours with the main script a moment later. Beside it, **Corners** and **Room** (`agora.theme.shape.v1`,
+Settings › Appearance) are chosen separately from the theme so switching themes keeps your shape choice; they are applied only when
+drawing (never written into a theme file) and travel across devices as an optional top-level `shape` key in the theme sync value.
 
 **Format 2** ([ADR-0113](../adr/0113-deep-themes-and-community-themes-stay-data.md), below) goes deeper where the look comes from:
 both schemes in one file, the terminal's palette, the colours of the window's parts, and the window's chrome (pane borders and

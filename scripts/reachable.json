@@ -426,7 +426,9 @@
       {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) button[aria-label='Back to the list']"},
       {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) [data-phone-tab=home]"}],
       "expect": ".phone:has([data-phone-tab=home][aria-current=page]) [data-phone-update-slot] [data-updated-reload]"},
-    {"id": "last-output.phone", "steps": [{"hash": "#/agent/{ended}"}, {"click": "[data-last-output]"}], "expect": "[data-last-screen]:has-text('Done.')"}
+    {"id": "last-output.phone", "steps": [{"hash": "#/agent/{ended}"}, {"click": "[data-last-output]"}], "expect": "[data-last-screen]:has-text('Done.')"},
+    {"id": "settings.corners", "steps": [{"hash": "#/settings/appearance"}, {"click": "[data-settings-corners] [role=radio]:nth-child(2)"}, {"click": "[data-settings-corners] [role=radio]:nth-child(1)"}], "expect": "[data-settings-corners] [role=radio]:nth-child(1)[aria-checked=true]"},
+    {"id": "settings.room", "steps": [{"hash": "#/settings/appearance"}, {"click": "[data-settings-room] [role=radio]:nth-child(2)"}, {"click": "[data-settings-room] [role=radio]:nth-child(1)"}], "expect": "[data-settings-room] [role=radio]:nth-child(1)[aria-checked=true]"}
   ],
   "machineDemo": [
     {"id": "machine.actions.health-attention", "steps": [{"key": "Escape"}, {"demoPage": "window"}, {"place": "Machines"}, {"click": ".shell-list button:has-text(\"All machines\")"}, {"click": "[data-health-group=\"attention\"] > .ide-group__head button"}, {"waitFor": "[data-health-group=\"attention\"] > .ide-group__head button[aria-expanded=\"false\"]"}, {"click": "[data-health-group=\"attention\"] > .ide-group__head button"}], "expect": "[data-health-group=\"attention\"] > .ide-group__head button[aria-expanded=\"true\"]"},

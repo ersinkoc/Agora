@@ -1,4 +1,4 @@
-import { useContext, useState, useSyncExternalStore } from 'react';
+import { type ReactNode, useContext, useState, useSyncExternalStore } from 'react';
 import { Icon, type IconName } from '../components/Icon';
 import { OpenCardDesigns } from '../components/CardDesigns';
 import { useCards } from '../components/cardLayouts';
@@ -6,6 +6,9 @@ import { viewName } from '../components/ViewMenu';
 import { useListView } from '../net/listView';
 import { LanguageControl } from '../components/LanguagePicker';
 import { Button, SegmentedControl, SettingRow, Toggle } from '../components/kit';
+import { PictureChoice } from '../components/kit/Choices';
+import { type Corners, CORNER_RADII, type Room } from '../themes/shape';
+import { drawnTokens, looksOf } from '../themes/tokens';
 import { saveBarVariant, useBarVariant } from '../shell/nav';
 import { PHONE_QUERY } from '../phone/nav';
 import { SettingsCard } from '../components/SettingsCard';
@@ -39,14 +42,37 @@ export function AppearanceSettings({ onTheme }: { onTheme?: () => void }) {
   const sync = useThemeSyncSetting(themeSync);
   const phone = useSyncExternalStore(subscribePhone, isPhone, () => false); // the phone's frame has no places bar
   const placeNames = bindSetting(SETTINGS.placeNames, { value: useBarVariant() === 'labels', write: (on: boolean) => saveBarVariant(on ? 'labels' : 'icons') });
+  const shape = useSyncExternalStore(themeStore.subscribe, themeStore.shape, themeStore.shape);
+  const corners = bindSetting(SETTINGS.corners, shape.corners);
+  const room = bindSetting(SETTINGS.room, shape.room);
+  const activeTheme = themeStore.active();
+  const activeScheme = themeStore.scheme();
+  const themeRadius = drawnTokens(looksOf(activeTheme)[activeScheme]?.tokens ?? activeTheme.tokens)['radius-s'];
+  const cornerItems: { value: Corners; label: string; picture: ReactNode }[] = [
+    { value: 'theme', label: t('settings-shape-theme'), picture: <span className="inline-flex h-7 w-12 items-center justify-center border border-line bg-surface-2 text-xs text-muted" style={{ borderRadius: themeRadius }}>Aa</span> },
+    { value: 'sharp', label: t('settings-corners-sharp'), picture: <span className="inline-flex h-7 w-12 items-center justify-center border border-line bg-surface-2 text-xs text-muted" style={{ borderRadius: CORNER_RADII.sharp['radius-s'] }}>Aa</span> },
+    { value: 'balanced', label: t('settings-corners-balanced'), picture: <span className="inline-flex h-7 w-12 items-center justify-center border border-line bg-surface-2 text-xs text-muted" style={{ borderRadius: CORNER_RADII.balanced['radius-s'] }}>Aa</span> },
+    { value: 'round', label: t('settings-corners-round'), picture: <span className="inline-flex h-7 w-12 items-center justify-center border border-line bg-surface-2 text-xs text-muted" style={{ borderRadius: CORNER_RADII.round['radius-s'] }}>Aa</span> },
+  ];
+  const roomItems: { value: Room; label: string; picture: ReactNode }[] = [
+    { value: 'theme', label: t('settings-shape-theme'), picture: <span className="inline-flex h-7 w-12 flex-col justify-center gap-1 px-1.5"><span className="h-1 rounded-xs bg-muted/60" /><span className="h-1 w-3/4 rounded-xs bg-muted/40" /></span> },
+    { value: 'compact', label: t('settings-room-compact'), picture: <span className="inline-flex h-7 w-12 flex-col justify-center gap-0.5 px-1.5"><span className="h-1 rounded-xs bg-muted/60" /><span className="h-1 w-3/4 rounded-xs bg-muted/40" /></span> },
+    { value: 'roomy', label: t('settings-room-roomy'), picture: <span className="inline-flex h-7 w-12 flex-col justify-center gap-1.5 px-1.5"><span className="h-1 rounded-xs bg-muted/60" /><span className="h-1 w-3/4 rounded-xs bg-muted/40" /></span> },
+  ];
 
   return (
     <SettingsCard id="appearance" icon="palette" title={t('device-appearance')}
       description={t('device-appearance-intro', { name: themeName(themeStore.active()) })}
-      end={<ResetSection settings={phone ? [colorScheme, languageSetting, sync.setting] : [colorScheme, languageSetting, placeNames, sync.setting]} />}>
+      end={<ResetSection settings={phone ? [colorScheme, corners, room, languageSetting, sync.setting] : [colorScheme, corners, room, languageSetting, placeNames, sync.setting]} />}>
       <PreferenceRow setting={colorScheme}>
         {(labelId) => <SegmentedControl labelledBy={labelId} value={colorScheme.value} onChange={colorScheme.write}
           items={THEME_MODES.map((c) => ({ value: c.id, label: t(c.label), title: t(c.title), icon: <Icon name={c.icon} className="size-3.5" /> }))} />}
+      </PreferenceRow>
+      <PreferenceRow setting={corners}>
+        {() => <div data-settings-corners=""><PictureChoice label={t('settings-corners')} items={cornerItems} value={corners.value} onChange={corners.write} /></div>}
+      </PreferenceRow>
+      <PreferenceRow setting={room}>
+        {() => <div data-settings-room=""><PictureChoice label={t('settings-room')} items={roomItems} value={room.value} onChange={room.write} /></div>}
       </PreferenceRow>
       <PreferenceRow setting={languageSetting}>
         {() => <LanguageControl compact preference={languageSetting.value} unsaved={unsaved} onChoose={languageSetting.write} />}

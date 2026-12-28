@@ -22,6 +22,7 @@ import { hubNow } from '../net/hubClock';
 import { SAFE } from '../plugins/safe';
 import { type KeptPack, type PackStore, MAX_KEPT_PACKS, packStore } from './kept';
 import { type PackIssue, readPack } from './pack';
+import { type ShapeChoice, mergeShape, readRemoteShape, writeShapeSync } from './shape';
 import { type Removed, type SyncApply, type SyncSnapshot, type ThemeStore, MAX_USER_THEMES, UID, catalogOrigin, removedOf, themeStore, timeOf } from './store';
 import { type CatalogOrigin, DEFAULT_THEME, type Scheme, type Theme, type ThemeIssue, chromeOf, looksOf, textOf } from './tokens';
 
@@ -55,6 +56,10 @@ export interface Remote {
   themesRemoved: Removed[];
   packsRemoved: Removed[];
   choice?: { dark: string; light: string; at: number };
+  /** Optional Corners and Room choice (t-16271); older windows keep it in `extra` without failing. */
+  shape?: ShapeChoice;
+  /** Unreadable `shape` value from a newer window: never applied, always written back verbatim. */
+  shapeRaw?: unknown;
   /** Top-level fields of the value this window does not know (a newer window's), written back as they were. */
   extra?: Raw;
 }
@@ -63,11 +68,11 @@ export const EMPTY: Remote = { themes: [], packs: [], invalid: [], themesRemoved
 
 const nameOf = (file: unknown) => (isObject(file) && typeof file.name === 'string' ? file.name.slice(0, 60) : undefined);
 const REF = /^(u:[0-9a-f]{24}|[a-z0-9][a-z0-9-]{0,39})$/;
-const KNOWN = new Set([SYNC_KEY, 'themes', 'themesRemoved', 'packs', 'packsRemoved', 'choice']);
+const KNOWN = new Set([SYNC_KEY, 'themes', 'themesRemoved', 'packs', 'packsRemoved', 'choice', 'shape']);
 /** How far past the hub's now a time from a device is believed (a device clock a little fast); later ones are taken as this. */
 export const CLOCK_SLACK_MS = 5 * 60 * 1000;
 
-type Local = { themes: SyncSnapshot; packs: { packs: KeptPack[]; removed: Removed[] } };
+type Local = { themes: SyncSnapshot; packs: { packs: KeptPack[]; removed: Removed[] }; shape?: ShapeChoice };
 // Every time in both sides no later than `limit` (the hub's now plus the slack): a device with a clock far ahead would otherwise keep its
 // edit or choice the newer one until that date. A time cut back is written back cut back (in a copy of the entry, the rest as it was).
 function clamped(local: Local, remote: Remote, limit: number): { local: Local; remote: Remote } {
@@ -78,6 +83,7 @@ function clamped(local: Local, remote: Remote, limit: number): { local: Local; r
     local: {
       themes: { ...local.themes, themes: local.themes.themes.map((x) => ({ ...x, edited: t(x.edited) })), removed: marks(local.themes.removed), choiceAt: t(local.themes.choiceAt) },
       packs: { packs: local.packs.packs.map((p) => (p.added > limit ? { ...p, added: limit } : p)), removed: marks(local.packs.removed) },
+      ...(local.shape ? { shape: { ...local.shape, at: t(local.shape.at) } } : {}),
     },
     remote: {
       ...remote,
@@ -87,6 +93,7 @@ function clamped(local: Local, remote: Remote, limit: number): { local: Local; r
       themesRemoved: marks(remote.themesRemoved),
       packsRemoved: marks(remote.packsRemoved),
       choice: remote.choice && { ...remote.choice, at: t(remote.choice.at) },
+      shape: remote.shape && { ...remote.shape, at: t(remote.shape.at) },
     },
   };
 }
@@ -124,6 +131,11 @@ export function readSync(text: string): ReadSync {
   if (isObject(c) && typeof c.dark === 'string' && typeof c.light === 'string' && REF.test(c.dark) && REF.test(c.light)) {
     remote.choice = { dark: c.dark, light: c.light, at: timeOf(c.at) };
   }
+  if (value.shape !== undefined) {
+    const s = readRemoteShape(value.shape);
+    if (s) remote.shape = s;
+    else remote.shapeRaw = value.shape;
+  }
   const extra = Object.keys(value).filter((k) => !KNOWN.has(k)).sort();
   if (extra.length > 0) remote.extra = Object.fromEntries(extra.map((k) => [k, value[k]]));
   return { ok: true, remote };
@@ -133,6 +145,8 @@ export interface Merged {
   /** What this browser keeps of themes and of packs. */
   themes: SyncApply;
   packs: { packs: KeptPack[]; removed: Removed[] };
+  /** Merged shape choice when either side carries one. */
+  shape?: ShapeChoice;
   /** The value for the hub (`serialiseSync`). */
   value: Raw;
   /** Themes and packs from other devices that do not fit here: kept in the value, shown, not applied. */
@@ -219,7 +233,25 @@ export function merge(localIn: Local, remoteIn: Remote, limit = Number.MAX_SAFE_
     ...waitingPacks.filter((r) => !unreadablePacks.has(r.uid)).map((r) => ({ uid: r.uid, entry: r.raw })),
     ...invalid.filter((i) => i.kind === 'pack').map((i) => ({ uid: i.uid, entry: i.raw })),
   ].sort(byUid).map((x) => x.entry);
-  const value: Raw = { [SYNC_KEY]: SYNC_FORMAT, themes, themesRemoved, packs, packsRemoved, choice: { dark: choice.dark, light: choice.light, at: choice.at }, ...remote.extra };
+  const shape = remote.shapeRaw !== undefined
+    ? undefined
+    : local.shape || remote.shape
+      ? mergeShape(local.shape ?? { corners: 'theme', room: 'theme', at: 0 }, remote.shape).choice
+      : undefined;
+  const value: Raw = {
+    [SYNC_KEY]: SYNC_FORMAT,
+    themes,
+    themesRemoved,
+    packs,
+    packsRemoved,
+    choice: { dark: choice.dark, light: choice.light, at: choice.at },
+    ...(remote.shapeRaw !== undefined
+      ? { shape: remote.shapeRaw }
+      : shape && (shape.at > 0 || remote.shape)
+        ? { shape: writeShapeSync(shape) }
+        : {}),
+    ...remote.extra,
+  };
 
   return {
     themes: {
@@ -229,6 +261,7 @@ export function merge(localIn: Local, remoteIn: Remote, limit = Number.MAX_SAFE_
       choiceAt: Math.max(local.themes.choiceAt, remote.choice?.at ?? 0),
     },
     packs: { packs: keptPacks, removed: packsRemoved },
+    ...(shape ? { shape } : {}),
     value,
     waiting,
     invalid,
@@ -245,12 +278,18 @@ function changesLocal(local: { themes: SyncSnapshot; packs: { packs: KeptPack[];
   const themeKey = (list: { uid: string; edited: number }[]) => list.map((t) => `${t.uid}@${t.edited}`).join(',');
   const marks = (list: readonly Removed[]) => list.map((r) => `${r.uid}@${r.at}`).join(',');
   const choiceChanges = !!m.themes.choice && (m.themes.choice.dark !== local.themes.choice.dark || m.themes.choice.light !== local.themes.choice.light);
+  const shapeChanges = !!m.shape && (
+    m.shape.corners !== (local.themes.shape?.corners ?? 'theme')
+    || m.shape.room !== (local.themes.shape?.room ?? 'theme')
+    || m.shape.at !== (local.themes.shape?.at ?? 0)
+  );
   return themeKey(local.themes.themes) !== themeKey(m.themes.themes)
     || marks(local.themes.removed) !== marks(m.themes.removed)
     || local.packs.packs.map((p) => p.uid).join(',') !== m.packs.packs.map((p) => p.uid).join(',')
     || marks(local.packs.removed) !== marks(m.packs.removed)
     || choiceChanges
-    || m.themes.choiceAt !== local.themes.choiceAt;
+    || m.themes.choiceAt !== local.themes.choiceAt
+    || shapeChanges;
 }
 
 // ---- The engine: when this window reads and writes -------------------------------------------------------------------------------
@@ -340,7 +379,10 @@ export function createThemeSync(env: SyncEnv) {
   const active = () => !env.safe && enabled && !!ask && !older && !paused;
   // Where it stands before a read: why it does not sync, or that it is about to.
   const standing = (): SyncStatus => (env.safe ? 'safe' : !enabled ? 'off' : !hub ? 'local' : older ? 'older' : 'syncing');
-  const local = () => ({ themes: env.themes.syncSnapshot(), packs: env.packs.syncSnapshot() });
+  const local = () => {
+    const themes = env.themes.syncSnapshot();
+    return { themes, packs: env.packs.syncSnapshot(), ...(themes.shape ? { shape: themes.shape } : {}) };
+  };
   const run = (f: () => Promise<void>) => { chain = chain.then(f, f); return chain; };
 
   // Merges with what the hub last said, keeps the result here when it changes anything, and writes the value when it differs.
@@ -353,7 +395,8 @@ export function createThemeSync(env: SyncEnv) {
     foreign = false;
     const here = replace ? NOTHING_HERE : local();
     const m = merge(here, remote, now() + CLOCK_SLACK_MS);
-    if (replace) m.themes = { ...m.themes, choice: m.themes.choice ?? { ...DEFAULT_THEME }, choiceAt: remote.choice ? m.themes.choiceAt : 0, exact: true };
+    if (replace) m.themes = { ...m.themes, choice: m.themes.choice ?? { ...DEFAULT_THEME }, choiceAt: remote.choice ? m.themes.choiceAt : 0, ...(m.shape ? { shape: m.shape } : {}), exact: true };
+    else if (m.shape) m.themes = { ...m.themes, shape: m.shape };
     if (replace || changesLocal(here, m)) {
       applying = true;
       try { env.themes.applySync(m.themes); env.packs.applySync(m.packs); } finally { applying = false; }

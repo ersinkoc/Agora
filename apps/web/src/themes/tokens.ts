@@ -1,5 +1,6 @@
 import { customTheme } from './custom';
 import { chooseIconSet } from '../components/iconSets';
+import { type Corners, shapeRadii } from './shape';
 import {
   CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, TERMINAL_KEYS, type AnsiName, type CardLook, type Chrome, type FloorItem, type LookExtras,
   type RegionName, type SyntaxKey, type TextStyle, chromeData, noExtras, regionVar, syntaxVar, terminalVar,
@@ -456,11 +457,14 @@ function holdTransitions(root: StyleTarget) {
 // Dark and Light are design/tokens.css itself: for them the page's own rules are left to work (nothing set inline), so a script
 // or the gallery that flips `data-theme` still sees both schemes. Any other theme sets its variables on the root, one by one.
 // `scheme` is the one on screen; a theme without it shows its own first scheme.
-export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'scheme'> & Partial<Pick<Theme, 'id' | 'builtIn' | 'looks' | 'chrome' | 'text'>>, scheme: Scheme = theme.scheme) {
+export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'scheme'> & Partial<Pick<Theme, 'id' | 'builtIn' | 'looks' | 'chrome' | 'text'>>, scheme: Scheme = theme.scheme, corners: Corners = 'theme') {
   const looks = looksOf(theme);
   const s: Scheme = looks[scheme] ? scheme : theme.scheme;
   const kept = looks[s] ?? { tokens: theme.tokens, ...noExtras() };
-  const look = { ...kept, tokens: drawnTokens(kept.tokens) };
+  // Order matters (t-16271): first `drawnTokens` treats the old 8/12/14/20 as "says nothing", then the person's corner choice goes on top.
+  const shapeTokens = shapeRadii(corners);
+  const drawn = drawnTokens(kept.tokens);
+  const look = { ...kept, tokens: shapeTokens ? { ...drawn, ...shapeTokens } : drawn };
   const plain = !!theme.builtIn && theme.id === DEFAULT_THEME[s];
   // A change of scheme lands at once: the kit's rows, buttons and tabs fade their colours over 150 ms (`transition-colors`), which on a
   // theme change drew every row in the other scheme's ink for that moment (and a screenshot taken then caught it). Transitions are off
@@ -470,7 +474,7 @@ export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'sch
   const contrastTheme = theme.id === 'high-contrast';
   const flat = contrastTheme || chromeOf(theme).layout === 'flat';
   for (const [k, v] of Object.entries(cssVariables(look, s, flat))) {
-    if (plain) root.style.removeProperty(k);
+    if (plain && !(shapeTokens && k.slice(2) in shapeTokens)) root.style.removeProperty(k);
     else root.style.setProperty(k, v);
   }
   // Check each project colour once per theme change. Keep the plain surface under words and icons that lose contrast.

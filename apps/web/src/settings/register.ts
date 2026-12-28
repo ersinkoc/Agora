@@ -6,6 +6,7 @@ import { SOUND_DEFAULTS } from '../net/sounds';
 import { SETTINGS_SECTIONS, type SettingsSection } from '../shell/places/settings/sections';
 import { DEFAULT_PREFS, setTerminalPrefs, type TerminalPrefs } from '../terminal/prefs';
 import { type Mode, themeStore } from '../themes/store';
+import type { Corners, Room } from '../themes/shape';
 import type { ThemeSync } from '../themes/sync';
 
 interface SettingDefinition<Value, Source> {
@@ -86,6 +87,16 @@ export const SETTINGS = {
     keywords: ['settings-search-color-scheme'],
     default: 'system', defaultName: word('theme-system-short'),
     read: (mode) => mode, write: (_mode, next) => themeStore.setMode(next),
+  }),
+  corners: setting<Corners, Corners>({
+    id: 'corners', section: 'appearance', labelKey: 'settings-corners', descKey: 'settings-corners-hint',
+    default: 'theme', defaultName: word('settings-shape-theme'),
+    read: (corners) => corners, write: (_corners, next) => themeStore.setShape({ corners: next }),
+  }),
+  room: setting<Room, Room>({
+    id: 'room', section: 'appearance', labelKey: 'settings-room', descKey: 'settings-room-hint',
+    default: 'theme', defaultName: word('settings-shape-theme'),
+    read: (room) => room, write: (_room, next) => themeStore.setShape({ room: next }),
   }),
   language: control<LanguagePreference>({
     id: 'language', section: 'appearance', labelKey: 'language-label',

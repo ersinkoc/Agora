@@ -7,6 +7,7 @@
 // so "follow the system" can switch between, say, Sand by day and Slate by night. Another tab's change applies here at once.
 import { type ThemeData, cloneLooks, deserialise, readTheme, writeTheme } from './file';
 import { SAFE } from '../plugins/safe';
+import { DEFAULT_SHAPE, SHAPE_KEY, type ShapeChoice, readShapeChoice, roomAttr } from './shape';
 import { starterNames, starterTheme, starterThemes } from './starter';
 import {
   BUILT_IN, COLOR_TOKENS, type CatalogOrigin, DEFAULT_THEME, MAX_NAME, type Scheme, type StyleTarget, type Theme, type ThemeIssue, type Tokens,
@@ -68,7 +69,7 @@ export function removedOf(v: unknown): Removed[] {
 export interface SyncTheme { uid: string; edited: number; theme: Theme }
 /** What the hub keeps of this browser's themes: the person's themes, the removal marks, and the choice with the time it was made. In the
  *  choice a person's theme is named `u:<uid>` and a built-in theme by its id, since local ids differ between devices. */
-export interface SyncSnapshot { themes: SyncTheme[]; removed: Removed[]; choice: Record<Scheme, string>; choiceAt: number }
+export interface SyncSnapshot { themes: SyncTheme[]; removed: Removed[]; choice: Record<Scheme, string>; choiceAt: number; shape?: ShapeChoice }
 /** What a merge gives this browser: each theme by lasting id (one this browser has keeps its place and local id), the marks, and the
  *  choice (`undefined` keeps this browser's). */
 export interface SyncApply {
@@ -76,6 +77,7 @@ export interface SyncApply {
   removed: Removed[];
   choice?: Record<Scheme, string>;
   choiceAt: number;
+  shape?: ShapeChoice;
   /** Another person's value replacing this browser's: the choice and its time are taken as given (the defaults when there is none). */
   exact?: boolean;
 }
@@ -147,6 +149,11 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
   // A choice stored before it had a time counts as made at time 1 (any later choice is newer); the defaults, never chosen, as 0.
   const choiceTime = () => timeOf(Number(read(env.kv, CHOICE_AT_KEY))) || (read(env.kv, CHOICE_KEY) ? 1 : 0);
   let choiceAt = choiceTime();
+  let shape: ShapeChoice = readShapeChoice(json(read(env.kv, SHAPE_KEY)));
+  const persistShape = (next: ShapeChoice) => {
+    shape = next;
+    write(env.kv, SHAPE_KEY, next.corners === 'theme' && next.room === 'theme' && next.at === 0 ? undefined : JSON.stringify(next));
+  };
   const now = () => Date.now();
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
@@ -154,7 +161,14 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
   const byId = (id: string) => BUILT_IN.find((t) => t.id === id) ?? state.user.find((t) => t.id === id) ?? starterTheme(id);
   const scheme = (): Scheme => (state.mode !== 'system' ? state.mode : env.prefersLight?.() ? 'light' : 'dark');
   const active = (): Theme => byId(state.choice[scheme()]) ?? (BUILT_IN.find((t) => t.id === DEFAULT_THEME[scheme()]) as Theme);
-  const apply = () => { if (env.root) applyTheme(env.root, active(), scheme()); env.onApply?.(); };
+  const apply = () => {
+    if (env.root) {
+      applyTheme(env.root, active(), scheme(), shape.corners);
+      const density = roomAttr(shape.room);
+      if (density) env.root.dataset.density = density;
+    }
+    env.onApply?.();
+  };
   const set = (next: ThemeState) => { state = next; apply(); notify(); };
   const metaOf = (id: string): Meta => meta.get(id) ?? { uid: newUid(), edited: 0 };
   const persistUser = (user: readonly Theme[]) => {
@@ -242,6 +256,7 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
       meta = loadMeta(env.kv, next.user).meta;
       removed = removedOf(json(read(env.kv, REMOVED_KEY)));
       choiceAt = choiceTime();
+      shape = readShapeChoice(json(read(env.kv, SHAPE_KEY)));
       set(next);
     },
     // A new snapshot, so views that show which theme is on screen draw again.
@@ -350,7 +365,20 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     reset() {
       write(env.kv, MODE_KEY, undefined);
       persistChoice({ ...DEFAULT_THEME });
+      if (shape.corners !== 'theme' || shape.room !== 'theme' || shape.at > 0) {
+        persistShape({ corners: 'theme', room: 'theme', at: Math.max(now(), Math.min(shape.at + 1, Number.MAX_SAFE_INTEGER)) });
+      }
       set({ ...state, mode: 'system', choice: { ...DEFAULT_THEME } });
+    },
+    shape: (): ShapeChoice => shape,
+    setShape(patch: Partial<Pick<ShapeChoice, 'corners' | 'room'>>) {
+      const corners = patch.corners ?? shape.corners;
+      const room = patch.room ?? shape.room;
+      if (corners === shape.corners && room === shape.room) return;
+      const at = Math.max(now(), Math.min(shape.at + 1, Number.MAX_SAFE_INTEGER));
+      persistShape({ corners, room, at });
+      apply();
+      notify();
     },
     // ---- ADR-0113 step 4: what the hub keeps for the person's other devices (sync.ts) ----
     // Removes a theme by its lasting id on the person's other devices: one this browser has goes as `remove` does; one it only heard of
@@ -377,6 +405,7 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
         removed: [...removed],
         choice: { dark: ref('dark'), light: ref('light') },
         choiceAt,
+        ...(shape.at > 0 ? { shape: { ...shape } } : {}),
       };
     },
     // A merge's result, kept as given: no theme is checked again here (the merge read each with the theme rules), no edit time changes,
@@ -420,6 +449,8 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
       // stays the newer one and this browser never writes its own over it.
       const at = next.exact ? next.choiceAt : resolved ? Math.max(choiceAt, next.choiceAt) : choiceAt;
       if (choice.dark !== state.choice.dark || choice.light !== state.choice.light || at !== choiceAt) persistChoice(choice, at);
+      if (next.shape) persistShape(next.shape);
+      else if (next.exact) persistShape({ ...DEFAULT_SHAPE });
       set({ ...state, user, choice });
     },
   };
@@ -456,6 +487,6 @@ export function initTheme() {
   window.matchMedia?.(LIGHT_QUERY).addEventListener?.('change', themeStore.systemChanged);
   // Live reload: a theme edited or chosen in another tab of this browser shows here at once.
   window.addEventListener('storage', (e) => {
-    if (e.key === null || e.key === MODE_KEY || e.key === CHOICE_KEY || e.key === USER_KEY || e.key === REMOVED_KEY || e.key === CHOICE_AT_KEY) themeStore.reload();
+    if (e.key === null || e.key === MODE_KEY || e.key === CHOICE_KEY || e.key === USER_KEY || e.key === REMOVED_KEY || e.key === CHOICE_AT_KEY || e.key === SHAPE_KEY) themeStore.reload();
   });
 }

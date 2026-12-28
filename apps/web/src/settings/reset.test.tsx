@@ -31,6 +31,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   themeStore.setMode('system');
+  themeStore.setShape({ corners: 'theme', room: 'theme' });
   themeSync.attach(undefined);
   themeSync.setEnabled(true);
   chooseLanguage('system');
@@ -102,6 +103,22 @@ describe('Settings defaults', () => {
     expect(themeSync.enabled()).toBe(true);
     expect(themeStore.syncSnapshot()).toEqual(savedThemes);
     expect(ask).toHaveBeenCalled();
+  });
+
+  it('shows changed dots and resets Corners and Room back to From the theme', () => {
+    themeStore.setShape({ corners: 'sharp', room: 'compact' });
+    act(() => root.render(<AppearanceSettings />));
+    expect(host.querySelectorAll('.settings-changed-dot')).toHaveLength(2);
+    act(() => button('Reset this section')?.click());
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect([...dialog.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
+      'Corners — From the theme',
+      'Room — From the theme',
+    ]);
+    act(() => button('Reset settings', dialog)?.click());
+    expect(themeStore.shape()).toMatchObject({ corners: 'theme', room: 'theme' });
+    expect(host.querySelectorAll('.settings-changed-dot')).toHaveLength(0);
+    expect(button('Reset this section')).toBeUndefined();
   });
 
   it('resets only the device idle timer in Sign-in and lock', () => {
