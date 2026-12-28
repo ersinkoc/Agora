@@ -8,9 +8,11 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+// `test-util` is a dev-dependency of `agora-hub`, so a released hub runs the same `std` clock.
+use tokio::time::Instant;
 
 /// A browser window's connection without a sign of life for this long is ended. Longer than a minute: where something on the way swallows the
 /// hub's pings, a hidden tab's own ping, about one a minute, must be enough.
@@ -188,7 +190,7 @@ mod tests {
     const LIMIT: Duration = Duration::from_millis(900);
 
     /// A peer that takes nothing: the write never goes through, and the watch beside it ends.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_write_nobody_takes_is_given_up() {
         let life = Life::within(LIMIT);
         let (ours, _theirs) = tokio::io::duplex(16);
@@ -202,7 +204,7 @@ mod tests {
     }
 
     /// Writes that go through at once only fill our own buffer: they keep no dead connection open.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn bytes_we_only_buffered_are_no_sign_of_life() {
         let life = Life::within(LIMIT);
         let (ours, _theirs) = tokio::io::duplex(1 << 20);
@@ -220,7 +222,7 @@ mod tests {
     }
 
     /// A peer on a slow line takes a long first snapshot bit by bit and cannot answer a ping behind it: it is alive.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_slow_peer_that_still_takes_bytes_is_kept() {
         let life = Life::within(LIMIT);
         let (ours, mut theirs) = tokio::io::duplex(16);
@@ -240,20 +242,22 @@ mod tests {
     }
 
     /// This hub stood still for longer than the limit: the peer had no way to be heard, so its time starts over.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_hubs_own_standstill_is_not_the_peers_silence() {
         let life = Life::within(LIMIT);
-        let watch = tokio::spawn({
-            let life = life.clone();
-            async move { life.ended().await }
-        });
-        tokio::time::sleep(LIMIT / 9).await;
-        std::thread::sleep(LIMIT * 2); // this test's one thread: nothing runs, as in a stopped process
-        tokio::time::sleep(LIMIT / 2).await;
-        assert!(!watch.is_finished());
-        tokio::time::timeout(LIMIT * 2, watch)
-            .await
-            .unwrap()
-            .unwrap();
+        let mut watch = std::pin::pin!(life.ended());
+        tokio::select! {
+            biased;
+            () = tokio::time::sleep(LIMIT / 9) => {}
+            () = &mut watch => panic!("ended before the standstill"),
+        }
+        // Not polled while the clock jumps: the same as a stopped process where nothing ran.
+        tokio::time::advance(LIMIT * 2).await;
+        tokio::select! {
+            biased;
+            () = tokio::time::sleep(LIMIT / 2) => {}
+            () = &mut watch => panic!("ended within half a limit after the standstill"),
+        }
+        tokio::time::timeout(LIMIT * 2, watch).await.unwrap();
     }
 }

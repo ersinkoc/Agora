@@ -2043,7 +2043,7 @@ where
     let mut snapshot_pos = last_pos;
     // ADR-0130 Amendment B: hints ride the last position this window saw.
     let mut seen_hint = hub.personal_hint(&current.user);
-    let mut asked = std::time::Instant::now();
+    let mut asked = tokio::time::Instant::now();
     let mut refresh_at = None;
     let mut pending_adoption = false;
     let archived = |event: &v1::Event| {
@@ -2329,7 +2329,7 @@ where
         // F518220: a window quiet for a while is asked whether it is still there; its browser or library answers by itself.
         if life.is_some_and(|l| l.ask(asked)) {
             conn.ping().await?;
-            asked = std::time::Instant::now();
+            asked = tokio::time::Instant::now();
         }
         // Watching the connection too: a client that went away ends this task.
         // A terminal frame from a node wakes this loop at once (input and output latency must not wait for the next tick).

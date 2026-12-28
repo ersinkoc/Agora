@@ -723,10 +723,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   with and without the change under test, all green. If it recurs, print the audit lines: the tries may have had another reason than
   `not_ready`.
 
-- **A hub test depends on time outside its control** (WHITE, 2026-12-23, t-13514 with t-13504).
-  `the_hubs_own_standstill_is_not_the_peers_silence` timed out after its deliberate pause. A second stall over
-  150 ms resets the 900 ms silence interval. Six extra 225 ms stalls on the original reproduced the timeout.
-  Alone it passed 10/10. Record the gaps if it recurs. The control does not prove the scheduling of the original failure.
 - **`pair_cli` on macOS, 2026-12-23.** Once in the full suite beside two Vitest workers,
   `a_terminal_that_falls_behind_never_closes_a_round_opened_again_in_a_window` saw no terminal output in 60 s waiting for
   "Waiting for a machine" from `pair open`, before either machine joined. With diagnostics on timeout the test passed 20 times alone
