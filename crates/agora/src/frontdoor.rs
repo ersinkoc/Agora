@@ -1150,13 +1150,20 @@ impl Role {
     }
 }
 
-/// A lock file: the process holding a role, when it started (so a reused pid is not mistaken for it) and its version.
+/// A lock file: the process holding a role, when it started (so a reused pid is not mistaken for it), its version and, only for one held
+/// in its terminal's job, [`IN_JOB`]. An older version reads the first three words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LockInfo {
     pub(crate) pid: u32,
     pub(crate) start: u64,
     version: String,
+    /// t-15974: this supervisor could not leave the job of the terminal that started it (Windows) and ends with it. Written with the
+    /// process it is about, so it says nothing about any other.
+    in_job: bool,
 }
+
+/// The word in a lock file for [`LockInfo::in_job`].
+const IN_JOB: &str = "in-job";
 
 impl LockInfo {
     pub(crate) fn of(pid: u32) -> Option<LockInfo> {
@@ -1164,11 +1171,17 @@ impl LockInfo {
             pid,
             start: agora_platform::process_start_time(pid)?,
             version: env!("CARGO_PKG_VERSION").to_string(),
+            in_job: false,
         })
     }
 
     pub(crate) fn text(&self) -> String {
-        format!("{} {} {}\n", self.pid, self.start, self.version)
+        let in_job = if self.in_job {
+            format!(" {IN_JOB}")
+        } else {
+            String::new()
+        };
+        format!("{} {} {}{in_job}\n", self.pid, self.start, self.version)
     }
 
     fn parse(text: &str) -> Option<LockInfo> {
@@ -1177,6 +1190,7 @@ impl LockInfo {
             pid: w.next()?.parse().ok()?,
             start: w.next()?.parse().ok()?,
             version: w.next().unwrap_or("").to_string(),
+            in_job: w.next() == Some(IN_JOB),
         })
     }
 
@@ -1622,11 +1636,12 @@ pub(crate) fn ensure(
     role: Role,
     resume: Option<bool>,
 ) -> Result<InJob, ExitCode> {
-    bring_up(say, home, m, role, resume).map_err(|e| e.said(say, m))
+    bring_up(say, home, m, role, resume, InJob::default()).map_err(|e| e.said(say, m))
 }
 
-/// t-15858: whether a role started now could not leave the job of the terminal that started it (Windows), so it ends when that terminal
-/// closes. The last line then keeps that warning instead of promising it keeps running.
+/// t-15858: whether a role that runs could not leave the job of the terminal that started it (Windows), so it ends when that terminal
+/// closes: one started now, or (t-15974) one found running, whose lock says so. The last line then keeps that warning
+/// instead of promising it keeps running.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct InJob(pub(crate) bool);
 
@@ -1636,7 +1651,7 @@ impl InJob {
     }
 }
 
-/// The last line of a start: that Agora runs, and, after a start that stayed in its terminal's job, that it ends with that terminal.
+/// The last line of a start: that Agora runs, and, when a role stayed in its terminal's job, that it ends with that terminal.
 fn running_key(in_job: InJob) -> &'static str {
     if in_job.0 {
         key!("frontdoor-running-in-job")
@@ -1690,13 +1705,15 @@ fn end_own_start(lock: &Path) {
     }
 }
 
-/// [`ensure`], leaving it to the caller to say that the hub's address is taken.
+/// [`ensure`], leaving it to the caller to say that the hub's address is taken. `told`: this start has already told the person that the
+/// role ends with its terminal.
 fn bring_up(
     say: &Say,
     home: &Path,
     m: &Machine,
     role: Role,
     resume: Option<bool>,
+    told: InJob,
 ) -> Result<InJob, NotUp> {
     let lock = role.lock(home);
     let log = role.log(home);
@@ -1724,10 +1741,7 @@ fn bring_up(
                     if d.in_job {
                         in_job = InJob(true);
                         // Windows: the terminal's job would not let it go, so closing that terminal ends it. Said here and in its log.
-                        let text = say.text(
-                            key!("frontdoor-in-job"),
-                            &[("role", role.label(say).into())],
-                        );
+                        let text = in_job_text(say, role);
                         crate::err_line(&text);
                         let _ = agora_platform::open_append_private(&log)
                             .and_then(|mut f| writeln!(f, "{text}"));
@@ -1737,7 +1751,8 @@ fn bring_up(
                 .and_then(|pid| {
                     LockInfo::of(pid).ok_or_else(|| std::io::Error::other("ended at once"))
                 })
-                .and_then(|l| {
+                .and_then(|mut l| {
+                    l.in_job = in_job.0;
                     let _guard = guard(&lock)?;
                     // Without its syncs (F518964): the supervisor waits for it, and a lock names nobody after a power cut.
                     agora_platform::write_private_quick(&lock, l.text().as_bytes())
@@ -1818,7 +1833,7 @@ fn bring_up(
         }
         // One found here that was just ending (its supervisor killed a moment ago) is no failed start: it is started now.
         if ended && !started_here {
-            return bring_up(say, home, m, role, resume).map(|j| j.or(in_job));
+            return bring_up(say, home, m, role, resume, told).map(|j| j.or(in_job));
         }
         if ended || Instant::now() > end {
             say.err(
@@ -1853,17 +1868,44 @@ fn bring_up(
             return Err(ExitCode::from(1).into());
         }
     }
+    // t-15974: one found running that ends with the terminal that started it is said again, or the last line would promise otherwise.
+    if !started_here && holder(home, role).is_some_and(|l| l.in_job) {
+        in_job = InJob(true);
+        if !told.0 {
+            crate::err_line(&in_job_text(say, role));
+        }
+    }
     Ok(in_job)
+}
+
+/// The sentence that `role` ends with the terminal that started it.
+fn in_job_text(say: &Say, role: Role) -> String {
+    say.text(
+        key!("frontdoor-in-job"),
+        &[("role", role.label(say).into())],
+    )
 }
 
 /// Brings up what the machine remembers: the hub, the node's enrollment with it (the first time), the node, and waits until the node
 /// shows up at the hub.
 /// `resume`: `agora --resume ask|auto` for this run, passed to the node's supervisor (only a node started now uses it).
 fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<InJob, ExitCode> {
+    up_after(say, home, m, resume, InJob::default())
+}
+
+/// [`up`], where `hub`: this start brought the hub up already, and told the person when it ends with its terminal.
+fn up_after(
+    say: &Say,
+    home: &Path,
+    m: &Machine,
+    resume: Option<bool>,
+    hub: InJob,
+) -> Result<InJob, ExitCode> {
     prepare(say, home, m)?;
-    let mut in_job = InJob::default();
+    let mut in_job = hub;
     if m.has("hub") {
-        in_job = in_job.or(ensure(say, home, m, Role::Hub, None)?);
+        let up = bring_up(say, home, m, Role::Hub, None, hub).map_err(|e| e.said(say, m))?;
+        in_job = in_job.or(up);
     }
     if m.has("node") {
         if m.has("hub") && !crate::hubcli::link_dir().join("node-id").exists() {
@@ -1898,7 +1940,7 @@ fn first_up(
         prepare(say, home, &chosen)?;
         let mut left = FIRST_PORTS;
         loop {
-            match bring_up(say, home, &chosen, Role::Hub, None) {
+            match bring_up(say, home, &chosen, Role::Hub, None, InJob::default()) {
                 Ok(j) => {
                     in_job = j;
                     break;
@@ -1920,7 +1962,7 @@ fn first_up(
         }
     }
     *m = chosen;
-    up(say, home, m, resume).map(|j| j.or(in_job))
+    up_after(say, home, m, resume, in_job)
 }
 
 /// How many times a first run goes on to another port.
@@ -3269,6 +3311,29 @@ mod tests {
         }
     }
 
+    /// t-15974: the note that a supervisor ends with its terminal stands in its own lock: read back with it, never there for another, gone
+    /// with the process it is about, and no word more in any other lock. A lock of an older version has none.
+    #[test]
+    fn a_lock_says_that_its_process_ends_with_its_terminal() {
+        let home = tmp("lock-in-job");
+        let lock = Role::Hub.lock(&home);
+        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let mut me = LockInfo::of(std::process::id()).unwrap();
+        assert_eq!(me.text().split_whitespace().count(), 3);
+        me.in_job = true;
+        std::fs::write(&lock, me.text()).unwrap();
+        assert!(holder(&home, Role::Hub).unwrap().in_job);
+        // The process ended (its number may be another's by now): nobody holds the role, whatever the note says.
+        me.start += 1;
+        std::fs::write(&lock, me.text()).unwrap();
+        assert!(holder(&home, Role::Hub).is_none());
+        // The next holder takes the stale lock over, and the note goes with it.
+        assert!(matches!(claim(&lock).unwrap(), Claim::Mine));
+        assert!(!holder(&home, Role::Hub).unwrap().in_job);
+        assert!(!LockInfo::parse("7 9 0.3.106\n").unwrap().in_job);
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     #[test]
     fn the_hub_folder_is_one_argument_in_the_install_guides_shell() {
         let path = Path::new("One's $two & three");
@@ -3872,6 +3937,7 @@ mod tests {
             pid: me.pid,
             start: me.start + 1,
             version: String::new(),
+            in_job: false,
         };
         std::fs::write(&lock, stopped.text()).unwrap();
         let held = guard(&lock).unwrap();
@@ -3946,6 +4012,7 @@ mod tests {
             pid: me.pid,
             start: me.start + 1,
             version: String::new(),
+            in_job: false,
         };
         std::fs::write(&lock, me.text()).unwrap();
         remove_lock_of(&lock, &stopped).unwrap();

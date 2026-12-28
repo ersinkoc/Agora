@@ -645,12 +645,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **A second start while a held supervisor still runs promises the wrong lifetime again** (t-15858, 2026-12-27). On Windows, a role
-  started from a terminal whose job refuses breakaway ends with that terminal, and the front door now says so at the start that made it
-  (`frontdoor-running-in-job`). A later `agora`, `agora web` or `agora desktop` while that supervisor still runs starts nothing, so it
-  knows nothing of the job and prints the plain `frontdoor-running`, which promises Agora outlives the window. Telling it would need the
-  running supervisor to say it is held (in its lock file or `agora status`).
-
 - **Git Bash's interactive shell loses the first key typed after a window resize** (t-15545, measured on WHITE 2026-12-26, Windows
   10.0.26300, GNU bash 5.3.15 of Git for Windows). Seen once as the red of `cli`'s `start_attach_stop_from_the_command_line` (the shell
   got `tty size`). Agora loses none: straight into an `agora-platform` pseudo-console 19,800 keys over 3,382 resizes, and through

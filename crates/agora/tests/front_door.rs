@@ -1278,6 +1278,62 @@ fn a_caller_capturing_the_output_is_not_kept_waiting_by_the_daemons() {
     let _ = std::fs::remove_dir_all(home);
 }
 
+/// t-15974: roles started from a terminal whose job lets nothing out end with that terminal, and a second `agora` typed anywhere else says
+/// so too, instead of promising that they keep running. Once the terminal is gone the next start is judged for itself.
+#[cfg(windows)]
+#[test]
+fn a_second_start_says_that_the_first_ones_terminal_ends_agora() {
+    let home = tmp("in-job");
+    machine_at(&home, &format!("127.0.0.1:{}", free_port()));
+    let _down = Down(home.clone());
+    let read = |c: &mut std::process::Child| {
+        use std::io::Read;
+        let (mut out, mut err) = (String::new(), String::new());
+        let mut e = c.stderr.take().unwrap();
+        let errors = std::thread::spawn(move || e.read_to_string(&mut err).map(|_| err).unwrap());
+        c.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+        (out, errors.join().unwrap())
+    };
+    let first = |home: &Path| {
+        let mut c = agora(home, &[]);
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        // A job that ends all it holds when it is closed and lets nothing leave: what such a terminal does.
+        let (mut child, job) = agora_platform::spawn_bounded_child(&mut c).unwrap();
+        let (out, err) = read(&mut child);
+        let ok = child.wait().unwrap().success();
+        assert!(ok, "{out}{err}{}", logs(home));
+        (job, out, err)
+    };
+    let (terminal, out, err) = first(&home);
+    let held = "it ends when the terminal that started it closes";
+    let role = "could not leave the job of the terminal that started it";
+    assert!(out.contains(held), "{out}{err}");
+    assert_eq!(err.matches(role).count(), 2, "{err}");
+    let pids = ["hub", "node"].map(|r| lock_pid(&home, r).unwrap());
+
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains(held), "{out}{err}");
+    assert!(!out.contains("keeps running when you close"), "{out}");
+    assert_eq!(err.matches(role).count(), 2, "{err}");
+    assert_eq!(pids, ["hub", "node"].map(|r| lock_pid(&home, r).unwrap()));
+
+    // The terminal closes, and Agora with it. Its locks stay behind: they say nothing about who starts next.
+    drop(terminal);
+    wait_for("the roles ending", Duration::from_secs(20), || {
+        pids.iter().all(|p| !alive(*p))
+    });
+    assert!(std::fs::read_to_string(home.join("run/hub.lock"))
+        .unwrap()
+        .contains("in-job"));
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    // The test's own terminal may hold what it starts, too: what was said while starting and the last line agree.
+    assert_eq!(out.contains(held), err.contains(role), "{out}{err}");
+    let noted = std::fs::read_to_string(home.join("run/hub.lock")).unwrap();
+    assert_eq!(noted.contains("in-job"), err.contains(role), "{noted}{err}");
+}
+
 /// `agora down` right after the hub's supervisor died (its pane closed with it, a crash), then `agora` at once: the hub that is still
 /// going away must not be taken for another program on the hub's address (Windows, AERO, 2026-12-25). The ending hub is played by a
 /// listener that takes connections and drops them, as a hub that closes does, for three seconds.
