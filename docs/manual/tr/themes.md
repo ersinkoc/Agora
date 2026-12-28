@@ -6,6 +6,10 @@ Yeni dosyalar için aşağıdaki 2. biçimi kullanın. 1. biçimdeki dosyalar da
 
 **Ayarlar → Görünüm** bölümünde **Köşeler** ile köşe biçimini, **Boşluk** ile satırlar ve kartlar arasındaki boşluğu ayarlayın. Temayı değiştirdiğinizde köşe biçimi seçiminiz korunur.
 
+**Ajanlar** bölümünde **Görünüm** menüsünden **Satır**, **Kart**, **Ayrıntılı**, **Kutular** veya **Tablo** seçin.
+**Satır** veya **Kart** görünümünde **Çalışan ajanları ayrıntılı göster** seçeneğini açarak çalışan ajanlar hakkında daha fazla bilgi görebilirsiniz.
+**Tablo** görünümünde sıralamak istediğiniz sütunun başlığını seçin. Sıralamayı tersine çevirmek için aynı başlığı tekrar seçin.
+
 Ajanlar listesi için **Ayarlar → Görünüm → Ajan kartı tasarımları** bölümünü açın veya komut paletinde **Ajan kartı tasarımları** ifadesini arayın.
 **Git dalı** veya **Oturum başlığı** gibi bir alana göre arama yapabilir, satır sayısına göre süzebilir ve sık kullandığınız tasarımları en üste sabitleyebilirsiniz.
 **Karşılaştır** ile iki tasarımı aynı örnek ajanla veya çalışan bir ajanla görebilirsiniz. Bir genişlik seçip hangi alanların yalnızca bir tasarımda yer aldığına bakın.

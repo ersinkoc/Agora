@@ -4,6 +4,10 @@ A **theme** is a small JSON file of colours, sizes and a few closed choices. It 
 network. The web window and the terminal client read the same file, with the same rules, so a file is accepted or refused alike in
 both. Write format 2 (below); format 1 files are still read.
 
+In **Agents**, open **View** to choose **Line**, **Card**, **Detailed**, **Tiles** or **Table**.
+In **Line** or **Card**, turn on **Working agents in detail** to show more information for agents at work.
+In **Table**, select a column heading to sort by it. Select it again to reverse the order.
+
 For the Agents list, open **Settings → Appearance → Agent card designs** or search for **Agent card designs** in the command palette.
 Search by a field such as **Git branch** or **Session title**, or filter by line count. Pin frequent designs to the top.
 **Compare** shows two designs with the same sample or live agent. Pick a width and check which fields only one design includes.
