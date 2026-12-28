@@ -550,6 +550,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   has real runs of the stand in `Stop` on macOS and Windows too; the added context of `PostToolUse` was seen on Linux only (**win**, **mac**).
 - **3D Office on Windows** (t-16095, 2026-12-28, six agents, five fresh Chrome runs each). Median click to first frame: WHITE 1,168 ms, AERO 947 ms. The environment map took 21% and 28% respectively.
   On WHITE, trying three.js `compileAsync` before the first draw increased the median time from Plan to the first 3D frame from 766 to 960 ms (t-15859).
+  WHITE again (t-16859, RTX 5080, same six agents and five fresh Chrome runs per case, web sources as in 245b80394): deferring
+  the environment map to the next frame and fading in reflections cut the first frame from 1,084 to 668 ms, but map generation then
+  blocked the next frame for 463 ms and full lighting took 1,517 ms from the click (medians). Omitting the initial blur alone
+  took 1,015 ms to the first frame. Neither change shipped.
   One untested option for a second opening is to reuse the map. Measure retained memory and check pixel equality before considering it. This would not speed up the first opening.
 - **A phone's frame time in the 3D Office** (t-6313, **human**, 2026-12-12; **mac**). The review's "Pending numbers" still asks for a real
   phone's frame time at 5 and 12 machines (the mac GPU numbers are in). `scripts/perf-office-matrix.mjs` with `AGORA_PERF_PHONE=1`
