@@ -1,6 +1,6 @@
 # Agent identity artwork (t-16383, part of t-16284)
 
-This module contains data only: twelve original SVG masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
+This module contains data only: sixteen original SVG masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
 DOM, timer or fetch dependency. Use `loadCharacters()` from `load.ts` after the person selects Character or Emoji; use type-only
 imports for its types. The default Logo path must not import `catalog.ts` eagerly. If loading fails, keep the existing logo/initial.
 
@@ -36,7 +36,7 @@ application chunk graph, app sizing, visual states and reachability before the f
 
 ## Reviewed registry identities
 
-The added artwork uses generic object silhouettes, not provider logos or mascots. The masks are checked at actual 11, 17, 22 and 40 px, including a round needle Compass, matching Planter and a smiling Crescent. Goggles keeps its thicker eye stroke; Qwen uses 🪴 (Unicode 13). The same static mask is used in every state; the consumer owns status and motion. The six added SVG sources total 2852 B and gzip together to 740 B; individual gzip files are 255–316 B. These are artwork figures, not a minified application bundle measurement.
+The added artwork uses generic object silhouettes, not provider logos or mascots. The masks are checked at actual 11, 17, 22 and 40 px, including a round needle Compass, matching Planter and a smiling Crescent. Goggles keeps its thicker eye stroke; Qwen uses 🪴 (Unicode 13). The same static mask is used in every state; the consumer owns status and motion. The six v2 SVG sources total 2852 B and gzip together to 740 B; individual gzip files are 255–316 B. These are artwork figures, not a minified application bundle measurement.
 
 Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://www.unicode.org/Public/13.0.0/ucd/DerivedAge.txt), not a promise that every older OS has a colour glyph. All added emoji use a single code point assigned in Unicode 13 or earlier, without ZWJ or variation-selector sequences. The three dedicated registry aliases are omitted below: registry-codex-acp / Visor 🤖; registry-claude-acp / Pilot 🦊; registry-opencode / Console 🧩.
 
@@ -46,16 +46,16 @@ Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://w
 | registry-auggie | spark | 🦾 | 12.0 |
 | registry-autohand | spark | 🧤 | 10.0 |
 | registry-bob | spark | 🧢 | 10.0 |
-| registry-cline | spark | 🧵 | 11.0 |
+| registry-cline | spool | 🧵 | 11.0 |
 | registry-codebuddy-code | spark | 🤝 | 9.0 |
 | registry-cortex-code | spark | 🧠 | 10.0 |
 | registry-corust-agent | spark | 🔩 | 6.0 |
 | registry-crow-cli | spark | 🪁 | 12.0 |
 | registry-cursor | compass | 🧭 | 11.0 |
-| registry-devin | spark | 🛹 | 11.0 |
+| registry-devin | skater | 🛹 | 11.0 |
 | registry-dimcode | spark | 💡 | 6.0 |
 | registry-dirac | spark | 🎹 | 6.0 |
-| registry-factory-droid | spark | 🏭 | 6.0 |
+| registry-factory-droid | factory | 🏭 | 6.0 |
 | registry-gemini | goggles | 🥽 | 11.0 |
 | registry-github-copilot | parachute | 🪂 | 12.0 |
 | registry-github-copilot-cli | parachute | 🪂 | 12.0 |
@@ -63,7 +63,7 @@ Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://w
 | registry-goose | toolbox | 🧰 | 11.0 |
 | registry-grok-build | spark | 🪀 | 12.0 |
 | registry-harn | spark | 🪢 | 13.0 |
-| registry-junie | spark | 🌻 | 6.0 |
+| registry-junie | sunflower | 🌻 | 6.0 |
 | registry-kilo | spark | 🏺 | 8.0 |
 | registry-kimchi | spark | 🥬 | 11.0 |
 | registry-kimi | crescent | 🌙 | 6.0 |
@@ -79,3 +79,9 @@ Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://w
 | registry-qwen-code | planter | 🪴 | 13.0 |
 | registry-sigit | spark | 📎 | 6.0 |
 | registry-stakpak | spark | 🎒 | 6.0 |
+
+## Four more original companions
+
+Cline uses Spool / 🧵, Devin uses Skater / 🛹, Junie uses Sunflower / 🌻 and Factory Droid uses Factory / 🏭. Their existing emoji are unchanged. These four kinds now have distinct drawings in the Character look. The 25 remaining emoji-only registry families still share Spark there and differ only in the Emoji look. Exact aliases and the unknown-kind fallback remain unchanged.
+
+The four new SVG sources total 1820 B and gzip together to 578 B. They are checked at actual mask sizes 11 / 17 / 22 / 40 px in both themes. Skater gains six source units of body thickness (about one pixel at an 11 px mask). State, name, accent, crown and motion remain the consumer's.
