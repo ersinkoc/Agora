@@ -1,1 +1,0 @@
-- On a phone, tapping outside the request bar now keeps the next request from pulling keyboard focus back to the bar.

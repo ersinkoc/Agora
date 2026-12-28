@@ -6,6 +6,63 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.108
+
+### In short
+- Conversations with agents are calmer to read: one line for each piece of work, no frames around tables and code, and the first changes of a piece of work stay in sight.
+- You can search inside a conversation, and go back to any question you asked.
+- An empty conversation offers the project's open tasks to start from.
+- A flow no longer sends a task to Blocked when its agent cannot take it just then: another agent of the role gets it, or the flow pauses and says why.
+- Files with thousands of changed lines open in about half the time.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses, says so, and goes on when you start it again.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- Windows confinement and the job runner stay off by default.
+- On Windows, Git Bash itself can lose the first key typed after a terminal changes its size; this is not from Agora.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Conversations with agents
+- A conversation with an agent is calmer to read. What the agent did is one line ("Read 3 files, ran a command") with a coloured bar per step; press it for the steps. The step that runs now is shown with its last line of output, and a failed one says so in red. The first three changes of a line stay in sight as cards, and each turn ends with the files it changed. Names, avatars and times no longer stand between the messages: point at a message, or press it on a touch screen, for its time and Copy.
+- Tables, quotes and code in a conversation are easier to read: no frames, more room, and code has **Wrap lines**. The plan line above the message box shows a bar for each step. With the keyboard you can now reach and scroll a wide table or long code, and **Jump to latest** no longer covers the step you moved to.
+- Search in a conversation, in place: press the magnifier above it (on a phone, in the agent's menu). It counts the matching messages, marks the words where they stand, and Enter goes from one to the next. Older messages are searched when you ask for them.
+- Go back to what you asked: beside a wide conversation there is a thin bar for each of your questions. Point at one to read it, press it to go there. In a narrow pane, on a touch screen and on a phone the same questions are a list, **Your questions**.
+- An agent's empty conversation offers up to four of the project's open tasks to start from. Pressing one writes a request with the task's number and title into the message box; nothing is sent, and the task stays open, until you send it.
+- Keyboard focus stays in the conversation after you stop a turn, answer a request, or jump to the latest message.
+- On a phone, tapping outside the request bar now keeps the next request from pulling keyboard focus back to the bar.
+
+### Flows
+- When an agent's queue is full or its terminal cannot take a prompt, a flow gives the task to another agent of the role or tries again later. Before, the task went to Blocked and had to be moved back by hand.
+- When an agent switches to acting without asking while a flow's task waits for it, the flow gives the task to another agent of the same role or pauses at it, on projects whose tasks live on one machine too. Before, the task went to Blocked there.
+- When a machine stops allowing flows while a task waits there for its agent, the flow pauses at that task and its leader is told why. Start the flow again and the task is given once more. A task you moved to the Backlog meanwhile is left alone.
+- When a flow's time ends while a task waits for its agent, the task stays with the flow and goes on when you start the flow again. Before, it could go to Blocked instead, and the leader was not told that the time was over.
+- A task you take out of To do while a flow waits to give it to an agent is left alone. Before, the flow could still give it.
+- A flow's leader hears again that a task waits for a plan limit when the flow was stopped and started again, or replaced.
+- A task a flow gives a second time because the first prompt never reached its agent keeps the reviewer's note, and a task a flow moved to Blocked says so once in its history, not twice.
+- When you choose a flow to stop in the terminal client, the hint now says Enter selects the flow. It used to say Enter selected an agent.
+
+### The window
+- A file with thousands of changed lines opens in about half the time in the changes view, and **Show all** holds the window up less. After **Show all** is pressed with the keyboard, the arrow keys scroll the diff.
+- In a narrow agent pane, the sign that an agent runs without asking (or asks less) is always in sight again, with "confined" beside it and **+N** for the rest; the words about changed files make room for them.
+- Vietnamese text is drawn in one font. Before, letters with two marks (as in "Việt") came from the system's font in the middle of a word.
+
+### Agents and machines
+- An OpenCode 2.x agent starts in a few seconds instead of after 20 seconds: Agora answers the question OpenCode asks first while the agent is still starting.
+- An agent's folder on a slow network drive gets its count of changed files too: a drive that needs more than half a second for each answer is given up to three seconds.
+- After a restart, an agent whose folder was slow to answer and turns out not to be one this machine brings back now says so, instead of waiting with no reason.
+- `agora hub takeover --from FILE`, when it stops after copying the data, says where the copy is and that the next try needs `--replace`.
+
 ## 0.3.107
 
 ### In short
