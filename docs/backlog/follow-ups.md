@@ -199,8 +199,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   before its numbers are kept; a file system that keeps no time of making and gives the old file number again; an ended agent whose row
   stands on the same path as a running one of the new project (both rows name the folder by its path, so its files are shown for both);
   a link in the place of a folder with neither Git nor a project file, that leads to another such folder (t-15664).
-- **One small end of the supervisor** (t-15581, found by an audit's own tests, not run again here). `supervise.rs`: a stop in the
-  instant after a checked release's program ended makes the supervisor end with an error instead of 0.
 - **A WrongStack conversation held by a run outside Agora can still be picked** (ADR-0154 Amendment A, t-15493). The node
   refuses a conversation its own agents hold or are loading, but looks for no sign of a `wstack` started by hand on the same
   conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session

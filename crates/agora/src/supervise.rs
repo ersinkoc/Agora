@@ -935,6 +935,12 @@ pub(crate) fn run(
             note(&Event::AskedRestart);
             continue;
         }
+        // t-15581: a stop asked while the child ended, or in the instant after the look above, is the person's: the rule's verdict is
+        // not this supervisor's end. (The ends above that start again go round the loop, whose first look says the same.)
+        if stop() {
+            note(&Event::StopRequest);
+            return Ok(0);
+        }
         let now = ms(Instant::now());
         let up_ms = now.saturating_sub(began);
         waits_for_space |= up_ms >= rule.refusal_ms;
@@ -1710,6 +1716,27 @@ mod tests {
         }
     }
 
+    /// One child that fails at once, under `rule`, with the stop looked at through `stop`: the exit code and the events.
+    fn supervise_with_stop(rule: &RestartRule, stop: &dyn Fn() -> bool) -> (i32, Vec<Event>) {
+        let mut events = Vec::new();
+        let rc = run(
+            rule,
+            || agora_platform::spawn_bound(&mut child(0, 1)),
+            || None,
+            |e| events.push(e.clone()),
+            &mut NoUpdates,
+            UPDATE_START_WAIT,
+            &Space {
+                from_start: false,
+                full: &|| false,
+                look: Duration::ZERO,
+            },
+            stop,
+        )
+        .unwrap();
+        (rc, events)
+    }
+
     /// A service whose disk is full at the start waits as long as it takes, says so once, and goes on by itself.
     #[test]
     fn a_role_without_room_is_started_once_there_is_some() {
@@ -1804,6 +1831,34 @@ mod tests {
         assert_eq!(rc, 0);
         assert_eq!(events, [Event::NoSpace, Event::StopRequest]);
         assert!(began.elapsed() < Duration::from_secs(300));
+    }
+
+    /// t-15581: a stop asked in the instant after the child ended, between the supervisor's look at the stop and the rule's verdict,
+    /// is still the person's stop: the supervisor ends stopped, 0, and not as a refusal with the child's code. The stop is asked at the
+    /// look after the child's end (the first look is the loop's, the second the one after the start, the third the one after the end).
+    /// Without a stop the same end is a refusal, the control.
+    #[test]
+    fn a_stop_asked_between_the_childs_end_and_the_verdict_ends_stopped() {
+        let asked_after = |looks: usize| {
+            let seen = std::cell::Cell::new(0);
+            move || {
+                seen.set(seen.get() + 1);
+                seen.get() > looks
+            }
+        };
+        let (rc, events) = supervise_with_stop(&slow_refusals(), &asked_after(usize::MAX));
+        assert!(
+            matches!(&events[..], [Event::Refused { end, .. }] if end.code == 1),
+            "{events:?}"
+        );
+        assert_eq!(rc, 1, "no stop asked: the refusal stands");
+        let (rc, events) = supervise_with_stop(&slow_refusals(), &asked_after(3));
+        assert_eq!(
+            events,
+            [Event::StopRequest],
+            "the person's stop, not a refusal"
+        );
+        assert_eq!(rc, 0);
     }
 
     /// A release handed over whose node says it is up from its child number `up_from` on, and after `up_after`.
