@@ -552,6 +552,7 @@ tui-board-flow-checks-of = { $used } of { $limit } checks this hour
 tui-board-flow-stop-keys = x stop its flow run · X stop the flow
 tui-board-flow-stop-keys-many = x stop the flow for this card · X choose a flow to stop
 tui-board-flow-stop-pick-title = Choose a flow to stop
+tui-board-flow-stop-pick-keys = ↑↓ choose · Enter choose this flow · Esc back
 tui-board-flow-stop-run-title = Stop the flow run of "{ $title }"?
 tui-board-flow-stop-run-body = { $name } stops moving this task and skips it until you put it in To do. Other tasks go on.
 tui-board-flow-stop-all-title = Stop the flow { $name }?

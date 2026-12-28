@@ -1786,7 +1786,7 @@ pub fn draw_flow_picker(
             strong,
         )],
         body,
-        footer(banner, "", t(key!("tui-give-pick-keys"), &[])),
+        footer(banner, "", t(key!("tui-board-flow-stop-pick-keys"), &[])),
     );
 }
 
@@ -2372,18 +2372,26 @@ mod tests {
         // The picker draws both flow names whole and marks the selected row.
         let mut terminal =
             ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 12)).unwrap();
-        terminal
-            .draw(|f| draw_flow_picker(f, &targets, 1, "", &text))
-            .unwrap();
-        let screen: String = terminal
-            .backend()
-            .buffer()
-            .content()
-            .iter()
-            .map(|c| c.symbol())
-            .collect();
-        assert!(screen.contains("alpha"), "{screen}");
-        assert!(screen.contains("▸ beta"), "{screen}");
+        for (locale, action) in [
+            ("en", "Enter choose this flow"),
+            ("tr", "Enter bu akışı seç"),
+        ] {
+            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let say = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            terminal
+                .draw(|f| draw_flow_picker(f, &targets, 1, "", &say))
+                .unwrap();
+            let screen: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect();
+            assert!(screen.contains("alpha"), "{screen}");
+            assert!(screen.contains("▸ beta"), "{screen}");
+            assert!(screen.contains(action), "{screen}");
+        }
         // Stopping a card's own run (`x`) reads the card's `flow_run`, even when no board-level flow is in force.
         let stopped_board = Snapshot {
             flows: vec![FlowInForce {

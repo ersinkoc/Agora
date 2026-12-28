@@ -518,6 +518,7 @@ tui-board-flow-checks-of = bu saat { $limit } denetimden { $used }
 tui-board-flow-stop-keys = x akış çalışmasını durdur · X akışı durdur
 tui-board-flow-stop-keys-many = x kartın akışını durdur · X durdurulacak akışı seç
 tui-board-flow-stop-pick-title = Durdurulacak akışı seçin
+tui-board-flow-stop-pick-keys = ↑↓ seç · Enter bu akışı seç · Esc geri
 tui-board-flow-stop-run-title = "{ $title }" görevinin akış çalışması durdurulsun mu?
 tui-board-flow-stop-run-body = { $name } bu görevi artık ilerletmez ve siz Sıradaki'ne koyana kadar atlar. Diğer görevler sürer.
 tui-board-flow-stop-all-title = { $name } akışı durdurulsun mu?

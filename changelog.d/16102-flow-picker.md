@@ -1,0 +1,1 @@
+- When you choose a flow to stop in the terminal client, the hint now says Enter selects the flow. It used to say Enter selected an agent.
