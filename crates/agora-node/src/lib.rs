@@ -41,6 +41,7 @@ pub mod event_buffer;
 pub mod files;
 pub mod flow_checks;
 mod folder_asked;
+mod folder_look;
 mod folder_place;
 pub mod git;
 pub mod git_rest;

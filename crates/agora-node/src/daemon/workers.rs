@@ -1,6 +1,7 @@
 //! The node's background work: memory, git watching, resume rounds, workspace cleaning, chat events, and taking up held agents.
 
 use super::*;
+use crate::folder_look::Looks;
 use crate::folder_place::Place;
 use crate::ledger::NotBroughtBack;
 
@@ -256,18 +257,41 @@ pub(super) fn memory_moved(reported: u64, now: u64) -> bool {
 /// so without a bound one changed tracked file of some GiB held up every other workspace's counts for as long as git hashed it.
 pub(super) const REFRESH_GIT_TIME: Duration = Duration::from_secs(10);
 
+/// t-15975: what a watcher's whole look into a folder may take beyond the time its git has: finding the repository, and starting and
+/// ending git. More is a drive that went away inside the look ([`crate::folder_look`]).
+const LOOK_BEYOND_GIT: Duration = Duration::from_secs(5);
+
+type Counted = Result<Option<git::GitStatus>, git::GitError>;
+
+/// Git's time counts from the moment the look runs.
+fn count(folder: &Path, bound: &Duration) -> Counted {
+    git::status_until(folder, Instant::now() + *bound)
+}
+
 /// t-5165: how many rounds a workspace whose counts ran out of time is left alone (about a minute at [`GIT_POLL`]), so its file is
 /// not hashed again and again.
 pub(super) const SLOW_REST_ROUNDS: u32 = 12;
 
 /// The status refresh's memory per workspace (t-5165): the last counts, and the rounds a slow one still rests.
-#[derive(Default)]
 pub(super) struct StatusRefresh {
+    looks: Looks<Duration, Counted>,
     known: std::collections::HashMap<PathBuf, git::GitStatus>,
     resting: std::collections::HashMap<PathBuf, u32>,
     // The launcher is shared by all workspaces. A failed checkout alone never pauses the others.
     next_probe: Option<Instant>,
     paused: Arc<AtomicBool>,
+}
+
+impl Default for StatusRefresh {
+    fn default() -> Self {
+        Self {
+            looks: Looks::new("git watch", count),
+            known: Default::default(),
+            resting: Default::default(),
+            next_probe: None,
+            paused: Default::default(),
+        }
+    }
 }
 
 impl StatusRefresh {
@@ -308,8 +332,14 @@ impl StatusRefresh {
     }
 
     /// This round's counts for `path`, git stopped after `bound`. When git runs out of time, or the workspace rests after that,
-    /// its last counts stand (none before its first); a git that fails gives none, as before.
-    pub(super) fn check(&mut self, path: &Path, bound: Duration) -> Option<git::GitStatus> {
+    /// its last counts stand (none before its first); a git that fails gives none, as before. A folder whose drive goes away meanwhile is one
+    /// that ran out of time.
+    pub(super) fn check(
+        &mut self,
+        path: &Path,
+        bound: Duration,
+        stop: &AtomicBool,
+    ) -> Option<git::GitStatus> {
         if self.paused.load(Ordering::Acquire)
             && self.next_probe.is_some_and(|t| Instant::now() < t)
         {
@@ -322,7 +352,12 @@ impl StatusRefresh {
             }
             self.resting.remove(path);
         }
-        match git::status_until(path, Instant::now() + bound) {
+        let limit = bound + LOOK_BEYOND_GIT;
+        match self
+            .looks
+            .look(path, bound, limit, stop)
+            .unwrap_or(Ok(None))
+        {
             Ok(Some(st)) => {
                 self.working();
                 self.known.insert(path.to_path_buf(), st.clone());
@@ -355,6 +390,7 @@ impl StatusRefresh {
     pub(super) fn retain(&mut self, keep: impl Fn(&Path) -> bool) {
         self.known.retain(|p, _| keep(p));
         self.resting.retain(|p, _| keep(p));
+        self.looks.retain(keep);
     }
 }
 
@@ -362,6 +398,7 @@ impl StatusRefresh {
 /// `workspace_status` is routed, and the project's bound leader. Each answers nothing once the node stops, so a stop never waits
 /// for the rest of a round.
 struct HeldWorld<'a> {
+    looks: Looks<Option<String>, Option<(git::HeldLook, String)>>,
     mesh: &'a crate::mesh_server::MeshServer,
     node: &'a str,
     stop: &'a AtomicBool,
@@ -374,8 +411,9 @@ impl crate::held_watch::World for HeldWorld<'_> {
         if self.stop.load(Ordering::Acquire) || !self.places.answers(folder) {
             return None;
         }
-        git::held_look_until(folder, prefix, Instant::now() + REFRESH_GIT_TIME)
-            .ok()
+        let limit = REFRESH_GIT_TIME + LOOK_BEYOND_GIT;
+        self.looks
+            .look(folder, prefix.map(str::to_string), limit, self.stop)
             .flatten()
     }
 
@@ -401,6 +439,13 @@ impl crate::held_watch::World for HeldWorld<'_> {
     }
 }
 
+/// The held-work watch's look into a folder.
+fn held_look(folder: &Path, prefix: &Option<String>) -> Option<(git::HeldLook, String)> {
+    git::held_look_until(folder, prefix.as_deref(), Instant::now() + REFRESH_GIT_TIME)
+        .ok()
+        .flatten()
+}
+
 /// ADR-0173 (t-5974): every [`crate::held_watch::TICK`], notes which selected folders are shared and looks at each every 5 minutes
 /// for work it holds too long ([`crate::held_watch`]); records `WorkspaceHeldChanged` while the hub agreed on
 /// `workspace.held_notice.v1` (`agreement`), and tells a one-machine project's leader, or the folder's agents, in this node's broker.
@@ -419,6 +464,7 @@ pub(super) fn watch_held(
     let mut world = {
         let places = sup.lock().unwrap_or_else(|e| e.into_inner()).places();
         HeldWorld {
+            looks: Looks::new("held", held_look),
             mesh,
             node,
             stop,
@@ -431,6 +477,9 @@ pub(super) fn watch_held(
             (sup.list(), sup.places())
         };
         world.places = places.clone();
+        world
+            .looks
+            .retain(|path| views.iter().any(|v| v.running && v.worktree == path));
         let running: Vec<Running> = views
             .into_iter()
             .filter(|v| v.running)
@@ -559,7 +608,7 @@ pub(super) fn watch_git(
                     deletions: 0,
                     head_commit: String::new(),
                 }),
-                Place::Its | Place::Gone => refresh.check(path, REFRESH_GIT_TIME),
+                Place::Its | Place::Gone => refresh.check(path, REFRESH_GIT_TIME, stop),
             };
             rest.read(path, st.clone());
             let Some(st) = st else {
@@ -3629,11 +3678,15 @@ test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/version"
         };
         let mut refresh = StatusRefresh::default();
         let bound = REFRESH_GIT_TIME;
-        assert!(refresh.check(&dir, bound).is_none());
+        assert!(refresh
+            .check(&dir, bound, &AtomicBool::new(false))
+            .is_none());
         let failed = calls();
         assert!(failed > 0);
         for _ in 0..3 {
-            assert!(refresh.check(&dir, bound).is_none());
+            assert!(refresh
+                .check(&dir, bound, &AtomicBool::new(false))
+                .is_none());
         }
         assert_eq!(calls(), failed, "a broken launcher was retried");
         assert!(refresh.paused.load(Ordering::Acquire));
@@ -3645,19 +3698,27 @@ test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/version"
 
         // A start interrupts the wait. A second failure renews it, without probing on intervening polls.
         refresh.retry_now();
-        assert!(refresh.check(&dir, bound).is_none());
+        assert!(refresh
+            .check(&dir, bound, &AtomicBool::new(false))
+            .is_none());
         let again = calls();
         assert!(again > failed);
-        assert!(refresh.check(&dir, bound).is_none());
+        assert!(refresh
+            .check(&dir, bound, &AtomicBool::new(false))
+            .is_none());
         assert_eq!(calls(), again);
 
         // A working launcher with a failing repository must leave the next poll free.
         std::fs::write(dir.join("version"), "").unwrap();
         refresh.next_probe = Some(Instant::now());
-        assert!(refresh.check(&dir, bound).is_none());
+        assert!(refresh
+            .check(&dir, bound, &AtomicBool::new(false))
+            .is_none());
         assert!(!refresh.paused.load(Ordering::Acquire));
         let repo_error = calls();
-        assert!(refresh.check(&dir, bound).is_none());
+        assert!(refresh
+            .check(&dir, bound, &AtomicBool::new(false))
+            .is_none());
         assert_eq!(
             calls(),
             repo_error + 1,
@@ -3667,14 +3728,20 @@ test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/version"
         // A slow launcher gives no evidence that Git is missing. Keep polling the checkout.
         let mut refresh = StatusRefresh::default();
         std::fs::write(dir.join("slow"), "").unwrap();
-        assert!(refresh.check(&dir, bound).is_none());
+        assert!(refresh
+            .check(&dir, bound, &AtomicBool::new(false))
+            .is_none());
         assert!(!refresh.paused.load(Ordering::Acquire));
         let slow = calls();
-        assert!(refresh.check(&dir, bound).is_none());
+        assert!(refresh
+            .check(&dir, bound, &AtomicBool::new(false))
+            .is_none());
         assert_eq!(calls(), slow + 1);
         std::fs::remove_file(dir.join("slow")).unwrap();
         std::fs::write(dir.join("working"), "").unwrap();
-        assert!(refresh.check(&dir, bound).is_some());
+        assert!(refresh
+            .check(&dir, bound, &AtomicBool::new(false))
+            .is_some());
     }
 
     /// t-5165: a workspace whose counts run out of time keeps its last counts, rests [`SLOW_REST_ROUNDS`] rounds without git, and
@@ -3686,7 +3753,9 @@ test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/version"
         let mut refresh = StatusRefresh::default();
         let bound = Duration::from_millis(300);
         std::fs::write(slow.0.join("a.txt"), "two\n").unwrap();
-        let counted = refresh.check(&slow.0, bound).expect("counted");
+        let counted = refresh
+            .check(&slow.0, bound, &AtomicBool::new(false))
+            .expect("counted");
         assert_eq!(counted.files_changed, 1);
 
         std::fs::OpenOptions::new()
@@ -3697,10 +3766,10 @@ test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/version"
             .unwrap();
         std::fs::write(other.0.join("a.txt"), "changed\n").unwrap();
         let round = Instant::now();
-        let kept = refresh.check(&slow.0, bound);
+        let kept = refresh.check(&slow.0, bound, &AtomicBool::new(false));
         // Its own long limit: what is asked is that the slow one leaves it its turn, not how fast a busy machine's git is.
         let fresh = refresh
-            .check(&other.0, REFRESH_GIT_TIME)
+            .check(&other.0, REFRESH_GIT_TIME, &AtomicBool::new(false))
             .expect("the other counted");
         let took = round.elapsed();
         assert_eq!(kept.as_ref(), Some(&counted), "{took:?}");
@@ -3709,11 +3778,21 @@ test "$1" = --version && test -f "$AGORA_TEST_GIT_WATCH/version"
 
         for _ in 0..SLOW_REST_ROUNDS {
             let t = Instant::now();
-            assert_eq!(refresh.check(&slow.0, bound).as_ref(), Some(&counted));
+            assert_eq!(
+                refresh
+                    .check(&slow.0, bound, &AtomicBool::new(false))
+                    .as_ref(),
+                Some(&counted)
+            );
             assert!(t.elapsed() < bound, "a resting workspace ran git");
         }
         let t = Instant::now();
-        assert_eq!(refresh.check(&slow.0, bound).as_ref(), Some(&counted));
+        assert_eq!(
+            refresh
+                .check(&slow.0, bound, &AtomicBool::new(false))
+                .as_ref(),
+            Some(&counted)
+        );
         assert!(
             t.elapsed() >= bound,
             "git was not asked again after the rest"
@@ -4000,5 +4079,108 @@ mod idle_memory_tests {
         assert!(!due(1030, 0));
         assert!(due(1031, 0));
         assert!(!due(2000, 0));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod look_tests {
+    use super::*;
+    use std::sync::atomic::AtomicU32;
+
+    /// t-15975: a drive that goes away inside a look (the stand-in hangs in `gone`) keeps the round from no other folder: the last counts of
+    /// that one stand, it rests like a slow one, no second look goes into it meanwhile, and it is counted again once it answers.
+    #[test]
+    fn a_drive_that_goes_away_inside_a_look_holds_up_no_other_folder() {
+        static LOOKS: AtomicU32 = AtomicU32::new(0);
+        static AWAY: AtomicBool = AtomicBool::new(false);
+        fn drive(folder: &Path, _: &Duration) -> Counted {
+            let gone = folder.ends_with("gone");
+            let look = if gone {
+                LOOKS.fetch_add(1, Ordering::SeqCst) + 1
+            } else {
+                100
+            };
+            while gone && AWAY.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(Some(git::GitStatus {
+                files_changed: look,
+                insertions: 0,
+                deletions: 0,
+                head_commit: String::new(),
+            }))
+        }
+        let run = AtomicBool::new(false);
+        let (gone, other) = (Path::new("/gone"), Path::new("/other"));
+        let mut refresh = StatusRefresh {
+            looks: Looks::new("test", drive),
+            ..Default::default()
+        };
+        let mut round = |bound: Duration| {
+            let mut files = |p| refresh.check(p, bound, &run).map(|s| s.files_changed);
+            (files(gone), files(other))
+        };
+        assert_eq!(round(REFRESH_GIT_TIME), (Some(1), Some(100)));
+        AWAY.store(true, Ordering::SeqCst);
+        let began = Instant::now();
+        assert_eq!(round(Duration::ZERO), (Some(1), Some(100)));
+        assert!(began.elapsed() >= LOOK_BEYOND_GIT);
+        // Through its rest, a second try while the first look still hangs, and the rest after that.
+        let began = Instant::now();
+        for _ in 0..2 * SLOW_REST_ROUNDS + 1 {
+            assert_eq!(round(Duration::ZERO), (Some(1), Some(100)));
+        }
+        assert!(began.elapsed() < LOOK_BEYOND_GIT, "waited for it again");
+        assert_eq!(LOOKS.load(Ordering::SeqCst), 2, "one look hangs, no more");
+        AWAY.store(false, Ordering::SeqCst);
+        // The look left behind would say 2: what counts is a new one.
+        let end = Instant::now() + Duration::from_secs(30);
+        while round(REFRESH_GIT_TIME).0 != Some(3) {
+            assert!(Instant::now() < end, "it is not counted again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The cost of a look on another thread: `git::status_until` called straight, and through [`Looks`], 200 of each in turns. Run alone:
+    /// `cargo test --release -p agora-node --lib cost_of_a_look_on_another_thread -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn cost_of_a_look_on_another_thread() {
+        let dir = std::env::temp_dir().join(format!("agora-look-cost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "-C",
+            ]);
+            assert!(git.arg(&dir).args(args).status().unwrap().success());
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        let run = AtomicBool::new(false);
+        let mut looks = Looks::new("test", count);
+        let (mut here, mut there) = (Vec::new(), Vec::new());
+        for _ in 0..200 {
+            let t = Instant::now();
+            count(&dir, &REFRESH_GIT_TIME).unwrap().unwrap();
+            here.push(t.elapsed());
+            let t = Instant::now();
+            let said = looks.look(&dir, REFRESH_GIT_TIME, REFRESH_GIT_TIME * 2, &run);
+            said.unwrap().unwrap().unwrap();
+            there.push(t.elapsed());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        for (name, mut took) in [("on the watcher", here), ("on another thread", there)] {
+            took.sort();
+            println!("{name}: median {:?}, worst {:?}", took[100], took[199]);
+        }
     }
 }
