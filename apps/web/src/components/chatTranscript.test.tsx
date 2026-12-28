@@ -70,7 +70,7 @@ describe('the conversation as drawn', () => {
   it('says how many steps to a screen reader, and a duration only when the entries carry times', () => {
     const call = (id: number, atMs: number) => line(id, '{"tool":"Read","arguments":{"file_path":"a.rs"}}', { kind: 'tool', atMs });
     const timed = renderToStaticMarkup(<ToolSteps lines={[call(1, 1_000_000), call(2, 1_004_100)]} />);
-    expect(timed).toMatch(/<span class="sr-only">2 steps, <\/span>.*data-span[^>]*>4\.1 s</);
+    expect(timed).toMatch(/data-span[^>]*>4\.1 s<.*<span class="sr-only">, 2 steps<\/span><\/summary>/);
     const untimed = renderToStaticMarkup(<ToolSteps lines={[call(1, 0), call(2, 0), call(3, 0)]} />);
     expect(untimed).toContain('3 steps');
     expect(untimed).not.toContain('data-span');

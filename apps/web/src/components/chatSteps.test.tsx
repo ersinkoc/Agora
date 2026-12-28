@@ -23,6 +23,12 @@ const draw = (lines: ChatLine[], over: Partial<Parameters<typeof ToolSteps>[0]> 
 const rows = (h: HTMLElement) => [...h.querySelectorAll(':scope > details > ol > li')];
 
 describe('a group of tool calls (ADR-0138)', () => {
+  it.each([['en', 'Read a file', '1 step'], ['tr', '1 dosya okudu', '1 adım']])('names the folded steps with the visible words first (%s)', (lang, words, count) => {
+    setLanguage(lang);
+    const h = draw([read(1, 'a.ts')], { open: false });
+    expect(h.querySelector('[data-steps] > summary')?.textContent).toBe(words + ', ' + count);
+  });
+
   it('folds finished reads in a row into one row that names each file, and opens it to each read', () => {
     const h = draw([read(1, 'src/session/store.ts'), read(2, 'src/session/catalog.ts'), read(3, 'src/doctor.ts'), tool(4, 'execute', { command: 'npm test' }, { callKind: 'run', status: 'completed' })]);
     const list = rows(h);

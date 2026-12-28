@@ -210,7 +210,7 @@ export function WorkingLine({ lines, drawn = false }: { lines: readonly ChatLine
     </div>
   );
 }
-const Ring = ({ label }: { label?: string }) => <span {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })} className="size-3.5 flex-none animate-spin rounded-full border-2 border-line border-t-working motion-reduce:animate-none" />;
+const Ring = () => <span aria-hidden className="size-3.5 flex-none animate-spin rounded-full border-2 border-line border-t-working motion-reduce:animate-none" />;
 
 // What a person said: a tinted bubble on the right, and under it, outside the bubble, one quiet row with its time and Copy (t-11614 F8),
 // so a one-line prompt is a one-line bubble. The hover group spans both, so the row shows while the pointer is on either.
@@ -582,14 +582,13 @@ export const ToolSteps = memo(function ToolSteps({ lines, thoughts = NO_THOUGHTS
   const [flagged, setFlagged] = useState(opens);
   if (opens && !flagged) setFlagged(true);
   const total = sum.total + thoughts.length;
+  const showRing = spinning && !opens && !now;
   return (
     <details open={start || flagged || opens ? true : undefined} className="@container/steps group/steps max-w-3xl" data-steps={sum.total} data-flag={flag}>
       <summary className="relative -mx-2 grid min-w-0 cursor-pointer list-none content-center gap-0.5 rounded-m px-2 py-0.5 text-[0.8125rem] text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink group-open/steps:bg-surface-2 motion-reduce:transition-none pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
-        {/* The name is what the line shows, after how many steps: a label of its own would leave out what is seen (t-16191). */}
-        <span className="sr-only">{t('chat-steps-count', { count: total })}, </span>
         <span className={`min-h-6 min-w-0 items-center gap-2.5 ${text ? 'flex' : 'hidden group-open/steps:flex'}`}>
           <span aria-hidden className="flex flex-none gap-0.5" data-strip>{bars.slice(-BARS).map((c, i) => <span key={i} className={`step-bar ${COLOUR[c]}`} />)}</span>
-          {spinning && !opens && !now && <Ring label={t('chat-working')} />}
+          {showRing && <Ring />}
           <span className="min-w-0 truncate"><span data-kinds>{text || (now && t(`activity-${now.action}-none`))}</span>{failed > 0 && <>, <b className="font-semibold text-danger" data-failed-pill>{t('chat-steps-failed-pill', { count: failed })}</b></>}</span>
           {inside > 0 && <span className="flex-none text-xs group-open/steps:hidden @max-[22rem]/steps:sr-only" data-changes-inside>{t('chat-steps-changes-inside', { count: inside })}</span>}
           {flag && (flag !== 'call-failed' || failed === 0) && <span className={`flex flex-none items-center gap-1 text-xs font-medium ${flag === 'needs-you' ? 'text-needs-you' : 'text-danger'}`}><Icon name="warn" className="size-3" /><span className="@max-[22rem]/steps:sr-only">{flag === 'call-failed' ? t('chat-steps-call-failed', { count: 1 }) : t(flag === 'failed' ? 'chat-steps-failed' : 'chat-steps-needs-you')}</span></span>}
@@ -598,6 +597,8 @@ export const ToolSteps = memo(function ToolSteps({ lines, thoughts = NO_THOUGHTS
         </span>
         {said && <span dir="ltr" className="truncate ps-3 font-mono text-xs group-open/steps:hidden" data-last-failed>{visible(said)}</span>}
         {now && <LiveStep item={now} />}
+        {/* Start the accessible name with the visible words, then announce the count and spinner. */}
+        <span className="sr-only">, {t('chat-steps-count', { count: total })}{showRing && `, ${t('chat-working')}`}</span>
       </summary>
       <ol className="m-0 grid list-none grid-cols-1 p-0 pt-0.5">
         {rows}
