@@ -8,12 +8,13 @@ In **Agents**, open **View** to choose **Line**, **Card**, **Detailed**, **Tiles
 In **Line** or **Card**, turn on **Working agents in detail** to show more information for agents at work.
 In **Table**, select a column heading to sort by it. Select it again to reverse the order.
 
-For the Agents list, open **Settings → Appearance → Agent card designs** or search for **Agent card designs** in the command palette.
+For the Agents list, open **Settings → Appearance** and select **Choose a design** under **Agent card designs**, or search for **Agent card designs** in the command palette.
 Search by a field such as **Git branch** or **Session title**, or filter by line count. Pin frequent designs to the top.
 **Compare** shows two designs with the same sample or live agent. Pick a width and check which fields only one design includes.
 Choose **Run summary** for the exit code and run time of closed agents. **Machine resources** shows the local service’s memory
 use across the machine. **Overdue changes** shows how long files and commits have been waiting.
-Apply saves your changes on this device. You can also choose a design from an agent’s **⋯** menu for that agent, project or machine.
+Choose **Apply** to use the design on this device. If you edited designs, choose **Save and apply** or **Save edits (N) and apply**.
+For a specific agent, project or machine, open **⋯ → Choose card design** on the agent’s row.
 
 ## Where it goes
 

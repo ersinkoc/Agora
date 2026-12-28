@@ -10,12 +10,13 @@ Yeni dosyalar için aşağıdaki 2. biçimi kullanın. 1. biçimdeki dosyalar da
 **Satır** veya **Kart** görünümünde **Çalışan ajanları ayrıntılı göster** seçeneğini açarak çalışan ajanlar hakkında daha fazla bilgi görebilirsiniz.
 **Tablo** görünümünde sıralamak istediğiniz sütunun başlığını seçin. Sıralamayı tersine çevirmek için aynı başlığı tekrar seçin.
 
-Ajanlar listesi için **Ayarlar → Görünüm → Ajan kartı tasarımları** bölümünü açın veya komut paletinde **Ajan kartı tasarımları** ifadesini arayın.
+Ajanlar listesi için **Ayarlar → Görünüm** bölümünde **Ajan kartı tasarımları** altındaki **Tasarım seç** düğmesine basın veya komut paletinde **Ajan kartı tasarımları** ifadesini arayın.
 **Git dalı** veya **Oturum başlığı** gibi bir alana göre arama yapabilir, satır sayısına göre süzebilir ve sık kullandığınız tasarımları en üste sabitleyebilirsiniz.
 **Karşılaştır** ile iki tasarımı aynı örnek ajanla veya çalışan bir ajanla görebilirsiniz. Bir genişlik seçip hangi alanların yalnızca bir tasarımda yer aldığına bakın.
 Kapanan ajanların çıkış kodunu ve çalışma süresini görmek için **Çalışma özeti** tasarımını seçin. **Makine kaynakları** yerel hizmetin makinedeki toplam bellek kullanımını gösterir.
 **Geciken değişiklikler** dosyaların ve commit’lerin ne kadar süredir beklediğini gösterir.
-**Uygula** ile değişikliklerinizi bu cihaza kaydedin. Bir ajanın **⋯** menüsünden o ajan, proje veya makine için de tasarım seçebilirsiniz.
+Tasarımı bu cihazda kullanmak için **Uygula** düğmesine basın. Tasarımları düzenlediyseniz **Kaydet ve uygula** veya **Değişiklikleri kaydet (N) ve uygula** seçeneğini kullanın.
+Belirli bir ajan, proje veya makine için ajanın satırında **⋯ → Kart tasarımı seç** yolunu izleyin.
 
 ## Dosyanın konumu
 

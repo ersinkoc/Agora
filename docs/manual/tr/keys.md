@@ -76,7 +76,7 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | `attention.next` (sizi bekleyen sıradaki ajan) | N |
 | `window.agents` (ajan listesini gösterir veya gizler) | Ctrl+B, ⌘B, Ctrl+Shift+B |
 | `pane.tab-1` … `pane.tab-9` | Alt+1 … Alt+9 |
-| `side.place-1` … `side.place-6` (sağ kenar çubuğu: 1 Sizi bekleyenler, 2 Değişiklikler, 3 Projeler, 4 Ekip sohbeti, 5 Kopyalar, 6 Kullanım) | Alt+Shift+1 … Alt+Shift+6 |
+| `side.place-1` … `side.place-6` (sağ kenar çubuğu: 1 Sizi bekleyenler, 2 Değişiklikler, 3 Projeler, 4 Ekip sohbeti, 5 Kopyalar, 6 varsa Kullanım) | Alt+Shift+1 … Alt+Shift+6 |
 | `window.safe-mode` (sabit) | Ctrl+Alt+Shift+S, ⌘⌥⇧S |
 | `window.zoom-in`, `window.zoom-out`, `window.zoom-reset` (yalnızca masaüstü uygulamasında tüm sayfanın boyutu) | Ctrl+=, ⌘=; Ctrl+-, ⌘-; Ctrl+0, ⌘0 |
 | `go.home`, `go.machines`, `go.settings`, `go.keyboard`, `go.audit` | yok |
@@ -101,7 +101,8 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` (yalnızca görünümleri kapatır) | yok |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset`, `agent.copy-name` | yok |
 
-**Ayarlar > Klavye** bölümünde her komutun kimliğini ve geçerli tuşlarını görebilirsiniz.
+Geçerli kısayolları görmek için **Ayarlar → Klavye** bölümünü açın. Kimliğini görmek istediğiniz komutun adının üzerine gelin.
+Kimliklerin hep görünmesi için **Ayarlar → Gelişmiş → Komut adlarını göster** seçeneğini açıp **Klavye** bölümüne dönün.
 
 ## Terminal istemcisindeki komutlar
 

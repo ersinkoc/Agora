@@ -76,7 +76,7 @@ Keyboard.
 | `attention.next` (the next agent that needs the person) | N |
 | `window.agents` (show or hide the agent list) | Ctrl+B, ⌘B, Ctrl+Shift+B |
 | `pane.tab-1` … `pane.tab-9` | Alt+1 … Alt+9 |
-| `side.place-1` … `side.place-6` (the right sidebar: 1 Needs you, 2 Changes, 3 Projects, 4 Team chat, 5 Clipboard, 6 Usage) | Alt+Shift+1 … Alt+Shift+6 |
+| `side.place-1` … `side.place-6` (the right sidebar: 1 Needs you, 2 Changes, 3 Projects, 4 Team chat, 5 Clipboard, 6 Usage when available) | Alt+Shift+1 … Alt+Shift+6 |
 | `window.safe-mode` (fixed) | Ctrl+Alt+Shift+S, ⌘⌥⇧S |
 | `window.zoom-in`, `window.zoom-out`, `window.zoom-reset` (the whole page's size, in the desktop app only) | Ctrl+=, ⌘=; Ctrl+-, ⌘-; Ctrl+0, ⌘0 |
 | `go.home`, `go.machines`, `go.settings`, `go.keyboard`, `go.audit` | none |
@@ -101,7 +101,8 @@ Keyboard.
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` (closing only closes the views) | none |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset`, `agent.copy-name` | none |
 
-Settings > Keyboard lists every command with its id and its keys now.
+Open **Settings → Keyboard** to see the current shortcuts. Hover over a command name to see its ID.
+To keep IDs visible, turn on **Settings → Advanced → Show command names** and return to **Keyboard**.
 
 ## Commands in the terminal client
 

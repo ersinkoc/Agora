@@ -9,7 +9,7 @@ file, so a layout made in one opens in the other.
   a file name: not hidden, at most 60 characters, none of `/ \ : * ? " < > |`. At most 50 are listed. In `agora tui`, open the
   commands (Alt+K, or Ctrl K in the agent list) and choose **Use layout “NAME”**. The arrangement in use is kept in `tui-layout.json` there;
   the client writes it, so leave it alone.
-- **Web window:** in the top bar, choose **More → Layout → Import…** and paste the contents or select the file.
+- **Web window:** in the top bar, choose **⋯ → Layout → More → Import…** and paste the contents or select the file.
   **Export** in the same menu downloads `layout.json` in the same format.
 
 If an imported file is not a layout, the window names the first invalid field or says when the file is nested too deeply.

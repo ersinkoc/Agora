@@ -9,7 +9,7 @@ Web penceresi ve terminal istemcisi aynı dosyayı okuyup yazabildiğinden birin
   Dosya adı gizli olmamalı, 60 karakteri geçmemeli ve `/ \ : * ? " < > |` karakterlerini içermemelidir. En fazla 50 yerleşim listelenir.
   `agora tui` içinde komutları açın (Alt+K veya ajan listesinde Ctrl K) ve **“NAME” yerleşimini kullan** seçeneğini seçin.
   Geçerli yerleşim aynı yerdeki `tui-layout.json` dosyasında saklanır. Bu dosyayı istemci yazar. Elle değiştirmeyin.
-- **Web penceresinde** üst çubukta **Diğer → Yerleşim → İçe aktar…** yolunu izleyin. Dosyanın içeriğini yapıştırın veya dosyayı seçin.
+- **Web penceresinde** üst çubukta **⋯ → Yerleşim → Diğer → İçe aktar…** yolunu izleyin. Dosyanın içeriğini yapıştırın veya dosyayı seçin.
   Aynı menüdeki **Dışa aktar** aynı biçimdeki `layout.json` dosyasını indirir.
 
 İçe aktarılan dosya yerleşim değilse pencere ilk hatalı alanı veya dosyanın fazla derin iç içe olduğunu belirtir.

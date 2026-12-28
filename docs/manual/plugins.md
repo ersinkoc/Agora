@@ -8,8 +8,8 @@ WebSocket, WebRTC, or file from another origin. Everything it runs is in its pac
 ## Where it goes
 
 The person opens **Plugins** in the command palette (Ctrl K), chooses **Load from a file…**, picks the package, allows what it may
-see, and chooses **Add plugin**. It is kept in that browser only and marked **development**; at most 4 are loaded. Then a pane's
-**Show…** menu offers its panels. In Chrome and Edge the file is watched for the visit: when it changes and still passes the checks,
+see, and chooses **Add plugin**. It is kept in that browser only and marked **development**; at most 4 are loaded. In a pane,
+open **⋯ → Show…** and select the plugin panel. In Chrome and Edge the file is watched for the visit: when it changes and still passes the checks,
 the panel starts again with it (a capability added since needs the person's yes first); when it fails, the last version keeps running
 and the pane says why. `?safe` in the address, or Ctrl+Alt+Shift+S (⌘⌥⇧S on a Mac), opens the window without plugins.
 
@@ -71,7 +71,7 @@ These act on the window's layout, and only right after the person clicks or type
 | `pane.open` | opens one of the plugin's own panels in a new pane beside its own, or brings a pane that shows it to the front |
 | `agent.focus` | brings an agent to the front: the pane that follows the selection, the pane that shows it, or a new pane beside |
 | `prompt.prepare` | writes a message into a chat agent's box for the person to read and send; it never sends one |
-| `commands.add` | lists its `commands` in the command palette, where the person can give them keys |
+| `commands.add` | lists its `commands` in the command palette, where you can run them. To assign a shortcut, open **Settings → Keyboard** and choose **Change** next to the command |
 | `links.handle` | opens a panel when the person clicks matching terminal text |
 
 ## Open a plugin panel from terminal text

@@ -45,8 +45,9 @@ agora agent list
 ## The first message in the window
 
 For a chat agent, write a request and choose **Send**. In a terminal, finish signing in and wait for an empty input
-box. To use a saved first message, check **Settings** → **Helpers** → **First message** in the preset editor.
-Choose **Start Helper** from the command palette.
+box. To save a first message for an agent with a chat view, open **Settings → Helpers**. Choose **Edit** next to
+the helper or **Copy** for a built-in helper. Fill in **First message** and choose **Save**.
+In the command palette, **Start Helper** starts the default helper. To start another one, search for its name and choose **Start NAME**.
 
 - Keep this window open. After a few seconds the agent's pane and page show that the message is waiting. The window
   waits up to five minutes for the agent to be ready.

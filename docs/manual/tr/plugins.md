@@ -10,7 +10,7 @@ Ayar ya da tema değiştiremez, imza atamaz. Ağ bağlantısı kuramaz. Fetch, W
 
 Komut paletinde (Ctrl K) **Eklentiler** bölümünü açın. **Dosyadan yükle…** ile paketi seçin, görebileceği verilere izin verin ve **Eklentiyi ekle** seçeneğini kullanın.
 Eklenti yalnızca bu tarayıcıda tutulur ve **geliştirme** etiketi alır. En fazla dört eklenti yükleyebilirsiniz.
-Panelleri bölmenin **Göster…** menüsünde bulabilirsiniz. Chrome ve Edge ziyaretiniz boyunca dosyayı izler.
+Bölmede **⋯ → Göster…** menüsünü açıp eklentinin panelini seçin. Chrome ve Edge ziyaretiniz boyunca dosyayı izler.
 Değişen dosya kontrolleri geçerse panel yeni dosyayla yeniden başlar. Yeni bir yetenek eklenmişse önce onayınız gerekir.
 Kontrol başarısız olursa önceki sürüm çalışır ve bölmede nedeni görünür.
 Pencereyi eklentisiz açmak için adrese `?safe` ekleyin veya Ctrl+Alt+Shift+S tuşlarına basın (Mac’te ⌘⌥⇧S).
@@ -74,7 +74,7 @@ Aşağıdaki yetenekler pencere yerleşimini etkiler. Yalnızca eklenti bölmesi
 | `pane.open` | Eklentinin bir panelini yanındaki yeni bölmede açar veya onu gösteren bölmeyi öne getirir. |
 | `agent.focus` | Ajanı seçimi izleyen bölmede, ajanı gösteren bölmede veya yandaki yeni bölmede öne getirir. |
 | `prompt.prepare` | Okuyup göndermeniz için sohbet ajanının kutusuna mesaj yazar. Mesajı gönderemez. |
-| `commands.add` | `commands` listesini komut paletine ekler. Burada komutlara tuş atayabilirsiniz. |
+| `commands.add` | `commands` listesini komut paletine ekler. Komutları paletten çalıştırabilirsiniz. Kısayol atamak için **Ayarlar → Klavye** bölümünde komutun yanındaki **Değiştir** düğmesine basın. |
 | `links.handle` | Eşleşen terminal metnine tıkladığınızda panel açar. |
 
 ## Terminal metninden eklenti paneli açma

@@ -45,8 +45,9 @@ agora agent list
 ## Pencerede ilk mesaj
 
 Sohbet ajanına isteğinizi yazıp **Gönder** düğmesine basın. Terminalde önce oturum açma işlemini tamamlayın ve
-boş giriş kutusunu bekleyin. Kayıtlı bir ilk mesaj kullanmak için **Ayarlar** → **Yardımcılar** bölümünde ilgili
-yardımcıyı düzenlerken **İlk mesaj** alanına bakın. Komut paletinden **Yardımcı başlat** seçeneğini kullanın.
+boş giriş kutusunu bekleyin. Sohbet görünümü olan bir ajan için ilk mesajı kaydetmek üzere **Ayarlar → Yardımcılar** bölümünü açın.
+Yardımcının yanındaki **Düzenle** düğmesine, yerleşik bir yardımcı için **Kopyala** düğmesine basın. **İlk mesaj** alanını doldurup **Kaydet** düğmesine basın.
+Komut paletinde **Yardımcı başlat** varsayılan yardımcıyı başlatır. Başka bir yardımcı için adını aratıp **AD başlat** seçeneğini kullanın.
 
 - Bu pencereyi açık tutun. Birkaç saniye sonra ajanın bölmesinde ve kendi sayfasında mesajın beklediğini görürsünüz.
   Pencere ajanın hazır olması için en fazla beş dakika bekler.
