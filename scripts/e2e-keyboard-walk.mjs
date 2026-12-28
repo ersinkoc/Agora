@@ -138,14 +138,14 @@ async function board() {
   await visible('[data-project-view=columns]');
   await hit('[data-project-view=columns]');
   await visible(title);
+  // The title opens the details itself; the card's other buttons are reached by Tab.
+  await tabTo('[data-task-id] button:not([data-task-select])');
   await hit(title);
-  await focused('[data-task-id] button:not([data-task-select])');
-  await hit(details);
   await focused(dialog + ' button[aria-label=Close]');
   await key('Tab');
   await focused(dialog + ' :focus');
   await key('Escape');
-  await focused(details);
+  await focused(title);
   console.log('ok   Details button returns');
   await tabTo(title);
   await key('Shift+F10');
