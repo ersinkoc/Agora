@@ -199,8 +199,9 @@ describe('the window draws panels from the registry', () => {
     </div>));
     expect(host.querySelector('[data-pane-moved]')).toBeNull();
     expect(host.querySelector('#pane-p1 [role=group][aria-label="Map"]')).not.toBeNull();
-    // The theme editor is a chunk of its own (t-12050): the pane draws it once it is in.
-    for (let i = 0; i < 50 && !host.querySelector('#pane-p2 section[aria-label="Theme"]'); i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    // The theme editor is a chunk of its own (t-12050): the pane draws it once it is in, which on a busy machine
+    // took more than a second (t-16249).
+    for (let i = 0; i < 200 && !host.querySelector('#pane-p2 section[aria-label="Theme"]'); i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(host.querySelector('#pane-p2 section[aria-label="Theme"]')).not.toBeNull();
   });
 
