@@ -5,7 +5,7 @@ import { AGENT_COLOUR_NAMES } from '../../themes/tokens';
 import { Icon } from '../Icon';
 import { registryInfo } from '../../net/registryCatalog';
 import { TEAM_ROLES } from '../../net/team';
-import { AgentAvatar, AppliesTo, BrandMark, BulkBar, Button, Callout, Card, CopyChip, DetailTabs, EmptyState, FilterField, KeyValue, ListGroup, ListRow, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, useRowChoice, type ButtonVariant } from '.';
+import { AgentAvatar, AppliesTo, BrandMark, BulkBar, Button, Callout, Card, CopyChip, DetailTabs, EmptyState, FilterField, KeyValue, ListGroup, ListRow, Meter, Priority, Segments, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, useRowChoice, type ButtonVariant } from '.';
 import { MainHead } from '../../shell/mainHead';
 import { AgentUseBreakdown, AgentUseFigure } from '../AgentUse';
 import type { AgentResourcesV } from '../../net/agentResources';
@@ -108,6 +108,14 @@ export function KitGallery() {
           <StatusPill state="finished" failed />
         </Row>
         <Row><Pill tone="finished">{t('machine-online')}</Pill><Pill>{t('machine-offline')}</Pill><Pill tone="accent">{t('kit-sample-shared')}</Pill><Tag>Linux</Tag><Tag mono>0.3.34</Tag><Tag mono>fix/login</Tag></Row>
+      </Section>
+      <Section title={t('cards-preset-watch')}>
+        <Meter label={t('machine-ram')} percent={46} />
+        <Meter label={t('usage-machine-disk')} percent={86} />
+        <Segments label={t('agent-tasks')} done={3} total={5} />
+      </Section>
+      <Section title={t('board-task-field-priority')}>
+        <Row>{([1, 2, 3, 4] as const).map(level => <Priority key={level} level={level} />)}</Row>
       </Section>
       <Section title={t('kit-avatars')}>
         <Row>

@@ -70,6 +70,15 @@ const INDICATORS: readonly [string, [string, string], (string | [string, string]
   ['primary button: fill', ['.kit-btn--primary', 'background'], ['surface-0', 'surface-1', 'surface-2']],
   ['danger button: fill', ['.kit-btn--danger', 'background'], ['surface-0', 'surface-1', 'surface-2']],
 ];
+// The gallery's new bars use pairs already checked by the theme editor.
+const BARS: typeof INDICATORS = [
+  ['meter', ['.kit-meter__fill', 'background'], ['surface-2']],
+  ['high meter', [".kit-meter__fill[data-level='high']", 'background'], ['surface-2']],
+  ['stopped meter', [".kit-meter__fill[data-level='stopped']", 'background'], ['surface-2']],
+  ['finished segments', ['.kit-segments [data-done]', 'background'], ['surface-2']],
+  ['priority bars', ['.kit-priority', 'color'], ['surface-2']],
+  ['high priority', [".kit-priority[data-level='3']", 'color'], ['surface-2']],
+];
 // Built on the colours before Nightfall (the Classic starter), which this case was tuned on.
 const CLASSIC_DARK = (JSON.parse(classicText) as { dark: { tokens: Record<string, string> } }).dark.tokens;
 // A custom Dark theme that parseTheme accepts (its label reads 5.7:1 on its own white accent) but whose label colour fails on the red.
@@ -118,6 +127,8 @@ describe('widget kit colours (ADR-0102)', () => {
       { control: 'focus-ring', fg: 'accent', bg: ROLES.map((r) => `tint-${r}`) },
       ...ROLES.map((r) => ({ control: 'icon', fg: ROLE_KIT_COLOUR[r], bg: [`chip-${r}`] })),
     ]);
+    for (const [what, ind, against] of BARS) for (const bg of against)
+      expect(requiredContrast(name(ind) as KitColour, name(bg) as KitColour), what).toBeGreaterThanOrEqual(3);
     expect(rule('.kit-chip')).toMatch(/background: color-mix\(in oklab, var\(--kit-fg\) \d+%, var\(--surface-1\)\); color: var\(--kit-fg\)/);
     for (const r of ROLES) expect(new RegExp(`\\.kit-tone-${r} \\{ --kit-fg: var\\(--${ROLE_KIT_COLOUR[r]}\\)`).test(appCss), `kit-tone-${r}`).toBe(true);
     // Everything this test asks, the editor asks at least as strictly (a refusal, or a warning), so a custom theme cannot fail here unseen.
@@ -156,7 +167,7 @@ describe('widget kit colours (ADR-0102)', () => {
       it('control indicators, read from the kit\'s own rules, reach 3:1: segmented ring, switch, selected rings, button fills', () => {
         const p = palette(t, theme.scheme);
         const colour = (x: string | [string, string]) => p[typeof x === 'string' ? x : uses(x[0], x[1])] as string;
-        for (const [what, ind, against] of INDICATORS) {
+        for (const [what, ind, against] of [...INDICATORS, ...BARS]) {
           const c = colour(ind);
           expect(c, `${what}: ${uses(ind[0], ind[1])}`).toMatch(/^#[0-9a-f]{6}$/);
           for (const bg of against) expect(at(c, colour(bg)), `${theme.id}: ${what} (${uses(ind[0], ind[1])}) against ${typeof bg === 'string' ? bg : uses(bg[0], bg[1])}`).toBeGreaterThanOrEqual(3);
@@ -165,7 +176,7 @@ describe('widget kit colours (ADR-0102)', () => {
         expect(uses(".kit-seg--risk .kit-seg__item[aria-checked='true']", 'color')).toBe('danger');
         expect(at(d.danger, colour([".kit-seg__item[aria-checked='true']", 'background'])), `${theme.id}: risky segment label`).toBeGreaterThanOrEqual(4.5);
         // Labels on the filled buttons are text: 4.5:1.
-        for (const b of ['.kit-btn--primary', '.kit-btn--danger']) expect(at(colour([b, 'color']), colour([b, 'background'])), `${theme.id}: ${b} label`).toBeGreaterThanOrEqual(4.5);
+        for (const b of ['.kit-btn--primary', '.kit-btn--danger', ".kit-priority[data-level='4']"]) expect(at(colour([b, 'color']), colour([b, 'background'])), `${theme.id}: ${b} label`).toBeGreaterThanOrEqual(4.5);
         // The focus ring (the base :focus-visible outline) on every tint, and each role's icon on its chip.
         expect(/:focus-visible \{ outline: 2px solid var\(--accent\)/.test(appCss)).toBe(true);
         for (const r of ROLES) {

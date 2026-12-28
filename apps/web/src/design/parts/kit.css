@@ -321,6 +321,27 @@
   /* A dialog (the one elevation, ADR-0102): the raised surface and the overlay shadow; a destructive one leads with a danger chip. */
   .kit-dialog { @apply grid gap-4 rounded-l border border-line text-ink; padding: 1.25rem; background: var(--surface-raised); box-shadow: var(--shadow-pop); }
 
+  .kit-meter { @apply flex items-center gap-3 text-sm font-medium tabular-nums; color: var(--text); }
+  .kit-meter > :first-child { min-inline-size: 4.75rem; }
+  .kit-meter__track, .kit-segments > span { @apply flex-1 rounded-xs; height: 0.3125rem; background: var(--surface-2); }
+  .kit-meter__track > span { display: block; height: 100%; border-radius: inherit; }
+  .kit-meter__fill { background: var(--accent); }
+  .kit-meter__fill[data-level='high'] { background: var(--state-needs-you); }
+  .kit-meter__fill[data-level='stopped'] { background: var(--danger); }
+  .kit-segments { @apply flex flex-1 gap-0.5; }
+  .kit-segments [data-done] { background: var(--state-finished); }
+  .kit-priority { @apply inline-flex h-3 w-3.5 items-end gap-0.5; color: var(--text-muted); }
+  .kit-priority > span { flex: 1; height: 100%; border-radius: var(--radius-xs); background: var(--surface-2); }
+  .kit-priority > :first-child { height: 42%; }
+  .kit-priority > :nth-child(2) { height: 71%; }
+  .kit-priority [data-filled] { background: currentColor; }
+  .kit-priority[data-level='3'] { color: var(--text); }
+  .kit-priority[data-level='4'] { @apply h-3.5 items-center justify-center rounded-xs text-xs font-extrabold; background: var(--danger); color: var(--on-danger); }
+  @media (forced-colors: active) {
+    .kit-meter__track, .kit-segments > span, .kit-priority > span { forced-color-adjust: none; background: GrayText; }
+    .kit-meter__track > span, .kit-segments [data-done], .kit-priority [data-filled] { forced-color-adjust: none; background: CanvasText; }
+  }
+
   .kit-gallery { @apply grid gap-4; grid-template-columns: minmax(0, 1fr); container-type: inline-size; }
   .kit-gallery__title { @apply m-0 text-ink normal-case tracking-normal; font-size: var(--text-title); }
   .kit-gallery__group { @apply grid gap-2; grid-template-columns: minmax(0, 1fr); }
