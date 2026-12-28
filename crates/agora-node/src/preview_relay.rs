@@ -408,13 +408,15 @@ fn from_target(c: &Conn, mut tcp: TcpStream) {
                     Spent::Ended => return c.end(c.outside().flatten()),
                 }
                 c.inbox.st().may_send -= n as u64;
-                // Through the gate: once the connection is over, what was read is dropped, never sent after the end.
+                // Through the gate: once the connection is over, what was read is dropped, never sent after the end. A window that
+                // ended the connection hears nothing more, but what it sent before still goes to the program ([`DRAIN`]).
                 let counted = || {
                     c.from_target.fetch_add(n as u64, Ordering::AcqRel);
                 };
                 if !c
                     .inbox
                     .send_open(&c.send, kinds::PREVIEW_DATA, buf[..n].to_vec(), counted)
+                    && !c.inbox.peer_closed()
                 {
                     return c.end(None);
                 }
@@ -470,12 +472,14 @@ fn to_target(c: &Conn, mut tcp: TcpStream) {
             let credit = v1::PreviewCredit {
                 bytes: u32::try_from(n).unwrap_or(u32::MAX),
             };
+            // The window that ended the connection is granted nothing more; what it sent before still goes to the program ([`DRAIN`]).
             if !c.inbox.send_open(
                 &c.send,
                 kinds::PREVIEW_CREDIT,
                 credit.encode_to_vec(),
                 || {},
-            ) {
+            ) && !c.inbox.peer_closed()
+            {
                 return c.end(None);
             }
         }

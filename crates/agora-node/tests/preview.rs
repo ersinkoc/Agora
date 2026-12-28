@@ -1050,6 +1050,86 @@ fn through_the_hub_data_beyond_the_credit_ends_the_connection() {
     drop(uplink);
 }
 
+/// The window ends the connection while the node is held in a write to a program that reads slowly: all the window sent still reaches it.
+#[test]
+fn a_program_that_reads_late_gets_all_the_window_sent_before_it_ended_the_connection() {
+    all_sent_reaches_a_late_reader("reads-late", b"");
+}
+
+/// The same when the program also says something the window no longer hears.
+#[test]
+fn a_program_that_answers_first_still_gets_all_the_window_sent_before_it_ended_the_connection() {
+    all_sent_reaches_a_late_reader("answers-first", b"one moment");
+}
+
+fn all_sent_reaches_a_late_reader(name: &str, says: &'static [u8]) {
+    let e = env(name, "");
+    let n = node(&e);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = u32::from(l.local_addr().unwrap().port());
+    let may_read = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let reads = std::sync::Arc::clone(&may_read);
+    let (tell, told) = std::sync::mpsc::channel::<usize>();
+    std::thread::spawn(move || {
+        // The node also connects once to see that something answers: only the connection that brought bytes is counted.
+        for mut s in l.incoming().flatten() {
+            let (reads, tell) = (std::sync::Arc::clone(&reads), tell.clone());
+            std::thread::spawn(move || {
+                while !reads.load(std::sync::atomic::Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if !says.is_empty() && std::io::Write::write_all(&mut s, says).is_ok() {
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                let mut got = 0;
+                let mut buf = vec![0u8; 65_536];
+                while let Ok(k) = std::io::Read::read(&mut s, &mut buf) {
+                    if k == 0 {
+                        break;
+                    }
+                    got += k;
+                }
+                if got > 0 {
+                    let _ = tell.send(got);
+                }
+            });
+        }
+    });
+    let id = opened(&e, port);
+    let mut c = client(&e);
+    assert_eq!(code(&connect(&mut c, 3, &id)), "ok");
+    // The whole credit is out and none came back for a while: the node is held in a write, and more waits behind it.
+    let mut credit: u64 = 262_144;
+    let mut sent = 0;
+    let mut quiet_since = std::time::Instant::now();
+    while quiet_since.elapsed() < Duration::from_millis(500) {
+        if credit >= 16_384 {
+            c.send_frame(3, kinds::PREVIEW_DATA, vec![b'x'; 16_384])
+                .unwrap();
+            credit -= 16_384;
+            sent += 16_384;
+            continue;
+        }
+        if let Ok(Some(f)) = c.read_frame(Some(Duration::from_millis(50))) {
+            if f.stream_id == 3 && f.kind == kinds::PREVIEW_CREDIT {
+                credit += u64::from(
+                    v1::PreviewCredit::decode(f.payload.as_slice())
+                        .unwrap()
+                        .bytes,
+                );
+                quiet_since = std::time::Instant::now();
+            }
+        }
+    }
+    c.send_frame(3, STREAM_CLOSE, Vec::new()).unwrap();
+    // The node has the end before the program reads, so the write it is held in finishes after it.
+    std::thread::sleep(Duration::from_millis(500));
+    may_read.store(true, std::sync::atomic::Ordering::SeqCst);
+    let got = told.recv_timeout(Duration::from_secs(15)).unwrap();
+    assert_eq!(got, sent, "the program got all the window sent");
+    drop(n);
+}
+
 #[test]
 fn a_program_that_never_reads_does_not_hold_a_connection_the_window_ended() {
     let e = env("never-reads", "");
