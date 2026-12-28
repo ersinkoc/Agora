@@ -1,0 +1,80 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from 'vitest';
+import { CHARACTER_IDS, CHARACTERS, characterForKind } from './catalog';
+import { loadCharacters } from './load';
+
+const PREFIX = 'data:image/svg+xml;charset=utf-8,';
+const source = (svg: string) => {
+  expect(svg.startsWith(PREFIX)).toBe(true);
+  return decodeURIComponent(svg.slice(PREFIX.length));
+};
+
+describe('agent character data', () => {
+  it.each([
+    ['codex', 'visor', '🤖'], ['codex-acp', 'visor', '🤖'],
+    ['claude', 'pilot', '🦊'], ['claude-code', 'pilot', '🦊'], ['claude-acp', 'pilot', '🦊'],
+    ['wrongstack', 'scout', '👾'], ['wrongstack-acp', 'scout', '👾'],
+    ['antigravity', 'orb', '🛸'], ['antigravity-acp', 'orb', '🛸'],
+    ['opencode', 'console', '🧩'], ['opencode-acp', 'console', '🧩'],
+  ])('maps the reviewed kind %s to its family and Unicode fallback', (kind, id, emoji) => {
+    expect(characterForKind(kind)).toBe(CHARACTERS[id as keyof typeof CHARACTERS]);
+    expect(characterForKind(kind).emoji).toBe(emoji);
+  });
+
+  it.each([undefined, null, '', 'new-custom-agent', 'Codex', ' codex ', 'constructor', '__proto__', 'toString', 'hasOwnProperty'])
+  ('uses Spark for an unknown or inherited-property-like kind %s', (kind) => {
+    expect(characterForKind(kind)).toBe(CHARACTERS.spark);
+    expect(characterForKind(kind).emoji).toBe('🔷');
+  });
+
+  it('keeps one immutable object per family for repeated avatar renders', () => {
+    expect(Object.isFrozen(CHARACTER_IDS)).toBe(true);
+    expect(Object.isFrozen(CHARACTERS)).toBe(true);
+    expect(Object.keys(CHARACTERS)).toEqual([...CHARACTER_IDS]);
+    expect(new Set(CHARACTER_IDS).size).toBe(6);
+    expect(new Set(CHARACTER_IDS.map((id) => CHARACTERS[id].svg)).size).toBe(6);
+    for (const id of CHARACTER_IDS) {
+      expect(Object.isFrozen(CHARACTERS[id])).toBe(true);
+      expect(CHARACTERS[id].id).toBe(id);
+    }
+    expect(characterForKind('codex')).toBe(characterForKind('codex-acp'));
+  });
+
+  it.each(CHARACTER_IDS)('%s is a small self-contained SVG with no executable or external content', (id) => {
+    const svg = source(CHARACTERS[id].svg);
+    expect(new TextEncoder().encode(svg).length).toBeLessThan(1024);
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    expect(doc.querySelector('parsererror')).toBeNull();
+    expect(doc.documentElement.tagName).toBe('svg');
+    expect(doc.documentElement.namespaceURI).toBe('http://www.w3.org/2000/svg');
+    expect(doc.documentElement.getAttribute('viewBox')).toBe('0 0 64 64');
+    const elements = new Set(['svg', 'g', 'path', 'rect', 'circle']);
+    const attributes = new Set(['xmlns', 'viewBox', 'fill', 'fill-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'd', 'x', 'y', 'width', 'height', 'rx', 'cx', 'cy', 'r']);
+    for (const el of doc.querySelectorAll('*')) {
+      expect(elements.has(el.tagName), el.tagName).toBe(true);
+      for (const attr of Array.from(el.attributes)) {
+        expect(attributes.has(attr.name), attr.name).toBe(true);
+        if (attr.name === 'xmlns') expect(attr.value).toBe('http://www.w3.org/2000/svg');
+        else expect(attr.value).not.toMatch(/url\s*\(|(?:https?|data|javascript):|@import/i);
+      }
+    }
+    // No IDs to collide when 30 avatars appear; no style/animate/filter/image/font or state colour.
+    expect(doc.querySelectorAll('[id]').length).toBe(0);
+    expect(svg).not.toMatch(/#[\da-f]{3,8}\b|\b(?:amber|working|blocked|finished|failed|animation)\b/i);
+    // An even-odd face opening leaves the eyes readable through an alpha mask, without baking in a theme or colour.
+    expect(doc.querySelector('path[fill-rule="evenodd"]')).not.toBeNull();
+    for (const el of doc.querySelectorAll('[fill],[stroke]')) {
+      for (const attr of ['fill', 'stroke']) {
+        if (el.hasAttribute(attr)) expect(['none', 'currentColor']).toContain(el.getAttribute(attr));
+      }
+    }
+  });
+
+  it('loads the same catalog namespace on demand without touching settings or rendering a component', async () => {
+    const a = await loadCharacters();
+    const b = await loadCharacters();
+    expect(a).toBe(b);
+    expect(a.characterForKind('codex')).toBe(CHARACTERS.visor);
+    expect(a.CHARACTER_IDS).toEqual(CHARACTER_IDS);
+  });
+});
