@@ -54,7 +54,9 @@ The review screen opens from an agent's "files changed" chip, from Changes in De
   (`scripts/screenshots-changes-unread.mjs`).
 - Very long files are drawn in parts ("Show all N lines"). Shown whole, past 3 000 rows, only the rows near the view are drawn,
   one line high each (1.25 rem, so they follow the text size) and unwrapped (scroll sideways; Wrap is off there), so neither
-  "Show all" nor side by side holds the page.
+  "Show all" nor side by side holds the page. The part drawn before that is all in the page, so find, selection and copy reach every row of
+  it; past 500 rows its unwrapped rows are in groups of 100 that the browser lays out only near the view. When "Show all" is pressed with
+  the keyboard, the focus goes to the diff, where the arrow keys scroll.
 - Lines that changed only from LF to CRLF (or back) look the same on both sides; a note says how many there are.
 - Hidden and direction-changing characters (bidi controls, zero-width and other invisible characters: the one list of
   `crates/agora-core/src/hidden-characters.txt`) are drawn as escapes (`\u{202e}`) before highlighting, in the diff, its hunk

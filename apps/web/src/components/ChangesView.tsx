@@ -28,7 +28,10 @@ const LAYOUT_KEY = 'agora.changes.layout';
 const ROW_LIMIT = 3000; // rows drawn before "Show all"
 // "Show all" past ROW_LIMIT draws a window of fixed-height rows (one line each, no wrapping): px per row (text-xs, leading-5) and rows
 // drawn beyond each edge of the view.
+const PART_ROWS = 100; // a preview longer than PARTS_FROM rows is drawn in groups of this many
+const PARTS_FROM = 500;
 const ROW_REM = 1.25; // leading-5: a row is 1.25 rem, 20 px at the default size and more with a larger text scale (Large text)
+const HUNK_REM = 0.25; // what a hunk heading (py-0.5) is taller than a row
 const OVERSCAN = 40;
 const SPAN_LIMIT = 2000; // longest line whose changed part is marked
 
@@ -328,7 +331,8 @@ export function ChangesView({ load, read, changed, mark, since }: {
                 <button type="button" className="ide-iconbtn" disabled={at <= 0} onClick={() => step(-1)} aria-label={t('changes-prev')} title={`${t('changes-prev')} (k)`}><Icon name="chevron" className="-rotate-90" /></button>
                 <button type="button" className="ide-iconbtn" disabled={at < 0 || at >= order.length - 1} onClick={() => step(1)} aria-label={t('changes-next')} title={`${t('changes-next')} (j)`}><Icon name="chevron" className="rotate-90" /></button>
               </div>
-              <div ref={body} data-scroller className="min-h-0 flex-1 overflow-auto bg-surface-0" tabIndex={-1}>
+              <div ref={body} data-scroller role="region" aria-label={visibleText(file.path)} className="min-h-0 flex-1 overflow-auto bg-surface-0 focus-visible:-outline-offset-2"
+                tabIndex={showAll.has(file.path) ? 0 : -1 /* it takes the focus of Show all, and in a dialog Tab must lead on from it */}>
                 <FileBody key={file.path} file={file} layout={layout} wrap={wrap || layout === 'split'} text={textOf(file)}
                   opened={whole.has(file.path) ? 'all' : opened.get(file.path) ?? NONE} canExpand={!!read} onOpenGap={(g) => openGap(file, g)}
                   showAll={showAll.has(file.path)} onShowAll={() => setShowAll((s) => new Set([...s, file.path]))}
@@ -429,6 +433,11 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
   // A reduction, not `Math.max(...lines)`: a diff can hold more lines than a call takes arguments.
   const top = useMemo(() => file.lines.reduce((m, l) => Math.max(m, l.oldNo ?? 0, l.newNo ?? 0), Array.isArray(text) ? text.length : 0), [file, text]);
   const width = `calc(${Math.max(2, String(top).length)}ch + 1rem)`;
+  // Groups not laid out yet have no width: the widest line of the preview sets it, so it does not grow while scrolling.
+  const widest = useMemo(() => widestOf(segments, ROW_LIMIT), [segments]);
+  // The preview's rows, from Show all until the last of them is taken away.
+  const [leaving, setLeaving] = useState<ReactNode[]>();
+  const gone = useCallback(() => setLeaving(undefined), []);
   // A new or deleted file has one side only: one column, and no hunk heading (`@@ -0,0 +1,7 @@` says nothing).
   const oneSided = file.status === 'added' || file.status === 'deleted';
 
@@ -456,9 +465,11 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
   for (const s of segments) total += s.kind === 'lines' ? s.lines.length : 1;
   // Everything at once past ROW_LIMIT would hold the page for seconds (ADR-0022): only the rows in view are drawn.
   if (showAll && total > ROW_LIMIT) {
-    return <>{notices}<WindowedRows segments={segments} split={layout === 'split' && !oneSided} oneSided={oneSided} width={width} pairs={pairs}
-      htmlOf={htmlOf} canExpand={canExpand} text={text} onOpenGap={onOpenGap} /></>;
+    return <>{notices}<WindowedRows key="rows" segments={segments} split={layout === 'split' && !oneSided} oneSided={oneSided} width={width} pairs={pairs}
+      htmlOf={htmlOf} canExpand={canExpand} text={text} onOpenGap={onOpenGap} />
+      {leaving && <Preview key="preview" leaving onGone={gone}>{leaving}</Preview>}</>;
   }
+  const inParts = total > PARTS_FROM;
   const drawn: ReactNode[] = [];
   segments.forEach((s, i) => {
     if (budget <= 0) return;
@@ -476,22 +487,74 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
     }
     const lines = (oneSided ? s.lines.filter((l) => l.kind !== 'hunk') : s.lines).slice(0, budget);
     budget -= lines.length;
-    drawn.push(layout === 'split' && !oneSided
-      ? <Fragment key={`s${i}`}>{splitRows(lines).map((r, j) => <SplitRowView key={j} row={r} pairs={pairs} width={width} htmlOf={htmlOf} />)}</Fragment>
-      : <Fragment key={`u${i}`}>{lines.map((l, j) => <UnifiedRow key={j} line={l} pairs={pairs} width={width} htmlOf={htmlOf} />)}</Fragment>);
+    const rows = layout === 'split' && !oneSided
+      ? splitRows(lines).map((r, j) => <SplitRowView key={j} row={r} pairs={pairs} width={width} htmlOf={htmlOf} />)
+      : lines.map((l, j) => <UnifiedRow key={j} line={l} pairs={pairs} width={width} htmlOf={htmlOf} />);
+    if (!inParts) { drawn.push(<Fragment key={`${layout}${i}`}>{rows}</Fragment>); return; }
+    for (let at = 0; at < rows.length; at += PART_ROWS) {
+      const part = rows.slice(at, at + PART_ROWS);
+      // Wrapped, a row's height is not known before it is drawn, and a guess would move the place being read.
+      drawn.push(wrap ? <div key={`${layout}${i}-${at}`}>{part}</div>
+        : <div key={`${layout}${i}-${at}`} data-part="" className="[content-visibility:auto] print:[content-visibility:visible]"
+            style={{ containIntrinsicBlockSize: `auto ${part.length * ROW_REM + lines.slice(at, at + PART_ROWS).filter((l) => l.kind === 'hunk').length * HUNK_REM}rem` }}>{part}</div>);
+    }
   });
 
   return (
     <>
       {notices}
-      <div className={`font-mono text-xs leading-5 [tab-size:4] ${wrap ? 'w-full' : 'w-max min-w-full'}`} dir="ltr" data-wrap={wrap}>
-        {drawn}
-      </div>
+      <Preview key="preview" wrap={wrap} minWidth={inParts && !wrap ? `calc(${widest}ch + 2 * ${width} + 2.5rem)` : undefined}>{drawn}</Preview>
       {budget <= 0 && !showAll && total > ROW_LIMIT && (
-        <div className="p-3"><button type="button" className="button" onClick={onShowAll}>{t('changes-show-all', { count: total })}</button></div>
+        <div className="p-3"><button type="button" className="button" onClick={(e) => {
+          // The button goes: the keys stay in the diff they were in.
+          if (document.activeElement === e.currentTarget) e.currentTarget.closest<HTMLElement>('[data-scroller]')?.focus({ preventScroll: true });
+          setLeaving(drawn);
+          onShowAll();
+        }}>{t('changes-show-all', { count: total })}</button></div>
       )}
     </>
   );
+}
+
+// The characters a code font draws two columns wide (East Asian wide and full-width ones, emoji), and those with no width of their own.
+const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}\p{Emoji_Presentation}]/u;
+/** The width in columns of a line as drawn (`visibleText`); a tab ends at the next fourth column. */
+export function columnsOf(shown: string): number {
+  // eslint-disable-next-line no-control-regex -- the plain characters: the usual line has no other
+  if (/^[\x20-\x7e]*$/.test(shown)) return shown.length;
+  let columns = 0;
+  for (const c of shown) columns += c === '\t' ? 4 - (columns % 4) : WIDE.test(c) ? 2 : /\p{M}/u.test(c) ? 0 : 1;
+  return columns;
+}
+
+/** The widest line of the first `rows` rows. */
+function widestOf(segments: Segment[], rows: number): number {
+  let widest = 0;
+  for (const s of segments) {
+    if (rows <= 0) break;
+    if (s.kind === 'gap') { rows--; continue; }
+    for (const l of s.lines.slice(0, rows)) if (l.kind !== 'hunk') widest = Math.max(widest, columnsOf(visibleText(l.text)));
+    rows -= s.lines.length;
+  }
+  return widest;
+}
+
+const LEAVE_PARTS = 3; // groups taken away at a time
+
+// The rows drawn before Show all. A long preview is in groups (`data-part`) which the browser lays out only when they come near the view;
+// find, selection and copy reach them all the same. After Show all the preview is out of sight at once and its groups go a few at a time:
+// thousands of rows taken away in one go held the page (t-16092).
+function Preview({ children, wrap = false, minWidth, leaving = false, onGone }: { children: ReactNode[]; wrap?: boolean; minWidth?: string; leaving?: boolean; onGone?: () => void }) {
+  const [out, setOut] = useState(0);
+  const left = children.length - out;
+  useEffect(() => {
+    if (!leaving) return;
+    if (left <= 0) { onGone?.(); return; }
+    const timer = setTimeout(() => setOut((n) => n + LEAVE_PARTS), 0);
+    return () => clearTimeout(timer);
+  }, [leaving, left, onGone]);
+  if (leaving) return <div inert className="h-0 overflow-hidden [content-visibility:hidden]">{children.slice(0, Math.max(0, left))}</div>;
+  return <div className={`font-mono text-xs leading-5 [tab-size:4] ${wrap ? 'w-full' : 'w-max min-w-full'}`} style={minWidth ? { minWidth: `max(100%, ${minWidth})` } : undefined} dir="ltr" data-wrap={wrap}>{children}</div>;
 }
 
 const ROW_BG: Record<DiffLine['kind'], string> = { add: 'bg-finished/12', del: 'bg-removed/12', ctx: '', hunk: 'bg-surface-2 text-muted' };
