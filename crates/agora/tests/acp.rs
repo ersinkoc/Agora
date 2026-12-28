@@ -627,18 +627,30 @@ fn answer(home: &Path, agent: &str, prompt: &str, want: impl Fn(&str) -> bool) -
     .expect("subscribed");
     let (code, out) = agora(home, &["agent", "prompt", agent, prompt]);
     assert_eq!(code, 0, "{out}");
+    let mut last = String::new();
     let end = Instant::now() + Duration::from_secs(20);
     loop {
-        assert!(Instant::now() < end, "{agent} did not answer {prompt}");
+        assert!(
+            Instant::now() < end,
+            "{agent} did not answer {prompt}; last agent message: {last}"
+        );
         let Some(f) = c.read_frame(Some(Duration::from_millis(200))).unwrap() else {
             continue;
         };
+        // Older entries arrive in KIND_CHAT_SNAPSHOT, so KIND_CHAT_ENTRY holds only entries after subscribing.
         if f.stream_id != 3 || f.kind != KIND_CHAT_ENTRY {
             continue;
         }
         let e = v1::ChatEntry::decode(f.payload.as_slice()).unwrap();
-        if e.role == v1::ChatRole::Agent as i32 && want(&e.text) {
-            return e.text;
+        if e.role == v1::ChatRole::Agent as i32 {
+            if want(&e.text) {
+                return e.text;
+            }
+            // t-16114: fail at once and name what the agent said instead of waiting out the timeout.
+            if e.text.starts_with("error:") {
+                panic!("{agent} answered {prompt} with: {}", e.text);
+            }
+            last = e.text;
         }
     }
 }

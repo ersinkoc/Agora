@@ -174,8 +174,10 @@ fn mcp_call(servers: &Value, text: &str, open: &mut Vec<McpChild>) -> String {
         Ok(c) => c,
         Err(e) => return format!("error: {e}"),
     };
+    // t-16114: give `initialize` longer on a slow machine; the call itself keeps its 3 s limit.
+    let init_wait = Duration::from_secs(15);
     let wait = Duration::from_secs(3);
-    if child.send(1, "initialize", json!({})).is_err() || child.answer(1, wait).is_none() {
+    if child.send(1, "initialize", json!({})).is_err() || child.answer(1, init_wait).is_none() {
         return "error: no initialize answer".into();
     }
     if child
@@ -957,4 +959,58 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// t-16114: a slow `initialize` (3.5 s) still succeeds (15 s limit), while `tools/call` keeps its 3 s limit.
+    #[test]
+    fn mcp_call_waits_for_a_slow_initialize_and_keeps_call_wait_short() {
+        let slow_init = json!({
+            "command": "sh",
+            "args": [
+                "-c",
+                concat!(
+                    "read line; sleep 3.5; ",
+                    "echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'; ",
+                    "read line; ",
+                    "echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}'"
+                )
+            ]
+        });
+        let slow_call = json!({
+            "command": "sh",
+            "args": [
+                "-c",
+                concat!(
+                    "read line; ",
+                    "echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}'; ",
+                    "read line; sleep 3.5; ",
+                    "echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"late\"}]}}'"
+                )
+            ]
+        });
+        std::thread::scope(|s| {
+            let init = s.spawn(|| {
+                let mut open = Vec::new();
+                assert_eq!(
+                    mcp_call(&json!([slow_init]), "mcp ping {}", &mut open),
+                    "ok"
+                );
+                assert!(open.is_empty());
+            });
+            let call = s.spawn(|| {
+                let mut open = Vec::new();
+                assert_eq!(
+                    mcp_call(&json!([slow_call]), "mcp ping {}", &mut open),
+                    "waiting"
+                );
+                assert_eq!(open.len(), 1);
+            });
+            assert!(init.join().is_ok());
+            assert!(call.join().is_ok());
+        });
+    }
 }
