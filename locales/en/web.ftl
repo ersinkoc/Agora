@@ -6452,6 +6452,13 @@ chat-find = Search questions and replies
 chat-prev = Previous message
 chat-next = Next message
 chat-no-match = No matching messages
+# Search in a conversation, in place. The count is "2 / 7": which matching message this is, of how many.
+chat-find-open = Search this conversation
+chat-find-at = { $used } / { $total }
+chat-find-previous = Previous match
+chat-find-next = Next match
+chat-find-close = Close the search
+chat-find-older = Search older messages
 prompt-expand = Large editor
 prompt-length = { $count ->
     [one] 1 character

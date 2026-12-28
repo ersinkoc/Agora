@@ -6028,6 +6028,13 @@ chat-find = Sorularda ve yanıtlarda arayın
 chat-prev = Önceki mesaj
 chat-next = Sonraki mesaj
 chat-no-match = Eşleşen mesaj yok
+# Konuşmada yerinde arama. Sayı "2 / 7": eşleşen kaç mesajdan kaçıncısı.
+chat-find-open = Bu konuşmada arayın
+chat-find-at = { $used } / { $total }
+chat-find-previous = Önceki eşleşme
+chat-find-next = Sonraki eşleşme
+chat-find-close = Aramayı kapat
+chat-find-older = Daha eski mesajlarda arayın
 prompt-expand = Geniş düzenleyici
 prompt-length = { $count } karakter
 brief-title = Uzmanlık

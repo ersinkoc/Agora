@@ -4,6 +4,11 @@
   .tool-output-failed { background: var(--tint-danger); }
   /* F2540 (t-5210): a conversation's link hint is the terminal's, at the conversation's bottom edge, above its text. */
   .chat-link-hint { @apply absolute bottom-3 start-3 z-10 max-w-[calc(100%-1.5rem)]; }
+  /* Search in a conversation (t-16198): every match, and the one the reader is on. Laid over the text by the browser; the text stays as it is. */
+  ::highlight(chat-find) { background-color: var(--tint-accent); color: var(--text); text-decoration: underline; text-decoration-color: var(--accent); }
+  ::highlight(chat-find-now) { background-color: var(--accent); color: var(--on-accent); }
+  /* The message the reader is on, where its match has no place in the text or the browser marks none. */
+  [data-found] { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-s); }
   .messages { @apply m-0 grid list-none gap-2 p-0; }
   .messages li { @apply break-words; }
 }

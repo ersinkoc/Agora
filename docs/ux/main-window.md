@@ -351,6 +351,12 @@ the same way, per agent, when it is drawn again: the window crossing the phone w
 **History** opens a snapshot of the loaded questions and replies. Search and the timeline move through these messages
 while live updates continue behind the dialog. Load earlier pages before opening History to include them. The header shows
 reported context and fresh plan readings where space permits. The gauge opens the shared limits and reset times.
+**Search this conversation** (t-16198), the magnifier beside History, opens a row under the header: a field, the count of matching messages
+("2 / 7"), previous, next and close. It looks through the questions and answers this window holds, drawn or not, an answer both as it is
+written and as it reads, and starts at the match nearest above what the reader has in sight. Every match is marked in the text and the
+current one stronger; a message whose match has no place in the drawn text (a link's address), and every match in a browser that cannot
+mark, is framed instead. Enter and Shift+Enter go on and back, Escape closes it. Nothing older is read by itself: "Search older messages"
+reads one page per press. A match the reader is on stays theirs when messages arrive. Typing does not draw the log again.
 **Large editor** expands the message field and shows a character count.
 
 Screens: `docs/ux/screens/terminal-chat-{dark,light}.png`, `terminal-chat-start-{dark,light}.png`,

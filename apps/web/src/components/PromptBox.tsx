@@ -1,6 +1,6 @@
 import { NoticeWords } from './NoticeWords';
 import { registerClipboardTarget } from '../net/clipboardTarget';
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { machineKey, type AgentTileModel, type CommandModel, type SessionModel } from '../model';
@@ -11,6 +11,10 @@ import { refusalKey, type ActionResult } from '../net/refusal';
 import { applyCommand, filterCommands, slashQuery, stepIndex, uniqueCommands } from '../net/slash';
 import { endedGroups, flagOf, transcript, windowed } from '../net/transcript';
 import { EmptyChat, FilesChanged, Item, PlanStrip, Turn, WorkingLine } from './ChatEntry';
+import { bringInto } from './bringInto';
+import { ChatSearch, type RevealLine } from './ChatSearch';
+import { shownFor } from '../net/chatFind';
+import { searchAsk } from '../net/historyAsk';
 import { ChatStartCards } from './ChatStartCards';
 import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
@@ -246,7 +250,16 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const seen = useRef(0);
   // Older entries are being drawn above the reader: the height before, and the diff to scroll to once they are in.
   const before = useRef<number | undefined>(undefined);
-  const goAfter = useRef<string | undefined>(undefined);
+  const goAfter = useRef<(() => void) | undefined>(undefined);
+  const [finding, setFinding] = useState<string>();
+  const findButton = useRef<HTMLButtonElement>(null);
+  // With no bar (the phone), the agent's ⋯ menu asks for the search.
+  const searchAsked = useSyncExternalStore(searchAsk.subscribe, searchAsk.get, searchAsk.get);
+  useEffect(() => {
+    if (bar || searchAsked !== agent.id) return;
+    searchAsk.done();
+    setFinding(agent.id);
+  }, [bar, searchAsked, agent.id]);
   // #1060: what the scroll handler and the size observer need without waiting for a render: whether the log follows, its sizes when last
   // seen, and whether the log itself was just resized (the scroll event of an offset the resize clamped can come a frame later, with the
   // sizes already back).
@@ -545,9 +558,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (!el) return;
     if (before.current !== undefined) { el.scrollTop = keepPosition(el.scrollTop, before.current, el.scrollHeight); before.current = undefined; seenSize.current = sizeOf(el); }
     else if (followingNow.current) pin();
-    const path = goAfter.current;
+    const go = goAfter.current;
     goAfter.current = undefined;
-    if (path) reveal(path);
+    go?.();
   }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The reader is at the bottom: new entries keep them there (one jump, never smooth: a smooth scroll fights the next chunk). Otherwise
@@ -667,7 +680,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     return true;
   };
   // A file whose change is older than what is drawn: draw earlier entries (keeping the position), then go to it.
-  const goTo = (path: string, from?: Element) => { if (!reveal(path, from) && view.hidden > 0) { goAfter.current = path; earlier(); } };
+  const goTo = (path: string, from?: Element) => { if (!reveal(path, from) && view.hidden > 0) { goAfter.current = () => { reveal(path); }; earlier(); } };
   // A permission record points at the pinned request below the conversation: take the reader there (the request stays where it is answered).
   const showRequest = approvals ? () => { const el = pinned.current; if (el) { el.scrollIntoView?.({ block: 'nearest' }); el.focus(); } } : undefined;
 
@@ -902,6 +915,30 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     setText(next); setCaret(next.length);
     field.current?.focus();
   };
+  // To one message (t-16198), by its item's id: what is held but not drawn is drawn first, as far as it needs. Only the log scrolls, and the
+  // box of a long code block or a wide table that `within` (a match in the message) stands in; neither when it is in sight already. No fold
+  // to open: a turn draws questions and answers beside its folds, only calls, thoughts and older plans stand inside one (ChatEntry).
+  const allNow = useRef(all); allNow.current = all;
+  const revealLine: RevealLine = useCallback((id, within) => {
+    const show = (): boolean => {
+      const root = log.current;
+      const entry = root?.querySelector<HTMLElement>(`[data-line="${id.slice(1)}"]`);
+      if (!root || !entry) return false;
+      const range = within?.(entry);
+      const place = () => range?.getClientRects?.()[0] ?? entry.getBoundingClientRect();
+      const inner = range?.startContainer.parentElement?.closest<HTMLElement>('[data-scroll-box]');
+      if (inner) bringInto(inner, place());
+      bringInto(root, place(), false);
+      if (!atBottom(root)) leave();
+      return true;
+    };
+    if (show()) return;
+    const at = allNow.current.findIndex((i) => i.id === id);
+    if (at < 0) return;
+    goAfter.current = show;
+    leave();
+    setShown((n) => shownFor(allNow.current.length, at, n, PAGE));
+  }, [leave]);
   // The plan strip (F10) takes the reader to the latest plan's card, opening any fold around it.
   const toPlan = () => {
     const target = [...(log.current?.querySelectorAll<HTMLElement>('[data-plan]') ?? [])].pop();
@@ -923,9 +960,12 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         </div>
         <div className="ms-auto flex items-center gap-1.5">
           {usage && <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />}
+          {lines.length > 0 && <button ref={findButton} type="button" className="ide-iconbtn pointer-coarse:size-11" aria-expanded={finding === agent.id} onClick={() => setFinding((f) => f === agent.id ? undefined : agent.id)} aria-label={t('chat-find-open')} title={t('chat-find-open')} data-chat-search-open><Icon name="search" className="size-4" /></button>}
           <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} empty={empty} />
         </div>
       </div> : <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} agentId={agent.id} trigger={false} empty={empty} />}
+      {finding === agent.id && <ChatSearch key={agent.id} items={all} log={log} reveal={revealLine} onClose={() => { setFinding(undefined); (findButton.current ?? log.current)?.focus(); }}
+        older={held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && !machineAway ? { state: past, load: loadOlder } : undefined} />}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {linkHint.hint}
         <div ref={log} onScroll={onScroll} {...linkHint.on} className={`min-h-0 flex-1 overflow-y-auto px-3 py-3 ${follow.following ? '' : 'scroll-pb-14'}`} aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>

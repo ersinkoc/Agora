@@ -135,7 +135,7 @@ const STORES: Record<string, string> = {
   'net/give.ts:version': 'kept: counter',
   'net/handingOn.ts:items': 'forgotten',
   'net/highlight.ts:KNOWN': 'constant',
-  'net/historyAsk.ts:asking': 'kept: phone only; it opens the History of a chat the person opened themselves',
+  'net/historyAsk.ts:asking': 'kept: phone only; it opens the History, or the search, of a chat the person opened themselves',
   'net/hubClock.ts:offset': 'this tab’s UI state',
   'net/hubRelease.ts:access': 'access set and unset by App per connection',
   'net/hubRelease.ts:generation': 'kept: counter',

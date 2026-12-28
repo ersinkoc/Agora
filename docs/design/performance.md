@@ -2399,6 +2399,20 @@ The first look runs on the subscription's own thread, never the connection's rea
 the agents someone follows, at most 1 MiB each, on the node's `agora-terminal-chat` thread: a tool that writes faster than 4 MiB/s is
 read later, never all at once. Nothing of this touches the PTY read, the VT parser or the frame fan-out.
 
+### The conversation's log (t-16198, 2026-12-28, gmktec-ubuntu)
+
+`node scripts/perf-chat-log.mjs`: the real message view in a production build, Chromium, 5,000 made-up entries, on a machine that others
+used too. "A piece" is one more piece of an answer, from the call to the end of the layout. The search's rows were taken in one run
+(120 pieces); a search that sets every mark again for each piece cost 27.6 ms there, which is why the marks change only where the text did.
+
+| What | p50 | p95 |
+| --- | --- | --- |
+| A piece, newest page drawn, no search | 5.8 ms | 6.9 ms |
+| A piece while a search marks every message | 9.6 ms | 18.2 ms |
+| A piece while a search finds nothing | 8.5 ms | 10.3 ms |
+
+A letter typed into the search takes 64 ms the first time (every message is folded once) and 6 to 11 ms after that, and changes no element of the log.
+
 ## 2. Tactics
 
 ### Data path
