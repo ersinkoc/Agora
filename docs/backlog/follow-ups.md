@@ -8,13 +8,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Large diffs still pause at Show all under load** (t-15908, 2026-12-27). On AERO, same normal priority and 12 CPU workers, the
-  20,000-row check measured Show all at 107/112/117 ms before preserving layout work and 107/114/106 ms after it. Side by side improved
-  from 125/129/120 to 84/79/90 ms, but the loaded script still fails its unchanged 100 ms assertion and the 50 ms product budget is
-  still missed. Initial opening also has substantial layout work that the current Long Tasks observer does not fully describe.
-  Preserve browser Find, selection and copy in the initial 3,000-row preview; windowing that preview would lose them. Measure and
-  split the remaining work without changing the threshold or discounting elapsed time by CPU load. See the
-  [before/after measurement](../reviews/2026-12-27-changes-layout.md).
+- **Show all on a large diff can still pass 100 ms under load** (t-15908, t-16092, 2026-12-28; AERO, 20,000 rows, 12 CPU workers, five runs
+  each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
 - **Two chat rows of the reachable walk can time out behind an approval window** (2026-12-27, seen once in two whole walks on blackview).
   `agent.chat-image-limit` and `agent.chat-send-again` both failed with `locator.click: Timeout 8000ms exceeded`; the picture of the
   first shows "fake-adapter · mint wants to run a command" over the chat, asked for in an earlier row. Alone, and in the next whole walk
