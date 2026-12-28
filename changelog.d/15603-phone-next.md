@@ -1,0 +1,1 @@
+- On a phone the Next button beside an agent's name is an arrow and the number waiting, so the name keeps its room.
