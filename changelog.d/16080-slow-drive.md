@@ -1,1 +1,0 @@
-- An agent's folder on a slow network drive gets its count of changed files too: a drive that needs more than half a second for each answer is given up to three seconds.

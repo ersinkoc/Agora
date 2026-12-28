@@ -1,1 +1,0 @@
-- Vietnamese text is drawn in one font. Before, letters with two marks (as in "Việt") came from the system's font in the middle of a word.
