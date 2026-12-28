@@ -305,6 +305,9 @@
     {"id": "phone.disconnected.chat", "steps": [{"hash": "#/messages"}], "expect": ".phone__main:has([data-phone-chat]) .phone-link button"}
   ],
   "phoneRestart": [
+    {"id": "phone.project.task-menu.conversation", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=columns]"}, {"click": "[data-lane-tab=doing]"}, {"click": "[data-phone-board] [data-task-id]:has-text('Check the labels') button[aria-haspopup=menu]"}, {"click": "[role=menuitem][data-label='Conversation']"}], "expect": "[role=dialog]:has-text('Conversation')"},
+    {"id": "phone.project.task-menu.files", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=columns]"}, {"click": "[data-lane-tab=doing]"}, {"click": "[data-phone-board] [data-task-id]:has-text('Check the labels') button[aria-haspopup=menu]"}, {"click": "[role=menuitem][data-label='Files']"}], "expect": "[role=dialog]:has-text('Files')"},
+    {"id": "phone.project.task-menu.history", "steps": [{"hash": "#/board"}, {"click": "[data-phone-board] [data-project-view=columns]"}, {"click": "[data-lane-tab=doing]"}, {"click": "[data-phone-board] [data-task-id]:has-text('Check the labels') button[aria-haspopup=menu]"}, {"click": "[role=menuitem][data-label='History']"}], "expect": "[role=dialog]:has-text('Commits of') li"},
     {"id": "phone.project.add-task", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "[data-board-tools] button:has-text('Add task')"}], "expect": "[data-board-task-dialog] form input"},
     {"id": "phone.project.add-task-priority", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "[data-board-tools] button:has-text('Add task')"}], "expect": "[data-board-task-dialog] form select:not([multiple])", "minHeight": 44},
     {"id": "phone.project.show.order", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "[data-phone-board-show]"}], "expect": "[data-phone-board-sheet] select[aria-label='Sort']"},
@@ -314,6 +317,11 @@
     {"id": "phone.interrupted-resume", "steps": [{"hash": "#/"}], "expect": "[data-phone-interrupted] [data-phone-resume]", "wait": 60000}
   ],
   "desktopRestart": [
+    {"id": "project.board.task-menu.conversation", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "main [data-board-lanes] [data-task-id]:has-text('Check the labels') button[aria-haspopup=menu]"}, {"click": "[role=menuitem][data-label='Conversation']"}], "expect": "[role=dialog]:has-text('Conversation')"},
+    {"id": "project.board.task-menu.files", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "main [data-board-lanes] [data-task-id]:has-text('Check the labels') button[aria-haspopup=menu]"}, {"click": "[role=menuitem][data-label='Files']"}], "expect": "[role=dialog]:has-text('Files')"},
+    {"id": "project.board.task-menu.history", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "main [data-board-lanes] [data-task-id]:has-text('Check the labels') button[aria-haspopup=menu]"}, {"click": "[role=menuitem][data-label='History']"}], "expect": "[role=dialog]:has-text('Commits of') li"},
+    {"id": "project.board.task-holder", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "main [data-board-lanes] [data-task-id]:has-text('Check the labels') [data-board-holder] button"}], "expect": "main[data-place=agents] form textarea"},
+    {"id": "project.board.task-answer", "steps": [{"hash": "#/agent/laptop%2Fagent-1"}, {"fill": "form textarea", "text": "ask"}, {"click": "form [data-send]"}, {"hash": "#/projects/{project}/tasks"}, {"click": "main [data-board-lanes] [data-task-id]:has-text('Check the labels') [data-board-answer]"}], "expect": "main[data-place=agents] button:text-is('Deny')", "wait": 20000},
     {"id": "agent.ended-chat.empty", "steps": [{"hash": "#/agent/restart-peer%2Fagent-1"}], "expect": "[data-chat-empty-line]", "wait": 60000},
     {"id": "agent.full-page-resume", "steps": [{"hash": "#/agent/restart-peer%2Fagent-1"}], "expect": "[data-ended-actions] button:has-text('Resume'), [data-ended-actions] button:has-text('Start again')", "wait": 60000}
   ],

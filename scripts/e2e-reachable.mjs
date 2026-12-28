@@ -436,18 +436,21 @@ try {
       await new Promise(resolve => setTimeout(resolve, 2000));
       await peer.restart();
       await waitForPeer(stack.bin, peer, 'restart');
-      // A task an agent holds, so the phone's Show has an agent to filter by.
-      const holder = await meshRelay(stack.bin, stack.home, shellId, 'reachable-claim');
-      const taken = await holder.tool('task_create', { title: 'Sort the labels' });
-      // Just after a node's restart the board can say it is not ready yet (`board.unavailable`); a person would press again too.
-      let claimed;
-      for (const until = Date.now() + 20_000; ;) {
-        claimed = await holder.tool('task_claim', { task_id: taken.task_id });
-        if (!JSON.stringify(claimed).includes('board.unavailable') || Date.now() > until) break;
-        await new Promise(resolve => setTimeout(resolve, 500));
+      // A task an agent holds, so the phone's Show has an agent to filter by; and one the chat agent holds, whose card has its recorded
+      // Conversation, Files and History in its menu, and Answer while the agent asks (t-16326).
+      for (const [agent, title] of [[shellId, 'Sort the labels'], ['agent-1', 'Check the labels']]) {
+        const holder = await meshRelay(stack.bin, stack.home, agent, 'reachable-claim');
+        const taken = await holder.tool('task_create', { title });
+        // Just after a node's restart the board can say it is not ready yet (`board.unavailable`); a person would press again too.
+        let claimed;
+        for (const until = Date.now() + 20_000; ;) {
+          claimed = await holder.tool('task_claim', { task_id: taken.task_id });
+          if (!JSON.stringify(claimed).includes('board.unavailable') || Date.now() > until) break;
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        holder.close();
+        if (claimed.error || claimed.rpcError) throw new Error('claimed task: ' + JSON.stringify([taken, claimed]));
       }
-      holder.close();
-      if (claimed.error || claimed.rpcError) throw new Error('claimed task: ' + JSON.stringify([taken, claimed]));
       await walk(list.phoneRestart, 'phone');
       // t-14151: the same agent's full page in a wide window.
       await page.setViewportSize({ width: 1280, height: 800 });
