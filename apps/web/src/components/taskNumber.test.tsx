@@ -70,25 +70,41 @@ describe('a card', () => {
     const board: BoardModel = { projectId: 'p', project: 'shop', shared: true, folders: [], leases: [], tasks: [task('t-6641', 'Codex accounts')] };
     const api = { read: vi.fn(() => new Promise(() => {})) } as unknown as BoardEditApi;
     act(() => root.render(<BoardEditContext.Provider value={api}><BoardColumns board={board} /></BoardEditContext.Provider>));
-    const details = [...host.querySelectorAll<HTMLButtonElement>('[data-task-id="p/t-6641"] button')].find(b => b.textContent === 'Details');
+    const details = [...host.querySelectorAll<HTMLButtonElement>('[data-task-id="p/t-6641"] button')].find(b => b.getAttribute('aria-label')?.startsWith('Details for'));
     act(() => details?.click());
     const dialog = document.querySelector('[data-board-task-dialog]');
     expect(dialog?.querySelector('header [data-task-number]')?.textContent).toBe('t-6641');
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Close');
   });
 
-  // t-10943: beside Details the number never takes width from the title; a card's keyboard step into its actions still lands on Details.
-  it('sits in the card actions after Details when the card has them, else in the title row', () => {
+  // t-16326: the number stands in the card's head whether or not the card has details, and a press on the title opens them.
+  it('sits in the card head, and the title opens the details', () => {
     const board: BoardModel = { projectId: 'p', project: 'shop', shared: true, folders: [], leases: [], tasks: [task('t-6641', 'Codex accounts')] };
     act(() => root.render(<BoardColumns board={board} />));
-    expect(host.querySelector('[data-task-select]')?.parentElement?.querySelector('[data-task-number]')).not.toBeNull();
+    expect(host.querySelector('.board-card__head [data-task-number]')).not.toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-task-select]')?.click());
+    expect(document.querySelector('[data-board-task-dialog]')).toBeNull();
     const api = { read: vi.fn(() => new Promise(() => {})) } as unknown as BoardEditApi;
     act(() => root.render(<BoardEditContext.Provider value={api}><BoardColumns board={board} /></BoardEditContext.Provider>));
-    expect(host.querySelector('[data-task-select]')?.parentElement?.querySelector('[data-task-number]')).toBeNull();
-    const actions = host.querySelector('[data-task-id="p/t-6641"] [role="group"]');
-    expect([...actions!.querySelectorAll('button')].map(b => b.textContent)).toEqual(['Details', 't-6641']);
-    const select = host.querySelector<HTMLButtonElement>('[data-task-select]');
-    act(() => { select?.focus(); select?.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 })); });
-    expect(document.activeElement?.textContent).toBe('Details');
+    expect(host.querySelectorAll('.board-card__head [data-task-number]')).toHaveLength(1);
+    act(() => host.querySelector<HTMLButtonElement>('[data-task-select]')?.click());
+    expect(document.querySelector('[data-board-task-dialog]')).not.toBeNull();
+  });
+
+  it('opens the details from the card itself, but not while words are marked, nor from its own controls (t-16326)', () => {
+    const board: BoardModel = { projectId: 'p', project: 'shop', shared: true, folders: [], leases: [], tasks: [task('t-6641', 'Codex accounts')] };
+    const api = { read: vi.fn(() => new Promise(() => {})) } as unknown as BoardEditApi;
+    act(() => root.render(<BoardEditContext.Provider value={api}><BoardColumns board={board} /></BoardEditContext.Provider>));
+    const card = host.querySelector<HTMLElement>('[data-task-id="p/t-6641"]')!;
+    const open = () => document.querySelector('[data-board-task-dialog]');
+    const marked = vi.spyOn(globalThis, 'getSelection').mockReturnValue({ toString: () => 'Codex' } as Selection);
+    act(() => card.click());
+    expect(open()).toBeNull();
+    marked.mockRestore();
+    act(() => card.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.click());
+    act(() => card.querySelector<HTMLButtonElement>('[data-task-number]')?.click());
+    expect(open()).toBeNull();
+    act(() => card.click());
+    expect(open()).not.toBeNull();
   });
 });

@@ -28,12 +28,13 @@ export function Segments({ label, done, total }: { label: string; done: number; 
   </span>;
 }
 
-export function Priority({ level }: { level: 0 | 1 | 2 | 3 | 4 }) {
+/** `mark`: the bars alone; the word is the tooltip and is read out. */
+export function Priority({ level, mark }: { level: 0 | 1 | 2 | 3 | 4; mark?: boolean }) {
   const word = t(`board-priority-${level}`);
   return <span className="inline-flex items-center gap-1.5">
     <span className="kit-priority" title={word} aria-hidden data-level={level}>
       {level === 4 ? '!' : [1, 2, 3].map(n => <span key={n} data-filled={n <= level || undefined} />)}
     </span>
-    {word}
+    {mark ? <span className="sr-only">{word}</span> : word}
   </span>;
 }

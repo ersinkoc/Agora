@@ -20,7 +20,8 @@ describe("Nightfall's Projects board", () => {
   it('draws a column in the main area as a faint tinted surface whose frame is the edge', () => {
     const lane = rule(`${NIGHTFALL} .shell-main [data-board-lanes] > section`);
     expect(lane).toContain('border-color: var(--edge);');
-    expect(lane).toContain('background: color-mix(in oklab, var(--surface-1) 25%, transparent);');
+    // t-16326: each column in its own tone (`kit-tone-*` on the section).
+    expect(lane).toContain('background: color-mix(in oklab, var(--kit-fg) 6%, transparent);');
     expect(lane).toContain('border-radius: var(--radius-l);');
     expect(rule(`${NIGHTFALL} .shell-main [data-board-lanes] > section > h3`)).toContain('border-bottom-color: var(--edge);');
   });

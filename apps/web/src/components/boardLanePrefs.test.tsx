@@ -79,6 +79,17 @@ describe('a board lane\'s fold and width (t-11729)', () => {
     expect(lane('blocked').hasAttribute('data-folded')).toBe(true);
   });
 
+  it('starts Done as a strip that opens for a filter, and a choice kept from before wins over that start (t-16326)', () => {
+    act(() => root.render(<BoardColumns board={board()} />));
+    expect(lane('done').hasAttribute('data-folded')).toBe(true);
+    expect(lane('done').querySelector('button')?.title).toContain('Done');
+    act(() => root.unmount());
+    saveLanePrefs('hub:p', { 'col:done': { fold: false } });
+    root = createRoot(host);
+    act(() => root.render(<BoardColumns board={board()} />));
+    expect(lane('done').hasAttribute('data-folded')).toBe(false);
+  });
+
   it('a folded column still takes a dropped card: it keeps its column', () => {
     act(() => root.render(<BoardColumns board={board()} />));
     expect(lane('blocked').getAttribute('data-column')).toBe('blocked');
@@ -98,14 +109,15 @@ describe('a board lane\'s fold and width (t-11729)', () => {
     key(edge, 'ArrowLeft');
     expect(lane('doing').style.flex).toBe('0 0 608px');
     key(edge, 'Home');
-    expect(lane('doing').style.flex).toBe('0 0 280px');
+    expect(lane('doing').style.flex).toBe('0 0 240px');
     key(edge, 'Enter');
-    expect(lane('doing').style.flex).toBe('1 0 20rem');
+    expect(lane('doing').style.flex).toBe('1 0 15rem');
     expect(loadLanePrefs('hub:p')['col:doing']).toBeUndefined();
   });
 
   it('keeps a lane\'s width when it is folded and unfolded', () => {
     act(() => root.render(<BoardColumns board={board()} />));
+    act(() => lane('done').querySelector<HTMLButtonElement>('[data-lane-unfold]')!.click());
     key(lane('done').querySelector('[data-lane-edge]')!, 'End');
     act(() => lane('done').querySelector<HTMLButtonElement>('[data-lane-fold]')!.click());
     act(() => lane('done').querySelector<HTMLButtonElement>('[data-lane-unfold]')!.click());
@@ -132,7 +144,7 @@ describe('the kept choices', () => {
     expect(isFolded(undefined, false)).toBe(false);
     expect(isFolded({ fold: false }, true)).toBe(false);
     expect(isFolded({ fold: true }, false)).toBe(true);
-    expect(clampLaneWidth(10, 16)).toBe(280);
+    expect(clampLaneWidth(10, 16)).toBe(240);
     expect(clampLaneWidth(9999, 16)).toBe(640);
   });
 });

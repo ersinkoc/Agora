@@ -20,11 +20,12 @@
   .board-lane-edge:focus-visible { outline: none; }
   .board-lane-edge:focus-visible::after, .board-lane-edge:active::after { background: var(--accent); }
   /* A folded lane: a slim strip, the whole of it a button, with its mark, its count and its name written downwards. */
-  .board-lane-strip { display: flex; flex: 1; flex-direction: column; align-items: center; gap: var(--space-2); min-height: 0; width: 100%; padding: var(--space-2) 0; border: 0; border-radius: var(--radius-m); background: var(--surface-1); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
-  .board-lane-strip:hover { background: var(--surface-2); }
+  .board-lane-strip { display: flex; flex: 1; flex-direction: column; align-items: center; gap: var(--space-2); min-height: 0; width: 100%; padding: var(--space-2) 0; border: 0; border-radius: var(--radius-m); background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+  .board-lane-strip:hover { background: color-mix(in oklab, var(--text) 8%, transparent); }
   .board-lane-strip:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .board-lane-strip__count { order: -1; font-size: var(--text-12); color: var(--text-muted); }
   .board-lane-strip > .kit-chip { order: -2; }
+  .board-lane-strip__open { order: -3; flex: none; color: var(--text-muted); }
   .board-lane-strip__name { writing-mode: vertical-rl; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 0; }
   /* t-4141 (docs/ux/phone.md): on a phone-narrow window the Board's columns are tabs with their counts, one column at a time; the
      chosen tab has the accent underline, as the Agents list's tabs; the row scrolls sideways rather than wrap at 320 px. */
@@ -34,16 +35,6 @@
   .board-lane-tabs [role='tab'][aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }
   .board-lane-tabs [role='tab']:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-xs); }
   .board-lane-tabs__count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  /* t-4477 (R6-3): a holder chip names its agent at every column width. Below 16rem of chips row (four columns beside the sidebar at
-     1440 px, or at 1000 and 1280 px without it) the state's pill gives way to its mark, whose word is its tooltip and screen-reader
-     text, and the name keeps the room (e2e-board-fit check 3). */
-  .board-chips { container: board-chips / inline-size; }
-  .board-holder__pill, .board-holder__mark { display: inline-flex; flex: none; }
-  .board-holder__mark { display: none; }
-  @container board-chips (max-width: 16rem) {
-    .board-holder__pill { display: none; }
-    .board-holder__mark { display: inline-flex; }
-  }
 }
 /* N2e-4 (ADR-0024 Amendment D, decisions 1 and 3): in the main area a project's columns are faint tinted surfaces, the card tone at a
    quarter over the canvas, and their tasks the window's cards on them; a column's head loses its hairline. The frame and the hairline
@@ -51,7 +42,7 @@
    Office keep their well. Unlayered and more specific than shell.css's `.shell-main [data-board-lanes] > section`. */
 :root:not([data-layout='flat']) .shell-main [data-board-lanes] > section {
   padding: var(--space-2); border-color: var(--edge); border-radius: var(--radius-l);
-  background: color-mix(in oklab, var(--surface-1) 25%, transparent);
+  background: color-mix(in oklab, var(--kit-fg) 6%, transparent);
 }
 :root:not([data-layout='flat']) .shell-main [data-board-lanes] > section > h3 { padding-inline: var(--space-2); border-bottom-color: var(--edge); }
 
@@ -72,3 +63,11 @@ button.project-faces { cursor: pointer; border-radius: var(--pill-in); }
 .board-chip select { field-sizing: content; }
 @container (max-width: 54rem) { .board-chip__lead { display: none; } }
 @media (pointer: coarse) { .board-chip { min-height: 2.75rem; } .board-chip--off { min-width: 2.75rem; justify-content: center; } }
+/* A task's card (t-16326): its head's quiet line, a title of at most three lines, and who holds it under a hairline. */
+.board-card__head { display: flex; align-items: center; gap: var(--space-2); min-height: 1.25rem; margin-bottom: calc(-1 * var(--space-1)); color: var(--text-muted); font-size: var(--text-12); }
+.board-card__title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; width: 100%; padding: 0; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text); font-size: var(--text-14); font-weight: 600; line-height: 1.36; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.board-who { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; padding-top: var(--space-2); border-top: 1px solid var(--edge); font-size: var(--text-12); line-height: 1.3; }
+.board-who b { font-weight: 600; }
+.kit-card.board-card--needs { border-color: var(--state-needs-you); }
+/* A finger's 44 px targets reach into the card's own padding, so the head stays one line tall. */
+@media (pointer: coarse) { .board-card__title { min-height: 2.75rem; } .board-card__head > button { margin-block: -0.75rem; } .board-card__head { min-height: 1.5rem; } }

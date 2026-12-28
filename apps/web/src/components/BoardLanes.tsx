@@ -8,7 +8,7 @@ import { Tag, type Tone } from './kit';
 import type { MachineColour } from '../net/machineColour';
 import { visible } from '../net/hidden';
 import { LaneFold } from './BoardLaneFrame';
-import { LANE_REM } from './boardColumnPrefs';
+import { TABS_REM } from './boardColumnPrefs';
 import { MachineDot } from './BoardCard';
 
 // Each column's mark and hue (the kit's tones): Backlog is a neutral fact, To do the person's next (accent), Doing is working blue, Blocked
@@ -30,7 +30,7 @@ export function useBoardTabs(): [boolean, (el: HTMLDivElement | null) => void] {
     const measure = (width: number) => {
       const rem = parseFloat(style.fontSize) || 16;
       const minimum = parseFloat(style.getPropertyValue('--board-column-min')) || 0;
-      const one = Math.max(minimum, LANE_REM * rem) + 1.5 * rem;
+      const one = Math.max(minimum, TABS_REM * rem) + 1.5 * rem;
       setTabs(width > 0 && width < one);
     };
     const watch = new ResizeObserver(entries => { for (const entry of entries) measure(entry.contentRect.width); });

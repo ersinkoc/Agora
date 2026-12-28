@@ -103,13 +103,13 @@ describe('the board look', () => {
   beforeEach(() => setLanguage('en'));
   it('heads each column with its mark, hue and count, and draws the tasks as kit cards', () => {
     const html = renderToStaticMarkup(<BoardColumns board={board([task('1', 'open'), task('2', 'claimed', { ownerState: 'working' }), task('3', 'done')])} />);
-    for (const [col, tone] of [['backlog', 'plain'], ['doing', 'working'], ['done', 'finished']]) {
+    for (const [col, tone] of [['backlog', 'plain'], ['doing', 'working']]) {
       expect(html).toMatch(new RegExp(`data-column="${col}"[^>]*><h3 id="[^"]+" class="[^"]*kit-tone-${tone}`));
     }
     // t-11729: the count, then the column's fold at the end of its head.
     expect(html).toMatch(/<span class="kit-tag">1<\/span><button type="button" class="ide-iconbtn[^"]*" data-lane-fold="" aria-label="Fold Backlog"/);
-    expect(html.match(/class="kit-card kit-card--dense/g)).toHaveLength(3);
-    expect(html).toContain('kit-pill kit-tone-working'); // the owner's state as the kit pill
+    expect(html.match(/class="kit-card kit-card--dense/g)).toHaveLength(2); // Done starts as a strip
+    expect(html).toContain('kit-word flex-none kit-tone-working'); // the owner's state in its word
     expect(html).not.toMatch(/needs-you|tint-needs/); // nothing on the board is amber unless an agent needs you
   });
   it('says a column is empty in a quiet dashed frame once the person unfolds it; until then it is a strip with its name and count', () => {
@@ -140,18 +140,17 @@ it('shows unresolved handoffs and only offers acknowledgment when an action is a
   expect(html).toContain('mesh.recipient_unknown');
 });
 
-it('limits navigation to available actions and keeps workspace and branch text inert', () => {
+it('keeps workspace and branch text inert', () => {
   const active = { agentId: 'node/one', path: '/repo/<img>', branch: 'https://example.test/branch', online: true, conversation: false };
   const columns = <BoardColumns board={board([
     task('live', 'claimed', { context: active }),
-    task('ended', 'done', { context: { ...active, online: false, branch: 'stopped' } }),
+    task('ended', 'review', { context: { ...active, online: false, branch: 'stopped' } }),
   ])} />;
   const html = renderToStaticMarkup(<BoardTaskNavigation.Provider value={{ files: () => true, conversation: () => true }}>{columns}</BoardTaskNavigation.Provider>);
   expect(html).toContain('/repo/&lt;img&gt;');
   expect(html).toContain('https://example.test/branch');
   expect(html).toContain('stopped');
   expect(html).not.toMatch(/<img|<a |Conversation|>History</);
-  expect(html.match(/aria-label="Files"/g)).toHaveLength(1);
 });
 
 it('shows the live owner state only on claimed cards', () => {
@@ -159,18 +158,8 @@ it('shows the live owner state only on claimed cards', () => {
   const review = task('review', 'review', { ownerState: 'idle' });
   const done = task('done', 'done', { ownerState: 'idle' });
   const html = renderToStaticMarkup(<BoardColumns board={board([claimed, review, done])} />);
-  expect(html.match(/class="kit-pill /g)).toHaveLength(1);
-  expect(html).toContain('kit-pill kit-tone-working');
-});
-
-it('gives all three context icons matching tooltips and accessible names', () => {
-  const context = { agentId: 'west/one', online: true, conversation: true, branch: 'main', path: '/repo' };
-  const columns = <BoardColumns board={board([task('1', 'claimed', { context })])} />;
-  const actions = { conversation: () => true, files: () => true, history: () => true };
-  const html = renderToStaticMarkup(<BoardTaskNavigation.Provider value={actions}>{columns}</BoardTaskNavigation.Provider>);
-  for (const label of ['Conversation', 'Files', 'History']) {
-    expect(html).toContain(`aria-label="${label}" title="${label}"`);
-  }
+  expect(html.match(/class="kit-word /g)).toHaveLength(1);
+  expect(html).toContain('kit-word flex-none kit-tone-working');
 });
 
 it('shows compact task metadata, the whole title up to its cut, and keeps the full title and paths available', () => {

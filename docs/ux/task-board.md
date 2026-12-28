@@ -21,29 +21,31 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   (`board.finish.v1`, t-6360, t-6432), Move to and a drop offer Mark done there too, and Send to review where the board has Review,
   each asked in the card's details; Archive stays the hub board's. Where that machine reads its cards for the window (`task.read.local.v1`, t-6381), a card there opens its details, read
   from that machine and read-only, for the owner and for a member with the project on it. The columns follow the board's own width, not the window's (t-4304): they are one row,
-  each 20rem wide (at least 280 px), growing to 28rem to share a wide board. The row has a themed horizontal scrollbar when the columns
+  each 15rem wide (at least 240 px; 20rem and 280 px before t-16326), growing to 28rem to share a wide board. The row has a themed horizontal scrollbar when the columns
   do not fit, snaps to a column's start, and fades the edge that has more (t-11729: before, the columns squeezed to 280 px and a cut-off
-  column gave no sign). Where one column and the 1.5rem of the row's padding do not fit, they are tabs with their counts, one column at a time,
+  column gave no sign). Where 20rem and the 1.5rem of the row's padding do not fit, they are tabs with their counts, one column at a time,
   as on a phone (t-5499; before t-11729, below two columns, which made 1280 px beside the sidebar one column at a time). The person widens or
-  narrows a column by its edge (a drag, or the arrow keys on the focused edge: Home and End for 280 px and 40rem, Enter or a double-click for
+  narrows a column by its edge (a drag, or the arrow keys on the focused edge: Home and End for 240 px and 40rem, Enter or a double-click for
   the usual width) and folds it from the chevron in its head; a folded column is a 2.75rem strip with its mark, count and name written
   downwards, which unfolds it on a press and still takes a dropped card. A column the whole board has nothing in starts folded (never To do,
-  whose head adds a task, and never because the filter hides its cards). Both are kept on this device for each board (`agora.board.lanes.v1`,
+  whose head adds a task, and never because the filter hides its cards). Blocked and Done start folded too (t-16326), and open by themselves
+  while a filter is in force or when a task in them is asked for; a choice the person made before stays. Both are kept on this device for each board (`agora.board.lanes.v1`,
   the last 40 boards); a phone-narrow window has neither. So a holder chip names its agent whole (`scripts/e2e-board-fit.mjs` measures it from 1000 to 1920 px, with
-  the sidebar open and closed; its check 3 fails on any holder name that is cut). Where the chips row is narrower than 16rem, the holder's state is its mark, its word in
-  the tooltip, instead of the pill (t-4477). Each column scrolls its own cards (t-5499). On a short phone the project controls and filter can scroll away to make room for a card. Other windows keep them in view
+  the sidebar open and closed; its check 3 fails on any holder name that is cut). The holder is two lines: the name, then the state's word and
+  the machine (t-16326). Each column scrolls its own cards (t-5499). On a short phone the project controls and filter can scroll away to make room for a card. Other windows keep them in view
   (lanes by agent or machine are one row as tall as the board, which scrolls sideways when they do not fit). A column shows 50 cards at a
   time with **Show more** at the end of its scroll, which adds 50 (`scripts/e2e-board-scroll.mjs` measures it at 1440, 1024 and a phone). Each card shows its whole plain-text title, cut
-  at 120 characters (t-4357), and gives the full title on hover. Select a card to outline it. With the title focused, Enter or Space moves focus into the card's
-  available actions.
+  at 120 characters (t-4357), and gives the full title on hover. A press on the title or the card opens the task's details and outlines the card; on a
+  board without details it selects the card, and Enter or Space on the title moves focus into its actions.
 - A board with no tasks says so ("No tasks yet") and how a task gets onto it (t-5393). A machine's own board (the project is on that
   machine only, ADR-0039) is written there, so this window cannot add to it: it says that the agents on that machine add the
   project's tasks and to ask one of them for a task. A shared board says that agents' tasks appear there, beside **Add task** where this window may add.
 - The compact metadata row shows the owner's avatar and name, the machine name and colour, the branch, and the workspace's
   last folder segment. Claimed cards also show the owner's live state. The full workspace path and branch are available on hover. **Conversation**, **Files**, and **History** are
-  labelled icon buttons when the corresponding context is available. The live context follows ownership changes. Ended agents and
+  in the card's **⋯** when the corresponding context is available (t-16326: a row of icons before). The live context follows ownership changes. Ended agents and
   offline machines keep their recorded context.
-- A card in Doing or Review whose holder is shown and on an online machine has a small **Open** button that opens that agent in one click;
+- A card in Doing or Review whose holder is shown and on an online machine has a small button beside its holder that opens that agent in one click (t-16326: an icon; an amber **Review** while that agent
+  waits for the person, and the card then has an amber frame, the only frame a card gets: urgent is a red mark in the card's first line);
   the card's details name the holder (avatar, name and live state) under **Held by**, with the same **Open**. Opening it, or the card
   menu's **Open its agent**, closes the board so the agent is in view (t-4142). A holder on a machine this person does not hold the
   project on is named as such, with no button.
@@ -112,9 +114,8 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   an agent signed in on a machine and offers **Add an agent** (Settings → Agents, Helper's suggested agents first); nothing is installed
   or started by it (decision 7). Screens: `docs/ux/screens/helper-picker-{dark,light}.png` and `helper-phone-picker-{dark,light}.png` (from
   `scripts/e2e-helper.mjs` with `AGORA_SCREENSHOTS`).
-- **Task numbers** (t-10886): every card shows its task's number (`t-6641`, the id agents, reports and messages name it by) at the end of
-  its actions row, after **Details**, so it never takes width from the title (t-10943: a five-digit number cost about half the cards a
-  title line at the 15rem column width); a board without Details shows it at the end of the title row. The details show it under their title: small, muted, in mono; a click copies it ("Copied t-6641" for a moment), never
+- **Task numbers** (t-10886): every card shows its task's number (`t-6641`, the id agents, reports and messages name it by) in
+  its first line, with the priority's mark, the claim's age and **⋯**, so it never takes width from the title (t-10943, t-16326). The details show it under their title: small, muted, in mono; a click copies it ("Copied t-6641" for a moment), never
   selecting or choosing the card. A card the board has not recorded yet (`local:`) shows none. The details still open with the keyboard
   on Close, not on the number. In the command palette a query that is a
   task's number ("t-6641", "6641", "#6641") lists "Open t-6641: <title>" first, the exact number before the numbers it begins (at most

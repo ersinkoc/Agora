@@ -88,7 +88,7 @@ describe('an emoji is whole and any other hidden character shows as its code', (
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);
     act(() => root.render(<BoardEditContext.Provider value={{ read } as unknown as BoardEditApi}><BoardColumns board={board(tasks)} /></BoardEditContext.Provider>));
-    act(() => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Details')?.click());
+    act(() => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Details for'))?.click());
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     const dialog = document.querySelector('[data-board-task-dialog]');
     expect(dialog?.textContent?.split(SHOWN).length).toBe(3);

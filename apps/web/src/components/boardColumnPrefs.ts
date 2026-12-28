@@ -1,6 +1,6 @@
 // t-11729 (the maintainer, 2026-12-20: "the columns are very narrow and the cards cramped"): how wide each lane of a board is and whether
-// it is folded, as the person left it, kept on this device per board and lane. A lane without a choice is 20rem wide, and an empty column
-// starts folded (a slim strip with its name and count), until the person unfolds it.
+// it is folded, as the person left it, kept on this device per board and lane. A lane without a choice is 15rem wide, and an empty column,
+// Blocked and Done start folded (a slim strip with its name and count), until the person unfolds it.
 import { useCallback, useEffect, useState } from 'react';
 
 export interface LanePref {
@@ -14,10 +14,12 @@ type BoardPrefs = Readonly<Record<string, LanePref>>;
 const KEY = 'agora.board.lanes.v1';
 /** Boards kept: the ones used last, so the list cannot grow without end. */
 export const BOARDS_KEPT = 40;
-/** A lane's width without a choice, its least (280 px at 16 px, the board's pixel minimum) and its most, in rem (the page's own rem, so
+/** A lane's width without a choice, its least (240 px at 16 px, the board's pixel minimum) and its most, in rem (the page's own rem, so
  *  large text widens them too). */
-export const LANE_REM = 20;
-export const LANE_MIN_REM = 17.5;
+export const LANE_REM = 15;
+/** A board narrower than one column of this shows its columns as tabs: a single 15rem column beside a cut one reads worse than a tab. */
+export const TABS_REM = 20;
+export const LANE_MIN_REM = 15;
 export const LANE_MAX_REM = 40;
 /** One arrow key's step when the person widens a lane from the keyboard, in CSS pixels. */
 export const LANE_STEP_PX = 32;

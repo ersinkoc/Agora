@@ -2,7 +2,7 @@
 
 Open **Projects**, choose a project and select **Tasks** in the web window. In the terminal client, select an agent
 from the project and press `b`, or open the board from Ctrl-K. An agent reads the same project's tasks through
-its mesh tool `task_list`. Use a task's ID when you refer to it in a tool call. Each card shows its ID (`t-6641`) beside **Details** (or after its title on a board without it);
+its mesh tool `task_list`. Use a task's ID when you refer to it in a tool call. Each card shows its ID (`t-6641`) in its first line;
 click it to copy it, and type it (or only its digits) in the filter to find the task. In the command palette (Ctrl K) the number
 opens the task's details in Projects from anywhere in the window, and so does a click on a task's number written in Team chat, an
 agent's reply or a task's details. Use `agora manual mesh` for tool arguments.
@@ -152,6 +152,9 @@ appear. With **Changes** open, or while an agent starts, receives input or produ
 
 ## Cards and controls
 
+**Blocked** and **Done** start as narrow strips with their counts. Click a strip to open the column; the window remembers it.
+A red mark in a card's first line means urgent. An amber frame means the card's agent waits for you: **Review** opens that agent.
+
 A web card shows its title, assigned agent, and available machine, branch and workspace information. A claimed
 card can show the agent's current state and **Does not ask**. The folder chip shows the last segment, with the
 full path on hover. A subtask links to its parent, and the held-files count expands to show paths. The terminal
@@ -185,20 +188,20 @@ Only the owner can stop a flow from the terminal client’s board.
 At the confirmation, press `y` to stop or any other key to cancel.
 
 Where a shared task has a recorded assignment, the card uses the machine, workspace and branch captured when it
-was assigned. **Conversation** opens the saved conversation read-only, **Files** opens the recorded workspace, and
+was assigned. In the card's **⋯**, **Conversation** opens the saved conversation read-only, **Files** opens the recorded workspace, and
 **History** opens Git history starting at the recorded commit, where those facts are available and the machine can
 still resolve them. A return to Backlog keeps the recorded assignment until another takes its place. Without a
 recorded assignment, a web card can offer the current owner's workspace and live context.
 
 | Action | Web | Terminal client |
 | --- | --- | --- |
-| Open and select | **Projects** → project → **Tasks**. Click the card, or focus its title with Tab and press Enter or Space to select it and focus its actions. | `b` from the agent list, then ↑/↓ or `k`/`j`. |
+| Open and select | **Projects** → project → **Tasks**. Click the card, or focus its title with Tab and press Enter or Space, to open its details. On a board without details this selects the card and focuses its actions. | `b` from the agent list, then ↑/↓ or `k`/`j`. |
 | Find and group | Type in the filter (a task's number, as `t-6641` or `6641`, finds it too) or choose an agent or a label; machine, role and priority are in **⋯**. **Order** is Added, Newest or A–Z. **Columns by** is Stage, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. `/` filters by a task's number, title, label, agent or machine (Enter keeps it, Esc clears it). Each card ends with its number. |
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens project settings. |
-| Details | **Details** reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. Press `t` to take back an assignment. On a shared board, the owner can also use `t` to return a card the flow blocked to **To do**. Confirm with `y`. |
+| Details | Click the card or its title, or choose **Details** in its **⋯**. It reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. Press `t` to take back an assignment. On a shared board, the owner can also use `t` to return a card the flow blocked to **To do**. Confirm with `y`. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |
 | Review | **Read report**, then **Accept** or **Return to Backlog**. The boxes and **Accept N…** accept several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. Space chooses several, `A` accepts them. |
-| Open recorded context | **Conversation**, **Files**, **History** icons. | `c`, `f`, `h`, respectively. |
+| Open recorded context | **Conversation**, **Files**, **History** in the card's **⋯**. | `c`, `f`, `h`, respectively. |
 | Close the board | On the **Tasks** page, switch tabs or open another page. If the board is in a dialog, press Esc or use its close button. | `q` or Esc. |
 
 Machine grouping appears only when the project spans at least two machines. Grouping and filters change your view of the same tasks.
@@ -223,7 +226,7 @@ Machine grouping appears only when the project spans at least two machines. Grou
 ## Edit a shared board
 
 The owner can choose **Add task** and enter a title, description, priority, labels, and dependencies. A label goes on its
-own line. Choose **Details** on a card to read its description, dependencies, and recent task history. A member with project
+own line. Click a card to read its description, dependencies, and recent task history. A member with project
 access who sees no tasks on the board can choose **Find task** on the empty board and enter a task ID to read that task. The owner can edit an open task, move it up or down in Backlog, or archive an open or finished
 task. The default **Task order** puts ranked tasks first and then orders by priority. Use the priority and label filters to
 narrow the list.

@@ -35,7 +35,7 @@ let root: Root;
 const was = { ro: globalThis.ResizeObserver, rect: HTMLElement.prototype.getBoundingClientRect };
 beforeEach(() => {
   setLanguage('en');
-  document.documentElement.style.setProperty('--board-column-min', '280px');
+  document.documentElement.style.setProperty('--board-column-min', '240px');
   width = 1100;
   globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver;
   HTMLElement.prototype.getBoundingClientRect = function () { return { width, height: 600, top: 0, left: 0, right: width, bottom: 600, x: 0, y: 0, toJSON() {} } as DOMRect; };
@@ -64,8 +64,8 @@ describe('the Board scrolls each column independently (t-5499)', () => {
     expect(classes(lanes).filter(c => /^overflow-(y-)?auto$/.test(c))).toEqual([]);
     const sections = [...host.querySelectorAll('[data-column]')];
     expect(sections.map(s => s.getAttribute('data-column'))).toEqual(['backlog', 'doing', 'blocked', 'done']);
-    // t-11729: the empty Blocked column is folded to a strip that unfolds it.
-    expect(sections.filter(s => s.hasAttribute('data-folded')).map(s => s.getAttribute('data-column'))).toEqual(['blocked']);
+    // t-11729: Blocked and Done start as strips that unfold (t-16326).
+    expect(sections.filter(s => s.hasAttribute('data-folded')).map(s => s.getAttribute('data-column'))).toEqual(['blocked', 'done']);
     for (const section of sections.filter(s => !s.hasAttribute('data-folded'))) {
       expect(classes(section)).toEqual(expect.arrayContaining(['flex', 'flex-col', 'min-h-0']));
       // The head stays (it is outside the scroll and does not shrink); the cards are inside it.
@@ -95,7 +95,7 @@ describe('the Board scrolls each column independently (t-5499)', () => {
   });
 
   it('shows the columns as tabs where one does not fit, from the board\'s own width', () => {
-    // t-11729: one 20rem column and the row's padding (1.5rem at 16 px) fit at exactly 344 px; wider, the columns scroll sideways.
+    // t-11729: a 20rem width and the row's padding (1.5rem at 16 px) fit at exactly 344 px; wider, the columns scroll sideways.
     act(() => root.render(<BoardColumns board={board([...many(2, 'open'), ...many(1, 'claimed'), ...many(1, 'done')])} />));
     layOut(720);
     expect(tabs()).toEqual([]);
@@ -138,7 +138,7 @@ describe('the Board scrolls each column independently (t-5499)', () => {
     expect(sections.length).toBeGreaterThan(1);
     for (const section of sections) {
       expect(classes(section)).toContain('min-w-[var(--board-column-min)]');
-      expect((section as HTMLElement).style.flex).toBe('1 0 20rem');
+      expect((section as HTMLElement).style.flex).toBe('1 0 15rem');
       expect(classes(section.querySelector(':scope > [data-lane-scroll]'))).toContain('overflow-y-auto');
     }
   });

@@ -41,7 +41,7 @@ const dialog = () => document.body.querySelector<HTMLElement>('[data-board-task-
 describe("a board card's holder", () => {
   it('opens from the card in one click, and the board makes way', () => {
     const { open, onNavigate } = draw(held());
-    expect(cardOpen()?.textContent).toBe('Open');
+    expect(cardOpen()?.getAttribute('title')).toBe(cardOpen()?.getAttribute('aria-label'));
     act(() => cardOpen()?.click());
     expect(open).toHaveBeenCalledWith('n/a');
     expect(onNavigate).toHaveBeenCalledTimes(1);

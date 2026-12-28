@@ -83,6 +83,7 @@ try {
   let compact = false;
   let holds = 0;
   const reset = async () => {
+    await page.evaluate(() => localStorage.clear());
     await page.goto(`http://127.0.0.1:${port}/__board_drag${compact ? "?tabs" : ""}`);
     await page.locator('[data-task-id="one"]').waitFor();
     if (compact || page.viewportSize().width < 400) await tab('backlog').waitFor();
@@ -90,6 +91,8 @@ try {
   const tab = column => page.locator(`[data-lane-tab="${column}"]`);
   const lane = column => page.locator(`[data-column="${column}"]`);
   const card = id => page.locator(`[data-task-id="${id}"]`);
+  // Blocked and Done start as strips (t-16326); a drop on a strip still counts, but a card in one is dragged only once it is open.
+  const unfold = async (column) => { const strip = lane(column).locator('[data-lane-unfold]'); if (await strip.count()) await strip.click(); };
   const point = async (loc, offset = 0.5) => {
     const box = await loc.boundingBox();
     assert.ok(box);
@@ -161,6 +164,7 @@ try {
         await drag('next', 'todo', 'backlog');
         assert.deepEqual(await commands(), [['edit', { change: { taskId: 'next', stage: 0 } }]]);
         await reset();
+        await unfold('blocked');
         await drag('waiting', 'blocked', 'doing', { refused: true });
         await page.getByRole('status').filter({ hasText: 'can’t move' }).waitFor();
         assert.deepEqual(await commands(), []);
@@ -176,7 +180,7 @@ try {
         await page.keyboard.press('Escape');
         // Reopen, from the keyboard's Move to.
         await reset();
-        if (await tab('done').count()) await tab('done').click();
+        if (await tab('done').count()) await tab('done').click(); else await unfold('done');
         await card('done').locator('[data-task-select]').press('Shift+F10');
         await page.getByText('Move to', { exact: true }).click();
         await page.getByRole('menuitem').filter({ hasText: 'reopen' }).filter({ hasText: 'To do' }).click();

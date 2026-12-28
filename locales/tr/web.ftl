@@ -4819,6 +4819,8 @@ board-task-edit = Görevi düzenle
 board-task-save = Değişiklikleri kaydet
 board-task-details = Ayrıntılar
 # t-4142: a card's holder opens in one click, from the card and from its details.
+board-card-answer = İncele
+board-card-answer-for = İncele: { $agent } ne istiyor
 board-card-open-holder = Aç
 board-card-open-holder-for = Aç: { $agent }
 board-task-holder = Üstlenen

@@ -13,6 +13,7 @@ import { COLUMN_PAGE } from './boardColumns';
 import { BoardEditContext } from './boardContexts';
 import { TeamContext, type TeamSource } from './teamSource';
 import { BoardColumns } from './BoardBody';
+import { saveLanePrefs } from './boardColumnPrefs';
 import { BoardTaskNavigation } from './boardTaskNavigation';
 
 // ADR-0096 decision 6: the board's own chores (filter, sort, group), plain code over the board's data in this window; nothing is sent.
@@ -83,7 +84,8 @@ describe('the chores', () => {
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+// Done starts folded (t-16326); these tests count the cards of every column.
+beforeEach(() => { setLanguage('en'); for (const key of ['hub:p', 'hub:q']) saveLanePrefs(key, { 'col:done': { fold: false } }); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 describe('ADR-0155 roles on the Board', () => {
@@ -251,10 +253,12 @@ it('selects and focuses a hidden parent, and lets keyboard activation enter its 
   expect(title.getAttribute('aria-pressed')).toBe('true');
   expect(document.activeElement).toBe(title);
   act(() => title.click());
-  const files = host.querySelector<HTMLButtonElement>('button[aria-label=Files]')!;
-  expect(document.activeElement).toBe(files);
+  // A card with no action of its own: the keyboard goes to its ⋯, where Files is (t-16326).
+  const more = host.querySelector<HTMLButtonElement>('[data-task-id="p/2"] [aria-haspopup=menu]')!;
+  expect(document.activeElement).toBe(more);
+  act(() => more.click());
   expect(opens).toBe(0);
-  act(() => files.click());
+  act(() => [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find((b) => b.textContent === 'Files')!.click());
   expect(opens).toBe(1);
 });
 

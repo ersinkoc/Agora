@@ -283,6 +283,10 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, order
   // head adds a task, never does; a phone-narrow window keeps its own layout, without folds or widths.
   const framed = !narrow;
   const used = new Set(tasks.map(task => columnOf(task, todo)));
+  // t-16326: Blocked and Done start as strips too, so the columns where work moves have the room. Not while the person looks for a task
+  // (a filter, or a parent just opened). Neither can hide a card that waits for them: nobody holds an open or a done task.
+  const foldsAtFirst = (lane: Lane) => lane.by === 'column' && lane.column !== 'todo' && (!used.has(lane.column)
+    || (lane.column === 'blocked' || lane.column === 'done') && !filtering(activeQuery) && !lane.cards.some(card => card.id === reveal?.id));
   const tabLane = tabbed ? lanes.find(lane => lane.id === laneTab) ?? lanes.find(lane => lane.total > 0) ?? lanes[0] : undefined;
   const tabId = (lane: Lane) => `${headingPrefix}-tab-${lane.id}`;
   const panelId = `${headingPrefix}-panel`;
@@ -315,12 +319,12 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, order
           const dropping = drag.view?.allowed && lane.by === 'column' && drag.view.target?.column === lane.column ? 'ring-2 ring-accent' : '';
           // t-11729: a folded lane (the person's fold, or an empty column nobody unfolded) is a strip with its name and count; it still
           // takes a dropped card (its `data-column`). A phone's tab is never folded.
-          if (!tabLane && framed && isFolded(pref, lane.by === 'column' && lane.column !== 'todo' && !used.has(lane.column))) {
+          if (!tabLane && framed && isFolded(pref, foldsAtFirst(lane))) {
             const look = laneLook(lane);
             return <section key={lane.id} aria-label={visible(laneName(lane))} data-lane-frame="" data-folded=""
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
-              style={laneStyle(true, undefined)} className={`flex min-h-0 flex-col rounded-m border border-edge ${dropping}`}>
+              style={laneStyle(true, undefined)} className={`kit-tone-${look.tone} flex min-h-0 flex-col rounded-m border border-edge ${dropping}`}>
               <FoldedLane name={visible(laneName(lane))} count={lane.total} icon={look.icon} tone={look.tone} onUnfold={() => setLanePref(lane.id, { ...pref, fold: false })} />
             </section>;
           }
@@ -330,7 +334,7 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, order
               data-column={lane.by === 'column' ? lane.column : undefined} data-lane-frame={tabLane || !framed ? undefined : ''}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
               style={tabLane || !framed ? undefined : laneStyle(false, pref?.width)}
-              className={`flex min-h-0 ${tabLane ? 'min-w-0' : 'relative min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-edge p-2 ${!tabLane && !framed ? 'flex-[1_0_16rem]' : ''} ${dropping}`}>
+              className={`kit-tone-${laneLook(lane).tone} flex min-h-0 ${tabLane ? 'min-w-0' : 'relative min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-edge p-2 ${!tabLane && !framed ? 'flex-[1_0_16rem]' : ''} ${dropping}`}>
               {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} onAdd={lane.by === 'column' && lane.column === 'todo' ? addTodo : undefined}
                 action={lane === reviewLane ? batch.head : undefined} onFold={framed ? () => setLanePref(lane.id, { ...pref, fold: true }) : undefined} />}
               {!tabLane && framed && <LaneEdge name={visible(laneName(lane))} width={pref?.width} onWidth={(width) => setLanePref(lane.id, { ...pref, width })} />}
@@ -347,7 +351,7 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, order
                   const position = found < 0 ? undefined : found;
                   const target = drag.view?.allowed === 'place' ? drag.view.target : undefined;
                   return <Card key={task.id} task={task} at={columnOf(task, todo)} projectId={board.projectId} writer={board.writer?.id} writerName={board.writer?.name} flowKey={flowKeyOf(board)} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
-                  stale={taskIsStale(task, now)} choose={batch.chooseFor(task.id)} statusOf={statusOf}
+                  now={now} stale={taskIsStale(task, now)} choose={batch.chooseFor(task.id)} statusOf={statusOf}
                   onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
                     ? trigger => setDialog({ task: task.id, trigger }) : undefined}
                   onGiveBack={moveRights.stage && !api?.away && blockedByFlow(task) ? () => {

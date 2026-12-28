@@ -7,7 +7,7 @@ import { LANE_MAX_REM, LANE_MIN_REM, LANE_REM, LANE_STEP_PX, clampLaneWidth } fr
 
 const rem = (): number => (typeof document === 'undefined' ? 16 : parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
 
-/** A lane's flex: its own width when the person set one; else 20rem that may grow to 28rem to fill a wide board; a fold is a strip. */
+/** A lane's flex: its own width when the person set one; else 15rem that may grow to 28rem to fill a wide board; a fold is a strip. */
 export function laneStyle(folded: boolean, width: number | undefined): CSSProperties {
   if (folded) return { flex: '0 0 2.75rem', width: '2.75rem' };
   if (width !== undefined) return { flex: `0 0 ${width}px`, width };
@@ -87,6 +87,7 @@ export function FoldedLane({ name, count, icon, tone, onUnfold, extra }: { name:
     <span aria-hidden className="kit-chip size-6!"><Icon name={icon} className="size-3.5" /></span>
     <span className="board-lane-strip__name" dir="auto">{name}</span>{' '}
     <span className="board-lane-strip__count tabular-nums">{count}</span>
+    <Icon name="chevron" className="board-lane-strip__open size-4 rtl:rotate-180" />
     {extra}
   </button>;
 }

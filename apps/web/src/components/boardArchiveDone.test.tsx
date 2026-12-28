@@ -8,6 +8,7 @@ import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardEditContext } from './boardContexts';
 import { BoardColumns } from './BoardBody';
 import { archivableDone } from './ArchiveDone';
+import { saveLanePrefs } from './boardColumnPrefs';
 
 // t-7127: "Archive all Done" at the head of the Done column, for the owner of a shared board.
 const task = (id: string, status: BoardTaskModel['status'] = 'done', extra: Partial<BoardTaskModel> = {}): BoardTaskModel =>
@@ -16,7 +17,7 @@ const board = (tasks: BoardTaskModel[], extra: Partial<BoardModel> = {}): BoardM
 
 let host: HTMLDivElement;
 let root: Root;
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); setLanguage('en'); /* Done starts folded (t-16326) */ saveLanePrefs('hub:p', { 'col:done': { fold: false } }); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 const render = (model: BoardModel, api?: BoardEditApi) =>

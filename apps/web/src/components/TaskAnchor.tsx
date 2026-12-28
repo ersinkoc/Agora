@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type MouseEventHandler } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { EarlierChatPage } from '../net/chat';
@@ -8,8 +8,7 @@ import type { BoardTaskModel } from '../net/view';
 import { EarlierChat } from './EarlierChat';
 import { FilesDialog } from './FilesDialog';
 import { HistoryDialog } from './HistoryDialog';
-import { Button } from './kit';
-import { Icon } from './Icon';
+import type { MenuItem } from '../layout/Menu';
 import type { TaskContextAction } from './boardTaskNavigation';
 
 export const TaskAnchorAccess = createContext<{
@@ -18,26 +17,19 @@ export const TaskAnchorAccess = createContext<{
   history: (agent: AgentTileModel, head: string) => Promise<CommitItem[]>;
 } | undefined>(undefined);
 
-const ACTION_ICON = { conversation: 'chat', files: 'folder', history: 'history' } as const;
 const ACTION_LABEL = { conversation: 'chat-log', files: 'console-files', history: 'console-history' } as const;
 
-export function TaskContextButton({ action, onClick }: { action: TaskContextAction; onClick: MouseEventHandler<HTMLButtonElement> }) {
-  const label = t(ACTION_LABEL[action]);
-  return <Button variant="ghost" size="sm" className="size-8 p-0! pointer-coarse:size-11" aria-label={label} title={label} onClick={onClick}>
-    <Icon name={ACTION_ICON[action]} className="size-4" />
-  </Button>;
-}
+/** A recorded assignment's Conversation, Files and History (t-16326: in the card's ⋯, no longer a row of icons on it): the menu's items, and
+ *  what the card draws for them: the dialog that is open, or that the recorded place cannot be reached. `trigger` gets the focus back. */
+export function useTaskAnchor(task: BoardTaskModel, trigger: () => HTMLElement | null): { items: MenuItem[]; view: ReactNode } {
 
-export function TaskAnchor({ context, task }: {
-  context: NonNullable<BoardTaskModel['context']>;
-  task: BoardTaskModel;
-}) {
   const access = useContext(TaskAnchorAccess);
   const [detail, setDetail] = useState<{ action: 'conversation'; load: (before: number) => Promise<EarlierChatPage>; trigger: HTMLElement }
     | { action: 'files'; files: WorkspaceFiles; agent: AgentTileModel; trigger: HTMLElement }
     | { action: 'history'; load: () => Promise<CommitItem[]>; agent: AgentTileModel; trigger: HTMLElement }>();
-  const anchor = context.anchor;
-  if (!anchor) return null;
+  const context = task.context;
+  const anchor = context?.anchor;
+  if (!context || !anchor) return { items: [], view: null };
   const close = () => setDetail(undefined);
   const unavailable = t('board-anchor-unavailable');
   const agent: AgentTileModel = {
@@ -51,24 +43,24 @@ export function TaskAnchor({ context, task }: {
     state: 'unknown',
     preview: '',
   };
-  return <>
-    {access && context.online ? <>
-      {context.conversation && anchor.conversationId && <TaskContextButton action="conversation" onClick={event => {
-        const id = anchor.conversationId;
-        if (!id) return;
-        const local = context.agentId.slice(anchor.node.length + 1);
-        setDetail({ action: 'conversation', trigger: event.currentTarget, load: before => access.conversation(anchor.node, local, id, before) });
-      }} />}
-      {anchor.workspaceRef && <TaskContextButton action="files" onClick={event => {
-        const files = access.files(agent);
-        if (files) setDetail({ action: 'files', files, agent, trigger: event.currentTarget });
-      }} />}
-      {anchor.workspaceRef && anchor.head && <TaskContextButton action="history" onClick={event => {
-        setDetail({ action: 'history', agent, trigger: event.currentTarget, load: () => access.history(agent, anchor.head) });
-      }} />}
-    </> : <span className="text-caption text-muted">{unavailable}</span>}
+  const reachable = !!access && context.online;
+  const item = (action: TaskContextAction, open: (from: HTMLElement) => void): MenuItem => ({ label: t(ACTION_LABEL[action]), run: () => { const from = trigger(); if (from) open(from); } });
+  const id = anchor.conversationId;
+  const items = !reachable ? [] : [
+    ...(context.conversation && id ? [item('conversation', from => {
+      const local = context.agentId.slice(anchor.node.length + 1);
+      setDetail({ action: 'conversation', trigger: from, load: before => access.conversation(anchor.node, local, id, before) });
+    })] : []),
+    ...(anchor.workspaceRef ? [item('files', from => {
+      const files = access.files(agent);
+      if (files) setDetail({ action: 'files', files, agent, trigger: from });
+    })] : []),
+    ...(anchor.workspaceRef && anchor.head ? [item('history', from => setDetail({ action: 'history', agent, trigger: from, load: () => access.history(agent, anchor.head) }))] : []),
+  ];
+  return { items, view: <>
+    {!reachable && <span className="text-caption text-muted">{unavailable}</span>}
     {detail?.action === 'conversation' && <EarlierChat title={t('board-anchor-conversation')} load={detail.load} trigger={detail.trigger} close={close} />}
     {detail?.action === 'files' && <FilesDialog agent={detail.agent} files={detail.files} onClose={close} returnFocus={detail.trigger} />}
     {detail?.action === 'history' && <HistoryDialog agent={detail.agent} load={detail.load} onClose={close} returnFocus={detail.trigger} unavailable={unavailable} />}
-  </>;
+  </> };
 }

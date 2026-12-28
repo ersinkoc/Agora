@@ -74,11 +74,13 @@ try {
   const col = id => dialog.locator(`[data-column="${id}"]`);
   await col('backlog').getByText('Write the release notes', { exact: true }).waitFor();
   await col('doing').getByText('Port the parser to the new API').waitFor();
+  // Done starts as a strip with its count (t-16326).
+  await col('done').locator('[data-lane-unfold]').click();
   await col('done').getByText('Fix the flaky test').waitFor();
   assert.equal(await dialog.locator('[data-task-id][data-selected]').count(), 0, 'cards start without a selection ring');
   assert.equal(await dialog.getByRole('radio', { name: 'Machine', exact: true }).count(), 0, 'a one-machine board does not offer machine grouping');
-  assert.equal(await col('doing').locator('.kit-pill').count(), 1);
-  assert.equal(await col('done').locator('.kit-pill').count(), 0);
+  assert.equal(await col('doing').locator('[data-board-holder] .kit-word').count(), 1);
+  assert.equal(await col('done').locator('[data-board-holder] .kit-word').count(), 0);
 
   const screenshots = process.env.AGORA_SCREENSHOTS;
   if (screenshots) {
@@ -105,22 +107,27 @@ try {
   await claimed.getByText('src/parser.rs').waitFor();
   await held.click();
 
-  const title = claimed.getByRole('button', { name: 'Port the parser to the new API', exact: true });
-  const firstAction = claimed.locator('[role=group][aria-label="Task actions"] button').first();
-  for (const label of ['Files', 'History']) {
-    assert.equal(await claimed.getByRole('button', { name: label, exact: true }).getAttribute('title'), label);
-  }
+  const title = claimed.locator('[data-task-select]');
+  // t-16326: Files and History are in the card's menu.
+  const more = claimed.locator('.board-card__head [aria-haspopup=menu]');
+  await more.click();
+  for (const label of ['Files', 'History']) await page.getByRole('menuitem', { name: label, exact: true }).waitFor();
+  await page.keyboard.press('Escape');
   for (const key of ['Enter', 'Space']) {
     await title.focus();
     await title.press(key);
-    assert.equal(await title.getAttribute('aria-pressed'), 'true');
-    assert.equal(await firstAction.evaluate(el => el === document.activeElement), true);
+    // The title opens the task's details, and closing them gives the focus back.
+    await page.locator('[data-board-task-dialog]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-board-task-dialog]').waitFor({ state: 'detached' });
+    assert.equal(await title.evaluate(el => el === document.activeElement), true);
   }
-  await col('backlog').getByRole('button', { name: 'Write the release notes', exact: true }).click();
-  assert.equal(await title.getAttribute('aria-pressed'), 'false');
+  await col('backlog').getByRole('button', { name: 'Details for Write the release notes', exact: true }).click();
+  await page.locator('[data-board-task-dialog]').waitFor();
+  await page.keyboard.press('Escape');
   assert.equal(await col('backlog').locator('[data-task-id][data-selected]').count(), 1);
 
-  // ADR-0163: the columns are one row, each at least `--board-column-min` (280 px) wide, that scrolls sideways inside the board when they do
+  // ADR-0163: the columns are one row, each at least `--board-column-min` (240 px) wide, that scrolls sideways inside the board when they do
   // not all fit; only where one column and the row's 1.5rem padding do not fit (t-11729: two, before), or on a phone-narrow window, is each
   // column a tab, whose cards scroll by themselves. A column the whole board has nothing in starts folded, a 2.75rem strip saying 0. The page never
   // scrolls sideways. Checked by the board's own width: at the window's size here, then at 720 and 800 px, where the window takes its

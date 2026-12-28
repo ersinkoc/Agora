@@ -606,9 +606,9 @@ describe('giving a card back to its flow', () => {
   const read = async () => ({ history: [] });
 
   it.each([
-    ['en', 0, 'Give back to the flow', 'Details'],
-    ['tr', STAGE_TODO, 'Akışa geri ver', 'Ayrıntılar'],
-  ] as const)('sends To do from both places even at the same stage (%s)', async (language, stage, label, details) => {
+    ['en', 0, 'Give back to the flow'],
+    ['tr', STAGE_TODO, 'Akışa geri ver'],
+  ] as const)('sends To do from both places even at the same stage (%s)', async (language, stage, label) => {
     setLanguage(language);
     const edit = vi.fn(async () => {});
     const card = { ...task, fields: { ...fields, stage }, flowRun: stage ? undefined : task.flowRun };
@@ -626,7 +626,7 @@ describe('giving a card back to its flow', () => {
     };
     const row = host.querySelector('[data-task-id="p/t3"]')!;
     await press(row);
-    await act(async () => Array.from(row.querySelectorAll('button')).find(b => b.textContent === details)!.click());
+    await act(async () => row.querySelector<HTMLButtonElement>('[data-task-select]')!.click());
     await press(document.querySelector('[data-board-task-dialog] [data-flow-section]')!);
   });
 

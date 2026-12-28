@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-// t-4477 (R6-3): a board card's holder chip names its agent at every column width. The chip carries the state twice, as a pill and as a
-// mark; app.css (`.board-chips`, a size container) shows the pill on a wide card and the mark on a narrow one, so the name keeps the room.
-// The widths themselves are measured in a browser by scripts/e2e-board-fit.mjs (check 3); here: the parts are there and say the same.
+// t-4477 (R6-3), t-16326: who holds a card is named in two lines: the name, which keeps the room, then its state's word and its machine.
+// The widths themselves are measured in a browser by scripts/e2e-board-fit.mjs (check 3).
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardColumns } from './BoardBody';
+import { AgentMenuContext } from './agentMenu';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -29,20 +29,23 @@ describe("a board card's holder chip (t-4477)", () => {
   it('sits in the measured chips row and names the agent, with its whole name as the tooltip', () => {
     act(() => root.render(<BoardColumns board={boardOf(task())} />));
     expect(chip()?.closest('.board-chips')).not.toBeNull();
-    expect(chip()?.querySelector('span[title]')?.getAttribute('title')).toBe('claude · amber');
+    expect(chip()?.querySelector('b[title]')?.getAttribute('title')).toBe('claude · amber');
   });
 
-  it('carries the state as a pill and as a mark that says the same word', () => {
-    act(() => root.render(<BoardColumns board={boardOf(task())} />));
-    const word = t('state-needs-you');
-    expect(chip()?.querySelector('.board-holder__pill')?.textContent).toContain(word);
-    const mark = chip()?.querySelector('.board-holder__mark .kit-mark');
-    expect(mark?.getAttribute('title')).toBe(word);
-    expect(mark?.querySelector('.sr-only')?.textContent).toBe(word);
+  it('says the state in a word under the name, frames the card that needs the person, and Review opens its agent (t-16326)', () => {
+    const open = vi.fn();
+    const held = task({ context: { agentId: 'n/a', path: '/w', branch: '', online: true, conversation: true } });
+    act(() => root.render(<AgentMenuContext.Provider value={{ open } as never}><BoardColumns board={boardOf(held)} /></AgentMenuContext.Provider>));
+    expect(chip()?.querySelector('.kit-word')?.textContent).toBe(t('state-needs-you'));
+    expect(host.querySelector('[data-task-id="p/t1"]')?.classList.contains('board-card--needs')).toBe(true);
+    act(() => chip()?.querySelector<HTMLButtonElement>('[data-board-answer]')?.click());
+    expect(open).toHaveBeenCalledWith('n/a');
+    act(() => root.render(<BoardColumns board={boardOf(task({ ownerState: 'working' }))} />));
+    expect(host.querySelector('.board-card--needs, [data-board-answer]')).toBeNull();
   });
 
   it('draws no state for a task that is not being worked on', () => {
     act(() => root.render(<BoardColumns board={boardOf(task({ status: 'review' }))} />));
-    expect(chip()?.querySelector('.board-holder__pill, .board-holder__mark')).toBeNull();
+    expect(chip()?.querySelector('.kit-word')).toBeNull();
   });
 });

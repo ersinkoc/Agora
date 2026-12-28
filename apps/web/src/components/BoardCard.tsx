@@ -11,10 +11,10 @@ import { dropFor, type BoardMove, type BoardMoveRights } from './boardMoves';
 import { GiveButton } from './GiveTask';
 import { giveAsk, giveTaskOf } from '../net/give';
 import { Icon } from './Icon';
-import { AgentAvatar, Button, RoleBadge, StatusMark, StatusPill, Tag } from './kit';
+import { AgentAvatar, Button, Priority, RoleBadge, Tag, stateTone } from './kit';
 import { StateAvatar } from './StateAvatar';
 import { useAgentRoles } from './useAgentRole';
-import { TaskAnchor, TaskContextButton } from './TaskAnchor';
+import { useTaskAnchor } from './TaskAnchor';
 import { defaultMachineColour, machineColourVar, type MachineColour } from '../net/machineColour';
 import { BoardHandoffs } from './BoardHandoffs';
 import { BoardReview, type ReviewAsk } from './BoardReview';
@@ -25,26 +25,16 @@ import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { FlowCardStep, GiveBackToFlow, FlowNoteFold, FlowRunLine, StopTaskFlow } from '../flows/FlowBoard';
 import { blockedByFlow } from '../flows/flow';
-import { priorityKey, waitsForReview } from '../net/boardEdit';
+import { waitsForReview } from '../net/boardEdit';
 import { openableHolder } from './BoardTaskDetails';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 import { contextMenu, mergeHandlers } from '../layout/ContextMenu';
-import type { MenuItem } from '../layout/Menu';
+import { Menu, type MenuItem } from '../layout/Menu';
+import { agoShort } from '../net/time';
 import { AgentMenuContext } from './agentMenu';
 
 const CONTEXT_ACTIONS: readonly TaskContextAction[] = ['conversation', 'files', 'history'];
 const CONTEXT_LABEL = { conversation: 'chat-log', files: 'console-files', history: 'console-history' } as const;
-
-function OwnerActions({ task, projectId, onNavigate }: { task: BoardTaskModel; projectId: string; onNavigate?: () => void }) {
-  const actions = useContext(BoardTaskNavigation);
-  const context = task.context;
-  if (!context) return null;
-  if (context.anchor) return <TaskAnchor context={context} task={task} />;
-  return CONTEXT_ACTIONS.map(action => actions[action] && canOpenTaskContext(context, action) &&
-    <TaskContextButton key={action} action={action} onClick={() => {
-      if (actions[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.();
-    }} />);
-}
 
 export function MachineDot({ id, colours }: { id: string; colours: ReadonlyMap<string, MachineColour> }) {
   return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: machineColourVar(colours.get(id) ?? defaultMachineColour(id)) }} />;
@@ -56,29 +46,34 @@ const awayAs = (roles: ReadonlyMap<string, AgentRoleV>, id: string | undefined, 
   return v && v.role === role ? v.away : undefined;
 };
 
-function TaskChips({ task, colours }: { task: BoardCard; colours: ReadonlyMap<string, MachineColour> }) {
+function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: ReadonlyMap<string, MachineColour>; onOpen?: () => void }) {
   const roles = useAgentRoles();
   const folder = task.context?.path;
   const branch = task.context?.branch;
-  // t-4477 (R6-3): the chips are measured on their own row (app.css `.board-chips`): in a narrow card the holder's state is its mark
-  // (the word in its tooltip and for a screen reader), so the agent's name keeps the room; a wide card shows the pill.
+  // Who holds it in two lines (t-16326): the name, which keeps the room, then its state's word and its machine; and one press to it.
+  const needs = task.status === 'claimed' && task.ownerState === 'needs-you';
   return <div className="board-chips flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
-    {task.owner && <span className="board-holder inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted" data-board-holder="">
+    {task.owner && <div className="board-who" data-board-holder="">
       {task.ownerTile && task.status === 'claimed' ? <StateAvatar agent={task.ownerTile} /> : task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
-      <span className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</span>
-      {task.status === 'claimed' && task.ownerState && <>
-        <span className="board-holder__pill"><StatusPill state={task.ownerState} /></span>
-        <span className="board-holder__mark">{task.ownerTile ? <span className="sr-only">{t(`state-${task.ownerState}`)}</span> : <StatusMark state={task.ownerState} />}</span>
-      </>}
-    </span>}
-    {/* ADR-0155 point 10: the holder's role in the project's team. */}
-    {task.owner && <RoleBadge role={task.ownerRole} away={awayAs(roles, task.ownerId, task.ownerRole)} />}
+      <span className="grid min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1"><b className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</b>
+          {/* ADR-0155 point 10: the holder's role in the project's team. */}
+          <RoleBadge role={task.ownerRole} away={awayAs(roles, task.ownerId, task.ownerRole)} /></span>
+        <span className="flex min-w-0 items-center gap-1 text-muted">
+          {task.status === 'claimed' && task.ownerState && <span className={`kit-word flex-none kit-tone-${stateTone(task.ownerState)}`}>{t(`state-${task.ownerState}`)}</span>}
+          {task.machine && <span className="inline-flex min-w-0 items-center gap-1" title={visible(task.machine.name)}><MachineDot id={task.machine.id} colours={colours} /><span className="min-w-0 truncate" dir="auto">{plain(task.machine.name, OWNER_MAX)}</span></span>}
+        </span>
+      </span>
+      {onOpen && (needs
+        ? <Button size="sm" variant="need" data-board-answer="" aria-label={t('board-card-answer-for', { agent: visible(task.owner) })} onClick={onOpen}>{t('board-card-answer')}</Button>
+        : <Button size="sm" variant="ghost" className="size-7 p-0! pointer-coarse:size-11" aria-label={t('board-card-open-holder-for', { agent: visible(task.owner) })} title={t('board-card-open-holder-for', { agent: visible(task.owner) })} onClick={onOpen}><Icon name="terminal" className="size-3.5" /></Button>)}
+    </div>}
     {/* ADR-0049 Amendment B addendum: held by an agent on a machine this person does not hold the project on. */}
-    {task.ownerHidden && <span className="inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted">
+    {task.ownerHidden && <span className="inline-flex max-w-full items-center gap-1.5 text-caption text-muted">
       <Icon name="terminal" className="size-3.5 shrink-0" />
       <span className="min-w-0 truncate">{t('board-owner-elsewhere')}</span>
     </span>}
-    {task.machine && <span title={visible(task.machine.name)} className="kit-tag max-w-48 gap-1">
+    {!task.owner && task.machine && <span title={visible(task.machine.name)} className="kit-tag max-w-48 gap-1">
       <MachineDot id={task.machine.id} colours={colours} />
       <span className="min-w-0 truncate" dir="auto">{plain(task.machine.name, OWNER_MAX)}</span>
     </span>}
@@ -119,7 +114,7 @@ export function createdByText(createdBy: string, machine?: string): string {
   return t('board-task-created-by-on-machine', { name: visible(createdBy), machine: visible(machine) });
 }
 
-export function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, onGiveBack, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, stale, choose, statusOf }: {
+export function Card({ task, at, projectId, writer, writerName, flowKey, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, onGiveBack, moveRights, onMove, up, down, reviewAsk, dragging, dropEdge, now, stale, choose, statusOf }: {
   task: BoardCard;
   /** The column it shows in. */
   at: ColumnId;
@@ -146,6 +141,8 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
   down?: () => void;
   reviewAsk?: ReviewAsk;
   dragging?: boolean;
+  /** The board's clock, for how long ago the task was taken. */
+  now?: number;
   dropEdge?: 'before' | 'after';
   stale?: boolean;
   /** t-10701: while the person chooses reports to accept together, this card's box. */
@@ -154,6 +151,7 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
   statusOf?: (taskId: string) => BoardTaskModel['status'] | undefined;
 }) {
   const actions = useRef<HTMLDivElement>(null);
+  const titleButton = useRef<HTMLButtonElement>(null);
   // ADR-0195: a report in Review on a task that builds on one not accepted yet is not accepted before it: its keeper says so
   // (`waitsOnReview`; or `waits` from a hub that keeps the rule). Which one it waits for is read from the task's details.
   const editing = useContext(BoardEditContext);
@@ -178,6 +176,7 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
   const navigate = useContext(BoardTaskNavigation);
   const agentMenu = useContext(AgentMenuContext);
   const context = task.context;
+  const recorded = useTaskAnchor(task, () => titleButton.current);
   const moves: MenuItem[] = MENU_DESTINATIONS.flatMap(target => {
     const move = dropFor(at, target, moveRights, stageOf(task));
     return move && move !== 'place' ? [{ label: t(`board-col-${target}`), hint: t(MOVE_HINT[move]), run: () => {
@@ -195,6 +194,7 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
     ...(agentMenu.open && context?.agentId && context.online && !task.ownerHidden ? [{ label: t('board-menu-open-agent'), run: () => { agentMenu.open?.(context.agentId as string); onNavigate?.(); } }] : []),
     ...(context && !context.anchor ? CONTEXT_ACTIONS.filter(action => navigate[action] && canOpenTaskContext(context, action)).map(action => ({
       label: t(CONTEXT_LABEL[action]), run: () => { if (navigate[action]?.({ projectId, taskId: task.id, agentId: context.agentId })) onNavigate?.(); } })) : []),
+    ...recorded.items,
     ...(give ? [{ label: t('give-action'), divider: true, run: () => giveAsk.ask(giveTaskOf(give, task)) }] : []),
     ...(moves.length ? [{ label: t('board-menu-move-to'), divider: !give, items: moves }] : []),
     ...(up ? [{ label: t('board-task-move-up'), run: up }] : []),
@@ -207,33 +207,42 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
   const parentTitle = task.parent && (visibleText(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
   return (
-    <li ref={card} className={`kit-card kit-card--dense relative min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected || choose?.on ? 'ring-2 ring-accent' : ''} ${dragging ? 'border-dashed opacity-40' : ''} ${dropEdge === 'before' ? 'before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-accent' : dropEdge === 'after' ? 'after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined} data-review-chosen={choose ? choose.on : undefined}
+    <li ref={card} className={`kit-card kit-card--dense relative min-w-0 gap-2 ${task.status === 'claimed' && task.ownerState === 'needs-you' ? 'board-card--needs' : ''} ${selected || choose?.on ? 'ring-2 ring-accent' : ''} ${dragging ? 'border-dashed opacity-40' : ''} ${dropEdge === 'before' ? 'before:absolute before:inset-x-0 before:top-0 before:border-t-2 before:border-accent' : dropEdge === 'after' ? 'after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined} data-review-chosen={choose ? choose.on : undefined}
       {...mergeHandlers(contextMenu(t('board-menu', { title }), menuItems), { onClick: (event: ReactMouseEvent<HTMLLIElement>) => {
-        if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) {
+        if (event.target instanceof Element && event.currentTarget.contains(event.target)
+          // Only a control inside the card: the board's own frame around it takes the focus too.
+          && !event.currentTarget.contains(event.target.closest('button, a, summary, input, [tabindex]'))) {
           onSelect();
+          // Words the person marks with the pointer are not a press.
+          if (onDetails && titleButton.current && !getSelection()?.toString()) onDetails(titleButton.current);
         }
       } })}>
-      <div className="flex min-w-0 items-start gap-2">
-        {/* t-11729: a report the person may decide on has its box beside the title; the card still opens, moves and drags as any card. */}
+      <div className="board-card__head">
+        {!!task.fields?.priority && <Priority mark level={task.fields.priority as 1 | 2 | 3 | 4} />}
+        {/* t-10886: the task's number, as agents and messages name it; a click copies it. */}
+        {number && <TaskNumber id={number} />}
+        <span className="flex-1" />
+        {task.status === 'claimed' && !!task.claimAt && now !== undefined && <span className="tabular-nums">{agoShort(task.claimAt, now)}</span>}
+        <Menu label={t('board-menu', { title })} items={menuItems} className="ide-iconbtn size-6 pointer-coarse:size-11"><Icon name="more" className="size-3.5" /></Menu>
+        {/* t-11729: a report the person may decide on has its box in the head; the card still opens, moves and drags as any card. */}
         {choose && <input type="checkbox" className="review-choose" checked={choose.on} aria-label={t('board-batch-choose-card', { title })} data-review-choose={task.id}
           onClick={event => choose.toggle(event.shiftKey)} onChange={() => undefined} />}
-        <button type="button" className="min-w-0 flex-1 cursor-pointer rounded-xs text-start text-strong font-semibold wrap-anywhere pointer-coarse:min-h-11"
-          dir="auto" title={title} aria-pressed={selected} aria-controls={actionsId} data-task-select={task.id} onClick={event => {
-            onSelect();
-            if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
-          }}>{plainProse(title, TITLE_MAX)}</button>
-        {/* t-10886: the task's number, as agents and messages name it; a click copies it. t-10943: beside Details when the card has it,
-            so it never takes width from the title; here only on a board without Details. */}
-        {number && !onDetails && <TaskNumber id={number} className="mt-px" />}
       </div>
-      <TaskChips task={task} colours={colours} />
+      {/* t-16326: a press on the title opens the task; a card without details (an old machine's own board) is chosen, as before. */}
+      <button ref={titleButton} type="button" className="board-card__title" dir="auto" title={title} data-task-select={task.id}
+        {...(onDetails ? { 'aria-haspopup': 'dialog' as const, 'aria-label': t('board-task-details-for', { title }) } : { 'aria-pressed': selected, 'aria-controls': actionsId })}
+        onClick={event => {
+          onSelect();
+          if (onDetails) onDetails(event.currentTarget);
+          else if (event.detail === 0) (actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')
+            ?? card.current?.querySelector<HTMLElement>('.board-card__head [aria-haspopup=menu]'))?.focus();
+        }}>{plainProse(title, TITLE_MAX)}</button>
       {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} inReview={task.status === 'review'} />}
       {task.flowRun && !onDetails && <FlowCardStep flowKey={flowKey} run={task.flowRun} />}
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
       <div className={`flex flex-wrap gap-1 empty:hidden ${flowBlocked && onGiveBack ? 'items-center' : ''}`}>
         {flowBlocked && <Tag><span className="inline-flex items-center gap-1" data-flow-blocked=""><Icon name="flow" className="size-3" />{t('flow-blocked-chip', { column: t('board-col-blocked') })}</span></Tag>}
         {flowBlocked && onGiveBack && <GiveBackToFlow onClick={onGiveBack} />}
-        {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}
         {(task.fields?.labels ?? []).map(label => <Tag key={label}><bdi>{visible(label)}</bdi></Tag>)}
         {stale && <Tag><span className="text-risk">{t('board-task-stale')}</span></Tag>}
       </div>
@@ -249,10 +258,14 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
         : (task.status === 'open' || task.status === 'claimed') && task.fields?.waitsOnReview
           && <span className="text-caption text-muted" data-waits-on-review="">{t('board-card-waits-on-review')}</span>}
       {task.subtasks && <div className="flex items-center gap-2 text-caption text-muted">
-        <progress className="h-1 min-w-0 flex-1 appearance-none overflow-hidden rounded-full bg-surface-0 [&::-moz-progress-bar]:bg-finished [&::-webkit-progress-bar]:bg-surface-0 [&::-webkit-progress-value]:bg-finished"
-          value={task.subtasks.accepted} max={task.subtasks.total} aria-label={t('board-card-subtask-progress', { accepted: task.subtasks.accepted, total: task.subtasks.total })} />
+        <span className="kit-segments" role="progressbar" aria-label={t('board-card-subtask-progress', { accepted: task.subtasks.accepted, total: task.subtasks.total })}
+          aria-valuemin={0} aria-valuemax={task.subtasks.total} aria-valuenow={task.subtasks.accepted}>
+          {task.subtasks.total > 12 ? <span className="kit-meter__track"><span data-done="" style={{ width: `${100 * task.subtasks.accepted / task.subtasks.total}%` }} /></span>
+            : Array.from({ length: task.subtasks.total }, (_, i) => <span key={i} data-done={i < task.subtasks!.accepted || undefined} />)}
+        </span>
         <span aria-hidden="true" className="tabular-nums">{task.subtasks.accepted}/{task.subtasks.total}</span>
       </div>}
+      <TaskChips task={task} colours={colours} onOpen={holder ? () => { agentMenu.open?.(holder); onNavigate?.(); } : undefined} />
       {parentTitle && (parentId
         ? <button type="button" className="flex min-w-0 items-center gap-1 rounded-xs text-start text-caption text-accent hover:underline pointer-coarse:min-h-11"
           title={parentTitle} aria-label={t('board-card-parent-task', { title: parentTitle })} onClick={() => onParent(parentId)}>
@@ -261,18 +274,13 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
         : <span className="truncate text-caption text-muted" dir="auto" title={parentTitle}>↳ {parentTitle}</span>)}
       {(task.status === 'claimed' || task.status === 'review') && !!task.held?.length && <HeldFiles paths={task.held} />}
       <div ref={actions} id={actionsId} role="group" aria-label={t('board-card-actions')} className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
-        {onDetails && <Button size="sm" variant="ghost" aria-label={t('board-task-details-for', { title })}
-          onClick={event => onDetails(event.currentTarget)}>{t('board-task-details')}</Button>}
-        {holder && <Button size="sm" variant="ghost" aria-label={t('board-card-open-holder-for', { agent: visible(task.owner) })}
-          onClick={() => { agentMenu.open?.(holder); onNavigate?.(); }}><Icon name="terminal" className="size-3.5" />{t('board-card-open-holder')}</Button>}
-        <OwnerActions task={task} projectId={projectId} onNavigate={onNavigate} />
+        {recorded.view}
         {task.flowRun && !onDetails && !task.taskId?.startsWith('local:') && <StopTaskFlow flowKey={flowKey} task={task}
           fallbackFocus={() => card.current?.querySelector<HTMLElement>('[data-task-select]') ?? null} />}
         {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} ask={reviewAsk} flowKey={flowKey} flowRun={task.flowRun}
           waits={reviewWaits} blockedBy={blockedBy} />}
         {give && <GiveButton task={giveTaskOf(give, task)} />}
         {review && task.status === 'open' && task.taskId && <PickupMark projectId={projectId} taskId={task.taskId} marked={!!task.pickup} />}
-        {number && onDetails && <TaskNumber id={number} className="ms-auto" />}
         {task.handoffs && <div className="w-full"><BoardHandoffs deliveries={task.handoffs} /></div>}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">

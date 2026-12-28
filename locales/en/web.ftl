@@ -5110,6 +5110,8 @@ board-task-edit = Edit task
 board-task-save = Save changes
 board-task-details = Details
 # t-4142: a card's holder opens in one click, from the card and from its details.
+board-card-answer = Review
+board-card-answer-for = Review what { $agent } asks
 board-card-open-holder = Open
 board-card-open-holder-for = Open { $agent }
 board-task-holder = Held by

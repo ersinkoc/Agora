@@ -8,6 +8,7 @@ import type { AgentTileModel } from '../model';
 import type { BoardModel, BoardTaskModel, MessageModel } from '../net/view';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
 import { AgentMenuContext } from './agentMenu';
+import { saveLanePrefs } from './boardColumnPrefs';
 import { BoardColumns } from './BoardBody';
 import { BoardEditContext } from './boardContexts';
 import { BoardReviewContext } from './BoardReview';
@@ -221,6 +222,8 @@ describe("a board card's Move to", () => {
   });
 
   it('is not offered on a frozen board, without take back, or for a done task', () => {
+    // Done starts as a strip (t-16326).
+    saveLanePrefs('hub:p', { 'col:done': { fold: false } });
     drawEdit(boardOf(claimed, { frozen: true }), { read: vi.fn(), takeBack: vi.fn() } as unknown as BoardEditApi);
     rightClick(card());
     expect(names()).not.toContain('Move to');

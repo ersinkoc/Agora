@@ -151,6 +151,9 @@ bir kontrol eder. Klasör adı bir yerde `ß`, başka bir yerde `ss` ile yazıls
 
 ## Kartlar ve denetimler
 
+**Engellenen** ve **Bitti** sütunları, sayılarını gösteren dar şeritler olarak başlar. Sütunu açmak için şeride tıklayın; pencere bunu hatırlar.
+Kartın ilk satırındaki kırmızı işaret görevin acil olduğunu gösterir. Sarı çerçeve, kartın ajanının sizi beklediğini gösterir: **İncele** o ajanı açar.
+
 Web kartında başlık, atanan ajan ve varsa makine, dal ve çalışma alanı bilgileri görünür.
 Üstlenilen kartta ajanın güncel durumu ve **Sormadan çalışır** etiketi görünebilir.
 Klasör etiketinde yolun son bölümü görünür. Tam yolu görmek için işaretçiyi üzerine getirin.
@@ -186,20 +189,20 @@ Terminal istemcisinin panosunda akışı yalnızca sahip durdurabilir.
 Onay istendiğinde durdurmak için `y` tuşuna, vazgeçmek için başka bir tuşa basın.
 
 Paylaşılan görevde atama kaydı varsa kart atama sırasında kaydedilen makineyi, çalışma alanını ve dalı kullanır.
-Bilgiler mevcutsa ve makine bunlara hâlâ erişebiliyorsa **Konuşma** kayıtlı konuşmayı salt okunur açar,
+Bilgiler mevcutsa ve makine bunlara hâlâ erişebiliyorsa kartın **⋯** menüsünde **Konuşma** kayıtlı konuşmayı salt okunur açar,
 **Dosyalar** kayıtlı çalışma alanını, **Geçmiş** kayıtlı commit’ten başlayan Git geçmişini açar.
 Görev Bekleyen sütununa dönse bile yeni atamaya kadar önceki kayıt korunur.
 Kayıt yoksa web kartı görevi üstlenen ajanın güncel çalışma alanını ve canlı bilgilerini sunabilir.
 
 | İşlem | Web | Terminal istemcisi |
 | --- | --- | --- |
-| Açma ve seçme | **Projeler** → proje → **Görevler**. Karta tıklayın veya Tab ile başlığına gelip Enter ya da Boşluk tuşuna basarak kartı seçin ve işlemlerine geçin. | Ajan listesinde `b`, ardından ↑/↓ veya `k`/`j` kullanın. |
+| Açma ve seçme | **Projeler** → proje → **Görevler**. Ayrıntılarını açmak için karta tıklayın veya Tab ile başlığına gelip Enter ya da Boşluk tuşuna basın. Ayrıntısı olmayan bir listede bu, kartı seçer ve işlemlerine geçer. | Ajan listesinde `b`, ardından ↑/↓ veya `k`/`j` kullanın. |
 | Bulma ve gruplama | Süzgece yazın (görevin numarası, `t-6641` ya da `6641`, onu da bulur) veya bir ajan ya da etiket seçin; makine, rol ve öncelik **⋯** içindedir. **Sıra** Eklenme, En yeni veya A–Z olabilir. **Sütunlar** Aşama, Ajan veya Makine'ye göre ayrılır. | `a` ajan süzgecini, `M` makine süzgecini, `G` gruplamayı değiştirir. `/` görevin numarasına, başlığına, etiketine, ajanına ya da makinesine göre süzer (Enter korur, Esc temizler). Her kart numarasıyla biter. |
 | Verme veya sunma | Bekleyen kartında varsa **Bir ajana ver** veya **Boştaki bir ajana sun** seçeneğini kullanın. | Bekleyen sütununda Enter veya `g` ile verin. `m` sunmayı açar veya kapatır. `S` proje ayarlarını açar. |
-| Ayrıntılar | **Ayrıntılar** görev açıklamasını, bağımlılıkları ve geçmişi gösterir. Bir bağımlılık başlığını ve numarasını gösterir; ayrıntılarını okumak için tıklayın. | `d` ayrıntıları açar. Atamayı geri almak için `t` tuşuna basın. Paylaşılan panoda sahip, akışın engellediği kartı aynı tuşla **Sıradaki** sütununa taşıyabilir. `y` ile onaylayın. |
+| Ayrıntılar | Karta ya da başlığına tıklayın veya **⋯** içinden **Ayrıntılar** seçeneğini kullanın. Görev açıklamasını, bağımlılıkları ve geçmişi gösterir. Bir bağımlılık başlığını ve numarasını gösterir; ayrıntılarını okumak için tıklayın. | `d` ayrıntıları açar. Atamayı geri almak için `t` tuşuna basın. Paylaşılan panoda sahip, akışın engellediği kartı aynı tuşla **Sıradaki** sütununa taşıyabilir. `y` ile onaylayın. |
 | Görev ekleme | Paylaşılan panoda **Görev ekle** seçeneğini kullanın. | Paylaşılan panoda `N` tuşuna basın. |
 | İnceleme | **Raporu oku**, ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın. Kutular ve **N görevi kabul et…** birkaçını birlikte kabul eder. | İnceleme sütununda `r` veya Enter ile raporu açın. Raporda `a` kabul eder, `x` geri gönderir. Boşluk birkaçını seçer, `A` onları kabul eder. |
-| Kayıtlı bilgileri açma | **Konuşma**, **Dosyalar**, **Geçmiş** simgelerini kullanın. | Sırasıyla `c`, `f`, `h` tuşlarını kullanın. |
+| Kayıtlı bilgileri açma | Kartın **⋯** menüsünde **Konuşma**, **Dosyalar** veya **Geçmiş** seçeneğini kullanın. | Sırasıyla `c`, `f`, `h` tuşlarını kullanın. |
 | Panoyu kapatma | **Görevler** sayfasından çıkmak için başka bir sekmeye veya sayfaya geçin. Görev listesi iletişim kutusunda açıksa Esc tuşuna basın veya kapatma düğmesini kullanın. | `q` veya Esc kullanın. |
 
 Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Gruplama ve süzgeçler aynı görevlerin görünümünü değiştirir.
@@ -224,7 +227,7 @@ Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Grupla
 ## Paylaşılan panoyu düzenleme
 
 Sahip **Görev ekle** ile başlık, açıklama, öncelik, etiketler ve bağımlılıkları girebilir. Her etiketi ayrı satıra yazın.
-Açıklamayı, bağımlılıkları ve yakın geçmişi okumak için kartta **Ayrıntılar** seçeneğini kullanın.
+Açıklamayı, bağımlılıkları ve yakın geçmişi okumak için karta tıklayın.
 Proje erişimi olan bir üye panoda görev göremiyorsa boş panoda **Görev bul** seçeneğiyle kimliğini bildiği görevi okuyabilir.
 Sahip açık görevi düzenleyebilir, Bekleyen sütununda yukarı veya aşağı taşıyabilir, açık veya bitmiş bir görevi arşivleyebilir.
 Varsayılan **Görev sırası** önce sırası belirlenmiş görevleri gösterir, ardından önceliğe göre sıralar. Listeyi öncelik ve etiket süzgeçleriyle daraltın.

@@ -151,7 +151,7 @@ try {
     await page.waitForFunction(() => {
       const f = document.querySelector('[data-board-frame]');
       const lanes = f?.querySelectorAll('[data-board-lanes] [data-task-id]').length ?? 0;
-      const counts = [...(f?.querySelectorAll('h3 .kit-tag, [role=tab] .board-lane-tabs__count') ?? [])].map((e) => Number(e.textContent));
+      const counts = [...(f?.querySelectorAll('h3 .kit-tag, .board-lane-strip__count, [role=tab] .board-lane-tabs__count') ?? [])].map((e) => Number(e.textContent));
       return lanes > 0 && counts.reduce((a, b) => a + b, 0) === 150;
     }, null, { timeout: 30000 });
     await page.waitForTimeout(600);
@@ -173,13 +173,13 @@ try {
       // 2.
       for (const l of m.lanes) {
         check(l.top >= 0 && l.bottom <= m.height + 0.5, `${where}: ${l.id} lies ${l.top}–${l.bottom} px, outside the ${m.height} px window`);
-        // 7. The folded column is the one the board has nothing in, a 2.75rem strip saying 0; every other column scrolls its cards.
-        if (l.folded) check(l.id === 'blocked' && l.strip === '0' && Math.abs(l.width - 2.75 * m.rem) <= 1, `${where}: ${l.id} is folded (${l.width} px, count ${l.strip})`);
+        // 7. The folded columns are the one the board has nothing in, a 2.75rem strip saying 0, and Done with its count (t-16326); every other column scrolls its cards.
+        if (l.folded) check(l.strip === { blocked: '0', done: '40' }[l.id] && Math.abs(l.width - 2.75 * m.rem) <= 1, `${where}: ${l.id} is folded (${l.width} px, count ${l.strip})`);
         else check(l.overflowY === 'auto', `${where}: ${l.id}'s cards do not scroll (overflow-y ${l.overflowY})`);
       }
       if (!m.tabs.length) {
         const folded = m.lanes.filter((l) => l.folded).map((l) => l.id).join(',');
-        check(folded === 'blocked', `${where}: the folded columns are "${folded}", not the empty Blocked`);
+        check(folded === 'blocked,done', `${where}: the folded columns are "${folded}", not Blocked and Done`);
       }
       // 5.
       check(!!m.tabs.length === tabsDue, `${where}: a ${m.board} px board ${m.tabs.length ? 'shows tabs' : 'shows no tabs'} (${tabsDue ? 'due' : 'not due'}: below ${one} px or a phone-narrow window)`);
@@ -230,7 +230,7 @@ try {
   // 6. Grouped by agent, at 1440: one row of lanes as tall as the board.
   await open({ width: 1440, height: 900 }, false);
   // In the window the grouping is the second area's (a select under its Show disclosure).
-  const group = page.getByRole('combobox', { name: 'Group' });
+  const group = page.getByRole('combobox', { name: 'Columns by' });
   if (!(await group.isVisible())) await page.getByText('Show', { exact: true }).first().click();
   await group.selectOption('agent');
   await page.waitForFunction(() => document.querySelectorAll('[data-board-lanes] > section[data-lane]').length > 1);

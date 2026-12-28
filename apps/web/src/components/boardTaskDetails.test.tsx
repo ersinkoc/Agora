@@ -12,6 +12,7 @@ import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
 import { BoardColumns } from './BoardBody';
+import { saveLanePrefs } from './boardColumnPrefs';
 import { ALL_TASKS, choreTasks } from './boardChores';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
@@ -75,6 +76,7 @@ it('routes board reads and edits to the hub and exposes writes only to the owner
 });
 
 it('says on the card when a person, not an agent, marked a task done or sent it to review (ADR-0163 Amendment A)', () => {
+  saveLanePrefs('hub:p', { 'col:done': { fold: false } });
   render(board([
     task('t-1', { status: 'done' }),
     task('t-2', { status: 'done', owner: 'claude · violet', ownerId: 'n/a' }),
@@ -307,6 +309,7 @@ it('moves and adds cards on a machine\'s own board that takes the owner\'s edits
   const edit = vi.fn(async () => {});
   const finish = vi.fn(async () => {});
   const machine = vi.fn((nodeId: string): BoardEditApi | undefined => (nodeId === 'n1' ? { edit, stage: true } : undefined));
+  saveLanePrefs('n1:p', { 'col:done': { fold: false } });
   const own = (writer: string) => board([task('t-1'), task('t-2', { status: 'done' })], { shared: false, writer: { id: writer, name: writer } });
   // The hub's own edits never reach a machine's board, and a machine that does not take them shows none.
   const draw = (model: BoardModel, api: BoardEditApi) =>

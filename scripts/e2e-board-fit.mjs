@@ -3,8 +3,8 @@
 // The columns now follow the board's own width. The window's own demo page (#/demo) is drawn on the Board place at 1000, 1280, 1440 and
 // 1920 px, the right sidebar open and closed, dark and light. Checks:
 //   1. Every column head, card and chip lies inside its column, and every part of a card inside the card.
-//   2. No two columns overlap, and they are one row, each at least 280px or 20rem wide, whichever is larger (ADR-0163: six columns scroll sideways; before, four
-//      columns from 54rem, t-4499; t-11729: 20rem, not 15rem, and an empty column is a strip, folded, that is not measured as one).
+//   2. No two columns overlap, and they are one row, each at least 240px or 15rem wide, whichever is larger (ADR-0163: six columns scroll sideways; before, four
+//      columns from 54rem, t-4499; t-11729: 20rem; t-16326: 15rem again, as the holder has lines of its own, and an empty column is a strip, folded, that is not measured as one).
 //   4. t-11729: the row fades its end only while more columns lie past it, and a folded column's strip shows its name and count.
 //   5. t-11729, reachable: a column folds from its head to a strip and the board keeps it folded after a reload, the strip unfolds it, and
 //      its edge widens it from the keyboard (End), back to the usual width (Enter). The reachable list's stack has no tasks, so this runs here.
@@ -85,7 +85,7 @@ const MEASURE = () => {
       // 3. t-4477 (R6-3), t-4499 (R7-1): a holder chip names its agent whole: two holders cut to "claude · …" and "claude-c…" can
       //    not be told apart. The columns wrap two by two before a chip would cut its name. Only the name: the state's ring has a title too,
       //    and while it turns, its box's empty corners count as overflow (t-13513).
-      for (const label of card.querySelectorAll('[data-board-holder] > span[title]:not(.state-ring)')) {
+      for (const label of card.querySelectorAll('[data-board-holder] b[title]')) {
         out.names = (out.names ?? 0) + 1;
         if (label.scrollWidth > label.clientWidth + 1) out.problems.push(`${column}: the holder chip shows ${Math.round(r(label).width)} of ${label.scrollWidth} px of "${label.title}"`);
       }
@@ -105,7 +105,8 @@ try {
       for (const sidebar of [true, false]) await net.part(`${scheme} ${width} sidebar ${sidebar ? 'open' : 'closed'}`, async () => {
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
         const page = await ctx.newPage();
-        await page.goto(`http://127.0.0.1:${port}/#/demo`);
+        // The first page is slow on a cold machine: Vite prepares the packages for it.
+        await page.goto(`http://127.0.0.1:${port}/#/demo`, { timeout: 90_000 });
         await page.evaluate(() => {
           localStorage.setItem('agora.shell', 'on');
           localStorage.setItem('agora.shell.place', 'board');
@@ -126,7 +127,7 @@ try {
         if (!m.cards || !m.parts) fail(`${where}: nothing to measure (${JSON.stringify(m)})`);
         if (!m.names) fail(`${where}: no holder's name to measure`);
         if (m.rows !== 1) fail(`${where}: the columns are ${m.rows} rows, not one`);
-        if (m.columns > 1 && m.narrowest < Math.max(280, 20 * m.rem) - 0.5) fail(`${where}: a column is ${m.narrowest} px, under the column minimum`);
+        if (m.columns > 1 && m.narrowest < Math.max(240, 15 * m.rem) - 0.5) fail(`${where}: a column is ${m.narrowest} px, under the column minimum`);
         if (m.fade.end !== m.fade.more) fail(`${where}: the row's end fade is ${m.fade.end ? 'on' : 'off'} while ${m.fade.more ? 'more' : 'nothing more'} lies past it`);
         for (const strip of m.strips) if (!strip.fits) fail(`${where}: the folded column "${strip.label}" does not show its name and count inside its strip`);
         for (const p of m.problems) fail(`${where}: ${p}`);
@@ -165,7 +166,7 @@ try {
     if (Math.abs(wide - 40 * rem) > 1) fail(`reach: End on Backlog's edge makes it ${Math.round(wide)} px, not 40rem`);
     await page.keyboard.press('Enter');
     const usual = await backlog.evaluate((e) => e.style.flex);
-    if (usual !== '1 0 20rem') fail(`reach: Enter on Backlog's edge leaves it at "${usual}", not the usual width`);
+    if (usual !== '1 0 15rem') fail(`reach: Enter on Backlog's edge leaves it at "${usual}", not the usual width`);
     console.log('reach: fold, keep, unfold and widen a column');
     await ctx.close();
   }, tally);

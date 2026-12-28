@@ -36,7 +36,7 @@
   --radius-s: 6px;
   --radius-m: 8px;
   --radius-l: 10px;
-  --board-column-min: 280px;
+  --board-column-min: 240px;
   --tap: 44px; /* the smallest hit area of anything a finger presses (WCAG 2.2 target size, 2.5.5) */
   --scrollbar-size: 8px;
   --scrollbar-edge: 1px;

@@ -29,6 +29,8 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'design/parts/kit.css': { uses: 21, why: 'the answer button, the high capacity meter (Amendment E), the kit tone, the state mark, a list group\'s count of what needs you (ListGroup, ADR-0024 Amendment C), the avatar dot, and the theme floor that keeps "needs you" out of a theme\'s state display (ADR-0113)' },
   'design/parts/machines.css': { uses: 1, why: 'a disk running low (ADR-0136)' },
   'design/parts/panes.css': { uses: 3, why: 'the rail alert badge, the terminal bell and the count on an agent\'s Tasks view while a report waits for the person (t-15999)' },
+  'components/BoardCard.tsx': { uses: 1, why: 'a card whose agent waits on the person: its frame and its Review button (t-16326)' },
+  'design/parts/board.css': { uses: 1, why: 'the frame of a card whose agent waits on the person (t-16326)' },
   'components/kit/KitGallery.tsx': { uses: 5, why: 'the gallery shows the Allow answer, the Needs you stat tile and request callout' },
   'components/FleetConsole.tsx': { uses: 2, why: 'the Needs you stat tile and the Needs you count (its request cards are ApprovalRequest)' },
   'components/FlowEndCard.tsx': { uses: 3, why: 'the Needs you word that a flow of the owner\'s ends soon or has ended: its icon, and its ground once tasks wait in an ended one (t-15686)' },

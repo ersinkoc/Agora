@@ -34,7 +34,7 @@ const dialog = () => document.querySelector('[data-board-task-dialog]');
 it('opens the dependency the board shows, by its title and number, and shows one it does not as a plain tag', async () => {
   const read = vi.fn(async (_project: string, id: string) => (id === 't-1' ? { detail: '', dependsOn: ['t-2', 't-404'] } : { detail: 'Lexer notes' }));
   act(() => root.render(<BoardEditContext.Provider value={{ read } as unknown as BoardEditApi}><BoardColumns board={board} /></BoardEditContext.Provider>));
-  const details = [...host.querySelectorAll<HTMLButtonElement>('[data-task-id="p/t-1"] button')].find(b => b.textContent === 'Details');
+  const details = [...host.querySelectorAll<HTMLButtonElement>('[data-task-id="p/t-1"] button')].find(b => b.getAttribute('aria-label')?.startsWith('Details for'));
   act(() => details?.click());
   await flush();
   const chip = dialog()?.querySelector<HTMLButtonElement>('[data-task-dependency="t-2"]');
