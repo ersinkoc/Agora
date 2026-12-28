@@ -205,7 +205,7 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   The chosen row is brand-tinted (`--tint-chosen`: the accent at 16 % over a card in Dark, 10 % in Light). A window drawn with lines
   keeps today's look whole (Classic is "today's values", decision 1): its cards stay flat,
   its chosen row keeps `--tint-accent`, and a hovered card only strengthens its line. Selection keeps its mark:
-  a selected card's and a pressed count's accent ring, the segmented thumb's accent ring, a chosen tab's underline. In Nightfall the
+  a selected card's and a pressed count's accent ring, the segmented thumb's neutral edge, a chosen tab's underline. In Nightfall the
   chosen segment sinks into the canvas tone (`surface-0`) inside its track and keeps its ring, and a setting's select and plain button
   are soft chips in the inset tone whose line is `--edge` (a theme's own inputs or buttons line still draws; slice N2e-4,
   `design/nightfallPlaces.test.ts`). An agent pane's views are the mockup's pill (move 5, slice N2e-5): 2rem high, the chosen view
@@ -271,7 +271,7 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
   SettingRow, SegmentedControl (a radio group: arrows move and choose; red when its chosen item lets an agent act without asking), Toggle (a switch; red when it lets an agent act without asking),
   FilterField (the one filter field of every list and page: the search icon inside it, 32 px, the inset surface; S4),
   StatTile (only Needs you is tinted, and only above zero), Callout (a tinted box with an icon chip, never a side bar; in a dialog narrower than 17rem of content, such as on a 300 px phone, the chip shares the title's line and the body takes the whole width), EmptyState
-  (a small line drawing in the icons' style from `kit/EmptyArt.tsx`, title, one line, at most one action; Home's first run, the one
+  (the subject's icon on its colour, green for "all clear", then a title, one line, at most one action; Home's first run, the one
   page-sized empty state, has a primary and a secondary action),
   CopyChip (a command or id in mono with Copy; where the clipboard is missing or refuses, it selects the text and says to copy it with
   the keyboard), Tooltip, KeyValue and ConfirmDialog (a question before something destructive: an overlay with a red icon chip, the safe
@@ -290,7 +290,7 @@ across navigation and narrow layouts, and the empty parts of the bar can move th
 - **Derived colours** (`parts/base.css`, not theme tokens, so every theme, a user's too, gets them): a soft tint (`--tint-*`) and a hairline
   (`--line-*`) per role (accent, working, needs you, finished, danger, idle), `--danger` and its label colour `--on-danger` (both fixed
   per scheme in `tokens.css`, never the theme's on-accent, so a theme cannot make a filled danger button unreadable), `--surface-raised`,
-  `--border-strong`. The chosen segment of a segmented control is ringed in the accent. Text on any tint, the red on every surface and an agent's initial on its badge reach 4.5:1 in every built-in
+  `--border-strong`. The chosen segment of a segmented control has a neutral edge, a risky one a red one. A count of what waits for the person is one amber with dark ink in every theme (`--needs-fill`, `--on-needs`), edged in the theme's own amber. Text on any tint, the red on every surface and an agent's initial on its badge reach 4.5:1 in every built-in
   theme, and control indicators (a switch's track and thumb, a filled button, a selected ring, the focus ring, a role's icon on its chip)
   reach 3:1; a test computes both from the real tokens. The theme editor computes the same pairs from one shared table
   (`themes/tints.ts`) for a person's own theme and warns about any below its minimum (`themes.md`); the test holds that table equal to

@@ -26,9 +26,9 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'flows/SetupFlow.tsx': { uses: 6, why: 'what the owner must settle before Start flow: a flow it replaces (or, where the board takes one, every flow it ends, t-11088), a part nobody runs, the reason beside Start flow (t-6005), a flow changed after Set up opened (t-13563) and an earlier flow sent before a lost link that is now in force while newer words wait (F518993)' },
   'design/parts/base.css': { uses: 13, why: 'the utility and its Tailwind colour, its tint and hairline, the muted syntax colours mixed from the theme (content, like the diff), and the theme floor that keeps "needs you" out of a theme\'s regions and fonts (ADR-0113)' },
   'design/parts/home.css': { uses: 3, why: 'the needs-you tile (its tint and hairline) and the map\'s ring of an agent that needs you (ADR-0129)' },
-  'design/parts/kit.css': { uses: 21, why: 'the answer button, the high capacity meter (Amendment E), the kit tone, the state mark, a list group\'s count of what needs you (ListGroup, ADR-0024 Amendment C), the avatar dot, and the theme floor that keeps "needs you" out of a theme\'s state display (ADR-0113)' },
+  'design/parts/kit.css': { uses: 23, why: 'the answer button, the high capacity meter (Amendment E), the kit tone, the state mark, a list group\'s count of what needs you (ListGroup, ADR-0024 Amendment C), the avatar dot, and the theme floor that keeps "needs you" out of a theme\'s state display (ADR-0113)' },
   'design/parts/machines.css': { uses: 1, why: 'a disk running low (ADR-0136)' },
-  'design/parts/panes.css': { uses: 3, why: 'the rail alert badge, the terminal bell and the count on an agent\'s Tasks view while a report waits for the person (t-15999)' },
+  'design/parts/panes.css': { uses: 7, why: 'the rail alert badge, the terminal bell and the count on an agent\'s Tasks view while a report waits for the person (t-15999)' },
   'components/BoardCard.tsx': { uses: 1, why: 'a card whose agent waits on the person: its frame and its Review button (t-16326)' },
   'design/parts/board.css': { uses: 1, why: 'the frame of a card whose agent waits on the person (t-16326)' },
   'components/kit/KitGallery.tsx': { uses: 5, why: 'the gallery shows the Allow answer, the Needs you stat tile and request callout' },
@@ -53,7 +53,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'layout/TabStrip.tsx': { uses: 1, why: 'the dot on a tab whose agent needs you' },
   'layout/Workspace.tsx': { uses: 1, why: "the top ring of a pane whose agent needs you" },
   'phone/PhoneRequests.tsx': { uses: 2, why: 'the needs tone of a request folded to one line, and the count of the bar for a request on an agent\'s screen (the Needs you count on the bottom bar is phone.css\'s badge since S7a, t-11055; request cards are ApprovalRequest)' },
-  'phone/phone.css': { uses: 7, why: 'the needs tint and hairline of an agent that waits, the hairline of the start and switch frames, a request folded to one line on an agent (its tint, hairline and icon), and the count on Needs you in the bottom bar (t-4269)' },
+  'phone/phone.css': { uses: 9, why: 'the needs tint and hairline of an agent that waits, the hairline of the start and switch frames, a request folded to one line on an agent (its tint, hairline and icon), and the count on Needs you in the bottom bar (t-4269)' },
   'pages/DevicePage.tsx': { uses: 1, why: 'Settings: another device of yours waiting for your approval (redesign PR 8)' },
   'shell/places/usage/usage.css': { uses: 2, why: 'the Usage place: a plan window or context meter and its percentage from 80 % (the quota warning, as the plan limits elsewhere; t-3703)' },
   'shell/places/settings/settings.css': { uses: 1, why: "the Settings place's mark on Devices and trust while another device of yours waits for your approval (t-3703)" },
@@ -68,7 +68,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'shell/projectOverview.tsx': { uses: 1, why: "a project's Overview: the Needs you tile is the only tinted one (ADR-0024 Amendment C, S4)" },
   'shell/Shell.tsx': { uses: 1, why: "the icon bar draws a needs-you place's badge amber (t-3703)" },
   'shell/HomeQueue.tsx': { uses: 3, why: "Home's queue (t-11053): its Needs you group's count, and the bell and the machine of a request or a join whose asker the window does not know" },
-  'shell/shell.css': { uses: 13, why: "the focused agent's context ring at 80 % or more, as the context meter's (t-15766), the request card's warm tone (Nightfall N2e-2), the status line's \"N need you\" dot and its halo (Nightfall N2c), the Needs you badge and its one pulse for a new request, Usage's plan-near-its-limit mark and the status line's plan warning (the quota sign), a waiting agent's dot (t-3703), the status line's \"N need you\" fact (t-3977), and a disk running low in the machine health view (ADR-0136, #1280)" },
+  'shell/shell.css': { uses: 12, why: "the focused agent's context ring at 80 % or more, as the context meter's (t-15766), the request card's warm tone (Nightfall N2e-2), the status line's \"N need you\" dot and its halo (Nightfall N2c), the Needs you badge and its one pulse for a new request, Usage's plan-near-its-limit mark and the status line's plan warning (the quota sign), a waiting agent's dot (t-3703), the status line's \"N need you\" fact (t-3977), and a disk running low in the machine health view (ADR-0136, #1280)" },
 };
 
 // Not amber: the rail's Needs you tab, whose id is the word `'needs'` too. Each file's count is exact, so a tone added beside a tab id fails

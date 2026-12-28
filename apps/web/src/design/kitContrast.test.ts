@@ -59,7 +59,6 @@ const uses = (selector: string, prop: string) => {
 const INDICATORS: readonly [string, [string, string], (string | [string, string])[]][] = [
   ['segmented: chosen ring', [".kit-seg__item[aria-checked='true']", 'box-shadow'], [[".kit-seg__item[aria-checked='true']", 'background'], 'surface-2']],
   ['risky segmented: chosen ring', [".kit-seg--risk .kit-seg__item[aria-checked='true']", 'box-shadow'], [[".kit-seg__item[aria-checked='true']", 'background'], ['.kit-seg--risk', 'background']]],
-  ['switch off: outline', ['.kit-toggle', 'border'], ['surface-0', 'surface-1', 'surface-2']],
   ['switch off: thumb', ['.kit-toggle::after', 'background'], ['surface-0', 'surface-1', 'surface-2']],
   ['switch on: track', [".kit-toggle[aria-checked='true']", 'background'], ['surface-0', 'surface-1', 'surface-2']],
   ['switch on: thumb', [".kit-toggle[aria-checked='true']::after", 'background'], [[".kit-toggle[aria-checked='true']", 'background']]],

@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { GitHubDraftEditor } from '../ProjectGitHubDrafts';
 import { t } from '../../i18n';
 import { AGENT_COLOUR_NAMES } from '../../themes/tokens';
-import { Icon } from '../Icon';
+import { Icon, type IconName } from '../Icon';
 import { registryInfo } from '../../net/registryCatalog';
 import { TEAM_ROLES } from '../../net/team';
 import { AgentAvatar, AppliesTo, BrandMark, BulkBar, Button, Callout, Card, CopyChip, DetailTabs, EmptyState, FilterField, KeyValue, ListGroup, ListRow, Meter, Priority, SectionHead, Segments, Tile, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, useRowChoice, type ButtonVariant } from '.';
@@ -28,12 +28,13 @@ const Row = ({ children }: { children: ReactNode }) => <div className="kit-galle
 // sections (Settings last; a narrow row scrolls with a fade) and an "Applies to" line. Demo data only.
 type Chip = 'all' | 'active' | 'mine';
 type Part = 'overview' | 'tasks' | 'team' | 'workspaces' | 'github' | 'settings';
+const TAB_ICON: Partial<Record<Part, IconName>> = { overview: 'info', tasks: 'check', settings: 'settings' };
 function ListsAndDetails() {
   const [chip, setChip] = useState<Chip>('all');
   const [tab, setTab] = useState<Part>('overview');
   const choice = useRowChoice(['login-fix', 'api-tests']);
   const tabs = (['overview', 'tasks', 'team', 'workspaces', 'github', 'settings'] as const).map((id) => ({
-    id, settings: id === 'settings', count: id === 'tasks' ? 3 : undefined,
+    id, icon: TAB_ICON[id], settings: id === 'settings', count: id === 'tasks' ? 3 : undefined,
     label: t(id === 'overview' ? 'kit-sample-overview' : id === 'settings' ? 'kit-sample-settings' : `projects-tab-${id}`),
   }));
   const folder = <Icon name="folder" className="size-4 text-muted" />;

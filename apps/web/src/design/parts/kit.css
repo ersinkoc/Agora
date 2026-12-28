@@ -21,7 +21,7 @@
   /* The widget kit's controls; the switch keeps its look and grows an invisible target around it. */
   .kit-btn, .kit-row, .kit-seg__item, button.kit-stat, a.kit-stat { min-height: var(--tap); }
   .kit-seg { --seg-row: var(--tap); }
-  .kit-toggle::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.25rem) / -2) calc((var(--tap) - 2.25rem) / -2); }
+  .kit-toggle::before { content: ''; position: absolute; inset: calc((var(--tap) - 1.375rem) / -2) calc((var(--tap) - 2.375rem) / -2); }
 }
 @media (prefers-reduced-motion: reduce) { .state__mark { animation: none !important; } }
 .state-ring { position: relative; display: inline-grid; flex: none; place-items: center; width: 2.125rem; height: 2.125rem; margin-block: -0.1875rem; }
@@ -185,7 +185,8 @@
   .kit-group__action { height: 1.375rem; margin-block: -0.25rem; padding-inline: var(--space-2); font-weight: 500; }
   .kit-group__action[aria-current='page'] { @apply bg-surface-2 text-ink; }
   .kit-count { @apply inline-grid flex-none place-items-center rounded-full bg-surface-2 text-muted; min-width: 1.125rem; height: 1.125rem; padding-inline: 0.3125rem; font-size: 0.6875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .kit-count--needs { background: var(--state-needs-you); color: var(--on-accent); }
+  /* One amber in every theme, with dark ink and an edge that stands out from a light ground (ADR-0024 E). */
+  .kit-count--needs { background: var(--needs-fill); color: var(--on-needs); box-shadow: inset 0 0 0 1px var(--state-needs-you); }
 
   /* The bar of what can be done to the chosen rows (BulkBar): raised, at the list's foot or the detail's top. */
   .kit-bulk { @apply flex flex-wrap items-center gap-2 rounded-s border border-edge px-2 py-1.5; background: var(--surface-raised); box-shadow: var(--card-shadow); }
@@ -238,12 +239,12 @@
     border-radius: min(var(--pill), calc(var(--seg-row) / 2 + 0.125rem + var(--line-width, 1px))); }
   /* The selection slide (SegmentedControl.tsx): a ghost of the thumb moves from the old item to the new one, under the labels; the new
      item's own thumb is hidden until it lands. */
-  .kit-seg__ghost { position: absolute; z-index: 0; pointer-events: none; transform-origin: 0 0; border-radius: var(--pill-in); background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .kit-seg__ghost { position: absolute; z-index: 0; pointer-events: none; transform-origin: 0 0; border-radius: var(--pill-in); background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--text-muted); }
   .kit-seg--risk .kit-seg__ghost { box-shadow: inset 0 0 0 1.5px var(--danger); }
   .kit-seg__item { position: relative; z-index: 1; }
   .kit-seg[data-sliding] .kit-seg__item[aria-checked='true'] { background: transparent; box-shadow: none; }
   .kit-seg__item { @apply inline-flex min-w-0 items-center justify-center gap-1.5 truncate px-2.5 font-medium text-muted hover:text-ink; border-radius: var(--pill-in); height: 1.5rem; font-size: var(--text-caption); }
-  .kit-seg__item[aria-checked='true'] { @apply font-semibold text-ink; background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .kit-seg__item[aria-checked='true'] { @apply font-semibold text-ink; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--text-muted); }
   /* N2e-4 (ADR-0024 Amendment D, decision 3): in Nightfall the chosen item is a chip in the canvas tone sunk into the track; its accent
      ring stays as the mark (the contrast table's 3:1). A flat window and the phone (N7's) keep today's raised thumb. */
   :root:not([data-layout='flat']) :is(.kit-seg:not([data-sliding]) .kit-seg__item[aria-checked='true'], .kit-seg__ghost):not(.phone *, .kit-seg--chips *) { background: var(--surface-0); }
@@ -275,11 +276,11 @@
   .kit-brandmark--m { @apply size-7; }
   .kit-brandmark--l { @apply size-8; }
   .kit-brandmark--xl { @apply size-10 rounded-s; }
-  .kit-toggle { @apply relative inline-flex flex-none items-center rounded-full p-0.5 transition-colors duration-150; width: 2.25rem; height: 1.25rem; border: 1.5px solid var(--text-muted); background: transparent; }
-  .kit-toggle::after { content: ''; @apply rounded-full; width: 0.75rem; height: 0.75rem; background: var(--text-muted); transition: translate var(--duration-2) var(--ease-spring), background-color var(--duration-1) var(--ease-standard); }
+  .kit-toggle { @apply relative inline-flex flex-none items-center rounded-full p-0.5 transition-colors duration-150; width: 2.375rem; height: 1.375rem; border: 1px solid var(--border-strong); background: var(--surface-2); }
+  .kit-toggle::after { content: ''; @apply rounded-full; width: 1rem; height: 1rem; background: var(--text-muted); transition: translate var(--duration-2) var(--ease-spring), background-color var(--duration-1) var(--ease-standard); }
   .kit-toggle[aria-checked='true'] { border-color: var(--accent); background: var(--accent); }
-  .kit-toggle[aria-checked='true']::after { translate: calc(2.25rem - 0.75rem - 0.25rem - 3px) 0; background: var(--on-accent); }
-  .kit-toggle[aria-checked='true']:dir(rtl)::after { translate: calc(-1 * (2.25rem - 0.75rem - 0.25rem - 3px)) 0; }
+  .kit-toggle[aria-checked='true']::after { translate: calc(2.375rem - 1rem - 0.25rem - 2px) 0; background: var(--on-accent); }
+  [dir='rtl'] .kit-toggle[aria-checked='true']::after { translate: calc(-1 * (2.375rem - 1rem - 0.25rem - 2px)) 0; }
   .kit-toggle--risk[aria-checked='true'] { border-color: var(--danger); background: var(--danger); }
   .kit-toggle--risk[aria-checked='true']::after { background: var(--on-danger); }
   .kit-toggle:disabled { @apply cursor-not-allowed opacity-50; }
@@ -317,13 +318,8 @@
   }
 
   .kit-empty { @apply grid justify-items-center gap-1.5 px-4 py-7 text-center; }
-  .kit-empty > .kit-chip { @apply mb-1 rounded-m; width: 2.75rem; height: 2.75rem; background: var(--kit-tint); }
-  /* t-3703: the empty state's line drawing (kit/EmptyArt.tsx): the sheet in the border colour, faint rows, the subject in the tone. */
-  .kit-art { @apply mb-1; width: 6rem; height: 4.5rem; }
-  .kit-art__sheet { stroke: var(--border-strong); fill: var(--surface-1); }
-  .kit-art__soft { stroke: var(--border-strong); }
-  .kit-art__tint { stroke: var(--kit-line); fill: var(--kit-tint); }
-  .kit-art__ink { stroke: var(--kit-fg); fill: none; }
+  .kit-empty > .kit-tile { @apply mb-1 size-11 rounded-m; --tile: var(--kit-fg); }
+  .kit-empty > .kit-tile > svg { width: 1.375rem; height: 1.375rem; }
   .kit-empty__title { @apply m-0 font-semibold text-ink; font-size: var(--text-strong); }
   .kit-empty__hint { @apply m-0 max-w-64 text-muted; }
   .kit-empty__action { @apply mt-2; }

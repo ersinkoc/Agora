@@ -73,7 +73,7 @@
   :is(.rail, .inspector__tabs) > .rail__btn[aria-selected='true'] { transition: none; }
   :is(.rail, .inspector__tabs)[data-sliding] > .rail__btn[aria-selected='true'] { background: transparent; }
   .rail__badge { @apply absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-surface-2 px-1 text-center text-xs leading-4 font-semibold text-ink; border: 1px solid var(--edge); }
-  .rail__badge--alert { @apply border-transparent bg-needs-you text-on-accent; }
+  .rail__badge--alert { background: var(--needs-fill); color: var(--on-needs); border-color: var(--state-needs-you); }
   /* The name and shortcut of a rail icon: beside it, towards the panel, on hover and keyboard focus. */
   .rail__btn::after { content: attr(data-tip); @apply pointer-events-none invisible absolute end-full top-1/2 z-30 me-2 -translate-y-1/2 whitespace-nowrap rounded-xs border border-line bg-surface-1 px-2 py-1 text-xs text-ink opacity-0 transition-opacity duration-150; box-shadow: var(--shadow); }
   .rail__btn:focus-visible::after { @apply visible opacity-100; }
@@ -233,7 +233,7 @@
 /* t-15999: how many of the agent's cards are open, on its Tasks view; it stays where the words go. */
 .pane-head__count { display: inline-grid; flex: none; place-items: center; min-width: 1rem; height: 1rem; padding-inline: 0.25rem; border-radius: 999px;
   background: var(--surface-2); color: var(--text); font-size: 0.6875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
-.pane-head__count--needs { background: var(--state-needs-you); color: var(--on-accent); }
+.pane-head__count--needs { background: var(--needs-fill); color: var(--on-needs); box-shadow: inset 0 0 0 1px var(--state-needs-you); }
 /* In a narrow card the number is a dot on the icon's corner and takes no room from the name; the button's tooltip keeps the number. */
 @container pane-head (max-width: 28rem) {
   .pane-views > .pane-head__btn { position: relative; }

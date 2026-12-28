@@ -1,5 +1,4 @@
 import { useId, type ReactNode } from 'react';
-import { EmptyArt } from './EmptyArt';
 import { Icon, type IconName } from '../Icon';
 
 // A notice or a request in a tinted box: an icon chip, a title, a body and actions at the end. Colour is the surface, never a bar on one side.
@@ -22,12 +21,12 @@ export function Callout({ tone = 'info', icon, title, children, actions, alert }
   );
 }
 
-// Nothing here yet: an icon in a tinted chip, a short title, one line on what will appear, and at most one action. Never an error look.
-// `ok` is the "all clear" variant (green check chip).
+// Nothing here yet: an icon on its colour, a short title, one line on what will appear, and at most one action. Never an error look.
+// `ok` is the "all clear" variant (a green check).
 export function EmptyState({ icon, title, line, action, ok }: { icon: IconName; title: ReactNode; line: ReactNode; action?: ReactNode; ok?: boolean }) {
   return (
     <div className={`kit-empty kit-tone-${ok ? 'finished' : 'accent'}`} role="status">
-      <EmptyArt icon={icon} ok={ok} />
+      <span aria-hidden className="kit-tile"><Icon name={ok ? 'check' : icon} /></span>
       <p className="kit-empty__title">{title}</p>
       <p className="kit-empty__hint">{line}</p>
       {action ? <div className="kit-empty__action">{action}</div> : null}

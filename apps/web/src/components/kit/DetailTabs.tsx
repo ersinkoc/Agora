@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Icon, type IconName } from '../Icon';
 import { useSelectionSlide } from './useSelectionSlide';
 
 // The tab bar of a thing's detail (ADR-0024 Amendment C, rule 2): one row of sections under the detail's head, Overview first and Settings
@@ -10,6 +11,8 @@ import { useSelectionSlide } from './useSelectionSlide';
 export interface DetailTab<T extends string = string> {
   id: T;
   label: ReactNode;
+  /** An icon before the label, decorative. */
+  icon?: IconName;
   /** A count after the label (Changes 3); 0 or undefined shows none. */
   count?: number;
   /** Where the section lives (`#/projects/<id>/tasks`). */
@@ -83,7 +86,7 @@ export function DetailTabs<T extends string>({ tabs, current, label, onSelect, a
       onFocus={(event) => { if (event.target.matches(':focus-visible')) reveal(event.currentTarget, event.target); }} data-fade-start={edges.start || undefined} data-fade-end={edges.end || undefined}>
       {shown.map((tab) => {
         const on = tab.id === current;
-        const inner = <>{tab.label}{tab.count ? <span className="kit-tabs__count">{tab.count}</span> : null}</>;
+        const inner = <>{tab.icon && <Icon name={tab.icon} />}{tab.label}{tab.count ? <span className="kit-tabs__count">{tab.count}</span> : null}</>;
         const common = {
           className: `kit-tabs__tab${tab.settings ? ' kit-tabs__tab--settings' : ''}`,
           'aria-current': on ? ('page' as const) : undefined,

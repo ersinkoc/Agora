@@ -117,8 +117,7 @@
   display: grid; place-items: center; font-size: calc(var(--text-12) * 5 / 6); line-height: 1; font-weight: 700;
   color: var(--text); background: var(--surface-2); border: 1px solid var(--edge);
 }
-.shell-badge--needs { color: var(--surface-0); background: var(--state-needs-you); border-color: var(--state-needs-you); }
-.shell-badge--warn { color: var(--surface-0); background: var(--state-needs-you); border-color: var(--state-needs-you); }
+.shell-badge--needs, .shell-badge--warn { color: var(--on-needs); background: var(--needs-fill); border-color: var(--state-needs-you); }
 
 /* The second area: 288 px at first, then as wide as dragged on its inner edge (220 px to 560 px and 45 % of the window), remembered. */
 .shell-side-wrap {

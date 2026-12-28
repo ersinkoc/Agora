@@ -97,9 +97,8 @@ export const CONTROLS = ['segmented', 'risk-segmented', 'switch-off', 'switch-on
 export type Control = (typeof CONTROLS)[number];
 const ON_SURFACES = ['surface-0', 'surface-1', 'surface-2'] as const;
 export const INDICATORS: readonly { control: Control; fg: KitColour; bg: readonly KitColour[] }[] = [
-  { control: 'segmented', fg: 'accent', bg: ['surface-raised', 'surface-2'] }, // the chosen option's ring
+  { control: 'segmented', fg: 'text-muted', bg: ['surface-raised', 'surface-2'] }, // the chosen option's ring
   { control: 'risk-segmented', fg: 'danger', bg: ['surface-raised', 'tint-danger'] }, // a risky chosen option's ring (Start an agent)
-  { control: 'switch-off', fg: 'text-muted', bg: ON_SURFACES }, // outline
   { control: 'switch-off', fg: 'text-muted', bg: ON_SURFACES }, // thumb
   { control: 'switch-on', fg: 'accent', bg: ON_SURFACES }, // track
   { control: 'switch-on', fg: 'on-accent', bg: ['accent'] }, // thumb

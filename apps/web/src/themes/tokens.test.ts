@@ -235,7 +235,8 @@ describe('theme tokens', () => {
     const p = parseTheme(file({ 'text-muted': '#3a3a40' }));
     expect(p.ok).toBe(false);
     const draft = { ...baseTokens('dark'), 'text-muted': '#3a3a40' };
-    expect(themeWarnings(draft, 'dark').filter((w) => w.code === 'control-contrast')).toEqual([]);
+    // Only the chosen option's edge is left: its raised ground is a mix no refusal looks at.
+    expect(themeWarnings(draft, 'dark').flatMap((w) => (w.code === 'control-contrast' ? [`${w.control}: ${w.fg}/${w.bg}`] : []))).toEqual(['segmented: text-muted/surface-raised']);
     for (const row of INDICATORS) expect(CONTROLS).toContain(row.control);
     expect(new Set(INDICATORS.map((r) => r.control))).toEqual(new Set(CONTROLS));
   });

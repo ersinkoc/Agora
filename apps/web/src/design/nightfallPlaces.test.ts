@@ -46,6 +46,6 @@ describe("Nightfall's Settings controls", () => {
     // A filter chip has no track to sink into: its chosen one keeps a tint of its own, stronger than the others' (t-15766).
     expect(rule("  .kit-seg--chips .kit-seg__item[aria-checked='true']")).toContain('background: var(--chip-on);');
     // The ring is the chosen mark the contrast table holds at 3:1 (kitContrast.test.ts): Nightfall changes only the fill.
-    expect(rule("  .kit-seg__item[aria-checked='true']")).toContain('box-shadow: inset 0 0 0 1.5px var(--accent);');
+    expect(rule("  .kit-seg__item[aria-checked='true']")).toContain('box-shadow: inset 0 0 0 1px var(--text-muted);');
   });
 });
