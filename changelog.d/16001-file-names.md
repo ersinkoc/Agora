@@ -1,0 +1,1 @@
+- In a conversation, type **@** in the message box to complete the name of a file in the agent's folder. Only the name goes into the message.

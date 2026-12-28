@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { createContext } from 'react';
 import type { AgentTileModel } from '../model';
 import { refusalKey, type ActionResult } from '../net/refusal';
+import type { WorkspaceFiles } from '../net/files';
 
 // What a chat window can ask of an agent beyond a prompt (ADR-0090). A context, so the app provides it once and the conversation screen
 // (in the console, the full-size view and the phone) reads it without each of them passing it down. Absent in the gallery and the demo.
@@ -15,6 +16,8 @@ export interface ChatActions {
   rich?: ReadonlySet<string>;
   // Hub-wide keys `<node>/<approval id>` of the approvals that wait now: a control that sent a switch needing approval watches for its card to go.
   approvals?: ReadonlySet<string>;
+  // t-16001: the agent's folder, for the names "@" offers; the same object for one workspace as long as the connection holds.
+  files?: (agent: AgentTileModel) => WorkspaceFiles | undefined;
 }
 export const ChatActionsContext = createContext<ChatActions>({});
 

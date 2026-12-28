@@ -22,6 +22,8 @@ import { closeAsk, isCloseCommand } from '../net/closeAgent';
 import { ChatActionsContext, MAX_QUEUED_PROMPT_BYTES, PROMPT_OUTCOME, turnStopWords, promptFailure, utf8Bytes, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
 import { refusalSentence } from '../net/errorText';
 import { IME_GRACE_MS, sendsOnEnter } from './composer';
+import { applyFile } from '../net/atFile';
+import { FileMenu, NoFiles, useAtFiles } from './composerFiles';
 import { useComposerClear } from './composerClear';
 import { Icon } from './Icon';
 import { onButtonRemoval } from './conversationFocus';
@@ -881,6 +883,19 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const matches = useMemo(() => (query === undefined || commands.length === 0 ? [] : filterCommands(commands, query)), [query, commands]);
   const menuOpen = matches.length > 0 && !slashOff && !agent.closed;
   const at = Math.min(slashAt, Math.max(0, matches.length - 1));
+  // "@" (t-16001): a file's name, wherever a word starts. "/" is for the first word only, so the two never fit at once.
+  const canAt = !!send && !agent.closed;
+  const atFiles = useAtFiles(canAt ? actions.files?.(agent) : undefined, text, caret, lines, agent.worktree?.path);
+  const filesOn = canAt && !!actions.files?.(agent);
+  const fileOpen = !menuOpen && atFiles.choices.length > 0 && !slashOff;
+  const takeFile = (i: number) => {
+    const c = atFiles.choices[i];
+    if (!c || !atFiles.q) return;
+    const next = applyFile(text, caret, atFiles.q, c);
+    caretTo.current = next.caret;
+    setText(next.text); setCaret(next.caret);
+    field.current?.focus();
+  };
   const take = (i: number) => {
     const c = matches[i];
     if (!c) return;
@@ -902,6 +917,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       caretTo.current = 1; setCaret(1); setSlashOff(false); setSlashAt(0);
       field.current?.focus();
       if (text.startsWith('/')) field.current?.setSelectionRange(1, 1);
+    } }] : []),
+    ...(filesOn ? [{ label: t('prompt-file'), hint: '@', icon: 'files' as const, run: () => {
+      const from = Math.min(caret, text.length);
+      const put = `${from > 0 && !/\s$/.test(text.slice(0, from)) ? ' ' : ''}@`;
+      caretTo.current = from + put.length;
+      setText(text.slice(0, from) + put + text.slice(from)); setCaret(from + put.length); setSlashOff(false);
+      field.current?.focus();
     } }] : []),
     { label: t(large ? 'prompt-shrink' : 'prompt-expand'), icon: large ? 'restore' as const : 'maximize' as const, run: () => { setExpanded(!large); if (!fromPlugin) field.current?.focus(); } },
   ];
@@ -1062,6 +1084,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             ))}
           </ul>
         )}
+        {fileOpen && <FileMenu choices={atFiles.choices} at={atFiles.at} take={takeFile} />}
+        {atFiles.none && !menuOpen && !slashOff && <NoFiles />}
         {!send && !agent.closed && <p className="m-0 p-1 text-sm text-muted" data-watching>{t('prompt-watching')}</p>}
         {/* t-10983: the status is there before the machine goes away, so a screen reader says the line when it comes (one put in with its
             words is often not said). */}
@@ -1107,7 +1131,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           } : undefined}
           onFocus={() => { if (fromPlugin) setPluginArmed(true); }} onPointerDown={() => { if (fromPlugin) setPluginArmed(true); }} onScroll={readToEnd}
           aria-label={t('prompt-label')} aria-describedby={agent.closed ? undefined : hintId} placeholder={t(commands.length > 0 ? 'prompt-placeholder-commands' : 'prompt-label')} rows={expanded ? 12 : rowCount}
-          {...(commands.length > 0 ? { role: 'combobox' as const, 'aria-autocomplete': 'list' as const, 'aria-haspopup': 'listbox' as const, 'aria-expanded': menuOpen, 'aria-controls': menuOpen ? 'slash-menu' : undefined, 'aria-activedescendant': menuOpen ? `slash-opt-${at}` : undefined } : {})}
+          {...(commands.length > 0 || filesOn ? { role: 'combobox' as const, 'aria-autocomplete': 'list' as const, 'aria-haspopup': 'listbox' as const, 'aria-expanded': menuOpen || fileOpen, 'aria-controls': menuOpen ? 'slash-menu' : fileOpen ? 'file-menu' : undefined, 'aria-activedescendant': menuOpen ? `slash-opt-${at}` : fileOpen ? `file-opt-${atFiles.at}` : undefined } : {})}
           className={`w-full resize-none border-0 bg-transparent p-1 text-ink outline-none focus-visible:outline-none ${large ? "max-h-[36dvh]" : "max-h-[24dvh]"}`}
           readOnly={agent.closed}
           onCompositionEnd={() => { composedAt.current = Date.now(); }}
@@ -1117,6 +1141,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             if (menuOpen && !composing && !(canClose && e.key === 'Enter' && isCloseCommand(text, commands))) {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setSlashAt(stepIndex(at, e.key === 'ArrowDown' ? 1 : -1, matches.length)); return; }
               if ((e.key === 'Enter' && !e.shiftKey) || (e.key === 'Tab' && !e.shiftKey)) { e.preventDefault(); take(at); return; }
+              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSlashOff(true); return; }
+            }
+            if (fileOpen && !composing) {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); atFiles.step(e.key === 'ArrowDown' ? 1 : -1); return; }
+              if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) { e.preventDefault(); takeFile(atFiles.at); return; }
               if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSlashOff(true); return; }
             }
             // Backspace at the very start of the box takes the last image back, as with chips.

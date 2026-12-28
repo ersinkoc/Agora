@@ -2,7 +2,7 @@
 // hub. Thinking, one row per tool call that changes in place (with a status mark), a plan with step status, the agent's own settings as menus,
 // the "/" menu, Stop turn (the agent stays), a queued prompt and dropping the queue, and a permission record that follows the user's answer.
 // Only agora-fake-agent is used. See browser-harness.mjs for prerequisites.
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { startStack, root } from './browser-harness.mjs';
 
@@ -47,6 +47,42 @@ try {
   await page.waitForSelector('[role=listbox] [data-slash-option]');
   check((await page.locator('[data-slash-option]').count()) >= 2, 'the "/" menu lists the commands the agent offers');
   await page.keyboard.press('Escape');
+  await page.fill('form textarea', '');
+
+  // t-16001: "@" completes a file's name from the agent's folder on its machine, folder by folder; a private file is not offered, and what
+  // goes in the box is text. Enter takes the row and sends nothing.
+  mkdirSync(join(proj, 'atdir', 'inner'), { recursive: true });
+  writeFileSync(join(proj, 'atdir', 'at total.ts'), 'x');
+  writeFileSync(join(proj, 'atdir', '.env'), 'KEY=1');
+  await page.locator('form textarea').pressSequentially('look at @atd');
+  await page.waitForSelector('[data-file-menu] [data-file-option]');
+  await page.keyboard.press('Enter');
+  check((await page.inputValue('form textarea')) === 'look at @atdir/', 'choosing a folder goes on inside it');
+  await page.waitForSelector('[data-file-option]:has-text("at total.ts")');
+  await page.keyboard.type('.e');
+  await page.waitForSelector('[data-file-menu]', { state: 'detached' });
+  check(true, 'a file its machine keeps private is not offered');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await page.locator('[data-file-option]:has-text("at total.ts")').click();
+  check((await page.inputValue('form textarea')) === 'look at @"atdir/at total.ts" ', 'choosing a file puts its name in the box, in quotes when it holds a space');
+  check((await page.locator('[role=log] [data-user-message]').count()) === 0, 'and nothing was sent');
+  if (process.env.AGORA_SCREENSHOTS) {
+    // The menu and the box only: the page around them names this machine.
+    for (const d of ['docs', 'src', 'my notes']) mkdirSync(join(proj, d), { recursive: true });
+    for (const f of ['README.md', 'package.json', 'tsconfig.json']) writeFileSync(join(proj, f), 'x');
+    for (const colorScheme of ['dark', 'light']) for (const width of [1440, 390]) {
+      await page.emulateMedia({ colorScheme });
+      await page.setViewportSize({ width, height: 900 });
+      await page.fill('form textarea', '');
+      await page.locator('form textarea').pressSequentially('look at @');
+      await page.waitForSelector('[data-file-option]:has-text("package.json")');
+      const [menu, box] = [await page.locator('[data-file-menu]').boundingBox(), await page.locator('form:has(textarea)').boundingBox()];
+      await page.screenshot({ path: join(process.env.AGORA_SCREENSHOTS, `chat-file-menu-${colorScheme}-${width}.png`), animations: 'disabled',
+        clip: { x: box.x - 6, y: menu.y - 6, width: box.width + 12, height: box.y + box.height - menu.y + 12 } });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
   await page.fill('form textarea', '');
 
   // t-11614: a composer narrower than 380 px (a phone) holds the same settings as one chip, whose menu has the same menus; wide again, the row.

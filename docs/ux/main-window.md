@@ -365,6 +365,10 @@ the phone the agent's menu, opens the same questions as a list, with "Load earli
 types into a terminal agent about waiting messages is not a question of the person's, and is not among them.
 **+** beside the message box adds images, opens the agent's commands and holds **Large editor**, which makes the box taller and shows a
 character count. The box does so by itself while the text is longer than eight rows; **Small editor** in the same menu makes it small again.
+**@** at the start of a word (also **Add a file name** in **+**) offers names of files: first those this conversation named or changed, then
+the agent's folder, one folder at a time. The arrows move, Enter or Tab takes the row, Escape closes. The message gets the name only
+(`@src/cart.ts`, in quotes when it holds a space), never the file. A file its machine keeps private is not offered, and a name that starts
+with a dot only once the dot is typed. It does not search the whole repository.
 
 Screens: `docs/ux/screens/terminal-chat-{dark,light}.png`, `terminal-chat-start-{dark,light}.png`,
 `terminal-chat-focus-{dark,light}.png`.

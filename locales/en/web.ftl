@@ -6480,6 +6480,12 @@ chat-questions-images = { $count ->
 prompt-expand = Large editor
 prompt-more = Add to the message
 prompt-commands = Commands
+prompt-file = Add a file name
+# "@" in the message box: names of files in the agent's folder. Only the name goes into the message, never the file.
+at-menu = Files
+at-said = in this conversation
+at-none = No file names to show here. You can type the path yourself.
+at-hint = Choose a folder to look inside it. The agent gets the name only.
 prompt-shrink = Small editor
 prompt-length = { $count ->
     [one] 1 character

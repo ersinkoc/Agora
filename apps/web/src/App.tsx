@@ -1703,7 +1703,7 @@ export function App() {
     tail: async (node, jobId) => { const r = (await api.command(node, { jobTailRead: { nodeId: node, jobId: jobIdBytes(jobId) } })).jobTail; return { tail: r?.tail ?? '', cut: !!r?.cut }; },
     ...(ownsMachines(role) ? { cancel: async (node: string, jobId: string) => { await api.command(node, { jobCancel: { nodeId: node, jobId: jobIdBytes(jobId) } }); } } : {}),
   } : {}), [hub, api, link, role]);
-  const chatActions = useMemo<ChatActions>(() => (hub && api && changes ? { setConfig, cancelTurn, rich, approvals: waitingApprovals } : {}), [hub, api, changes, setConfig, cancelTurn, rich, waitingApprovals]);
+  const chatActions = useMemo<ChatActions>(() => (hub && api && changes ? { setConfig, cancelTurn, rich, approvals: waitingApprovals, files: filesOf } : {}), [hub, api, changes, setConfig, cancelTurn, rich, waitingApprovals, filesOf]);
 
   // ADR-0058: the user's own switch of a chat agent's mode or model, among what the agent offered.
   // ADR-0058: the user's own switch of a chat agent's mode or model, among what the agent offered. Addressed by the hub-wide key the
