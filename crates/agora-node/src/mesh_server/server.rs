@@ -1242,11 +1242,11 @@ impl MeshServer {
         let unread: Vec<agora_mesh::broker::Message> = {
             let store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
             gone.iter()
-                .filter_map(crate::inbox_kept::Kept::run)
-                .flat_map(|run| {
+                .filter_map(|k| k.run().map(|run| (run, AgentId::new(k.agent.clone()))))
+                .flat_map(|(run, agent)| {
                     store
                         .as_ref()
-                        .map(|s| s.unread_of_run(&run))
+                        .map(|s| s.unread_of_run(&run, &agent))
                         .unwrap_or_default()
                 })
                 .collect()
@@ -1311,11 +1311,11 @@ impl MeshServer {
         let unread: Vec<agora_mesh::broker::Message> = {
             let store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
             due.iter()
-                .filter_map(crate::inbox_kept::Kept::run)
-                .flat_map(|run| {
+                .filter_map(|k| k.run().map(|run| (run, AgentId::new(k.agent.clone()))))
+                .flat_map(|(run, agent)| {
                     store
                         .as_ref()
-                        .map(|s| s.unread_of_run(&run))
+                        .map(|s| s.unread_of_run(&run, &agent))
                         .unwrap_or_default()
                 })
                 .collect()

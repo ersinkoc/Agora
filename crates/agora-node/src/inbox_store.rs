@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 
 use agora_core::AgentId;
 use agora_mesh::broker::{
-    doubt_of_mark_alone, is_unread_kind, Above, BroadcastMark, Message, Provenance, RemoteId,
-    TaskAcceptance, INBOX_KINDS,
+    counts_as_unread, doubt_of_mark_alone, is_unread_kind, Above, BroadcastMark, Message,
+    Provenance, RemoteId, TaskAcceptance, INBOX_KINDS,
 };
 use serde_json::{json, Value};
 
@@ -475,9 +475,11 @@ impl InboxStore {
         self.bound.get(agent).map_or(&[], |b| b.adopted.as_slice())
     }
 
-    /// ADR-0211: the items of `run`'s file its agent never read (as [`Self::unread_of_swept`] counts them).
-    pub(crate) fn unread_of_run(&self, run: &[u8; 16]) -> Vec<Message> {
-        self.unread_in(&hex(run))
+    /// ADR-0211: the items of `run`'s file its agent `agent` never read (as [`Self::unread_of_swept`] counts them). The items in doubt
+    /// above a mark an older node kept alone are judged from the items that count as unread for `agent`, never its own, as the broker
+    /// judges them when it takes the run up (`Mesh::restore_mark_alone`, t-15601).
+    pub(crate) fn unread_of_run(&self, run: &[u8; 16], agent: &AgentId) -> Vec<Message> {
+        self.unread_in(&hex(run), Some(agent))
     }
 
     /// ADR-0211: whether `run`'s file can be read now (one that is not there reads as empty).
@@ -752,13 +754,15 @@ impl InboxStore {
             if run_of(&entry.path()).is_none() || keep.contains(&name) {
                 continue;
             }
-            unread.extend(self.unread_in(&name));
+            unread.extend(self.unread_in(&name, None));
         }
         unread
     }
 
-    /// The unread items of the run file `name` (see [`Self::unread_of_swept`]).
-    fn unread_in(&self, name: &str) -> Vec<Message> {
+    /// The unread items of the run file `name` (see [`Self::unread_of_swept`]). `agent`, when the caller knows whose run it is, is the
+    /// run's: its own items then do not count toward the ones in doubt of a mark kept alone ([`Self::unread_of_run`]). A file the
+    /// sweep goes to tell of has no agent at hand, and counts every item of an unread kind there, as before.
+    fn unread_in(&self, name: &str, agent: Option<&AgentId>) -> Vec<Message> {
         let Ok(Some(bytes)) = crate::if_there::bytes(&self.dir.join(name)) else {
             return Vec::new();
         };
@@ -768,7 +772,10 @@ impl InboxStore {
             Ok(Some(t)) => t.trim().parse::<u64>().unwrap_or(0),
         };
         let (records, _) = read_records(&bytes);
-        let waiting = records.iter().filter(|m| is_unread_kind(m));
+        let waiting = records.iter().filter(|m| match agent {
+            Some(agent) => counts_as_unread(m, agent),
+            None => is_unread_kind(m),
+        });
         // An older node's run: as the broker takes it (t-15601).
         let above = match self.above_in(name) {
             Ok(Some(above)) => above,
@@ -944,6 +951,106 @@ mod tests {
             bytes.extend(encode(item));
         }
         assert_eq!(read_records(&bytes), (items, bytes.len()));
+    }
+
+    /// t-15601: a run file an older node kept: `items`, and the mark alone, read up to `mark` (no `.read-also` file).
+    fn older_nodes_run(d: &Path, run: &[u8; 16], mark: u64, items: &[Message]) {
+        let mut bytes = MAGIC.to_vec();
+        for m in items {
+            bytes.extend(encode(m));
+        }
+        std::fs::write(d.join(hex(run)), bytes).unwrap();
+        std::fs::write(
+            d.join(format!("{}{MARK_SUFFIX}", hex(run))),
+            format!("{mark}"),
+        )
+        .unwrap();
+    }
+
+    /// The run's own item: the hub's copy of its channel post, filed with the run as its recipient (ADR-0147 Amendment B).
+    fn own_post(n: u64, agent: &AgentId) -> Message {
+        Message {
+            provenance: Provenance {
+                from: agent.clone(),
+                ..message(n, "").provenance.clone()
+            },
+            post_id: Some("0123456789abcdef0123456789abcdef".to_string()),
+            ..message(n, "the run's own post")
+        }
+    }
+
+    fn unread_numbers(store: &InboxStore, run: &[u8; 16], agent: &AgentId) -> Vec<u64> {
+        store
+            .unread_of_run(run, agent)
+            .iter()
+            .filter_map(|m| number(&m.id))
+            .collect()
+    }
+
+    /// t-15601: the items in doubt above a mark kept alone are the ones that count as unread for the run, never its own, as the
+    /// broker judges them (`Mesh::restore_mark_alone`). The run's own item, its twenty-first above the mark, does not tip the count
+    /// past a page: the twenty of others stay unread.
+    #[test]
+    fn an_older_nodes_run_does_not_count_its_own_item_toward_a_page() {
+        let d = dir("mark-alone-own-page");
+        let (store, _) = InboxStore::open(&d, 10).unwrap();
+        let run = [3u8; 16];
+        let agent = AgentId::new("agent-1");
+        let mut items: Vec<Message> = (6..=25).map(|n| message(n, "from another")).collect();
+        items.push(own_post(26, &agent));
+        older_nodes_run(&d, &run, 5, &items);
+        assert_eq!(
+            unread_numbers(&store, &run, &agent),
+            (6..=26).collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// t-15601: nor does the run's own item right after the mark stand as the one the agent skipped: twenty-one of others after it
+    /// are a page and one only by their own count, and the first of them is not right after the mark.
+    #[test]
+    fn an_older_nodes_run_does_not_take_its_own_item_for_the_skipped_one_after_the_mark() {
+        let d = dir("mark-alone-own-skipped");
+        let (store, _) = InboxStore::open(&d, 10).unwrap();
+        let run = [3u8; 16];
+        let agent = AgentId::new("agent-1");
+        let mut items = vec![own_post(6, &agent)];
+        items.extend((7..=27).map(|n| message(n, "from another")));
+        older_nodes_run(&d, &run, 5, &items);
+        assert_eq!(
+            unread_numbers(&store, &run, &agent),
+            (6..=27).collect::<Vec<_>>()
+        );
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// The page itself: a page of others above the mark stays unread, and one more is in doubt, taken as read (the broker's rule).
+    #[test]
+    fn an_older_nodes_run_keeps_a_page_of_others_unread_and_takes_one_more_as_read() {
+        let d = dir("mark-alone-page");
+        let (store, _) = InboxStore::open(&d, 10).unwrap();
+        let run = [3u8; 16];
+        let agent = AgentId::new("agent-1");
+        older_nodes_run(
+            &d,
+            &run,
+            5,
+            &(6..=25).map(|n| message(n, "a page")).collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            unread_numbers(&store, &run, &agent),
+            (6..=25).collect::<Vec<_>>()
+        );
+        older_nodes_run(
+            &d,
+            &run,
+            5,
+            &(6..=26)
+                .map(|n| message(n, "a page and one"))
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!(unread_numbers(&store, &run, &agent), Vec::<u64>::new());
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// Records read back as written; a short tail, a corrupt record and another header read as what came before them (no panic).
@@ -1407,7 +1514,7 @@ mod tests {
         assert_eq!(highest, 4, "not taken for an inbox file");
         let r = again.bind(&a, run).unwrap();
         assert_eq!((r.mark, r.above), (Some(1), Some(above(&[3, 4], 7))));
-        assert!(again.unread_of_run(&run).is_empty(), "2 is in doubt");
+        assert!(again.unread_of_run(&run, &a).is_empty(), "2 is in doubt");
         // Unchanged, it is not written again.
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::remove_file(&file).unwrap();
@@ -1432,9 +1539,9 @@ mod tests {
         std::fs::write(&file, &text[..text.len() - 1]).unwrap();
         let (mut torn, _) = InboxStore::open(&d, 10).unwrap();
         assert_eq!(torn.bind(&a, run).unwrap().above, Some(above(&[], 0)));
-        assert_eq!(torn.unread_of_run(&run).len(), 3);
+        assert_eq!(torn.unread_of_run(&run, &a).len(), 3);
         std::fs::remove_file(&file).unwrap();
-        assert_eq!(torn.unread_of_run(&run).len(), 3, "a few stay unread");
+        assert_eq!(torn.unread_of_run(&run, &a).len(), 3, "a few stay unread");
         // It goes with the run, and the sweep takes another run's.
         again.write_above(vec![(a.clone(), above(&[4], 0))]);
         let stale = d.join(format!("{}.read-also", hex(&[9u8; 16])));
@@ -1457,11 +1564,11 @@ mod tests {
         let items: Vec<_> = (2..=40).map(|n| message(n, "x")).collect();
         store.write(got(&store, &items));
         store.write_marks(vec![(a.clone(), 1)]);
-        assert!(store.unread_of_run(&run).is_empty());
+        assert!(store.unread_of_run(&run, &a).is_empty());
         store.write_above(vec![(a.clone(), above(&[], 30))]);
-        assert_eq!(store.unread_of_run(&run).len(), 10);
+        assert_eq!(store.unread_of_run(&run, &a).len(), 10);
         store.write_above(vec![(a.clone(), above(&[], 0))]);
-        assert_eq!(store.unread_of_run(&run).len(), 39);
+        assert_eq!(store.unread_of_run(&run, &a).len(), 39);
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -495,7 +495,8 @@ const GIVES_A_PLACE: usize = 8;
 const READ_ALSO_MAX: usize = 2048;
 
 /// ADR-0147: whether `m`, not read yet, counts as unread for `agent`: the kinds [`UNREAD_KINDS`] and a finished job, never its own.
-fn counts_as_unread(m: &Message, agent: &AgentId) -> bool {
+/// The one rule of it, for the broker and for a node's inbox store judging a mark an older node kept alone (t-15601).
+pub fn counts_as_unread(m: &Message, agent: &AgentId) -> bool {
     is_unread_kind(m) && m.provenance.from != *agent
 }
 

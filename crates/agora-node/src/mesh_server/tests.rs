@@ -8801,6 +8801,100 @@ mod server_tests {
         );
     }
 
+    /// t-15601: a run kept by a node from before `.read-also` has its mark alone, and the items in doubt are judged from the items that
+    /// count as unread, as the broker judges them when it takes such a run up (`restore_mark_alone`: never the run's own). So the run's
+    /// own item, the hub's copy of its channel post, neither tips the count past one page nor stands as the skipped one right after the
+    /// mark: s1 is told of its twenty items for r2 as it is for r3, whose file holds none of the run's own.
+    #[test]
+    fn kept_mail_of_a_run_an_older_node_kept_is_not_hidden_behind_the_runs_own_item() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("kept-mail-own-item");
+        let data = guard.0.join("data");
+        let agents = [("r2", 2u8, true), ("r3", 4, true), ("s1", 3, false)];
+        let node = kept_mail_setup(&data, &guard, &agents);
+        let item = |n: u64, from: &str, to: &str, post: bool| agora_mesh::broker::Message {
+            id: format!("m-{n}"),
+            provenance: agora_mesh::broker::Provenance {
+                from: AgentId::new(from),
+                kind: "remote".into(),
+                node: "mac".into(),
+                project: "p".into(),
+                name: String::new(),
+            },
+            to: to.into(),
+            body: format!("mail {n}"),
+            refs: Vec::new(),
+            at_ms: 1,
+            reply_to: None,
+            kind: "message",
+            task_acceptance: None,
+            remote: None,
+            post_id: post.then(|| "0123456789abcdef0123456789abcdef".to_string()),
+            broadcast: None,
+        };
+        // An older node kept both runs: the mark alone, read up to 5 and to 105, and no `.read-also` file. Twenty of s1's items stand
+        // above each mark; r2's file also holds the hub's copy of r2's own channel post, its twenty-first item.
+        let inboxes = data.join("inboxes");
+        let older_node = |run: u8, agent: &str, mark: u64, first: u64, own: Option<u64>| {
+            let name = crate::ledger::run_hex(&[run; 16]);
+            let mut bytes = crate::inbox_store::MAGIC.to_vec();
+            for n in first..first + 20 {
+                bytes.extend(crate::inbox_store::encode(&item(n, "s1", agent, false)));
+            }
+            if let Some(n) = own {
+                bytes.extend(crate::inbox_store::encode(&item(n, agent, agent, true)));
+            }
+            std::fs::write(inboxes.join(&name), bytes).unwrap();
+            std::fs::write(inboxes.join(format!("{name}.read")), format!("{mark}")).unwrap();
+            let above = inboxes.join(format!("{name}.read-also"));
+            assert!(above.exists(), "a node of today wrote it");
+            std::fs::remove_file(above).unwrap();
+        };
+        older_node(2, "r2", 5, 6, Some(26));
+        older_node(4, "r3", 105, 106, None);
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        let notices = |server: &MeshServer| -> Vec<(String, String)> {
+            let mut told: Vec<(String, String)> = server
+                .mesh
+                .lock()
+                .unwrap()
+                .inbox(&AgentId::new("s1"), None, 50)
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.kind == "delivery_waiting")
+                .map(|m| (m.provenance.from.as_str().to_string(), m.body))
+                .collect();
+            told.sort();
+            told
+        };
+        let start = now_ms();
+        let server = node(&["s1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, start, &|_| true)
+                .unwrap(),
+            0,
+            "kept: nobody is told"
+        );
+        server.sweep_inboxes(&ledger);
+        assert_eq!(server.tell_lost(start), 0);
+        let ten = start + crate::inbox_kept::UNREAD_NOTICE_MS;
+        let planned = server.tell_kept_unread(&ledger, "n", ten);
+        let filed = server.tell_lost(ten);
+        let told = "notice=unread count=20 route=resume reason=interrupted";
+        assert_eq!(
+            notices(&server),
+            [
+                ("r2".to_string(), told.to_string()),
+                ("r3".to_string(), told.to_string())
+            ],
+            "each kept run's senders are told of its twenty unread items"
+        );
+        assert_eq!((planned, filed), (2, 2), "one notice per kept run");
+    }
+
     /// ADR-0211 (agent-305's M1): the writer's pass can never come between the store taking the kept files and the ring taking their
     /// items. If it could, it would write the new run's file from a ring without them and remove the kept files: with a newer item in the
     /// ring a later append never writes them, and a restart loses them untold. A fresh store on the same folder must find all three.

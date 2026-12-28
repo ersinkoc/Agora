@@ -148,12 +148,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     machine's last-event time). The fold is the largest part and is spread over all kinds.
   - The first start after an update still replays the whole log by design (t-14091, [decision 30](decisions.md#decided-waiting-on-the-build),
     2026-12-25). A checkpoint from another version may reflect different rules for reading the same events.
-- **An ended run that an older node kept counts the agent's own items when it decides what is in doubt** (t-15601 review, agent-169,
-  by reading). `InboxStore::unread_of_run` gives `doubt_of_mark_alone` every item of an unread kind (`is_unread_kind`), while the
-  broker's `restore_mark_alone` leaves out the agent's own (`counts_as_unread`). In a run kept by a node from before 0.3.105, the agent's
-  own items can tip the count past one page (20), or stand right after the mark: then fewer senders are told of mail that run never
-  read. Once per such run, after the update; nothing is shown wrongly. Mend: the same filter on both sides (`unread_of_run` is then told
-  the run's agent), with a test of an ended run whose 21st item is the agent's own.
 - **A task's place that a slow Git left empty stays empty until the task's next claim** (t-15605, **decision about the hub**). The
   node captures a task's branch and commit only on a board call with a candidate (`task_claim`, a `take_next` with its number,
   `handoff` with a task), and the hub keeps that `owner_context` with the task (`boards.rs` `board_owner_context`). When both Git
