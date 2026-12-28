@@ -89,6 +89,9 @@ try {
     } else if (s.place) await goPlace(page, s.place);
     else if (s.waitFor) return page.locator(s.waitFor).waitFor({ state: 'visible' });
     else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
+    else if (s.rightClick) await page.locator(s.rightClick).locator('visible=true').first().click({ button: 'right' });
+    // An option of a list, by its value. One the list does not offer fails the row.
+    else if (s.pick) await page.locator(s.pick).locator('visible=true').first().selectOption(s.value);
     // A small icon may have a larger target. Count only the part a finger can actually reach, after clipping.
     else if (s.tapTarget) {
       const button = page.locator(s.tapTarget).first();
