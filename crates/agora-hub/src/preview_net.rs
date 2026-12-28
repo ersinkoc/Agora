@@ -909,22 +909,29 @@ mod tests {
 
     /// A free hub address whose [`DEFAULT_POOL`] ports after it can be bound too. A bare free port is not enough on Windows, which
     /// keeps blocks of 100 ports in the ephemeral range for itself (`netsh int ipv4 show excludedportrange`): a hub port just below
-    /// one left every preview port refused and `enter` said `no_origin` (CI run 46218523033).
+    /// one left every preview port refused and `enter` said `no_origin` (CI run 46218523033). The search stays below every system's
+    /// range for outgoing connections (Linux from 32768, Windows and macOS from 49152), where thousands of just closed connections
+    /// held the ports (t-16002), and walks the whole stretch, each test thread from its own place in it, so it cannot miss by chance.
     fn hub_with_a_free_pool() -> SocketAddr {
-        for _ in 0..50 {
-            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let hub = probe.local_addr().unwrap();
-            drop(probe);
-            let free = (1..=DEFAULT_POOL).all(|i| {
-                hub.port().checked_add(i).is_some_and(|p| {
-                    std::net::TcpListener::bind(SocketAddr::new(hub.ip(), p)).is_ok()
-                })
+        use std::sync::atomic::{AtomicU16, Ordering};
+        const FROM: u16 = 20_000;
+        const TO: u16 = 32_000;
+        static NEXT: AtomicU16 = AtomicU16::new(0);
+        let width = DEFAULT_POOL + 1;
+        let windows = (TO - FROM) / width;
+        // This process's place, then one window further for each call, so tests running side by side look at different ports.
+        let start = (std::process::id() as u16).wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed))
+            % windows;
+        for k in 0..windows {
+            let hub = SocketAddr::from(([127, 0, 0, 1], FROM + (start + k) % windows * width));
+            let free = (0..=DEFAULT_POOL).all(|i| {
+                std::net::TcpListener::bind(SocketAddr::new(hub.ip(), hub.port() + i)).is_ok()
             });
             if free {
                 return hub;
             }
         }
-        panic!("no free port with {DEFAULT_POOL} free ports after it");
+        panic!("no free port with {DEFAULT_POOL} free ports after it between {FROM} and {TO}");
     }
 
     fn test_ca_slot() -> (crate::ca::Ca, TlsSlot) {
