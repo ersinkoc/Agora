@@ -75,9 +75,11 @@ const spread = new Map([['id:webshop', { machines: ['Laptop', 'Build server'], a
 const noop = () => {};
 const params = new URLSearchParams(location.search);
 const width = Number(params.get('w') ?? 288);
+const selected = params.has('selected');
+const projects = selected ? [['id:webshop', { name: 'webshop', machines: new Set(['laptop']) }]] : [];
 createRoot(document.getElementById('root')).render(
   h('div', { id: 'list', className: 'shell-side bg-surface-1 text-ink', style: { width: width + 'px', height: '560px', display: 'flex', flexDirection: 'column' } },
-    h(Explorer, { embedded: true, by: params.get('by') ?? 'project', onBy: noop, spread, fleet, machines, open: [], current: 'laptop/a3', projects: [], project: '', onProject: noop,
+    h(Explorer, { embedded: true, by: params.get('by') ?? 'project', onBy: noop, spread, fleet, machines, open: [], current: 'laptop/a3', projects, project: selected ? 'id:webshop' : '', onProject: noop,
       onToggle: noop, onStart: noop, onCollapse: noop, onDismiss: noop, doingOf: (a) => doing[a.id] })));
 window.__words = { lang: document.documentElement.lang, changing: t('fleet-project-changing', { count: 2 }) };
 window.__ready = true;
@@ -128,6 +130,18 @@ const readHead = (head) => {
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 
 try {
+  // Detailed and a selected project used to leave a zero-width input in the default sidebar.
+  {
+    const page = await browser.newPage();
+    await page.goto(`${base}?w=288&by=project&lang=tr&selected=1`);
+    await page.locator('[data-list-view-menu] button').click();
+    await page.locator('[role=menuitemradio][data-label="Ayrıntılı"]').click();
+    await page.evaluate(() => document.fonts.ready);
+    const field = page.locator('.agent-list-head input');
+    const width = await field.evaluate(el => el.getBoundingClientRect().width);
+    check(width >= 40, `Detailed filter with a selected project: ${width}px`);
+    await page.close();
+  }
   // The heads by machine: the counts stay inside the head, and the offline time is whole or not there (it pushed the count of what needs
   // you out of the list at 220 px). In Turkish it is longer ("çevrimdışı · 2 sa.") and leaves at 288 px too; the dot and the tooltip say it.
   for (const lang of LANGS) for (const width of [220, 240, 260, 288, 390]) {
