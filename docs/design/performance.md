@@ -2041,7 +2041,8 @@ no text waits for them.
 
 **Room from the font (t-16249, 2026-12-28).** The Latin Extended file leaves out the letters only phonetic writing uses (most of
 U+0250-02B8, all of U+1D00-1DBF): 42,680 bytes in place of 55,188. The ones a living language writes stay (Azerbaijani's schwa, the
-hooked and open letters of West Africa; `fonts.test.ts`), and the system's font draws a phonetic one.
+hooked and open letters of West Africa; `fonts.test.ts`), and the system's font draws a phonetic one. The 82
+Vietnamese letters of U+1EA0-1EF1, never in the file before, came in the same day: 44,584 bytes.
 
 **Raised after t-6760 (2026-12-15).** Four budgets moved because the build stood at 98 to 99 % of them (window 98.8 %, session 97.8 %, Office 95.7 %, whole `dist` 99.3 % at e55a418f5): the window to 761,000, the session to 972,000, the Office to 221,000 and the whole `dist` as embedded to 1,620,000, each about 5 to 6 % over what it measured; the entry's stays at 207,000 (92.4 %). The maintainer's bundle diet (t-7222) goes on; a budget is lowered again when it frees room.
 

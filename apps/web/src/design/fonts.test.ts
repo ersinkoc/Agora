@@ -173,8 +173,8 @@ describe('the shipped UI font', () => {
   it('has the letters of languages beyond the locales, and claims no letter only phonetic writing uses (t-16249)', () => {
     const [, ext] = list.map((f) => ({ ...f, has: hasGlyph(cmapOf(readFileSync(`src/design/${f.file}`))) }));
     const claimed = (ch: string) => ext?.ranges.some(([a, b]) => (ch.codePointAt(0) ?? 0) >= a && (ch.codePointAt(0) ?? 0) <= b) ?? false;
-    // Azerbaijani, Polish, Czech, Romanian, Hausa, Ewe, Akan, Dagbani and Fula.
-    for (const ch of 'ƏəğşİłąęřůšțșƁɓƊɗƘƙƝɲƉɖƐɛƔɣŊŋƆɔƲʋƑƒʒ') expect(claimed(ch) && ext?.has(ch.codePointAt(0) ?? 0), ch).toBe(true);
+    // Azerbaijani, Vietnamese, Polish, Czech, Romanian, Hausa, Ewe, Akan, Dagbani and Fula.
+    for (const ch of 'ƏəğşİơƯạệộữỹẠỸłąęřůšțșƁɓƊɗƘƙƝɲƉɖƐɛƔɣŊŋƆɔƲʋƑƒʒ') expect(claimed(ch) && ext?.has(ch.codePointAt(0) ?? 0), ch).toBe(true);
     for (const ch of 'ɐɑɒɕɘɚɟɥɯɹɻʁʃʌʍʎʔʕᴀᶠ') expect(claimed(ch), ch).toBe(false);
   });
 
