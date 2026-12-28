@@ -352,13 +352,13 @@ describe('the Team chat composer in a room (t-4360)', () => {
     const post = vi.fn<TeamChatPostAccess['post']>(async () => ({ messageId: 'tc-r', delivered: 1 }));
     setTeamChatPostAccess({ post });
     const draw = (nonce: number) => act(() => root.render(
-      <TeamChatComposer fleet={fleet} place="chat" room={{ projectId: 'p1' }} replyToAgentId="n/b" replyNonce={nonce} />));
+      <TeamChatComposer fleet={fleet} place="chat" room={{ projectId: 'p1' }} replyToAgentId="n/b" replyNonce={nonce} replySubject="Release status" />));
     draw(0);
     expect(host.querySelector('[data-team-to]')?.textContent).toBe('Everyone in agora');
     expect(host.querySelector('[data-team-reply]')).toBeNull();
     draw(1);
     expect(host.querySelector('[data-team-to]')?.textContent).toBe('codex · teal');
-    expect(host.querySelector('[data-team-reply]')?.textContent).toBe('Reply to codex · teal');
+    expect(host.querySelector('[data-team-reply]')?.textContent).toBe('Reply to codex · teal · Release status');
     const cancel = host.querySelector<HTMLButtonElement>('[data-team-reply-cancel]')!;
     expect(cancel.getAttribute('aria-label')).toBe('Write to Everyone in agora instead');
     act(() => cancel.click());

@@ -74,12 +74,16 @@ function Bar({ b, now, shortReset }: { b: QuotaBar; now: number; shortReset?: bo
   if (b.state === 'reset') {
     return <li className="grid gap-0.5 py-1.5" data-state="reset">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5"><span className="min-w-0 flex-[1_1_auto]">{label}</span><span className="kit-tag flex-none">{t('quota-reset')}</span></div>
-      <p className="m-0 text-xs text-muted">{reset ? t('quota-reset-note', { when: reset }) : t('quota-reset-unknown')}{'\u00a0· '}<span className="inline-block max-w-full">{observed}</span></p>
+      <p className="m-0 flex flex-wrap gap-x-2 text-xs text-muted">
+        <span>{reset ? t('quota-reset-note', { when: reset }) : t('quota-reset-unknown')}</span>
+        <span className="max-w-full">{observed}</span></p>
     </li>;
   }
   const percent = b.percent ?? 0;
   const stale = b.state === 'stale';
-  const fill = stale ? 'bg-unknown' : b.level === 'normal' ? 'bg-accent' : 'bg-needs-you';
+  const warning = percent === 100 ? 'text-danger border-danger bg-danger/15 font-semibold'
+    : `text-needs-you ${b.level === 'critical' ? 'border-needs-you bg-needs-you/15 font-semibold' : 'border-needs-you/60'}`;
+  const fill = stale ? 'bg-unknown' : percent === 100 ? 'bg-danger' : b.level === 'normal' ? 'bg-accent' : 'bg-needs-you';
   const value = t(!stale && percent === 100 ? 'quota-used-up-percent' : 'quota-percent', { percent });
   const text = stale ? `${value}, ${t('quota-stale')}` : value;
   return <li className="grid gap-1 py-1.5" data-state={b.state} data-level={b.level}>
@@ -89,16 +93,18 @@ function Bar({ b, now, shortReset }: { b: QuotaBar; now: number; shortReset?: bo
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
       <span className="min-w-0 flex-[1_1_auto]">{label}</span>
       {stale && <span className="kit-tag flex-none">{t('quota-stale')}</span>}
-      {!stale && b.level !== 'normal' && <span className={`flex-none rounded-xs border px-1.5 text-xs whitespace-nowrap text-needs-you ${b.level === 'critical' ? 'border-needs-you bg-needs-you/15 font-semibold' : 'border-needs-you/60'}`}>{percent === 100 ? value : t('quota-chip', { percent })}</span>}
+      {!stale && b.level !== 'normal' && <span className={`flex-none rounded-xs border px-1.5 text-xs whitespace-nowrap ${warning}`}>{percent === 100 ? value : t('quota-chip', { percent })}</span>}
       {(stale || b.level === 'normal') && <span className="flex-none text-xs whitespace-nowrap text-muted">{value}</span>}
     </div>
     <span role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={text} aria-label={`${where}${toolName(b.tool)}, ${label}`} className="relative block h-1.5 w-full overflow-hidden rounded-full border border-line bg-surface-2">
       <span className={`absolute inset-y-0 start-0 rounded-full ${fill}`} style={{ width: `${percent === 0 ? 0 : Math.max(percent, 2)}%` }} />
     </span>
-    {/* "Observed 2 minutes ago" moves to the next line whole, never "… minutes" / "ago", and wraps inside only where it is wider than
-        the card; the "·" stays at the end of the reset's line (ADR-0024 Amendment B S5). */}
-    <p className="m-0 text-xs text-muted">{b.resetsAtMs > now ? <span title={shortReset ? resetsText(b.resetsAtMs, now) : undefined}>{shortReset
-      ? t('quota-resets-at', { when: resetShortText(b.resetsAtMs, now) }) : resetsText(b.resetsAtMs, now)}</span> : t('quota-reset-unknown')}{'\u00a0· '}{stale ? t('quota-stale-note') : <span className="inline-block max-w-full">{observed}</span>}</p>
+    <p className="m-0 flex flex-wrap gap-x-2 text-xs text-muted">
+      {b.resetsAtMs > now ? <span title={shortReset ? resetsText(b.resetsAtMs, now) : undefined}>{shortReset
+        ? t('quota-resets-at', { when: resetShortText(b.resetsAtMs, now) }) : resetsText(b.resetsAtMs, now)}</span> : t('quota-reset-unknown')}
+      {stale ? <span title={t('quota-stale-note')}><span aria-hidden="true">{t('quota-stale-short')}</span><span className="sr-only">{t('quota-stale-note')}</span></span>
+        : <span className="max-w-full">{observed}</span>}
+    </p>
   </li>;
 }
 
@@ -179,16 +185,16 @@ export function QuotaPlanCard({ plan, now, current, showAgents, shortReset }: { 
   const otherWindows = plan.windows.filter((b) => !RING_WINDOWS.some((window) => window === b.window));
   // On the card surface, as Home's tiles are (ADR-0024 Amendment B S5): the main area's cards step off its surface, and a theme's card
   // colours reach the plans too.
-  return <article className={`grid min-w-0 content-start gap-2 rounded-m border bg-card px-4 py-3 text-card-ink ${current ? 'border-accent' : 'border-card-line'}`} data-quota-plan aria-current={current || undefined}>
+  return <article className={`grid min-w-0 content-start gap-2 rounded-m border bg-card px-4 py-3 text-card-ink ${current ? 'border-accent' : 'border-card-line'}`} data-quota-plan data-offline={offline || undefined} aria-current={current || undefined}>
     <header className="flex min-w-0 flex-wrap items-baseline gap-2">
       <strong className="block truncate font-medium" title={kind}>{kind}</strong>
       {plan.group && <Tag>{t('quota-group-label', { group: name })}</Tag>}
+      {!plan.folded && <ul className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 text-xs text-muted" aria-label={t('shell-place-machines')}>
+        {plan.machines.map((m) => <li className="min-w-0 wrap-anywhere" dir="auto" key={m.id}>{visible(m.name)}</li>)}
+      </ul>}
     </header>
     {plan.folded ? <FoldedMachines plan={plan} now={now} shortReset={shortReset} /> : (
       <>
-        <ul className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 text-xs text-muted" aria-label={t('shell-place-machines')}>
-          {plan.machines.map((m) => <li className="min-w-0 wrap-anywhere" key={m.id}>{visible(m.name)}</li>)}
-        </ul>
         {plan.split && !plan.apart && <p className="m-0 text-xs text-muted wrap-anywhere" data-quota-split>{t('quota-fold-split', { machines: plan.split.names.map(visible).join(', ') })}</p>}
         {plan.apart && <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted" data-quota-apart>
           <span className="min-w-0 wrap-anywhere">{t('quota-fold-kept-apart', { machines: plan.apart.names.map(visible).join(', ') })}</span>

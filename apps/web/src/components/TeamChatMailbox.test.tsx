@@ -8,7 +8,7 @@ import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { TaskRefContext, type TaskRefLookup } from './TaskRef';
 import { messageKeys, msgKey, TeamChatMailbox } from './TeamChatMailbox';
-import { markMine } from '../net/teamChatPost';
+import { markMine, setTeamChatPostAccess } from '../net/teamChatPost';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,6 +33,119 @@ afterEach(() => {
 });
 
 describe('TeamChatMailbox', () => {
+  it('gives the subject its own row and starts each newly opened message at the top', () => {
+    const subject = 'Reconnect the command palette while disconnected and keep the open project in view';
+    act(() => root.render(<TeamChatMailbox messages={[{ ...messages[0]!, body: subject + '\nDetails' }, messages[1]!]}
+      fleet={demoAgents} now={now} title="Room" facts="Two agents" folderKey="room" />));
+    const [first, second] = host.querySelectorAll<HTMLButtonElement>('.chat-mailbox__row');
+    act(() => first!.click());
+    const reader = host.querySelector<HTMLElement>('.chat-mailbox__reader-pane')!;
+    expect(reader.querySelector('.chat-mailbox__reader-head > h3')?.textContent).toBe(subject);
+    expect(host.querySelector('.chat-mailbox__title h2')?.textContent).toBe('Room');
+    expect(host.querySelector('.chat-mailbox__title p')?.textContent).toBe('Two agents');
+    reader.scrollTop = 175;
+    act(() => second!.click());
+    expect(reader.scrollTop).toBe(0);
+    expect(reader.querySelector('h3')?.textContent).toContain('Second message');
+  });
+
+  it('follows a project only while its message is open, including after a new arrival', () => {
+    setTeamChatPostAccess({ post: async () => ({ messageId: 'p-1', delivered: 1 }) });
+    try {
+      const draw = (items: MessageModel[]) => act(() => root.render(
+        <TeamChatMailbox messages={items} fleet={demoAgents} now={now} title="All" folderKey="all" />,
+      ));
+      const to = () => host.querySelector('[data-team-to]')?.textContent;
+      draw(messages);
+      expect(to()).toBe('Choose');
+      act(() => host.querySelector<HTMLButtonElement>('.chat-mailbox__row')!.click());
+      expect(to()).toContain('Everyone in');
+      act(() => host.querySelector<HTMLButtonElement>('.chat-mailbox__reader-toolbar button')!.click());
+      act(() => host.querySelector<HTMLButtonElement>('.chat-mailbox__back')!.click());
+      expect(host.querySelector('[data-team-reply]')?.textContent).toContain('327ba7057');
+      act(() => host.querySelector<HTMLButtonElement>('[data-team-reply-cancel]')!.click());
+      expect(to()).toBe('Choose');
+      draw([{ ...messages[0]!, fromId: 'a4', atMs: now }, ...messages]);
+      expect(to()).toBe('Choose');
+    } finally {
+      setTeamChatPostAccess(undefined);
+    }
+  });
+
+  it('does not reply or archive before a deliberate selection', () => {
+    setTeamChatPostAccess({ post: async () => ({ messageId: 'p-1', delivered: 1 }) });
+    try {
+      act(() => root.render(<TeamChatMailbox messages={messages} fleet={demoAgents} now={now} title="All" folderKey="all" />));
+      const box = host.querySelector<HTMLElement>('.chat-mailbox')!;
+      box.focus();
+      const press = (key: string) => act(() => { box.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); });
+      press('r');
+      expect.soft(document.activeElement).toBe(box);
+      press('e');
+      expect(host.querySelectorAll('.chat-mailbox__row')).toHaveLength(2);
+      press('Enter');
+      expect(host.querySelector('.chat-mailbox--reading')).not.toBeNull();
+    } finally {
+      setTeamChatPostAccess(undefined);
+    }
+  });
+
+  it('returns focus to the next message after archiving from the reader', () => {
+    act(() => root.render(<TeamChatMailbox messages={messages} fleet={demoAgents} now={now} title="All" folderKey="all" />));
+    const [first, second] = host.querySelectorAll<HTMLButtonElement>('.chat-mailbox__row');
+    act(() => first!.click());
+    const archive = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Archive')!;
+    archive.focus();
+    act(() => archive.click());
+    expect(document.activeElement).toBe(second);
+    expect(second?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('opens the focused row and restores its focus, selection and list position on Escape or Back', () => {
+    act(() => root.render(<TeamChatMailbox messages={messages} fleet={demoAgents} now={now} title="All" folderKey="all" />));
+    const box = host.querySelector<HTMLElement>('.chat-mailbox')!;
+    const list = host.querySelector<HTMLElement>('.chat-mailbox__list')!;
+    const row = list.querySelectorAll<HTMLButtonElement>('.chat-mailbox__row')[1]!;
+    const key = (name: string) => act(() => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+    });
+    list.scrollTop = 137;
+    row.focus();
+    for (const action of ['Escape', 'Back']) {
+      expect(box.classList.contains('chat-mailbox--reading')).toBe(false);
+      key('Enter');
+      expect(document.activeElement).toBe(host.querySelector('.chat-mailbox__reader-pane'));
+      list.scrollTop = 320;
+      expect(box.classList.contains('chat-mailbox--reading')).toBe(true);
+      if (action === 'Escape') key('Escape');
+      else act(() => host.querySelector<HTMLButtonElement>('.chat-mailbox__back')!.click());
+      expect(document.activeElement).toBe(row);
+      expect(row.getAttribute('aria-selected')).toBe('true');
+      expect(box.classList.contains('chat-mailbox--reading')).toBe(false);
+      expect(host.querySelector('.chat-mailbox__list')?.scrollTop).toBe(137);
+    }
+  });
+
+  it('drops a leading bullet and inline code marks only in the preview', () => {
+    const message = { ...messages[0]!, body: 'Notes\n- Added `item`' };
+    act(() => root.render(<TeamChatMailbox messages={[message]} fleet={[]} now={now} title="All" folderKey="all" />));
+    expect(host.querySelector('.chat-mailbox__preview')?.textContent).toBe('Added item');
+    expect(host.querySelector('.chat-mailbox__ul li code')?.textContent).toBe('item');
+    expect(message.body).toBe('Notes\n- Added `item`');
+  });
+
+  it('keeps sender and message markup as text in the list and the reader', () => {
+    const message = { ...messages[0]!, from: '<em>sender</em>', body: '<img src=x>' };
+    act(() => root.render(<TeamChatMailbox messages={[message]} fleet={[]} now={now} title="All" folderKey="all" />));
+    const row = host.querySelector<HTMLButtonElement>('.chat-mailbox__row')!;
+    act(() => row.click());
+    for (const pane of [row, host.querySelector('.chat-mailbox__reader-pane')!]) {
+      expect(pane.querySelector('bdi')?.textContent).toContain(message.from);
+      expect(pane.textContent).toContain(message.body);
+      expect(pane.querySelector('em, img')).toBeNull();
+    }
+  });
+
   it('hides Activity in All by default, toggles it, searches, marks read/unread, archives, and navigates with j/k', () => {
     const onOpenBoard = vi.fn();
     const onOpenChanges = vi.fn();
@@ -78,6 +191,10 @@ describe('TeamChatMailbox', () => {
     expect(rows()).toHaveLength(1);
     expect(rows()[0]?.textContent).toContain('Second message');
 
+    // Filtering out the old selection does not implicitly select the remaining row.
+    act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })); });
+    expect(rows()).toHaveLength(1);
+    act(() => rows()[0]!.click());
     // Archive with keyboard 'e' removes it from view
     act(() => { box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })); });
     expect(rows()).toHaveLength(0);

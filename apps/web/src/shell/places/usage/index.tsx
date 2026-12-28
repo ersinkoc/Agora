@@ -5,7 +5,7 @@ import { SideHead } from '../../sideHead';
 import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
-import { AgentAvatar, EmptyState, FilterField, ListRow, Pill, Tag } from '../../../components/kit';
+import { AgentAvatar, EmptyState, FilterField, ListRow, Pill, Tag, Tile } from '../../../components/kit';
 import { QuotaPlanCard, useAccountPlans, useQuota, useQuotaGroupWords } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
@@ -102,8 +102,8 @@ export function planLabel(state: Pick<PlaceProps['state'], 'machines'>, key: str
 }
 export const projectItem = (p: Pick<UsageProject, 'key'>) => `project:${p.key}`;
 
-function Percent({ value, warn }: { value: number; warn: boolean }) {
-  return <span className={`shell-usage__pct${warn ? ' shell-usage__pct--warn' : ''}`}>{t('usage-machine-percent', { percent: value })}</span>;
+function Percent({ value, warn, exhausted }: { value: number; warn: boolean; exhausted?: boolean }) {
+  return <span className={`shell-usage__pct${exhausted ? ' shell-usage__pct--exhausted' : warn ? ' shell-usage__pct--warn' : ''}`}>{t('usage-machine-percent', { percent: value })}</span>;
 }
 
 function Meter({ value, label }: { value: number; label: string }) {
@@ -123,15 +123,15 @@ function UsageSecond(props: PlaceProps) {
     <SideHead labelKey="ide-tab-usage" />
     <FilterField value={filter} onChange={setFilter} label={t('shell-usage-filter')} className="shell-usage__filter shell-side-filter" />
     <div className="shell-list">
-      <ListRow current={!nav.item} onClick={() => nav.go('usage')} leading={<Icon name="gauge" className="size-4 text-muted" />}
+      <ListRow current={!nav.item} onClick={() => nav.go('usage')} leading={<Tile icon="gauge" colour="violet" />}
         label={<span className="shell-two"><b>{t('shell-usage-all')}</b><span>{t('shell-usage-all-line', { count: cards.length, warn })}</span></span>} />
       {shownPlans.length > 0 && <div className="shell-group"><span>{t('shell-usage-plans')}</span></div>}
-      {shownPlans.map((p) => <ListRow key={p.key} current={planChosen(p, nav.item)} onClick={() => nav.go('usage', planItem(p))} leading={<Icon name="gauge" className="size-4 text-muted" />}
-        label={<span className="shell-two"><b>{visible(planName(p))}</b><span>{toolName(p.tool)} · {p.machines.map((m) => visible(m.name)).join(', ')}</span></span>}
-        meta={planOffline(p) || p.tightest === undefined ? <span className="shell-meta">—</span> : <Percent value={p.tightest} warn={planWarns(p)} />} />)}
+      {shownPlans.map((p) => <ListRow key={p.key} current={planChosen(p, nav.item)} onClick={() => nav.go('usage', planItem(p))} leading={<Tile icon="gauge" colour="violet" />}
+        label={<span className="shell-two"><b dir="auto">{visible(planName(p))}</b><span>{toolName(p.tool)} · {p.machines.map((m) => visible(m.name)).join(', ')}</span></span>}
+        meta={planOffline(p) || p.tightest === undefined ? <span className="shell-meta">—</span> : <Percent value={p.tightest} warn={planWarns(p)} exhausted={p.tightest === 100} />} />)}
       {shownProjects.length > 0 && <div className="shell-group"><span>{t('shell-usage-projects')}</span></div>}
-      {shownProjects.map((p) => <ListRow key={p.key} current={nav.item === projectItem(p)} onClick={() => nav.go('usage', projectItem(p))} leading={<Icon name="folder" className="size-4 text-muted" />}
-        label={<span className="shell-two"><b>{visible(p.name)}</b><span>{p.tokens > 0
+      {shownProjects.map((p) => <ListRow key={p.key} current={nav.item === projectItem(p)} onClick={() => nav.go('usage', projectItem(p))} leading={<Tile icon="folder" colour="teal" />}
+        label={<span className="shell-two"><b dir="auto">{visible(p.name)}</b><span>{p.tokens > 0
           ? t('shell-usage-project-line', { count: p.agents.length, total: p.tokens, tokens: shortCount(p.tokens) })
           : t('shell-usage-project-line-none', { count: p.agents.length })}</span></span>} />)}
     </div>
@@ -141,11 +141,46 @@ function UsageSecond(props: PlaceProps) {
 // Where All plans is drawn: the Usage place's main area (`page`), the phone's Usage screen (`phone`, t-10263 S6) or the right sidebar's
 // Usage tab (`side`, t-10475). The phone and the sidebar have their own title (the top bar, the tab) and their own scroll and margins.
 type AllPlansAt = 'page' | 'phone' | 'side' | 'tab';
+function UsageSummary({ cards, projects, now }: Pick<ReturnType<typeof useUsage>, 'cards' | 'projects' | 'now'>) {
+  const plan = fullestPlan(cards);
+  const bar = plan?.windows.find((w) => w.state === 'fresh' && w.percent === plan.tightest);
+  // Project agents already run from most to fewest tokens. Compare the leaders across all projects.
+  let leader: UsageProject | undefined;
+  for (const project of projects) {
+    if ((project.agents[0]?.tokens ?? 0) > (leader?.agents[0]?.tokens ?? 0)) leader = project;
+  }
+  const agent = leader?.agents[0];
+  if (!bar && !agent) return null;
+  return <div className="shell-usage__summary">
+    {plan && bar && bar.percent !== undefined && <section className="shell-usage__fact" data-usage-limit={bar.percent === 100 ? 'exhausted' : bar.level}>
+      <div className="shell-usage__ring" style={{ backgroundImage: `conic-gradient(currentColor ${bar.percent}%, var(--surface-2) 0)` }}>
+        <strong>{t('quota-percent', { percent: bar.percent })}</strong>
+      </div>
+      <div className="min-w-0">
+        <h3>{t('shell-usage-closest')}</h3>
+        <strong><bdi>{visible(planName(plan))}</bdi> · {toolName(plan.tool)}</strong>
+        <div className="shell-meta">{windowLabel(bar.window)} · {bar.resetsAtMs > now
+          ? <span title={resetsText(bar.resetsAtMs, now)}>{t('quota-resets-at', { when: resetShortText(bar.resetsAtMs, now) })}</span>
+          : t('quota-reset-unknown')}</div>
+      </div>
+    </section>}
+    {leader && agent && <section className="shell-usage__fact" data-usage-leader="">
+      <AgentAvatar accent={agent.accent} kind={agent.kind} size="l" />
+      <div className="min-w-0">
+        <h3>{t('shell-usage-most')}</h3>
+        <strong><bdi>{visible(agent.name)}</bdi> · <span title={String(agent.tokens)}>{shortCount(agent.tokens)}</span></strong>
+        <div className="shell-meta"><bdi>{visible(leader.name)}</bdi> · {t('shell-usage-since')}</div>
+      </div>
+    </section>}
+  </div>;
+}
+
 function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<typeof useUsage> & { chosen?: string; at?: AllPlansAt }) {
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
   return <div className={`shell-usage${at === 'page' ? ' shell-scroll' : ` shell-usage--${at}`}`} data-usage-all={at}>
     <header className="shell-usage__head">{at === 'page' && <h2 className="shell-main__title">{t('shell-usage-all')}</h2>}<span className="shell-meta">{t('shell-usage-reported')}</span></header>
+    <UsageSummary cards={cards} projects={projects} now={now} />
     {cards.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
       // Under a group head as Home's state groups are: the name and how many (ADR-0024 Amendment B S5).
       <section className="fleet-home-group" aria-label={t('shell-usage-plans')}>
@@ -162,8 +197,8 @@ function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<t
         {projects.length === 0 ? <p className="shell-meta">{t('empty-usage-hint')}</p>
           : !projects.some((p) => p.tokens > 0) ? <p className="shell-meta">{t('shell-usage-tokens-none')}</p>
           : <ul className="shell-usage__bars">{projects.filter((p) => p.tokens > 0).map((p) => <li key={p.key}>
-          <span className="truncate">{visible(p.name)}</span>
-          <span className="shell-usage__track">{p.agents.filter((a) => a.tokens > 0).map((a) => <span key={a.id} title={`${visible(a.name)} · ${shortCount(a.tokens)}`} style={{ width: `${(a.tokens / most) * 100}%`, background: a.accent }} />)}</span>
+          <bdi className="truncate" title={visible(p.name)}>{visible(p.name)}</bdi>
+          <span className="shell-usage__track">{p.agents.filter((a) => a.tokens > 0).map((a) => <span key={a.id} title={`${visible(a.name)} · ${shortCount(a.tokens)}`} style={{ width: `${(a.tokens / most) * 100}%` }} />)}</span>
           <span className="shell-usage__num">{shortCount(p.tokens)}</span>
           <span className="shell-usage__num shell-meta">{p.activeMs > 0 ? duration(p.activeMs) : '—'}</span>
         </li>)}</ul>}
@@ -171,7 +206,7 @@ function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<t
       <section className="shell-usage__card" aria-label={t('shell-usage-context')}>
         <header className="shell-usage__cardhead"><h3><Icon name="agents" className="size-4" />{t('shell-usage-context')}</h3></header>
         {fullest.length === 0 ? <p className="shell-meta">{t('shell-usage-context-none')}</p> : <ul className="shell-usage__ctx">{fullest.map((a) => <li key={a.id}>
-          <AgentAvatar accent={a.accent} kind={a.kind} size="s" /><span className="truncate">{visible(a.name)}</span>
+          <AgentAvatar accent={a.accent} kind={a.kind} size="s" /><bdi className="truncate" title={visible(a.name)}>{visible(a.name)}</bdi>
           <Meter value={a.contextPct ?? 0} label={t('usage-context', { percent: a.contextPct ?? 0 })} /><Percent value={a.contextPct ?? 0} warn={(a.contextPct ?? 0) >= WARN_PERCENT} />
         </li>)}</ul>}
       </section>
@@ -222,7 +257,7 @@ function ProjectUsage({ project, projectId, plans }: { project: UsageProject; pr
     <section className="shell-usage__card" aria-label={t('shell-usage-its-agents')}>
       <header className="shell-usage__cardhead"><h3><Icon name="agents" className="size-4" />{t('shell-usage-its-agents')}</h3></header>
       <ul className="shell-usage__ctx">{project.agents.map((a) => <li key={a.id}>
-        <AgentAvatar accent={a.accent} kind={a.kind} size="s" /><span className="truncate">{visible(a.name)}</span>
+        <AgentAvatar accent={a.accent} kind={a.kind} size="s" /><bdi className="truncate" title={visible(a.name)}>{visible(a.name)}</bdi>
         <span className="shell-usage__num shell-meta">{a.tokens > 0 ? shortCount(a.tokens) : '—'}</span>
         {a.contextPct !== undefined ? <><Meter value={a.contextPct} label={t('usage-context', { percent: a.contextPct })} /><Percent value={a.contextPct} warn={a.contextPct >= WARN_PERCENT} /></> : <span />}
       </li>)}</ul>

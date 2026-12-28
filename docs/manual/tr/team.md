@@ -53,8 +53,9 @@ tam halka **Bitti** anlamına gelir. Telefonda ekran okuyucu açık konuşmanın
 ## Bir makine çevrimdışı olduğunda
 
 **Makineler** bölümünde çevrimdışı makineyi seçin. Makinenin en son ne zaman görüldüğünü ve o sırada kaç ajanın
-çalıştığını görebilirsiniz. **Ekip sohbeti** bölümündeki **Alıcı** menüsünde adın yanında rol ve durum yazıyla görünür
-(örneğin **Geliştirici: Çevrimdışı**).
+çalıştığını görebilirsiniz. **Ekip sohbeti** bölümünde mesaj listesinin altındaki **Alıcı** menüsünü açarak
+projeyi, ajanın rolünü ve durumunu kontrol edin. **Tüm mesajlar** bölümünde bir alıcı seçin veya bir mesaj açarak
+o mesajın projesini seçin. Başka bir mesaj açsanız da taslağın alıcısı değişmez. Göndermeden önce **Alıcı** alanını kontrol edin.
 
 - Sohbet ajanının konuşmasında **Makine çevrimdışı** yazarken taslağınızı yazmaya devam edebilirsiniz.
   Pencere taslağı saklar. Bağlantı geri geldiğinde **Gönder** düğmesini seçin. Taslak kendiliğinden gönderilmez.
@@ -67,15 +68,16 @@ tam halka **Bitti** anlamına gelir. Telefonda ekran okuyucu açık konuşmanın
 
 Mesaj gönderirken sayfa yeniden yüklenirse **Ekip sohbeti** bölümündeki gönderim uyarısını açın. Yeniden göndermeden
 önce alıcıyı ve mesajın kopyasını son mesajlarınızla karşılaştırın. Metnin eşleşmesi tek başına mesajın ulaştığını
-göstermez. **Bu kopyayı kaldır** ile uyarıdaki kopyayı silebilirsiniz.
+göstermez. **Bu kopyayı kaldır** yalnızca yerel kopyayı siler.
 
 Makinenin bağlantısı bir komuta yanıt vermeden kesilirse işlem yapılmış olabilir. Komutu tekrarlamadan önce makinenin durumunu kontrol edin. Siz komutu göndermeden önce makine çevrimdışıysa hiçbir işlem yapılmamıştır.
 
 ## Herkese mesaj gönderme
 
-**Herkes** bölümünden mesajı göndermeden çıkarsanız aynı pencerede geri döndüğünüzde yazmaya devam edebilirsiniz.
-Alıcıları, **Boştaki ajanlara şimdi bildir** seçeneğini ve süreyi yeniden belirleyin. Ulaşıp ulaşmadığı belirsiz olan
-bir mesaj taslak olarak geri gelmez.
+Farklı projelerdeki ajanlara yazmak için **Ekip sohbeti** bölümünde **Odalar** başlığının üstündeki **Herkes** seçeneğini açın.
+Mesajı göndermeden çıkarsanız aynı pencerede geri döndüğünüzde yazmaya devam edebilirsiniz.
+Projeleri, makineleri ve ajan türlerini yeniden kontrol edin. **Boştaki ajanlara şimdi bildir** seçeneğini ve süreyi yeniden
+belirleyin. Ulaşıp ulaşmadığı belirsiz olan bir mesaj taslak olarak geri gelmez.
 
 Sahip olarak farklı projelerde çalışan ajanlara ulaşabilirsiniz. Terminalde Ekip sohbetini gösteren bir yerleşimde listedeyken **B** tuşuna basın.
 Alanlar arasında yukarı ve aşağı oklarla geçin. Kimlikleri boşlukla ayırın. Tümünü kapsamak için ilgili süzgeci boş bırakın.

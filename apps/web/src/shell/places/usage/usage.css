@@ -2,6 +2,12 @@
 .shell-usage { display: grid; gap: var(--space-4); align-content: start; container: usage / inline-size; }
 .shell-usage__head { display: flex; align-items: baseline; gap: var(--space-3); }
 .shell-usage__head .shell-main__title { margin: 0; }
+.shell-usage__summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--space-3); }
+.shell-usage__fact { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--color-card); color: var(--color-card-ink); border: 1px solid var(--edge); border-radius: var(--radius-m); overflow-wrap: anywhere; }
+.shell-usage__fact h3 { margin: 0; color: var(--text-muted); font-weight: 500; font-size: var(--text-12); }
+.shell-usage__fact strong { font-size: var(--text-16); font-weight: 650; font-variant-numeric: tabular-nums; }
+.shell-usage__ring { flex: none; display: grid; place-items: center; width: 3.75rem; aspect-ratio: 1; border-radius: 50%; color: var(--accent); }
+.shell-usage__ring strong { display: grid; place-items: center; width: calc(100% - var(--space-2)); aspect-ratio: 1; border-radius: 50%; background: var(--color-card); color: var(--color-card-ink); font-size: var(--text-13); }
 .shell-usage__card { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border: 1px solid var(--color-card-line); border-radius: var(--radius-m); background: var(--color-card); color: var(--color-card-ink); min-width: 0; }
 .shell-usage__cardhead { display: flex; align-items: center; gap: var(--space-2); }
 .shell-usage__cardhead h3 { margin: 0; flex: 1; display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-14); font-weight: 600; }
@@ -9,7 +15,10 @@
 .shell-usage__fill { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: 999px; background: var(--accent); transition: width var(--duration-3) var(--ease-standard); }
 .shell-usage__fill--warn { background: var(--state-needs-you); }
 .shell-usage__pct { white-space: nowrap; font-size: var(--text-12); font-variant-numeric: tabular-nums; color: var(--text-muted); }
-.shell-usage__pct--warn { color: var(--state-needs-you); font-weight: 600; }
+/* The same quota is shown in the side list, the summary ring and the card. Only exhaustion is red. */
+.shell-usage__pct--warn, .shell-usage__pct--exhausted { font-weight: 600; }
+.shell-usage__pct--warn, :is([data-usage-limit="high"], [data-usage-limit="critical"]) .shell-usage__ring { color: var(--state-needs-you); }
+.shell-usage__pct--exhausted, [data-usage-limit="exhausted"] .shell-usage__ring { color: var(--danger); }
 .shell-usage__two { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 /* Leave a third of the project card for its token bars before adding the context card beside it. */
 @container usage (min-width: 42rem) {
@@ -39,3 +48,18 @@
 .shell-usage__chip[aria-checked='true'] { border-color: var(--accent); background: var(--tint-accent); }
 .shell-usage__chip:disabled { cursor: progress; opacity: .7; }
 .shell-usage__refused { margin: 0; color: var(--danger); font-size: var(--text-12); }
+
+.shell-usage__track > span { background: var(--accent); }
+.shell-usage__track > span:nth-child(even) { background: color-mix(in srgb, var(--accent) 65%, var(--surface-1)); }
+.shell-usage__plans [data-quota-plan] { gap: var(--space-1); }
+.shell-usage__plans [data-quota-plan] .quota-rings { width: 3rem; }
+.shell-usage__plans [data-quota-plan] li[data-state] { padding-block: var(--space-1); }
+.shell-usage__plans [data-quota-plan][data-offline] { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-3); }
+@container usage (min-width: 41rem) and (width < 62rem) {
+  .shell-usage__plans:has(> [data-offline]:nth-child(3):last-child) > [data-quota-plan]:first-child { grid-row: span 2; }
+}
+@container usage (max-width: 17rem) {
+  .shell-usage__fact { flex-direction: column; align-items: flex-start; }
+  .shell-usage__plans [data-quota-plan] > div:has(> .quota-rings) { flex-direction: column; }
+  .shell-usage__plans [data-quota-plan] > div:has(> .quota-rings) > ul { width: 100%; }
+}

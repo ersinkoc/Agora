@@ -50,7 +50,9 @@ means **Finished**. On a phone, the screen reader names the open conversation or
 ## When a machine goes offline
 
 In **Machines**, choose the offline machine to see when it was last seen and how many agents were running then.
-In Team chat's **To** menu, the role and status appear as text beside the name, for example **Developer: Offline**.
+In **Team chat**, open **To** below the message list to check the project and the agent's role and availability.
+In **All messages**, choose a recipient or open a message to use its project. Check **To** before sending.
+A draft keeps its recipient when you open another message.
 
 - In a chat agent's conversation, **Machine away** means you can keep writing. The window keeps the draft.
   Choose **Send** when the machine is back. Reconnecting alone does not send it.
@@ -61,14 +63,15 @@ In Team chat's **To** menu, the role and status appear as text beside the name, 
   To hold a message for an offline machine, use the broadcast command below and check the waiting count.
 
 If the page reloads while you send a message, expand the delivery warning in **Team chat**. Compare the recipient and
-the copy with your recent messages before sending again. A text match alone does not confirm delivery. **Dismiss this copy** clears the copy from the warning.
+the copy with your recent messages before sending again. A text match alone does not confirm delivery. **Dismiss this copy** removes only the local copy.
 
 If a machine disconnects before answering a command, the action may already have happened. Check its state before repeating the command. If the machine was offline before you sent it, nothing was done.
 
 ## Message everyone
 
-If you leave **Everyone** with an unsent draft, return in the same window to continue writing. Choose the audience,
-whether to **Tell idle agents now** and the deadline again. A message with uncertain delivery does not return as a draft.
+To reach agents across projects, open **Team chat** and choose **Everyone** above **Rooms**.
+If you leave an unsent draft, return in the same window to continue writing. Check the projects, machines and agent
+types again, then choose whether to **Tell idle agents now** and set the deadline. A message with uncertain delivery does not return as a draft.
 
 The owner can reach running agents across projects. In a terminal layout showing Team chat, press **B** from the list.
 Use the up and down arrows to move between fields. Separate IDs with spaces and leave a filter blank for all.

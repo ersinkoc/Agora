@@ -1,5 +1,5 @@
 import { searchFold } from '../searchFold';
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getLanguage, t } from '../i18n';
 import { inUnit } from '../net/time';
 import type { AgentTileModel } from '../model';
@@ -10,7 +10,7 @@ import { messageRoom, projectNames, roomKey } from '../net/chatRooms';
 import type { NoticeRowModel } from '../net/notices';
 import { TEAM_CHANNEL, type MessageModel } from '../net/view';
 import { kindOf } from './AgentTile';
-import { AgentAvatar, FilterField, RoleBadge, SegmentedControl, Tag, Toggle } from './kit';
+import { AgentAvatar, Button, FilterField, RoleBadge, SectionHead, SegmentedControl, Tag, Tile, Toggle } from './kit';
 import { StateAvatar } from './StateAvatar';
 import { Icon } from './Icon';
 import { EmptyState } from './EmptyState';
@@ -243,23 +243,24 @@ export function TeamChatMailbox({
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(() => new Set());
   const [archivedIds, setArchivedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [selectedKey, setSelectedKey] = useState<string | undefined>();
-  const [mobileReading, setMobileReading] = useState(false);
+  const [readingHere, setReadingHere] = useState(false);
   const [replyNonce, setReplyNonce] = useState(0);
   const [composing, setComposing] = useState(false);
-  const reply = () => { setReplyNonce((n) => n + 1); setComposing(true); };
+  const [replySubject, setReplySubject] = useState<string>();
   const rootRef = useRef<HTMLDivElement>(null);
   const readerRef = useRef<HTMLDivElement>(null);
 
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);
-  const ROW_EST = 78;
+  const listRef = useRef<HTMLDivElement>(null);
+  const [rowHeight, setRowHeight] = useState(110);
 
   useEffect(() => {
     setShowActivity(activity);
     setChip(filter);
     setQuery('');
     setSelectedKey(undefined);
-    setMobileReading(false);
+    setReadingHere(false);
     setScrollTop(0);
   }, [folderKey, filter, activity]);
 
@@ -302,16 +303,46 @@ export function TeamChatMailbox({
   }, [parsed, chipNotices, query]);
 
   const virtualize = rows.length > 80;
-  const startIdx = virtualize ? Math.max(0, Math.floor(scrollTop / ROW_EST) - 8) : 0;
-  const endIdx = virtualize ? Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_EST) + 8) : rows.length;
+  // Keep the same rows mounted when the two-line list changes to the taller layout beside the reader.
+  const nextTop = useRef<number | null>(null);
+  const savedTop = useRef(0);
+  const pendingFocus = useRef<'reader' | 'list' | 'move' | null>(null);
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!virtualize || !list || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const height = parseFloat(getComputedStyle(list).getPropertyValue('--chat-row-estimate')) || 110;
+      if (rowHeight === height) return;
+      const top = pendingFocus.current === 'list' ? savedTop.current : list.scrollTop * height / rowHeight;
+      nextTop.current = top;
+      setScrollTop(top);
+      setRowHeight(height);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [virtualize, readingHere, rowHeight]);
+  const startIdx = virtualize ? Math.max(0, Math.floor(scrollTop / rowHeight) - 8) : 0;
+  const endIdx = virtualize ? Math.min(rows.length, Math.ceil((scrollTop + viewH) / rowHeight) + 8) : rows.length;
   const visibleRows = rows.slice(startIdx, endIdx);
 
   // An open message the folder no longer holds (archived, or gone from the history) shows the list rather than another message.
   const active = open?.key !== undefined ? parsed.find((x) => x.key === open.key) : parsed.find((x) => x.key === selectedKey) ?? parsed[0];
-  const reading = open ? open.key !== undefined && active !== undefined : mobileReading;
+  const reading = open ? open.key !== undefined && active !== undefined : readingHere && active !== undefined && active.key === selectedKey;
   // A message opened from the address is read, as one tapped.
   // Another message, or the list, folds the composer again (a draft keeps it open: TeamChatComposer).
   const activeKey = active?.key;
+  useLayoutEffect(() => {
+    if (reading && readerRef.current) readerRef.current.scrollTop = 0;
+  }, [activeKey, reading]);
+  const picked = active !== undefined && (reading || selectedKey === active.key);
+  const viewed = reading ? active : undefined;
+  const reply = () => {
+    setReplySubject(active?.p.subject);
+    setReplyNonce((n) => n + 1);
+    setComposing(true);
+  };
   useEffect(() => { setComposing(false); }, [activeKey, reading]);
   const openKey = open?.key;
   useEffect(() => {
@@ -322,7 +353,9 @@ export function TeamChatMailbox({
   const names = useMemo(() => projectNames(fleet), [fleet]);
   const senderOf = (m: MessageModel) => (m.fromId ? fleet.find((a) => a.id === m.fromId) : undefined);
 
+  // Opening the reader makes the two-line rows taller. Return to the same point in the compact list.
   const selectRow = (key: string) => {
+    if (!reading && !open) savedTop.current = listRef.current?.scrollTop ?? 0;
     setSelectedKey(key);
     setReadIds((prev) => {
       if (prev.has(key)) return prev;
@@ -331,7 +364,32 @@ export function TeamChatMailbox({
       return next;
     });
     if (open) open.onOpen(key);
-    else setMobileReading(true);
+    else setReadingHere(true);
+  };
+
+  // Wait until the target pane is visible before moving focus on stacked layouts.
+  useLayoutEffect(() => {
+    if (nextTop.current !== null && listRef.current) {
+      listRef.current.scrollTop = nextTop.current;
+      nextTop.current = null;
+    }
+  }, [rowHeight]);
+  useLayoutEffect(() => {
+    if (!pendingFocus.current && (!reading || open)) return;
+    const row = listRef.current?.querySelector<HTMLElement>('.chat-mailbox__row[aria-selected="true"]');
+    if (pendingFocus.current === 'list' && listRef.current) listRef.current.scrollTop = savedTop.current;
+    row?.scrollIntoView?.({ block: 'nearest' });
+    if (pendingFocus.current === 'reader' && reading) readerRef.current?.focus();
+    if (pendingFocus.current === 'move' || pendingFocus.current === 'list') {
+      (row ?? rootRef.current)?.focus({ preventScroll: true });
+    }
+    pendingFocus.current = null;
+  }, [reading, activeKey, open, rowHeight]);
+
+  const closeReader = () => {
+    if (open) { open.onOpen(undefined); return; }
+    pendingFocus.current = 'list';
+    setReadingHere(false);
   };
 
   const markAllRead = () => {
@@ -354,9 +412,9 @@ export function TeamChatMailbox({
     const idx = parsed.findIndex((x) => x.key === key);
     const next = parsed[idx + 1] ?? parsed[idx - 1];
     setArchivedIds((prev) => new Set(prev).add(key));
-    if (next) setSelectedKey(next.key);
+    setSelectedKey(next?.key);
     if (open) open.onOpen(undefined);
-    else setMobileReading(false);
+    else closeReader();
   };
 
   // An agent writes `agent-35` for one on its own machine, and `<machine>/agent-35` for another's.
@@ -376,6 +434,12 @@ export function TeamChatMailbox({
   };
   const opens = (kind: string, value: string) => (kind === 'path' ? !!onOpenFiles : kind === 'hash' ? !!onOpenChanges : kind === 'agent' ? !!onOpenAgent && !!agentNamed(value) : true);
 
+  const enterReader = (key: string) => {
+    if (reading) readerRef.current?.focus();
+    else if (!open) pendingFocus.current = 'reader';
+    selectRow(key);
+  };
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (e.key === 'Escape' && (tag === 'INPUT' || tag === 'TEXTAREA')) {
@@ -384,6 +448,11 @@ export function TeamChatMailbox({
       return;
     }
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === 'Escape' && reading && !open) {
+      e.preventDefault();
+      closeReader();
+      return;
+    }
     if (e.key === '/') {
       e.preventDefault();
       rootRef.current?.querySelector<HTMLInputElement>('.chat-mailbox__search input')?.focus();
@@ -394,20 +463,24 @@ export function TeamChatMailbox({
     if (e.key === 'j') {
       e.preventDefault();
       const next = parsed[Math.min(parsed.length - 1, idx + 1)];
+      if (next && next.key !== active?.key) pendingFocus.current = 'move';
       if (next) selectRow(next.key);
     } else if (e.key === 'k') {
       e.preventDefault();
       const prev = parsed[Math.max(0, idx - 1)];
+      if (prev && prev.key !== active?.key) pendingFocus.current = 'move';
       if (prev) selectRow(prev.key);
-    } else if (e.key === 'Enter' && active) {
+    } else if (e.key === 'Enter' && active && tag !== 'BUTTON') {
       e.preventDefault();
-      selectRow(active.key);
-      readerRef.current?.focus();
-    } else if (e.key === 'e' && active) {
+      enterReader(active.key);
+    } else if (!picked || !active || (e.target as HTMLElement).matches('.chat-mailbox__row[aria-selected="false"]')) {
+      return;
+    } else if (e.key === 'e') {
       e.preventDefault();
       archive(active.key);
     } else if (e.key === 'r') {
       e.preventDefault();
+      if (!reading) selectRow(active.key);
       reply();
     }
   };
@@ -426,22 +499,31 @@ export function TeamChatMailbox({
     )).slice(0, 4);
   }, [active, parsed]);
 
+  const composer = !hideComposer && (
+    <div className="chat-mailbox__compose">
+      <TeamChatComposer messages={messages} place="chat" fleet={fleet} replyToAgentId={viewed?.m.fromId} replyNonce={replyNonce} replySubject={replySubject}
+        {...(roomProjectId ? { room: { projectId: roomProjectId } } : { follow: { projectId: viewed ? messageRoom(viewed.m, fleet) : undefined } })}
+        {...(foldComposer ? { folded: { open: composing, onOpen: reply } } : {})} />
+    </div>
+  );
+
   return (
     <ChipOpens.Provider value={opens}>
-    <div ref={rootRef} className={`chat-mailbox ${reading ? 'chat-mailbox--reading' : ''}${selectedKey !== undefined ? ' chat-mailbox--picked' : ''}`} tabIndex={-1} onKeyDown={onKeyDown}>
+    <div ref={rootRef} className={`chat-mailbox ${reading ? 'chat-mailbox--reading' : ''}${picked ? ' chat-mailbox--picked' : ''}`} tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="chat-mailbox__list-pane">
         <header className="chat-mailbox__head">
           {(titled || facts) && <div className="chat-mailbox__title">
-            {titled && <h2>{title}</h2>}
-            {facts && <span className="chat-mailbox__facts">{facts}</span>}
+            {titled
+              ? <SectionHead title={title} hint={facts} tile={<Tile icon={roomProjectId ? 'folder' : 'chat'} colour={roomProjectId ? 'teal' : 'violet'} />} />
+              : <bdi className="chat-mailbox__facts">{facts}</bdi>}
           </div>}
           <div className="chat-mailbox__controls">
             <FilterField value={query} onChange={setQuery} label={t('team-chat-search-hint')} placeholder={t('team-chat-search')} title={t('team-chat-search-hint')}
               className="chat-mailbox__search" />
             {anyUnread && (
-              <button type="button" className="kit-btn kit-btn--sm" onClick={markAllRead} data-chat-mark-all="">
+              <Button size="sm" variant="soft" onClick={markAllRead} data-chat-mark-all="">
                 {t('team-chat-mark-all-read')}
-              </button>
+              </Button>
             )}
           </div>
           <div className="chat-mailbox__filters">
@@ -456,7 +538,7 @@ export function TeamChatMailbox({
           </div>
         </header>
 
-        <div className="chat-mailbox__list" role="listbox" aria-label={title}
+        <div ref={listRef} className="chat-mailbox__list" role="listbox" aria-label={title}
           onScroll={(e) => {
             if (!virtualize) return;
             setScrollTop(e.currentTarget.scrollTop);
@@ -465,7 +547,7 @@ export function TeamChatMailbox({
           {rows.length === 0 ? (
             <EmptyState icon="chat" title={empty.title} hint={empty.hint} />
           ) : <>
-            {virtualize && startIdx > 0 && <div style={{ height: startIdx * ROW_EST, flexShrink: 0 }} aria-hidden="true" />}
+            {virtualize && startIdx > 0 && <div style={{ height: startIdx * rowHeight, flexShrink: 0 }} aria-hidden="true" />}
             {visibleRows.map((row) => {
             if (row.notice) return <div key={`notice:${row.notice.id}`} role="option" aria-selected={false} aria-disabled="true" className="chat-mailbox__notice"><NoticeRow n={row.notice} now={now} /></div>;
             const { m, key, p, durationMs } = row.item;
@@ -474,12 +556,16 @@ export function TeamChatMailbox({
             const unread = isUnread(key, m);
             const selected = active?.key === key;
             const fromText = fromLabel(m);
+            const recipient = toName(m, fleet, names);
             const att0 = p.attachments[0];
-            const more = previewLine(p);
+            const more = previewLine(p)?.replace(/^[-*+•]\s+/, '').replace(/`([^`]+)`/g, '$1');
             const durText = durationMs === undefined ? undefined : durationMs >= 60_000 ? shortRun(Math.round(durationMs / 60_000), 'minute') : shortRun(Math.max(1, Math.round(durationMs / 1000)), 'second');
             return (
               <button key={key} type="button" role="option" aria-selected={selected}
                 className={`chat-mailbox__row ${selected ? 'is-selected' : ''} ${unread ? 'is-unread' : ''}`}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { e.preventDefault(); enterReader(key); }
+                }}
                 onClick={() => selectRow(key)}>
                 <span className="chat-mailbox__dot" aria-hidden="true" />
                 <div className="chat-mailbox__row-avatar">
@@ -488,24 +574,27 @@ export function TeamChatMailbox({
                 </div>
                 <div className="chat-mailbox__row-main">
                   <div className="chat-mailbox__row-top">
-                    <span className="chat-mailbox__from">{fromText}</span>
+                    <bdi className="chat-mailbox__from" title={fromText}>{fromText}</bdi>
                     {m.person && <Tag>{t('team-chat-person-tag')}</Tag>}
                     {role && <RoleBadge role={role.role} away={role.away} />}
+                    {att0 && <span className="chat-mailbox__file" title={att0.name} aria-hidden="true"><Icon name="files" className="size-3.5" /></span>}
                     <When atMs={m.atMs} now={now} className="chat-mailbox__time" />
+                    <div className="chat-mailbox__row-sub">
+                      <span className="chat-mailbox__to" title={recipient}>→ <bdi>{recipient}</bdi></span>
+                      {m.toMachine && machineTags && <><span aria-hidden="true">·</span><bdi className="chat-mailbox__machine" title={visible(m.toMachine)}>{visible(m.toMachine)}</bdi></>}
+                      {durText && <Tag>{durText}</Tag>}
+                    </div>
                   </div>
-                  <div className="chat-mailbox__row-sub">
-                    <span className="chat-mailbox__to">→ {toName(m, fleet, names)}</span>
-                    {m.toMachine && machineTags && <><span aria-hidden="true">·</span><span className="chat-mailbox__machine">{visible(m.toMachine)}</span></>}
-                    {durText && <Tag>{durText}</Tag>}
+                  <div className="chat-mailbox__summary">
+                    <div className={`chat-mailbox__subject${att0 || more ? '' : ' chat-mailbox__subject--whole'}`} dir="auto" title={p.subject}>{p.subject}</div>
+                    {att0 ? <div className="chat-mailbox__preview" dir="auto" title={att0.name}><Tag>{att0.name}</Tag></div>
+                      : more ? <div className="chat-mailbox__preview" dir="auto" title={more}><span>{more}</span></div> : null}
                   </div>
-                  <div className={`chat-mailbox__subject${att0 || more ? '' : ' chat-mailbox__subject--whole'}`} dir="auto">{p.subject}</div>
-                  {att0 ? <div className="chat-mailbox__preview" dir="auto"><Tag>{att0.name}</Tag></div>
-                    : more ? <div className="chat-mailbox__preview" dir="auto"><span>{more}</span></div> : null}
                 </div>
               </button>
             );
           })}
-            {virtualize && endIdx < rows.length && <div style={{ height: (rows.length - endIdx) * ROW_EST, flexShrink: 0 }} aria-hidden="true" />}
+            {virtualize && endIdx < rows.length && <div style={{ height: (rows.length - endIdx) * rowHeight, flexShrink: 0 }} aria-hidden="true" />}
           </>}
           {oldest !== undefined && <p data-chat-oldest="" className="m-0 px-3 py-2 text-xs text-muted">{t('team-chat-oldest', { count: oldest })}</p>}
         </div>
@@ -520,27 +609,29 @@ export function TeamChatMailbox({
           const groupedAtts = groupPatchParts(p.attachments, messages);
           return <>
             <header className="chat-mailbox__reader-head">
-              <button type="button" className="kit-btn kit-btn--sm chat-mailbox__back" onClick={() => (open ? open.onOpen(undefined) : setMobileReading(false))}>
-                <Icon name="chevron" className="size-3.5 rotate-180" />{t('team-chat-back-list')}
-              </button>
+              <Button variant="ghost" size="sm" className="chat-mailbox__back" onClick={closeReader}>
+                {t('team-chat-back-list')}
+              </Button>
               <div className="chat-mailbox__reader-who">
-                {agent && <StateAvatar agent={agent} say />}
+                {agent ? <StateAvatar agent={agent} say /> : <Tile icon="chat" colour="slate" />}
                 <div className="chat-mailbox__reader-meta">
                   <div className="chat-mailbox__reader-line">
-                    <strong>{fromText}</strong>
+                    <strong><bdi>{fromText}</bdi></strong>
                     {role && <RoleBadge role={role.role} away={role.away} />}
-                    <span className="text-muted">→ {toName(m, fleet, names)}</span>
-                    {m.toMachine && <Tag>{visible(m.toMachine)}</Tag>}
                     <When atMs={m.atMs} now={now} className="chat-mailbox__time" />
                   </div>
-                  <h3 className="chat-mailbox__reader-subject" dir="auto"><InlineRuns tokens={tokenizeInline(p.subject)} onChip={handleChip} {...(roomProjectId ? { project: roomProjectId } : {})} /></h3>
+                  <div className="chat-mailbox__reader-line text-muted">
+                    <span>→ <bdi>{toName(m, fleet, names)}</bdi></span>
+                    {m.toMachine && <Tag><bdi>{visible(m.toMachine)}</bdi></Tag>}
+                  </div>
                 </div>
               </div>
+              <h3 className="chat-mailbox__reader-subject" dir="auto"><InlineRuns tokens={tokenizeInline(p.subject)} onChip={handleChip} {...(roomProjectId ? { project: roomProjectId } : {})} /></h3>
             </header>
             <div className="chat-mailbox__reader-toolbar">
-              <button type="button" className="kit-btn kit-btn--sm" onClick={reply}>{t('team-chat-reply')}</button>
-              <button type="button" className="kit-btn kit-btn--sm" onClick={() => markUnread(key)}>{t('team-chat-mark-unread')}</button>
-              <button type="button" className="kit-btn kit-btn--sm" onClick={() => archive(key)}>{t('team-chat-archive')}</button>
+              <Button size="sm" variant="tint" onClick={reply}>{t('team-chat-reply')}</Button>
+              <Button size="sm" variant="soft" onClick={() => markUnread(key)}>{t('team-chat-mark-unread')}</Button>
+              <Button size="sm" variant="soft" onClick={() => archive(key)}>{t('team-chat-archive')}</Button>
             </div>
 
             <div className="chat-mailbox__reader-scroll">
@@ -551,7 +642,7 @@ export function TeamChatMailbox({
                   <div className="chat-mailbox__thread-title">{t('team-chat-thread-count', { count: threadItems.length + 1 })}</div>
                   {threadItems.map((th) => (
                     <button key={th.key} type="button" className="chat-mailbox__thread-row" onClick={() => selectRow(th.key)}>
-                      <strong>{fromLabel(th.m)}</strong>
+                      <strong><bdi>{fromLabel(th.m)}</bdi></strong>
                       <span className="chat-mailbox__thread-subj" dir="auto">{th.p.subject}</span>
                       <When atMs={th.m.atMs} now={now} className="chat-mailbox__time" />
                     </button>
@@ -565,14 +656,9 @@ export function TeamChatMailbox({
             <EmptyState icon="chat" title={t('team-chat-select-message')} hint={t('empty-messages-hint')} />
           </div>
         )}
-        {!hideComposer && (
-          <div className="chat-mailbox__compose">
-            <TeamChatComposer messages={messages} place="chat" fleet={fleet} replyToAgentId={active?.m.fromId} replyNonce={replyNonce}
-              {...(roomProjectId ? { room: { projectId: roomProjectId } } : { follow: { projectId: active ? messageRoom(active.m, fleet) : undefined } })}
-              {...(foldComposer ? { folded: { open: composing, onOpen: reply } } : {})} />
-          </div>
-        )}
+        {open && composer}
       </section>
+      {!open && composer}
     </div>
     </ChipOpens.Provider>
   );

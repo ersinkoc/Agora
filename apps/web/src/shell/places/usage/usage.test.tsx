@@ -108,9 +108,50 @@ describe('the Usage place', () => {
   it('names its strings in English and Turkish', () => {
     for (const lang of ['en', 'tr'] as const) {
       setLanguage(lang);
-      for (const k of ['shell-usage-all', 'shell-usage-plans', 'shell-usage-projects', 'shell-usage-may-use', 'shell-usage-tokens', 'shell-usage-context']) expect(t(k), `${lang} ${k}`).not.toBe(k);
+      for (const k of ['shell-usage-closest', 'shell-usage-most', 'shell-usage-all', 'shell-usage-plans', 'shell-usage-projects', 'shell-usage-may-use', 'shell-usage-tokens', 'shell-usage-context']) expect(t(k), `${lang} ${k}`).not.toBe(k);
       expect(t('shell-usage-all-line', { count: 4, warn: 1 })).toMatch(/4/);
     }
+  });
+
+  it('leads with an exhausted online plan and the reset time of its fullest window', () => {
+    const readings = obs.map((o) => o.machineId === 'mac' ? { ...o, usedPercent: 100 } : o);
+    const html = renderToStaticMarkup(<QuotaProvider obs={readings} machines={names} fixedNow={NOW}>
+      <usagePlace.Main {...props()} />
+    </QuotaProvider>);
+    const fact = html.match(/data-usage-limit="exhausted"([\s\S]*?)<\/section>/)?.[1];
+    expect(fact).toContain('studio-mac');
+    expect(fact).toContain('100%');
+    expect(fact).toContain(resetShortText(NOW + 3_600_000, NOW));
+    expect(fact).not.toContain('laptop');
+    expect(html).toContain('text-danger border-danger');
+    expect(html).toContain('bg-danger');
+    const Second = usagePlace.Second!;
+    const side = renderToStaticMarkup(<QuotaProvider obs={readings} machines={names} fixedNow={NOW}>
+      <Second {...props()} />
+    </QuotaProvider>);
+    expect(side).toContain('shell-usage__pct--exhausted');
+    expect(side).toContain('shell-usage__pct--warn');
+  });
+
+  it('keeps stale and offline plans in the list and out of the summary', () => {
+    const readings = obs.map((o) => ({ ...o, usedPercent: 100,
+      observedAtMs: o.machineId === 'win' ? NOW : NOW - 10 * 86_400_000 }));
+    const html = renderToStaticMarkup(<QuotaProvider obs={readings} machines={names} fixedNow={NOW}>
+      <usagePlace.Main {...props()} />
+    </QuotaProvider>);
+    expect(html).not.toContain('data-usage-limit');
+    expect(html).toContain('win-desk');
+    expect(html).toContain('studio-mac');
+  });
+
+  it('finds the busiest agent even outside the largest project and shows the time basis', () => {
+    const agents = fleet.map((a) => a.id === 'teal' ? { ...a, tokens: 2_000_000 } : a);
+    const html = draw(<usagePlace.Main {...props()} state={{ ...state, fleet: agents }} />);
+    const fact = html.match(/data-usage-leader=""([\s\S]*?)<\/section>/)?.[1];
+    expect(fact).toContain('codex · teal');
+    expect(fact).toContain('web-app');
+    expect(fact).toContain('2M');
+    expect(fact).toContain(t('shell-usage-since'));
   });
 
   it('lists All plans, then the plans with their tightest window, then the projects', () => {
@@ -171,6 +212,7 @@ describe('the Usage place', () => {
     const main = draw(<usagePlace.Main {...quiet} />);
     expect(main).toContain('No tokens used yet');
     expect(main).not.toContain('shell-usage__bars');
+    expect(main).not.toContain('data-usage-leader');
     for (const lang of ['en', 'tr'] as const) {
       setLanguage(lang);
       for (const k of ['shell-usage-project-line', 'shell-usage-project-line-none', 'shell-usage-tokens-none']) expect(t(k, { count: 2, total: 3_000_000, tokens: '3M' }), `${lang} ${k}`).not.toBe(k);

@@ -5,11 +5,16 @@ work today. This page says what a card shows, and what happens when the same log
 
 ## Where to look
 
-- **Window:** open **Usage** in the bar on the left. The side panel and the phone show the same cards.
-- **Terminal client:** the Usage panel of `agora tui` shows the same readings.
+Open **Usage** in the navigation bar or the **Usage** tab in the right panel. On a phone, choose **More → Usage**.
+In `agora tui`, the Usage panel shows the same readings.
 
-Each plan card has a pair of rings next to its bars: the inner ring is the five-hour window and the outer ring is the seven-day
-window. The words beside them (percent used, when it resets, or that a reading is missing or out of date) say the same as the rings.
+At the top of **All plans**, **Closest to the limit** shows the online plan with the highest current percentage,
+which window it applies to and when it resets. Plans without a fresh reading stay out of this summary.
+**Most tokens used** compares agents by the tokens each has reported since it started, across all projects.
+
+On a plan card, the inner ring covers five hours and the outer ring covers seven days. The bars include any other
+windows the tool reports. Check the percentage and reset time beside each bar. Amber starts at 80% and red means
+the limit is used up. A missing or out-of-date reading is marked separately.
 
 ## One login on several machines
 

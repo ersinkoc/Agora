@@ -87,7 +87,7 @@ function CheckPosts({ place, messages, targets }: { place: string; messages: rea
 // t-11057 (agent-272's read): `follow` (All messages, an agent's messages) is the room of the message being read: its Everyone is the target
 // until the person picks another, replies or types, like `room`; a message no room offers a target for leaves the target to the person's
 // pick, so the composer never writes to a project the person is not reading.
-export function TeamChatComposer({ fleet, messages = [], room, follow, place = 'sidebar', replyToAgentId, replyNonce, folded }: { fleet: readonly AgentTileModel[]; messages?: readonly MessageModel[]; room?: { projectId: string }; follow?: { projectId?: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number; folded?: { open: boolean; onOpen: () => void } }) {
+export function TeamChatComposer({ fleet, messages = [], room, follow, place = 'sidebar', replyToAgentId, replyNonce, replySubject, folded }: { fleet: readonly AgentTileModel[]; messages?: readonly MessageModel[]; room?: { projectId: string }; follow?: { projectId?: string }; place?: 'sidebar' | 'chat'; replyToAgentId?: string; replyNonce?: number; replySubject?: string; folded?: { open: boolean; onOpen: () => void } }) {
   const access = useTeamChatPostAccess();
   const groups = useMemo(() => recipients(fleet), [fleet]);
   const roles = useAgentRoles();
@@ -234,14 +234,17 @@ export function TeamChatComposer({ fleet, messages = [], room, follow, place = '
     }
   };
   const fallback = everyone ?? (follow && !room ? followed : all[0]);
-  const replyShown = replying && picked !== undefined && picked.agentId !== '' && fallback !== undefined && keyOf(fallback) !== keyOf(picked);
+  const replyShown = replying && picked !== undefined && picked.agentId !== '' && (!fallback || keyOf(fallback) !== keyOf(picked));
+  const cancelReply = fallback ? t('team-chat-reply-cancel', { to: fallback.label }) : t('team-chat-close');
   return <form className="team-composer" aria-label={t('team-chat-post-label')} onSubmit={(e) => { e.preventDefault(); void send(); }}>
     {check}
     {replyShown && <div className="team-composer__reply" data-team-reply="">
       <Icon name="chat" className="size-3.5 flex-none text-muted" />
-      <span className="min-w-0 flex-1 truncate">{t('team-chat-reply-to', { name: picked.label })}</span>
+      <span className="min-w-0 flex-1 truncate" title={replySubject}>
+        <bdi>{t('team-chat-reply-to', { name: picked.label })}</bdi>{replySubject && <> · <bdi>{replySubject}</bdi></>}
+      </span>
       <button type="button" className="ide-iconbtn" disabled={state.busy} data-team-reply-cancel=""
-        aria-label={t('team-chat-reply-cancel', { to: fallback.label })} title={t('team-chat-reply-cancel', { to: fallback.label })}
+        aria-label={cancelReply} title={cancelReply}
         onClick={() => edit(() => { pinnedByTyping.current = false; setReplying(false); setTo(''); })}>
         <Icon name="close" className="size-3.5" />
       </button>
