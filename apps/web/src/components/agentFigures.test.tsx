@@ -37,6 +37,14 @@ describe('the focused agent\'s figures', () => {
     expect(draw({ ...base, session: session(100_000, 200_000) })).not.toContain('data-high');
   });
 
+  it('says a Turkish count with its word, since "84 B" reads as bytes', () => {
+    setLanguage('tr');
+    const html = draw({ ...base, session: session(84_000, 200_000), tokens: 1_800_000 });
+    expect(html).toMatch(/84\sbin \/ 200\sbin/);
+    expect(html).toMatch(/1,8\smilyon/);
+    expect(html).not.toMatch(/\d\s?B[^a-zğı]/);
+  });
+
   it('stands after what waits, in that tab only', () => {
     const panel = (tab: 'needs' | 'changes') => renderToStaticMarkup(<Inspector figuresOf={{ ...base, tokens: 10 }} fleet={[]} attention={[{ ...base, id: 'm/a2', name: 'waits here' }]} approvals={[]} changed={[]} boards={[]} messages={[]}
       onOpen={() => {}} open onOpenChange={() => {}} tab={tab} onTab={() => {}} />);
