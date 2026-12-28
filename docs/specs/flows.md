@@ -254,6 +254,12 @@ note.
   again. So a machine whose clock is ahead, or that still keeps an earlier end, ends nothing: it refuses the next give before any claim, and
   the hub asks again after 5 s, 10 s and so on up to each minute. The leader hears once after ten minutes that nobody takes the card. A give in
   flight or put off does not hold the end back.
+- **A shared give its agent cannot take** once the card is claimed (t-16122; `REFUSED`: its queue is full, or its terminal takes no prompt) is no
+  agent's no either: the card is open and the run stands before that give again in one commit, not paused. The give's answer decides on
+  from there. A full queue: another agent of the slot is asked, or this one after 5 s, 10 s and so on. No prompt taken at all: another agent, and
+  with none the run is paused (refused). On a machine's own board such a card is read as given back; an agent with a full queue is
+  not chosen there.
+- A shared give made again carries the note of the one that never reached its agent, unless the hub started again in between.
 - **On a machine's own board** a give taken back because its agent began to act without asking (t-16050) puts the run at that give again, in
   one commit with the open card: the flow gives it to another agent of the slot, or with none pauses there (refused) until the owner enables
   the flow again. When that happens right at the claim it is counted as a give lost to a restart is, and after the last one the card is

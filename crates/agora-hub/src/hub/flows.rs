@@ -95,6 +95,8 @@ impl PendingGive {
 /// cannot take it yet, does not keep it from another agent of the slot. In memory: after a restart each is asked afresh.
 struct Asked {
     before: FlowRuntime,
+    /// The note the give carries.
+    note: Option<agora_core::flow_run::Note>,
     /// The agents of the slot that ran when the give was last sent, and the one it went to.
     candidates: Vec<String>,
     /// Those of them whose plan limit was not spent then: only they are asked.
@@ -111,6 +113,7 @@ impl Asked {
     fn new(before: &FlowRuntime) -> Self {
         Self {
             before: before.clone(),
+            note: None,
             candidates: Vec::new(),
             askable: Vec::new(),
             last: String::new(),
@@ -344,6 +347,8 @@ pub(crate) struct NoticeSend {
 }
 
 /// The gives the runner has in flight, and the routed ones the serving loop has not taken yet.
+///
+/// Lock order: the hub's lock, the boards, `pending`, `asked`. With `pending` or `asked` held neither of the first two is taken.
 #[derive(Default)]
 pub(crate) struct FlowGives {
     /// By project and flow (ADR-0169 Amendment D: one flow's give in flight never holds another flow back).
@@ -2945,6 +2950,7 @@ impl Hub {
             if candidates.iter().all(|c| asked.refused.contains(c)) {
                 asked.refused.clear();
             }
+            asked.note.clone_from(&give.note);
             asked.candidates = candidates;
             asked.askable = askable;
             asked.in_a_turn = busy;
@@ -3207,39 +3213,116 @@ impl Hub {
         }
     }
 
-    /// t-16033: the machine of `agent` gives `task` back because the flow may no longer give it there (its `flow` policy, the agent's mode,
-    /// the device the flow was started on): nobody said no to the card. The run that gave it stands at that give again, paused as refused,
-    /// and the owner enabling the flow gives it once more. Set in the boards only: the caller stores it with the card's release, or puts
-    /// the boards back. A review is given to the next reviewer by the run itself (t-15675).
+    /// The machine of `agent` gives `task` back before its prompt went out, and nobody said no to the card: the run that gave it stands at
+    /// that give again. Set in the boards only: the caller stores it with the card's release, or puts the boards back. Why decides the rest:
+    /// - `FlowStopped` (t-16033: its `flow` policy, the agent's mode, the device the flow was started on): the run is paused as refused, and
+    ///   the owner enabling the flow gives the card once more.
+    /// - `Expired`, or this hub's own end is past (t-16103): not paused. Only the runner ends the flow, at the end this hub holds. A machine
+    ///   whose clock is ahead, or that still keeps an earlier end, does not end it; it refuses the next give before any claim, so the hub
+    ///   asks again later and later.
+    /// - `Refused` (t-16122: the agent could not take the prompt, its queue full): not paused. The give's answer says whether it goes to
+    ///   another agent, or to this one later ([`Self::untyped_give_waits`]).
     ///
-    /// t-16103: given back because the flow's time is over (`expired`: by the machine's clock; or by this hub's), the run stands at its give
-    /// unpaused, and only the runner ends the flow, at the end this hub holds. A machine whose clock is ahead, or that still keeps an
-    /// earlier end, does not end it; it refuses the next give before any claim, so the hub asks again later and later.
+    /// A review comes back this way only when refused: a reviewer that left it is followed by the next one (t-15675).
     /// Returns the flow whose run it was, and whether it was paused.
     pub(super) fn put_at_untyped_give(
         &self,
         project: &str,
         task: &str,
         agent: &str,
-        expired: bool,
+        why: v1::DispatchFailureReason,
         now_ms: u64,
     ) -> Option<([u8; 32], bool)> {
+        use v1::DispatchFailureReason::{FlowStopped, Refused};
         let (kept, mut flow) = self.boards.flows(project).into_iter().find(|(_, flow)| {
+            let review = why == Refused && flow.run.review_task.as_deref() == Some(task);
             flow.run.state == FlowState::Enabled
-                && flow.run.task.as_deref() == Some(task)
+                && (flow.run.task.as_deref() == Some(task) || review)
                 && flow.run.given_agent.as_deref() == Some(agent)
         })?;
         let read = self.flow_read(project, &kept)?;
-        let run = flow.run.run.as_mut().filter(|r| r.paused.is_none())?;
-        if !agora_core::flow_run::give_again(&read.flow, run) {
-            return None;
+        flow.run.run.as_ref().filter(|r| r.paused.is_none())?;
+        let gave = self.gave_from(project, agent, &flow.run);
+        match gave {
+            // The very run the give's answer names, so the wait of that answer holds.
+            Some((before, _)) if why == Refused => flow.run = before,
+            gave => {
+                let run = flow.run.run.as_mut()?;
+                if !agora_core::flow_run::give_again(&read.flow, run) {
+                    return None;
+                }
+                run.carried = gave.and_then(|(_, note)| note);
+            }
         }
-        let paused = !expired && now_ms < kept.expires_at_ms;
+        let paused = why == FlowStopped && now_ms < kept.expires_at_ms;
         if paused {
-            run.paused = Some(agora_core::flow_run::Pause::Refused);
+            flow.run.run.as_mut()?.paused = Some(agora_core::flow_run::Pause::Refused);
         }
         self.boards.set_flow(project, Some(flow));
         Some((kept.sha256, paused))
+    }
+
+    /// The run as it stood when it gave its card to `agent`, the last give of the flow of `run`, and the note that give carried, while `run`
+    /// only waits for that card. `None` after a restart, or when the run went further.
+    fn gave_from(
+        &self,
+        project: &str,
+        agent: &str,
+        run: &FlowRuntime,
+    ) -> Option<(FlowRuntime, Option<agora_core::flow_run::Note>)> {
+        use agora_core::flow_run::Phase;
+        let phase = &run.run.as_ref()?.phase;
+        if !matches!(phase, Phase::Given { .. } | Phase::Waiting { .. }) {
+            return None;
+        }
+        let asked = self
+            .flow_gives
+            .asked
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let asked = asked.get(&(project.to_string(), run.sha256))?;
+        let same = asked.last == agent
+            && asked.before.task == run.task
+            && asked.before.review_task == run.review_task;
+        same.then(|| {
+            let before = FlowRuntime {
+                used: run.used.clone(),
+                state: run.state,
+                stopped: run.stopped.clone(),
+                ..asked.before.clone()
+            };
+            (before, asked.note.clone())
+        })
+    }
+
+    /// t-16122: the give of the flow `sha256` whose agent could not take the prompt is asked again as its answer says. With that answer
+    /// already read, or no longer waited for since the run had moved on, the agent counts as put off here: another one of the slot is asked,
+    /// or this one after a while.
+    pub(super) fn untyped_give_waits(&self, project: &str, sha256: [u8; 32], now_ms: u64) {
+        let Some((_, flow)) = self.boards.flow_by(project, &sha256) else {
+            return;
+        };
+        let mut pending = self
+            .flow_gives
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let key = (project.to_string(), sha256);
+        if pending.get(&key).is_some_and(|p| p.before == flow.run) {
+            return;
+        }
+        let wait_ms = self
+            .note_asked(project, &flow.run, Asked::note_put_off)
+            .unwrap_or(GIVE_RETRY_MS);
+        pending.insert(
+            key,
+            PendingGive {
+                before: flow.run,
+                reference: None,
+                at_ms: now_ms,
+                until_ms: now_ms + wait_ms,
+            },
+        );
     }
 
     /// The run [`Self::put_at_untyped_give`] paused is stored: said in the log, and to the leader at the next pass.

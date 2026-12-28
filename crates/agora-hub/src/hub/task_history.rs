@@ -343,12 +343,12 @@ impl Hub {
                     settings.push(super::task_transfer::kept_row(project, task, &left, book));
                 }
             }
-            // t-16033, t-16103: in one commit with the release, or the flow would read the open card as given back.
-            use agora_protocol::v1::DispatchFailureReason::{Expired, FlowStopped};
+            // t-16033, t-16103, t-16122: in one commit with the release, or the flow would read the open card as given back.
+            use agora_protocol::v1::DispatchFailureReason::{Expired, FlowStopped, Refused};
             let reason = call.dispatch_failure_reason();
-            let put_back = if matches!(reason, Expired | FlowStopped) {
+            let put_back = if matches!(reason, Expired | FlowStopped | Refused) {
                 let before = self.boards.checkpoint(project);
-                self.put_at_untyped_give(project, task, &agent, reason == Expired, now_ms)
+                self.put_at_untyped_give(project, task, &agent, reason, now_ms)
                     .map(|(sha256, paused)| (sha256, paused, before))
             } else {
                 None
@@ -359,6 +359,12 @@ impl Hub {
             match (&released, put_back) {
                 (Ok(()), Some((sha256, true, _))) => {
                     self.paused_at_untyped_give(project, task, sha256)
+                }
+                (Ok(()), Some((sha256, false, _))) if reason == Refused => {
+                    crate::log_line!(
+                        "flow: {project}: task {task}: {agent} could not take its prompt; back at the flow's give"
+                    );
+                    self.untyped_give_waits(project, sha256, now_ms);
                 }
                 (Ok(()), Some((_, false, _))) => crate::log_line!(
                     "flow: {project}: task {task}: its time was over there before its prompt went out; back at the flow's give"

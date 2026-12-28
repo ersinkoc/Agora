@@ -3029,6 +3029,192 @@ fn a_card_the_person_takes_out_of_to_do_while_it_waits_for_its_give_is_not_given
     }
 }
 
+/// t-16122: the agent's queue is full once its card is claimed, or its terminal takes no prompt: the machine gives the card back as refused,
+/// and answers the give so. Nobody said no to the card, so it is not parked. A full queue: another agent of the slot is asked at once, the only
+/// one after 5 s, 10 s and longer, never in a hot loop. No prompt taken at all: with no other agent the run is paused as refused. In
+/// whatever order the hub reads the card's return, the answer and its own pass.
+#[test]
+fn a_give_its_agent_could_not_take_after_the_claim_goes_to_another_one_or_later() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let of = |code: ErrorCode| {
+        GiveAnswer::of(Some(&v::CommandResponse {
+            result: Some(v::command_response::Result::Err(v::ErrorInfo {
+                code: code.as_str().into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }))
+    };
+    let (full, deaf) = (
+        ErrorCode::AgentQueueFull,
+        ErrorCode::ProtocolCapabilityMissing,
+    );
+    for (name, agents, code) in [
+        ("one", D2, full.clone()),
+        ("two", both, full),
+        ("deaf", D2, deaf),
+    ] {
+        for order in ["card-first", "answer-first", "pass-between"] {
+            let mut s = Stand::new(
+                &format!("not-taken-{name}-{order}"),
+                &format!("{HOLD}take\"\n"),
+                agents,
+                false,
+            );
+            let task = s.add("First", v::TaskStage::Todo);
+            s.enable().unwrap();
+            let mut asked: Vec<(u64, String)> = Vec::new();
+            for at in 0..80 {
+                s.drive(at * 1_000);
+                let gives = s.sent().0;
+                for (node, d) in gives {
+                    asked.push((at, d.agent_id.clone()));
+                    let (before, now) = (s.run(), s.now + at * 1_000);
+                    let args = format!(r#"{{"task_id":"{task}"}}"#);
+                    let a = s.call_with(&node, &d.agent_id, "task_claim", &args, &d.dispatch_ref);
+                    assert!(done(&a), "{:?}", a.verdict);
+                    let claim = claim_of(&s, &task);
+                    let back = |s: &Stand| {
+                        let a = s.hub.board_call(
+                            &node,
+                            &v::BoardCall {
+                                from_agent: d.agent_id.clone(),
+                                project_id: "p".into(),
+                                tool: "task_dispatch_release".into(),
+                                arguments_json: format!(
+                                    r#"{{"task_id":"{task}","claim_revision":"{claim}"}}"#
+                                ),
+                                dispatch_failure_reason: v::DispatchFailureReason::Refused as i32,
+                                ..Default::default()
+                            },
+                            now,
+                        );
+                        assert!(done(&a), "{:?}", a.verdict);
+                    };
+                    let answer = |s: &Stand| {
+                        let hub = &s.hub;
+                        hub.flow_give_answered("p", &d.dispatch_ref, &before, of(code.clone()), now)
+                    };
+                    match order {
+                        "card-first" => (back(&s), answer(&s)),
+                        "answer-first" => (answer(&s), back(&s)),
+                        _ => {
+                            s.drive(at * 1_000);
+                            (back(&s), answer(&s))
+                        }
+                    };
+                }
+            }
+            let what = format!("{name} {order}: {asked:?}");
+            assert_eq!(s.status(&task), TaskStatus::Open, "{what}");
+            assert_eq!(why_given_back(&s, &task), "", "{what}");
+            let run = s.run();
+            assert_eq!(run.task.as_ref(), Some(&task), "{what}");
+            let paused = run.run.and_then(|r| r.paused);
+            let refused = Some(agora_core::flow_run::Pause::Refused);
+            match (name, order) {
+                ("one", _) => {
+                    assert_eq!(paused, None, "{what}");
+                    let at: Vec<u64> = asked.iter().map(|(at, _)| *at).collect();
+                    assert_eq!(at[0], 0);
+                    assert!(at.len() <= 5, "{what}");
+                    let waits: Vec<u64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+                    assert!(waits.len() >= 2 && waits[0] >= 5, "{what}");
+                    assert!(waits.windows(2).all(|w| w[1] >= 2 * w[0]), "{what}");
+                }
+                ("two", _) => {
+                    assert_eq!(paused, None, "{what}");
+                    assert_ne!(asked[0].1, asked[1].1, "{what}");
+                    assert!(asked[1].0 <= 1, "{what}");
+                    assert!(asked.len() <= 10, "{what}");
+                }
+                (_, "card-first") => assert_eq!((paused, asked.len()), (refused, 1), "{what}"),
+                _ => assert!(asked.len() <= 5, "{what}"),
+            }
+            s.end();
+        }
+    }
+}
+
+/// t-16122: the note a give carries (here the words for work the person returned) is in the give made again too, not lost with the one that
+/// never reached its agent.
+#[test]
+fn a_give_made_again_carries_the_same_note() {
+    use v::DispatchFailureReason::{Expired, FlowStopped, Refused};
+    for why in [Refused, Expired, FlowStopped] {
+        let rest = format!(
+            "{HOLD}review\"\n\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
+             returned = {{ to = \"give\", max = 2, note = \"Once more, please.\" }}\n"
+        );
+        let mut s = Stand::new(&format!("note-again-{why:?}"), &rest, D2, true);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.claimed();
+        s.drive(1_000);
+        let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+        assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+        s.drive(2_000);
+        review(&s, &card, v::TaskReviewDecision::Return);
+        s.drive(3_000);
+        // The prompt a claim answers with is what the agent is given.
+        let prompt = |s: &mut Stand| {
+            let gives = s.sent().0;
+            assert_eq!(gives.len(), 1, "{why:?}");
+            let (node, d) = &gives[0];
+            let before = s.run();
+            let args = format!(r#"{{"task_id":"{card}"}}"#);
+            let a = s.call_with(node, &d.agent_id, "task_claim", &args, &d.dispatch_ref);
+            assert!(done(&a), "{why:?}: {:?}", a.verdict);
+            (format!("{a:?}"), d.dispatch_ref.clone(), before)
+        };
+        let (first, reference, before) = prompt(&mut s);
+        assert!(first.contains("Once more, please."), "{first}");
+        let claim = claim_of(&s, &card);
+        assert!(done(&given_back_untyped(&s, &card, claim, why)));
+        let answer = match why {
+            Refused => GiveAnswer::Wait,
+            _ => GiveAnswer::Done,
+        };
+        s.hub
+            .flow_give_answered("p", &reference, &before, answer, s.now + 1_500);
+        s.now += 20_000;
+        if why == FlowStopped {
+            s.enable().unwrap();
+        }
+        s.drive(0);
+        let (again, ..) = prompt(&mut s);
+        assert!(again.contains("Once more, please."), "{why:?}: {again}");
+        s.end();
+    }
+}
+
+/// t-16103, the control: in a running flow a card the person returned goes back to its agent in the same run. Returning it is no move out of
+/// To do.
+#[test]
+fn a_card_returned_in_a_running_flow_is_given_again_in_the_same_run() {
+    let rest = format!(
+        "{HOLD}review\"\n\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
+         returned = {{ to = \"give\", max = 2 }}\n"
+    );
+    let mut s = Stand::new("returned-running", &rest, D2, true);
+    let card = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), card);
+    s.drive(1_000);
+    let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+    s.drive(2_000);
+    review(&s, &card, v::TaskReviewDecision::Return);
+    s.drive(3_000);
+    assert_eq!(s.claimed(), card, "given again");
+    let run = s.run();
+    assert_eq!(run.used.tasks_taken, 1, "not let go of and taken afresh");
+    assert_eq!(run.run.map(|r| r.loop_count), Some(1));
+    s.end();
+}
+
 /// t-16033: a card that opens while the flow is stopped, by any hand but a person's move, stays in To do, so the flow goes on with it when it
 /// is enabled again: its agent's session ended, the person returned the work, the machine gave the give back untyped, or an agent handed
 /// the card on and its new holder ended.
