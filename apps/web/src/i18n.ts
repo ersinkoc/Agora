@@ -41,7 +41,7 @@ export function loadLanguage(lang: string): Promise<void> {
   if (lang in SOURCES || !load) return Promise.resolve();
   let pending = loading.get(lang);
   if (!pending) {
-    pending = load().then(({ web, errors }) => { ERROR_SOURCES[lang] = errors; SOURCES[lang] = web; }, (error: unknown) => {
+    pending = load().then(({ web, errors }) => { ERROR_SOURCES[lang] = errors; SOURCES[lang] = web; }).catch((error: unknown) => {
       console.error('could not load the language', lang, error);
       loading.delete(lang);
     });

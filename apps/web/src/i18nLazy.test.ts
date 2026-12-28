@@ -70,6 +70,20 @@ describe('a language other than English', () => {
     expect(i18n.getLanguage()).toBe('tr');
   });
 
+  // WebKit gives a chunk whose loading was cut off (a reload in the middle of it) as an empty module instead of refusing it.
+  it('takes a chunk that comes empty as one that cannot be loaded', async () => {
+    vi.doMock('./localeTr', () => ({ tr: undefined }));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const i18n = await fresh('tr-TR');
+    await i18n.languageReady();
+    expect(i18n.getLanguage()).toBe('en');
+    expect(errors).toHaveBeenCalled();
+    vi.doUnmock('./localeTr');
+    i18n.setLanguage('tr');
+    await i18n.languageReady();
+    expect(i18n.getLanguage()).toBe('tr');
+  });
+
   it('is not in the first chunk: i18n.ts imports only English statically', async () => {
     const { readFileSync } = await import('node:fs');
     const source = readFileSync('src/i18n.ts', 'utf8');
