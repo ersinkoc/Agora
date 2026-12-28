@@ -7,7 +7,7 @@ import { fixedFlowSource } from '../flows/flowDemo';
 import { FlowContext } from '../flows/flowSource';
 import type { TaskFlowRun } from '../flows/flow';
 import { BoardReview, BoardReviewContext } from './BoardReview';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { HomeMain } from '../shell/HomeQueue';
 import { homeReviewItem } from '../net/homeQueue';
 import type { BoardModel } from '../net/view';

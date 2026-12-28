@@ -6,7 +6,7 @@ import { setLanguage, t } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardEditContext } from './boardContexts';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { archivableDone } from './ArchiveDone';
 
 // t-7127: "Archive all Done" at the head of the Done column, for the owner of a shared board.

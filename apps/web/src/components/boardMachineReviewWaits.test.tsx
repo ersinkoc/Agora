@@ -9,7 +9,7 @@ import type { BoardEditApi } from '../net/boardEdit';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardReviewContext } from './BoardReview';
 import { BoardEditContext } from './boardContexts';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 
 const card = (id: string, extra: Partial<BoardTaskModel> = {}): BoardTaskModel =>
   ({ id: `p/${id}`, taskId: id, title: `Task ${id}`, status: 'review', owner: 'agent-1', review: { revision: 1, reportRevision: 1, state: 'pending' }, ...extra });

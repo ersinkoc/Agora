@@ -25,7 +25,7 @@ import type { BoardEditApi } from '../net/boardEdit';
 import { PromptBox } from './PromptBox';
 import { AgentQuotaButton, AgentQuotaDetails, QuotaGroupWordsContext, QuotaProvider, QuotaSection } from './Quota';
 import { SideUsage } from '../shell/places/usage';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { BoardReviewContext } from './BoardReview';
 import { SharedBoards } from './SharedBoards';
 import { TeamChat } from './TeamChat';

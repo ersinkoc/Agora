@@ -10,7 +10,7 @@ import { homeReviewItem } from '../net/homeQueue';
 import { homeItemLabel } from '../shell/HomeQueue';
 import { Item, UserText, ToolSteps } from './ChatEntry';
 import { transcript } from '../net/transcript';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { plainProse } from './boardColumns';
 import { parseMailboxMessage } from './chatMailboxParse';
 import { TaskRefText } from './TaskRef';

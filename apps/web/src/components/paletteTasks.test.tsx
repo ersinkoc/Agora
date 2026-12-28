@@ -9,7 +9,7 @@ import { openFoundTask, taskNumberQuery, taskRefLookup, tasksByNumber } from '..
 import { takePlaceRequest } from '../layout/requests';
 import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
 import { BoardEditContext } from './boardContexts';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { askOpenTask, takeOpenTask } from './boardQuery';
 import { CommandPalette, type PaletteItem } from './CommandPalette';
 

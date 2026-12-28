@@ -12,7 +12,7 @@ import { ALL_TASKS, choreTasks, filterChoices, filtering, lanesOf, matches, role
 import { COLUMN_PAGE } from './boardColumns';
 import { BoardEditContext } from './boardContexts';
 import { TeamContext, type TeamSource } from './teamSource';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { BoardTaskNavigation } from './boardTaskNavigation';
 
 // ADR-0096 decision 6: the board's own chores (filter, sort, group), plain code over the board's data in this window; nothing is sent.

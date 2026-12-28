@@ -13,7 +13,8 @@ import { FlowEnds } from '../components/FlowEndCard';
 import { pauseReason } from './flowPause';
 import { setLanguage, t } from '../i18n';
 import { blockedByFlow, pauseExplanation } from './flow';
-import { BoardColumns, BoardView } from '../components/BoardView';
+import { BoardColumns } from '../components/BoardBody';
+import { BoardView } from '../components/BoardView';
 
 const AT = new Date(2026, 11, 11, 14, 0).getTime();
 const runs = demoFlowRuns();

@@ -22,7 +22,7 @@ const fixture = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import '/src/design/app.css';
-import { BoardColumns } from '/src/components/BoardView';
+import { BoardColumns } from '/src/components/BoardBody';
 import { BoardEditContext } from '/src/components/boardContexts';
 import { BoardReviewContext } from '/src/components/BoardReview';
 import { GiveContext, GiveDialog } from '/src/components/GiveTask';

@@ -12,7 +12,7 @@ import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
 import { copyItem, linkItems } from '../layout/editMenus';
 import { copyRefused } from '../net/copyRefused';
 import { AgentMenuContext } from './agentMenu';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { NetworkView } from './NetworkView';
 import { pathMenuItems } from './pathMenu';
 import { TeamChat } from './TeamChat';

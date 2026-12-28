@@ -11,7 +11,7 @@ import { clearReloadDrafts } from '../net/reloadDrafts';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { ALL_TASKS, choreTasks } from './boardChores';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';

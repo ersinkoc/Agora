@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardReviewContext } from './BoardReview';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 
 // t-10701: the owner chooses several reports in Review and accepts them together, one decision per card at the revision it was chosen at.
 // t-11729: or returns them together, each to Backlog; Select all takes only what the filter shows.

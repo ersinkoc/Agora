@@ -9,7 +9,8 @@ import { BoardNotices } from '../components/BoardNotices';
 import { BoardPickup } from '../components/BoardPickup';
 import { ProjectWorkspaces } from '../components/ProjectBoard';
 import { boardKey, type BoardModel } from '../net/view';
-import { BoardColumns, boardGroups, useBoardCards } from '../components/BoardView';
+import { BoardColumns } from '../components/BoardBody';
+import { boardGroups, useBoardCards } from '../components/BoardTools';
 import { BoardRecovery } from '../components/BoardRecover';
 import { PhoneBoardShow } from '../phone/PhoneBoardShow';
 import { AppliesTo } from '../components/kit';
@@ -21,7 +22,8 @@ import { visible } from '../net/hidden';
 
 import type { ProjectSection } from './projectPage';
 
-export { BoardColumns, BoardView } from '../components/BoardView';
+export { BoardColumns } from '../components/BoardBody';
+export { BoardView } from '../components/BoardView';
 export { BoardRecoverNotice } from '../components/BoardRecover';
 export { ProjectGitHub } from '../components/ProjectGitHub';
 

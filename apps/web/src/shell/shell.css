@@ -261,7 +261,7 @@
 }
 .shell-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-4) var(--space-6); }
 /* t-5499: the main area that holds the Board's columns keeps its margin but never scrolls; the title and filter stay, and each lane
-   scrolls its cards (BoardView's `data-board-frame`). Team and Workspaces, and an empty board, scroll as pages. */
+   scrolls its cards (BoardBody's `data-board-frame`). Team and Workspaces, and an empty board, scroll as pages. */
 .shell-scroll:has(> [data-board-frame]) { display: flex; flex-direction: column; overflow: hidden; }
 /* The Board in the main area (ADR-0024 Amendment B, S5; K3: no card inside a card): the filter row and the columns sit on the main
    area's own surface, not in a darker well; a column is a titled group (its head's hairline, no frame), and its tasks are the window's

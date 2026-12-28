@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, TITLE_MAX, columnsOf, plain } from './boardColumns';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { BoardTaskNavigation } from './boardTaskNavigation';
 import { AcknowledgeHandoffContext } from './boardContexts';
 

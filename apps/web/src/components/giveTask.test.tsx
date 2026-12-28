@@ -10,7 +10,7 @@ import { grantFor } from '../net/grant';
 import { boardProblem } from '../net/boardEdit';
 import { failure, REFUSAL_KEYS, refusalKey } from '../net/refusal';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { StartAgent } from './StartAgent';
 import { BoardView } from './BoardView';
 import { APPEAR_WAIT_MS, GiveContext, GiveDialog, type GiveApi, type StartForTask } from './GiveTask';

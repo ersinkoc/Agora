@@ -4,7 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { BoardModel } from '../net/view';
-import { BoardColumns, createdByText } from './BoardView';
+import { createdByText } from './BoardCard';
+import { BoardColumns } from './BoardBody';
 
 // t-6462: on a machine's own board the hub has only that machine's word for who created a card (`TaskFields.created_by`), so the card
 // says it as the machine's claim, and a card its flow made as the flow's, no person; the shared board's creator is said as before.

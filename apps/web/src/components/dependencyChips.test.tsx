@@ -7,7 +7,7 @@ import { setLanguage } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardEditContext } from './boardContexts';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

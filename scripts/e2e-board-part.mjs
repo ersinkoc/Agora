@@ -17,7 +17,7 @@ import { goPlace } from './e2e-frame.mjs';
 
 const shots = process.argv[2] ? resolve(process.argv[2]) : undefined;
 if (shots) mkdirSync(shots, { recursive: true });
-const PART = /\/assets\/(boardProject|BoardView)-[\w-]+\.js$/, WINDOW = /\/assets\/windowMain-[\w-]+\.js$/;
+const PART = /\/assets\/(boardProject|ProjectTeam)-[\w-]+\.js$/, WINDOW = /\/assets\/windowMain-[\w-]+\.js$/;
 const WIDE = { width: 1440, height: 900 }, NARROW = { width: 390, height: 844 };
 /** The part's file and all that it loads with it. */
 const assets = join(import.meta.dirname, '../apps/web/dist/assets');

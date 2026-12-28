@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { ALL_TASKS, choreTasks, matches } from './boardChores';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 import { BoardEditContext } from './boardContexts';
 import type { BoardEditApi } from '../net/boardEdit';
 import { taskNumberOf } from './TaskNumber';

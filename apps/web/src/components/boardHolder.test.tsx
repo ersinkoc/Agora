@@ -9,7 +9,7 @@ import type { BoardModel, BoardTaskModel } from '../net/view';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
 import { AgentMenuContext } from './agentMenu';
 import { BoardEditContext } from './boardContexts';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };

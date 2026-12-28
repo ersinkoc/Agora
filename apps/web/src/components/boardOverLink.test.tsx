@@ -9,7 +9,7 @@ import { awayBoardEdit, type BoardEditApi } from '../net/boardEdit';
 import { useHeldOverLink } from '../net/overLink';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardEditAwayContext, BoardEditContext } from './boardContexts';
-import { BoardColumns } from './BoardView';
+import { BoardColumns } from './BoardBody';
 
 const task = (id: string): BoardTaskModel => ({ id: `p/${id}`, taskId: id, title: `Task ${id}`, status: 'open', owner: '' });
 const model = (tasks: BoardTaskModel[]): BoardModel => ({ projectId: 'p', project: 'Release', shared: true, folders: [], leases: [], tasks });
