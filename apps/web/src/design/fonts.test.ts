@@ -170,6 +170,14 @@ describe('the shipped UI font', () => {
     expect(missing).toEqual([]);
   });
 
+  it('has the letters of languages beyond the locales, and claims no letter only phonetic writing uses (t-16249)', () => {
+    const [, ext] = list.map((f) => ({ ...f, has: hasGlyph(cmapOf(readFileSync(`src/design/${f.file}`))) }));
+    const claimed = (ch: string) => ext?.ranges.some(([a, b]) => (ch.codePointAt(0) ?? 0) >= a && (ch.codePointAt(0) ?? 0) <= b) ?? false;
+    // Azerbaijani, Polish, Czech, Romanian, Hausa, Ewe, Akan, Dagbani and Fula.
+    for (const ch of 'ƏəğşİłąęřůšțșƁɓƊɗƘƙƝɲƉɖƐɛƔɣŊŋƆɔƲʋƑƒʒ') expect(claimed(ch) && ext?.has(ch.codePointAt(0) ?? 0), ch).toBe(true);
+    for (const ch of 'ɐɑɒɕɘɚɟɥɯɹɻʁʃʌʍʎʔʕᴀᶠ') expect(claimed(ch), ch).toBe(false);
+  });
+
   // The body sets `tabular-nums` so counts do not jitter. Inter's `tnum` also made the space, the hyphen and the other punctuation
   // figure-wide ("login - fix", S7); scripts/vendor-font-tnum.py keeps it to the digits.
   it('makes only the digits tabular: a hyphen, a space and the punctuation keep their own widths', () => {
