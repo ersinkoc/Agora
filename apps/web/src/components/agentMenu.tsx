@@ -17,6 +17,8 @@ import { LastReplyContext } from './LastReply';
 export interface AgentMenuActions {
   /** Shows the agent (as selecting it does). */
   open?: (id: string) => void;
+  /** Shows the agent where what it asks can be answered: its conversation or its terminal, whatever view its pane was left on. */
+  answer?: (id: string) => void;
   /** Shows the agent in a pane of its own beside the pane in focus. */
   openInNewPane?: (id: string) => void;
   /** Resumes or starts again an agent that ended. */

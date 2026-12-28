@@ -45,7 +45,8 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   in the card's **⋯** when the corresponding context is available (t-16326: a row of icons before). The live context follows ownership changes. Ended agents and
   offline machines keep their recorded context.
 - A card in Doing or Review whose holder is shown and on an online machine has a small button beside its holder that opens that agent in one click (t-16326: an icon; an amber **Review** while that agent
-  waits for the person, and the card then has an amber frame, the only frame a card gets: urgent is a red mark in the card's first line);
+  waits for the person, and the card then has an amber frame, the only frame a card gets: urgent is a red mark in the card's first line; **Review**
+  shows the agent's conversation or terminal, whatever view its pane was left on, and the icon keeps that view);
   the card's details name the holder (avatar, name and live state) under **Held by**, with the same **Open**. Opening it, or the card
   menu's **Open its agent**, closes the board so the agent is in view (t-4142). A holder on a machine this person does not hold the
   project on is named as such, with no button.

@@ -34,7 +34,8 @@ export type Action =
   | { type: 'restore' }
   | { type: 'preset'; preset: Preset; agents: readonly string[] }
   | { type: 'bind'; pane: string; bind?: Bind; panel?: string }
-  | { type: 'open'; agent: string; background?: boolean }
+  /** `answer`: on its conversation or terminal, where what it asks can be answered, whatever view its pane was left on (t-16326). */
+  | { type: 'open'; agent: string; background?: boolean; answer?: boolean }
   | { type: 'show'; panel: string; bind?: Bind; zoom?: boolean }
   | { type: 'prune'; alive: ReadonlySet<string> }
   | { type: 'replace'; layout: Layout };
@@ -312,7 +313,11 @@ function step(ws: Workspace, action: Action): Workspace {
     }
     case 'open': {
       // Already shown somewhere: bring it to the front there.
-      const shown = panesOf(root).find((p) => bindOf(p) === action.agent);
+      const its = panesOf(root).filter((p) => bindOf(p) === action.agent);
+      const shown = (action.answer && its.find((p) => p.panel === 'agent')) || its[0];
+      if (shown && action.answer && shown.panel !== 'agent') {
+        return step(step(ws, { type: 'bind', pane: shown.id, bind: { agent: action.agent }, panel: 'agent' }), { type: 'open', agent: action.agent });
+      }
       if (shown) return action.background ? ws : { ...step(ws, { type: 'activate', pane: shown.id }), ...(ws.zoom && ws.zoom !== shown.id ? { zoom: undefined } : {}) };
       const panes = panesOf(root);
       const target = panes.find((p) => p.id === ws.focus) ?? panes[0];

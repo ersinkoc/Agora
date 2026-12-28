@@ -588,6 +588,14 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const agentMenuNow: AgentMenuActions = {
     // Shown, never closed (selecting the agent in focus closes it; the menu's Open does not).
     open: (id) => { if (!find(id)) return; setSelection(id); if (!allPanes.some((p) => followOf(p) === 'selection')) dispatch({ type: 'open', agent: id }); goPlace('agents', id); },
+    answer: (id) => {
+      if (!find(id)) return;
+      setSelection(id);
+      const following = allPanes.filter((p) => followOf(p) === 'selection');
+      if (!following.length) dispatch({ type: 'open', agent: id, answer: true });
+      else if (!following.some((p) => p.panel === 'agent')) dispatch({ type: 'bind', pane: following[0]!.id, bind: { follow: 'selection' }, panel: 'agent' });
+      goPlace('agents', id);
+    },
     openInNewPane: (id) => { if (ws.focus && !narrow) dispatch({ type: 'split', pane: ws.focus, direction: 'row', panel: 'agent', bind: { agent: id } }); else dispatch({ type: 'open', agent: id }); goPlace('agents', id); },
     ...(resume ? { restart: resume } : {}),
     // In the shell the board is a place of its own (t-3703).
@@ -599,6 +607,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const canRestart = !!resume;
   const agentMenu = useMemo((): AgentMenuActions => ({
     open: (id) => agentMenuRef.current.open?.(id),
+    answer: (id) => agentMenuRef.current.answer?.(id),
     openInNewPane: (id) => agentMenuRef.current.openInNewPane?.(id),
     ...(canRestart ? { restart: (a, action) => agentMenuRef.current.restart?.(a, action) } : {}),
     showBoard: () => agentMenuRef.current.showBoard?.(),

@@ -154,7 +154,7 @@ bir kontrol eder. Klasör adı bir yerde `ß`, başka bir yerde `ss` ile yazıls
 ## Kartlar ve denetimler
 
 **Engellenen** ve **Bitti** sütunları, sayılarını gösteren dar şeritler olarak başlar. Sütunu açmak için şeride tıklayın; pencere bunu hatırlar.
-Kartın ilk satırındaki kırmızı işaret görevin acil olduğunu gösterir. Sarı çerçeve, kartın ajanının sizi beklediğini gösterir: **İncele** o ajanı açar.
+Kartın ilk satırındaki kırmızı işaret görevin acil olduğunu gösterir. Sarı çerçeve, kartın ajanının sizi beklediğini gösterir: **İncele** o ajanı, ona yanıt verebileceğiniz yerde açar: konuşmasında ya da terminalinde.
 
 Web kartında başlık, atanan ajan ve varsa makine, dal ve çalışma alanı bilgileri görünür.
 Üstlenilen kartta ajanın güncel durumu ve **Sormadan çalışır** etiketi görünebilir.

@@ -46,7 +46,7 @@ const awayAs = (roles: ReadonlyMap<string, AgentRoleV>, id: string | undefined, 
   return v && v.role === role ? v.away : undefined;
 };
 
-function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: ReadonlyMap<string, MachineColour>; onOpen?: () => void }) {
+function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: ReadonlyMap<string, MachineColour>; /** `asks`: the agent waits for the person's answer. */ onOpen?: (asks: boolean) => void }) {
   const roles = useAgentRoles();
   const folder = task.context?.path;
   const branch = task.context?.branch;
@@ -65,8 +65,8 @@ function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: Readon
         </span>
       </span>
       {onOpen && (needs
-        ? <Button size="sm" variant="need" data-board-answer="" aria-label={t('board-card-answer-for', { agent: visible(task.owner) })} onClick={onOpen}>{t('board-card-answer')}</Button>
-        : <Button size="sm" variant="ghost" className="size-7 p-0! pointer-coarse:size-11" aria-label={t('board-card-open-holder-for', { agent: visible(task.owner) })} title={t('board-card-open-holder-for', { agent: visible(task.owner) })} onClick={onOpen}><Icon name="terminal" className="size-3.5" /></Button>)}
+        ? <Button size="sm" variant="need" data-board-answer="" aria-label={t('board-card-answer-for', { agent: visible(task.owner) })} onClick={() => onOpen(true)}>{t('board-card-answer')}</Button>
+        : <Button size="sm" variant="ghost" className="size-7 p-0! pointer-coarse:size-11" aria-label={t('board-card-open-holder-for', { agent: visible(task.owner) })} title={t('board-card-open-holder-for', { agent: visible(task.owner) })} onClick={() => onOpen(false)}><Icon name="terminal" className="size-3.5" /></Button>)}
     </div>}
     {/* ADR-0049 Amendment B addendum: held by an agent on a machine this person does not hold the project on. */}
     {task.ownerHidden && <span className="inline-flex max-w-full items-center gap-1.5 text-caption text-muted">
@@ -265,7 +265,7 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
         </span>
         <span aria-hidden="true" className="tabular-nums">{task.subtasks.accepted}/{task.subtasks.total}</span>
       </div>}
-      <TaskChips task={task} colours={colours} onOpen={holder ? () => { agentMenu.open?.(holder); onNavigate?.(); } : undefined} />
+      <TaskChips task={task} colours={colours} onOpen={holder ? (asks) => { (asks && agentMenu.answer ? agentMenu.answer : agentMenu.open)?.(holder); onNavigate?.(); } : undefined} />
       {parentTitle && (parentId
         ? <button type="button" className="flex min-w-0 items-center gap-1 rounded-xs text-start text-caption text-accent hover:underline pointer-coarse:min-h-11"
           title={parentTitle} aria-label={t('board-card-parent-task', { title: parentTitle })} onClick={() => onParent(parentId)}>

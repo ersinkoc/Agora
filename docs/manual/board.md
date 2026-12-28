@@ -153,7 +153,7 @@ appear. With **Changes** open, or while an agent starts, receives input or produ
 ## Cards and controls
 
 **Blocked** and **Done** start as narrow strips with their counts. Click a strip to open the column; the window remembers it.
-A red mark in a card's first line means urgent. An amber frame means the card's agent waits for you: **Review** opens that agent.
+A red mark in a card's first line means urgent. An amber frame means the card's agent waits for you: **Review** opens that agent where you can answer it: in its conversation or its terminal.
 
 A web card shows its title, assigned agent, and available machine, branch and workspace information. A claimed
 card can show the agent's current state and **Does not ask**. The folder chip shows the last segment, with the
