@@ -1233,7 +1233,9 @@ fn the_plain_way_on<'a>(world: &'a World, name: &'static str) -> Row<'a> {
         wait("the leader told", || {
             row.hand("lead").flow_notices().len() == i + 1
         });
-        assert!(row.task(card).done && row.task(&review).done);
+        let done = || row.task(card).done && row.task(&review).done;
+        row.hub_knows(done);
+        assert!(done());
     }
     row.leader_hears(&[ALL_THE_WAY; 2]);
     row.closing_look();
