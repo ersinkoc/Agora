@@ -1862,7 +1862,8 @@ pub(super) mod announce_tests {
     /// whose start the supervisor holds and has not recorded yet (a person's Resume at the same moment), or one a person stopped.
     #[test]
     fn a_refusal_is_said_only_while_the_agent_is_still_interrupted() {
-        use crate::daemon::workers::say_refused;
+        use crate::daemon::workers::say_not_brought_back;
+        use crate::ledger::NotBroughtBack;
         if !agora_platform::PTY_SUPPORTED {
             return;
         }
@@ -1905,12 +1906,12 @@ pub(super) mod announce_tests {
         let sup = Mutex::new(sup);
         let mark = s.next_seq() - 1;
         for id in ids {
-            say_refused(
+            say_not_brought_back(
                 &sup,
                 &s,
                 &ledger,
                 id,
-                &agora_protocol::ErrorCode::AgentFolderChanged,
+                NotBroughtBack::Refused(agora_protocol::ErrorCode::AgentFolderChanged),
             );
         }
         let _ = sup.lock().unwrap().stop(&held);

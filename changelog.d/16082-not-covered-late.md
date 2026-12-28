@@ -1,0 +1,1 @@
+- After a restart, an agent whose folder was slow to answer and turns out not to be one this machine brings back now says so, instead of waiting with no reason.

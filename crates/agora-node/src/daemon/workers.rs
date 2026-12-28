@@ -766,10 +766,8 @@ pub(super) fn resume_round(
                 if e.code == agora_protocol::ErrorCode::AgentParentNotRunning {
                     park_helper(ctx, ledger, &id);
                 }
-                // Not one that went on, was stopped or removed, or is not to come back by itself any more: nothing failed there.
-                let failed = e.code != agora_protocol::ErrorCode::AgentNotInterrupted;
-                if let Some(events) = ctx.events.as_ref().filter(|_| failed) {
-                    say_refused(&ctx.supervisor, events, ledger, &id, &e.code);
+                if let (Some(events), Some(why)) = (ctx.events.as_ref(), why_not(&e)) {
+                    say_not_brought_back(&ctx.supervisor, events, ledger, &id, why);
                 }
                 // Operational log: the code and the names of its parameters, never their values (a folder or a session id stays out).
                 crate::log_line!(
@@ -839,17 +837,26 @@ pub(super) fn bring_back(
     }
 }
 
-/// ADR-0205: the node tried to bring `id` back and was refused: its interruption is said again with that code. Not when it runs or is
+/// ADR-0205: what a refused bring-back says of its agent. Nothing for one that went on, was stopped or removed: nothing failed there.
+/// t-16082: one whose folder the start could not ask about, and that turned out not to be covered, is said as the start says it.
+fn why_not(e: &agora_protocol::Error) -> Option<NotBroughtBack> {
+    if e.code != agora_protocol::ErrorCode::AgentNotInterrupted {
+        return Some(NotBroughtBack::Refused(e.code.clone()));
+    }
+    (e.params.get("reason") == Some(&crate::control::NOT_COVERED.into()))
+        .then_some(NotBroughtBack::NotCovered)
+}
+
+/// ADR-0205: the node tried to bring `id` back and did not: its interruption is said again with `why`. Not when it runs or is
 /// being started meanwhile (a person's Resume went ahead of this one): the supervisor holds an agent before its `AgentStarted` is
 /// recorded, so under its lock none can come between the look and this event. Nor when the node is stopping or a stop was asked for.
-pub(super) fn say_refused(
+pub(super) fn say_not_brought_back(
     supervisor: &Mutex<Supervisor>,
     events: &EventSink,
     ledger: &crate::ledger::Ledger,
     id: &str,
-    code: &agora_protocol::ErrorCode,
+    why: NotBroughtBack,
 ) {
-    let why = NotBroughtBack::Refused(code.clone());
     let said = |e: &crate::ledger::Entry| e.interrupted() && !e.stop_asked;
     // Whether its old process still runs is a look at the system: taken before the supervisor's lock.
     let Some(mut event) = ledger

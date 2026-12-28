@@ -78,7 +78,7 @@ pub(crate) use execute::continuing_project;
 #[cfg(test)]
 pub(crate) use execute::resume_agent_by_person;
 use execute::*;
-pub(crate) use execute::{resume_agent, resume_agent_as};
+pub(crate) use execute::{resume_agent, resume_agent_as, NOT_COVERED};
 pub(crate) use server::opens_stream;
 use server::*;
 pub use server::{ControlServer, FrameWriter};

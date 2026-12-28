@@ -169,8 +169,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   waits 3 s and is not touched by this.
 - **A project folder on a drive that never answers makes a start long** (t-13820, measured 2026-12-26 with system calls held back). A node
   whose own project lies there is up after 50 s (40 s for the project, 10 s for the first agents), under the 60 s a new release has to say
-  it is up. With only an agent's folder there it is 10 to 13 s. An agent that waited, and whose folder then proves not to be listed in
-  `resume.folders`, stays offered without a reason shown.
+  it is up. With only an agent's folder there it is 10 to 13 s.
 - **A clean-up of workspaces can still be held by a drive that goes away inside it** (t-15568, by reading). `workspaces.rs` asks whether
   the workspace's repository answers, then asks Git about it on the same thread; a drive that goes away between the two holds that one
   clean-up (the node's own pass until the drive is back). Nothing is removed by it.

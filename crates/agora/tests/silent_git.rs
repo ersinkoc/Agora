@@ -301,6 +301,16 @@ impl Rig {
         node
     }
 
+    /// Why the node says it did not bring `id` back.
+    fn reason(&self, id: &str) -> String {
+        let said = self.client().call(Cmd::AgentList(v1::AgentList::default()));
+        let Some(Ok_::AgentList(l)) = said.unwrap().unwrap().result else {
+            panic!("no list of agents");
+        };
+        let here = l.interrupted.into_iter().find(|i| i.agent_id == id);
+        here.expect("still offered").not_brought_back
+    }
+
     fn runs(&self, id: &str) -> bool {
         let e = ledger_entry(self, id);
         !e.interrupted() && !e.ended && e.pid != 0
@@ -373,8 +383,10 @@ fn an_agent_waits_for_the_person_once_coming_back_is_turned_off() {
     let id = rig.interrupted();
     let node = rig.waiting(&id);
     std::fs::write(rig.root.join("data/policy"), "resume = ask\n").unwrap();
+    assert_eq!(rig.reason(&id), "", "not known yet");
     rig.silent(false);
-    std::thread::sleep(Duration::from_secs(3));
+    // t-16082: and it says why, once that is known.
+    wait_for("the reason", SOON, || rig.reason(&id) == "not_covered");
     assert_eq!(rig.starts(), 1);
     assert!(ledger_entry(&rig, &id).interrupted());
     node.end();
@@ -394,8 +406,10 @@ fn an_agent_waits_for_the_person_once_its_folder_is_not_listed() {
     };
     let other = rig.root.join("manifests");
     std::fs::write(rig.root.join("data/policy"), policy(&other)).unwrap();
+    assert_eq!(rig.reason(&id), "", "not known yet");
     rig.silent(false);
-    std::thread::sleep(Duration::from_secs(3));
+    // t-16082: and it says why, once that is known.
+    wait_for("the reason", SOON, || rig.reason(&id) == "not_covered");
     assert_eq!(rig.starts(), 1);
     assert!(ledger_entry(&rig, &id).interrupted());
     node.end();

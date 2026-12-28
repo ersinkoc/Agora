@@ -1163,7 +1163,7 @@ All additions; nothing published changed.
   later), and never an agent the node brought back by itself in the last 10 minutes (`auto_resumed_at_ms` in the ledger). A folder the system
   gives no answer for (a network drive that is gone) holds the start up for 2 s at most, and the
   first agents' resume for 10 s: its agent waits, and once the folder answers the
-  policy is read again before anything starts.
+  policy is read again before anything starts; one it does not cover then says `not_covered`.
   `resume.continue = on | off` (default on, wherever automatic resume is on; Amendment A of ADR-0060) decides whether an agent that was *working* when the node stopped is given its kind's one "carry on" message (`[resume] continue_argv`, `docs/specs/agent-manifest.md`) with that resume; never for an agent that was waiting for a person, idle, finished or unknown, never when a person pressed Resume, and once for each interruption. No command or message carries the policy line or the sentence.
   `resume.after_pause = off` (any word but `on`; default on, ADR-0210) forbids that paused agents go on by themselves after the machine was
   restarted, whatever a window asks; a person can still bring them back.

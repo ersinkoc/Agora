@@ -2041,6 +2041,9 @@ impl Drop for KeptResume {
     }
 }
 
+/// t-16082: the `reason` of the node's own resume that found, once the folder answered, that the owner's `resume` lines do not cover it.
+pub(crate) const NOT_COVERED: &str = "not_covered";
+
 fn resume_agent_who(
     ctx: &ControlContext,
     agent_id: &str,
@@ -2257,7 +2260,7 @@ fn resume_agent_who(
             let structured = ctx.sup().structured_acp(&entry.kind);
             let by_default = if structured { kind } else { &[] };
             if !p.resume.covers_or_default(&entry.kind, &folder, by_default) {
-                return Err(not_interrupted());
+                return Err(not_interrupted().with("reason", NOT_COVERED));
             }
         }
     }
