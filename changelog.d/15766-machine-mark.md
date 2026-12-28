@@ -1,1 +1,0 @@
-- With two machines or more, a pane shows its machine's colour as a small mark before the machine's name; it was a line under the tabs.

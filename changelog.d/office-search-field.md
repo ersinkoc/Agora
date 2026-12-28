@@ -1,1 +1,0 @@
-- Office search follows the theme’s field colour. Machine and unread message counts use round badges.

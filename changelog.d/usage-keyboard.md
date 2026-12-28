@@ -1,1 +1,0 @@
-- Keyboard users can scroll Usage on desktop and phone. Screen readers distinguish the Details toggle from its tabs, and voice commands can use the words shown on buttons.

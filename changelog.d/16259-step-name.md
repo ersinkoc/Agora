@@ -1,1 +1,0 @@
-- Screen readers announce the visible words in a conversation’s work summary before the number of steps.

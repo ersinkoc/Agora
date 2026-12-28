@@ -6,6 +6,91 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.109
+
+### In short
+- The window has a new, calmer look: grounds instead of lines, less frame, and more of your work on the screen.
+- Home shows everything that waits for you on one page, and you can answer it there.
+- The Agents list has views: Card, Line, Detailed, Tiles, Table and Classic. Agents can wear a character.
+- The task board shows more at once, and a card says who holds it and what that agent is doing.
+- Machines and Office are easier to read, and Office is in the sidebar.
+- Picking an agent, and opening or closing a conversation, is about three times as quick.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses, says so, and goes on when you start it again.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- The built desktop app was tested by its automatic tests, not looked at on a screen with the new look.
+- Windows confinement and the job runner stay off by default.
+- On Windows, Git Bash itself can lose the first key typed after a terminal changes its size; this is not from Agora.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### The new look
+- Buttons, fields, cards and lists stand on a ground of their own instead of between lines. Menus, dialogs and requests keep their line, and High contrast and Classic keep every one.
+- Page titles, cards, settings and the rows of the Agents list are closer together with a mouse, so more of your work fits. Under a finger every button keeps its size, and a theme that asks for a roomy layout keeps the old sizes. **Compact** takes clearly less room again.
+- Corners are smaller and calmer, and chips, rows of choices and the search field are no longer fully round. A theme of your own that chose its corners keeps them; one that never did follows the new ones.
+- An agent's terminal fills its pane, without a frame inside a frame. Its plan limits are a button beside the views.
+- With two machines or more, a pane shows its machine's colour as a small mark before the machine's name. Before, it was a line under the tabs.
+- The count of what waits for you is the same clear amber with dark figures in every theme. Switches are a little larger, the chosen option of a row of choices has a quiet edge, and an empty page shows its icon on colour.
+
+### Home
+- Home with something waiting is one page. Its title says how many agents need you; every request, machine asking to join and waiting agent stands under it as a card you can answer there. The agents at work, the reports to review and the unread messages follow. Before, Home opened the first request on its own page; that page is one press away, behind a card's **Review** or its row in the list.
+- A request that cannot be read whole on its card, such as a file change, needs **Review** first: one press more than before. After an answer you are back on the page of cards.
+- With only reports waiting, Home opens the Overview; each report is one press away in the list.
+- The phone's bottom bar counts the agents that wait, as the window does, not each request.
+
+### The Agents list
+- The **View** button beside the filter chooses how the list looks. **Card**, the new default, says each agent's state in words, since when, and what it does or asks, beside its model, context and use. **Line** shows the most agents on one screen. **Detailed** adds the task, the plan, bars for context and processor, the branch and the changed files, and can be only for the agents at work. **Tiles** stand side by side, and **Table** has columns you can sort. **Classic** is the list as it was. If you had chosen a card design you keep it, and all designs are under **Card designs…**.
+- The list reads as a tree: a group's title has its own mark, its agents stand further in, and one thin line joins them. A helper has a short line from the agent that started it. With the list by machine, a project folds and opens with a press, and folded it still says what needs you, what works and how many agents it has.
+- A machine's or a project's name is no longer cut while there is room for it.
+- Beside an agent, the **Needs you** panel shows that agent's figures under what waits: how full its context is, tokens used, processor and memory.
+- On a phone the Next button beside an agent's name is an arrow and the number waiting, so the name keeps its room.
+
+### Tasks and projects
+- The task board's columns are narrower, Blocked and Done start as strips with their counts, and a card says who holds it, what that agent is doing and where, each on its own line. Press anywhere on a card to open its details; a press beside its title used to do nothing. **Conversation**, **Files** and **History** are in the card's **⋯**.
+- A card whose agent waits for you has an amber frame and a **Review** button that opens the agent where you can answer it. Urgent is a small red mark.
+- A project's page starts with its agents, their machines and how many tasks are done, and its tabs have pictures. The filters above its tasks are one line: search, agent, label, what the columns are and their order. Machine, role and priority are in **⋯**, and a filter in force shows with an × that takes it off.
+- For a project that is on one machine, a task's details say that its description is kept there and cannot be shown here yet. Before, they said that the details could not be loaded and offered Try again, which could not help. The task's menu there no longer offers Move to › Backlog, because it never did anything.
+
+### Machines
+- The Machines list shows agents, projects and resource readings together. Press a machine's name to open its full page, or the quiet space in its row to see its readings and actions without leaving the list. **Update machines** is beside **Add a machine**, and the Health tab is called **All**.
+- A machine keeps the connection state it last reported when this window loses the hub.
+
+### Office
+- **Office** is in the sidebar and in the phone's menu; the command palette finds it as Map too. The flat view keeps the name **Map**.
+- How many agents a machine has, and which requests wait, is easier to see in Plan. Unread messages have a round badge.
+
+### Conversations and team chat
+- Type **@** in an agent's message box to complete the name of a file in the agent's folder. Only the name goes into the message.
+- The message box is calmer: **+** holds images, commands and the large editor, and the model and its effort are one menu. The box grows by itself for a long message, and while an agent works you can stop its turn without clearing what you typed.
+- Team chat gives the message list the full width until you open a message. Back or Escape closes the message and returns to the same row. In All messages, choose a recipient or open a message before you write. The subject has its own line, and bulleted lists show their marks.
+
+### Appearance
+- Settings › Appearance has **Corners** (From the theme, Sharp, Balanced or Round) and **Room** (From the theme, Compact or Roomy), apart from your theme's colours. The choice stays when you change the theme and follows you to your other devices.
+- Agents can wear a character: choose **Logo**, **Character** or **Emoji** under Settings › Appearance › Agent look. Logo stays the default. A character takes the agent's own colour, and the signs for its state, for what needs you and for the leader stay where they are. The choice counts for this browser.
+- Everything on a Settings page has the same width.
+
+### Usage
+- Usage shows the plan closest to its limit, when it resets, and which agent has used the most tokens since it started. Plan warnings stay amber until the limit is reached, when they turn red.
+- Plan cards show their bars without the rings that repeated them.
+
+### Speed and mends
+- Picking an agent, and opening or closing a conversation, is about three times as quick: the window no longer works out the style of the whole page anew each time.
+- In Safari, folding the right panel no longer makes the terminal beside it take its size twice when the machine is busy.
+- Flows: a machine with a slow disk carries out a flow's stop and start in the order you made them. Before, a flow you started again could stay stopped on that machine, and one you stopped could go on.
+- In a preview, what your browser had already sent to the program when it closed a connection now always reaches the program, also when the program reads slowly. Before, a part that still waited could be dropped.
+- Usage can be scrolled with the keyboard, on a phone too. Screen readers tell the Details button from its tabs, and read a conversation's line of work with its visible words first. Voice commands can use the words shown on buttons.
+
 ## 0.3.108
 
 ### In short

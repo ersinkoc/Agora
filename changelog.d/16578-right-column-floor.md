@@ -1,1 +1,0 @@
-- In WebKit and Safari, folding the right panel no longer makes the terminal beside it take its size twice when the machine is busy.

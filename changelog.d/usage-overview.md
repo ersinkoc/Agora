@@ -1,1 +1,0 @@
-- Usage now shows the plan closest to its limit, when it resets and which agent has used the most tokens since starting. Plan warnings stay amber until the limit is reached, when they turn red.
