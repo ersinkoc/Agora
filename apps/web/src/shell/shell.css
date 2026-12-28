@@ -811,6 +811,9 @@ span.machine-jobs__agent { cursor: default; }
   /* "Compact", a theme's or the person's choice, takes a step more: for the most agents and settings on one screen. */
   :root[data-density='compact'] .shell-side .ide-group { margin-bottom: 2px; }
   :root[data-density='compact'] .shell-side .ide-card { margin-block: 0; padding-block: 1px; }
+  /* The list's views with a ground under a card (agentViews.css) hold their own room: Compact takes it there too, and tiles stay alike. */
+  :root:not([data-density='roomy']) .shell-side .ide-card.ide-card[data-view='tiles'] { padding-block: var(--space-2); }
+  :root[data-density='compact'] .shell-side .ide-card.ide-card[data-view]:is([data-view='tiles'], :not([data-view='line'], [data-view='table'], [data-state='idle'])) { padding-block: 3px; }
   :root[data-density='compact'] .shell-main .pane-head { min-height: 2.25rem; padding-block: 0; }
   :root[data-density='compact']:not([data-layout='flat']) .shell-main :is(.shell-main__title, .fleet-home-head__title, .needs-page__title) { font-size: calc(var(--text-16) * 1.25); }
   :root[data-density='compact']:not([data-layout='flat']) .shell-main :is(.shell-scroll, .fleet-console:has([data-home-head])) { padding: var(--space-3) var(--space-4); }
