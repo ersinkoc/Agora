@@ -676,9 +676,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- **`e2e-plugin-actions` in WebKit ends now and then with the page error "ResizeObserver loop completed with undelivered notifications"**
-  (t-16578; blackview, 2026-12-28, rounds 47 and 48). Every check of the light pass was green, the page error alone made it red, beside three
-  other browser scripts. Cause not found. `kit/Popover.tsx` once had the same error from measuring inside the observer's own call.
 - **`jobs::left::tests::a_member_of_a_gone_jobs_session_is_ended_only_when_proven` was red once** (`agora-node/src/jobs/left.rs:746`,
   2026-12-28), in a whole run of the node's tests on the Mac at load about 20; 3 of 3 green alone after it. Cause not looked for.
 - **A late start can still outlast the first board call’s retry window** (t-15731). The node retries `agent.not_found` for the
