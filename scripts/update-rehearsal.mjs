@@ -493,6 +493,7 @@ class Hub {
     };
 
     // The card of a project with a checkout on one machine only: up to 0.3.101 its node forgets it when it ends.
+    const heldRow = async (k) => { const c = client(desk, a[k], `${desk.home}/prog/agora${EXE}`); const l = await c.call('task_list', {}); c.end(); const row = JSON.parse(l).find?.((x) => x.title === `held-${k}.`); return row ? `${row.status} ${row.owner}` : `no such card in ${l}`; };
     const soloCard = async (title) => { const c = client(desk, a.solo); console.log(`NOTE  a card on one machine's board: ${await c.call('task_create', { title })}`); c.end(); };
     const soloKept = async (name, title, left) => {
       const c = client(desk, a.solo, `${desk.home}/prog/agora${EXE}`), l = await c.call('task_list', {}), there = l.includes(title); c.end();
@@ -533,6 +534,10 @@ class Hub {
       await sleep(4000);
       const unread = { busy: a.busy }; // the one whose held turn ends meanwhile
       for (const [k, m, f, to] of [['q', desk, 'p1', a.q], ['lq', lin, 'p1', `lin/${a.lq}`]]) { const c = client(desk, a[f]); console.log(`NOTE  left unread for ${m.id}'s ${k}: ${await c.call('send_message', { to, body: `unread-${k}.` })}`); c.end(); }
+      // Two cards in an agent's hand: one on the board the machines share, one on the board only desk has.
+      for (const k of ['p1', 'solo']) { const c = client(desk, a[k]); const made = await c.call('task_create', { title: `held-${k}.` }); await c.call('task_claim', { task_id: /"task_id":"([^"]+)"/.exec(made)?.[1] ?? '' }); c.end(); }
+      const held = { p1: await heldRow('p1'), solo: await heldRow('solo') };
+      check('before: two agents hold a card, one on the shared board and one on a board of one machine', Object.values(held).every((x) => /^claimed .*agent-/.test(x)), JSON.stringify(held));
       { const c = client(desk, a.p1); console.log(`NOTE  a card: ${await c.call('task_create', { title: 'rehearsal-card' })}`); console.log(`NOTE  a lease: ${await c.call('lease_acquire', { paths: ['src/held.txt'], ttl_s: 3600 })}`); c.end(); }
       await soloCard('solo-before'); await cross('s1', 24); await cross('s2', 24); await cross('s3', 5);
       await sleep(3000); const kept = await rowsOf(), book = files();
@@ -572,7 +577,7 @@ class Hub {
         const left = (await lin.agora('agent', 'list')).out.split('\n').filter((l) => l.startsWith(`${slow}\t`)).join(); check(`an agent whose stop the restart cut short stays stopped (the stop said: ${said.out.split('\n')[0]})`, !!slow && !/\t(running|interrupted)\b/.test(left), left);
         await look('after its own update');
       }
-      await lookBack('after more restarts', 's2'); await more(unread, kept, book);
+      await lookBack('after more restarts', 's2'); await more(unread, kept, book, held);
       for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = logOf(f).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     };
     // Every row of every table of the hub's and both nodes' databases, as text. A table of over 100,000 rows is not held: it is its number
@@ -605,15 +610,15 @@ class Hub {
       const marks = (r) => JSON.parse(Buffer.from(r.value, 'hex').toString()), had = marks(row), has = marks(later);
       return ['seen', 'cleared'].every((k) => Object.entries(had[k] ?? {}).every(([id, at]) => has[k]?.[id] >= at));
     };
-    // A hub after 0.3.105 writes into a shared board's head the number of its own last event (`hub_seq`, t-15684), and nothing else of it
-    // may differ.
+    // A hub after 0.3.105 writes into a shared board's head the number of its own last event (`hub_seq`, t-15684), which only goes on;
+    // nothing else of it may differ.
     const headNumbered = (x, now) => {
       const row = JSON.parse(x); if (!/^board\.id:/.test(row.key ?? '') || !newer(NEW, '0.3.105')) return false;
       const later = [...now ?? []].map((y) => JSON.parse(y)).find((y) => y.key === row.key);
       const head = (r) => /^(\0agora-board-by-card-v1\0)(\{.*\})$/s.exec(Buffer.from(r?.value ?? '', 'hex').toString()), had = head(row), has = head(later);
       if (!had || !has) return false;
-      const { hub_seq: number, ...rest } = JSON.parse(has[2]), was = JSON.parse(had[2]);
-      return Number.isInteger(number) && number > 0 && !('hub_seq' in was) && JSON.stringify(rest) === JSON.stringify(was);
+      const { hub_seq: number, ...rest } = JSON.parse(has[2]), { hub_seq: before = 0, ...was } = JSON.parse(had[2]);
+      return Number.isInteger(number) && number > 0 && number >= before && JSON.stringify(rest) === JSON.stringify(was);
     };
     // What is in `then` and not, as it was, in `now`: how many rows, and one of them.
     const lost = (then, now) => {
@@ -622,7 +627,7 @@ class Hub {
     };
     // The nodes' own files: the ledger of agents by its agents, and the conversations, which only grow.
     const files = () => Object.fromEntries([desk, lin].map((m) => { const d = `${m.home}/data`; return [m.id, { ledger: read(`${d}/sessions/ledger.json`), talks: Object.fromEntries(fs.readdirSync(`${d}/transcripts`).map((f) => [f, read(`${d}/transcripts/${f}`)])), inboxes: Object.fromEntries(fs.readdirSync(`${d}/inboxes`).filter((f) => !f.includes('.')).map((f) => [f, read(`${d}/inboxes/${f}`)])) }]; }));
-    const more = async (unread, kept, book) => { const busyId = unread.busy;
+    const more = async (unread, kept, book, held) => { const busyId = unread.busy;
       // Known (fixed after 0.3.99): that version's start reads an inbox up to a role or task notice only, and writes it anew without the rest.
       const hides = (version) => !newer(version, '0.3.99');
       const grown = (name, version) => { const now = files(); for (const m of ['desk', 'lin']) { const n = now[m], b = { ...book[m] };
@@ -640,6 +645,7 @@ class Hub {
         same('the settings are as before', Object.keys(kept).filter((k) => /:(user_)?settings$/.test(k)), 1);
       };
       const post = async (name, version) => {
+        for (const k of ['p1', 'solo']) { const now = await heldRow(k); check(`${name}: ${k === 'p1' ? 'the card on the shared board' : 'the card on the board of one machine'} is still in its agent's hand (${held[k]})`, now === held[k], now); }
         for (const [k, m] of [['q', desk], ['lq', lin]]) { const c = client(m, a[k], `${m.home}/prog/agora${EXE}`); const i = await c.call('inbox', {}); const role = i.indexOf('"team"'), at = i.indexOf(`unread-${k}.`);
           if (hides(version)) console.log(`KNOWN ${name}: ${version} loses an unread message behind a role notice at its start; ${m.id}'s ${k}: ${at < 0 ? 'lost, as known' : 'there'}`);
           else check(`${name}: the message left unread for ${m.id}'s ${k} is in its inbox, behind the role notice`, role >= 0 && role < at, i);
