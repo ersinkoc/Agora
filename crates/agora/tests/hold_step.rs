@@ -443,6 +443,21 @@ fn a_starting_step_ends_with_its_holder() {
     drop(t);
 }
 
+/// Who owns `/proc/<pid>/environ` of a process a holder that is not dumpable has just started, once it is `me`, or after ten seconds
+/// whoever it is then. The start is answered when the program's `exec` closes the starter's close-on-exec pipe, and the kernel does that
+/// a moment before it makes the new program dumpable again: read at once, the entry can still be root's (seen in CI).
+fn owner_when_started(pid: u32, me: u32) -> u32 {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let entry = std::fs::metadata(format!("/proc/{pid}/environ")).unwrap();
+        let owner = std::os::unix::fs::MetadataExt::uid(&entry);
+        if owner == me || Instant::now() >= end {
+            return owner;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// ADR-0118 Amendment E: a run the holder kept through `Keep` (the confined start on Linux) takes the report token for the pid its
 /// `Spawned` named, as the node sends it; the next node gets it back in `Attach` with that terminal.
 #[test]
@@ -497,11 +512,9 @@ fn a_kept_step_takes_its_report_token_and_the_next_node_gets_it_back() {
         "s2",
     );
     let me = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
-    let step_owner = std::os::unix::fs::MetadataExt::uid(
-        &std::fs::metadata(format!("/proc/{step}/environ")).unwrap(),
-    );
     assert_eq!(
-        step_owner, me,
+        owner_when_started(step, me),
+        me,
         "the start step after a token is not dumpable: it could not write its namespace maps"
     );
     assert!(second.send_plan(&["/bin/sleep", "600"]).unwrap());

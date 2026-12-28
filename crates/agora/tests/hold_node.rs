@@ -1263,6 +1263,22 @@ fn what_the_loop_sees_of_a_run_taken_up_is_still_written() {
     put_right(&node, "the record without a run");
 }
 
+/// Who owns `/proc/<pid>/environ` of a process a holder that is not dumpable has just started, once it is `me`, or after ten seconds
+/// whoever it is then. The start is answered when the program's `exec` closes the starter's close-on-exec pipe, and the kernel does that
+/// a moment before it makes the new program dumpable again: read at once, the entry can still be root's (seen in CI).
+#[cfg(target_os = "linux")]
+fn owner_when_started(pid: u32, me: u32) -> u32 {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let entry = std::fs::metadata(format!("/proc/{pid}/environ")).unwrap();
+        let owner = std::os::unix::fs::MetadataExt::uid(&entry);
+        if owner == me || Instant::now() >= end {
+            return owner;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// ADR-0118 Amendment E: the holder is not dumpable once it keeps a report token: its `/proc` entry belongs to root, so no core is
 /// written and no process of the user reads its memory there. Before any token it is as before (its descriptors can be checked).
 #[cfg(target_os = "linux")]
@@ -1305,9 +1321,8 @@ fn the_holder_is_not_dumpable_once_it_keeps_a_token() {
     // at `execve`): its `/proc` entry is the user's.
     let later = rig.launch(&node);
     let me = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
-    let meta = std::fs::metadata(format!("/proc/{}/environ", pid_of(&node, &later))).unwrap();
     assert_eq!(
-        std::os::unix::fs::MetadataExt::uid(&meta),
+        owner_when_started(pid_of(&node, &later), me),
         me,
         "an agent started after the first token is not dumpable"
     );
@@ -1455,10 +1470,18 @@ fn down_agents_ends_what_a_silent_keeper_keeps_and_names_what_it_cannot_prove() 
     std::fs::remove_file(rig.root.join("run/node.lock")).expect("lock");
     // The second agent's record names another process than the one that runs under its number.
     let ledger = rig.root.join("data/sessions/ledger.json");
+    // That entry alone: two agents started within one clock tick have the same start time, and the first one's record stays right.
     let text = std::fs::read_to_string(&ledger).expect("the ledger");
-    let wrong = text.replace(&started.to_string(), &(started + 1).to_string());
-    assert_ne!(wrong, text, "the test's own premise");
-    std::fs::write(&ledger, wrong).expect("the ledger");
+    let mut all: serde_json::Value = serde_json::from_str(&text).expect("the ledger's JSON");
+    let entry = all["entries"]
+        .as_array_mut()
+        .expect("its entries")
+        .iter_mut()
+        .find(|e| e["agent_id"] == second.as_str())
+        .expect("the second agent's entry");
+    assert_eq!(entry["process_started"], started, "the test's own premise");
+    entry["process_started"] = (started + 1).into();
+    std::fs::write(&ledger, all.to_string()).expect("the ledger");
     let signal = |name: &str, pid: u32| {
         let done = Command::new("kill").args([name, &pid.to_string()]).status();
         assert!(done.expect("kill").success());
