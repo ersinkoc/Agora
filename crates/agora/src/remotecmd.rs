@@ -1304,15 +1304,13 @@ mod tests {
             let _ = std::fs::remove_dir_all(&d);
         }
 
-        /// The whole way, with a fake `tailscale` first on the path (the real one is never run). The path is process-wide, so this is
-        /// the one test of this program that changes it, and it puts it back.
+        /// The whole way, with a fake `tailscale` first on its own child process's path (the real one is never run). No sibling test's
+        /// environment is changed, including when the child panics.
         #[cfg(unix)]
         #[test]
         fn a_tailnet_machine_gets_its_serve_rule_and_the_address_comes_back_and_off_takes_it_away()
         {
             use std::os::unix::fs::PermissionsExt;
-            static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            let _guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let d = dir("tailnet");
             let fake = d.join("fake");
             std::fs::create_dir_all(fake.join("bin")).unwrap();
@@ -1345,7 +1343,46 @@ mod tests {
                 std::path::PathBuf::from("/bin"),
             ])
             .unwrap();
-            std::env::set_var("PATH", path);
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "remotecmd::tests::window::tailnet_child",
+                    "--nocapture",
+                ])
+                .env("AGORA_TEST_TAILNET_CHILD", &d)
+                .env("PATH", path)
+                .output()
+                .unwrap();
+            let _ = std::fs::remove_dir_all(&d);
+            assert_eq!(
+                std::env::var_os("PATH"),
+                old,
+                "the fixture changed its parent's PATH"
+            );
+            assert!(
+                out.status.success()
+                    && String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .any(|line| line
+                            .starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        #[ignore = "started by the window runner test with a private PATH"]
+        fn tailnet_child() {
+            let Some(d) =
+                std::env::var_os("AGORA_TEST_TAILNET_CHILD").map(std::path::PathBuf::from)
+            else {
+                return;
+            };
+            let fake = d.join("fake");
+            let hub = d.join("hub");
             let runner = WindowRunner { dir: hub.clone() };
             let on_result = runner.run(on(0));
             let again = runner.run(on(9443));
@@ -1353,10 +1390,6 @@ mod tests {
                 operation: RemoteAccessOp::Off,
                 port: 0,
             });
-            match old {
-                Some(p) => std::env::set_var("PATH", p),
-                None => std::env::remove_var("PATH"),
-            }
             assert_eq!(on_result.refusal, "", "{on_result:?}");
             assert_eq!(on_result.address, "https://box.tail1234.ts.net:8443/");
             assert_eq!(on_result.port, 8443);
@@ -1369,7 +1402,6 @@ mod tests {
                 calls.contains("serve --bg --https=8443 https+insecure://127.0.0.1:7443"),
                 "{calls}"
             );
-            let _ = std::fs::remove_dir_all(&d);
         }
     }
 

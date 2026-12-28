@@ -177,6 +177,48 @@ fn names(env: &[String], name: &str) -> bool {
     env.iter().any(|l| l.starts_with(&format!("{name}=")))
 }
 
+/// A canary belongs to one test process, supplied before its threads start. Other cases never see its writes or its end.
+fn in_credential_child(name: &str, vars: &[(&str, &str)]) -> bool {
+    const ROLE: &str = "AGORA_CREDENTIAL_TEST_CASE";
+    if std::env::var(ROLE).as_deref() == Ok(name) {
+        for &(key, value) in vars {
+            assert_eq!(
+                std::env::var_os(key),
+                Some(value.into()),
+                "the child got its canary {key}"
+            );
+        }
+        return false;
+    }
+    let before: Vec<_> = vars
+        .iter()
+        .map(|(key, _)| (*key, std::env::var_os(key)))
+        .collect();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(ROLE, name)
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    for (key, value) in before {
+        assert_eq!(
+            std::env::var_os(key),
+            value,
+            "a credential child changed its parent's {key}"
+        );
+    }
+    assert!(
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed; 0 ignored;")),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
+}
+
 #[test]
 fn a_kind_gets_its_listed_secret_and_no_other_kind_does() {
     let s = Setup::new("kinds");
@@ -368,7 +410,7 @@ fn hold_single_digit_descriptors() -> Vec<std::fs::File> {
 /// ADR-0162 (b): the login reaches the agent on a pipe; its own name is in the agent's environment nowhere, not even from what the
 /// node inherited, and the descriptor's variable holds a number only.
 fn assert_login_on_a_descriptor(s: &Setup, policy: &str, name: &str) {
-    std::env::set_var("CRD_KEY", "node-env-value");
+    assert_eq!(std::env::var_os("CRD_KEY"), Some("node-env-value".into()));
     let mut sup = s.supervisor(policy, &[]);
     sup.register(fd_manifest("crd", "CRD_KEY", "CRD_KEY_FD"));
     let low = hold_single_digit_descriptors();
@@ -398,6 +440,12 @@ fn assert_login_on_a_descriptor(s: &Setup, policy: &str, name: &str) {
 
 #[test]
 fn a_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe() {
+    if in_credential_child(
+        "a_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe",
+        &[("CRD_KEY", "node-env-value")],
+    ) {
+        return;
+    }
     let s = Setup::new("fd");
     s.put("CRD_KEY", "fd-value");
     assert_login_on_a_descriptor(&s, "credentials.crd = CRD_KEY\n", "d1");
@@ -407,6 +455,12 @@ fn a_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe() {
 fn a_confined_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe() {
     if !agora_platform::sandbox_supported() {
         eprintln!("skipped: no confinement here");
+        return;
+    }
+    if in_credential_child(
+        "a_confined_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe",
+        &[("CRD_KEY", "node-env-value")],
+    ) {
         return;
     }
     let s = Setup::new("fd-confined");
@@ -420,11 +474,15 @@ fn a_confined_kind_that_reads_its_login_from_a_descriptor_gets_it_on_a_pipe() {
 /// environment.
 #[test]
 fn of_two_logins_on_descriptors_both_listed_one_goes_on_the_pipe_and_the_other_nowhere() {
+    if in_credential_child(
+        "of_two_logins_on_descriptors_both_listed_one_goes_on_the_pipe_and_the_other_nowhere",
+        &[("CRD_TOKEN", "node-env-token"), ("CRD_KEY", "node-env-key")],
+    ) {
+        return;
+    }
     let s = Setup::new("fd-two");
     s.put("CRD_TOKEN", "token-value");
     s.put("CRD_KEY", "key-value");
-    std::env::set_var("CRD_TOKEN", "node-env-token");
-    std::env::set_var("CRD_KEY", "node-env-key");
     let script = "env > probe.tmp && mv probe.tmp probe.txt; \
          cat \"/dev/fd/${CRD_TOKEN_FD:-${CRD_KEY_FD}}\" > fd.tmp 2> fd.err; mv fd.tmp fd.txt; sleep 60";
     let launch = serde_json::to_string(&["/bin/sh", "-c", script]).unwrap();
@@ -473,15 +531,18 @@ fn of_two_logins_on_descriptors_both_listed_one_goes_on_the_pipe_and_the_other_n
     {
         sup.stop(&id).unwrap();
     }
-    std::env::remove_var("CRD_TOKEN");
-    std::env::remove_var("CRD_KEY");
 }
 
 #[test]
 fn a_kind_not_listed_for_its_descriptor_login_gets_neither_the_pipe_nor_the_name() {
+    if in_credential_child(
+        "a_kind_not_listed_for_its_descriptor_login_gets_neither_the_pipe_nor_the_name",
+        &[("CRD_KEY", "node-env-value")],
+    ) {
+        return;
+    }
     let s = Setup::new("fd-unlisted");
     s.put("CRD_KEY", "fd-value");
-    std::env::set_var("CRD_KEY", "node-env-value");
     let mut sup = s.supervisor("", &[]);
     sup.register(fd_manifest("crd", "CRD_KEY", "CRD_KEY_FD"));
     sup.start(&s.request("crd", "d3"), Instant::now()).unwrap();
