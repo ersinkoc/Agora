@@ -29,7 +29,7 @@ const ASK_AGAIN: Duration = Duration::from_secs(3);
 /// The same for the node's own watchers, which look every few seconds as long as the agent runs.
 const WATCH_AGAIN: Duration = Duration::from_secs(30);
 /// How long the numbers of a folder are waited for by who does not wait for Git: what takes longer does not answer now.
-const QUICK: Duration = Duration::from_millis(500);
+const QUICK: Duration = crate::folder_asked::SLOW;
 /// How often the ledger is told a folder's numbers again (it writes only what changed): an agent started since then has none there yet.
 const TELL_AGAIN: Duration = Duration::from_secs(60);
 
@@ -55,8 +55,50 @@ struct Seen {
     told: Option<Instant>,
 }
 
-type Ask = fn(&str, &Path, &str) -> Place;
-type Read = fn(&Path) -> std::io::Result<String>;
+/// t-16080: whose turn it is among the folders on slow drives, for a watcher that goes through all folders in rounds. Such a folder is
+/// waited for twice as long as its last answer took, so it answers at the next look; its late answer is never used, for the folder may be
+/// another by then. They come last in a round and get [`PATIENCE`] altogether: one that does not fit is the first of them next time.
+#[derive(Default)]
+pub(crate) struct SlowTurns {
+    left: Duration,
+    /// The turn each slow folder had last.
+    had: HashMap<PathBuf, u64>,
+    turns: u64,
+}
+
+impl SlowTurns {
+    /// A round begins: puts its folders in order. `slow`: how long a folder's last answer took, where that was slow ([`Places::slow`]).
+    pub(crate) fn round<T>(
+        &mut self,
+        folders: &mut [(&Path, T)],
+        slow: impl Fn(&Path) -> Option<Duration>,
+    ) {
+        self.left = PATIENCE;
+        self.had.retain(|p, _| folders.iter().any(|(f, _)| f == p));
+        folders.sort_by_cached_key(|(f, _)| {
+            slow(f).map(|_| self.had.get(*f).copied().unwrap_or_default())
+        });
+    }
+
+    /// How long a folder is waited for now, whose last answer took `slow`. `None`: not in this round any more.
+    pub(crate) fn wait(&self, slow: Option<Duration>) -> Option<Duration> {
+        let Some(slow) = slow else {
+            return Some(QUICK);
+        };
+        let wait = slow.saturating_mul(2).clamp(QUICK, PATIENCE);
+        (wait <= self.left).then_some(wait)
+    }
+
+    /// A slow folder had its turn, which took this long.
+    pub(crate) fn had(&mut self, folder: &Path, took: Duration) {
+        self.left = self.left.saturating_sub(took);
+        self.turns += 1;
+        self.had.insert(folder.to_path_buf(), self.turns);
+    }
+}
+
+pub(crate) type Ask = fn(&str, &Path, &str) -> Place;
+pub(crate) type Read = fn(&Path) -> std::io::Result<String>;
 
 struct Inner {
     node: String,
@@ -83,7 +125,7 @@ impl Places {
         Self::asking(node, ledger, whose, numbers)
     }
 
-    fn asking(node: &str, ledger: Option<Arc<Ledger>>, ask: Ask, read: Read) -> Self {
+    pub(crate) fn asking(node: &str, ledger: Option<Arc<Ledger>>, ask: Ask, read: Read) -> Self {
         Self(Arc::new(Inner {
             node: node.to_string(),
             ledger,
@@ -104,9 +146,35 @@ impl Places {
         self.look_within(folder, project, Duration::ZERO, WATCH_AGAIN)
     }
 
+    /// [`Self::watch`] with a longer wait for the system ([`SlowTurns::wait`]), for a folder with agents of these projects: it is one of
+    /// theirs as soon as it is that of one.
+    pub(crate) fn watch_for<'a>(
+        &self,
+        folder: &Path,
+        projects: impl IntoIterator<Item = &'a str>,
+        wait: Duration,
+    ) -> Place {
+        let until = Instant::now() + wait;
+        let mut place = Place::Another;
+        for project in projects {
+            let left = until.saturating_duration_since(Instant::now());
+            match self.look_waiting(folder, project, left, Duration::ZERO, WATCH_AGAIN) {
+                Place::Another => {}
+                Place::NoAnswer => place = Place::NoAnswer,
+                its => return its,
+            }
+        }
+        place
+    }
+
+    /// How long the system took to answer for `folder` the last time, where that was longer than a watcher waits.
+    pub(crate) fn slow(&self, folder: &Path) -> Option<Duration> {
+        self.0.numbers.slow(folder)
+    }
+
     /// Whether the system answers for `folder` at all, asked as [`Self::watch`] asks: a watcher goes into no folder that does not.
     pub(crate) fn answers(&self, folder: &Path) -> bool {
-        self.0.numbers(folder, Duration::ZERO).is_some()
+        self.0.numbers.of(folder, QUICK, false).is_some()
     }
 
     fn look_within(
@@ -116,8 +184,20 @@ impl Places {
         patience: Duration,
         again: Duration,
     ) -> Place {
+        self.look_waiting(folder, project, patience.max(QUICK), patience, again)
+    }
+
+    /// `wait`: how long the system is waited for; `patience`: how long Git is, from the same moment on.
+    fn look_waiting(
+        &self,
+        folder: &Path,
+        project: &str,
+        wait: Duration,
+        patience: Duration,
+        again: Duration,
+    ) -> Place {
         let until = Instant::now() + patience;
-        let now = match self.0.numbers(folder, patience) {
+        let now = match self.0.numbers.of(folder, wait, !patience.is_zero()) {
             Some(Ok(n)) => n,
             Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => return Place::Gone,
             // Nothing is known about it: what reads the folder next says what is wrong with it.
@@ -181,18 +261,13 @@ impl Places {
     /// Forgets the folders `keep` does not name.
     pub(crate) fn retain(&self, keep: impl Fn(&Path) -> bool) {
         self.0.lock().retain(|(p, _), s| s.asking || keep(p));
+        self.0.numbers.retain(keep);
     }
 }
 
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, HashMap<(PathBuf, String), Seen>> {
         self.seen.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// The numbers of `folder` now. `None`: the system has not answered within `patience`, and at least [`QUICK`].
-    fn numbers(&self, folder: &Path, patience: Duration) -> Option<std::io::Result<String>> {
-        self.numbers
-            .of(folder, patience.max(QUICK), !patience.is_zero())
     }
 
     /// Asks Git on a thread of its own: a drive that does not answer keeps that one thread, and the folder is not asked about again
@@ -435,6 +510,106 @@ mod tests {
         for d in [dir, other] {
             std::fs::remove_dir_all(d).unwrap();
         }
+    }
+
+    /// t-16080: a drive that takes longer than [`QUICK`] for every question answers the watcher that waits for it, with what is there now
+    /// and not with its late answer; once it is gone it is waited for once.
+    #[test]
+    fn a_slow_drive_answers_a_watcher_and_one_that_is_gone_is_waited_for_once() {
+        static READ: AtomicUsize = AtomicUsize::new(0);
+        static HANGS: AtomicUsize = AtomicUsize::new(0);
+        let dir = scratch("slow");
+        let read: Read = |folder| {
+            READ.fetch_add(1, SeqCst);
+            let now = numbers(folder);
+            std::thread::sleep(QUICK + Duration::from_millis(300));
+            while HANGS.load(SeqCst) == 1 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            now
+        };
+        let places = Places::asking("n", None, |_, _, _| Place::Another, read);
+        let known = places.look_within(&dir, "p", PATIENCE * 5, ASK_AGAIN);
+        assert_eq!(known, Place::Its);
+        places.retain(|_| true);
+        assert!(places.slow(&dir).is_some());
+        places.0.numbers.retain(|_| false);
+        assert_eq!(places.slow(&dir), None);
+        let watch = || {
+            let wait = SlowTurns {
+                left: PATIENCE,
+                ..SlowTurns::default()
+            }
+            .wait(places.slow(&dir));
+            places.watch_for(&dir, ["p"], wait.unwrap())
+        };
+        assert_eq!(watch(), Place::NoAnswer, "not known as slow yet");
+        // The answer on its way is about the folder that was there.
+        made_again(&dir);
+        let end = Instant::now() + Duration::from_secs(20);
+        let said = loop {
+            match watch() {
+                Place::NoAnswer if Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                place => break place,
+            }
+        };
+        assert_eq!(said, Place::Another);
+
+        HANGS.store(1, SeqCst);
+        let (read, began) = (READ.load(SeqCst), Instant::now());
+        for _ in 0..50 {
+            assert_eq!(watch(), Place::NoAnswer);
+        }
+        let took = began.elapsed();
+        assert!(took < PATIENCE * 2, "waited for once: {took:?}");
+        assert_eq!(READ.load(SeqCst), read + 1, "one thread waits");
+        HANGS.store(0, SeqCst);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// t-16080: a quick folder comes before the slow ones, those wait [`PATIENCE`] in one round altogether, and each has its turn.
+    #[test]
+    fn slow_folders_come_last_and_share_one_wait_in_turns() {
+        let slow = |p: &Path| match p.to_str() {
+            Some("/a" | "/b" | "/c") => Some(Duration::from_millis(1200)),
+            // Answered after it was away for long.
+            Some("/d") => Some(Duration::from_secs(600)),
+            _ => None,
+        };
+        let mut turns = SlowTurns::default();
+        let mut rounds = Vec::new();
+        for _ in 0..5 {
+            let mut folders = ["/a", "/b", "/c", "/d", "/quick", "/z"].map(|p| (Path::new(p), ()));
+            turns.round(&mut folders, slow);
+            let (mut looked, mut waited) = (String::new(), Duration::ZERO);
+            for (folder, ()) in folders {
+                let Some(wait) = turns.wait(slow(folder)) else {
+                    continue;
+                };
+                looked += folder.to_str().unwrap();
+                if slow(folder).is_some() {
+                    // The longest it may take.
+                    turns.had(folder, wait);
+                    waited += wait;
+                } else {
+                    assert_eq!(wait, QUICK);
+                }
+            }
+            assert!(waited <= PATIENCE, "{waited:?}");
+            rounds.push(looked);
+        }
+        let one = |p: &str| format!("/quick/z{p}");
+        assert_eq!(rounds, ["/a", "/b", "/c", "/d", "/a"].map(one));
+        // Those that need less share a round.
+        turns.round::<()>(&mut [], slow);
+        assert!(turns.had.is_empty());
+        for _ in 0..2 {
+            assert!(turns.wait(Some(Duration::from_millis(800))).is_some());
+            turns.had(Path::new("/a"), Duration::from_millis(750));
+        }
+        assert!(turns.wait(Some(Duration::from_millis(800))).is_none());
     }
 
     /// The node was restarted, and the folder made again meanwhile: the ledger knows the one it was.

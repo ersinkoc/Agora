@@ -5079,6 +5079,107 @@ mod rest_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-16080: the folders on a drive that needs more than half a second for every question get their counts too, beside a quick one.
+    #[test]
+    fn folders_on_a_slow_drive_are_counted_too() {
+        use crate::folder_place::{Place, Places};
+        use crate::supervisor::StartRequest;
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("agora-drives-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: Default::default(),
+            terminal: Default::default(),
+            limits: Default::default(),
+        });
+        sup.set_places(Places::asking(
+            "n",
+            None,
+            |_, _, _| Place::Another,
+            |folder| {
+                if folder.to_string_lossy().contains("-slow") {
+                    std::thread::sleep(Duration::from_millis(700));
+                }
+                Ok("one".into())
+            },
+        ));
+        let shell = if std::env::consts::OS == "windows" {
+            "cmd.exe"
+        } else {
+            "sh"
+        };
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"shell\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"{shell}\"]\n"
+            ))
+            .unwrap(),
+        );
+        let folders = ["a-slow", "b-slow", "c-quick"].map(|n| root.join(n));
+        for folder in &folders {
+            std::fs::create_dir_all(folder).unwrap();
+            let init = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .arg(folder)
+                .status();
+            assert!(init.unwrap().success());
+            std::fs::write(folder.join("new.txt"), "x\n").unwrap();
+            sup.start_in_directory(
+                &StartRequest {
+                    kind: "shell".into(),
+                    checkout: folder.clone(),
+                    worktree_root: folder.clone(),
+                    name: "s".into(),
+                    base: None,
+                },
+                agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+                Instant::now(),
+            )
+            .unwrap();
+        }
+        let sup = Mutex::new(sup);
+        let events = EventSink::open(&root.join("events"), "n").unwrap();
+        let mesh =
+            crate::mesh_server::MeshServer::new(&root.join("mesh"), Default::default()).unwrap();
+        let (stop, wake) = (AtomicBool::new(false), crate::nudge::Nudge::default());
+        let mut counted = std::collections::BTreeMap::new();
+        std::thread::scope(|s| {
+            let watch = s.spawn(|| {
+                let asked = Default::default();
+                watch_git(
+                    &sup,
+                    &events,
+                    &mesh,
+                    &stop,
+                    &wake,
+                    &asked,
+                    Default::default(),
+                    None,
+                )
+            });
+            let end = Instant::now() + Duration::from_secs(60);
+            while counted.len() < 3 && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(100));
+                for e in events.events_after(0) {
+                    if let Some(Body::WorkspaceStatusChanged(c)) = e.body {
+                        counted.insert(c.workspace_id, c.files_changed);
+                    }
+                }
+            }
+            stop.store(true, Ordering::Release);
+            watch.thread().unpark();
+            watch.join().unwrap();
+        });
+        drop(sup);
+        drop(mesh);
+        let _ = std::fs::remove_dir_all(&root);
+        let all = folders.map(|f| (format!("directory:{}", f.to_string_lossy()), 1));
+        assert_eq!(counted, all.into());
+    }
+
     /// t-15678: a node that stops waits for a prompt being pasted, but only so long for one its agent does not read; that one is cut off.
     #[test]
     fn a_stop_waits_for_a_paste_and_cuts_off_one_that_hangs() {

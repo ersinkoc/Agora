@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 /// How many threads that ask are kept between the questions.
 const KEPT: usize = 2;
+/// An answer that took longer is a slow one, whose time is noted.
+pub(crate) const SLOW: Duration = Duration::from_millis(500);
 
 type Answer<T> = std::io::Result<T>;
 
@@ -25,6 +27,8 @@ pub(crate) struct Asked<T> {
     /// The folders being asked about now, each by one thread, and since when.
     open: Mutex<HashMap<PathBuf, Instant>>,
     ended: Condvar,
+    /// How long the last answer took, for the folders where it was a slow one (t-16080). The answer itself is not kept: it is an old one.
+    slow: Mutex<HashMap<PathBuf, Duration>>,
     /// The threads that wait for a question; they end with this.
     kept: Mutex<Vec<Sender<Question<T>>>>,
 }
@@ -35,6 +39,7 @@ impl<T: Send + 'static> Asked<T> {
             ask,
             open: Mutex::default(),
             ended: Condvar::new(),
+            slow: Mutex::default(),
             kept: Mutex::default(),
         })
     }
@@ -123,6 +128,24 @@ impl<T: Send + 'static> Asked<T> {
         Ok(said)
     }
 
+    /// How long the system took to answer for `folder` the last time, where that was longer than [`SLOW`].
+    pub(crate) fn slow(&self, folder: &Path) -> Option<Duration> {
+        self.slow_ones().get(folder).copied()
+    }
+
+    /// Forgets the times of the folders `keep` does not name.
+    pub(crate) fn retain(&self, keep: impl Fn(&Path) -> bool) {
+        self.slow_ones().retain(|p, _| keep(p));
+    }
+
+    fn note(&self, folder: &Path, took: Duration) {
+        if took > SLOW {
+            self.slow_ones().insert(folder.to_path_buf(), took);
+        } else {
+            self.slow_ones().remove(folder);
+        }
+    }
+
     /// Asked on this very thread, with no limit: for one that may be left behind itself.
     pub(crate) fn here(&self, folder: &Path) -> Answer<T> {
         (self.ask)(folder)
@@ -130,6 +153,10 @@ impl<T: Send + 'static> Asked<T> {
 
     fn open(&self) -> MutexGuard<'_, HashMap<PathBuf, Instant>> {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn slow_ones(&self) -> MutexGuard<'_, HashMap<PathBuf, Duration>> {
+        self.slow.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn kept(&self) -> MutexGuard<'_, Vec<Sender<Question<T>>>> {
@@ -144,8 +171,10 @@ fn new_thread<T: Send + 'static>() -> Option<Sender<Question<T>>> {
         .name("folder-asked".into())
         .spawn(move || {
             while let Ok(q) = told.recv() {
+                let began = Instant::now();
                 let answer = std::panic::catch_unwind(|| (q.of.ask)(&q.folder))
                     .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()));
+                q.of.note(&q.folder, began.elapsed());
                 q.of.open().remove(&q.folder);
                 q.of.ended.notify_all();
                 let mut kept = q.of.kept();

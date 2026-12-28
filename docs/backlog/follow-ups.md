@@ -164,9 +164,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the hub's time 123 to 120 ms; 24 agents 13.6 a second, 610 to 373, 317 to 254 ms, about 0.14 % of one core saved. No Git or file event came
   without a window open. Look again if a hub with hundreds of busy agents, or a slow disk, shows the commits. The changes of a board, the
   busiest stream measured, need a read of their own.
-- **A drive that takes more than half a second for every plain question is never seen as answering** (t-13863, by reading). A watcher
-  waits `QUICK` (500 ms) and the answer that comes later is not kept, so that folder's Git status does not come. A person's own look
-  waits 3 s and is not touched by this.
+- **Where a slow drive still counts as one that does not answer** (t-13863, t-16080, by reading). The watcher that counts changed files waits
+  up to 3 s for a drive that was slow before; one that needs longer for each plain question gets no Git status. The watcher that says work
+  has lain uncommitted for long waits half a second as before, so it says nothing about a folder on such a drive.
 - **A project folder on a drive that never answers makes a start long** (t-13820, measured 2026-12-26 with system calls held back). A node
   whose own project lies there is up after 50 s (40 s for the project, 10 s for the first agents), under the 60 s a new release has to say
   it is up. With only an agent's folder there it is 10 to 13 s.

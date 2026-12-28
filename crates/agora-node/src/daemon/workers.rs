@@ -547,6 +547,7 @@ pub(super) fn watch_git(
         ..Default::default()
     };
     let mut rest = crate::git_rest::Rest::default();
+    let mut turns = crate::folder_place::SlowTurns::default();
     wake.sleeps_here();
     while !stop.load(Ordering::Acquire) {
         let (views, mut signs, places) = {
@@ -579,26 +580,31 @@ pub(super) fn watch_git(
                 modes.1 = true;
             }
         }
+        // t-16080: the folders on slow drives last, so no other waits for one.
+        let mut paths: Vec<_> = paths.into_iter().collect();
+        turns.round(&mut paths, |path| places.slow(path));
         for (path, (directory, legacy)) in paths {
             if stop.load(Ordering::Acquire) {
                 return;
             }
+            let slow = places.slow(path);
+            // Its signs are not taken: it is as due in the next round as it is now.
+            let Some(wait) = turns.wait(slow) else {
+                continue;
+            };
             let signs = signs.remove(path).unwrap_or_default();
             // One whose last read ran out of time counts its own rounds, without starting git.
             if !refresh.rests(path) && !rest.due(path, signs, asked, Instant::now()) {
                 continue;
             }
             // t-13863: a folder made again as another project is not counted; the counts it had are taken back.
-            let mut place = Place::Another;
-            for v in views.iter().filter(|v| v.running && v.worktree == path) {
-                match places.watch(path, &v.project) {
-                    Place::Another => {}
-                    Place::NoAnswer => place = Place::NoAnswer,
-                    its => {
-                        place = its;
-                        break;
-                    }
-                }
+            let its_agents = views.iter().filter(|v| v.running && v.worktree == path);
+            let projects: std::collections::BTreeSet<&str> =
+                its_agents.map(|v| v.project.as_str()).collect();
+            let began = Instant::now();
+            let place = places.watch_for(path, projects, wait);
+            if slow.is_some() {
+                turns.had(path, began.elapsed());
             }
             let st = match place {
                 Place::NoAnswer => continue,
