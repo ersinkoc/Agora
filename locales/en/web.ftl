@@ -6621,6 +6621,11 @@ list-view-line-hint = The most agents on one screen
 list-view-card = Card
 list-view-card-hint = What each agent does and for how long
 # Under the name of the person's chosen card design.
+list-view-detail = Detailed
+list-view-detail-hint = Task, plan, meters, machine and files
+list-view-context = Context
+list-view-working = Working agents in detail
+list-view-working-hint = The others stay as chosen above
 list-view-design-hint = Your card design
 list-view-classic-hint = Two quiet lines per agent
 list-view-designs = Card designs…

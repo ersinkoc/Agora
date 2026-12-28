@@ -138,7 +138,7 @@ screen. The footer's **Add a project** moves into the header's folder button to 
 | --- | --- | --- |
 | The projects in the list, their folders, pinned or not, removal marks | the hub, per person (`UserSettings` key `projects`, [ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md)); the browser when the hub is older | the same list on the person's laptop, phone and second browser |
 | The kind and machine last used per project, folded projects (and the other groupings' folded groups, `agora.agentsList.folded.v1`: they stay folded after another place, a folded side area and a reload, until the person opens them), the list's height on a narrow window | this browser only (as launch settings are today) | they are habits of a device |
-| The list's view (Line, Card, or the card designs) | the browser, `fleet.listView.v1` ([agent-cards.md](agent-cards.md) section 8) | how much of the screen a row takes is a choice for this screen |
+| The list's view (Line, Card, Detailed, or the card designs), and whether agents at work are in detail | the browser, `fleet.listView.v1` ([agent-cards.md](agent-cards.md) section 8) | how much of the screen a row takes is a choice for this screen |
 | The projects themselves: folders, boards, teams, agents | unchanged: the machines and the hub | the list is a view and changes none of them |
 
 Nothing here needs a node change or a new protocol message. The hub change is one more key in its closed set of `UserSettings` keys,

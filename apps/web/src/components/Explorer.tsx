@@ -47,7 +47,7 @@ import { kindColours, titleLook, useGroupTitles } from '../net/groupTitles';
 import { assignMachineColours, knownMachineIds, useMachineColours } from '../net/machineColour';
 import { showsNoAsk } from './NoAskBadge';
 import { CardFace, CardNoAsk, cardEdge, useCardWork } from './CardFace';
-import { cardLineCount, cardViews, layoutOf, showsEnd, useCardLook, useCards } from './cardLayouts';
+import { cardLineCount, cardViews, layoutOf, presets, showsEnd, useCardLook, useCards, type Layout } from './cardLayouts';
 import { useCardSessions } from './CardSession';
 import { GroupTabs, ProjectPicker } from './AgentListHead';
 import { shownState } from './StateBadge';
@@ -56,9 +56,11 @@ import { figureShortWords, figureTitle, staleResources } from '../net/agentResou
 import './agentTree.css';
 import { AgentFace } from './agentFaces';
 import { ViewMenu } from './ViewMenu';
-import { useListView } from '../net/listView';
+import { drawsOwnDesign, rowView, useListView, useWorkingDetail } from '../net/listView';
 
 const LARGE_FLEET = 120;
+/** Detailed draws the board task in hand: the board is read only then. */
+const TASK_LINE: Layout = { ...presets.board!, lines: [['task']] };
 
 // A group's head counts what needs you and what works, so a folded group still says it (with the project's spread, `×N`, when it is open
 // on several machines). t-4238: where all the counts and the name's floor (data-group-name's min-width) do not both fit in the head, the
@@ -177,8 +179,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const cards = useCards();
   const look = useCardLook();
   const listView = useListView(cards);
-  const { viewOf, layouts } = useMemo(() => cardViews(cards, look), [cards, look]);
-  const work = useCardWork(...layouts);
+  const workingDetail = useWorkingDetail();
+  const { viewOf, ownOf, layouts } = useMemo(() => cardViews(cards, look), [cards, look]);
+  const work = useCardWork(...layouts, listView === 'detail' || (workingDetail && listView !== 'design') ? TASK_LINE : undefined);
   const sessionFor = useCardSessions();
   const machineOf = useMemo(() => new Map(machines.map(m => [m.id, m])), [machines]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
@@ -355,8 +358,11 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     const number = underMachine ? numberAlone(numbers.get(a.id)) : numbers.get(a.id);
     const doing = doingOf?.(a);
     const machine = machineOf.get(machineKey(a));
-    // A view draws its own face; the designs, chosen by state, agent, project or machine, are drawn when the person's own list is on.
-    const { layout, titles } = listView === 'design' ? viewOf(a) : { layout: undefined, titles: false };
+    // A view draws its own face, and an agent given a design of its own keeps it in Card and Detailed; the designs for all agents and by
+    // state are drawn when the person's own list is on.
+    const own = listView === 'design' ? viewOf(a) : drawsOwnDesign(listView) ? ownOf(a) : undefined;
+    const { layout, titles } = own ?? { layout: undefined, titles: false };
+    const view = own ? 'design' : rowView(listView, workingDetail, a.state);
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
     const gives = isMore(a.id, place) ? giveItems(a, place) : undefined;
     const use = !a.closed ? a.resources : undefined;
@@ -381,9 +387,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         }}
         onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} data-view={listView === 'design' ? undefined : listView} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={a.state} data-view={view === 'design' ? undefined : view} style={cardEdge(a.accent)} className="ide-row ide-card @container min-w-0 flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} {...mergeHandlers(agentMenu(a, () => startNaming(a.id, place)), { onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } } })} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''}${doing ? ` · ${visible(doing)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${showsNoAsk(a) ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}${(a.filesChanged ?? 0) > 0 ? ` · ${t('changes-files', { count: a.filesChanged ?? 0 })}` : ''}`}>
       {layout ? <CardFace layout={layout} facts={{ agent: a, work: work?.get(a.id), machine, number, role: roles.get(a.id), doing, now, stale, title: session?.title }} /> :
-        <AgentFace view={listView} unread={showsUnread(a) ? a.unreadMessages : undefined} mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={number} role={roles.get(a.id)} doing={doing} language={getLanguage()}
+        <AgentFace view={view} {...(view === 'detail' ? { task: work?.get(a.id), machine: underMachine || by === 'machine' ? undefined : a.machine } : {})} unread={showsUnread(a) ? a.unreadMessages : undefined} mail={sheet && showsUnread(a) ? t('agent-unread', { count: a.unreadMessages ?? 0 }) : undefined} agent={a} number={number} role={roles.get(a.id)} doing={doing} language={getLanguage()}
           age={a.since && !stale && !a.away ? agoShort(a.since, now) : undefined}
           figure={use && figureShortWords(use)} old={use && staleResources(use, now)}
           title={use && figureTitle(use, machine?.machine?.cpuCount ?? 0, now)} />}
@@ -603,7 +609,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         {(forgetError || !folded.has('~closed')) && <div className="ide-group__body">
         {forgetError && <p role="alert" className="m-0 px-2 py-1 text-xs text-danger">{forgetWords(forgetError)}</p>}
         {!folded.has('~closed') && <ExplorerRows {...rowWindow} items={closed} idOf={agentId} renderRow={a => {
-          const design = listView === 'design' ? viewOf(a).layout : undefined;
+          const design = (listView === 'design' ? viewOf(a) : drawsOwnDesign(listView) ? ownOf(a) : undefined)?.layout;
           const layout = showsEnd(design) ? design : undefined;
           return <li key={a.id} className="group flex items-center">
             <button type="button" data-frame={layout?.frame} data-fill={layout?.fill} data-logo={layout?.logo} data-state={endedWithError(a) ? 'failed' : a.state} style={cardEdge(a.accent)}

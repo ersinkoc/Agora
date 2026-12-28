@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { AgentResourcesV } from '../net/agentResources';
-import { chooseListView, LIST_VIEW_KEY } from '../net/listView';
+import { chooseListView, chooseWorkingDetail, LIST_VIEW_KEY, parseListView } from '../net/listView';
 import type { MachineModel } from '../net/view';
+import type { BoardModel } from '../net/view';
+import { CardBoards } from './CardFace';
 import { readCards, saveCards } from './cardLayouts';
 import { Explorer } from './Explorer';
 
@@ -15,7 +17,7 @@ import { Explorer } from './Explorer';
 
 let host: HTMLElement;
 let root: Root;
-beforeEach(() => { localStorage.clear(); setLanguage('en'); chooseListView('card'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { localStorage.clear(); setLanguage('en'); chooseListView('card'); chooseWorkingDetail(false); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); localStorage.clear(); });
 
 const noop = () => {};
@@ -74,12 +76,65 @@ describe('Line', () => {
   });
 });
 
+describe('Detailed', () => {
+  const session = { modes: [], models: [], commands: [], config: [], currentMode: '', currentModel: '', contextTokens: 84_000, contextWindow: 100_000 };
+  const rich: AgentTileModel[] = [
+    { ...fleet[0]!, session, branch: 'main', filesChanged: 3, plan: { done: 2, total: 6 }, resources: { ...resources, history: [100, 200, 120] } },
+    { ...fleet[1]!, resources: { ...resources, history: [100, 200, 120] } },
+    { ...fleet[2]!, session },
+  ];
+  const boards = [{ tasks: [{ taskId: 't-30', title: 'Make search faster', status: 'claimed', ownerId: 'laptop/ask' }], leases: [] }] as unknown as BoardModel[];
+  const show = (by: 'project' | 'machine' = 'project') => act(() => root.render(<CardBoards.Provider value={boards}><Explorer embedded by={by} onBy={noop} spread={new Map()} fleet={rich} machines={machines} open={[]} current=""
+    projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} doingOf={(a) => says[a.id]} /></CardBoards.Provider>));
+  const facts = (id: string) => [...row(id).querySelectorAll<HTMLElement>('[data-agent-fact]')].map((x) => [x.dataset.agentFact, x.textContent]);
+
+  it('adds the task, the plan, context and use with their figures, machine, branch and files', () => {
+    chooseListView('detail');
+    show();
+    expect(text('ask', '[data-agent-doing]')).toBe('wants to change package.json');
+    expect(facts('ask')).toEqual([['task', 't-30 Make search faster'], ['plan', 'Plan: 2 of 6 steps done'], ['machine', 'Laptop'], ['branch', 'main'], ['files', '3 files changed']]);
+    expect([...row('ask').querySelectorAll('.agent-meter')].map((m) => m.textContent)).toEqual(['Context84%', 'CPU12% · 1.2 GB']);
+    // Amber is for a context nearly full, never for a busy processor.
+    expect([...row('ask').querySelectorAll('.agent-meter__track > span')].map((b) => b.hasAttribute('data-warn'))).toEqual([true, false]);
+    // The last readings are drawn for an agent at work; what an agent does not say has no line.
+    expect(row('ask').querySelector('[data-cpu-strip]')).toBeNull();
+    expect(row('work').querySelector('[data-cpu-strip]')).not.toBeNull();
+    expect(facts('work')).toEqual([['machine', 'Laptop']]);
+    expect(row('idle').querySelector('.agent-meter')).toBeNull();
+    expect(text('idle', '[data-agent-use-line]')).toBe('12% · 1.2 GB');
+  });
+
+  it('does not name the machine again under its head, and writes a percent the language\'s way', () => {
+    chooseListView('detail');
+    setLanguage('tr');
+    show('machine');
+    expect(facts('ask').map(([what]) => what)).toEqual(['task', 'plan', 'branch', 'files']);
+    expect([...row('ask').querySelectorAll('.agent-meter')].map((m) => m.textContent)).toEqual(['Bağlam%84', 'CPU%12 · 1,2 GB']);
+    setLanguage('en');
+  });
+
+  it('can be only for the agents at work, beside Line', () => {
+    chooseListView('line');
+    show();
+    expect(row('work').dataset.view).toBe('line');
+    act(() => button().click());
+    const toggle = menu().find((x) => x.dataset.label === 'Working agents in detail')!;
+    expect(toggle.getAttribute('role')).toBe('menuitemcheckbox');
+    act(() => toggle.click());
+    expect([row('ask'), row('work'), row('idle')].map((r) => r.dataset.view)).toEqual(['line', 'detail', 'line']);
+    pick('Classic');
+    expect(row('work').dataset.view).toBeUndefined();
+    act(() => button().click());
+    expect(menu().map((x) => x.dataset.label)).not.toContain('Working agents in detail');
+  });
+});
+
 describe('the View menu', () => {
   it('names the view, changes the list at once and keeps the choice on this device', () => {
     render();
     expect(button().getAttribute('aria-label')).toBe('View: Card');
     act(() => button().click());
-    expect(menu().map((x) => [x.dataset.label, x.getAttribute('aria-checked')])).toEqual([['Line', 'false'], ['Card', 'true'], ['Classic', 'false'], ['Card designs…', null]]);
+    expect(menu().map((x) => [x.dataset.label, x.getAttribute('aria-checked')])).toEqual([['Line', 'false'], ['Card', 'true'], ['Detailed', 'false'], ['Working agents in detail', 'false'], ['Classic', 'false'], ['Card designs…', null]]);
     act(() => menu()[0]!.click());
     expect(row('ask').dataset.view).toBe('line');
     expect(button().getAttribute('aria-label')).toBe('View: Line');
@@ -87,6 +142,41 @@ describe('the View menu', () => {
     pick('Classic');
     expect(row('ask').dataset.view).toBeUndefined();
     expect(row('ask').querySelector('.agent-state-word')).toBeNull();
+  });
+
+  it('draws one agent in the design given to it, inside Card and Detailed, and leaves the list in its view', async () => {
+    chooseListView('detail');
+    render();
+    const give = (targets: Record<string, string>) => act(async () => { const was = readCards(localStorage.getItem('fleet.cardThemes.v1')); expect(await saveCards(was, { ...was, targets }, new Set())).toBeUndefined(); });
+    await give({ 'agent/laptop/work': 'console' });
+    expect(button().getAttribute('aria-label')).toBe('View: Detailed');
+    for (const view of ['Detailed', 'Card']) {
+      if (view === 'Card') pick(view);
+      expect(row('work').dataset.frame).toBe('ledger');
+      expect(row('work').dataset.view).toBeUndefined();
+      expect(row('ask').dataset.frame).toBeUndefined();
+      expect(row('ask').dataset.view).toBe(view === 'Card' ? 'card' : 'detail');
+    }
+    // The person's design is not drawn over by the working agents' detail either.
+    act(() => chooseWorkingDetail(true));
+    expect(row('work').dataset.frame).toBe('ledger');
+    pick('Line');
+    expect(row('work').dataset.frame).toBeUndefined();
+    await give({ 'machine/laptop': 'console' });
+    expect(button().getAttribute('aria-label')).toBe('View: Line');
+    pick('Card');
+    expect(row('idle').dataset.frame).toBe('ledger');
+  });
+
+  it('leaves who never chose a view in Card when one agent gets a design', async () => {
+    localStorage.clear();
+    render();
+    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: LIST_VIEW_KEY, newValue: null })); });
+    expect(button().getAttribute('aria-label')).toBe('View: Card');
+    await act(async () => { const was = readCards(null); expect(await saveCards(was, { ...was, targets: { 'agent/laptop/work': 'console' } }, new Set())).toBeUndefined(); });
+    expect(button().getAttribute('aria-label')).toBe('View: Card');
+    expect(parseListView(localStorage.getItem(LIST_VIEW_KEY)).view).toBe('card');
+    expect(row('work').dataset.frame).toBe('ledger');
   });
 
   it('shows a design the moment one is chosen, and goes back to it by its name', async () => {

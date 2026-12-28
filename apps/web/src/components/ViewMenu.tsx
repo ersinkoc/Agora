@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
-import { chooseListView, VIEWS, type ListView, type View } from '../net/listView';
+import { chooseListView, chooseWorkingDetail, useWorkingDetail, VIEWS, type ListView, type View } from '../net/listView';
 import { visible } from '../net/view';
 import { CardThemes, type PreviewSource } from './CardDesigns';
 import { THEME_DESIGN, type Preferences } from './cardLayouts';
@@ -21,8 +21,9 @@ export const viewName = (view: ListView, cards: Preferences): string => view ===
 const BARS: Record<View, readonly (readonly [number, number, number])[]> = {
   line: [[4, 4, 24], [4, 8.5, 24], [4, 13, 24], [4, 17.5, 24]],
   card: [[7, 5, 12], [7, 8, 18], [7, 14, 12], [7, 17, 18]],
+  detail: [[7, 5, 12], [7, 8, 18], [7, 11, 18], [7, 14, 9], [7, 17, 14]],
 };
-const CARDS: Record<View, readonly (readonly [number, number])[]> = { line: [], card: [[2, 8], [11.5, 8]] };
+const CARDS: Record<View, readonly (readonly [number, number])[]> = { line: [], card: [[2, 8], [11.5, 8]], detail: [[2, 18]] };
 export const ViewPicture = ({ view }: { view: View }) => <svg className="view-picture" viewBox="0 0 32 22" aria-hidden="true" focusable="false">
   {CARDS[view].map(([y, h]) => <rect key={y} data-card x="4" y={y} width="24" height={h} rx="1.5" />)}
   {BARS[view].map(([x, y, w], i) => <rect key={i} data-first={i === 0 || undefined} x={x} y={y} width={w} height="1.5" rx="0.75" />)}
@@ -30,10 +31,12 @@ export const ViewPicture = ({ view }: { view: View }) => <svg className="view-pi
 
 export function ViewMenu({ view, cards, ...source }: PreviewSource & { view: ListView; cards: Preferences; designFor?: string; closeDesign: () => void }) {
   const [designs, setDesigns] = useState(false);
+  const working = useWorkingDetail();
   const place = useRef<HTMLSpanElement>(null);
   const name = viewName(view, cards);
   const items = (): MenuItem[] => [
     ...VIEWS.map((v): MenuItem => ({ label: t(`list-view-${v}`), under: t(`list-view-${v}-hint`), lead: <ViewPicture view={v} />, checked: v === view, run: () => chooseListView(v) })),
+    ...(view === 'line' || view === 'card' ? [{ label: t('list-view-working'), under: t('list-view-working-hint'), checked: working, toggle: true, divider: true, run: () => chooseWorkingDetail(!working) } satisfies MenuItem] : []),
     { label: designName(cards), under: t(cards.selected === 'classic' ? 'list-view-classic-hint' : 'list-view-design-hint'), checked: view === 'design', divider: true, run: () => chooseListView('design') },
     { label: t('list-view-designs'), icon: 'idCard', run: () => setDesigns(true) },
   ];

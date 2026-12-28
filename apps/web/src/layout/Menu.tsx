@@ -17,6 +17,7 @@ export interface MenuItem {
   wrapLabel?: boolean; // The end of a target name can be the only part that tells it apart.
   items?: MenuItem[]; // a submenu, shown in place of this list with a way back
   checked?: boolean;
+  toggle?: boolean; // `checked` is an on/off of its own, not the one chosen of its neighbours
   disabled?: boolean;
   divider?: boolean; // a line above this item
   lead?: ReactNode; // a mark before the label (a state)
@@ -217,7 +218,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
         // cannot reorder the words around it.
         <div key={`${i}-${item.label}`} className={item.divider ? 'mt-1 min-w-0 border-t border-line pt-1' : 'min-w-0'}>
           {item.heading && <div data-menu-heading role="presentation" className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-1.5 text-xs font-semibold text-muted">{item.headingLead}<span className="min-w-0 truncate"><bdi>{visible(item.heading)}</bdi></span></div>}
-          <button type="button" role={item.checked === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.items ? 'menu' : undefined}
+          <button type="button" role={item.checked === undefined ? 'menuitem' : item.toggle ? 'menuitemcheckbox' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.items ? 'menu' : undefined}
             aria-keyshortcuts={item.command ? ariaKey(keymap, item.command) : undefined} aria-describedby={underOf(item) ? `${ids}-${i}-why` : undefined}
             data-index={i} data-label={visible(item.label)} data-danger={item.danger || undefined} disabled={item.disabled}
             title={item.title ? visible(item.title) : undefined} aria-label={item.title ? visible(item.title) : undefined}

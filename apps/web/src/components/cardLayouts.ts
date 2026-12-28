@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { chooseListView } from '../net/listView';
+import { chooseListView, keepListView } from '../net/listView';
 import { foldProjectId } from '../terminal/typingGrant';
 import type { AgentTileModel, UiState } from '../model';
 import { replaceHidden } from '../net/hidden';
@@ -281,8 +281,10 @@ export async function saveCards(base: Preferences, changes: Preferences, removed
     if (pinned.length) next.pinned = pinned;
     localStorage.setItem(key, JSON.stringify(next));
     current = next;
-    // A design chosen for all cards or for some is asked to be seen: the list draws the designs.
-    if (changes.selected !== base.selected || differ(changes.byState, base.byState) || differ(changes.targets, base.targets)) chooseListView('design');
+    // A design chosen for all cards or by state is asked to be seen: the list draws the designs. One for an agent, a project or a machine
+    // is drawn inside the view the list has.
+    if (changes.selected !== base.selected || differ(changes.byState, base.byState)) chooseListView('design');
+    else if (differ(changes.targets, base.targets)) keepListView(base);
     listeners.forEach(fn => fn());
     return undefined;
   };
@@ -313,15 +315,11 @@ export function cardViews(prefs: Preferences, look?: CardLook) {
     const layout = layoutOf({ selected: id, custom: prefs.custom });
     return [id, { layout, titles: layout?.lines.some(line => line.includes('title')) }] as const;
   }));
-  function viewOf(a: AgentTileModel) {
-    if (prefs.targets && !prefs.byState?.[a.state]) {
-      const id = targetMatch(prefs.targets, a);
-      if (id) return assigned.get(id)!;
-    }
-    return views.get(a.state)!;
-  }
+  /** The design given to its agent, project or machine; none: it has none of its own. */
+  const ownOf = (a: AgentTileModel) => { const id = prefs.targets && targetMatch(prefs.targets, a); return id ? assigned.get(id) : undefined; };
+  const viewOf = (a: AgentTileModel) => (prefs.byState?.[a.state] ? undefined : ownOf(a)) ?? views.get(a.state)!;
   const layouts = [...views.values(), ...assigned.values()].map(view => view.layout);
-  return { views, layouts, viewOf };
+  return { views, layouts, viewOf, ownOf };
 }
 
 // A field can occur only once. Move it into an empty slot, or exchange it with the current field.

@@ -210,12 +210,20 @@ and its menu has each view with a picture and a line about it (`components/ViewM
   row's tooltip and on its back.
 - **Card**, what a person has who chose nothing: the name; the state in words and since when; what the agent asks or does; model, effort,
   context and what it uses. An idle agent keeps two lines. Card says everything Classic says at the same width.
+- **Detailed:** all of Card, then the board task in hand, the plan's steps, the last processor readings while it works, context and processor
+  as bars with their figures (memory beside the processor's), the machine where the list does not name it already, the branch and the changed
+  files. What an agent does not say has no line. The bars do not move by themselves; only a context of 80 % or more is amber. In a narrow row
+  the bars go and the figures stay.
+- **Working agents in detail:** an on/off of its own in the menu, for Line and Card: agents at work are drawn as in Detailed, the others as
+  the view has them. It is not offered with a card design, which is never drawn over.
+- **A design of its own**, given to one agent, project or machine, is drawn inside Card and Detailed; the list stays in the view it has. Line
+  keeps every agent on its one line. A design for all agents, or by state, shows the whole list in the designs.
 - **Classic, or the person's own design by its name:** the list as the card designs draw it. **Card designs…** opens the gallery.
 
 A view changes what a row says, never what it does: a press opens the agent, and the menu, Rename, More, the sign of an agent that runs
 without asking, the plan limit and who started it stay in every view. No view has an answer to a request in it: a press opens the agent, where
 the request is read before it is answered.
 
-The choice is kept on this device under `fleet.listView.v1`, `{ v: 1, view }` (`net/listView.ts`), a key of its own because an older window
+The choice is kept on this device under `fleet.listView.v1`, `{ v: 1, view, working }` (`net/listView.ts`), a key of its own because an older window
 that saves the designs drops fields it does not know. Without one, a person who chose a design, or set one for a state, an agent, a project or
 a machine, keeps the list they had; all others have Card. Choosing a design shows it, choosing a view leaves the designs as they are.

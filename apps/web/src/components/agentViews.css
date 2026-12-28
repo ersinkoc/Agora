@@ -14,17 +14,36 @@
 [data-state='working'] .agent-state-word { color: var(--state-working); }
 [data-state='finished'] .agent-state-word { color: var(--state-finished); }
 
+/* Detailed: a figure and its bar, drawn at once and never moving. */
+.agent-meter { display: grid; grid-template-columns: 3.25rem minmax(1.5rem, 1fr) auto; align-items: center; gap: var(--space-2); height: 1rem; font-size: var(--text-12); font-weight: 400; }
+.agent-meter > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.agent-meter__track { height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); }
+.agent-meter__track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.agent-meter__track > span[data-warn] { background: var(--state-needs-you); }
+/* Where the row is narrow the figures stay whole and the bars go. */
+@container (max-width: 12.5rem) { .agent-meter { grid-template-columns: minmax(0, 1fr) auto; } .agent-meter__track { display: none; } }
+.agent-fact { display: inline-flex; min-width: 0; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
+.agent-fact > svg { flex: none; }
+.agent-facts { display: flex; min-width: 0; flex-wrap: wrap; column-gap: var(--space-3); }
+.agent-facts > * { max-width: 100%; }
+.ide-card[data-view='detail'] .strip-bars { max-width: none; height: 0.75rem; }
+/* Quieter than the agent's words; only the last reading stands out. */
+.ide-card[data-view='detail'] .strip-bars rect { fill: color-mix(in srgb, var(--accent) 45%, transparent); }
+.ide-card[data-view='detail'] .strip-bars rect:last-of-type { fill: var(--accent); }
+@media (forced-colors: active) { .agent-meter__track { forced-color-adjust: none; background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; } .agent-meter__track > span, .agent-meter__track > span[data-warn] { background: Highlight; } }
+
 [data-list-view='line'] { --explorer-row-size: 2rem; }
 [data-list-view='card'] { --explorer-row-size: 4.5rem; }
+[data-list-view='detail'] { --explorer-row-size: 8rem; }
 :is(.shell-side, .phone-agents) {
   .ide-card[data-view='line'] { min-height: 30px; align-items: center; margin-block: 0; padding-block: 2px; }
   .ide-card[data-view='line'] > :is(.state-ring, .kit-avatar, [data-no-ask]) { margin-top: 0; }
-  .ide-card[data-view='card']:not([data-state='idle']) { padding-block: var(--space-2); }
-  .ide-card[data-view='card']:not([data-state='idle'], [aria-current='true']) { background: color-mix(in oklab, var(--text) 4%, var(--row-bg, var(--surface-1))); }
-  .ide-card[data-view='card']:not([data-state='idle'], [aria-current='true']):hover { background: var(--row-hover, var(--surface-2)); }
-  .ide-card[data-view='card'][data-state='needs-you'] { border-color: color-mix(in srgb, var(--state-needs-you) 55%, transparent); }
+  .ide-card[data-view]:not([data-view='line']):not([data-state='idle']) { padding-block: var(--space-2); }
+  .ide-card[data-view]:not([data-view='line']):not([data-state='idle'], [aria-current='true']) { background: color-mix(in oklab, var(--text) 4%, var(--row-bg, var(--surface-1))); }
+  .ide-card[data-view]:not([data-view='line']):not([data-state='idle'], [aria-current='true']):hover { background: var(--row-hover, var(--surface-2)); }
+  .ide-card[data-view]:not([data-view='line'])[data-state='needs-you'] { border-color: color-mix(in srgb, var(--state-needs-you) 55%, transparent); }
 }
-@media (prefers-contrast: more) { :is(.shell-side, .phone-agents) .ide-card[data-view='card'] { border-color: var(--border); } }
+@media (prefers-contrast: more) { :is(.shell-side, .phone-agents) .ide-card[data-view]:not([data-view='line']) { border-color: var(--border); } }
 
 /* A touch screen always shows the row's presses. They stand on the name's line inside the one card, and the lines under it have its whole
    width; Line keeps their room at its end. */
@@ -38,17 +57,17 @@
     .ide-card[data-view] [data-agent-name-cell] > .\@container { width: auto; }
     .ide-card[data-view='line'] { min-height: var(--tap); padding-inline-end: var(--row-tools); }
     .ide-card[data-view='line'] [data-agent-lines] { align-items: center; }
-    .ide-card.ide-card[data-view='card'] { padding-block: 0 var(--space-2); }
-    .ide-card[data-view='card'] [data-agent-lines] > :first-child { min-height: var(--tap); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
+    .ide-card.ide-card[data-view]:not([data-view='line']) { padding-block: 0 var(--space-2); }
+    .ide-card[data-view]:not([data-view='line']) [data-agent-lines] > :first-child { min-height: var(--tap); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
     /* The state stands close under the name; its words end before the presses begin. An idle agent, which has its time beside the name
        elsewhere, says both there too: the presses make that room anyway. */
-    .ide-card[data-view='card'] [data-agent-state-words].sr-only { position: static; width: auto; height: 1rem; clip: auto; clip-path: none; white-space: nowrap; color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
-    .ide-card[data-view='card'] [data-agent-age] { display: none; }
-    .ide-card[data-view='card'] [data-agent-state-words] { margin-top: calc(var(--space-3) * -1); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
-    .ide-card[data-view='card'] > :is(.state-ring, .kit-avatar) { margin-top: calc((var(--tap) - 1.75rem) / 2); }
-    .ide-card[data-view='card'] > [data-no-ask] { align-self: flex-end; }
+    .ide-card[data-view]:not([data-view='line']) [data-agent-state-words].sr-only { position: static; width: auto; height: 1rem; clip: auto; clip-path: none; white-space: nowrap; color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
+    .ide-card[data-view]:not([data-view='line']) [data-agent-age] { display: none; }
+    .ide-card[data-view]:not([data-view='line']) [data-agent-state-words] { margin-top: calc(var(--space-3) * -1); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
+    .ide-card[data-view]:not([data-view='line']) > :is(.state-ring, .kit-avatar) { margin-top: calc((var(--tap) - 1.75rem) / 2); }
+    .ide-card[data-view]:not([data-view='line']) > [data-no-ask] { align-self: flex-end; }
   }
   .phone-agents { --row-tools: var(--tap); }
 }
 @media (hover: none) and (pointer: coarse) { @container shell-side (max-width: 24rem) { .shell-side [data-agent-count] { --row-tools: var(--tap); } } }
-@media (pointer: coarse) { [data-list-view='line'] { --explorer-row-size: var(--tap); } [data-list-view='card'] { --explorer-row-size: 6rem; } }
+@media (pointer: coarse) { [data-list-view='line'] { --explorer-row-size: var(--tap); } [data-list-view='card'] { --explorer-row-size: 6rem; } [data-list-view='detail'] { --explorer-row-size: 9rem; } }

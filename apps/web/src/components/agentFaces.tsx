@@ -3,6 +3,7 @@
 import { memo } from 'react';
 import { t } from '../i18n';
 import { agentKind, type AgentTileModel } from '../model';
+import type { Facts } from './CardFace';
 import type { AgentNumberLabel } from '../net/agentNumber';
 import type { ListView } from '../net/listView';
 import type { AgentRoleV } from '../net/team';
@@ -11,10 +12,12 @@ import { AgentNumber } from './AgentNumber';
 import { plain } from './boardColumns';
 import { CardNoAsk } from './CardFace';
 import { FinishedMark } from './FinishedMark';
-import { Icon } from './Icon';
+import { CpuStrip } from './CpuStrip';
+import { Icon, type IconName } from './Icon';
 import { RoleBadge } from './kit';
 import { LimitChip } from './Quota';
 import { ContextBar, hasContextBar } from './SessionBar';
+import { CONTEXT_WARN_PERCENT, contextLabel, contextPercent } from './sessionChoice';
 import { QuietNote, StateAvatar } from './StateAvatar';
 import { shownState } from './StateBadge';
 import './agentViews.css';
@@ -35,6 +38,9 @@ export interface FaceProps {
   mail?: string;
   /** Unread messages, drawn as a figure in the views of a wide window. */
   unread?: number;
+  /** Detailed only: the board task in hand, and its machine where the list does not already name it. */
+  task?: Facts['work'];
+  machine?: string;
   language: string;
 }
 
@@ -124,6 +130,12 @@ function LineFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
   </>;
 }
 
+const StateLine = ({ agent: a, age }: Pick<FaceProps, 'agent' | 'age'>) =>
+  <span className="flex h-4 min-w-0 items-baseline gap-1.5 text-xs leading-4 font-normal" data-agent-state-words>
+    <span className="agent-state-word">{stateWords(a)}</span>
+    {age && <span className="flex-none text-muted">{age}</span>}
+  </span>;
+
 /** Card: everything Classic says, and in words the state, since when, and what the agent does or asks. An idle agent keeps two lines. */
 function CardFace({ agent: a, number, role, doing, age, figure, title, old, unread, mail }: FaceProps) {
   const idle = a.state === 'idle';
@@ -137,14 +149,57 @@ function CardFace({ agent: a, number, role, doing, age, figure, title, old, unre
         {idle && age && !a.parentName && <span aria-hidden className="flex-none text-xs font-normal text-muted" data-agent-age>{age}</span>}
       </span>
       {idle ? <span className="sr-only" data-agent-state-words>{stateWords(a)}{age ? ` · ${age}` : ''}</span>
-        : <span className="flex h-4 min-w-0 items-baseline gap-1.5 text-xs leading-4 font-normal" data-agent-state-words>
-          <span className="agent-state-word">{stateWords(a)}</span>
-          {age && <span className="flex-none text-muted">{age}</span>}
-        </span>}
+        : <StateLine agent={a} age={age} />}
       {doing && !idle && <span className="min-w-0 truncate text-xs leading-4 font-normal text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
       <span className="flex h-4 min-w-0 items-center gap-2 overflow-hidden text-xs leading-4 font-normal text-muted" data-agent-facts>
         {mail && <span className="flex-none text-ink" data-agent-mail>{mail}</span>}
         <ModelFacts agent={a} figure={figure} title={title} old={old} />
+      </span>
+      <LimitChip agent={a} compact fit />
+    </span>
+    <EndMarks agent={a} />
+  </>;
+}
+
+const Meter = ({ label, percent, warn, said, title }: { label: string; percent: number; warn?: boolean; said: string; title?: string }) =>
+  <span className="agent-meter" title={title}>
+    <span className="text-muted">{label}</span>
+    {/* The figure beside it says it: the bar is a picture of that. */}
+    <span className="agent-meter__track" aria-hidden><span data-warn={warn || undefined} style={{ inlineSize: `${percent > 0 ? Math.max(percent, 2) : 0}%` }} /></span>
+    <span className="tabular-nums">{said}</span>
+  </span>;
+const Fact = ({ icon, words, what }: { icon: IconName; words: string; what: string }) =>
+  <span className="agent-fact" data-agent-fact={what}><Icon name={icon} className="size-3" /><bdi className="truncate">{words}</bdi></span>;
+
+/** Detailed: Card, and the task in hand, the plan's steps, the last processor readings, context and use as meters, machine, branch and changed
+ *  files. An idle agent is as in Card. What an agent does not say has no line. */
+function DetailFace(face: FaceProps) {
+  const { agent: a, number, role, doing, age, figure, title, old, unread, mail, task, machine } = face;
+  if (a.state === 'idle') return <CardFace {...face} />;
+  const context = contextPercent(a.session);
+  const word = contextLabel(a.session);
+  const model = visible(plain(a.model ?? '', 48));
+  const effort = visible(plain(a.effort ?? '', 24));
+  return <>
+    <StateAvatar agent={a} needsYou={a.state === 'needs-you'} />
+    <span className="flex min-w-0 flex-1 flex-col gap-1" data-agent-lines>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="grid min-w-0 flex-1"><NameCell agent={a} number={number} role={role} /></span>
+        {!mail && <Unread count={unread} />}
+      </span>
+      <StateLine agent={a} age={age} />
+      {doing && <span className="min-w-0 truncate text-xs leading-4 font-normal text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
+      {mail && <span className="text-xs font-normal text-ink" data-agent-mail>{mail}</span>}
+      {task?.task && <Fact icon="board" what="task" words={[task.taskId, visible(plain(task.task, 160))].filter(Boolean).join(' ')} />}
+      {a.plan && <Fact icon="step" what="plan" words={t('fleet-tile-plan-said', { ...a.plan })} />}
+      {a.state === 'working' && !old && figure && <CpuStrip history={a.resources?.history} inline />}
+      {context !== undefined && word && <Meter label={t('list-view-context')} percent={context} warn={context >= CONTEXT_WARN_PERCENT} said={t(word.key === 'session-context' ? 'agent-use-cpu-percent' : 'agent-use-cpu-under-one', { percent: word.percent })} title={t(word.key, { percent: word.percent })} />}
+      {figure && a.resources && <span className={`grid ${old ? 'italic' : ''}`} data-agent-use-line=""><Meter label={t('agent-use-col-cpu')} percent={a.resources.cpuPermille / 10} said={figure} title={title} /></span>}
+      <span className="agent-facts" data-agent-facts>
+        <span className="agent-fact" data-agent-model-line><bdi className="truncate">{model ? [model, effort].filter(Boolean).join(' · ') : kindWords(agentKind(a))}</bdi></span>
+        {machine && <Fact icon="machine" what="machine" words={visible(machine)} />}
+        {a.branch && <Fact icon="branch" what="branch" words={visible(a.branch)} />}
+        {(a.filesChanged ?? 0) > 0 && a.git !== false && <Fact icon="files" what="files" words={t('changes-files', { count: a.filesChanged ?? 0 })} />}
       </span>
       <LimitChip agent={a} compact fit />
     </span>
@@ -164,9 +219,12 @@ const same = (prev: FaceProps & { view: ListView }, next: FaceProps & { view: Li
     && a.interrupted === b.interrupted && a.machineId === b.machineId && a.workspaceRef?.node === b.workspaceRef?.node
     && a.life === b.life && a.jobs?.running === b.jobs?.running && a.terminal === b.terminal
     && a.activity?.tool === b.activity?.tool && a.activity?.kind === b.activity?.kind
+    && (next.view !== 'detail' || (prev.machine === next.machine && prev.task?.taskId === next.task?.taskId && prev.task?.task === next.task?.task
+      && a.plan?.done === b.plan?.done && a.plan?.total === b.plan?.total && a.resources?.atMs === b.resources?.atMs
+      && a.branch === b.branch && a.filesChanged === b.filesChanged && a.git === b.git))
     && a.session === b.session && a.skipsPermissions === b.skipsPermissions && a.resumePermissionReason === b.resumePermissionReason;
 };
 
 export const AgentFace = memo(function AgentFace({ view, ...face }: FaceProps & { view: ListView }) {
-  return view === 'line' ? <LineFace {...face} /> : view === 'card' ? <CardFace {...face} /> : <ClassicFace {...face} />;
+  return view === 'line' ? <LineFace {...face} /> : view === 'card' ? <CardFace {...face} /> : view === 'detail' ? <DetailFace {...face} /> : <ClassicFace {...face} />;
 }, same);
