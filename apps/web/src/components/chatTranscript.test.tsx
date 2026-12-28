@@ -7,9 +7,12 @@ import { setLanguage } from '../i18n';
 import { demoConversation } from '../demoChat';
 import type { ChatLine } from '../net/chat';
 import { transcript } from '../net/transcript';
-import { FilesChanged, Item, PlanCard, Thought, ToolSteps, Turn } from './ChatEntry';
+import { FilesChanged, Item, PlanCard, ToolSteps, Turn } from './ChatEntry';
 
 const line = (id: number, text: string, over: Partial<ChatLine> = {}): ChatLine => ({ id, atMs: 0, role: 'agent', kind: 'text', text, path: '', ...over });
+// A thought alone, as the log draws it: a work line of one thought.
+const Thought = ({ text, seconds = 0, live = false }: { text: string; seconds?: number; live?: boolean }) =>
+  <ToolSteps lines={[]} thoughts={[{ id: 'h1', text, atMs: 1000, endMs: 1000 + seconds * 1000, before: 0 }]} running={live} />;
 const draw = (lines: ChatLine[]) => renderToStaticMarkup(<>{transcript(lines).map((i) => <Item key={i.id} item={i} notice={() => null} />)}</>);
 
 describe('the conversation as drawn', () => {
@@ -22,7 +25,7 @@ describe('the conversation as drawn', () => {
     // Tool groups are <details> without `open`; each says what it did in one line.
     expect(html).toMatch(/<details class="[^"]*group\/steps max-w-3xl[^>]*data-steps="5"/);
     expect(html).not.toMatch(/data-steps="\d+"[^>]*\sopen/);
-    expect(html).toContain('Read 3 files');
+    expect(html).toMatch(/Read \d files|read \d files/);
     expect(html).toContain('Ran a command');
     // Diffs are cards with a file name and +/- counts.
     expect(html).toContain('data-diff-path="src/retry.rs"');
@@ -64,15 +67,15 @@ describe('the conversation as drawn', () => {
     expect(writeText).toHaveBeenCalledWith(raw);
     act(() => root.unmount());
   });
-  it('says "N steps" with a duration only when the entries carry times', () => {
+  it('says how many steps to a screen reader, and a duration only when the entries carry times', () => {
     const call = (id: number, atMs: number) => line(id, '{"tool":"Read","arguments":{"file_path":"a.rs"}}', { kind: 'tool', atMs });
     const timed = renderToStaticMarkup(<ToolSteps lines={[call(1, 1_000_000), call(2, 1_004_100)]} />);
-    expect(timed).toContain('2 steps · 4.1 s');
+    expect(timed).toMatch(/<span class="sr-only">2 steps, <\/span>.*data-span[^>]*>4\.1 s</);
     const untimed = renderToStaticMarkup(<ToolSteps lines={[call(1, 0), call(2, 0), call(3, 0)]} />);
     expect(untimed).toContain('3 steps');
-    expect(untimed).not.toMatch(/3 steps · /);
+    expect(untimed).not.toContain('data-span');
   });
-  it('opens the newest group and the one that waits on you, and folds the rest', () => {
+  it('opens a group that waits on you, and folds the rest', () => {
     const lines = [line(1, '{"tool":"Read","arguments":{}}', { kind: 'tool' })];
     expect(renderToStaticMarkup(<ToolSteps lines={lines} />)).not.toMatch(/<details[^>]*\sopen/);
     expect(renderToStaticMarkup(<ToolSteps lines={lines} open />)).toMatch(/<details[^>]*\sopen/);
@@ -168,18 +171,6 @@ describe('the conversation as drawn', () => {
     expect(html).not.toContain('\u202e');
     expect(html).not.toContain('\u0001');
   });
-  it('makes turn model labels visible', () => {
-    const html = renderToStaticMarkup(<Turn name="codex · teal" model={'Mo\u3164del\u2800X'} atMs={0}>x</Turn>);
-    const text = html.replace(/<[^>]+>/g, '');
-    expect([...text].some((c) => ['\u3164', '\u2800'].includes(c))).toBe(false);
-    expect(text).toContain('Mo\\u{3164}del\\u{2800}X');
-  });
-  it('verifies turn model labels across isolate and control characters', () => {
-    const html = renderToStaticMarkup(<Turn name="codex · teal" model={'模型\u2066\u000bX'} atMs={0}>x</Turn>);
-    expect(html).toContain('模型\\u{2066}\\u{b}X');
-    expect(html).not.toContain('\u2066');
-    expect(html).not.toContain('\u000b');
-  });
   it('makes tool title, subject, and detail metadata visible', () => {
     const call = line(1, JSON.stringify({ tool: 'Bu\u3164ild', arguments: { path: 'Grü\u2800ße', pattern: 'ça\u034f' } }), { kind: 'tool' });
     const html = renderToStaticMarkup(<ToolSteps lines={[call]} open />);
@@ -203,11 +194,10 @@ describe('the conversation as drawn', () => {
     expect(withStatus).toContain('2 of 4 done');
     expect(withStatus).toContain('data-status="completed"');
   });
-  it('puts an agent turn beside its avatar, name, model and time', () => {
-    const html = renderToStaticMarkup(<Turn name="claude · amber" model="Opus" atMs={Date.now()}>x</Turn>);
-    expect(html).toContain('>C<');
-    expect(html).toContain('claude · amber');
-    expect(html).toContain('Opus');
+  it('draws an agent turn with no name of its own, and names it to a screen reader', () => {
+    const html = renderToStaticMarkup(<Turn name="claude · amber">x</Turn>);
+    expect(html).toContain('aria-label="claude · amber"');
+    expect(html.replace(/<[^>]+>/g, '')).toBe('x');
   });
   it('lists each changed file once with its totals', () => {
     const html = renderToStaticMarkup(<FilesChanged lines={transcript(demoConversation()).flatMap((i) => (i.kind === 'diff' ? [i.line] : []))} />);

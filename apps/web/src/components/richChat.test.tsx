@@ -39,8 +39,8 @@ it.each([0, 12])('renders a chat list starting at %i without renumbering', (star
 
 describe('a tool call with the node\'s data', () => {
   it('shows a status mark for each state, said in words, and nothing without a status (an old node)', () => {
-    for (const [status, word] of [['pending', 'Waiting to start'], ['in_progress', 'Running'], ['completed', 'Done'], ['failed', 'Failed']] as const) {
-      expect(renderToStaticMarkup(<ToolSteps lines={[call(1, { status })]} />), status).toContain(`aria-label="${word}"`);
+    for (const [status, word] of [['pending', 'aria-label="Waiting to start"'], ['in_progress', 'aria-label="Running"'], ['completed', 'class="sr-only">Done<'], ['failed', '>failed<']] as const) {
+      expect(renderToStaticMarkup(<ToolSteps lines={[call(1, { status })]} />), status).toContain(word);
     }
     const old = renderToStaticMarkup(<ToolSteps lines={[call(1)]} />);
     expect(old).not.toContain('role="img"');
@@ -96,10 +96,10 @@ describe('a tool call with the node\'s data', () => {
     for (const shown of ['模型\\u{2066}', 'ça\\u{e000}\\u{1}']) expect(html).toContain(shown);
     expect([...html].filter((c) => ['\u2066', '\ue000', '\u0001'].includes(c))).toEqual([]);
   });
-  it('opens a group with a failed call, folded or not, and says so; a spinner follows the calls themselves', () => {
+  it('says a failed call on its line and opens nothing; a spinner follows the calls themselves', () => {
     const html = renderToStaticMarkup(<ToolSteps lines={[call(1, { status: 'failed' })]} flag="call-failed" />);
-    expect(html).toMatch(/<details[^>]*\sopen/);
-    // ADR-0138: the header says it with a red pill that counts the failed calls.
+    expect(html).not.toMatch(/<details[^>]*\sopen/);
+    // ADR-0138 Amendment A: the line counts the failed calls in red words.
     expect(html).toMatch(/data-failed-pill[^>]*>.*1 failed/);
     // A failed group whose calls carry no status (an older node) still says it in words.
     expect(renderToStaticMarkup(<ToolSteps lines={[call(1, {})]} flag="call-failed" />)).toContain('A step failed');
@@ -110,17 +110,16 @@ describe('a tool call with the node\'s data', () => {
     act(() => root.render(<ToolSteps lines={[call(1, { status: 'in_progress' })]} />));
     expect(host.innerHTML).toContain('aria-label="Running"');
     act(() => root.render(<ToolSteps lines={[call(1, { status: 'completed' })]} />));
-    expect(host.innerHTML).toContain('aria-label="Done"');
+    expect(host.querySelector('[data-status="completed"]')).not.toBeNull();
     expect(host.innerHTML).not.toContain('aria-label="Running"');
   });
 });
 
 describe('thinking, the plan, permission records and waiting prompts', () => {
-  it('draws thinking folded as "Thought for N s", dashed, as plain text; "Thinking…" while it goes on', () => {
+  it('draws thinking folded as "Thought for N s", as plain text; "Thinking…" while it goes on', () => {
     const lines = [L(1, { kind: 'thought', atMs: 10_000, text: '<b>x</b>' }), L(2, { atMs: 19_000 })];
     const html = draw(lines);
     expect(html).toContain('Thought for 9.0 s');
-    expect(html).toContain('border-dashed');
     expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
     expect(html).not.toMatch(/<details[^>]*\sopen/);
     const live = renderToStaticMarkup(<Item item={transcript([L(1, { kind: 'thought', atMs: 5000 })])[1] as never} running notice={() => null} />);
@@ -158,7 +157,7 @@ describe('thinking, the plan, permission records and waiting prompts', () => {
   });
   it('the demo conversation of the design exercises all of it without throwing', () => {
     const html = draw(demoRichConversation());
-    for (const word of ['Thought for', 'Asked for permission', '2 of 4 done', 'Failed']) expect(html).toContain(word);
+    for (const word of ['Thought for', 'Asked for permission', '2 of 4 done', '1 failed']) expect(html).toContain(word);
   });
 });
 
@@ -541,8 +540,7 @@ describe('updates in place on the screen', () => {
     s.push([call(2, { status: 'in_progress', output: 'a' })]);
     s.push([call(2, { status: 'completed', output: 'a\nb', startedMs: 1000, endedMs: 2000 })]);
     expect(host.querySelectorAll('[data-steps]')).toHaveLength(1);
-    expect(host.querySelectorAll('[data-status]').length).toBeGreaterThan(0);
-    expect(host.innerHTML).toContain('aria-label="Done"');
+    expect(host.querySelectorAll('[data-status="completed"]')).toHaveLength(1);
     expect(top).toBe(900); // still at the tail
   });
   it('a reader who scrolled up is not moved and gets no "new" count for an update that adds nothing', () => {
@@ -560,11 +558,11 @@ describe('updates in place on the screen', () => {
     s.push([L(8, { role: 'user' })]);
     expect(host.textContent).toContain('1 new');
   });
-  it('a failed call opens its group on the screen, and a group before a request that waits opens too', () => {
+  it('a group before a request that waits opens on the screen, and one with only a failed call stays folded', () => {
     mount([call(1, { status: 'failed' }), L(2, { kind: 'text', text: 'between' }), call(3, { status: 'in_progress' }), L(4, { kind: 'permission', text: 'x', outcome: 'pending', approvalId: 'ap' }), call(5, { status: 'completed' })], agent({ state: 'working' }));
     const groups = [...host.querySelectorAll<HTMLElement>('[data-steps]')];
     expect(groups.map((g) => g.dataset.flag)).toEqual(['call-failed', 'needs-you', undefined]);
-    expect(groups.slice(0, 2).every((g) => g.hasAttribute('open'))).toBe(true);
+    expect(groups.map((g) => g.hasAttribute('open'))).toEqual([false, true, false]);
   });
   it('"Show the request" takes the reader to the pinned bar and answers nothing', () => {
     mount([call(1, { status: 'in_progress' }), L(2, { kind: 'permission', text: 'x', outcome: 'pending', approvalId: 'ap' })], agent({ state: 'working' }));
@@ -874,13 +872,10 @@ describe('words', () => {
 // Redesign PR 12: the turn's avatar is the agent's own (its colour and kind, as on its tile), the person's bubble is the accent tint and a
 // request that waits is the needs tint (two low-chroma tints that sit together).
 describe('the chat look', () => {
-  it("draws each turn beside the agent's avatar in its own colour, with its kind's mark", () => {
+  it("draws a turn in the reading column with no avatar, and names it to a screen reader", () => {
     mount([L(1, { role: 'user', text: 'go' }), L(2, { text: 'done' })], agent({ name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)' }));
-    const avatar = host.querySelector<HTMLElement>('[data-turn] .kit-avatar')!;
-    expect(avatar).not.toBeNull();
-    expect(avatar.style.getPropertyValue('--avatar')).toBe('var(--agent-teal)');
-    expect(avatar.querySelector('.kit-avatar__icon')).not.toBeNull(); // its kind's mark
-    expect(avatar.getAttribute('aria-hidden')).toBe('true'); // the turn already says the name
+    expect(host.querySelector('[data-turn] .kit-avatar')).toBeNull();
+    expect(host.querySelector('[data-turn]')?.getAttribute('aria-label')).toBe('codex · teal');
   });
   it('tints the bubble with the accent and a pending request with the needs tint', () => {
     const html = draw([L(1, { role: 'user', text: 'go' }), L(2, { kind: 'permission', text: 'run_command', approvalId: 'ap', outcome: 'pending' })]);
@@ -917,10 +912,8 @@ describe("a step's words, not its tool's name", () => {
     // Opened, each call names its tool beside its arguments.
     const names = [...host.querySelectorAll('[data-tool-name] dd')].map((d) => d.textContent);
     expect(names).toEqual(['Bash', 'exec_command', 'exec', 'update_plan', 'bash']);
-    // The group's line ends on what the last call was about, never on a tool's name or a line of code.
-    const head = host.querySelector('summary')?.textContent ?? '';
-    expect(head).toContain('git status');
-    expect(head).not.toMatch(/— (bash|exec)\b/);
+    // The work line never says a tool's name.
+    expect(host.querySelector('summary')?.textContent).not.toMatch(/bash|exec/i);
   });
 
   it('says a whole file written with no change to show is "Wrote" with its length, and an overwrite with its change is an edit (t-5520)', () => {
@@ -935,13 +928,13 @@ describe("a step's words, not its tool's name", () => {
     expect(shown[0]).toMatch(/^Wrote \/w\/ NOTES\.md · 3 lines/);
     expect(shown[1]).toMatch(/^Edited \/w\/ NOTES\.md/);
     expect(shown[1]).not.toContain('lines');
-    expect(shown[2]).toMatch(/· 1 line$/);
-    expect(shown[3]).toMatch(/^Edited \/w\/ a\.rs$/);
+    expect(shown[2]).toMatch(/· 1 line Done$/);
+    expect(shown[3]).toMatch(/^Edited \/w\/ a\.rs Done$/);
     expect(host.querySelectorAll('[data-wrote-lines]')).toHaveLength(2);
     expect(host.querySelector('[data-diff-path="/w/NOTES.md"]')?.textContent).toContain('two');
   });
 
-  it('names every kind on the group\'s line where the card is wide, and says the last step only while the rows are folded', () => {
+  it('names every kind on the work line in one sentence, in the order each first happened', () => {
     act(() => root.render(<ToolSteps lines={[
       step(1, 'Grep', { pattern: 'connect', path: 'src' }, { callKind: 'search' }),
       step(2, 'Read', { file_path: 'src/a.rs' }, { callKind: 'read' }),
@@ -950,15 +943,7 @@ describe("a step's words, not its tool's name", () => {
       step(5, 'Bash', { command: 'cargo test -p auth' }, { callKind: 'run' }),
     ]} />));
     const kinds = host.querySelector('[data-kinds]') as HTMLElement;
-    expect(kinds.textContent).toContain('Searched once · Read a file · Ran 2 commands · Edited a file');
-    // The fourth kind gives way on a narrow card, where "+1" counts it instead.
-    const fourth = [...kinds.querySelectorAll('span')].find((e) => e.textContent === ' · Edited a file');
-    expect(fourth?.className).toContain('@max-[36rem]/steps:hidden');
-    const plus = [...kinds.querySelectorAll('span')].find((e) => e.textContent === ' · +1');
-    expect(plus?.className).toMatch(/(^| )hidden( |$)/);
-    // The last step's subject ends the line while the group is folded; opened, its row says it.
-    expect(kinds.querySelector('[data-last]')?.textContent).toBe(' — cargo test -p auth');
-    expect(kinds.querySelector('[data-last]')?.className).toContain('group-open/steps:hidden');
+    expect(kinds.textContent).toBe('Searched once, read a file, ran 2 commands, edited a file');
   });
 
   it('keeps an agent\'s own title, and a bare name when nothing else says what the call was', () => {

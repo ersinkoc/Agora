@@ -10,14 +10,18 @@ import { toolView, type ToolAction } from './tool';
 export type TranscriptItem =
   | { kind: 'date'; id: string; atMs: number }
   | { kind: 'user'; id: string; line: ChatLine }
-  | { kind: 'reply'; id: string; text: string; atMs: number }
+  // `endMs` is when its last chunk came, for how long a turn took.
+  | { kind: 'reply'; id: string; text: string; atMs: number; endMs?: number }
   // ADR-0090: what the agent thought (chunks joined like a reply); `endMs` is when the next thing happened, so "Thought for N s".
   | { kind: 'thought'; id: string; text: string; atMs: number; endMs: number }
   | { kind: 'permission'; id: string; line: ChatLine }
-  | { kind: 'steps'; id: string; lines: ChatLine[] }
+  // `thoughts` (t-16001, `workLines`): what the agent thought between these calls, each before the call at its index.
+  | { kind: 'steps'; id: string; lines: ChatLine[]; thoughts?: readonly WorkThought[] }
   | { kind: 'plan'; id: string; line: ChatLine; latest: boolean }
   | { kind: 'diff'; id: string; line: ChatLine }
   | { kind: 'notice'; id: string; line: ChatLine };
+
+export interface WorkThought { id: string; text: string; atMs: number; endMs: number; before: number }
 
 // #908 (RM-44): the order a person reads. The node numbers entries as they arrive, so a prompt that waited behind a turn has a smaller
 // id than the answers of the turn before it; when it is sent its entry comes again with the time it went (`at_ms` is when an entry's
@@ -81,7 +85,7 @@ export function transcript(held: readonly ChatLine[]): TranscriptItem[] {
       }
       default:
         // The adapter sends what the agent says in chunks; they are one message, so the reply grows in place instead of stacking.
-        if (prev?.kind === 'reply') prev.text += l.text; else out.push({ kind: 'reply', id: `r${l.id}`, text: l.text, atMs: l.atMs });
+        if (prev?.kind === 'reply') { prev.text += l.text; prev.endMs = Math.max(prev.endMs ?? 0, l.atMs); } else out.push({ kind: 'reply', id: `r${l.id}`, text: l.text, atMs: l.atMs });
     }
   });
   return out;

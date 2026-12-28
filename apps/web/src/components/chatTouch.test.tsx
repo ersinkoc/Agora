@@ -4,6 +4,8 @@
 // and those rules are in the coarse-pointer block only (a mouse keeps the dense size). `scripts/e2e-chat-touch.mjs` measures the real
 // hit areas in Chromium at 390 × 844.
 import { readFileSync } from 'node:fs';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
@@ -13,6 +15,7 @@ import { transcript } from '../net/transcript';
 import { FilesChanged, Item } from './ChatEntry';
 import { readStyles, touchRules } from '../design/readStyles';
 
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const css = readStyles();
 const { coarse, rest: outside } = touchRules(css);
 
@@ -83,10 +86,9 @@ describe('#1073: a 44 px hit area for every control in a chat entry on a touch s
       expect(chip.classList.contains('h-6'), name(chip)).toBe(true);
       expect([...chip.classList].some((c) => c.startsWith('pointer-coarse:')), name(chip)).toBe(false);
     }
-    // Their rows sit far enough apart that two targets never overlap: 1.5rem chips, 1.25rem between rows on touch, and 0.75rem to the
-    // Review button when it wraps under them (a chip's target reaches 10 px past it).
+    // Their rows sit far enough apart that two targets never overlap: 1.5rem names, 1.25rem between rows on touch, Review among them.
     expect(host.querySelector('[data-files-changed] ul')?.classList.contains('pointer-coarse:gap-y-5')).toBe(true);
-    expect(host.querySelector('[data-files-changed]')?.classList.contains('pointer-coarse:gap-y-3')).toBe(true);
+    expect(host.querySelector('[data-files-changed]')?.classList.contains('pointer-coarse:gap-y-5')).toBe(true);
     const link = [...host.querySelectorAll<HTMLElement>('a[href]')].find((a) => a.textContent === 'redirect notes');
     expect(link?.classList.contains('tap-inline')).toBe(true);
     // Its words are in the span the rule raises, and the entry keeps that order to itself.
@@ -94,18 +96,35 @@ describe('#1073: a 44 px hit area for every control in a chat entry on a touch s
     expect(link?.closest('[data-role=agent]')?.classList.contains('isolate')).toBe(true);
   });
 
-  it('a reply\'s Copy sits under the reply on touch, in its meta row beside its time, never over a code block\'s own Copy', () => {
-    const host = drawn(demoConversation());
-    const copy = host.querySelector<HTMLElement>('[data-role=agent] > button');
-    expect(copy?.getAttribute('aria-label')).toBe('Copy reply');
-    expect(copy?.classList.contains('absolute')).toBe(true); // with a mouse: over the top corner, shown on hover
-    expect(copy?.classList.contains('pointer-coarse:hidden')).toBe(true);
-    // On touch (t-11614 F13): the reply's own row under it, end-aligned, its time then Copy; with a mouse the row is not drawn.
-    const foot = host.querySelector<HTMLElement>('[data-role=agent] > [data-reply-foot]');
-    expect(foot?.classList.contains('hidden')).toBe(true);
-    expect(foot?.classList.contains('pointer-coarse:flex')).toBe(true);
-    expect(foot?.classList.contains('justify-end')).toBe(true);
-    expect(foot?.lastElementChild?.getAttribute('aria-label')).toBe('Copy reply');
-    expect(foot?.firstElementChild?.textContent).toMatch(/\d{1,2}:\d{2}/);
+  it('a message\'s foot holds Copy, then its time: on hover with a mouse, on a press with a finger, always there for a screen reader', () => {
+    const coarseWas = window.matchMedia;
+    let coarseNow = true;
+    window.matchMedia = ((q: string) => ({ matches: q === '(pointer: coarse)' && coarseNow, media: q, addEventListener() {}, removeEventListener() {} })) as never;
+    const host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    act(() => root.render(<>{transcript(demoConversation()).map((i) => <Item key={i.id} item={i} notice={() => null} />)}</>));
+    for (const [message, foot, words] of [['[data-role=agent]', '[data-reply-foot]', 'Copy reply'], ['[data-role=user]', '[data-user-foot] > div', 'Copy message']] as const) {
+      const el = host.querySelector<HTMLElement>(message) as HTMLElement;
+      const row = (el.querySelector(foot) ?? el.parentElement?.querySelector(foot)) as HTMLElement;
+      expect(row.firstElementChild?.getAttribute('aria-label')).toBe(words);
+      expect(row.lastElementChild?.textContent).toMatch(/\d{1,2}:\d{2}/);
+      // Not drawn on touch until the message is pressed, but never out of a screen reader's reach; another press puts it away.
+      expect(row.classList.contains('pointer-coarse:sr-only')).toBe(true);
+      act(() => el.click());
+      expect(row.classList.contains('pointer-coarse:sr-only')).toBe(false);
+      expect(row.classList.contains('pointer-coarse:h-11')).toBe(true);
+      act(() => (row.firstElementChild as HTMLElement).click()); // Copy itself is not such a press
+      expect(row.classList.contains('pointer-coarse:sr-only')).toBe(false);
+      act(() => el.click());
+      expect(row.classList.contains('pointer-coarse:sr-only')).toBe(true);
+      // With a mouse a press on the words does nothing: the row comes with the pointer.
+      coarseNow = false;
+      act(() => el.click());
+      expect(row.classList.contains('pointer-coarse:sr-only')).toBe(true);
+      expect(row.classList.contains('group-hover/msg:opacity-100')).toBe(true);
+      expect(row.classList.contains('focus-within:opacity-100')).toBe(true);
+      coarseNow = true;
+    }
+    act(() => root.unmount()); host.remove(); window.matchMedia = coarseWas;
   });
 });

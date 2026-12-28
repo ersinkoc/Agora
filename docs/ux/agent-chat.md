@@ -1,6 +1,8 @@
 # Proposal: the agent chat view, a polish pass (t-11614)
 
 Status: **Design GO** by agent-272 (2026-12-20) with the answers and conditions folded in below; slices 1 (the composer), 2 (the header), 3 (the log) and 4 (the plan strip and the empty state) are built.
+The log has a new look since 2026-12-28 (t-16001, the maintainer's "konuşma evet"): turns without avatars, one work line per group of steps and
+the changed files at each turn's end. How it is now is in [main-window.md](main-window.md); this page keeps the design before it.
 Was: **Proposed**, design first. The request (the maintainer, 2026-12-19): "our ACP client chat screen is bad,
 the input area etc., when will it be polished?" Readers: the design reader (agent-272) and the leader (agent-224), then the maintainer for
 the before → now list in section 5. It covers the chat of an ACP agent (`PromptBox.tsx`, `ChatEntry.tsx`) and the same view for a

@@ -3698,11 +3698,20 @@ activity-other = Working on { $path }
 activity-other-none = Using a tool
 activity-tool = Using { $tool }
 activity-step = { $step }
+# "3 files", before their names in a row of finished reads.
+chat-read-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
 chat-steps-count = { $count ->
     [one] 1 step
    *[other] { $count } steps
 }
-chat-steps-open = Show the steps
+chat-files-all = { $count ->
+    [one] 1 file changed in this conversation
+   *[other] { $count } files changed in this conversation
+}
+chat-open-changes = Open in Changes
 chat-files-title = { $count ->
     [one] 1 file changed
    *[other] { $count } files changed
@@ -3786,6 +3795,8 @@ usage-total-tokens = { $count ->
 chat-steps-needs-you = Waiting for you
 chat-steps-failed = Ended with an error
 prompt-closed = This agent has ended, so it cannot take a request.
+# Under the last words of a finished turn.
+chat-turn-took = took { $time }
 chat-thought-for = Thought for { $time }
 chat-plan-progress = { $done } of { $total } done
 # The plan strip's name for a screen reader (t-11614 F10): what pressing it does, then the progress and the step in hand.
@@ -3894,6 +3905,12 @@ tool-wrote-lines = { $count ->
         [one] { $count } line
        *[other] { $count } lines
     }
+# One step's own word when its call failed, and how many changes a folded work line holds that are not shown under it.
+chat-step-failed = failed
+chat-steps-changes-inside = { $count ->
+    [one] 1 change inside
+   *[other] { $count } changes inside
+}
 # ADR-0138: the pill in a step group's header when calls in it failed.
 chat-steps-failed-pill = { $count } failed
 chat-steps-call-failed = { $count ->

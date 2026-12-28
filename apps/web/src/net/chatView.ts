@@ -1,4 +1,4 @@
-import type { TranscriptItem } from './transcript';
+import type { TranscriptItem, WorkThought } from './transcript';
 import type { CallStatus, ChatLine } from './chat';
 import { toolView, type ToolAction } from './tool';
 
@@ -13,7 +13,10 @@ export type Row = Exclude<TranscriptItem, TurnItem> | { kind: 'turn'; id: string
 export function atOf(item: TranscriptItem): number {
   switch (item.kind) {
     case 'date': case 'reply': case 'thought': return item.atMs;
-    case 'steps': return item.lines.find((l) => l.atMs > 0)?.atMs ?? 0;
+    case 'steps': {
+      const times = [...item.lines, ...(item.thoughts ?? [])].map((x) => x.atMs).filter((ms) => ms > 0);
+      return times.length ? Math.min(...times) : 0;
+    }
     default: return item.line.atMs;
   }
 }
@@ -30,6 +33,45 @@ export function groupTurns(items: readonly TranscriptItem[]): Row[] {
     } else out.push({ kind: 'turn', id: `t${item.id}`, items: [item], atMs: atOf(item) });
   }
   return out;
+}
+
+/** t-16001: what the agent thought and the calls around it are one work line: thoughts and calls in a row become one item, which keeps the
+ *  id it began with, so a fold the reader opened stays theirs while it grows. */
+export function workLines(items: readonly TranscriptItem[]): TranscriptItem[] {
+  const out: TranscriptItem[] = [];
+  for (const item of items) {
+    if (item.kind !== 'steps' && item.kind !== 'thought') { out.push(item); continue; }
+    const prev = out[out.length - 1];
+    const had = prev?.kind === 'steps' ? prev : undefined;
+    const before = had?.lines.length ?? 0;
+    const thoughts: WorkThought[] = item.kind === 'thought'
+      ? [{ id: item.id, text: item.text, atMs: item.atMs, endMs: item.endMs, before }]
+      : (item.thoughts ?? []).map((x) => ({ ...x, before: x.before + before }));
+    const lines = item.kind === 'steps' ? item.lines : [];
+    if (!had) { out.push({ kind: 'steps', id: item.id, lines, ...(thoughts.length ? { thoughts } : {}) }); continue; }
+    const all = [...(had.thoughts ?? []), ...thoughts];
+    out[out.length - 1] = { kind: 'steps', id: had.id, lines: lines.length ? [...had.lines, ...lines] : had.lines, ...(all.length ? { thoughts: all } : {}) };
+  }
+  return out;
+}
+
+/** t-16001: how long a finished turn took, from the message that began it to the last thing it did, when the entries carry times. */
+export function turnMs(startMs: number, items: readonly TurnItem[]): number | undefined {
+  let end = 0;
+  for (const i of items) {
+    if (i.kind === 'reply') end = Math.max(end, i.endMs ?? 0, i.atMs);
+    else if (i.kind === 'thought') end = Math.max(end, i.endMs);
+    else if (i.kind === 'steps') { for (const l of i.lines) end = Math.max(end, l.atMs); for (const x of i.thoughts ?? []) end = Math.max(end, x.endMs); }
+    else end = Math.max(end, i.line.atMs);
+  }
+  return startMs > 0 && end - startMs >= 1000 ? end - startMs : undefined;
+}
+
+/** t-16001: the changes of a work line that stand in sight under it, as cards. With more than this many they stay in their steps' rows. */
+export const CARDS_IN_SIGHT = 3;
+export function changesInSight(lines: readonly ChatLine[], attached: ReadonlyMap<number, ChatLine>): ChatLine[] {
+  const diffs = lines.flatMap((l) => { const d = attached.get(l.id); return d ? [d] : []; });
+  return diffs.length <= CARDS_IN_SIGHT ? diffs : [];
 }
 
 /** ADR-0138: the colour a tool step is drawn in (its round icon and its segment of the group's strip): its kind's, or the red when the
@@ -50,8 +92,9 @@ export function stepColour(action: ToolAction, status?: CallStatus): StepColour 
 /** One row of a step group: a call of its own, or consecutive reads folded into one row ("Read 3 files"). */
 export type StepRow<T> = { kind: 'one'; item: T } | { kind: 'reads'; items: T[] };
 /** ADR-0138: two or more reads in a row that finished (or whose node sends no status) are one row; each stays reachable inside it. A read
- * that failed, still runs, waits, or carries a diff breaks the run and keeps its own row, so a red or waiting step is never hidden. */
-export function foldReads<T extends { action: ToolAction; line: Pick<ChatLine, 'status'>; diff?: unknown }>(items: readonly T[]): StepRow<T>[] {
+ * that failed, still runs, waits, or carries a diff breaks the run and keeps its own row, so a red or waiting step is never hidden. So does
+ * one the reader opened (`kept`): it is not taken from under their eyes when the next read ends (t-16001). */
+export function foldReads<T extends { action: ToolAction; line: Pick<ChatLine, 'status'>; diff?: unknown }>(items: readonly T[], kept?: (item: T) => boolean): StepRow<T>[] {
   const out: StepRow<T>[] = [];
   let run: T[] = [];
   const flush = () => {
@@ -60,7 +103,7 @@ export function foldReads<T extends { action: ToolAction; line: Pick<ChatLine, '
     run = [];
   };
   for (const item of items) {
-    const folds = item.action === 'read' && (item.line.status === undefined || item.line.status === 'completed') && !item.diff;
+    const folds = item.action === 'read' && (item.line.status === undefined || item.line.status === 'completed') && !item.diff && !kept?.(item);
     if (folds) { run.push(item); continue; }
     flush();
     out.push({ kind: 'one', item });

@@ -68,10 +68,10 @@ try {
   await say('rich');
   // Wait for what only the finished turn shows: `text=done` also matched the plan header's "0 of 2 done", drawn with the plan's first update
   // (a race mac lost on macOS: the check below then read "0 of 2 done").
-  await page.waitForFunction(() => document.querySelector('[data-plan] [data-status=completed]') && document.querySelector('[data-steps] [role=img][aria-label="Done"]'), null, { timeout: 30000 });
-  check((await page.locator('[data-thought]').count()) === 1, 'thinking is one folded block');
+  await page.waitForFunction(() => document.querySelector('[data-plan] [data-status=completed]') && document.querySelector('[data-steps] [data-status=completed]'), null, { timeout: 30000 });
+  check((await page.locator('[data-thought]').count()) === 1, 'thinking is one step of the work line');
   check((await page.locator('[data-steps]').count()) === 1 && (await page.locator('[data-steps] details, [data-steps] [data-status]').count()) === 1, 'a call that changed three times is one row');
-  check((await page.locator('[data-steps] [role=img][aria-label="Done"]').count()) === 1, 'and shows a done mark');
+  check((await page.locator('[data-steps] [data-status=completed]').count()) === 1, 'and reads as done');
   check((await page.locator('[data-plan] [data-status=completed]').count()) === 1 && (await page.locator('[data-plan] [aria-current=step]').count()) === 1, 'the plan ticks a done step and marks the one in hand');
 
   // A turn that runs: Stop turn is offered; a prompt sent meanwhile waits; dropping the queue asks first.
@@ -118,7 +118,7 @@ try {
   await waited('the answer to "queued two"', page.waitForFunction(() => /queued two/.test([...document.querySelectorAll('[data-role=agent]')].pop()?.textContent ?? ''), null, { timeout: 15000 }));
   check(await gone(stopTurn), 'and the agent is idle');
   // "Stopped" shows once the agent has been out of its turn for a moment (the call's last update may still be on its way).
-  await waited('a call that reads "Stopped"', page.locator('[data-steps] [role=img][aria-label="Stopped"]').first().waitFor({ timeout: 10000 }));
+  await waited('a call that reads "Stopped"', page.locator('[data-steps] [role=img][aria-label="Stopped"]').first().waitFor({ state: 'attached', timeout: 10000 }));
   check((await page.locator('[role=img][aria-label="Running"]').count()) === 0, 'no call is still shown running after Stop turn');
   check((await page.locator('[data-steps] [role=img][aria-label="Stopped"]').count()) >= 1, 'the stopped call reads "Stopped"');
   check((await page.getByText('Waiting for this turn to end.').count()) === 0, 'the composer no longer says it waits for the turn');

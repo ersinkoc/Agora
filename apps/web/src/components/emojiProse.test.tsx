@@ -8,7 +8,7 @@ import type { ChatLine } from '../net/chat';
 import type { BoardModel, BoardTaskModel, MessageModel } from '../net/view';
 import { homeReviewItem } from '../net/homeQueue';
 import { homeItemLabel } from '../shell/HomeQueue';
-import { Item, Thought, UserText } from './ChatEntry';
+import { Item, UserText, ToolSteps } from './ChatEntry';
 import { transcript } from '../net/transcript';
 import { BoardColumns } from './BoardView';
 import { plainProse } from './boardColumns';
@@ -58,7 +58,7 @@ describe('an emoji is whole and any other hidden character shows as its code', (
     expect(html.textContent).toContain('ok \u2714\\u{fe0f}');
   });
   it('in what the person wrote', () => { expect(words(renderToStaticMarkup(<UserText line={line(TEXT)} />)).textContent).toContain(SHOWN); });
-  it('in an agent\'s thought', () => { expect(drawn(<Thought text={TEXT} live />)).toContain(SHOWN); });
+  it('in an agent\'s thought', () => { expect(drawn(<ToolSteps lines={[]} thoughts={[{ id: 'h1', text: TEXT, atMs: 0, endMs: 0, before: 0 }]} running />)).toContain(SHOWN); });
   it('in a Team chat message, as it is drawn and as it is searched', () => {
     const p = parseMailboxMessage({ id: 'm-1', from: 'a', to: '#project', body: TEXT, atMs: 1 } as unknown as MessageModel);
     expect(JSON.stringify(p)).toContain(JSON.stringify(SHOWN).slice(1, -1));

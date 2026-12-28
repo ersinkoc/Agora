@@ -38,8 +38,9 @@ describe('your message (F8)', () => {
     expect(waiting.querySelector('[data-role="user"]')?.getAttribute('data-queued')).toBe('waiting');
     expect(waiting.querySelector('[data-role="user"]')?.className).toContain('border-dashed');
     expect(waiting.querySelector('[data-user-foot] .ide-chip')?.textContent).toBe('Waiting');
-    // Copy leads the row, so the time is its last item and ends where the bubble ends.
-    expect(waiting.querySelector('[data-user-foot]')?.firstElementChild?.getAttribute('aria-label')).toBe('Copy message');
+    // Copy leads the time; the state is outside that part, so it is in sight without a pointer on the message.
+    expect(waiting.querySelector('[data-user-foot] .ide-chip')?.closest('[class*=opacity-0]')).toBeNull();
+    expect(waiting.querySelector('[data-user-foot] > div')?.firstElementChild?.getAttribute('aria-label')).toBe('Copy message');
     const dropped = dom(renderToStaticMarkup(<UserText line={line(3, 'next')} state="not-sent" />));
     expect(dropped.querySelector('[data-user-foot] .ide-chip')?.textContent).toBe('Not sent');
   });
@@ -98,20 +99,20 @@ describe('a group that still runs (F9)', () => {
 
   it('says the calls that run in the present tense and the finished ones in the past', () => {
     expect(kinds([tool(1, 'run', 'in_progress')])).toBe('Running a command');
-    expect(kinds([tool(1, 'read', 'completed'), tool(2, 'read', 'completed'), tool(3, 'run', 'in_progress')])).toBe('Read 2 files · Running a command');
-    expect(kinds([tool(1, 'run', 'completed'), tool(2, 'run', 'completed'), tool(3, 'run', 'in_progress')])).toBe('Ran 2 commands · Running a command');
+    expect(kinds([tool(1, 'read', 'completed'), tool(2, 'read', 'completed'), tool(3, 'run', 'in_progress')])).toBe('Read 2 files, running a command');
+    expect(kinds([tool(1, 'run', 'completed'), tool(2, 'run', 'completed'), tool(3, 'run', 'in_progress')])).toBe('Ran 2 commands, running a command');
     expect(kinds([tool(1, 'run', 'completed')])).toBe('Ran a command');
   });
 
   it('never says Running for a group whose turn is over, and with no per-call status only the last call runs', () => {
-    expect(kinds([tool(1, 'read', 'completed'), tool(2, 'run', 'in_progress')], { ended: true })).toBe('Read a file · Ran a command');
-    expect(kinds([tool(1, 'read'), tool(2, 'run')], { running: true })).toBe('Read a file · Running a command');
-    expect(kinds([tool(1, 'read'), tool(2, 'run')])).toBe('Read a file · Ran a command');
+    expect(kinds([tool(1, 'read', 'completed'), tool(2, 'run', 'in_progress')], { ended: true })).toBe('Read a file, ran a command');
+    expect(kinds([tool(1, 'read'), tool(2, 'run')], { running: true })).toBe('Read a file, running a command');
+    expect(kinds([tool(1, 'read'), tool(2, 'run')])).toBe('Read a file, ran a command');
   });
 
   it('uses the Turkish words for what an agent is doing now', () => {
     setLanguage('tr');
-    expect(kinds([tool(1, 'run', 'completed'), tool(2, 'run', 'in_progress')])).toBe('1 komut çalıştırdı · Komut çalışıyor');
+    expect(kinds([tool(1, 'run', 'completed'), tool(2, 'run', 'in_progress')])).toBe('1 komut çalıştırdı, komut çalışıyor');
   });
 });
 

@@ -183,8 +183,8 @@ describe('widget kit colours (ADR-0102)', () => {
   }
 });
 
-// ADR-0138: the colours of a tool step's kind, fixed per scheme like the red. Each icon is drawn in its kind's colour on that colour's soft
-// tint (`.step-icon`), and the strip under a group's header has one segment per step in the same colour.
+// ADR-0138: the colours of a tool step's kind, fixed per scheme like the red. A step is one bar in its kind's
+// colour (`.step-bar`), on its own line and in its work line (Amendment A).
 describe('tool step kind colours (ADR-0138)', () => {
   it('are fixed in tokens.css, held equal in themes/tints.ts, and no theme file can set them', () => {
     const system = block(tokensCss, ':root:not([data-theme])');
@@ -195,7 +195,7 @@ describe('tool step kind colours (ADR-0138)', () => {
       expect(uses(`.step-kind-${k}`, '--step-fg')).toBe(`kind-${k}`);
     }
     expect(uses('.step-kind-failed', '--step-fg')).toBe('danger');
-    expect(uses('.step-icon', 'color')).toBe('step-fg');
+    expect(uses('.step-bar', 'background')).toBe('step-fg');
   });
   it('are not taken from a theme file that names them', () => {
     for (const file of [
@@ -207,11 +207,10 @@ describe('tool step kind colours (ADR-0138)', () => {
     }
   });
   for (const theme of BUILT_IN) {
-    it(`${theme.id}: every kind's icon reaches 3:1 on its own tint, and on every surface (the strip's segments)`, () => {
+    it(`${theme.id}: every kind's bar reaches 3:1 on every surface`, () => {
       const t = theme.tokens;
       for (const k of STEP_KINDS) {
         const fg = KIND[theme.scheme][k];
-        expect(contrast(fg, mix(fg, TINT[theme.scheme], t['surface-1'])), `${theme.id}: ${k} icon on its tint`).toBeGreaterThanOrEqual(3);
         for (const s of SURFACES) expect(contrast(fg, t[s]), `${theme.id}: ${k} on ${s}`).toBeGreaterThanOrEqual(3);
       }
     });

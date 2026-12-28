@@ -299,6 +299,34 @@ describe('a folded group never hides what needs you', () => {
   });
 });
 
+// t-16175: a pane too low for the empty page shows its top, and the first line begins the following whatever the reader did before it.
+describe('an empty conversation in a low pane', () => {
+  it('stands at its top, scrolls as the reader likes, and follows from the first line', () => {
+    let push: (l: ChatLine[], replace?: boolean) => void = () => {};
+    const source: ChatSource = { connect(on) { push = (l, replace = false) => on(l, replace); on([], true); return { close() {} }; } };
+    act(() => root.render(<PromptBox agent={agent()} source={source} send={async () => true} />));
+    const log = host.querySelector<HTMLElement>('[role=log]') as HTMLElement;
+    let top = 0;
+    let height = 400;
+    Object.defineProperty(log, 'scrollHeight', { get: () => height });
+    Object.defineProperty(log, 'clientHeight', { get: () => 150 });
+    Object.defineProperty(log, 'scrollTop', { get: () => top, set: (v: number) => { top = v; } });
+    const scrollTo = (v: number) => act(() => { top = v; log.dispatchEvent(new Event('scroll')); });
+    act(() => push([], true));
+    expect(top).toBe(0);
+    scrollTo(250);
+    scrollTo(60);
+    expect(top).toBe(60); // the reader's place among the starts stays theirs
+    height = 500;
+    act(() => push([user(1)], false));
+    expect(top).toBe(500);
+    height = 700;
+    act(() => push([user(2)], false));
+    expect(top).toBe(700);
+    expect(host.textContent).not.toContain('new)');
+  });
+});
+
 // mac/agent-40 (t-937): the mark where a resumed conversation goes on is a divider, not "Something went wrong"; a real failure still is.
 describe('notices', () => {
   it('draws the resumed mark as a divider and a failed turn as an error', () => {

@@ -4,10 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { ChatLine } from '../net/chat';
-import { ToolSteps } from './ChatEntry';
+import { Item, ToolSteps } from './ChatEntry';
 
-// ADR-0138: how a group of tool calls looks in a chat agent's log. The card's header with its strip, the steps on a timeline with round
-// icons in their kind's colour, finished reads in a row folded into one, paths as a dim folder and a bold file name, and what a failed call
+// ADR-0138: how a group of tool calls looks in a chat agent's log. The work line with a bar per step in its kind's colour,
+// finished reads in a row folded into one, paths as a dim folder and a bold file name, and what a failed call
 // printed open under its row.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,17 +23,17 @@ const draw = (lines: ChatLine[], over: Partial<Parameters<typeof ToolSteps>[0]> 
 const rows = (h: HTMLElement) => [...h.querySelectorAll(':scope > details > ol > li')];
 
 describe('a group of tool calls (ADR-0138)', () => {
-  it('folds finished reads in a row into one row with a chip per file, and opens it to each read', () => {
+  it('folds finished reads in a row into one row that names each file, and opens it to each read', () => {
     const h = draw([read(1, 'src/session/store.ts'), read(2, 'src/session/catalog.ts'), read(3, 'src/doctor.ts'), tool(4, 'execute', { command: 'npm test' }, { callKind: 'run', status: 'completed' })]);
     const list = rows(h);
     expect(list).toHaveLength(2);
     const reads = list[0] as HTMLElement;
     expect(reads.dataset.reads).toBe('3');
-    expect(reads.querySelector('summary')?.textContent).toContain('Read 3 files');
-    expect([...reads.querySelectorAll('summary [data-place]')].map((c) => c.textContent)).toEqual(['store.ts', 'catalog.ts', 'doctor.ts']);
+    expect(reads.querySelector('summary')?.textContent).toContain('Read3 files: store.ts, catalog.ts, doctor.ts');
+    expect(reads.querySelector<HTMLElement>('[data-read-names]')?.title).toBe('src/session/store.ts\nsrc/session/catalog.ts\nsrc/doctor.ts');
     // Each read is still there inside, as its own row with its own mark.
     expect(reads.querySelectorAll(':scope ol > li')).toHaveLength(3);
-    expect(reads.querySelectorAll(':scope ol > li [aria-label="Done"]')).toHaveLength(3);
+    expect(reads.querySelectorAll(':scope ol > li [data-status="completed"]')).toHaveLength(3);
     // The header still counts every call.
     expect(h.querySelector('[data-steps]')?.getAttribute('data-steps')).toBe('4');
   });
@@ -46,7 +46,7 @@ describe('a group of tool calls (ADR-0138)', () => {
     expect(h.querySelectorAll('[data-status]')).toHaveLength(4);
   });
 
-  it('draws one strip segment per call in its kind\'s colour, red for a failed one, and a pill that counts the failed calls', () => {
+  it('draws one bar per call in its kind\'s colour, red for a failed one, and counts the failed calls in words', () => {
     const h = draw([
       read(1, 'a.ts'), read(2, 'b.ts'),
       tool(3, 'grep', { pattern: 'x' }, { callKind: 'search', status: 'completed' }),
@@ -60,8 +60,8 @@ describe('a group of tool calls (ADR-0138)', () => {
       ['step-kind-read', 'step-kind-read', 'step-kind-search', 'step-kind-edit', 'step-kind-failed', 'step-kind-plain'],
     );
     expect(h.querySelector('[data-failed-pill]')?.textContent).toBe('1 failed');
-    // The icons say the same as the strip, and a failed call's icon is the red whatever its kind.
-    expect(rows(h).map((r) => [...(r.querySelector('.step-icon')?.classList ?? [])].find((c) => c.startsWith('step-kind-'))))
+    // Each step's own bar says the same as its work line's, and a failed call's is the red whatever its kind.
+    expect(rows(h).map((r) => [...(r.querySelector('.step-bar')?.classList ?? [])].find((c) => c.startsWith('step-kind-'))))
       .toEqual(['step-kind-read', 'step-kind-search', 'step-kind-edit', 'step-kind-failed', 'step-kind-plain']);
   });
 
@@ -131,5 +131,69 @@ describe('a group of tool calls (ADR-0138)', () => {
   it('keeps a read with a diff, and every row a touch rule, on its own', () => {
     const h = draw([read(1, 'a.ts'), read(2, 'b.ts')]);
     for (const s of h.querySelectorAll('summary')) expect(s.className, s.textContent ?? '').toContain('pointer-coarse:min-h-11');
+  });
+
+  // t-16001 (ADR-0138 Amendment A): what the folded line says, and what opens it.
+  it('says a failure in red words with the last line it printed, and stays folded', () => {
+    const h = draw([read(1, 'a.ts'), tool(2, '`npm test`', { command: 'npm test' }, { callKind: 'run', status: 'failed', output: 'FAIL tests/a.test.ts\nexpected 90 to be 81\n' })], { open: false, flag: 'call-failed' });
+    expect((h.querySelector('[data-steps]') as HTMLDetailsElement).open).toBe(false);
+    expect(h.querySelector('[data-steps] > summary')?.textContent).toContain('Read a file, ran a command, 1 failed');
+    expect(h.querySelector('[data-last-failed]')?.textContent).toBe('expected 90 to be 81');
+    expect(rows(h)[1]?.querySelector('[data-step-failed]')?.textContent).toBe('failed');
+    // Once another call has finished, the failure is counted but no longer quoted.
+    const after = draw([tool(2, '`npm test`', { command: 'npm test' }, { callKind: 'run', status: 'failed', output: 'x' }), read(3, 'b.ts')], { open: false });
+    expect(after.querySelector('[data-last-failed]')).toBeNull();
+    expect(after.querySelector('[data-failed-pill]')?.textContent).toBe('1 failed');
+  });
+
+  it('draws the step that runs now in the live line, and a line the reader opened stays open when it ends', () => {
+    const running = tool(2, '`npm test`', { command: 'npm test' }, { callKind: 'run', status: 'in_progress', output: 'RUN\n  one passed\n' });
+    let h = draw([read(1, 'a.ts'), running], { open: false, live: true, running: true });
+    const line = h.querySelector('[data-live-step]');
+    expect(line?.textContent).toContain('Running a command');
+    expect(line?.textContent).toContain('npm test');
+    expect(line?.textContent).toContain('one passed');
+    expect(h.querySelector('[data-kinds]')?.textContent).toBe('Read a file');
+    expect(h.querySelectorAll('[data-strip] > *')).toHaveLength(1); // a finished step each; the running one has the ring
+    const fold = h.querySelector('[data-steps]') as HTMLDetailsElement;
+    act(() => { fold.open = true; });
+    h = draw([read(1, 'a.ts'), { ...running, status: 'completed' }], { open: false, live: true, running: true });
+    expect(h.querySelector('[data-steps]')).toBe(fold);
+    expect(fold.open).toBe(true);
+    expect(h.querySelector('[data-live-step]')).toBeNull();
+    expect(h.querySelector('[data-kinds]')?.textContent).toBe('Read a file, ran a command');
+  });
+
+  it('leaves a read the reader opened where it is when the next read ends', () => {
+    let h = draw([read(1, 'a.ts'), { ...read(2, 'b.ts'), status: 'in_progress' }], { running: true });
+    const one = rows(h)[0]!.querySelector('details') as HTMLDetailsElement;
+    act(() => { one.open = true; one.dispatchEvent(new Event('toggle')); });
+    h = draw([read(1, 'a.ts'), read(2, 'b.ts')], { running: true });
+    expect(rows(h)[0]!.querySelector('details')).toBe(one);
+    expect(one.open).toBe(true);
+    expect(h.querySelector('[data-read-names]')).toBeNull();
+  });
+
+  it('puts a thought among the steps, before the call it led to', () => {
+    const h = draw([read(1, 'a.ts'), read(2, 'b.ts')], { thoughts: [{ id: 'h9', text: '<b>why</b>', atMs: 1000, endMs: 6000, before: 1 }] });
+    expect(rows(h).map((r) => (r.hasAttribute('data-thought') ? 'thought' : 'step'))).toEqual(['step', 'thought', 'step']);
+    expect(rows(h)[1]?.textContent).toContain('5.0 s');
+    expect(rows(h)[1]?.textContent).toContain('<b>why</b>');
+    expect(h.querySelector('[data-kinds]')?.textContent).toBe('Thought, read 2 files');
+  });
+
+  it('keeps the changes of a line that made more than three among its steps, and says how many are inside', () => {
+    const edit = (id: number) => tool(id, `Edit ${id}.ts`, { file_path: `${id}.ts` }, { callKind: 'edit', status: 'completed' });
+    const change = (id: number): ChatLine => ({ id: id + 100, atMs: 0, role: 'agent', kind: 'diff', text: '@@ -1 +1 @@\n-a\n+b\n', path: `${id}.ts` });
+    const show = (ids: number[]) => {
+      act(() => root.render(<Item key={ids.length} item={{ kind: 'steps', id: 's', lines: ids.map(edit) }} diffs={new Map(ids.map((id) => [id, change(id)]))} notice={() => null} />));
+      return host;
+    };
+    expect(show([1, 2, 3]).querySelectorAll('[data-diff-card]')).toHaveLength(3);
+    expect(host.querySelector('[data-changes-inside]')).toBeNull();
+    expect(host.querySelectorAll('ol [data-diff-path]')).toHaveLength(0);
+    expect(show([1, 2, 3, 4]).querySelectorAll('[data-diff-card]')).toHaveLength(0);
+    expect(host.querySelector('[data-changes-inside]')?.textContent).toBe('4 changes inside');
+    expect(host.querySelectorAll('ol [data-diff-path]')).toHaveLength(4);
   });
 });

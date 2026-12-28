@@ -3496,8 +3496,11 @@ activity-other = { $path } üzerinde çalışıyor
 activity-other-none = Bir araç kullanıyor
 activity-tool = { $tool } kullanıyor
 activity-step = { $step }
+# Biten okumaların satırında, adlardan önce: "3 dosya".
+chat-read-files = { $count } dosya
 chat-steps-count = { $count } adım
-chat-steps-open = Adımları göster
+chat-files-all = Bu konuşmada { $count } dosya değişti
+chat-open-changes = Değişikliklerde aç
 chat-files-title = { $count } dosya değişti
 chat-files-more = Ve { $count } tane daha
 chat-plan-label = Plan
@@ -3573,6 +3576,8 @@ usage-total-tokens = { $short } token kullanıldı
 chat-steps-needs-you = Sizi bekliyor
 chat-steps-failed = Hatayla bitti
 prompt-closed = Bu ajan sona erdi, istek alamaz.
+# Biten bir turun son sözlerinin altında.
+chat-turn-took = { $time } sürdü
 chat-thought-for = { $time } düşündü
 chat-plan-progress = { $done } / { $total } tamam
 # The plan strip's name for a screen reader (t-11614 F10): what pressing it does, then the progress and the step in hand.
@@ -3675,6 +3680,9 @@ tool-name = Araç
 # t-5520: a step that wrote a whole file (a Write that made it): its verb, and the file's length after its name.
 tool-did-write = Yazıldı
 tool-wrote-lines = { $count } satır
+# Çağrısı başarısız olan tek bir adımın kendi sözü ve kapalı satırın içinde kalan, altında gösterilmeyen değişikliklerin sayısı.
+chat-step-failed = başarısız
+chat-steps-changes-inside = içinde { $count } değişiklik
 # ADR-0138: adım grubunun başlığında, içindeki çağrılardan biri başarısız olduğunda görünen etiket.
 chat-steps-failed-pill = { $count } başarısız
 chat-steps-call-failed = { $count ->

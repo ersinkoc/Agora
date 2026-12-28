@@ -5,7 +5,7 @@ import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { machineKey, type AgentTileModel, type CommandModel, type SessionModel } from '../model';
 import { isRich, mergeLines, queuedNote, queueState, startsConversation, trimLines, type ChatLine, type ChatSource } from '../net/chat';
-import { groupTurns, pairDiffs, type TurnItem } from '../net/chatView';
+import { groupTurns, pairDiffs, turnMs, workLines, type TurnItem } from '../net/chatView';
 import { atBottom, grew, jumped, keepPosition, laidOut, resized, scrolled, sizeOf, start, type Follow, type Size } from '../net/follow';
 import { refusalKey, type ActionResult } from '../net/refusal';
 import { applyCommand, filterCommands, slashQuery, stepIndex, uniqueCommands } from '../net/slash';
@@ -484,8 +484,17 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const view = useMemo(() => windowed(all, shown), [all, shown]);
   // The newest item the agent is on: prompts still waiting are drawn after everything (#908) and are not it.
   const last = [...view.items].reverse().find((i) => !(i.kind === 'user' && i.line.queued));
-  const newestSteps = [...view.items].reverse().find((i) => i.kind === 'steps');
-  const rows = useMemo(() => groupTurns(view.items).map((row) => ({ row, paired: row.kind === 'turn' ? pairDiffs(row.items) : undefined })), [view.items]);
+  // t-16001: an edit and its diff are one, and calls and thoughts in a row are one work line. `took`: from the prompt a turn answers to the
+  // last thing it did.
+  const rows = useMemo(() => groupTurns(view.items).map((row, i, all) => {
+    if (row.kind !== 'turn') return { row };
+    const paired = pairDiffs(row.items);
+    const before = all[i - 1];
+    return { row, items: workLines(paired.items) as TurnItem[], attached: paired.attached, took: before?.kind === 'user' ? turnMs(before.line.atMs, row.items) : undefined,
+      changed: row.items.flatMap((x) => (x.kind === 'diff' ? [x.line] : [])) };
+  }), [view.items]);
+  const newestSteps = [...rows].reverse().flatMap((r) => [...(r.items ?? [])].reverse()).find((i) => i.kind === 'steps');
+  const changes = useMemo(() => lines.filter((l) => l.role === 'agent' && l.kind === 'diff'), [lines]);
   const queue = useMemo(() => queueState(lines), [lines]);
   const waitingCount = queue.waiting.length;
   const arrived = useMemo(() => lines.some((l) => l.role === 'user' && l.id > sentMark), [lines, sentMark]);
@@ -516,7 +525,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   }, [source]);
 
   // To the newest entry, remembering the sizes it was pinned at: the scroll event this causes is then not taken for a resize.
-  const pin = useCallback(() => { const el = log.current; if (!el) return; el.scrollTop = el.scrollHeight; seenSize.current = sizeOf(el); }, []);
+  // With no line yet (t-16175) there is no end to follow: the empty page stands at its top, scrolls as the reader likes, and the first line
+  // begins the following.
+  const noLines = useRef(true);
+  noLines.current = lines.length === 0;
+  const pin = useCallback(() => { const el = log.current; if (!el) return; if (!noLines.current) el.scrollTop = el.scrollHeight; seenSize.current = sizeOf(el); }, []);
 
   // Older entries were drawn above the reader (it runs when `shown` changes, which is when they appear): keep the same line in view, never
   // leave the position for a later streamed chunk to consume. Then a pending "go to this file" finishes.
@@ -547,7 +560,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // browser moving the offset, not the reader: back to the bottom, still following (#1060). Any other scroll is the reader's.
   const onScroll = useCallback(() => {
     const el = log.current;
-    if (!el) return;
+    if (!el || noLines.current) return;
     if (followingNow.current && !readerActed.current && (resizing.current || resized(seenSize.current, el))) { pin(); return; }
     seenSize.current = sizeOf(el);
     const bottom = atBottom(el);
@@ -571,6 +584,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     };
     const observer = new ResizeObserver(() => {
       if (laidOut(seenSize.current) && el.clientHeight !== seenSize.current.clientHeight) forTwoFrames(resizing, 'resizing');
+      if (noLines.current) { seenSize.current = sizeOf(el); return; }
       if (followingNow.current && readerActed.current) { seenSize.current = sizeOf(el); if (!atBottom(el)) leave(); return; }
       if (followingNow.current) pin(); else seenSize.current = sizeOf(el);
     });
@@ -803,7 +817,22 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     return () => clearTimeout(timer);
   }, [inTurn]);
   const turnOver = !inTurn && outOfTurn;
-  const ended = useMemo(() => endedGroups(view.items, !turnOver), [view.items, turnOver]);
+  const endedCalls = useMemo(() => {
+    const over = endedGroups(view.items, !turnOver);
+    return new Set(view.items.flatMap((i) => (i.kind === 'steps' && over.has(i.id) ? i.lines.map((l) => l.id) : [])));
+  }, [view.items, turnOver]);
+  // Rows before this one belong to a turn that is over: a later prompt of the person's was sent.
+  const lastSent = rows.reduce((n, { row }, i) => (row.kind === 'user' && !row.line.queued ? i : n), -1);
+  // The call that runs now is drawn in the last turn's work line when that line ends the log; the line at the log's end then only tells it.
+  const newestTurn = [...rows].reverse().find((r) => r.row.kind === 'turn');
+  const atEnd = newestTurn?.items?.[newestTurn.items.length - 1];
+  const drawnLive = working && atEnd?.kind === 'steps' && atEnd.lines.some((l) => l.status === 'in_progress');
+  // Steady handlers, so a change's card or a turn's line of files is not drawn again while the agent writes.
+  const goNow = useRef(goTo); goNow.current = goTo;
+  const goFile = useCallback((path: string) => goNow.current(path), []);
+  const reviewNow = useRef(onReview); reviewNow.current = onReview;
+  const canReview = !!onReview;
+  const review = useMemo(() => (canReview ? () => reviewNow.current?.() : undefined), [canReview]);
 
   // ADR-0090. The window cannot read a node's capabilities, so "this node speaks the rich form" is what it has seen: rich entries, the
   // agent's settings or commands, or a prompt answered in the rich form. Stop turn is offered only then, while the agent works.
@@ -909,17 +938,20 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
                 {t(past === 'loading' ? 'chat-older-loading' : past === 'failed' ? 'chat-older-failed' : 'chat-older')}
               </button>
             )}
-            {rows.map(({ row, paired }) => {
-              if (row.kind !== 'turn' || !paired) return row.kind === 'turn' ? null : <Item key={row.id} item={row} notice={drawNotice} queued={row.kind === 'user' ? (queue.notSent.has(row.line.id) ? 'not-sent' : row.line.queued ? 'waiting' : undefined) : undefined} />;
-              // An edit and the diff it made are one row; every other item is drawn as it is. A group with a failed call, or right before a
-              // request that waits for you, opens and says so, wherever it is.
-              const draw = (item: TurnItem, i: number) => <Item key={item.id} item={item} running={working && item === last} ended={ended.has(item.id)} open={item === newestSteps} diffs={paired.attached}
-                flag={item.kind === 'steps' ? flagOf(agent, item === newestSteps, item.lines, paired.items[i + 1]) : undefined} onShowRequest={showRequest} notice={drawNotice} />;
-              return <Turn key={row.id} name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} model={model} atMs={row.atMs}>{paired.items.map(draw)}</Turn>;
+            {rows.map(({ row, items, attached, took, changed }, at) => {
+              if (row.kind !== 'turn' || !items) return row.kind === 'turn' ? null : <Item key={row.id} item={row} notice={drawNotice} queued={row.kind === 'user' ? (queue.notSent.has(row.line.id) ? 'not-sent' : row.line.queued ? 'waiting' : undefined) : undefined} />;
+              const over = turnOver || at < lastSent;
+              const end = items[items.length - 1];
+              // A group right before a request that waits for you, or whose agent ended with an error, opens and says so.
+              const draw = (item: TurnItem, i: number) => <Item key={item.id} item={item} running={working && !over && item === end} live={working && !over && item === end} ended={item.kind === 'steps' && item.lines.some((l) => endedCalls.has(l.id))} diffs={attached}
+                lastReply={over && item === end} tookMs={over && item === end ? took : undefined}
+                flag={item.kind === 'steps' ? flagOf(agent, item === newestSteps, item.lines, items[i + 1]) : undefined} onShowRequest={showRequest} onReview={review} notice={drawNotice} />;
+              return <Turn key={row.id} name={agent.name}>{items.map(draw)}{over && <FilesChanged lines={changed ?? []} onGo={goFile} onReview={review} />}</Turn>;
             })}
-            {working && lines.length > 0 && <WorkingLine lines={lines} />}
+            {working && lines.length > 0 && <WorkingLine lines={lines} drawn={drawnLive} />}
             {earlierSource && earlierOpen?.agent === agent.id && <EarlierChat downloadable={!stale} load={earlierSource} trigger={earlierOpen.trigger} close={() => setEarlierOpen(undefined)} />}
-            <FilesChanged lines={lines} onGo={goTo} onReview={onReview} />
+            {/* More than one turn changed files, or one that is not drawn did: the whole conversation's files, after the last turn's own. */}
+            {rows.every((r) => (r.changed?.length ?? 0) < changes.length) && <FilesChanged lines={changes} whole onGo={goFile} onReview={review} />}
           </div>
         </div>
         {!follow.following && lines.length > 0 && (

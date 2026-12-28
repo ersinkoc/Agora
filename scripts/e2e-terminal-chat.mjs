@@ -91,11 +91,11 @@ try {
   await log.getByText(ANSWER).waitFor({ timeout: 30000 });
   check(true, 'the answer after it arrives live');
   check(await log.getByText('cargo test -p parser').count() > 0, 'the Bash call is a step of the turn');
-  // The Edit's change, from the agent's own record, is under the Edit's row: its removed and added lines.
+  // The Edit's change, from the agent's own record, is a card under the work line that made it: its removed and added lines.
   const change = log.locator('[data-diff-path="src/parser.rs"]');
   await change.first().waitFor({ state: 'attached', timeout: 10000 });
   const changed = await change.first().evaluate((el) => ({ row: el.querySelector('summary')?.textContent ?? '', body: el.textContent ?? '' }));
-  check(/Edited/.test(changed.row) && changed.body.includes('old_rule()') && changed.body.includes('new_rule()'), `the Edit's change shows under its row (${changed.row.trim()})`);
+  check(/parser\.rs/.test(changed.row) && changed.body.includes('old_rule()') && changed.body.includes('new_rule()'), `the Edit's change shows as a card under its work line (${changed.row.trim()})`);
   const order = await log.evaluate((el, [a, b]) => { const t = el.textContent ?? ''; return t.indexOf(a) >= 0 && t.indexOf(a) < t.indexOf(b); }, [TYPED, ANSWER]);
   check(order, 'the typed line comes before the answer it led to');
   // The whole file is on screen, its usage record first (which gives no entry): the first entry is the file's start (ADR-0168,
@@ -108,9 +108,6 @@ try {
   check(shown === 1, `the request is shown once (${shown})`);
   if (shots) {
     mkdirSync(shots, { recursive: true });
-    // The turn's steps opened, so the shot shows the Edit's change under its row.
-    const group = log.locator('details[data-steps]').filter({ has: change });
-    if (await group.count() && !(await group.first().evaluate((d) => d.open))) await group.first().locator('summary').first().click();
     await change.first().scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(shots, 'terminal-chat-e2e-focus.png') });
   }

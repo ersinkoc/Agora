@@ -17,12 +17,10 @@ describe('amber only means needs you', () => {
   it('a tool group that failed is red, one that waits on the person stays amber', () => {
     for (const flag of ['failed', 'call-failed'] as const) {
       const html = renderToStaticMarkup(<ToolSteps lines={[call]} flag={flag} />);
-      expect(html, flag).toContain('border-danger/70');
       expect(html, flag).toContain('text-danger');
       expect(html, flag).not.toContain('needs-you');
     }
     const asks = renderToStaticMarkup(<ToolSteps lines={[call]} flag="needs-you" />);
-    expect(asks).toContain('border-needs-you/70');
     expect(asks).toContain('text-needs-you');
     expect(asks).not.toContain('danger');
   });

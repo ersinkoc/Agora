@@ -253,7 +253,7 @@ for (const scheme of ['dark', 'light']) {
   const ids = await page.evaluate(() => {
     const box = document.querySelector('[data-files-changed]');
     const review = document.createElement('button');
-    review.className = 'button px-3 py-1 text-[0.8125rem]';
+    review.className = 'tap-target h-6 font-medium text-ink hover:underline';
     review.textContent = 'Review changes';
     box.append(review);
     return [...box.querySelectorAll('button')].map((b, i) => { b.setAttribute('data-touch-probe', `files-${i}`); return `files-${i}`; });

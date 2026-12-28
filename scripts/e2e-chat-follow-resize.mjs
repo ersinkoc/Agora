@@ -118,7 +118,7 @@ try {
   await atBottomEverywhere('after "Jump to latest"');
 
   // "Files changed" takes the reader to a file's change above: the log stays there, not pulled back to the bottom.
-  await first.getByRole('button', { name: 'auth.rs', exact: true }).click();
+  await first.getByRole('button', { name: 'auth.rs', exact: true }).first().click();
   await settle();
   const went = (await gaps())[0];
   check(went > 64, `going to a file's change leaves the log at that change (${went} px above the bottom)`);
@@ -137,7 +137,7 @@ try {
     for (let i = 1; i < logs.length; i++) {
       const l = logs[i];
       const box = l.getBoundingClientRect();
-      const shown = [...l.querySelectorAll('details:not([open]) > summary')].filter((x) => { const r = x.getBoundingClientRect(); return r.height > 0 && r.top >= box.top && r.bottom <= box.bottom; });
+      const shown = [...l.querySelectorAll('details:not([open]) > summary')].filter((x) => { const r = x.getBoundingClientRect(); return x.checkVisibility() && r.top >= box.top && r.bottom <= box.bottom; });
       const summary = shown[shown.length - 1];
       if (!summary) continue;
       summary.setAttribute('data-e2e-fold', '');

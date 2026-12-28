@@ -2,6 +2,7 @@
 Status: Accepted
 Date: 2026-11-29
 Accepted: 2026-11-29 (the maintainer, in the Windows session's chat: "Kabul, uygula", as proposed).
+Amended: 2026-12-28 (Amendment A below: a step is one line with a bar)
 
 ## Context
 
@@ -68,3 +69,21 @@ pill, the Files changed card) is layout and needs no decision.
   No exception needed, but it is not the look the maintainer asked for.
 - **Kind colours from hues that mean nothing else** (teal, indigo, rose): no clash with the state colours, but again not the requested
   look, and three more colours to keep apart from the accent and the themes.
+
+## Amendment A (2026-12-28, t-16001): a step is one line with a bar
+
+Status: Accepted (the maintainer, 2026-12-28, relayed by agent-305: "konuşma evet", on the drawings c1 to c10 of the conversation's new
+look; this is what drawing c6 shows of a step group). Drafted by agent-36. The text above stays as the rule before this amendment.
+
+1. **A bar in place of the round icon.** A step is one line that starts with a thin bar in its kind's colour, the failed step's in the
+   danger red. The step group itself is one line too, with the same bars in a row, one per step, in place of the card's header and the
+   strip under it. This replaces the round chip and the strip of decisions 1 and 2; the colours, their tokens and where they may appear
+   stay as decided.
+2. **The verb in words.** Every step says what it did in words ("Read", "Edited", "Ran", "Searched") beside its bar, so a colour never
+   carries the meaning alone. The bars are `aria-hidden`.
+3. **The tint and the red word in place of the red bar.** What a failed call printed stands on the danger tint, with no bar on its edge:
+   decision 3's exception to ADR-0102 decision 4 is no longer used. The step's line says "failed" in red, and its group's line counts the
+   failed ones in red words. A failure is never told by colour alone: the word stays.
+
+**Contrast.** Every kind's bar reaches 3:1 on every surface of every built-in theme, held by `kitContrast.test.ts` from the real tokens; the
+colours are the ones measured before. The rule for an icon on its own tint goes with the icon.

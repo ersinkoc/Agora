@@ -36,9 +36,8 @@ function start(machineName: string, projectLabel = 'shop') {
 
 describe('remaining owner-visible labels make hidden characters visible', () => {
   it('writes hidden characters in chat turn names as escapes', () => {
-    const html = renderToStaticMarkup(<Turn name={'co\u202edex'} atMs={0}>reply</Turn>);
+    const html = renderToStaticMarkup(<Turn name={'co\u202edex'}>reply</Turn>);
     expect(html).toContain('aria-label="co\\u{202e}dex"');
-    expect(html).toContain('>co\\u{202e}dex<');
   });
 
   it('writes hidden characters in Fleet group headings as escapes', () => {
@@ -64,7 +63,7 @@ describe('remaining owner-visible labels make hidden characters visible', () => 
 
 describe('remaining owner-visible label controls', () => {
   it('keeps an ordinary chat turn name', () => {
-    const html = renderToStaticMarkup(<Turn name="codex" atMs={0}>reply</Turn>);
+    const html = renderToStaticMarkup(<Turn name="codex">reply</Turn>);
     expect(html).toContain('aria-label="codex"');
   });
 
@@ -102,10 +101,9 @@ const verifierEdges = [
 describe('remaining owner-visible label verifier edges', () => {
   it('escapes other hidden characters in chat turn names without changing children', () => {
     for (const [hidden, escaped] of verifierEdges) {
-      const html = renderToStaticMarkup(<Turn name={`co${hidden}dex`} atMs={0}>reply</Turn>);
+      const html = renderToStaticMarkup(<Turn name={`co${hidden}dex`}>reply</Turn>);
       expect(html).toContain(`aria-label="co${escaped}dex"`);
-      expect(html).toContain(`>co${escaped}dex<`);
-      expect(html).toContain('>reply</div>');
+      expect(html).toContain('>reply</section>');
     }
   });
 
