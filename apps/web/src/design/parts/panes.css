@@ -225,6 +225,16 @@
 .pane-head__btn[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); font-weight: 600; }
 /* ADR-0168: on the phone the Terminal | Conversation switch is as tall as the tools beside it, so each half is a whole touch target. */
 .phone-tools .pane-head__btn { height: auto; }
+/* t-15999: how many of the agent's cards are open, on its Tasks view; it stays where the words go. */
+.pane-head__count { display: inline-grid; flex: none; place-items: center; min-width: 1rem; height: 1rem; padding-inline: 0.25rem; border-radius: 999px;
+  background: var(--surface-2); color: var(--text); font-size: 0.6875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pane-head__count--needs { background: var(--state-needs-you); color: var(--on-accent); }
+/* In a narrow card the number is a dot on the icon's corner and takes no room from the name; the button's tooltip keeps the number. */
+@container pane-head (max-width: 28rem) {
+  .pane-views > .pane-head__btn { position: relative; }
+  .pane-head__count { position: absolute; inset-block-start: 1px; inset-inline-end: 1px; width: 0.4375rem; min-width: 0; height: 0.4375rem; padding: 0; overflow: hidden; color: transparent; font-size: 0; }
+  .pane-head__count:not(.pane-head__count--needs) { background: var(--text-muted); }
+}
 .pane-head__btn--stop, .pane-head__btn--stop:hover { color: var(--danger); }
 .pane-head__btn--stop:hover { background: var(--tint-danger); }
 /* t-4420: below 20rem the state pill leaves the card (the pane's bar or tab beside it still marks the state), so the name and the buttons
@@ -283,19 +293,19 @@
 }
 /* A card without a strip also holds the pane's tools: there the name is smaller, then the ring gives it its room (the state's word stays),
    and where only a sliver of it would be left the ring stands alone, the names its accessible name and tooltip. The two ranges do not touch: above
-   15rem and up to 17rem the name has the room and the ring gives way, so the state's own mark (the one the bar's card keeps in the agent view, and
-   the one a short pane's single line has no word line for) takes its place; at 15rem and under the ring stands alone. */
+   17rem and up to 20rem the name has the room and the ring gives way, so the state's own mark (the one the bar's card keeps in the agent view, and
+   the one a short pane's single line has no word line for) takes its place; at 17rem and under the ring stands alone. */
 @container pane-head (max-width: 19rem) { .pane-head--bar .pane-head__project { font-size: var(--text-body); } }
 .pane-head--bar [data-head-view='project'] .pane-head__mark { display: none; }
-@container pane-head (width > 15rem) and (width <= 17rem) {
+@container pane-head (width > 17rem) and (width <= 20rem) {
   .pane-head--bar [data-head-view='project'] .pane-head__turn { @apply sr-only; }
   .pane-head--bar [data-head-view='project'] .pane-head__mark { display: flex; }
 }
-@container pane-head (width <= 15rem) { .pane-head--bar [data-head-view='project'] .pane-head__names { @apply sr-only; } }
+@container pane-head (width <= 17rem) { .pane-head--bar [data-head-view='project'] .pane-head__names { @apply sr-only; } }
 /* t-4420 slice B: a frame with one agent pane has no bar; its card is the bar. The name is where the pane is dragged from, ⋯ (and
    Restore) and Close pane sit at the card's end, and the machine's colour runs along its lower edge. Nothing beside a narrow card marks
    the state, so below 28rem it keeps the state's mark (its word in the tooltip) in place of the pill and leaves Restart and Stop to ⋯;
-   below 17rem the avatar alone is the grip, the name its tooltip and accessible name (as a bar's was, e2e-explorer-no-bars). */
+   below 22rem the avatar alone is the grip, the name its tooltip and accessible name (as a bar's was, e2e-explorer-no-bars). */
 .pane-head--bar { position: relative; }
 .pane-head__tools { display: flex; flex: none; align-items: center; }
 .pane-head__mark { display: none; flex: none; }
@@ -304,25 +314,27 @@
   .pane-head--bar .pane-head__mark { display: flex; }
   .pane-head--bar [data-pane-restart], .pane-head--bar [data-pane-stop] { display: none; }
 }
-/* 20rem, not 17: every terminal agent now has a Conversation view (ADR-0186), one more button in the card, so at 17 to 20rem the name was
-   left under the 48 px a name needs to be read. */
-@container pane-head (max-width: 20rem) { .pane-head--bar [data-head-view='agent'] .pane-head__names { @apply sr-only; } }
+/* 22rem, once 17 and then 20: Conversation (ADR-0186) and Tasks (t-15999) are one more button each in every agent's card, and below this
+   line the name was left under the 48 px a name needs to be read. */
+@container pane-head (max-width: 22rem) { .pane-head--bar [data-head-view='agent'] .pane-head__names { @apply sr-only; } }
 /* t-4585: there the empty spacer goes (its gap with it; the views keep to the end on their own margin) and the grip's gap halves, so the
    avatar with the state's mark, the whole views and ⋯ with Close still fit a card of 13rem. The card itself is the query's container,
    so its own gap cannot change here. */
-@container pane-head (max-width: 17rem) {
+@container pane-head (max-width: 18.5rem) {
   .pane-head--bar > .flex-1 { display: none; }
   .pane-head--bar .pane-views { margin-inline-start: auto; }
   .pane-head--bar .pane-head__who { gap: var(--space-1); }
 }
 /* The Conversation view is one more button in every terminal agent's card (ADR-0186), room the grip no longer had at 13rem: in the narrowest
    card the state's mark goes (the ring and the tooltip keep the state), the view buttons and the tools close up to 20 and 24 px, and the grip holds the avatar's 3 px outer margin. */
-@container pane-head (max-width: 14rem) {
+@container pane-head (max-width: 16.5rem) {
   .pane-head--bar [data-head-view='agent'] .pane-head__mark { display: none; }
   .pane-head--bar [data-head-view='agent'] { padding-inline-end: 3px; }
   .pane-head--bar .pane-views .pane-head__btn { padding-inline: 3px; }
   .pane-head--bar .pane-head__tools .ide-iconbtn { @apply size-6; }
 }
+/* t-15999: at 13rem five views and the tools leave the grip whole only when the views stand edge to edge. */
+@container pane-head (max-width: 14rem) { .pane-head--bar .pane-views { gap: 0; padding: 1px; } }
 /* A narrow plugin pane keeps its "Plugin" marker whole (ADR-0114 decision 4): its own space comes first, the name and the pane's buttons
    give way, then the word "development" (still in the marker's tooltip), and in the narrowest pane the marker's icon. "development"
    goes below 21rem: kept there, it left a short name one letter in a pane of about 270 px (the Linux desktop review, 2026-12-05). */
@@ -340,3 +352,22 @@
 /* The window's lines: under a pane's bar (over it when the bar is at the bottom), the header, the status line and the sidebar's edge. */
 .pane-bar { border-bottom-width: var(--line-width, 1px); }
 :root[data-tab-bar='bottom'] .pane-bar { border-bottom-width: 0; border-top-width: var(--line-width, 1px); }
+
+/* t-15999: an agent's Tasks view: rows on one quiet surface, a hairline between them, one column whose lines stay readable in a wide pane. */
+.agent-tasks { container: agent-tasks / inline-size; flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: var(--space-2) var(--space-3) var(--space-4); }
+.agent-tasks > * { max-width: 48rem; margin-inline: auto; }
+.agent-tasks__list { margin: 0; padding: 0; list-style: none; }
+.agent-task { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-2); min-width: 0; }
+.agent-task + .agent-task { border-top: 1px solid var(--border); }
+.agent-task--offer { align-items: center; padding-block: var(--space-2); }
+.agent-task__body { display: grid; flex: 1 1 0; gap: var(--space-1); min-width: 0; }
+.agent-task__line { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.agent-task__title { min-width: 0; overflow-wrap: anywhere; font-weight: 600; text-align: start; color: var(--text); }
+.agent-task__line > .agent-task__title { flex: 1 1 0; }
+.agent-task--offer > .agent-task__title { font-weight: 500; }
+.agent-task__open:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 0.2em; }
+/* What a report asks for is the row's one action, so its quiet button has the accent's colour here. */
+[data-agent-tasks='review'] .kit-btn--ghost { color: var(--accent); }
+.agent-task__facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: 0; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
+@container agent-tasks (max-width: 22rem) { .agent-task { gap: var(--space-2); padding: var(--space-2); } .agent-task > .kit-chip { width: 1.375rem; height: 1.375rem; } }
+@media (pointer: coarse) { .agent-task__open { min-height: var(--tap); } }

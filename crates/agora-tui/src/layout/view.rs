@@ -259,6 +259,7 @@ pub fn draws(panel: &str) -> Draws {
         "usage" => Draws::Usage,
         "preview" => Draws::Elsewhere(key!("tui-layout-panel-preview")),
         "map" => Draws::Map,
+        "agent-tasks" => Draws::Elsewhere(key!("tui-layout-panel-agent-tasks")),
         "theme" => Draws::Elsewhere(key!("tui-layout-panel-theme")),
         p if p.starts_with("plugin.") => Draws::Elsewhere(key!("tui-layout-panel-plugin")),
         _ => Draws::Unknown,
@@ -1769,7 +1770,7 @@ mod tests {
         ] {
             assert_eq!(draws(id), want, "{id}");
         }
-        for id in ["theme", "plugin.x.y"] {
+        for id in ["agent-tasks", "theme", "plugin.x.y"] {
             assert!(matches!(draws(id), Draws::Elsewhere(_)), "{id}");
             assert!(!streams(id));
         }

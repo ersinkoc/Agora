@@ -52,6 +52,7 @@ import { FleetMap } from '../components/FleetMap';
 import { BUILTIN_PANELS, PANEL_INFO, TOOL_PANELS, type BuiltinPanel, type PanelActions, type PanelContext, type PanelDef, type PanelRender, type PanelState, type PanelSources, type ToolPanel, panelRegistry } from './panels';
 import { typingPlaces } from '../terminal/typingChoice';
 
+const AgentTasks = lazyPart(() => import('../components/AgentTasks').then((m) => ({ default: m.AgentTasks })));
 const Office = lazyPart(() => import('../office/Office'));
 /** t-2935: which header chips leave first when the row has no room: the account, the shared items, the model, then the rest; the
  *  "does not ask" mark and the unread count leave last. */
@@ -265,6 +266,10 @@ const RENDERS: Record<Exclude<BuiltinPanel, 'empty'>, PanelRender> = {
     }
     return <Fragment key={a.id}>{agentView(ctx, a)}</Fragment>;
   },
+  // t-15999: the agent's cards from the board.
+  'agent-tasks': ({ agent, state }) => (agent
+    ? <PartBoundary><Suspense fallback={<div className="min-h-0 flex-1" aria-busy="true" />}><AgentTasks key={agent.id} agent={agent} boards={state.boards} now={state.now} /></Suspense></PartBoundary>
+    : undefined),
 };
 
 // The window's command paths that a built-in panel's components read from React context (closing an agent, its last reply, an agent's

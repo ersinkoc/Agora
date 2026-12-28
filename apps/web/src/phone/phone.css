@@ -348,7 +348,8 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   scrollbar-width: none;
   --tools-direction: to right;
 }
-@media (width < 22.5rem) {
+/* t-15999: with Tasks the row holds seven, which fit 390 px in this gap. */
+@media (width < 25rem) {
   .phone-tools--compact { gap: var(--space-1); padding-inline: var(--space-1); }
 }
 .phone-tools--compact:dir(rtl) { --tools-direction: to left; }
@@ -359,7 +360,9 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 }
 .phone-tools--compact button:focus-visible { outline-offset: -2px; }
 .phone-tools .pane-views > .pane-head__btn { min-inline-size: var(--tap); min-block-size: var(--tap); }
-.phone-tools__icon { min-width: var(--tap); justify-content: center; }
+.phone-tools__icon { position: relative; min-width: var(--tap); justify-content: center; }
+/* The open tasks' count sits on the icon's corner: the button stays as wide as its neighbours. */
+.phone-tools__icon > .pane-head__count { position: absolute; inset-block-start: 0.25rem; inset-inline-end: 0.25rem; }
 /* With icon buttons beside it, the switch's other view is its icon alone (its word stays its name), so the row fits 390 px in every
    language (the 0.3.89 polish pass: Terminal | Conversation and four tools were 415 px). */
 .phone-tools--compact:has(.phone-tools__icon) .pane-views > .pane-head__btn[aria-pressed='false'] { justify-content: center; }

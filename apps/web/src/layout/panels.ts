@@ -72,6 +72,7 @@ export const BUILTIN_PANELS = [
   { id: 'manager', label: 'layout-panel-manager', kind: 'tool', binds: 'agent', streams: false },
   { id: 'agent', label: 'layout-panel-agent', kind: 'agent', binds: 'agent', streams: true },
   { id: 'conversation', label: 'chat-log', kind: 'agent', binds: 'agent', streams: true },
+  { id: 'agent-tasks', label: 'agent-tasks', kind: 'agent', binds: 'agent', streams: false },
   { id: 'empty', label: 'layout-panel-empty', kind: 'chooser', binds: 'nothing', streams: false, lone: true },
 ] as const satisfies readonly PanelInfo[];
 

@@ -37,6 +37,7 @@ Bind   = { "agent": "MACHINE/AGENT_ID" } | { "follow": "attention" } | { "follow
 | `agent` | Bağlı ajanın terminali veya sohbeti |
 | `terminal` | Bağlı ajanın terminali |
 | `conversation` | Bağlı ajanın sohbeti |
+| `agent-tasks` | Bağlı ajanın proje panosundaki görevleri; ajanın kendi penceresinden açılır |
 | `approvals` | Yanıtınızı bekleyen istekler |
 | `changes` | Bağlı ajanın değiştirdiği dosyalar ve farkları |
 | `files` | Bağlı ajanın klasörünün salt okunur ağaç görünümü |

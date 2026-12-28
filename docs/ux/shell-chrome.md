@@ -258,7 +258,8 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   close audit's gap 4): its avatar, its name (with its number) over "machine · folder", and its state as a pill. A live conversation says its state once in the conversation’s status row. A head under a strip
   narrower than 20rem leaves the pill out (the strip beside it still marks the state), and one narrower than 28rem the machine, so the folder is read
   whole. It then holds the views as one segmented control of named buttons (Terminal or Conversation, Files,
-  Changes; a terminal agent whose machine reads its conversation file has Terminal and Conversation, ADR-0168), then **Restart** and **Stop** as quiet buttons at its end (Stop in the danger colour). They have the same guards as ⋯'s
+  Changes; a terminal agent whose machine reads its conversation file has Terminal and Conversation, ADR-0168; **Tasks** last, with how many
+  of the agent's cards are open, in the needs-you colour while one waits for the person's decision, t-15999; in a card under 28rem a dot on its icon stands for the number, which the tooltip keeps), then **Restart** and **Stop** as quiet buttons at its end (Stop in the danger colour). They have the same guards as ⋯'s
   Restart… and Close agent… rows, which stay, and open the same confirm. The head belongs to the pane, not to the agent view, so it
   stays while the pane shows the agent's files or changes, and Stop asks there too. On the agent's own view the info row closes the
   same card under a line, and the agent's screen (its terminal or conversation) is framed under it the same way (t-4420; screens
@@ -278,8 +279,8 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   turns them back. The agent first is the default, and the choice is kept in the browser (`agora.paneHead.v1`). **It takes the same room:**
   the card's width and height, its buttons and the screen under it do not move. The state's pill becomes a ring around the agent's mark
   ([visual-language.md](visual-language.md#agent-state-language)) with its word in the second line. A narrow card gives up the machine,
-  then the agent's name, and draws the project smaller; a lone pane's card above 15rem and up to 17rem leaves the ring out and shows the state's own mark in
-  its place (a short pane has no second line for the word), and at 15rem and below keeps the ring alone, with the names as its tooltip. A short pane shows the project's name alone. A drag of the name still moves the pane and
+  then the agent's name, and draws the project smaller; a lone pane's card above 17rem and up to 20rem leaves the ring out and shows the state's own mark in
+  its place (a short pane has no second line for the word), and at 17rem and below keeps the ring alone, with the names as its tooltip. A short pane shows the project's name alone. A drag of the name still moves the pane and
   turns nothing, its context menu is the same, and a click leaves the focus on the pane
   (screens `docs/ux/screens/pane-head-card/project-first-{dark,light}.png`).
 - **The head card takes its project's colour.** Only in the project-first view, the whole card is a soft tint of the project's colour with a hairline of it
@@ -292,9 +293,9 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   head card is its strip. The avatar and name are where the pane is dragged from and its context menu opens (the name is the grip's
   tooltip), ⋯ (and Restore while maximized) and Close pane sit at the card's end, the machine's colour runs along its lower edge,
   and the focus or needs-you rule is on its top. Nothing else marks a narrow card's state, so below 28rem it keeps the state's mark
-  (its word in the tooltip) in place of the pill and leaves Restart and Stop to ⋯; below 20rem the avatar alone is the grip, the name
-  its tooltip (the views, Conversation included, leave a name under 48 px above that), and below 17rem the card closes up (no spacer, the grip's gap halved) so the avatar with its mark, the whole views and ⋯ with Close
-  still fit a card of 13rem (under 14rem the state's mark goes and the views and tools close up to make room for the Conversation view, ADR-0186). A frame of tabs, and a pane that does not show an agent, keep
+  (its word in the tooltip) in place of the pill and leaves Restart and Stop to ⋯; below 22rem the avatar alone is the grip, the name
+  its tooltip (the views, Conversation and Tasks included, would leave a name under 48 px there), and below 18.5rem the card closes up (no spacer, the grip's gap halved) so the avatar with its mark, the whole views and ⋯ with Close
+  still fit a card of 13rem (under 16.5rem the state's mark goes and the views and tools close up to make room for the Conversation view, ADR-0186, and the Tasks view; under 14rem the views stand edge to edge). A frame of tabs, and a pane that does not show an agent, keep
   the strip.
 - **Restart…** is also in the ⋯, just above Close agent (agent-191, t-4126; agent-85). It asks first, in Close agent's confirm: "Restart
   <name>?". The confirm says the agent stops, then the Start window opens with its machine, folder, kind, account, launch settings and

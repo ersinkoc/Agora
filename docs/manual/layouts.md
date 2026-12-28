@@ -39,6 +39,7 @@ Panels:
 | `agent` | the bound agent's terminal or chat |
 | `terminal` | the bound agent's terminal |
 | `conversation` | the bound agent's chat |
+| `agent-tasks` | the bound agent's tasks from the project's board; reached from the agent's own window |
 | `approvals` | the requests that wait for the person |
 | `changes` | the bound agent's changed files and their diff |
 | `files` | the bound agent's folder as a tree, read-only |

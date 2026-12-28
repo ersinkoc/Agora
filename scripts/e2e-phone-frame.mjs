@@ -106,8 +106,8 @@ try {
           `${width}: the folded request keeps both margins`);
       }
       const before = await read();
-      check(before.count === 6 && before.taps && before.first >= 0 && before.wide === before.end && before.mask === before.end,
-        `${width} ${id}: six tools, fade only on overflow ${JSON.stringify(before)}`);
+      check(before.count === 7 && (width < 390 || !before.wide) && before.taps && before.first >= 0 && before.wide === before.end && before.mask === before.end,
+        `${width} ${id}: seven tools, all in view at 390, fade only on overflow ${JSON.stringify(before)}`);
       if (shots && id === 'a1') for (const colorScheme of ['dark', 'light']) {
         await page.emulateMedia({ colorScheme });
         await page.waitForFunction(t => document.documentElement.dataset.theme === t, colorScheme);

@@ -49,7 +49,7 @@ const views = () => [...(head()?.querySelectorAll<HTMLButtonElement>('[data-pane
 describe('a terminal agent\'s Chat view (ADR-0168)', () => {
   it('is a view beside its Terminal where the window offers it', () => {
     draw('agent');
-    expect(views().map((v) => v.textContent?.trim())).toEqual([t('focus-terminal'), t('chat-log'), t('console-files'), t('ide-tab-changes')]);
+    expect(views().map((v) => v.textContent?.trim())).toEqual([t('focus-terminal'), t('chat-log'), t('console-files'), t('ide-tab-changes'), t('agent-tasks')]);
     expect(views()[1]?.dataset.paneView).toBe('conversation');
   });
 
@@ -64,7 +64,7 @@ describe('a terminal agent\'s Chat view (ADR-0168)', () => {
 
   it('offers a read-only history when a tool has no structured transcript', () => {
     draw('agent', false);
-    expect(views().map((v) => v.dataset.paneView)).toEqual(['agent', 'conversation', 'files', 'changes']);
+    expect(views().map((v) => v.dataset.paneView)).toEqual(['agent', 'conversation', 'files', 'changes', 'agent-tasks']);
     draw('conversation', false);
     expect(host.querySelector('[data-pane="p1"] [data-terminal-history]')).not.toBeNull();
     expect(host.querySelector('[data-pane="p1"] textarea')).toBeNull();

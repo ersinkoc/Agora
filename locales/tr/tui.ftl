@@ -746,6 +746,7 @@ tui-layout-panel-changes = Değişiklikler
 tui-layout-panel-files = Dosyalar
 tui-layout-panel-manager = Dosya yöneticisi
 tui-layout-panel-tasks = Ortak görevler ve dosyalar
+tui-layout-panel-agent-tasks = Bir ajanın görevleri
 tui-layout-panel-messages = Ekip sohbeti
 tui-layout-panel-usage = Kullanım
 tui-layout-panel-preview = Önizleme

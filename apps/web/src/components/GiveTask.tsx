@@ -48,8 +48,8 @@ export interface GiveApi {
   transferNodes?: ReadonlySet<string>;
   machines: readonly { id: string; name: string }[];
   send: (agent: AgentTileModel, task: GiveTask) => Promise<GiveResult>;
-  /** The open tasks this agent could be given now (its card's back offers them). */
-  tasksFor?: (agent: AgentTileModel) => GiveTask[];
+  /** The open tasks this agent could be given now (its card's back offers a few, its Tasks view up to `max`). */
+  tasksFor?: (agent: AgentTileModel, max?: number) => GiveTask[];
   /** Starting a new agent for the task (a window that can start agents). */
   start?: StartForTask;
 }

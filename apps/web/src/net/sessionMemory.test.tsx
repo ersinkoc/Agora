@@ -69,6 +69,7 @@ const STORES: Record<string, string> = {
   'components/tipOwner.ts:open': 'this tab’s UI state',
   'components/useAgentRole.ts:made': 'constant',
   'components/useAgentRole.ts:NONE': 'constant',
+  'net/agentTasks.ts:indexes': 'kept: WeakMap keyed by the boards list, gone with the view that made it',
   'net/accounts.ts:asked': 'forgotten',
   'net/accounts.ts:labels': 'forgotten',
   'net/accounts.ts:resolver': 'access set and unset by App per connection',

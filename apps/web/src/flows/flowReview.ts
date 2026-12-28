@@ -8,13 +8,18 @@ export function useFlowReview(key: string | undefined, run: TaskFlowRun | undefi
   return flowReviewNotice(run ? flowOfRun(flows, flow, run) : undefined, run);
 }
 
+/** Whether the run stands at the person's decision on the report. */
+export function flowAwaitsPerson(current: ProjectFlow | undefined, run: TaskFlowRun): boolean {
+  const step = current?.flow?.steps.find((s) => s.id === run.stepId);
+  return run.state === 'waiting' && ((step?.kind === 'ask' && step.on === 'review') || (step?.kind === 'wait' && step.on === 'review_decided'));
+}
+
 export function flowReviewNotice(current: ProjectFlow | undefined, run: TaskFlowRun | undefined): string | undefined {
   if (!run || run.state === 'ended') return undefined;
   const steps = current?.flow;
   const index = steps?.steps.findIndex((s) => s.id === run.stepId) ?? -1;
   const step = steps?.steps[index];
-  const awaitingDecision = (step?.kind === 'ask' && step.on === 'review') || (step?.kind === 'wait' && step.on === 'review_decided');
-  if (awaitingDecision && run.state === 'waiting') return t('flow-review-ready');
+  if (flowAwaitsPerson(current, run)) return t('flow-review-ready');
   const words: string[] = [];
   if (run.state === 'paused') words.push(t('flow-run-paused') + '.');
   else if (step) words.push(t('flow-review-not-ready'));

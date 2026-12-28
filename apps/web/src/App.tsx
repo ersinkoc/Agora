@@ -1527,7 +1527,7 @@ export function App() {
       replacementNodes: new Set(list.filter(m => m.capabilities?.includes(BOARD_HISTORY_CAPABILITY) && m.capabilities.includes('task.dispatch_ref.v1')).map(m => m.id)),
       transferNodes: new Set(list.filter(m => m.online && TRANSFER_TARGET_CAPABILITIES.every(c => m.capabilities?.includes(c))).map(m => m.id)),
       machines: list.map((m) => ({ id: m.id, name: m.name })), send: (agent, task) => giveTask(api.command, agent, task),
-      tasksFor: (agent) => tasksForAgent(boardList, agent, new Set(list.filter((m) => m.online).map((m) => m.id))),
+      tasksFor: (agent, max) => tasksForAgent(boardList, agent, new Set(list.filter((m) => m.online).map((m) => m.id)), max),
       start: {
         projects: projectChoices(live), machines: list, trust: device ? { id: device.id, key: device.publicKeyHex } : undefined,
         askApproval: device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined,

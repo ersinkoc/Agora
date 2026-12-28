@@ -6433,3 +6433,26 @@ flow-word-stopped = Bu kart için akış durduruldu.
 flow-word-unknown = Akış bir adım attı.
 flow-word-step = Adım: { $step }
 flow-word-went-back = Akış { $n } kez geri gitti.
+
+# t-15999: bir ajanın panodaki görevleri; bölmesinin bir görünümü (telefonda bir pencere).
+agent-tasks = Görevler
+agent-tasks-open = Görevler, { $count } açık
+agent-tasks-open-count = , { $count } açık
+agent-tasks-title = { $name } görevleri
+agent-tasks-now = Yapılıyor
+agent-tasks-review = Kararınızı bekliyor
+agent-tasks-judged = İncelemede
+agent-tasks-next = Henüz başlamadı
+agent-tasks-done = Bitti
+agent-tasks-accepted = Kabul edildi
+agent-tasks-taken = Alındı: { $ago }
+agent-tasks-just-now = az önce
+agent-tasks-show-all = Tümünü göster ({ $count })
+agent-tasks-next-given = Verildi, henüz başlamadı.
+agent-tasks-next-handed = Başka bir ajan devretti.
+agent-tasks-empty-title = Açık görev yok
+agent-tasks-empty-give = Aşağıdaki görevlerden birini verin.
+agent-tasks-empty-none = Projeler'de bir görev ekleyin, sonra bu ajana verin.
+agent-tasks-offers = Projenin bekleyen görevleri
+agent-tasks-give = Ver
+agent-tasks-give-label = Bu ajana ver: “{ $title }”

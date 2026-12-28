@@ -64,6 +64,10 @@ Follow the workflow in the prompt.
    the report waits for the owner's decision.
 4. If you cannot finish, tell the person why or use `handoff` with a summary of where the work stands.
 
+An agent's own tasks are in its window too: **Tasks**, beside its terminal, conversation, files and changes (on a phone, the button above
+its screen). What waits for your decision comes first, with the report and Accept or Return right there, then what it works on, what it has
+not started and what it finished. When it has none, the project's waiting tasks are listed with a Give button.
+
 ## Subtasks and dependencies
 
 Use `depends_on` on a new task to name the task IDs it builds on. On a board with Review, a task can be claimed or given once each task

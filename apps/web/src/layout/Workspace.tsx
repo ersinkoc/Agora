@@ -1,3 +1,5 @@
+import { openTasks } from '../net/agentTasks';
+import { useDecides } from '../components/taskDecides';
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
 import { Fragment, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
@@ -123,6 +125,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const closeAgent = actions.closeAgent;
   // t-4126: Restart… stops the agent through the same confirm and then opens the start window, so it needs both.
   const restart = useContext(RestartAgentContext);
+  const decides = useDecides();
   const lastReply = actions.lastReply;
   const soundsOn = useSoundPrefs().on && canPlaySounds();
   const root = displayRoot(ws, narrow);
@@ -272,7 +275,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // t-3977 (the pane strip, docs/ux/shell-chrome.md): the views of the agent a pane shows, one segmented control that switches what the
   // pane shows (the agent itself, as its terminal or its conversation, then its files and its changes, where the window has them). Seeing a
   // view beside the pane is Split right or Split down in ⋯.
-  const viewsOf = (p: Pane): { panel: string; label: string; icon: IconName }[] => {
+  const viewsOf = (p: Pane): PaneView[] => {
     const a = agentFor(p);
     if (!a || !bindOf(p) || a.closed) return [];
     const has = (panel: string) => tools.some(({ id }) => id === panel);
@@ -282,6 +285,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       ...(a.terminal !== false && panels.get('conversation') ? [{ panel: 'conversation', label: t('chat-log'), icon: 'chat' as const }] : []),
       ...(has('files') ? [{ panel: 'files', label: t('console-files'), icon: 'files' as const }] : []),
       ...(has('changes') ? [{ panel: 'changes', label: t('ide-tab-changes'), icon: 'diff' as const }] : []),
+      // t-15999: the agent's cards from the board, with how many are open.
+      ...(panels.get('agent-tasks') ? [{ panel: 'agent-tasks', label: t('agent-tasks'), icon: 'board' as const, ...openTasks(state.boards, a.id, decides) }] : []),
     ];
   };
   // t-4359 (R4-3, the round 3 close audit's gap 3): the head card of a pane that shows an agent, under the strip in each of its views: the
@@ -763,13 +768,15 @@ function PaneName({ text, className = '', keep = false }: { text: string; classN
 /** The views of the agent a pane shows (t-3977, t-4359): one segmented control in the pane's head card whose chosen mark slides from
  *  the view left to the one picked (ADR-0024 Amendment B S5, as the rail's and the right sidebar's do). Its own component, as the slide
  *  holds a ref; the head is drawn once per pane and stays while its views change, so the mark has a place to come from. */
-function PaneViews({ views, panel, onPick }: { views: { panel: string; label: string; icon: IconName }[]; panel: string; onPick: (panel: string) => void }) {
+interface PaneView { panel: string; label: string; icon: IconName; count?: number; needs?: boolean }
+function PaneViews({ views, panel, onPick }: { views: PaneView[]; panel: string; onPick: (panel: string) => void }) {
   const box = useRef<HTMLSpanElement>(null);
   useSelectionSlide(box, ".pane-head__btn[aria-pressed='true']", panel, 'pane-views__ghost');
   return (
     <span ref={box} role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
-      {views.map((v) => <button key={v.panel} type="button" className="pane-head__btn" data-pane-view={v.panel} aria-pressed={panel === v.panel} title={v.label}
-        onClick={() => onPick(v.panel)}><Icon name={v.icon} className="size-3.5 flex-none" /><span className="pane-head__word">{v.label}</span></button>)}
+      {views.map((v) => <button key={v.panel} type="button" className="pane-head__btn" data-pane-view={v.panel} aria-pressed={panel === v.panel} title={v.count ? t('agent-tasks-open', { count: v.count }) : v.label}
+        onClick={() => onPick(v.panel)}><Icon name={v.icon} className="size-3.5 flex-none" /><span className="pane-head__word">{v.label}</span>
+        {!!v.count && <><span aria-hidden className={`pane-head__count${v.needs ? ' pane-head__count--needs' : ''}`} data-pane-view-count="">{v.count}</span><span className="sr-only">{t('agent-tasks-open-count', { count: v.count })}</span></>}</button>)}
     </span>
   );
 }

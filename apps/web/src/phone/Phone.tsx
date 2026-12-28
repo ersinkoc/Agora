@@ -81,6 +81,8 @@ import { changedFolders } from '../net/paneTools';
 import { PhoneUsage, usePlanFact } from '../shell/places/usage';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { BoardModel, MessageModel } from '../net/view';
+import { openTasks as openTasksOf } from '../net/agentTasks';
+import { useDecides } from '../components/taskDecides';
 import { heldFiles } from '../net/fileview';
 import { askLine, decidableInline, emptyKind } from '../net/fleet';
 import { detailText, readDetail } from '../net/tool';
@@ -686,7 +688,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   // t-11062: the agent's team role under its name, beside its state (the leader's in its word; the others' as their icon on a phone).
   const role = useAgentRoles().get(agent?.id ?? '');
   const doing = useMemo(() => (agent ? doingOf(boards)(agent) : undefined), [agent, boards]);
-  const [shown, setShown] = useState<'changes' | 'files' | undefined>();
+  const [shown, setShown] = useState<'changes' | 'files' | 'tasks' | undefined>();
   // Use the authorized terminal source when there is no structured conversation.
   const [outputFor, setOutputFor] = useState<string>();
   const canReadLast = !!source && agent?.closed && agent.terminalEnded && !agent.interrupted;
@@ -698,6 +700,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const chatShown = agent?.terminal === false || asChat;
   const files = agent && filesOf ? filesOf(agent) : undefined;
   const changed = agent?.filesChanged ?? 0;
+  // t-15999: the agent's cards from the board, as the wide window's Tasks view.
+  const decides = useDecides();
+  const { count: openTasks, needs: taskNeeds } = openTasksOf(boards, agent?.id ?? '', decides);
   // ADR-0199 step 2 (t-11708): Send an image in the agent's ⋯, while the terminal of an agent whose machine and kind take images is shown
   // (the tool row has no room for one more button at 390 px). The picked files go to that terminal, which sends them as a paste does. No
   // `capture`: the system offers the camera and the library both.
@@ -790,7 +795,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {/* The picker the agent's ⋯ Send an image opens: outside the menu, so it is still there once the menu has closed. */}
         {takesImages && <input ref={imagePick} type="file" hidden multiple accept="image/png,image/jpeg,image/gif,image/webp" data-phone-image-pick
           onChange={(e) => { const picked = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; if (picked.length > 0) giveImages(agent.id, picked); }} />}
-        {!agent.closed && (changed > 0 && loadDiff || files || switchable || onClipboard || onPreview) && (
+        {!agent.closed && (changed > 0 && loadDiff || files || switchable || boards || onClipboard || onPreview) && (
           // Beside the Terminal | Conversation switch the row stays one row on a phone: changes and files become icon buttons (the
           // changes' count kept), their words in the label and the tooltip.
           <div ref={switchable ? fadeTools : undefined} className={`phone-tools${switchable ? ' phone-tools--compact' : ''}`}>
@@ -801,6 +806,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
             {files && (switchable
               ? <Button size="sm" className="phone-tools__icon" aria-label={t('console-files')} title={t('console-files')} onClick={() => setShown('files')}><Icon name="files" className="size-4" /></Button>
               : <Button size="sm" onClick={() => setShown('files')}><Icon name="files" className="size-4" />{t('console-files')}</Button>)}
+            {boards && <Button size="sm" className="phone-tools__icon" data-phone-tasks aria-label={openTasks ? t('agent-tasks-open', { count: openTasks }) : t('agent-tasks')} title={openTasks ? t('agent-tasks-open', { count: openTasks }) : t('agent-tasks')}
+              onClick={() => setShown('tasks')}><Icon name="board" className="size-4" />{openTasks > 0 && <span aria-hidden className={`pane-head__count${taskNeeds ? ' pane-head__count--needs' : ''}`}>{openTasks}</span>}</Button>}
             {/* S7a (ADR-0024 Amendment C): Clipboard and Preview sit in an agent's screen, as icon buttons with their words as names. */}
             {onClipboard && <Button size="sm" className="phone-tools__icon" data-phone-clipboard aria-label={t('clipboard-tab')} title={t('clipboard-tab')} onClick={onClipboard}><Icon name="copy" className="size-4" /></Button>}
             {onPreview && <Button size="sm" className="phone-tools__icon" data-phone-preview aria-label={t('preview-panel')} title={t('preview-panel')} onClick={onPreview}><Icon name="monitor" className="size-4" /></Button>}
@@ -835,6 +842,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           </div>}
         {shown === 'changes' && loadDiff && <DiffDialog agent={agent} load={loadDiff} read={files?.read} onClose={() => setShown(undefined)} />}
         {shown === 'files' && files && <FilesDialog agent={agent} files={files} load={loadDiff} held={heldFiles(boards ?? [], agent)} onClose={() => setShown(undefined)} />}
+        {shown === 'tasks' && boards && <PartBoundary><Suspense fallback={null}><AgentTasksDialog agent={agent} boards={boards} now={Date.now()} onClose={() => setShown(undefined)} /></Suspense></PartBoundary>}
       </>}
     </PhoneShell>
   );
@@ -1019,6 +1027,7 @@ function PhoneBoard({ boards: every, machines, agents, approvals, project, asked
 }
 const PHONE_NO_BOARD: BoardModel = { projectId: '', project: '', folders: [], tasks: [], leases: [] };
 
+const AgentTasksDialog = lazyPart(() => import('../components/AgentTasks').then((m) => ({ default: m.AgentTasksDialog })));
 const Office = lazyPart(() => import('../office/Office'));
 
 // The 3D Office on a phone (the maintainer's option (b), 2026-12-06): a screen with Back, from Tools. It shows where agents work and who

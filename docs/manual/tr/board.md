@@ -63,6 +63,10 @@ Talimattaki iş akışını izleyin.
 3. İş bittiğinde görev kimliği, kısa özet ve referanslarla `task_complete` çağırın. İnceleme açıksa rapor sahibin kararını bekler.
 4. Bitiremiyorsanız nedenini kullanıcıya bildirin veya işin hangi aşamada olduğunu özetleyerek `handoff` ile devredin.
 
+Bir ajanın görevleri kendi penceresinde de durur: terminalinin, konuşmasının, dosyalarının ve değişikliklerinin yanındaki **Görevler**
+(telefonda ekranının üstündeki düğme). Önce kararınızı bekleyenler gelir; rapor ve Kabul et ya da Geri gönder oradadır. Sonra üzerinde
+çalıştığı, henüz başlamadığı ve bitirdiği görevler gelir. Hiç görevi yoksa projenin bekleyen görevleri Ver düğmesiyle listelenir.
+
 ## Alt görevler ve bağımlılıklar
 
 Yeni görevde `depends_on` ile görevin dayandığı görevlerin kimliklerini belirtin. İnceleme açık bir panoda görev, dayandığı her görev

@@ -785,6 +785,7 @@ tui-layout-panel-changes = Changes
 tui-layout-panel-files = Files
 tui-layout-panel-manager = File manager
 tui-layout-panel-tasks = Shared tasks and files
+tui-layout-panel-agent-tasks = Tasks of an agent
 tui-layout-panel-messages = Team chat
 tui-layout-panel-usage = Usage
 tui-layout-panel-preview = Preview

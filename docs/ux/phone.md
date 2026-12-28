@@ -68,6 +68,7 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    icon buttons a finger wide (the changes' count kept, their words in the label) so the row stays one row; with those beside it, the view
    not shown is its icon alone, its word kept as its name, so the row fits 390 px in every language; it starts on its terminal, and
    on its conversation the top bar keeps the state (screens `docs/ux/screens/terminal-chat-phone-{dark,light}.png`).
+   **Tasks**, in the same row, opens the agent's cards from the board over its screen, as the wide window's Tasks view shows them (t-15999).
    **Next · N** in the top bar opens the next thing that
    needs you; on a phone narrower than 360 px it is an arrow and the count (its words its name and tooltip, still a finger wide), so the
    agent's name keeps its room at 320 (t-12184). Beside the name in the top bar, a terminal agent's "Runs inside …" chip is its terminal icon alone (its words its

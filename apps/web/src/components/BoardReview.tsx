@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { visible, type TaskReviewModel } from '../net/view';
 import { TaskRefText } from './TaskRef';
 import { taskNumberOf } from './TaskNumber';
+import { safeLink } from '../terminal/links';
 import type { TaskFlowRun } from '../flows/flow';
 import { useFlowReview } from '../flows/flowReview';
 
@@ -149,7 +150,11 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
     {report && <>
       <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto">{visible(report.summary ?? '')}</p>
       {!!report.refs?.length && <ul className="m-0 grid gap-1 break-all ps-4 text-xs text-muted">
-        {report.refs.map((ref, i) => <li key={i} dir="auto">{visible(ref)}</li>)}
+        {report.refs.map((ref, i) => {
+          // A pull request or commit named by its web address opens; any other reference is its text (t-15999).
+          const href = safeLink(ref.trim());
+          return <li key={i} dir="auto">{href ? <a href={href} target="_blank" rel="noopener noreferrer" title={href} className="text-accent underline underline-offset-2">{visible(ref)}</a> : visible(ref)}</li>;
+        })}
       </ul>}
       {mayDecide && review.state === 'pending' && <div className="flex flex-wrap gap-1">
         <button ref={returnButton} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}

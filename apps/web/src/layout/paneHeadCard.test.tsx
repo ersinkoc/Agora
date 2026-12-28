@@ -50,7 +50,7 @@ describe('an agent pane\'s head card (t-4359)', () => {
   it('names its views and has Restart and Stop as buttons', () => {
     draw('agent');
     expect(head()).not.toBeNull();
-    expect(views().map((v) => v.textContent?.trim())).toEqual([t('focus-terminal'), t('chat-log'), t('console-files'), t('ide-tab-changes')]);
+    expect(views().map((v) => v.textContent?.trim())).toEqual([t('focus-terminal'), t('chat-log'), t('console-files'), t('ide-tab-changes'), t('agent-tasks')]);
     expect(views()[0]?.getAttribute('aria-pressed')).toBe('true');
     expect(head()?.querySelector('[data-pane-restart]')?.textContent?.trim()).toBe(t('pane-restart'));
     expect(head()?.querySelector('[data-pane-stop]')?.textContent?.trim()).toBe(t('pane-stop'));

@@ -6895,3 +6895,28 @@ flow-word-went-back = It went back { $n } { $n ->
     [one] time.
    *[other] times.
     }
+
+# t-15999: an agent's cards from the board, a view of its pane (a dialog on a phone).
+agent-tasks = Tasks
+agent-tasks-open = Tasks, { $count } open
+# After the word Tasks, for a screen reader: the number drawn on the view's button.
+agent-tasks-open-count = , { $count } open
+agent-tasks-title = Tasks of { $name }
+agent-tasks-now = In progress
+agent-tasks-review = Waiting for your decision
+agent-tasks-judged = In review
+agent-tasks-next = Not started yet
+agent-tasks-done = Finished
+agent-tasks-accepted = Accepted
+agent-tasks-taken = Taken { $ago }
+# Instead of “Taken 12 sec ago”.
+agent-tasks-just-now = just now
+agent-tasks-show-all = Show all { $count }
+agent-tasks-next-given = Given, not begun yet.
+agent-tasks-next-handed = Handed over by another agent.
+agent-tasks-empty-title = No open task
+agent-tasks-empty-give = Give it one of the tasks below.
+agent-tasks-empty-none = Add a task in Projects, then give it to this agent.
+agent-tasks-offers = Waiting on the board
+agent-tasks-give = Give
+agent-tasks-give-label = Give to this agent: “{ $title }”
