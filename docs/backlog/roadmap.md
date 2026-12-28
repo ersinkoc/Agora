@@ -190,7 +190,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   terminal kind through `--skills-dir` (t-2398, 8e608bcfc, 2026-12-08; probed on 1.8.3), and its structured kind (`wrongstack-acp`)
   through `WRONGSTACK_SKILLS_DIRS`, which names the folder's `skills/` (engine 24, t-4539).
   Left: the agy 1.5.20 probe found no per-launch skills route. Its `--settings` refused skill and plugin keys, and plugin installs
-  went into `~/.gemini` (`19d97dfc7`). Keep the unsupported-kind fallback (`fcdec3055`) until a scoped route is available.
+  went into `~/.gemini` (`19d97dfc7`). Re-checked on agy 1.6.4 (`--help` and subcommands, 2026-12-28, t-6698): still no per-launch
+  skills route named. Keep the unsupported-kind fallback (`fcdec3055`) until a scoped route is available.
   The t-829 probe validated the Claude Code plugin folder without an account (`35447891e`). Invoking a shared skill inside a real agent
   session remains a **human** check.
 - [x] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, done 2026-11-30); the node's exec handoff (M2.7, closed 2026-11-30: the holder is the one mechanism); the hub
