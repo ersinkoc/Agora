@@ -4,6 +4,23 @@
     topics = one("#topics"),
     browse = one("#browse");
   for (const block of many(".reading pre,.reading table")) block.tabIndex = 0;
+  const language = document.documentElement.lang;
+  const fold = (value) => value.toLocaleLowerCase(language).normalize("NFC");
+  function syncSection() {
+    let id;
+    try {
+      id = decodeURIComponent(location.hash.slice(1));
+    } catch {
+      id = "";
+    }
+    const other = document.getElementById(id)?.dataset.alternate;
+    for (const link of many(
+      ".languages a:not([aria-current]), .reading a[hreflang]",
+    ))
+      link.hash = other || "";
+  }
+  syncSection();
+  window.addEventListener("hashchange", syncSection);
   browse.onclick = () => {
     const open = browse.getAttribute("aria-expanded") !== "true";
     browse.setAttribute("aria-expanded", open);
@@ -20,7 +37,7 @@
   reveal();
   let index;
   async function filter() {
-    const q = search.value.toLocaleLowerCase().trim();
+    const q = fold(search.value).trim();
     results.hidden = !q;
     topics.hidden = !!q;
     if (!q) return;
@@ -30,14 +47,13 @@
         "/docs/search-" + document.documentElement.lang + ".json",
       ).then((r) => r.json());
       const data = await index;
-      if (search.value.toLocaleLowerCase().trim() !== q) return;
+      if (fold(search.value).trim() !== q) return;
       const matches = data.filter((row) =>
-        row.slice(1).join(" ").toLocaleLowerCase().includes(q),
+        fold(row.slice(1).join(" ")).includes(q),
       );
       matches.sort(
         (a, b) =>
-          Number(b[1].toLowerCase().includes(q)) -
-          Number(a[1].toLowerCase().includes(q)),
+          Number(fold(b[1]).includes(q)) - Number(fold(a[1]).includes(q)),
       );
       results.textContent = matches.length ? "" : results.dataset.empty;
       for (const [url, title, heading] of matches.slice(0, 40)) {
@@ -53,7 +69,7 @@
       topics.hidden = false;
       browse.setAttribute("aria-expanded", "true");
       for (const a of topics.querySelectorAll("a"))
-        a.hidden = !a.textContent.toLowerCase().includes(q);
+        a.hidden = !fold(a.textContent).includes(q);
     }
   }
   search.oninput = () => {
