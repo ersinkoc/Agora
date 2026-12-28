@@ -31,7 +31,7 @@
    takes smaller gaps, in every look, the card's narrow one above included. The other heads keep theirs: a project's counts still fold to
    what needs you. Names retain their twelve-character floor; only their middle gives way. */
 @container shell-side (max-width: 20rem) {
-  .ide-group[data-machine-id] > .ide-group__head > .ide-row { column-gap: var(--space-1); }
+  .ide-group[data-machine-id] > .ide-group__head > .ide-row { column-gap: var(--space-1); padding-inline-end: var(--space-1); }
 }
 
 /* Under the pointer the ground moves away from the words, so they never read worse, and a thin line shows it where the colour can hardly

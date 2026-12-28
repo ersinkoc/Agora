@@ -166,8 +166,8 @@ const Meter = ({ label, percent, warn, said, title }: { label: string; percent: 
   <span className="agent-meter" title={title}>
     <span className="text-muted">{label}</span>
     {/* The figure beside it says it: the bar is a picture of that. */}
-    <span className="agent-meter__track" aria-hidden><span data-warn={warn || undefined} style={{ inlineSize: `${percent > 0 ? Math.max(percent, 2) : 0}%` }} /></span>
-    <span className="tabular-nums">{said}</span>
+    <span className="agent-meter__track" aria-hidden><span style={{ inlineSize: `${percent > 0 ? Math.max(percent, 2) : 0}%` }} /></span>
+    <span className="tabular-nums" data-warn={warn || undefined}>{said}</span>
   </span>;
 const Fact = ({ icon, words, what }: { icon: IconName; words: string; what: string }) =>
   <span className="agent-fact" data-agent-fact={what}><Icon name={icon} className="size-3" /><bdi className="truncate">{words}</bdi></span>;

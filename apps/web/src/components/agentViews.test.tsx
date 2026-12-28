@@ -95,7 +95,8 @@ describe('Detailed', () => {
     expect(facts('ask')).toEqual([['task', 't-30 Make search faster'], ['plan', 'Plan: 2 of 6 steps done'], ['machine', 'Laptop'], ['branch', 'main'], ['files', '3 files changed']]);
     expect([...row('ask').querySelectorAll('.agent-meter')].map((m) => m.textContent)).toEqual(['Context84%', 'CPU12% · 1.2 GB']);
     // Amber is for a context nearly full, never for a busy processor.
-    expect([...row('ask').querySelectorAll('.agent-meter__track > span')].map((b) => b.hasAttribute('data-warn'))).toEqual([true, false]);
+    expect([...row('ask').querySelectorAll('.agent-meter [data-warn]')].map((x) => x.textContent)).toEqual(['84%']);
+    expect(row('ask').querySelector('.agent-meter__track [data-warn]')).toBeNull();
     // The last readings are drawn for an agent at work; what an agent does not say has no line.
     expect(row('ask').querySelector('[data-cpu-strip]')).toBeNull();
     expect(row('work').querySelector('[data-cpu-strip]')).not.toBeNull();

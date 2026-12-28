@@ -16,12 +16,13 @@
 /* What the word says, not what was last known: "Machine away" is no working agent. */
 .agent-state-word:is([data-shown='unknown'], [data-shown='idle']) { color: var(--text-muted); }
 
-/* Detailed: a figure and its bar, drawn at once and never moving. */
+/* Detailed: a figure and its bar, drawn at once and never moving. The figure alone says a full context: a bar in amber on many rows would
+   look like as many agents that need you. */
 .agent-meter { display: grid; grid-template-columns: 3.25rem minmax(1.5rem, 1fr) auto; align-items: center; gap: var(--space-2); height: 1rem; font-size: var(--text-12); font-weight: 400; }
+.agent-meter > [data-warn] { color: var(--state-needs-you); }
 .agent-meter > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .agent-meter__track { height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); }
 .agent-meter__track > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
-.agent-meter__track > span[data-warn] { background: var(--state-needs-you); }
 /* Where the row is narrow the figures stay whole and the bars go. */
 @container (max-width: 12.5rem) { .agent-meter { grid-template-columns: minmax(0, 1fr) auto; } .agent-meter > .agent-meter__track { display: none; } }
 .agent-fact { display: inline-flex; min-width: 0; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
@@ -32,7 +33,7 @@
 /* Quieter than the agent's words; only the last reading stands out. */
 .ide-card[data-view='detail'] .strip-bars rect { fill: color-mix(in srgb, var(--accent) 45%, transparent); }
 .ide-card[data-view='detail'] .strip-bars rect:last-of-type { fill: var(--accent); }
-@media (forced-colors: active) { .agent-meter__track { forced-color-adjust: none; background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; } .agent-meter__track > span, .agent-meter__track > span[data-warn] { background: Highlight; } }
+@media (forced-colors: active) { .agent-meter__track { forced-color-adjust: none; background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; } .agent-meter__track > span { background: Highlight; } }
 
 /* Tiles: the list lays them side by side; each is one press. */
 [data-columns] { gap: 6px; }
@@ -41,7 +42,6 @@
 .agent-tile { display: grid; min-width: 0; flex: 1; gap: 3px; align-content: start; }
 .agent-tile__context { display: flex; align-items: center; gap: var(--space-2); color: var(--text-muted); font-size: var(--text-12); font-weight: 400; }
 .agent-tile__context > :first-child { flex: 1; }
-/* The figure alone says a full context: a bar in amber on many tiles would look like as many that need you. */
 .agent-tile__context > [data-warn] { color: var(--state-needs-you); }
 
 /* Table: the heads and the rows share one set of columns, more of them where the list is wide. In a narrow list the state stands at the end
@@ -81,6 +81,12 @@
   .ide-card[data-view='tiles'][data-state='idle']:not([aria-current='true']):hover { background: var(--row-hover, var(--surface-2)); }
   .ide-card[data-view='tiles'][data-state='idle'] { padding-block: var(--space-2); }
   .ide-card[data-view]:not([data-view='line'], [data-view='table'])[data-state='needs-you'] { border-color: color-mix(in srgb, var(--state-needs-you) 55%, transparent); }
+}
+/* The flat window parts its cards with a line, as its other parts, and gives none a ground. */
+:root[data-layout='flat'] :is(.shell-side, .phone-agents) .ide-card[data-view]:not([data-view='line'], [data-view='table'], [aria-current='true']):is([data-view='tiles'], :not([data-state='idle'])) {
+  background: var(--row-bg, var(--surface-1));
+  &:not([data-state='needs-you']) { border-color: var(--edge); }
+  &:hover { border-color: var(--border-strong); }
 }
 @media (prefers-contrast: more) { :is(.shell-side, .phone-agents) .ide-card[data-view]:not([data-view='line'], [data-view='table']) { border-color: var(--border); } }
 

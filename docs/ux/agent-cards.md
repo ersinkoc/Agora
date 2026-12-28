@@ -212,9 +212,8 @@ and its menu has each view with a picture and a line about it (`components/ViewM
   context and what it uses. An idle agent keeps two lines. Card says everything Classic says at the same width.
 - **Detailed:** all of Card, then the board task in hand, the plan's steps, the last processor readings while it works, context and processor
   as bars with their figures (memory beside the processor's), the machine where the list does not name it already, the branch and the changed
-  files. What an agent does not say has no line. The bars do not move by themselves; only a context of 80 % or more is amber; in Tiles and the
-  Table its figure alone. In a narrow row
-  the bars go and the figures stay.
+  files. What an agent does not say has no line. The bars do not move by themselves; a context of 80 % or more has its figure
+  in amber, never its bar, as in Tiles and the Table. In a narrow row the bars go and the figures stay.
 - **Tiles:** side by side, for a look over all: the mark, the name, the state in words, since when and the context with its bar. One, two or
   three stand beside each other as the list is wide; a finger's screen has fewer, so ⋯ has its room.
 - **Table:** no groups, one agent a line, in columns as far as the width goes: agent, state, time, context, task, model, machine, processor,
