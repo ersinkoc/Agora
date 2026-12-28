@@ -6,6 +6,8 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "short_socket/mod.rs"]
+mod short_socket;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -99,6 +101,7 @@ all = [{ contains = "BOOT-FOOTER" }]
 fn node(name: &str, policy: &str) -> (NodeProc, PathBuf, PathBuf) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("agora-opt-{name}-{}", std::process::id()));
+    let dir = short_socket::fixture_root(dir);
     let _ = std::fs::remove_dir_all(&dir);
     let (home, repo) = (dir.join("node"), dir.join("demo"));
     for d in [&home.join("manifests"), &home.join("data"), &repo] {

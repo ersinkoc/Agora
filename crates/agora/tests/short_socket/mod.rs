@@ -18,6 +18,25 @@ use std::path::{Path, PathBuf};
 /// The longest folder used: `<folder>/m/agent-NNNN.sock` adds 20 bytes and stays below macOS's 104.
 const MAX_UNIX: usize = 80;
 
+/// A test root for a node and its project. Leave room for the node subfolder too.
+/// The fake agent accepts these fixtures only under Cargo's or the system's temporary folder.
+pub fn fixture_root(preferred: PathBuf) -> PathBuf {
+    let fits = |root: &Path| root.join("node").as_os_str().len() <= MAX_UNIX;
+    if cfg!(windows) || fits(&preferred) {
+        return preferred;
+    }
+    let mut nonce = [0; 8];
+    getrandom::getrandom(&mut nonce).expect("fixture name");
+    let name = format!("ag-{:016x}", u64::from_ne_bytes(nonce));
+    let compact = preferred.with_file_name(&name);
+    let temp = std::env::temp_dir().join(name);
+    if fits(&compact) || reachable(&temp) {
+        compact
+    } else {
+        temp
+    }
+}
+
 /// A folder for sockets; one made here is removed on drop.
 pub struct SocketDir {
     path: PathBuf,

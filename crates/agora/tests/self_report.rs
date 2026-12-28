@@ -165,10 +165,8 @@ fn confined_rig(tag: &str, level: &str, hooks: &str, script: &str) -> Rig {
     } else {
         PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
     };
-    let dir = short_socket::SocketDir::new(
-        &base.join(format!("srep-{tag}-{}", std::process::id())),
-        &format!("srep-{tag}"),
-    );
+    let root = short_socket::fixture_root(base.join(format!("srep-{tag}-{}", std::process::id())));
+    let dir = short_socket::SocketDir::new(&root, &format!("srep-{tag}"));
     // The project beside the node's home, not in it: a confined agent never starts in a folder the node keeps closed.
     let (home, repo) = (dir.path().join("h"), dir.path().join("demo"));
     let _ = std::fs::remove_dir_all(&repo);

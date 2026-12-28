@@ -7,6 +7,8 @@
 
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "short_socket/mod.rs"]
+mod short_socket;
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -566,9 +568,10 @@ fn held_probe_home(tag: &str) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
 /// for `workspace_status` through the server its configuration names (the real `agora mesh stdio` bridge, started by the agent as an
 /// agent's MCP client starts it) and appends `reached`, or what failed, to `mesh.log` (`mesh_probe.py`, beside it).
 fn held_probe_home_with(tag: &str, mesh: bool) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
-    // Outside the system temp folder (T16), the node's folder beside the project's.
+    // On Linux keep the node outside the shared temporary folder (T16).
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("agora-nsh-{tag}-{}", std::process::id()));
+    let dir = short_socket::fixture_root(dir);
     let _ = std::fs::remove_dir_all(&dir);
     let (home, repo, outside) = (dir.join("node"), dir.join("demo"), dir.join("outside"));
     for d in [&home.join("manifests"), &home.join("data"), &repo, &outside] {
