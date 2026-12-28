@@ -17,19 +17,16 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-agents-list-fit.mjs
 //   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-agents-list-fit.mjs   # also writes agents-list-fit-{220,288}-{dark,light}.png
 //
-// Runs the web app's own Vite dev server on a free port with a page of its own made in memory (no files are added to apps/web).
+// Build the in-memory page once, in a folder of this run's own.
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
-const requireWeb = createRequire(join(web, 'package.json'));
-const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
-const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
@@ -85,22 +82,8 @@ createRoot(document.getElementById('root')).render(
 window.__words = { lang: document.documentElement.lang, changing: t('fleet-project-changing', { count: 2 }) };
 window.__ready = true;
 `;
-const server = await createServer({
-  root: web, configFile: false, logLevel: 'error', server: { port: 0, host: '127.0.0.1' },
-  plugins: [react(), tailwind(), {
-    name: 'agents-list-fit-page',
-    resolveId: (id) => (id === 'virtual:agents-list-fit' ? '\0virtual:agents-list-fit' : undefined),
-    load: (id) => (id === '\0virtual:agents-list-fit' ? virtual : undefined),
-    configureServer(s) {
-      s.middlewares.use('/__agents-list-fit.html', async (req, res) => {
-        const html = await s.transformIndexHtml('/__agents-list-fit.html', '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "virtual:agents-list-fit";</script></body></html>');
-        res.setHeader('content-type', 'text/html'); res.end(html);
-      });
-    },
-  }],
-});
-await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/__agents-list-fit.html`;
+const server = await serveBuild({ name: 'agents-list-fit', source: virtual });
+const base = `http://127.0.0.1:${server.port}/__agents-list-fit.html`;
 // Match the full-window harness: headless Chromium otherwise hides native bars, concealing the width this check must cover.
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'],
   ...(process.env.AGORA_SCROLLBARS ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });
@@ -115,6 +98,14 @@ const said = (lang) => (lang === 'en' ? '' : 'Turkish, ');
 const starter = (name) => JSON.parse(readFileSync(join(web, `src/themes/starter/${name}.json`), 'utf8'));
 const names = process.env.ALL_THEMES === '1' ? readdirSync(join(web, 'src/themes/starter')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)) : ['classic', 'gruvbox', 'parchment'];
 const HOVER_THEMES = [['dark'], ['light'], ...names.flatMap((name) => ['dark', 'light'].filter((s) => starter(name)[s] || starter(name).scheme === s).map((s) => [s, name]))];
+// Wait for what the check reads: the head and its buttons have painted the new state
+// and their colour transitions are over. A reduced-motion page often has none at all.
+const painted = head => head.evaluate(async element => {
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const changes = element.getAnimations({ subtree: true }).filter(a => a instanceof CSSTransition);
+  await Promise.all(changes.map(a => a.finished.catch(() => {})));
+});
+
 // What a head paints, measured in the page: every ground from the window down laid over the one before, then the contrast of each word
 // and icon with it. A script of its own in the page, so it uses nothing from here.
 const readHead = (head) => {
@@ -340,7 +331,7 @@ try {
         const button = head.locator('[data-group-actions] button').last();
         const acts = await button.count() > 0;
         const see = async (state) => {
-          await page.waitForTimeout(180);
+          await painted(head);
           const m = await head.evaluate(readHead);
           shown++;
           worst[state] = Math.min(worst[state] ?? 99, ...m.words, ...m.icons.map((c) => c * 1.5));
@@ -390,7 +381,7 @@ try {
     for (const [colour, ink, away] of [['#ffffff', '#000', '#fff'], ['#000000', '#fff', '#000'], ['#ffe600', '#000', '#fff'], ['#757575', '#fff', '#000'], ['#777777', '#000', '#fff'], ['#e00000', '#fff', '#000'], ['#0000ff', '#fff', '#000']]) {
       await page.mouse.move(700, 700);
       await head.evaluate((h, [c, i, a]) => { for (const [k, v] of [['--group-colour', c], ['--group-ink', i], ['--group-lift', `color-mix(in oklab, ${a} 14%, ${c})`]]) h.parentElement.style.setProperty(k, v); }, [colour, ink, away]);
-      const read = async () => { await page.waitForTimeout(180); const m = await head.evaluate(readHead); return { least: Math.min(...m.words, ...m.icons.map((c) => c * 1.5)), line: await head.evaluate((h) => getComputedStyle(h).boxShadow) }; };
+      const read = async () => { await painted(head); const m = await head.evaluate(readHead); return { least: Math.min(...m.words, ...m.icons.map((c) => c * 1.5)), line: await head.evaluate((h) => getComputedStyle(h).boxShadow) }; };
       const rest = await read();
       await head.hover({ position: { x: 60, y: 12 } });
       const over = await read();
@@ -419,7 +410,7 @@ try {
     const least = { rest: 99, hovered: 99, mark: 99 };
     const heads = page.locator('[data-title-look] > .ide-group__head');
     for (let i = 0; i < await heads.count(); i++) for (const when of ['rest', 'hovered']) {
-      if (when === 'hovered') { await heads.nth(i).hover(); await page.waitForTimeout(200); } else await page.mouse.move(900, 800);
+      if (when === 'hovered') { await heads.nth(i).hover(); await painted(heads.nth(i)); } else await page.mouse.move(900, 800);
       const got = await heads.nth(i).evaluate((head, lined) => {
         const cx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
         const light = (...colours) => {

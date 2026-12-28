@@ -1,5 +1,5 @@
-// Real-browser check of the phone as the frame draws it (t-4269, UI round 3, R3-8), on the demo window on a touch screen (the web app's own
-// Vite dev server, which keeps the demo data at every address, so Needs you and Agents open as they do with a hub):
+// Real-browser check of the phone as the frame draws it (t-4269, UI round 3, R3-8), on the built demo window on a touch screen.
+// Demo data stays at every address, so Needs you and Agents open as they do with a hub:
 //   1. The bottom bar is the six places' five (ADR-0024 Amendment C, S7a, t-11055): Home (with the Needs you count), Agents, Projects,
 //      Team chat and Machines; they fit the width (none wider than its cell, nothing past the screen) and each takes a finger (44 px),
 //      at 360 × 740, 390 × 844 and 844 × 390, in English and Turkish, and in the Large text theme.
@@ -31,7 +31,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
 import { watchNetwork } from './e2e-network.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -39,9 +39,8 @@ const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-co
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
 if (shots) mkdirSync(shots, { recursive: true });
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1', watch: null } });
-await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
+const server = await serveBuild({ demoRoutes: true });
+const base = `http://127.0.0.1:${server.port}/`;
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };

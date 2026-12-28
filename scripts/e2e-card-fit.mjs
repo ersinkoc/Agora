@@ -6,20 +6,18 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { pageSilent, watchNetwork, within } from './e2e-network.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
-const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const executablePath = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { host: '127.0.0.1', port: 0, watch: null } });
-await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
-const { presets } = await server.ssrLoadModule('/src/components/cardLayouts.ts');
-const designs = ['classic', ...Object.keys(presets)];
+const server = await serveBuild({
+  demoRoutes: true, name: 'card-presets',
+  source: "import { presets } from '/src/components/cardLayouts.ts'; window.designs = Object.keys(presets);",
+});
+const base = `http://127.0.0.1:${server.port}/`;
 const browser = await pw.chromium.launch({ executablePath, args: ['--no-sandbox'] });
 // t-12441: this script loads the window more than a hundred times in one browser, so it meets a dead network process first.
 const net = watchNetwork(browser);
@@ -51,6 +49,11 @@ function problems(selector) {
 }
 
 try {
+  // Read the same list as the editor, from its real module in the same build.
+  const list = await browser.newPage();
+  await list.goto(base + '__card-presets.html');
+  const designs = ['classic', ...await list.evaluate(() => window.designs)];
+  await list.close();
   for (const [lang, forced] of [['en', false], ['tr', false], ['en', true]]) {
     const label = `${lang}${forced ? ' forced colours' : ''}`;
     const ctx = await browser.newContext({ viewport: { width: 320, height: 800 }, locale: lang, forcedColors: forced ? 'active' : 'none' });

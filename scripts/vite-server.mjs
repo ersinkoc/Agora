@@ -39,9 +39,12 @@ export async function createServer(options) {
 }
 
 // A browser check with build-only inputs. Preview serves only this run's files on loopback.
-export async function serveBuild(fixture) {
+export async function serveBuild({ demoRoutes = false, ...fixture } = {}) {
   const options = { root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error' };
-  if (fixture) {
+  // The phone and card checks navigate sample pages by their real hashes, including
+  // reloads and Back. Keep Vite's development fixtures for this private build only.
+  if (demoRoutes) options.define = { 'import.meta.env.DEV': 'true' };
+  if (fixture.name) {
     // The usual chunk groups assume one entry. With two they can start the app on
     // the fixture page as well, replacing its root. Let the bundler separate them.
     const html = join(web, '__' + fixture.name + '.html').replaceAll('\\', '/');
