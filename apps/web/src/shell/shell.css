@@ -152,10 +152,17 @@
   .shell-side__head .kit-btn { gap: 0; padding-inline: var(--space-2); }
   .shell-side__head .kit-btn [data-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
-/* The agent list's head in Agents (t-3977, shell-chrome.md "Second area"): the filter and the project on one row, then "show agents by"
+/* The agent list's head in Agents (t-3977, shell-chrome.md "Second area"): the filter and the project, then "show agents by"
    as four tabs with an accent underline. The gap between the tabs narrows with the area (8 to 16 px), so no word is ever cut. */
-.agent-list-head { padding: 0 var(--space-3) var(--space-2); }
+.agent-list-head { flex-wrap: wrap; padding: 0 var(--space-3) var(--space-2); }
 .agent-list-head > label { min-height: 28px; }
+/* Keep the search usable beside Detailed. A long chosen project can wrap
+   when the controls no longer fit on one line. */
+.agent-list-head > .kit-filter { min-width: 5rem; }
+@container shell-side (max-width: 20rem) {
+  .agent-list-head { gap: var(--space-1); }
+  .agent-list-head > .kit-filter { gap: var(--space-1); padding-inline: var(--space-1); }
+}
 .agent-list-head > span:has(> .agent-list-head__project) { flex: 0 1 auto; min-width: 0; max-width: 55%; }
 .agent-list-head__project { max-width: 100%; border: 1px solid var(--edge); background: var(--fill); }
 .agent-list-head__tabs { display: flex; column-gap: clamp(8px, 6%, 16px); padding: 0 var(--space-3); border-bottom: 1px solid var(--edge); font-size: var(--text-12); }
