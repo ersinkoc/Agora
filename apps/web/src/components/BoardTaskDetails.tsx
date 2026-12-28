@@ -18,7 +18,7 @@ import { when } from '../net/time';
 import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
 import { backlog } from './boardChores';
 import { columnOf, STAGE_TODO } from './boardColumns';
-import { belowAnotherDialog } from './dialogStack';
+import { belowAnotherDialog, useEscapeFromFirstPaint } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Callout, RoleBadge, StatusPill, Tag } from './kit';
@@ -667,6 +667,7 @@ export function BoardTaskDialog({ board, task, api, lookup, intent, todo, onClos
   const picked = task ?? (found ? { id: found, taskId: found, title: t('board-task-by-id', { id: found }), status: 'open' as const, owner: '' } : undefined);
   const title = picked ? visibleText(picked.title).trim() || t('board-task-untitled') : (lookup ? t('board-task-find') : todo ? t('board-task-add-to', { column: t('board-col-todo') }) : t('board-task-add'));
   const [saving, setSaving] = useState(false);
+  useEscapeFromFirstPaint(() => { if (!saving) onClose(); });
   let body: ReactNode;
   if (picked?.taskId) body = <TaskDetails onGiveBack={onGiveBack} listed={!!task && !gone} api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} intent={task ? intent : undefined} onOpened={opened} {...(task && onOpenTask ? { onOpenTask } : {})} {...(gone ? { gone } : {})} />;
   else if (lookup) body = <TaskLookup onPick={setFound} />;
