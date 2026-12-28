@@ -3482,8 +3482,8 @@ terminal streams: the seeded machines are offline after the hub opens. Existing 
 `agora.exe` and `CHROME` to the Chromium executable. `PW_DIR` names the directory containing `node_modules/playwright-core`.
 Repository and executable paths may contain spaces. Cleanup waits for the temporary hub to exit before removing its files.
 
-The warm reload timing (`domRowsReadyMs`) ends when the fleet is loaded and its first rows reach the DOM. With an older build
-it waits for every row. Picking measures from a programmatic click on a visible row to the next frame after scrolling to it.
+The warm reload timing (`domRowsReadyMs`) ends when the fleet is loaded and its first rows reach the DOM. The list is
+found by `nav[data-agent-count]`; without one the script fails and says what it saw. Picking measures from a programmatic click on a visible row to the next frame after scrolling to it.
 Filtering measures Explorer's local state (`filterToFrameMs`).
 
 The historical measurements after #557 used fixture input counts for projects. The fixture needed worktree events to associate

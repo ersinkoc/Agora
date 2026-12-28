@@ -56,23 +56,31 @@ try {
   // The left list opens grouped by project (t-2306); this script looks for machines.
   await context.addInitScript(() => { try { if (localStorage.getItem('agora.fleet.group') === null) localStorage.setItem('agora.fleet.group', 'machine'); } catch { /* the default then */ } });
   const page = await context.newPage();
-  const rows = 'aside nav li button.ide-row';
-  const waitForRows = () => page.waitForFunction(([selector, count]) => {
-    const mounted = document.querySelectorAll(selector).length;
-    const fleetSize = document.querySelector('aside nav')?.dataset.agentCount;
-    return fleetSize === undefined ? mounted >= count : Number(fleetSize) >= count && mounted > 0;
-  }, [rows, total], { timeout: 30_000 });
+  // The Agents list says itself what it is: `data-agent-count` on its scroller, wherever the window puts it.
+  const list = 'nav[data-agent-count]';
+  const rows = `${list} [data-agent-row]`;
+  const waitForRows = async () => {
+    try {
+      await page.waitForFunction(([nav, selector, count]) => Number(document.querySelector(nav)?.dataset.agentCount) >= count
+        && document.querySelector(selector), [list, rows, total], { timeout: 30_000 });
+    } catch {
+      const seen = await page.evaluate(([nav, selector]) => ({ lists: document.querySelectorAll(nav).length, agents: document.querySelector(nav)?.dataset.agentCount,
+        rows: document.querySelectorAll(selector).length, at: location.hash }), [list, rows]);
+      throw new Error(`No Agents list of ${total} agents in 30 s: looked for ${rows}, saw ${JSON.stringify(seen)}`);
+    }
+  };
   await page.goto(`https://${addr}/`);
   await page.fill('input', code);
   await page.click('button:has-text("Sign in")');
+  await page.evaluate(() => { location.hash = '#/agents'; });
   await waitForRows();
-  const counts = await page.evaluate(() => {
-    const nav = document.querySelector('aside nav');
+  const counts = await page.evaluate((list) => {
+    const nav = document.querySelector(list);
     return {
       machines: nav.querySelectorAll('[data-machine-id]').length,
-      projects: nav.closest('aside').querySelectorAll('select option:not([value=""])').length,
+      projects: nav.querySelectorAll('.ide-group__body > div').length,
     };
-  });
+  }, list);
   const expectedMachines = Number(fleet[0]);
   const expectedProjects = expectedMachines * Number(fleet[1]);
   if (counts.machines !== expectedMachines || counts.projects !== expectedProjects) {
@@ -83,11 +91,11 @@ try {
   await waitForRows();
   const domRowsReadyMs = Date.now() - t0;
   await page.waitForTimeout(500);
-  const result = await page.evaluate(async (s) => {
+  const result = await page.evaluate(async ([list, s]) => {
     const pct = (xs, q) => { const v = [...xs].sort((a, b) => a - b); return Number(v[Math.floor(q * (v.length - 1))].toFixed(1)); };
     const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
-    const nav = document.querySelector('aside nav');
-    const size = { rows: nav.querySelectorAll('li button.ide-row').length, treeNodes: nav.querySelectorAll('*').length,
+    const nav = document.querySelector(list);
+    const size = { rows: nav.querySelectorAll('[data-agent-row]').length, treeNodes: nav.querySelectorAll('*').length,
       pageNodes: document.querySelectorAll('*').length, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null };
     const visible = () => {
       const { top, bottom } = nav.getBoundingClientRect();
@@ -162,8 +170,8 @@ try {
       longTasksWhileScrolling: counts.scroll, longTasksWhilePicking: counts.pick, longTasksWhileFiltering: counts.filter,
       longTasksOutsidePhases: long.length - counts.scroll - counts.pick - counts.filter, longTasksTotal: long.length,
       delayedPickSamples, pickToFrameMs: { p50: pct(pick, 0.5), p95: pct(pick, 0.95) }, filterToFrameMs: { p50: pct(filter, 0.5), p95: pct(filter, 0.95) } };
-  }, rows);
-  const explorerNav = page.locator('aside nav').first();
+  }, [list, rows]);
+  const explorerNav = page.locator(list);
   const agents = explorerNav.locator('[data-agent-row]');
   await page.locator('aside input[type=search]').fill('');
   await explorerNav.evaluate(nav => { nav.scrollTop = 0; });
@@ -175,9 +183,10 @@ try {
     const firstId = await first.getAttribute('data-agent-row');
     await first.focus();
     await page.keyboard.press('Enter');
-    await page.waitForFunction(id => document.querySelector('aside nav [aria-current="true"]')?.getAttribute('data-agent-row') === id, firstId);
+    await page.waitForFunction(([list, id]) => document.querySelector(`${list} [data-agent-row][aria-current="true"]`)?.getAttribute('data-agent-row') === id, [list, firstId]);
 
-    for (let i = 0; i < 40; i++) {
+    // Four stops a row: the agent, Rename, ⋯ and More.
+    for (let i = 0; i < 60; i++) {
       await page.keyboard.press('Tab');
       const id = await page.evaluate(() => document.activeElement?.getAttribute('data-agent-row'));
       if (id) visited.add(id);
@@ -185,7 +194,7 @@ try {
     if (visited.size < 12) throw new Error(`Keyboard visited only ${visited.size} rows`);
   }
   if (screenshots) {
-    const explorer = page.getByRole('complementary', { name: 'Agents', exact: true });
+    const explorer = page.locator("[data-region='sidebar']");
     await explorerNav.evaluate(nav => {
       document.activeElement?.blur();
       nav.scrollTop = 0;
