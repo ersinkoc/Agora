@@ -7072,10 +7072,10 @@ machine-list-jobs = { $count ->
     [one] 1 job
    *[other] { $count } jobs
     }
-machine-list-uses-most = Uses the most now
+machine-list-uses-most = Agents using the most CPU
 machine-list-about = About it
-machine-list-do-here = Do here
+machine-list-do-here = Machine actions
 machine-list-version = Version
 machine-list-link = Connection
 machine-list-permissions = Permissions and settings
-machine-list-away = Its agents may still be working. These are the last facts received.
+machine-list-away = Agents on this machine may still be running. The figures shown are from its last update.
