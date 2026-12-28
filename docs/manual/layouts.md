@@ -84,7 +84,7 @@ needs you come first.
 **Symbols and keys** under the title explains the pictures and the state colours.
 
 Use **Time** at the bottom of the scene to keep the lighting on **Day**, **Evening** or **Night**.
-The default, **Follow my local time**, uses the clock on the device displaying Office. Day starts at 06:00,
+The default, **Local time**, uses the clock on the device displaying Office. Day starts at 06:00,
 evening at 17:00 and night at 20:00. In the evening and at night, lamps light the workspaces and paths,
 and screens cast a cool glow on desks.
 
@@ -100,24 +100,25 @@ On campus, a wide bar above a figure means the agent is working. It stays visibl
 At a desk, the line under
 an agent's name shows its state and what it is doing, such as a request, the board task it took, or the first line of its latest chat
 message. Otherwise it shows how long the agent has been in that state. Agents with nothing to do take a break in the garden,
-and their desk label says so. On a floor, the board wall's label names the project board and counts its Backlog, In progress, Review and Done tasks in the colours of the wall's columns (the wall draws at most four cards a column); click it to open the board. The **Hub** is where your machines meet
-(messages between machines go through it), and the **GitHub** building holds your projects' pull requests and issues.
+and their desk label says so. On a floor, the board wall's label names the project board and counts its Backlog, Doing, Review and Done tasks in the colours of the wall's columns (the wall draws at most four cards a column); click it to open the board. Messages between machines go through **Your Agora**.
+The **GitHub** building holds your projects' pull requests and issues.
 Drag to orbit, scroll or pinch to zoom, or right-drag to pan. With the scene focused, arrow keys
 also pan, Shift, Ctrl or ⌘ with the arrows turns the view, and + and − or Page Up and Page Down zoom; **Symbols and keys**
 names these keys. Use **Full screen** to explore the campus at the size of your screen. Open an agent from its desk to use its normal controls and answer requests.
 
-The panel beside the scene (**Campus**, **Places** and **Traffic**) lists one line per row; hover a row to read all of it. **Hide the
-panel** at its top gives the scene the room, and **Show the panel** brings it back; the choice is kept on this device. Until you
-choose, the panel starts hidden where it would squeeze a narrow scene beside it. On a phone it sits under the scene and stays.
+The panel beside the scene contains **Campus**, **Places** and **Messages**. Hover over a row to read it in full.
+Choose **Hide the panel** to give the scene more room or **Show the panel** to bring it back.
+This device remembers your choice. Until you choose, the panel starts hidden on narrow screens.
+On a phone, tap the machine count below the scene to open or close the panel.
 
 **Campus** shows how many buildings are online (and of how many, when one is not), working and idle agents, agents who need you, and work
-in the backlog, in progress or in review. A building's and a floor's tag count the same way: the agents that need you, work, are idle
+in Backlog, Doing or Review. A building's and a floor's tag count the same way: the agents that need you, work, are idle
 and have finished. Idle means on a break, with no task in progress, everywhere in Office; an agent idle while it holds a task is
 listed under **Stalled** in Campus instead; at its desk it stands with its arms down and its head bent. An agent that finishes
 stretches once, and its screen and the back of its monitor show a green tick. Pick a project to see its floors across machines.
 Select any location to visit its floor, or open the shared board from the project summary.
 The **Between buildings** list groups recent deliveries by direction. Select a row to trace
-the latest delivery through the pneumatic network. Use **Traffic** for individual messages.
+the latest delivery through the pneumatic network. Use **Messages** for individual messages.
 
 The **GitHub** building opens the existing GitHub tracker for the selected project. After
 the first successful read, new or updated pull requests and issues seen in later checks travel
@@ -174,7 +175,7 @@ break in the directory. The gardens use the same reported state for terminal and
 structured agents. A trail marks the way back while the agent is in motion.
 **Returning to work** under **Campus** and **Places** shows who is on the way and the task title when a
 delivery started the trip. Select an agent there or in the scene to follow their route.
-Drag to look elsewhere. **Reset camera** resumes following.
+Drag to look elsewhere. **Reset view** resumes following.
 
 Use **Places** to search across the campus. Press Enter to visit the first result, or use
 **Needs you** to find agents waiting for you and **On a break** to find agents resting in the garden. On a floor, each agent in the
@@ -189,9 +190,9 @@ Aim at a nearby desk or task board and press **E** or **Enter**, or click the in
 prompt. Press **Esc** while the scene is focused or use **Leave walk** to return to the
 overview. Walking uses deliberate input and also works when ambient motion is paused.
 
-**Traffic** shows recent messages, each headed by where it went: **In laptop** for a message that
-stayed on one machine, **laptop → Studio** for one between machines. The number on the **Traffic** tab counts what arrived since you last opened
-it. Filter to the current location, visit either endpoint,
+**Messages** shows recent messages, each headed by where it went: **In laptop** for a message that
+stayed on one machine, **laptop → Studio** for one between machines. The **Messages** button counts new messages and changes since you last opened the panel.
+Filter to the current location, visit either endpoint,
 or select **Show route** to trace a direct message in the scene. The trace is an inspection
 of an existing message. It does not send anything. Close the route to return to the
 previous location.

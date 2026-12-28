@@ -121,7 +121,9 @@ görünmüyorsa **Oturum ve kilit** bölümünden eski oturumları kontrol edip 
 
 Güncelleme sırasında sohbet ajanı çalışmayı sürdürse bile sırasını bekleyen bir mesaj gönderilmemiş olabilir.
 Yeniden başlatma sonrasında konuşmada **Gönderilmedi** işaretini arayın. **Yeniden gönder** ile saklanan metni mesaj
-kutusuna geri alın. Göndermeden önce metnin sonunu kontrol edin ve eksik resimleri yeniden ekleyin.
+kutusuna geri alın. Göndermeden önce metnin sonunu kontrol edin ve eksik görselleri yeniden ekleyin.
+
+Mesajın ulaşıp ulaşmadığı belli değilse yeniden göndermeden önce konuşmadaki son mesajları kontrol edin.
 
 Aynı tarayıcı sekmesi, gönderilmemiş sohbet metinlerini ve görsellerini, ayrıca yarım kalmış bir görevin metnini güncelleme için olanlar dahil sayfa yenilemelerinde saklar. Bu taslaklar yukarıdaki dosyalarla dışa aktarılmaz. Bekleyen görseller taslaklar arasında 1,5 MiB'lık bir alanı paylaşır; bir görsel saklanamayacaksa güncelleme uyarısı yenilemeden önce bildirir veya etkilenen sohbeti adlandırır. Başka bir kullanıcı olarak veya başka bir Agora’da oturum açtığınızda kayıtlı taslaklar silinir. Terminal ayarları ve listeden kaldırdığınız ajanlar aynı tarayıcıdaki diğer pencerede de hemen güncellenir.
 

@@ -4,6 +4,8 @@
 Web penceresi ve terminal istemcisi aynı dosyayı aynı kurallarla okur. Birinin kabul ettiği dosyayı diğeri de kabul eder.
 Yeni dosyalar için aşağıdaki 2. biçimi kullanın. 1. biçimdeki dosyalar da okunur.
 
+**Ayarlar → Görünüm** bölümünde **Köşeler** ile köşe biçimini, **Boşluk** ile satırlar ve kartlar arasındaki boşluğu ayarlayın. Temayı değiştirdiğinizde köşe biçimi seçiminiz korunur.
+
 Ajanlar listesi için **Ayarlar → Görünüm → Ajan kartı tasarımları** bölümünü açın veya komut paletinde **Ajan kartı tasarımları** ifadesini arayın.
 **Git dalı** veya **Oturum başlığı** gibi bir alana göre arama yapabilir, satır sayısına göre süzebilir ve sık kullandığınız tasarımları en üste sabitleyebilirsiniz.
 **Karşılaştır** ile iki tasarımı aynı örnek ajanla veya çalışan bir ajanla görebilirsiniz. Bir genişlik seçip hangi alanların yalnızca bir tasarımda yer aldığına bakın.

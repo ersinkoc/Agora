@@ -320,7 +320,7 @@ adapter-permission_unanswerable = Ajan “{ $action }” için izin istedi ama i
 adapter-no_answer = { $call ->
         [approval] { $kind } yanıtınızı { $waited_ms } ms içinde almadı. İstek hâlâ açık: biraz bekleyip yeniden yanıtlayın.
         [session] { $kind }, harekete geçmeden önce sorup sormadığını { $waited_ms } ms içinde bildirmedi ve bu makine yalnızca soran ajanlara izin veriyor; bu yüzden ona hiçbir şey gönderilmedi.
-       *[prompt] { $kind } isteğinizi { $waited_ms } ms içinde onaylamadı. Biraz bekleyin; bir şey olmazsa yeniden gönderin.
+       *[prompt] { $kind } isteğinizi { $waited_ms } ms içinde onaylamadı. Biraz bekleyin. Gelişme yoksa yeniden gönderin.
     }
 pair-closed = Bu Agora şu anda yeni makine kabul etmiyor. Onu çalıştıran makinede `agora pair open` çalıştırın, sonra yeniden deneyin.
 pair-limit = Çok fazla eşleştirme denemesi. { $seconds } saniye sonra yeniden deneyin.

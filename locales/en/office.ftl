@@ -61,13 +61,13 @@ office-just-now = Just now
 office-changed-now = just now
 office-last-change = Last change
 office-task-open = Backlog
-office-task-claimed = In progress
+office-task-claimed = Doing
 office-task-review = Review
 office-task-done = Done
-office-board-count-open = { $count } in backlog
-office-board-count-claimed = { $count } in progress
-office-board-count-review = { $count } in review
-office-board-count-done = { $count } done
+office-board-count-open = { $count } in Backlog
+office-board-count-claimed = { $count } in Doing
+office-board-count-review = { $count } in Review
+office-board-count-done = { $count } in Done
 office-more-floors = { $count ->
     [one] One more project of this machine is not shown.
    *[other] { $count } more projects of this machine are not shown.
@@ -218,7 +218,7 @@ office-legend-hub-means = Where your machines meet: messages between machines go
 office-legend-github-means = Your projects' pull requests and issues
 office-legend-garden = The garden
 office-legend-garden-means = Agents with nothing to do take a break here
-office-legend-board-means = The project's tasks, with how many are in Backlog, In progress, Review and Done; its label opens the project's tasks
+office-legend-board-means = Shows the number of tasks in Backlog, Doing, Review and Done. Select the label to open the project's tasks.
 office-legend-offline = Offline machine
 office-legend-keys = Camera keys
 office-legend-keys-means = With the scene focused: the arrows move the view, Shift with an arrow turns it, and + and − (or Page Up and Page Down) zoom.

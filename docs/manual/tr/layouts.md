@@ -82,7 +82,7 @@ Sizi bekleyen ajanların bulunduğu katlar önce gelir.
 Başlığın altındaki **Simgeler ve tuşlar** bölümünde görseller ve durum renkleri açıklanır.
 
 Aydınlatmayı sabitlemek için sahnenin altındaki **Zaman** menüsünde **Gündüz**, **Akşam** veya **Gece** seçeneğini kullanın.
-Varsayılan **Yerel saatime uy** seçeneği Ofis’i görüntüleyen cihazın saatini kullanır. Gündüz 06.00’da, akşam 17.00’de, gece 20.00’de başlar.
+Varsayılan **Yerel saat** seçeneği Ofis’i görüntüleyen cihazın saatini kullanır. Gündüz 06.00’da, akşam 17.00’de, gece 20.00’de başlar.
 Akşam ve gece lambalar çalışma alanlarını ve yolları aydınlatır. Ekranlardan masalara soğuk tonlu bir ışık yansır.
 
 Bina etiketi sizi bekleyen, çalışan ve bu iki durumda olmayan ajanların sayısını penceredeki durum simgeleriyle gösterir.
@@ -93,23 +93,24 @@ Kampüs ve bina görünümünün altındaki **Etiketler** ile içeriği seçin.
 Çevrimdışı makinenin etiketinde **Çevrimdışı** ve son ajan sayısı görünür. Bina önünde büyük bir asma kilit vardır.
 Pencereler ve ekranlar karanlık, kat ışıkları gri, masalar ve bahçeler boştur.
 
-Kat etiketi projenin ajanlarını aynı biçimde sayar. Bir ajan sizi bekliyorsa açık cephe boyunca ve pencerelerin altında ışık şeritleri yavaşça sarı renkte yanıp söner.
-**Hareketi duraklat** veya sistemin hareketi azaltma ayarı açıkken sarı ışık sabit kalır. Çalışan ajanların olduğu katlar çalışma rengini alır.
+Kat etiketi projenin ajanlarını aynı biçimde sayar. Bir ajan sizi bekliyorsa açık cephe boyunca ve pencerelerin altında ışık şeritleri kehribar renginde yavaşça yanıp söner.
+**Hareketi duraklat** veya sistemin hareketi azaltma ayarı açıkken kehribar rengi ışık sabit kalır. Çalışan ajanların olduğu katlar çalışma rengini alır.
 Kampüste figürün üzerindeki geniş çizgi, ajanın çalıştığını gösterir. Hareketi duraklattığınızda da çizgi görünür.
 Masada ajanın adının altındaki satır durumu ve yaptığı işi gösterir. Burada bir istek, üstlendiği pano görevi veya son sohbet mesajının ilk satırı görünebilir.
 Bunlar yoksa o durumda ne kadar kaldığını görürsünüz. İşi olmayan ajanlar bahçede mola verir ve masa etiketinde bu belirtilir.
 Kattaki pano duvarının etiketi proje panosunun adını ve **Bekleyen**, **Yapılıyor**, **İnceleme** ve **Bitti** sütunlarındaki görev sayılarını sütun renkleriyle gösterir.
 Duvarda sütun başına en fazla dört kart görünür. Panoyu açmak için etikete tıklayın.
-**Hub** makinelerinizin buluştuğu yerdir. Makineler arası mesajlar buradan geçer. **GitHub** binasında projelerinizin pull request ve issue’ları bulunur.
+Makineleriniz arasındaki mesajlar **Agora'nız** üzerinden geçer. **GitHub** binasında projelerinizin pull request ve issue’ları bulunur.
 
 Görünümü döndürmek için sürükleyin. Yakınlaştırmak için tekerleği veya iki parmağınızı kullanın. Kaydırmak için sağ tuşla sürükleyin.
 Sahne odaktayken ok tuşlarıyla kaydırabilir, Shift, Ctrl veya ⌘ ile birlikte ok tuşlarını kullanarak döndürebilirsiniz.
 + ve − ya da Page Up ve Page Down ile yakınlaştırıp uzaklaştırın. Bu tuşlar **Simgeler ve tuşlar** bölümünde de listelenir.
 Kampüsü ekran boyutunda gezmek için **Tam ekran** seçeneğini kullanın. Ajanın normal denetimlerine erişmek ve istekleri yanıtlamak için ajanı masasından açın.
 
-Sahnenin yanındaki panelde (**Kampüs**, **Rehber** ve **Trafik**) her kayıt tek satırda görünür. Tamamını okumak için işaretçiyi satırın üzerine getirin.
-Üstteki **Paneli gizle** sahneye yer açar. **Paneli göster** geri getirir. Seçiminiz bu cihazda saklanır.
-Siz seçim yapana kadar panel dar bir sahneyi sıkıştıracaksa gizli başlar. Telefonda sahnenin altında kalır ve gizlenmez.
+Sahnenin yanındaki panelde **Kampüs**, **Rehber** ve **Mesajlar** bölümleri bulunur. Bir satırın tamamını okumak için işaretçiyi üzerine getirin.
+Sahneye yer açmak için **Paneli gizle**, paneli geri getirmek için **Paneli göster** seçeneğini kullanın.
+Seçiminiz bu cihazda saklanır. Henüz seçim yapmadıysanız panel dar ekranlarda gizli açılır.
+Telefonda paneli açıp kapatmak için sahnenin altındaki makine sayısına dokunun.
 
 **Kampüs** çevrimiçi bina sayısını, çevrimdışı bina varsa toplamı, çalışan, boşta olan ve sizi bekleyen ajanları, bekleyen, süren ve incelemedeki işleri gösterir.
 Bina ve kat etiketleri sizi bekleyen, çalışan, boşta olan ve işini bitiren ajanları aynı biçimde sayar.
@@ -117,8 +118,8 @@ Ofis genelinde boşta olmak, devam eden görevi olmadan mola vermek anlamına ge
 Görevi sürerken boşta kalan ajan **Kampüs** içinde **Durdu** altında listelenir. Masasında kolları aşağıda, başı eğik durur.
 İşini bitiren ajan bir kez gerinir. Ekranında ve monitörünün arkasında yeşil bir onay işareti görünür.
 Bir projeyi seçerek farklı makinelerdeki katlarını görün. Bir konumu seçerek kata gidin veya proje özetinden paylaşılan panoyu açın.
-**Binalar arası trafik** listesi son teslimatları yöne göre gruplar. Son teslimatı basınçlı tüp ağında izlemek için satırı seçin.
-Mesajları tek tek görmek için **Trafik** bölümünü kullanın.
+**Binalar arası trafik** listesi son iletilen mesajları yöne göre gruplar. Son mesajı basınçlı tüp ağında izlemek için satırı seçin.
+Mesajları tek tek görmek için **Mesajlar** bölümünü kullanın.
 
 **GitHub** binası seçili projenin GitHub takibini açar.
 İlk başarılı okumadan sonraki kontrollerde görülen yeni veya güncellenmiş pull request ve issue’lar GitHub’dan depoyu izleyen makineye gider.
@@ -165,7 +166,7 @@ Atama, teslim edilen bir devir veya çalışma durumuna geçiş ajanı katına g
 Rehberde **Boşta** süzgeciyle molaya çıkabilecek ajanları bulabilirsiniz. Bahçeler terminal ajanları ve sohbet ajanları için aynı durum bilgisini kullanır.
 Ajan hareket halindeyken bir iz dönüş yolunu gösterir.
 **Kampüs** ve **Rehber** altındaki **İşe dönen ajanlar** bölümünde yoldaki ajanları ve dönüşü bir teslimat başlattıysa görev başlığını görebilirsiniz.
-Rotasını izlemek için ajanı buradan veya sahneden seçin. Başka yere bakmak için sürükleyin. **Kamerayı sıfırla** ile izlemeye devam edin.
+Rotasını izlemek için ajanı buradan veya sahneden seçin. Başka yere bakmak için sürükleyin. **Görünümü sıfırla** ile izlemeye devam edin.
 
 Kampüste arama yapmak için **Rehber** bölümünü kullanın. İlk sonuca gitmek için Enter tuşuna basın.
 Sizi bekleyen ajanları **Sizi bekliyor**, bahçede dinlenenleri **Molada** ile bulun.
@@ -180,10 +181,10 @@ Yakındaki bir masaya veya görev panosuna doğrulup **E** veya **Enter** tuşun
 Genel görünüme dönmek için sahne odaktayken **Esc** tuşuna basın veya **Yürüyüşten çık** seçeneğini kullanın.
 Yürüyüşü siz yönetirsiniz. Çevredeki hareketler duraklatıldığında da yürüyebilirsiniz.
 
-**Trafik** son mesajları hedefleriyle gösterir. Aynı makinede kalan bir mesajın başlığında **laptop içinde**, makineler arasında giden bir mesajda **laptop → Studio** gibi bir ifade görürsünüz.
-**Trafik** sekmesindeki sayı son açtığınızdan beri gelen mesajları gösterir.
+**Mesajlar** son mesajları hedefleriyle gösterir. Aynı makinede kalan bir mesajın başlığında **laptop içinde**, makineler arasında giden bir mesajda **laptop → Studio** gibi bir ifade görürsünüz.
+**Mesajlar** düğmesindeki sayı, bölümü son açtığınızdan beri gelen mesajların ve yeni değişikliklerin toplamıdır.
 Geçerli konuma göre süzebilir, göndereni veya alıcıyı ziyaret edebilir ya da doğrudan mesajın yolunu sahnede izlemek için **Rotayı göster** seçeneğini kullanabilirsiniz.
-Rota mevcut mesajı incelemenizi sağlar. Yeni mesaj gönderilmez. Önceki konuma dönmek için rotayı kapatın.
+Rotayı görüntülemek yeni bir mesaj göndermez. Önceki konuma dönmek için **Rotayı kapat** seçeneğini kullanın.
 
 Hareketi duraklatabilirsiniz. Sisteminizin hareketi azaltma tercihi de uygulanır.
 WebGL 2 kullanılamadığında rehber, panolar ve son mesajlar çalışmaya devam eder.

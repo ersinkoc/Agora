@@ -351,7 +351,7 @@ describe('the start window, machine, preview and errors', () => {
     // The words follow the language (the window re-renders on the next change); the name keeps its order inside the sentence.
     setLanguage('tr');
     click(document.querySelector('[data-kind="codex"]'));
-    expect(document.querySelector('[role=dialog] [data-start-preview]')?.textContent).toBe('codex · … olarak görünecek; rengi başlarken seçilir.');
+    expect(document.querySelector('[role=dialog] [data-start-preview]')?.textContent).toBe('Ajan codex · … adıyla görünecek. Rengi başlatıldığında seçilir.');
   });
 
   it('makes the raw kind id visible in the agent name preview', async () => {

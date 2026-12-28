@@ -128,7 +128,7 @@ mod typing_grant_tests {
             ),
             (
                 Say(agora_i18n::Catalog::turkish()),
-                "bir şey olmazsa yeniden gönderin",
+                "Gelişme yoksa yeniden gönderin",
                 "yeniden yanıtlayın",
                 "yeniden başlatın",
             ),
