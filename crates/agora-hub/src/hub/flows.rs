@@ -354,7 +354,8 @@ const NOTICE_RETRY_MS: u64 = 10_000;
 
 /// t-15842: a notice routed to its agent's machine, its answer awaited outside the hub's lock.
 pub(crate) struct NoticeSend {
-    pub(crate) owed: agora_mesh::flow_stand::Owed,
+    /// What the post says (t-16565: several notices of one agent go together).
+    pub(crate) owed: Vec<agora_mesh::flow_stand::Owed>,
     pub(crate) reply: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
 }
 
@@ -1428,9 +1429,10 @@ impl Hub {
                             to: leader.agent.clone(),
                             node: leader.node.clone(),
                             flow: statement.name.clone(),
+                            task: held.run.task.clone(),
                             text: text.clone(),
                         };
-                        self.flow_notice(&project, &notice, now_ms)
+                        self.flow_notice(&project, &notice, Some(kept.sha256), now_ms)
                     })
                     .count();
                 if sent > 0 || leaders.is_empty() {
@@ -1454,12 +1456,7 @@ impl Hub {
             .unwrap_or_else(|e| e.into_inner())
             .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
         lock().retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
-        let owed = lock().take_owed(now_ms);
-        for owed in owed {
-            if let Some(owed) = self.send_notice(owed) {
-                lock().owe_after(owed, now_ms, NOTICE_RETRY_MS);
-            }
-        }
+        self.send_notices(now_ms);
     }
 
     /// t-6571 (t-6451's follow-up): the hub loads a shared board at its first use, and its runner walks only loaded boards, so after a
@@ -1568,6 +1565,7 @@ impl Hub {
             to: leader.agent,
             node: leader.node,
             flow: statement.name.clone(),
+            task: None,
             text: text.to_string(),
         })
         .collect()
@@ -2491,18 +2489,31 @@ impl Hub {
         }
     }
 
-    /// Sends `n` to its agent, over the link to its machine, as the hub's other notices; `false` when it could not be sent. What becomes
-    /// of it there is read later ([`Self::flow_notice_answered`]).
-    fn flow_notice(&self, project: &str, n: &Notice, now_ms: u64) -> bool {
-        self.send_notice(self.notice_of(project, n, now_ms))
-            .is_none()
+    /// Sends `n` to its agent, over the link to its machine, as the hub's other notices; `false`, and nothing is kept, when that machine
+    /// cannot be reached. What becomes of it there is read later ([`Self::flow_notice_answered`]). `stands`: the flow `n` says stands
+    /// still.
+    fn flow_notice(
+        &self,
+        project: &str,
+        n: &Notice,
+        stands: Option<[u8; 32]>,
+        now_ms: u64,
+    ) -> bool {
+        let mut owed = self.notice_of(project, n, now_ms);
+        owed.stands = stands;
+        self.to_leader_of_now(&mut owed);
+        if !self.router().is_connected(owed.notice.node.as_str()) {
+            return false;
+        }
+        self.owe_notice(owed, now_ms, 0);
+        self.send_notices(now_ms);
+        true
     }
 
     /// [`Self::flow_notice`], kept to be sent again when it could not be sent.
     pub(super) fn notice_or_owe(&self, project: &str, n: &Notice, now_ms: u64) {
-        if let Some(owed) = self.send_notice(self.notice_of(project, n, now_ms)) {
-            self.owe_notice(owed, now_ms, NOTICE_RETRY_MS);
-        }
+        self.owe_notice(self.notice_of(project, n, now_ms), now_ms, 0);
+        self.send_notices(now_ms);
     }
 
     fn notice_of(&self, project: &str, n: &Notice, now_ms: u64) -> agora_mesh::flow_stand::Owed {
@@ -2538,39 +2549,50 @@ impl Hub {
         other
     }
 
-    /// Sends `owed`, and gives it back when it could not be sent.
-    fn send_notice(
-        &self,
-        mut owed: agora_mesh::flow_stand::Owed,
-    ) -> Option<agora_mesh::flow_stand::Owed> {
-        self.to_leader_of_now(&mut owed);
-        let n = &owed.notice;
-        let post = CommandRequest {
-            command: Some(C::MeshPost(v1::MeshPost {
-                to: n.to.as_str().to_string(),
-                body: format!("[flow {}] {}", n.flow, n.text),
-                origin: crate::ca::RESERVED_HUB_ID.to_string(),
-                from_agent: "flow".to_string(),
-                ..Default::default()
-            })),
-            ..Default::default()
+    /// Sends the notices that are due, one post for each agent with all that waits for it (t-16565): a machine takes a few posts a minute
+    /// from all the hub's flows together, and an agent reads what they say in the order it happened.
+    fn send_notices(&self, now_ms: u64) {
+        let lock = || {
+            self.flow_gives
+                .standing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
         };
-        match self.router().send(n.node.as_str(), post) {
-            Ok(reply) => {
-                self.flow_gives
+        let mut taken = lock().take_owed(now_ms);
+        for owed in &mut taken {
+            self.to_leader_of_now(owed);
+        }
+        let posts = lock().posts(taken, now_ms);
+        for owed in posts {
+            let Some(n) = owed.first().map(|o| &o.notice) else {
+                continue;
+            };
+            let node = n.node.as_str().to_string();
+            let post = CommandRequest {
+                command: Some(C::MeshPost(v1::MeshPost {
+                    to: n.to.as_str().to_string(),
+                    body: agora_mesh::flow_stand::post_text(&owed),
+                    origin: crate::ca::RESERVED_HUB_ID.to_string(),
+                    from_agent: "flow".to_string(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            match self.router().send(&node, post) {
+                Ok(reply) => self
+                    .flow_gives
                     .notices
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .push(NoticeSend { owed, reply });
-                None
-            }
-            Err(e) => {
-                crate::log_line!(
-                    "flow: notice to {} not sent ({:?})",
-                    n.node.as_str(),
-                    e.code
-                );
-                Some(owed)
+                    .push(NoticeSend { owed, reply }),
+                Err(e) => {
+                    crate::log_line!("flow: notice to {node} not sent ({:?})", e.code);
+                    let mut standing = lock();
+                    standing.answered(&owed);
+                    for owed in owed {
+                        standing.owe_after(owed, now_ms, NOTICE_RETRY_MS);
+                    }
+                }
             }
         }
     }
@@ -2591,39 +2613,45 @@ impl Hub {
     /// the project and another agent leads it now.
     pub(crate) fn flow_notice_answered(
         &self,
-        mut owed: agora_mesh::flow_stand::Owed,
+        owed: Vec<agora_mesh::flow_stand::Owed>,
         resp: Option<&v1::CommandResponse>,
         now_ms: u64,
     ) {
         use v1::command_response::Result as R;
-        let node = owed.notice.node.as_str().to_string();
-        let (why, wait_ms) = match resp.and_then(|r| r.result.as_ref()) {
+        self.flow_gives
+            .standing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .answered(&owed);
+        let refused = match resp.and_then(|r| r.result.as_ref()) {
             Some(R::Ok(_)) => return,
-            Some(R::Err(info)) => {
-                let wait = match ErrorCode::parse(&info.code) {
+            Some(R::Err(info)) => Some(info.code.as_str()),
+            None => None,
+        };
+        for mut owed in owed {
+            let node = owed.notice.node.as_str().to_string();
+            let wait_ms = match refused.map(ErrorCode::parse) {
+                Some(
                     ErrorCode::MeshRateLimited
                     | ErrorCode::MeshInboxFull
-                    | ErrorCode::MeshUnavailable => Some(NOTICE_AGAIN_MS),
-                    ErrorCode::MeshRecipientUnknown => {
-                        self.to_leader_of_now(&mut owed).then_some(0)
-                    }
-                    _ => None,
-                };
-                (info.code.as_str(), wait)
+                    | ErrorCode::MeshUnavailable,
+                ) => Some(NOTICE_AGAIN_MS),
+                Some(ErrorCode::MeshRecipientUnknown) => {
+                    self.to_leader_of_now(&mut owed).then_some(0)
+                }
+                Some(_) => None,
+                None => (!std::mem::replace(&mut owed.resent, true)).then_some(0),
+            };
+            let next = if wait_ms.is_some() {
+                "sent again"
+            } else {
+                "given up"
+            };
+            let why = refused.unwrap_or("no answer");
+            crate::log_line!("flow: notice to {node} not taken ({why}), {next}");
+            if let Some(wait_ms) = wait_ms {
+                self.owe_notice(owed, now_ms, wait_ms);
             }
-            None => (
-                "no answer",
-                (!std::mem::replace(&mut owed.resent, true)).then_some(0),
-            ),
-        };
-        let next = if wait_ms.is_some() {
-            "sent again"
-        } else {
-            "given up"
-        };
-        crate::log_line!("flow: notice to {node} not taken ({why}), {next}");
-        if let Some(wait_ms) = wait_ms {
-            self.owe_notice(owed, now_ms, wait_ms);
         }
     }
 
@@ -2663,9 +2691,10 @@ impl Hub {
                 to: leader.agent,
                 node: leader.node,
                 flow: statement.name.clone(),
+                task: Some(task.to_string()),
                 text: agora_mesh::flow_drive::spent_notice(task),
             };
-            went |= self.flow_notice(project, &notice, now_ms);
+            went |= self.flow_notice(project, &notice, None, now_ms);
         }
         let again = if went {
             u64::MAX

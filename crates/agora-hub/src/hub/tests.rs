@@ -3330,14 +3330,24 @@ pub(super) mod hub_tests {
             got
         };
         // How many of them say that the flow stands still until its owner starts it again.
-        let stops = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
-            let told = posts(rx);
-            told.iter()
-                .filter(|(to, text, ..)| {
-                    to == "lead" && text.contains("when the person who started it starts it again")
-                })
-                .count()
-        };
+        let stops =
+            |hub: &Hub, rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+                let told = posts(rx);
+                // Its machine takes them; the next word to that agent waits for this (t-16565).
+                let taken = v::CommandResponse {
+                    result: Some(v::command_response::Result::Ok(v::CommandOk::default())),
+                    ..Default::default()
+                };
+                for send in hub.take_notice_sends() {
+                    hub.flow_notice_answered(send.owed, Some(&taken), now);
+                }
+                told.iter()
+                    .filter(|(to, text, ..)| {
+                        to == "lead"
+                            && text.contains("when the person who started it starts it again")
+                    })
+                    .count()
+            };
         // ADR-0176 (t-6467 step 3): the shared flow's use as the hub's view keeps it from its runner's own `FlowUseChanged`.
         let used = |hub: &Hub| {
             hub.view()
@@ -3467,6 +3477,7 @@ pub(super) mod hub_tests {
         assert_eq!(steps(&hub, "t-2")[0], at("take · taken · went back 0"));
         assert_eq!(posts(&mut rx).len(), 1, "the second card's message");
         // The second card parked too: two tasks taken, the budget is spent. The flow says so with no person.
+        stops(&hub, &mut rx);
         hub.drive_shared_flows(now + 12_000);
         assert_eq!(card(&hub, "t-2"), (TaskStatus::Open, "blocked".to_string()));
         assert_eq!(
@@ -3489,9 +3500,9 @@ pub(super) mod hub_tests {
         );
         assert_eq!(hub.drive_shared_flows(now + 13_000), 0, "spent");
         // t-15681: the leader is told that the flow stands still, once.
-        assert_eq!(stops(&mut rx), 1);
+        assert_eq!(stops(&hub, &mut rx), 1);
         hub.drive_shared_flows(now + 13_500);
-        assert_eq!(stops(&mut rx), 0);
+        assert_eq!(stops(&hub, &mut rx), 0);
         // Enabled again (the same flow, at the next version, ending sooner): a fresh budget. A new card is taken; at its end the flow
         // expires.
         let _ = hub.board_call("n2", &call("task_create", r#"{"title":"Third"}"#), now);
@@ -3514,7 +3525,10 @@ pub(super) mod hub_tests {
             Some(&(v::FlowState::Expired as i32, String::new()))
         );
         assert_eq!(used(&hub), None, "gone with the flow");
-        assert_eq!(stops(&mut rx), 1, "its time is over: told, once");
+        // After the flow's own message, which its machine takes first.
+        assert_eq!(stops(&hub, &mut rx), 0);
+        hub.drive_shared_flows(expires);
+        assert_eq!(stops(&hub, &mut rx), 1, "its time is over: told, once");
         // Enabled again, its run goes on; with the signing device gone from this hub, it waits for the owner, refused, and takes
         // nothing more.
         hub.shared_flow_command(&signed(4, real + 30 * 60 * 1000), "owner", now)
@@ -3547,8 +3561,10 @@ pub(super) mod hub_tests {
                 Some(agora_core::flow_run::Pause::Refused)
             )
         );
+        // The machine takes what was said before.
+        assert_eq!(stops(&hub, &mut rx), 0);
         assert_eq!(hub.drive_shared_flows(now + 15_000), 0);
-        assert_eq!(stops(&mut rx), 1, "a paused task is told, once");
+        assert_eq!(stops(&hub, &mut rx), 1, "a paused task is told, once");
         assert_eq!(steps(&hub, "t-3").len(), before);
         drop(hub);
         let _ = std::fs::remove_dir_all(&dir);
@@ -5443,7 +5459,7 @@ pub(super) mod hub_tests {
         assert!(
             matches!(
                 hub.boards.flow("p").unwrap().1.run.run.map(|r| r.phase),
-                Some(agora_core::flow_run::Phase::Given { claim_revision }) if claim_revision > 0
+                Some(agora_core::flow_run::Phase::Given { claim_revision, .. }) if claim_revision > 0
             ),
             "the claim's revision in the run"
         );

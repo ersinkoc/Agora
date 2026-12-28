@@ -16,11 +16,23 @@ const MAX_LOOPS: usize = 4 * agora_core::flow::MAX_STEPS;
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum StoredPhase {
     At,
-    Given { claim_revision: u64 },
-    CheckSent { run_id: String, at_ms: u64 },
-    Waiting { since_ms: u64 },
+    Given {
+        claim_revision: u64,
+        /// t-16565: left out when it is not known, as an earlier release stored it.
+        #[serde(default, skip_serializing_if = "unknown")]
+        at_ms: u64,
+    },
+    CheckSent {
+        run_id: String,
+        at_ms: u64,
+    },
+    Waiting {
+        since_ms: u64,
+    },
     Blocking,
-    Ended { why: String },
+    Ended {
+        why: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -50,6 +62,10 @@ pub struct StoredRun {
     given_to: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task_claim_revision: Option<u64>,
+}
+
+fn unknown(at_ms: &u64) -> bool {
+    *at_ms == 0
 }
 
 fn pause_word(p: Pause) -> &'static str {
@@ -144,8 +160,12 @@ pub fn store(run: &RunState) -> StoredRun {
         step: run.step,
         phase: match &run.phase {
             Phase::At => StoredPhase::At,
-            Phase::Given { claim_revision } => StoredPhase::Given {
+            Phase::Given {
+                claim_revision,
+                at_ms,
+            } => StoredPhase::Given {
                 claim_revision: *claim_revision,
+                at_ms: *at_ms,
             },
             Phase::CheckSent { run_id, at_ms } => StoredPhase::CheckSent {
                 run_id: hex16(run_id),
@@ -204,7 +224,13 @@ pub fn restore(s: StoredRun) -> Option<RunState> {
         step: s.step,
         phase: match s.phase {
             StoredPhase::At => Phase::At,
-            StoredPhase::Given { claim_revision } => Phase::Given { claim_revision },
+            StoredPhase::Given {
+                claim_revision,
+                at_ms,
+            } => Phase::Given {
+                claim_revision,
+                at_ms,
+            },
             StoredPhase::CheckSent { run_id, at_ms } => Phase::CheckSent {
                 run_id: unhex16(&run_id)?,
                 at_ms,
@@ -354,7 +380,14 @@ mod tests {
         };
         let phases = [
             Phase::At,
-            Phase::Given { claim_revision: 7 },
+            Phase::Given {
+                claim_revision: 7,
+                at_ms: 0,
+            },
+            Phase::Given {
+                claim_revision: 7,
+                at_ms: 4,
+            },
             Phase::CheckSent {
                 run_id: [0xab; 16],
                 at_ms: 5,
@@ -454,7 +487,10 @@ mod tests {
         rt.stopped = vec!["t-2".into(), "t-3".into()];
         rt.run = Some(RunState {
             step: 2,
-            phase: Phase::Given { claim_revision: 3 },
+            phase: Phase::Given {
+                claim_revision: 3,
+                at_ms: 9,
+            },
             paused: None,
             loops: BTreeMap::new(),
             loop_count: 1,

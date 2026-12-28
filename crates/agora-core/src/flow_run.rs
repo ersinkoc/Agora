@@ -219,6 +219,8 @@ pub enum Phase {
     /// The step's give was committed with this claim (of the task or of its review task).
     Given {
         claim_revision: u64,
+        /// When it was made (t-16565); 0 in a run an earlier release stored.
+        at_ms: u64,
     },
     /// The step's check was sent with this id; its result is taken once.
     CheckSent {
@@ -310,7 +312,7 @@ impl RunState {
 
     /// Identify the writer's committed claim, retaining the original task's assignment across later steps.
     pub fn record_claim_revision(&mut self, revision: u64) {
-        if let Phase::Given { claim_revision } = &mut self.phase {
+        if let Phase::Given { claim_revision, .. } = &mut self.phase {
             *claim_revision = revision;
             if self.given_to == Holder::Task {
                 self.task_claim_revision = Some(revision);
@@ -1136,7 +1138,10 @@ impl Runner<'_> {
         };
         match done {
             Done::Given { claim_revision, to } => {
-                run.phase = Phase::Given { claim_revision };
+                run.phase = Phase::Given {
+                    claim_revision,
+                    at_ms: now_ms,
+                };
                 run.carried = None;
                 run.sent_back = false;
                 run.given_to = to;
@@ -3066,14 +3071,23 @@ next = { to = "say", max = 2 }
         let r = runner(&f);
         let mut u = FlowUse::default();
         let mut run = r.start(&mut u);
-        run.phase = Phase::Given { claim_revision: 1 };
+        run.phase = Phase::Given {
+            claim_revision: 1,
+            at_ms: 5,
+        };
         run.given_to = Holder::Task;
         run.record_claim_revision(7);
         assert_eq!(run.task_claim_revision, Some(7));
         run.given_to = Holder::Review;
         run.record_claim_revision(8);
         assert_eq!(run.task_claim_revision, Some(7));
-        assert_eq!(run.phase, Phase::Given { claim_revision: 8 });
+        assert_eq!(
+            run.phase,
+            Phase::Given {
+                claim_revision: 8,
+                at_ms: 5
+            }
+        );
     }
 
     #[test]

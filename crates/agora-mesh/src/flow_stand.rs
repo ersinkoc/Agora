@@ -18,7 +18,12 @@ pub const UNGIVEN_MS: u64 = 10 * 60 * 1000;
 pub const OWED_MS: u64 = 60 * 60 * 1000;
 const RETRY_MS: u64 = 10 * 1000;
 /// The most notices kept; the oldest goes first.
-const MAX_OWED: usize = 64;
+const MAX_OWED: usize = 256;
+/// t-16565: how long a post may be out before the next one to its agent goes without its answer. An answer comes, or is given up, long
+/// before.
+const OUT_MS: u64 = 2 * 60 * 1000;
+/// The most text of one post that gathers several notices; a machine takes 16 KiB.
+const MAX_POST: usize = 12 * 1024;
 
 /// The least the two clocks of [`Awake`] must part for it to count: passes are a second apart, and a busy machine is late by less.
 const SLEPT_MS: u64 = 5_000;
@@ -162,6 +167,10 @@ pub struct Owed {
     pub to_leader: bool,
     /// It was sent twice, the first time without an answer: it may have arrived, so it is not sent a third time.
     pub resent: bool,
+    /// t-16565: it says that this flow stands still, which [`Standing::due`] gave: it is true only for as long as the flow does.
+    pub stands: Option<[u8; 32]>,
+    /// Its place among the notices of its board's writer.
+    seq: u64,
     until_ms: u64,
     again_ms: u64,
 }
@@ -174,6 +183,8 @@ impl Owed {
             project: String::new(),
             to_leader: false,
             resent: false,
+            stands: None,
+            seq: 0,
             until_ms: now_ms.saturating_add(OWED_MS),
             again_ms: now_ms,
         }
@@ -256,6 +267,30 @@ pub struct Standing {
     /// t-16033: the flows paused because the machine of a give no longer allowed it.
     not_allowed: std::collections::BTreeSet<Key>,
     owed: Vec<Owed>,
+    /// t-16565: the agents a post is out to, and since when: what is said meanwhile goes in one post after it.
+    out: BTreeMap<Reader, u64>,
+    last_seq: u64,
+}
+
+/// Who a post goes to: the project, the machine and the agent.
+type Reader = (String, String, String);
+
+fn reader(o: &Owed) -> Reader {
+    let n = &o.notice;
+    (
+        o.project.clone(),
+        n.node.as_str().to_string(),
+        n.to.as_str().to_string(),
+    )
+}
+
+/// The words of one post that says all of `owed`.
+pub fn post_text(owed: &[Owed]) -> String {
+    let lines: Vec<String> = owed
+        .iter()
+        .map(|o| format!("[flow {}] {}", o.notice.flow, o.notice.text))
+        .collect();
+    lines.join("\n")
 }
 
 fn cause(flow: &Flow, rt: &FlowRuntime) -> Option<Cause> {
@@ -438,22 +473,99 @@ impl Standing {
 
     /// Keeps `owed` for the time it has left, to be sent again `wait_ms` from now at the soonest.
     pub fn owe_after(&mut self, mut owed: Owed, now_ms: u64, wait_ms: u64) {
+        if owed.seq == 0 {
+            self.last_seq += 1;
+            owed.seq = self.last_seq;
+        }
         if self.owed.len() == MAX_OWED {
             self.owed.remove(0);
         }
         owed.again_ms = now_ms.saturating_add(wait_ms);
-        self.owed.push(owed);
+        // One that comes back from its machine stands before those said since.
+        let at = self.owed.partition_point(|o| o.seq < owed.seq);
+        self.owed.insert(at, owed);
     }
 
-    /// t-15842: takes out what is to be sent now, oldest first; what is not taken by its machine then is owed again
-    /// ([`Self::owe_after`]).
+    /// t-15842: takes out what may be sent now, oldest first: all that waits for an agent once one word for it is due, so that a new word
+    /// takes the older ones along and never overtakes them. What it says of a flow that stands still no more is dropped (t-16565).
+    /// [`Self::posts`] makes the posts of it.
     pub fn take_owed(&mut self, now_ms: u64) -> Vec<Owed> {
-        self.owed.retain(|o| now_ms < o.until_ms);
+        let seen = &self.seen;
+        self.owed.retain(|o| {
+            now_ms < o.until_ms
+                && o.stands.is_none_or(|sha256| {
+                    seen.get(&(o.project.clone(), sha256))
+                        .is_some_and(|s| text(&s.cause) == o.notice.text)
+                })
+        });
+        let due: std::collections::BTreeSet<Reader> = self
+            .owed
+            .iter()
+            .filter(|o| now_ms >= o.again_ms)
+            .map(reader)
+            .collect();
         let (now, later) = std::mem::take(&mut self.owed)
             .into_iter()
-            .partition(|o| now_ms >= o.again_ms);
+            .partition(|o| due.contains(&reader(o)));
         self.owed = later;
         now
+    }
+
+    /// t-16565: the posts that say `taken`, at most one for each agent, each with the notices it says, oldest first. Of several about one
+    /// task by the flow itself the newest is said alone. An agent whose last post is not answered yet ([`Self::answered`]) gets the next
+    /// one after it, and what one post has no room for waits too.
+    pub fn posts(&mut self, taken: Vec<Owed>, now_ms: u64) -> Vec<Vec<Owed>> {
+        self.out
+            .retain(|_, since| now_ms.saturating_sub(*since) < OUT_MS);
+        let mut by: BTreeMap<Reader, Vec<Owed>> = BTreeMap::new();
+        for owed in taken {
+            by.entry(reader(&owed)).or_default().push(owed);
+        }
+        let mut posts = Vec::new();
+        for (to, all) in by {
+            // Nothing goes to it now, so nothing takes another's place yet: the newer word may be no longer true when its turn comes.
+            if self.out.contains_key(&to) {
+                for owed in all {
+                    self.owe_after(owed, now_ms, 0);
+                }
+                continue;
+            }
+            let mut newest = std::collections::BTreeSet::new();
+            let mut left: Vec<Owed> = all
+                .into_iter()
+                .rev()
+                .filter(|o| match &o.notice.task {
+                    Some(task) => newest.insert((o.notice.flow.clone(), task.clone())),
+                    None => true,
+                })
+                .collect();
+            left.reverse();
+            let mut room = MAX_POST;
+            let fit = left
+                .iter()
+                .take_while(|o| {
+                    let long = o.notice.flow.len() + o.notice.text.len() + 16;
+                    let fits = long <= room;
+                    room = room.saturating_sub(long);
+                    fits
+                })
+                .count()
+                .max(1);
+            let rest = left.split_off(fit.min(left.len()));
+            self.out.insert(to, now_ms);
+            posts.push(std::mem::replace(&mut left, rest));
+            for owed in left {
+                self.owe_after(owed, now_ms, 0);
+            }
+        }
+        posts
+    }
+
+    /// The post that said `owed` was answered, was given up, or never left: the agent's next one may go.
+    pub fn answered(&mut self, owed: &[Owed]) {
+        if let Some(first) = owed.first() {
+            self.out.remove(&reader(first));
+        }
     }
 
     /// Sends what is owed with `send`, which says whether it went; what did not is tried again until its time is over.
@@ -700,6 +812,7 @@ mod tests {
             to: AgentId::new("lead"),
             node: NodeId::new("n"),
             flow: "f".into(),
+            task: None,
             text: "t".into(),
         };
         let mut s = Standing::default();
@@ -716,5 +829,52 @@ mod tests {
         s.owe(notice, 0);
         s.pay(OWED_MS, |_| panic!("its time is over"));
         assert!(s.owed.is_empty());
+    }
+
+    #[test]
+    fn a_word_is_not_lost_with_the_one_that_took_its_place() {
+        let of = |text: &str, stands| {
+            let mut o = Owed::new(
+                Notice {
+                    to: AgentId::new("lead"),
+                    node: NodeId::new("n"),
+                    flow: "f".into(),
+                    task: Some("t-1".into()),
+                    text: text.into(),
+                },
+                0,
+            );
+            o.stands = stands;
+            o
+        };
+        let mut s = Standing::default();
+        // A post to the leader is out.
+        s.owe_after(of("first", None), 0, 0);
+        let taken = s.take_owed(0);
+        let first = s.posts(taken, 0);
+        assert_eq!(first.len(), 1);
+        // Meanwhile: the card was handed on, then the flow stood still, then it went on.
+        s.owe_after(of("handed on", None), 1, 0);
+        let cause: Cause = ("t-1".into(), Default::default(), "blocked");
+        let stands = text(&cause);
+        s.seen.insert(
+            (String::new(), [1; 32]),
+            Seen {
+                cause,
+                enable: String::new(),
+                since_ms: 0,
+                told: true,
+                again_ms: 0,
+            },
+        );
+        s.owe_after(of(&stands, Some([1; 32])), 2, 0);
+        let taken = s.take_owed(3);
+        assert!(s.posts(taken, 3).is_empty());
+        s.seen.clear();
+        s.answered(&first[0]);
+        let taken = s.take_owed(4);
+        let said = s.posts(taken, 4);
+        assert_eq!(said.len(), 1, "what happened to the card is still said");
+        assert_eq!(said[0][0].notice.text, "handed on");
     }
 }

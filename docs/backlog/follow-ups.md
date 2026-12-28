@@ -44,12 +44,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A check after the review waits for the owner when fresh pins name another developer while the review is out** (t-15835, from reading,
   2026-12-27). The run goes on, but the machine gave the card to the old developer, whom the new pins do not name, so it refuses the check
   at each start. The way out: Stop for this task, then To do.
-- **Many shared flows speaking at once reach their leaders a minute late** (t-15842, 2026-12-27). A machine takes thirty posts a minute from
-  all the hub's flows together, and the rest are sent again a minute later, so a leader can read "has paused" after the card went all the way.
-  One notice that gathers several would be better than a higher limit or a sender for each project.
-- **A flow stopped in the moment between its give and its wait does not give a once returned card again** (t-15681, from reading,
-  2026-12-27). Nothing stored says when that give was made, so a card the person ever returned could be this round's return or an older one. It
-  reads as given back, and the leader hears of it. A give's own time in the stored run would settle it.
 - **A check put off takes back the last one counted** (`RunState::check_not_begun`, t-15712). Right while a flow has one check out at a
   time; with several cards a flow it must know which check was put off.
 - **A shared board cannot call one give back** (t-15781, **decision**, from reading, 2026-12-27). Once the hub has sent a flow's give to a machine and it

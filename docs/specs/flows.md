@@ -198,10 +198,13 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
 **A flow that stands still says so** (t-15681, both boards, `crates/agora-mesh/src/flow_stand.rs`). A run paused for anything but the
 owner's own Stop, a flow that has done all the tasks allowed, and a card the flow could give to nobody for ten minutes are told to the
 project's leader, once for each cause. What was told is kept in memory: after a restart what still stands still is told once more. A notice
-that reached nobody is tried again for an hour. The hub reads what the machine made of a shared flow's notice (t-15842): a machine takes
-thirty posts a minute from all the hub's flows together, and one it had no room for, there or in the agent's inbox, is sent again a minute
-later, for the same hour; one without an answer is sent once more; one for the leader goes to whoever leads then. Notices still to be sent are kept in
-memory too: a hub restart loses them, while the card shows how its run stands all the same. The same line of the log is written once, not at each pass. The flow keeps no other promise
+that reached nobody is tried again for an hour. The hub reads what the machine made of a shared flow's notice (t-15842): one it had
+no room for, there or in the agent's inbox, is sent again a minute later, for the same hour; one without an answer is sent once more; one
+for the leader goes to whoever leads then. A machine takes thirty posts a minute from all the hub's flows together, so what waits for one
+reader goes as one post (t-16565): one post for a reader is on its way at a time, what comes meanwhile waits for its answer, and the next
+post holds it all in the order it was written, of each flow's card the newest word only. A word that a flow stands still is left out when
+the flow goes on again before it was sent. Notices still to be sent are kept in memory too: a hub restart loses them, while the card shows
+how its run stands all the same. The same line of the log is written once, not at each pass. The flow keeps no other promise
 to go on: a pause ends only when the owner enables the flow again. That gives a fresh number of tasks and steps, while the checks of the
 last hour still count: a flow that paused for its checks goes on only once an hour has passed since them, and before that it pauses, and says
 so, again. A card that lies open with no reason is given again.

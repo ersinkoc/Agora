@@ -67,6 +67,7 @@ pub fn not_confirmed_notices(
             to: i.agent,
             node: i.node,
             flow: statement.name.clone(),
+            task: Some(task.to_string()),
             text: format!("{NOT_CONFIRMED_NOTICE}{task}"),
         })
         .collect()
@@ -313,9 +314,9 @@ impl FlowRuntime {
         };
         let since_ms = match run.phase {
             Phase::Waiting { since_ms } => since_ms,
-            // Stopped between the give and the wait: when the give was made is not known, so a card the person ever returned is not given
-            // again by itself; it reads as given back, and the leader hears of it.
-            Phase::Given { .. } => 0,
+            // Stopped between the give and the wait. Where an earlier release stored the run, when the give was made is not known (0): a
+            // card the person ever returned is not given again by itself then; it reads as given back, and the leader hears of it.
+            Phase::Given { at_ms, .. } => at_ms,
             // Its give was taken back when its machine no longer allowed it (t-16033), or never went out: it stands at the give already.
             Phase::At => {
                 if took_from_to_do(flow, &self.used) && put_back(mesh, project, task) {
@@ -608,6 +609,9 @@ pub struct Notice {
     pub node: NodeId,
     /// The flow's name, which the notice names.
     pub flow: String,
+    /// The task whose state it tells, in the flow's own words: a newer one for that task takes its place. `None` for the owner's words, which
+    /// are all said.
+    pub task: Option<String>,
     pub text: String,
 }
 
@@ -985,14 +989,15 @@ pub fn recipients(
     }
 }
 
-/// The flow's own words `text` to the project's leader within reach.
-fn leader_notices(s: &StepIn<'_>, text: String) -> Vec<Notice> {
+/// The flow's own words `text` about `task` to the project's leader within reach.
+fn leader_notices(s: &StepIn<'_>, task: &str, text: String) -> Vec<Notice> {
     recipients(s.team, s.statement, &MessageTo::Leader, s.reach)
         .into_iter()
         .map(|i| Notice {
             to: i.agent,
             node: i.node,
             flow: s.statement.name.clone(),
+            task: Some(task.to_string()),
             text: text.clone(),
         })
         .collect()
@@ -1166,13 +1171,19 @@ fn decide_step(
                 let asking = asks_review(flow, &run);
                 let given = rt.given_agent.as_deref();
                 let mut work = fact_of(mesh, project, &task, given, asking, s.review_on);
-                // Only once the run waits. Right after the give (`Given`, one pass long unless the flow was stopped there) nothing says when
-                // that give was made: a card returned in an earlier round and left again without a word would read as returned now. It
-                // reads as given back, so the leader hears of it and nothing is decided for the person.
-                if let (TaskFact::GivenBack, Holder::Task, Phase::Waiting { since_ms }) =
-                    (work, run.given_to, &run.phase)
+                // Counted from this round's wait or, right after the give (one pass long unless the flow was stopped there), from the give:
+                // a card returned in an earlier round and left again without a word is not returned now. A run an earlier release stored
+                // does not say when it gave (0): that card reads as given back, so the leader hears of it and nothing is decided for the
+                // person.
+                let since_ms = match run.phase {
+                    Phase::Waiting { since_ms } => Some(since_ms),
+                    Phase::Given { at_ms, .. } => Some(at_ms).filter(|at| *at != 0),
+                    _ => None,
+                };
+                if let (TaskFact::GivenBack, Holder::Task, Some(since_ms)) =
+                    (work, run.given_to, since_ms)
                 {
-                    if returned_since(mesh, project, &task, *since_ms) {
+                    if returned_since(mesh, project, &task, since_ms) {
                         work = TaskFact::ReviewReturned;
                     }
                 }
@@ -1393,7 +1404,8 @@ fn decide_step(
                                 "flow: {project} {name}: task {task}: its review is not reported"
                             ));
                             let review = rt.review_task.as_deref().unwrap_or_default();
-                            notices = leader_notices(s, late_review_notice(&task, review, holder));
+                            notices =
+                                leader_notices(s, &task, late_review_notice(&task, review, holder));
                         }
                     }
                     rt.run = Some(run);
@@ -1422,6 +1434,7 @@ fn decide_step(
                             to: i.agent,
                             node: i.node,
                             flow: name.to_string(),
+                            task: None,
                             // t-15894: the owner's words are fixed, so the task they are about is said after them.
                             text: format!("{text} (task {task})"),
                         })
@@ -1457,7 +1470,7 @@ fn decide_step(
                     } else {
                         NO_WAY_ON_NOTICE
                     };
-                    notices = leader_notices(s, format!("{told}{task}"));
+                    notices = leader_notices(s, &task, format!("{told}{task}"));
                     taken.push(acted(StepWord::Blocked, &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: blocked"
@@ -1479,7 +1492,7 @@ fn decide_step(
                                 .is_some_and(|given| given != holder.as_str())
                         })
                     {
-                        notices = leader_notices(s, format!("{HANDED_ON_NOTICE}{task}"));
+                        notices = leader_notices(s, &task, format!("{HANDED_ON_NOTICE}{task}"));
                     }
                     rt.task = None;
                     rt.given_agent = None;
@@ -2093,7 +2106,10 @@ mod stop_tests {
         assert!(!to(&run, "c"), "of the other slot only");
         // Stopped right after the give: the run stands at it.
         run.step = 1;
-        run.phase = Phase::Given { claim_revision: 7 };
+        run.phase = Phase::Given {
+            claim_revision: 7,
+            at_ms: 0,
+        };
         assert!(to(&run, "b"));
         assert!(!to(&run, "c"));
     }

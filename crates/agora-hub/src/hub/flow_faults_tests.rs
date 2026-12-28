@@ -1094,6 +1094,7 @@ fn an_agent_with_a_spent_plan_limit_does_not_hurry_the_other_one() {
 }
 
 fn spent_notices(s: &mut Stand) -> Vec<String> {
+    take_all(&s.hub, s.now);
     let mut got = Vec::new();
     for (_, rx) in &mut s.links {
         while let Ok(item) = rx.try_recv() {
@@ -2455,11 +2456,19 @@ fn posts(s: &mut Stand) -> Vec<(&'static str, String, String)> {
     posts
 }
 
+/// The machines take every notice sent to them.
+fn take_all(hub: &Hub, now: u64) {
+    for send in hub.take_notice_sends() {
+        hub.flow_notice_answered(send.owed, Some(&said(Ok(()))), now);
+    }
+}
+
 fn notice(text: &str) -> agora_mesh::flow_drive::Notice {
     agora_mesh::flow_drive::Notice {
         to: agora_core::AgentId::new("lead"),
         node: agora_core::NodeId::new("n2"),
         flow: "triage".into(),
+        task: None,
         text: text.into(),
     }
 }
@@ -2483,7 +2492,9 @@ fn a_flows_word_its_machine_had_no_room_for_is_said_again_later() {
     posts(&mut s);
     let now = s.now;
     for n in 1..=31 {
-        s.hub.notice_or_owe("p", &notice(&format!("word {n}")), now);
+        let mut one = notice(&format!("word {n}"));
+        one.to = agora_core::AgentId::new(format!("a{n}"));
+        s.hub.notice_or_owe("p", &one, now);
     }
     let sent = s.hub.take_notice_sends();
     assert_eq!((sent.len(), posts(&mut s).len()), (31, 31));
@@ -2496,11 +2507,7 @@ fn a_flows_word_its_machine_had_no_room_for_is_said_again_later() {
         s.hub
             .flow_notice_answered(send.owed, Some(&said(answer)), now);
     }
-    let word = (
-        "n2",
-        "lead".to_string(),
-        "[flow triage] word 31".to_string(),
-    );
+    let word = ("n2", "a31".to_string(), "[flow triage] word 31".to_string());
     for (after, code) in [
         (60_000, Some(ErrorCode::MeshInboxFull)),
         (120_000, Some(ErrorCode::MeshUnavailable)),
@@ -2565,9 +2572,9 @@ fn a_flows_word_for_the_leader_goes_to_the_leader_of_that_moment() {
     ));
     s.hub.notice_or_owe("p", &notice("one"), now);
     let one = s.hub.take_notice_sends().pop().unwrap();
+    s.hub.flow_notice_answered(one.owed, Some(&gone), now);
     s.hub.notice_or_owe("p", &notice("two"), now);
     let two = s.hub.take_notice_sends().pop().unwrap();
-    s.hub.flow_notice_answered(one.owed, Some(&gone), now);
     s.drive(1_000);
     assert_eq!(posts(&mut s).len(), 2, "the same agent leads: given up");
     // Another agent leads now.
@@ -2595,6 +2602,89 @@ fn a_flows_word_for_the_leader_goes_to_the_leader_of_that_moment() {
     let word = ("n2", "d2".to_string(), "[flow triage] two".to_string());
     assert_eq!(posts(&mut s), [word]);
     s.end();
+}
+
+/// t-16565: many flows speak to one leader at once, and its machine has no room for a while. Its agent reads one post with all that is
+/// still true, in the order it was said: of the flow's own words about a card only the last, of the owner's words each.
+#[test]
+fn many_flows_words_reach_their_leader_in_one_post_and_in_order() {
+    let mut s = Stand::new("notice-many", CHECK, D2, false);
+    posts(&mut s);
+    let now = s.now;
+    let word = |flow: &str, task: Option<&str>, text: &str| agora_mesh::flow_drive::Notice {
+        flow: flow.into(),
+        task: task.map(str::to_string),
+        ..notice(text)
+    };
+    s.hub
+        .notice_or_owe("p", &word("a", Some("t-1"), "t-1 waits"), now);
+    // The first is on its way: nothing overtakes it, however many flows speak meanwhile.
+    for n in 2..=40 {
+        s.hub
+            .notice_or_owe("p", &word(&format!("f{n}"), None, "done"), now);
+    }
+    s.hub
+        .notice_or_owe("p", &word("b", Some("t-1"), "another flow's"), now);
+    s.hub
+        .notice_or_owe("p", &word("a", Some("t-1"), "t-1 is blocked"), now);
+    let sent = s.hub.take_notice_sends();
+    assert_eq!((sent.len(), posts(&mut s).len()), (1, 1));
+    let full = said(Err(Error::new(ErrorCode::MeshRateLimited)));
+    for send in sent {
+        s.hub.flow_notice_answered(send.owed, Some(&full), now);
+    }
+    s.drive(1_000);
+    let got = posts(&mut s);
+    assert_eq!(got.len(), 1, "one post");
+    let lines: Vec<&str> = got[0].2.lines().collect();
+    assert_eq!(lines.len(), 41, "{lines:?}");
+    assert_eq!((lines[0], lines[38]), ("[flow f2] done", "[flow f40] done"));
+    assert_eq!(
+        lines[39..],
+        ["[flow b] another flow's", "[flow a] t-1 is blocked"],
+        "that t-1 waited is said no more"
+    );
+    take_all(&s.hub, now + 1_000);
+    s.drive(400_000);
+    assert_eq!(posts(&mut s), [], "each once");
+    s.end();
+}
+
+/// t-16565: the leader's machine had no room for the word that a flow has paused, and the owner started the flow again meanwhile: that word
+/// is not said late. One that is still true is.
+#[test]
+fn a_leader_does_not_read_late_that_a_flow_has_paused_that_goes_on() {
+    for goes_on in [true, false] {
+        let mut s = Stand::new(&format!("notice-over-{goes_on}"), CHECK, D2, false);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.drive(1_000);
+        let mut rt = s.run();
+        rt.run.as_mut().unwrap().paused = Some(agora_core::flow_run::Pause::CheckLost);
+        let by = s.hub.boards.flow("p").unwrap().1.by;
+        s.hub
+            .boards
+            .set_flow("p", Some(crate::board::teams::HubFlow { run: rt, by }));
+        posts(&mut s);
+        s.drive(2_000);
+        let paused = posts(&mut s);
+        assert_eq!(paused.len(), 1, "{paused:?}");
+        assert!(paused[0].2.contains("has paused") && paused[0].2.contains(&card));
+        let full = said(Err(Error::new(ErrorCode::MeshRateLimited)));
+        for send in s.hub.take_notice_sends() {
+            s.hub
+                .flow_notice_answered(send.owed, Some(&full), s.now + 2_000);
+        }
+        if goes_on {
+            s.enable().unwrap();
+        }
+        s.drive(3_000);
+        assert_eq!(posts(&mut s), [], "too soon");
+        s.drive(63_000);
+        assert_eq!(posts(&mut s).len(), usize::from(!goes_on), "{goes_on}");
+        s.end();
+    }
 }
 
 /// t-15867: a five-hour window that was critical two hours ago holds the card back until its reset, and a quiet weekly window read as long
@@ -3251,6 +3341,51 @@ fn a_card_returned_in_a_running_flow_is_given_again_in_the_same_run() {
     let run = s.run();
     assert_eq!(run.used.tasks_taken, 1, "not let go of and taken afresh");
     assert_eq!(run.run.map(|r| r.loop_count), Some(1));
+    s.end();
+}
+
+/// t-16565: a card the person returned was given again, and the flow was stopped right after that give, whose agent ended without a word.
+/// The give says when it was made, so the return before it is no answer to it: enabled again, the flow gives the card again and has nothing to
+/// say to the leader. A return after the give is an answer, and goes along its edge.
+#[test]
+fn a_give_the_flow_was_stopped_at_is_told_from_an_older_return() {
+    let rest = format!(
+        "{HOLD}review\"\n\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
+         returned = {{ to = \"give\", max = 3 }}\n"
+    );
+    let mut s = Stand::new("give-time", &rest, D2, true);
+    let card = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), card);
+    s.drive(1_000);
+    let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+    s.drive(2_000);
+    review(&s, &card, v::TaskReviewDecision::Return);
+    s.drive(3_000);
+    assert_eq!(s.claimed(), card, "given again");
+    let given = s.run().run.unwrap();
+    assert!(
+        matches!(given.phase, agora_core::flow_run::Phase::Given { at_ms, .. } if at_ms == s.now + 3_000),
+        "{:?}",
+        given.phase
+    );
+    posts(&mut s);
+    let sha256 = s.run().sha256;
+    stop(&s, &sha256);
+    say(&s, "n2", vec![ended("d2")]);
+    // What an agent that ended held goes back with the next call of the board.
+    assert!(done(&s.call("n2", "lead", "task_list", "{}")));
+    s.enable().unwrap();
+    let run = s.run().run.unwrap();
+    assert_eq!(
+        run.phase,
+        agora_core::flow_run::Phase::At,
+        "at its give again"
+    );
+    assert_eq!(run.loop_count, 1, "nothing was returned since");
+    assert_eq!(posts(&mut s), []);
     s.end();
 }
 
