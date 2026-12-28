@@ -327,6 +327,24 @@ describe('an empty conversation in a low pane', () => {
   });
 });
 
+// t-16001: a file changed in two turns: each turn's line goes to that turn's own change, the conversation's line to the last one.
+describe('the changed files of a turn', () => {
+  it('go to the change made in that turn, not to a later turn\'s', () => {
+    const diff = (id: number): ChatLine => ({ id, atMs: 1, role: 'agent', kind: 'diff', text: `@@ -1,1 +1,1 @@\n-a${id}\n+b${id}\n`, path: 'src/a.ts' });
+    const source: ChatSource = { connect(on) { on([user(1), diff(2), diff(3), user(4), diff(5), user(6)], true); return { close() {} }; } };
+    const went: string[] = [];
+    const was = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) { if (this instanceof HTMLElement && this.dataset.diffPath) went.push(/b\d/.exec(this.textContent ?? '')?.[0] ?? ''); };
+    try {
+      act(() => root.render(<PromptBox agent={agent({ state: 'idle' })} source={source} send={async () => true} />));
+      const files = [...host.querySelectorAll<HTMLButtonElement>('[data-files-changed] li button')];
+      expect(files).toHaveLength(3);
+      for (const f of files) act(() => f.click());
+      expect(went).toEqual(['b3', 'b5', 'b5']);
+    } finally { Element.prototype.scrollIntoView = was; }
+  });
+});
+
 // mac/agent-40 (t-937): the mark where a resumed conversation goes on is a divider, not "Something went wrong"; a real failure still is.
 describe('notices', () => {
   it('draws the resumed mark as a divider and a failed turn as an error', () => {

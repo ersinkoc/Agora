@@ -610,7 +610,7 @@ const DiffEntry = memo(function DiffEntry({ line, onReview }: { line: ChatLine; 
 // The files a turn, or the whole conversation, changed, as one quiet line: the count and totals, each file once (a press goes to its change
 // in the conversation), and the way into the review screen when the window has one. `whole`: the line for the conversation, at its end.
 const SHOWN_FILES = 6;
-export const FilesChanged = memo(function FilesChanged({ lines, whole = false, onGo, onReview }: { lines: readonly ChatLine[]; whole?: boolean; onGo?: (path: string) => void; onReview?: () => void }) {
+export const FilesChanged = memo(function FilesChanged({ lines, whole = false, onGo, onReview }: { lines: readonly ChatLine[]; whole?: boolean; onGo?: (path: string, from: Element) => void; onReview?: () => void }) {
   useLanguage();
   const files = useMemo(() => changedFiles(lines), [lines]);
   if (files.length === 0) return null;
@@ -624,7 +624,7 @@ export const FilesChanged = memo(function FilesChanged({ lines, whole = false, o
       <Counts added={added} removed={removed} />
       <ul className="m-0 flex min-w-0 list-none flex-wrap gap-x-2.5 gap-y-1 p-0 pointer-coarse:gap-y-5">
         {files.slice(0, SHOWN_FILES).map((f) => <li key={f.path} className="min-w-0">
-          <button type="button" dir="ltr" title={visible(f.path)} className="tap-target inline-flex h-6 max-w-full items-center font-mono text-xs text-muted hover:text-ink hover:underline" onClick={() => onGo?.(f.path)}>
+          <button type="button" dir="ltr" title={visible(f.path)} className="tap-target inline-flex h-6 max-w-full items-center font-mono text-xs text-muted hover:text-ink hover:underline" onClick={(e) => onGo?.(f.path, e.currentTarget)}>
             <span className="truncate">{visible(files.some((o) => o !== f && base(o.path) === base(f.path)) ? f.path : base(f.path))}</span>
           </button>
         </li>)}

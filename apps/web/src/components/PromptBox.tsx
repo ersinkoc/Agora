@@ -648,8 +648,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       setPast(more && older.length > 0 ? 'more' : 'none');
     }, () => { if (olderGen.current === gen) setPast('failed'); });
   };
-  const reveal = (path: string): boolean => {
-    const target = [...(log.current?.querySelectorAll<HTMLElement>('[data-diff-path]') ?? [])].reverse().find((d) => d.dataset.diffPath === path);
+  // Pressed in a turn (`from`), a file goes to that turn's own change of it; from anywhere else, to its last one.
+  const reveal = (path: string, from?: Element): boolean => {
+    const target = [...((from?.closest('[data-turn]') ?? log.current)?.querySelectorAll<HTMLElement>('[data-diff-path]') ?? [])].reverse().find((d) => d.dataset.diffPath === path);
     if (!target) return false;
     // The change may sit in a row of a folded group: open every fold around it.
     for (let el: HTMLElement | null = target; el; el = el.parentElement) if (el instanceof HTMLDetailsElement) el.open = true;
@@ -659,7 +660,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     return true;
   };
   // A file whose change is older than what is drawn: draw earlier entries (keeping the position), then go to it.
-  const goTo = (path: string) => { if (!reveal(path) && view.hidden > 0) { goAfter.current = path; earlier(); } };
+  const goTo = (path: string, from?: Element) => { if (!reveal(path, from) && view.hidden > 0) { goAfter.current = path; earlier(); } };
   // A permission record points at the pinned request below the conversation: take the reader there (the request stays where it is answered).
   const showRequest = approvals ? () => { const el = pinned.current; if (el) { el.scrollIntoView?.({ block: 'nearest' }); el.focus(); } } : undefined;
 
@@ -829,7 +830,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const drawnLive = working && atEnd?.kind === 'steps' && atEnd.lines.some((l) => l.status === 'in_progress');
   // Steady handlers, so a change's card or a turn's line of files is not drawn again while the agent writes.
   const goNow = useRef(goTo); goNow.current = goTo;
-  const goFile = useCallback((path: string) => goNow.current(path), []);
+  const goFile = useCallback((path: string, from?: Element) => goNow.current(path, from), []);
   const reviewNow = useRef(onReview); reviewNow.current = onReview;
   const canReview = !!onReview;
   const review = useMemo(() => (canReview ? () => reviewNow.current?.() : undefined), [canReview]);
