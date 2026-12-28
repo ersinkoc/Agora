@@ -712,8 +712,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - `flow_acceptance`, row `back`, on WHITE: the reviewer's second prompt was not in its record, once in 10 runs; then 20 of 20 green
     alone and 20 of 20 whole. The row prints now where a prompt stays.
   - `flow_acceptance` on gmktec ended once with exit 101; its log was overwritten by the next run.
-- **The reachable walk does not open Add in To do** (t-16073, 2026-12-28). The walk's project has its machine's own board, which showed no To do
-  column there. A row for `[data-board-add-todo]` needs a board the hub keeps in the walk.
 - **Check the reachable walk under high disk load** (t-14579, blackview, 2026-12-24). Since e01f2d368 the walk waits for
   the cleanup dialog before checking the folders, polls the restart peer's agent list after start and restart, counts
   tool lists and checks that the first job finished. The [readiness checks](../reviews/2026-12-24-reachable-readiness.md)

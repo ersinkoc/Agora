@@ -423,6 +423,9 @@ try {
     await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
     // Update all agents appears only with two eligible machines. Keep the earlier single-machine walks unchanged.
     tabletPeer = await stack.addNode({ id: 'tablet-peer', project: proj, hostname: 'tablet-peer' });
+    // Give the same project an agent on both machines for the shared board's To do column.
+    await waitForPeer(stack.bin, tabletPeer, 'start');
+    tabletPeer.run(['agent', 'start', 'fake-adapter', '--cwd', proj]);
     await walk(list.tablet, 'tablet');
   }
   // The last connected walk is over. Only the local disposable hub may be stopped.
