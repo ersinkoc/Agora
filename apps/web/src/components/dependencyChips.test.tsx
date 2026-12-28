@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { BoardEditContext } from './BoardTaskDetails';
+import { BoardEditContext } from './boardContexts';
 import { BoardColumns } from './BoardView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

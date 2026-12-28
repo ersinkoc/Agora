@@ -90,3 +90,20 @@ describe('a fetch ahead of its use (t-15604)', () => {
     expect(appUpdated.get()).toBe(true);
   });
 });
+
+describe('a part that is a window over the page (t-15604)', () => {
+  it('keeps what stands around it while it waits and when it is gone, with the part\'s own props', async () => {
+    let come = (_: typeof page) => {};
+    const Waiting = deferredPart(() => new Promise<typeof page>((r) => { come = r; })).part('Note', { fallback: <i>wait</i>, around: (content, { name }) => <section title={name}>{content}</section> });
+    act(() => root.render(<Waiting name="shop" />));
+    expect(host.querySelector('section[title="shop"]')?.textContent).toBe('wait');
+    await act(async () => come(page));
+    expect(host.querySelector('section')).toBeNull();
+    expect(host.textContent).toBe('shop');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const Gone = deferredPart(async (): Promise<typeof page> => { throw new TypeError('Failed to fetch dynamically imported module: /assets/x.js'); })
+      .part('Note', { around: (content, { name }) => <section title={name}>{content}</section> });
+    await act(async () => root.render(<Gone name="shop" />));
+    expect(host.querySelector('section[title="shop"] [data-part-updated]')).not.toBeNull();
+  });
+});

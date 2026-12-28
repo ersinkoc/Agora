@@ -1948,7 +1948,7 @@ same commit.
 776,000 gzip bytes. The embedded build has 14,268 bytes left. Check what must load at startup before adding to either.
 Loading a feature on demand can save startup work. Its files still count toward the embedded limit.
 
-**The window comes in two pieces of its own (t-15604, 2026-12-26).** The bundler by itself puts each group of modules that two chunks
+**The window comes in two pieces of its own (t-15604, 2026-12-27).** The bundler by itself puts each group of modules that two chunks
 share in a chunk of its own, and small chunks compress worse: the window came in 40 pieces. A place taken out of it to load on its own
 added more of them; the first one tried made the window larger, 784,496 bytes in 65 pieces. `windowInTwo` in `apps/web/vite.config.ts`
 keeps everything `windowMain.tsx` imports directly or through its imports, without what the entry has already, in two chunks: the
@@ -1958,12 +1958,23 @@ but `perf-first-load` drew the window later on a first visit at CPU x4 in 5 of 5
 a browser prepares the files of a page side by side. In two it is as quick as before (six rounds in turn on gmktec, beside other work,
 median of the rounds' p50: cold x4 798 ms, before 811; cached x4 258 ms, before 292).
 
-**The phone's screens load on their own (t-15604, 2026-12-26).** A computer loaded them and never showed them. They are a part now
+**The phone's screens load on their own (t-15604, 2026-12-27).** A computer loaded them and never showed them. They are a part now
 (`apps/web/src/phone/DeferredPhone.tsx`, on `components/deferredPart.tsx`): the window went from 752,151 to 743,428 gzip bytes, the
 embedded build from 1,864,369 to 1,869,147, as a chunk compresses worse alone. A window as narrow as a phone asks for the part beside the
 window's own code (`main.tsx`) and waits for both before its first drawing, so its frame never stands there empty; any other fetches it
 once it is drawn and idle, so made narrow later it is there, also while the hub is away. `scripts/e2e-phone-part.mjs` checks this, and a
 part whose file an update took away. The next place to take out goes the same way, cut where the place is opened.
+
+**So do a project's own pages (t-15604, 2026-12-27):** its tasks, Flow, Team, Workspaces, GitHub and settings, and the project's dialog
+(`apps/web/src/shell/DeferredBoard.tsx`). The window went from 751,404 to 696,868 gzip bytes; the embedded build is
+1,857,278. What is won is room, not time: measured on gmktec with a delay added to each request and no limit on
+bandwidth, the first load is not quicker. A window opened at a project asks for them beside its own code, as a phone does for its screens
+(`scripts/e2e-board-part.mjs`). The dialog's frame, with the project's name and its close, stays in the window (`shell/ProjectDialogFrame.tsx`): it
+answers a press made before the part is in, and holds the words when an update took the part's file away. What the window hands to them (`components/boardContexts.ts`, `components/teamSource.ts`) stands apart, so
+that offering it loads none of them. Two things to know for the next one. What holds a module in the window is any static import on the way
+from `windowMain.tsx`; the gallery's `galleryParts.ts` was one, so the gallery takes the board from the board's part. And a new dynamic
+import must name a file with code of its own: one that only passes on modules the window has made the bundler take the words and the JSX
+runtime out of the entry, and the window's count rose to 794,605.
 
 **Fewer files count most on a far line.** The hub speaks HTTP/1.1, so a browser asks for six files at a time, and forty small ones wait in
 seven rows. A first visit on a phone (390 px, loads of the builds taken in turn on gmktec, median): with 500 ms added to each request

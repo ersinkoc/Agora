@@ -1,8 +1,7 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { agora } from '../gen/agora.js';
 import { getLanguage, t } from '../i18n';
-import type { Device } from '../net/approval';
-import { CommandError, type CommandBody } from '../net/live';
+import { CommandError } from '../net/live';
 import { num } from '../net/view';
 import { visible } from '../net/hidden';
 import { plain } from './boardColumns';
@@ -11,17 +10,7 @@ import { ProjectGitHubDrafts, type DraftTarget } from './ProjectGitHubDrafts';
 import { GitHubConnect } from './GitHubConnect';
 import { ConfirmDialog } from './kit';
 import { connectMachines } from '../net/githubConnect';
-import type { MachineModel } from '../net/view';
-
-export const ProjectGitHubContext = createContext<{
-  command: (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
-  live: boolean;
-  device?: Device;
-  /** ADR-0172 (t-6009): the window's machines, for the binding's machine name and the owner's connect. */
-  machines?: readonly MachineModel[];
-  /** The window may offer the connect (the owner's; the hub still checks it is the owner of the whole hub). */
-  owner?: boolean;
-} | undefined>(undefined);
+import { ProjectGitHubContext } from './boardContexts';
 
 const State = agora.v1.GitHubPollState;
 const Check = agora.v1.GitHubChecks;

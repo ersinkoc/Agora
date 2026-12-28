@@ -11,7 +11,7 @@ import { teamRefusal } from '../net/teamActions';
 import type { BoardModel } from '../net/view';
 import { BoardView } from './BoardView';
 import { GiveContext, type GiveApi, type StartForTask } from './GiveTask';
-import { TeamContext, awayTeamSource, type TeamSource } from './ProjectTeam';
+import { TeamContext, type TeamSource, awayTeamSource } from './teamSource';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const board: BoardModel = { projectId: 'p', project: 'proj', folders: [], tasks: [], leases: [] };

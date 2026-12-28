@@ -94,13 +94,11 @@ import { typingPlaces } from '../terminal/typingChoice';
 import { agentDoing } from '../office/model';
 import { activityText } from '../net/activityText';
 import { Explorer } from '../components/Explorer';
-import { BoardProjectPage } from '../shell/boardProject';
-import { PhoneBoardShow } from './PhoneBoardShow';
+import { BoardProjectPage, PhoneBoardTasks } from '../shell/DeferredBoard';
 import { projectTabWord, useProjectTabs } from '../shell/projectViews';
 import { ProjectOverview } from '../shell/projectOverview';
 import { changesForProject } from '../shell/places';
 import type { BoardPage } from '../shell/projectPage';
-import { BoardColumns } from '../components/BoardView';
 import { projectSpread } from '../net/fleet';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { isProjectRemoved, putBackProject, useProjectList } from '../net/projectList';
@@ -1009,8 +1007,7 @@ function PhoneBoard({ boards: every, machines, agents, approvals, project, asked
     </div>}
     <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', href: phoneProjectHash(board.projectId, id), ...(id === 'changes' ? { count: changed.length } : {}) }))}
       current={page} label={t('projects-tabs')} onSelect={open} attrs={(id) => ({ 'data-project-view': id })} />
-    {page === 'columns' ? <BoardColumns key={board.projectId} board={board} queryKey={`phone:${board.projectId}`} ownAdd
-      tools={<PhoneBoardShow board={board} queryKey={`phone:${board.projectId}`} />} onOpenFlow={() => open('flow')} />
+    {page === 'columns' ? <PhoneBoardTasks key={board.projectId} board={board} onOpenFlow={() => open('flow')} />
       : <div className="phone-board__page" data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}
         data-phone-page={page}>
         {page === 'overview' ? <ProjectOverview board={board} state={{ fleet: agents, approvals, changed: changedFolders(agents), now: Date.now() }}

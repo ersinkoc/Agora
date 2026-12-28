@@ -8,7 +8,7 @@ import type { BoardEditApi } from '../net/boardEdit';
 import { openFoundTask, taskNumberQuery, taskRefLookup, tasksByNumber } from '../net/paletteTasks';
 import { takePlaceRequest } from '../layout/requests';
 import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
-import { BoardEditContext } from './BoardTaskDetails';
+import { BoardEditContext } from './boardContexts';
 import { BoardColumns } from './BoardView';
 import { askOpenTask, takeOpenTask } from './boardQuery';
 import { CommandPalette, type PaletteItem } from './CommandPalette';

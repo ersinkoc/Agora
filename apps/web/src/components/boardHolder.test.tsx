@@ -8,7 +8,7 @@ import type { BoardEditApi } from '../net/boardEdit';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
 import { AgentMenuContext } from './agentMenu';
-import { BoardEditContext } from './BoardTaskDetails';
+import { BoardEditContext } from './boardContexts';
 import { BoardColumns } from './BoardView';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -6,17 +6,21 @@
 // the machines and their agents. The bar at the bottom for a request stays on an agent's own screen.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, MachineModel } from '../net/view';
 import { DOCK_DWELL_MS, PhoneDetails, PhoneHome } from './Phone';
 import { demoBoards } from '../fixtures';
-import { TeamContext } from '../components/ProjectTeam';
+import { TeamContext } from '../components/teamSource';
 import { FlowContext } from '../flows/flowSource';
 import { fixedFlowSource } from '../flows/flowDemo';
 import { phoneScreen } from './nav';
 import { removeProject, resetProjectList } from '../net/projectList';
+import { preloadBoard } from '../shell/DeferredBoard';
+
+// A project's pages come on their own (t-15604): in before the first draw, as once the window is idle.
+beforeAll(preloadBoard);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));

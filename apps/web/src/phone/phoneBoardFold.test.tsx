@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 
 vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
 
 import { doingOf, PhoneDetails } from './Phone';
-import { BoardEditContext } from '../components/BoardTaskDetails';
-import { TeamContext, type TeamSource } from '../components/ProjectTeam';
+import { BoardEditContext } from '../components/boardContexts';
+import { TeamContext, type TeamSource } from '../components/teamSource';
 import { teamKey } from '../net/team';
 import type { AgentTileModel } from '../model';
 import type { BoardModel } from '../net/view';
+import { preloadBoard } from '../shell/DeferredBoard';
+
+// A project's pages come on their own (t-15604): in before the first draw, as once the window is idle.
+beforeAll(preloadBoard);
 
 let host: HTMLDivElement;
 let root: Root;

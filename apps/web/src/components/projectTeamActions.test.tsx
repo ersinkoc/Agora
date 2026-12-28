@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TeamContext, type TeamSource } from './teamSource';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +11,7 @@ import { runHex, teamKey, type TeamV } from '../net/team';
 import type { BoardModel } from '../net/view';
 import { CloseAgentMenu } from './CloseAgent';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
-import { GuideSection, ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { GuideSection, ProjectTeam } from './ProjectTeam';
 import { guideItem } from '../net/guide';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

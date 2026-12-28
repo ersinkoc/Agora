@@ -8,7 +8,7 @@ import { Fragment, useContext, useEffect, useMemo } from 'react';
 import { t } from '../i18n';
 import { AskTimes } from '../components/AskTimes';
 import { askKind, askTitle } from '../components/ApprovalRequest';
-import { BoardEditContext } from '../components/BoardTaskDetails';
+import { BoardEditContext } from '../components/boardContexts';
 import { waitsForReview } from '../net/boardEdit';
 import { BoardReview, BoardReviewContext, reviewMayDecide } from '../components/BoardReview';
 import { Details } from '../components/Inspector';

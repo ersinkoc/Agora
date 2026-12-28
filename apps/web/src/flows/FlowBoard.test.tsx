@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BoardEditContext } from '../components/BoardTaskDetails';
+import { BoardEditContext } from '../components/boardContexts';
 import { STAGE_TODO } from '../components/boardColumns';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardModel } from '../net/view';

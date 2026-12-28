@@ -17,7 +17,7 @@ import { LeaderMenu, leaderChoices } from './LeaderMenu';
 import { CloseAgentMenu } from './CloseAgent';
 import { agora } from '../gen/agora.js';
 import { teamKey } from '../net/team';
-import { TeamContext } from './ProjectTeam';
+import { TeamContext } from './teamSource';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 setLanguage('en');

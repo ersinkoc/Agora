@@ -1,19 +1,14 @@
 // ADR-0125 Amendment C (t-6479): the owner turns a shared board's Review on or off, after a confirm that says what changes. Given only to
 // the owner's window when its hub answers the switch (`task.review.set.v1`).
 import * as Dialog from '@radix-ui/react-dialog';
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { CommandError } from '../net/live';
 import { errorText } from '../net/errorText';
 import { Icon } from './Icon';
 import { Button } from './kit';
 import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
-
-export interface BoardReviewSwitchApi {
-  /** Turns the project's Review on or off; rejects with the hub's refusal. Left out while the link is not live. */
-  set?: (projectId: string, enabled: boolean) => Promise<void>;
-}
-export const BoardReviewSwitchContext = createContext<BoardReviewSwitchApi | undefined>(undefined);
+import { BoardReviewSwitchContext } from './boardContexts';
 
 /** Says what turning Review on (`enabled`) or off changes, and asks; neither answer is destructive, so neither is red. */
 export function ReviewConfirm({ enabled, open, onCancel, onConfirm, returnFocus, fallbackFocus }: {

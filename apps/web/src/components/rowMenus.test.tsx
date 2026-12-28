@@ -9,7 +9,7 @@ import type { BoardModel, BoardTaskModel, MessageModel } from '../net/view';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
 import { AgentMenuContext } from './agentMenu';
 import { BoardColumns } from './BoardView';
-import { BoardEditContext } from './BoardTaskDetails';
+import { BoardEditContext } from './boardContexts';
 import { BoardReviewContext } from './BoardReview';
 import type { BoardEditApi } from '../net/boardEdit';
 import { BoardTaskNavigation } from './boardTaskNavigation';

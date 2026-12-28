@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // ADR-0131 in the window: the hub's marks and pickups on the board (the hub's word only, kept through a task's moves and the snapshot),
 // the owner's settings on the board card (saved machines and kinds always offered, why it is paused), and the mark on an open card.
+import { type BoardPickupApi, BoardPickupContext } from '../components/boardContexts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BoardPickup, BoardPickupContext, PickupMark, type BoardPickupApi } from '../components/BoardPickup';
+import { BoardPickup, PickupMark } from '../components/BoardPickup';
 import { savePickup, type PickupSettings } from './pickup';
 import { applyEvent, boards, emptyView, fromSnapshot } from './view';
 

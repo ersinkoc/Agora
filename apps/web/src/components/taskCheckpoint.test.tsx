@@ -10,7 +10,7 @@ import { TASK_TRANSFER_CAPABILITY, TASK_TRANSFER_SHARED_CAPABILITY, type Transfe
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { teamKey, type TeamV } from '../net/team';
 import { GiveContext, type GiveApi } from './GiveTask';
-import { TeamContext } from './ProjectTeam';
+import { TeamContext } from './teamSource';
 import { CheckpointSection } from './TaskCheckpoint';
 
 const agent = (id: string, name: string, machineId = 'lap'): AgentTileModel => ({

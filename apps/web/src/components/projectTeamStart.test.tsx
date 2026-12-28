@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // t-2126 (ADR-0155 decision 10): Start from preset in the Team tab, and the started agent waiting for the owner to give its role.
+import { TeamContext, type TeamSource } from './teamSource';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,7 +12,7 @@ import { runHex, teamKey, type TeamV } from '../net/team';
 import { forgetRoleStarts, noteRoleStart, ROLE_START_WAIT_MS } from '../net/teamStart';
 import type { BoardModel } from '../net/view';
 import { GiveContext, type GiveApi, type StartForTask } from './GiveTask';
-import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { ProjectTeam } from './ProjectTeam';
 import { RoleStart } from './roleStart';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

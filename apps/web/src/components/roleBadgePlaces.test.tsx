@@ -14,7 +14,7 @@ import { AgentAvatar, RoleBadge } from './kit';
 import { setTeamChatPostAccess } from '../net/teamChatPost';
 import { Explorer } from './Explorer';
 import { FleetMap } from './FleetMap';
-import { TeamContext, type TeamSource } from './ProjectTeam';
+import { TeamContext, type TeamSource } from './teamSource';
 import { TeamChat } from './TeamChat';
 import { TeamChatComposer } from './TeamChatComposer';
 import type { AnswerGuard } from './useAnswerGuard';

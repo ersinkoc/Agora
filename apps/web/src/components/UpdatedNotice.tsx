@@ -2,6 +2,7 @@ import { Component, lazy, useLayoutEffect, useRef, useState, useSyncExternalStor
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { appUpdated } from '../net/preloadError';
+import { askAnew } from '../net/reloadPage';
 import { useDiscardChanges } from './kit/useDiscardChanges';
 import { hasUnsavedForm, leftImagesNotKept, onDraftMoved, saveReloadDrafts } from '../net/reloadDrafts';
 import { Icon } from './Icon';
@@ -38,10 +39,17 @@ export function lazyPart<T extends ComponentType<any>>(load: () => Promise<{ def
 
 function useReload() {
   const [problem, setProblem] = useState<ReturnType<typeof saveReloadDrafts>>();
+  const asking = useRef(false);
   const { requestClose: reload, question } = useDiscardChanges(hasUnsavedForm, () => {
-    const failure = saveReloadDrafts();
-    if (failure) { setProblem(failure); return; }
-    window.location.reload();
+    if (asking.current) return;
+    asking.current = true;
+    // The drafts are kept last: what is typed while the files are asked for goes with them.
+    askAnew(() => {
+      asking.current = false;
+      const failure = saveReloadDrafts();
+      if (failure) { setProblem(failure); return; }
+      window.location.reload();
+    });
   });
   return { reload, question, problem: problem && t(problem === 'busy' ? 'app-updated-draft-busy'
     : problem === 'images' ? 'app-updated-draft-images' : 'app-updated-draft-unavailable') };
@@ -60,13 +68,16 @@ export function PartUpdated({ screen }: { screen?: boolean }) {
 }
 
 /** Around a lazy part's `Suspense`: a `PartMissing` is drawn as `PartUpdated`; any other error goes on to whatever caught it before. */
-export class PartBoundary extends Component<{ children: ReactNode; screen?: boolean }, { error?: unknown }> {
+export class PartBoundary extends Component<{ children: ReactNode; screen?: boolean; around?: (note: ReactNode) => ReactNode }, { error?: unknown }> {
   state: { error?: unknown } = {};
   static getDerivedStateFromError(error: unknown) { return { error }; }
   render() {
     const { error } = this.state;
     if (error === undefined) return this.props.children;
-    if (error instanceof PartMissing) return <PartUpdated screen={this.props.screen} />;
+    if (error instanceof PartMissing) {
+      const note = <PartUpdated screen={this.props.screen} />;
+      return this.props.around ? this.props.around(note) : note;
+    }
     // Not ours: thrown again from here, it reaches the boundary above (or the root) as it did before this one existed.
     throw error;
   }

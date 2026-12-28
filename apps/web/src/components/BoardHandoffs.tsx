@@ -1,9 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { handoffSettled, type HandoffDeliveryModel } from '../net/view';
 import { OWNER_MAX, plain } from './boardColumns';
-
-export const AcknowledgeHandoffContext = createContext<((id: string) => Promise<void>) | undefined>(undefined);
+import { AcknowledgeHandoffContext } from './boardContexts';
 
 function Delivery({ delivery }: { delivery: HandoffDeliveryModel }) {
   const acknowledge = useContext(AcknowledgeHandoffContext);

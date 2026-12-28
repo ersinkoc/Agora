@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { TeamContext, type TeamSource } from '../components/ProjectTeam';
+import { TeamContext, type TeamSource } from '../components/teamSource';
 import { setLanguage } from '../i18n';
 import { teamKey, WIRE_ROLE } from '../net/team';
 import { DEMO_TEAM, fixedFlowSource } from './flowDemo';

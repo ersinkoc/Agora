@@ -10,7 +10,7 @@ import { TEAM_ROLES, rolesByAgent, type TeamRoleName, teamBoard, teamKey, teamRo
 import { teamCandidates, teamRefused, teamRequest, type TeamError } from '../net/teamActions';
 import { TeamRefusalNote } from './TeamRefusalNote';
 import { LeaderActionContext } from './CloseAgent';
-import { TeamContext, type TeamSource } from './ProjectTeam';
+import { TeamContext, type TeamSource } from './teamSource';
 import { Button } from './kit';
 
 // A project can have both a shared and a local board. Never pick between distinct writers for the person.

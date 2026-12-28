@@ -16,7 +16,7 @@ import { changesForProject } from './places';
 import { projectsOf } from './places/usage/plans';
 import type { PanelState } from '../layout/panels';
 import type { BoardModel } from '../net/view';
-import type { BoardPage } from './boardProject';
+import type { BoardPage } from './projectPage';
 
 /** The agents of a project: the ones whose folder is in it, and not yet closed (`ended`: the closed ones too, for what they used). */
 export const agentsOfProject = (fleet: PanelState['fleet'], projectId: string, ended = false) =>

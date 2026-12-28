@@ -3,13 +3,17 @@
 // and a column per role with what each agent holds, dims a stopped agent, says "You" in the owner's window, and remembers its choice.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { teamKey, type TeamV } from '../net/team';
 import type { BoardModel } from '../net/view';
 import { FleetMap } from './FleetMap';
-import { TeamContext, type TeamSource } from './ProjectTeam';
+import { TeamContext, type TeamSource } from './teamSource';
+import { preloadBoard } from '../shell/DeferredBoard';
+
+// A project's pages come on their own (t-15604): in before the first draw, as once the window is idle.
+beforeAll(preloadBoard);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -1,5 +1,4 @@
 // A project's Team, Flow, Workspaces, GitHub and Settings, shared by the shell and the phone.
-import { useContext } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { FlowPage } from '../flows/FlowPage';
@@ -10,21 +9,21 @@ import { BoardNotices } from '../components/BoardNotices';
 import { BoardPickup } from '../components/BoardPickup';
 import { ProjectWorkspaces } from '../components/ProjectBoard';
 import { boardKey, type BoardModel } from '../net/view';
-import { boardGroups, useBoardCards } from '../components/BoardView';
-import { BoardEditContext } from '../components/BoardTaskDetails';
-import { AppliesTo, Button } from '../components/kit';
+import { BoardColumns, boardGroups, useBoardCards } from '../components/BoardView';
+import { BoardRecovery } from '../components/BoardRecover';
+import { PhoneBoardShow } from '../phone/PhoneBoardShow';
+import { AppliesTo } from '../components/kit';
 import { BOARD_SORTS, boardLabels, filterChoices, roleChoices, type BoardQuery } from '../components/boardChores';
-import { askAddTask, useSharedBoardQuery } from '../components/boardQuery';
+import { useSharedBoardQuery } from '../components/boardQuery';
 import { PRIORITIES, priorityKey } from '../net/boardEdit';
 import type { IconName } from '../components/Icon';
 import { visible } from '../net/hidden';
 
 import type { ProjectSection } from './projectPage';
-export type { BoardPage, ProjectSection } from './projectPage';
 
-export function Two({ name, line, strong }: { name: string; line: string; strong?: boolean }) {
-  return <span className="grid min-w-0"><span className={`truncate ${strong ? 'font-semibold' : ''}`}>{name}</span><span className="truncate text-caption font-normal text-muted">{line}</span></span>;
-}
+export { BoardColumns, BoardView } from '../components/BoardView';
+export { BoardRecoverNotice } from '../components/BoardRecover';
+export { ProjectGitHub } from '../components/ProjectGitHub';
 
 /** The main area's page for the shown board other than its columns, under its name and views (t-10507: GitHub and Board settings were
  *  the old frame's project dialog's alone). GitHub's Investigate goes back to the columns, where the new task is. */
@@ -91,12 +90,18 @@ export function BoardFilters({ board, queryKey = boardKey(board), rows }: { boar
   </div>;
 }
 
-/** The second area's head's one primary action (t-4357, the frame's "Add task"): where this window may add to the shown board (a shared
- *  board, a member's or the owner's live window). It opens the board's columns, which open the new task's dialog. */
-export function BoardAddTask({ board, onTasks }: { board: BoardModel; onTasks: () => void }) {
-  const editing = useContext(BoardEditContext);
-  if (board.writer || !board.shared || !editing?.edit) return null;
-  return <Button variant="primary" size="sm" data-board-add-task="" onClick={(e) => { onTasks(); askAddTask(boardKey(board), e.currentTarget); }}>
-    <Icon name="plus" className="size-4" />{t('board-task-add')}
-  </Button>;
+/** A project's Tasks in the window: what the board asks about first, the filters, and the columns, which stay the scroll area's direct
+ *  child (shell.css `:has(> [data-board-frame])`), so they fill its height. */
+export function BoardTasks({ board, onNavigate, onOpenFlow }: { board: BoardModel; onNavigate?: () => void; onOpenFlow?: () => void }) {
+  return <>
+    <BoardRecovery board={board} />
+    <BoardFilters board={board} />
+    <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={onNavigate} onOpenFlow={onOpenFlow} />
+  </>;
+}
+
+/** The same on a phone: the filters are in a sheet beside the search. */
+export function PhoneBoardTasks({ board, onOpenFlow }: { board: BoardModel; onOpenFlow?: () => void }) {
+  const queryKey = `phone:${board.projectId}`;
+  return <BoardColumns board={board} queryKey={queryKey} ownAdd tools={<PhoneBoardShow board={board} queryKey={queryKey} />} onOpenFlow={onOpenFlow} />;
 }

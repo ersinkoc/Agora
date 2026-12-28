@@ -8,7 +8,7 @@ import { setLanguage, t } from '../i18n';
 import { awayBoardEdit, type BoardEditApi } from '../net/boardEdit';
 import { useHeldOverLink } from '../net/overLink';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { BoardEditAwayContext, BoardEditContext } from './BoardTaskDetails';
+import { BoardEditAwayContext, BoardEditContext } from './boardContexts';
 import { BoardColumns } from './BoardView';
 
 const task = (id: string): BoardTaskModel => ({ id: `p/${id}`, taskId: id, title: `Task ${id}`, status: 'open', owner: '' });

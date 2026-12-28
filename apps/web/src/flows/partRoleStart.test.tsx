@@ -10,7 +10,7 @@ import type { CommandBody } from '../net/live';
 import { runHex, teamKey, type TeamV } from '../net/team';
 import { forgetRoleStarts, noteRoleStart } from '../net/teamStart';
 import { GiveContext, type GiveApi, type StartForTask } from '../components/GiveTask';
-import { TeamContext, type TeamSource } from '../components/ProjectTeam';
+import { TeamContext, type TeamSource } from '../components/teamSource';
 import { fixedFlowSource } from './flowDemo';
 import { PartRoleStart } from './PartRoleStart';
 import { SetupFlowDialog } from './SetupFlow';

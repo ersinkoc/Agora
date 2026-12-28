@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { BoardEditContext } from './BoardTaskDetails';
+import { BoardEditContext } from './boardContexts';
 import { BoardColumns } from './BoardView';
 import { archivableDone } from './ArchiveDone';
 

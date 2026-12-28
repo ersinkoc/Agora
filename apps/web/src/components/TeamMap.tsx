@@ -11,7 +11,7 @@ import { foldProjectId, sameProject } from '../terminal/typingGrant';
 import { Icon } from './Icon';
 import { StatusPill, Pill, Toggle } from './kit';
 import { StateAvatar } from './StateAvatar';
-import { TeamContext } from './ProjectTeam';
+import { TeamContext } from './teamSource';
 import { shownState } from './StateBadge';
 
 // t-5807: the Map's Team tab. A project's hierarchy, top-down: the owner (a person), the leader, then one column per role with its

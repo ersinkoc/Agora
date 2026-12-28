@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { agora } from '../gen/agora.js';
-import type { TeamSource } from './ProjectTeam';
+import { type TeamSource } from './teamSource';
 import { roleOf } from '../net/team';
 import { t } from '../i18n';
 import type { TeamRoleName } from '../net/team';

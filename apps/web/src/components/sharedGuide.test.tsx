@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // t-2126 (ADR-0155 point 11): the Agora guide is offered in Settings → Shared with agents and in a project's Team tab, and is shared only
 // through the ordinary signed publish, with this release's text.
+import { TeamContext, type TeamSource } from './teamSource';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +10,7 @@ import { guideItem } from '../net/guide';
 import type { ShareItemDef, ShareScopeDef, SharedItem, SharedSource } from '../net/share';
 import { teamKey } from '../net/team';
 import type { BoardModel } from '../net/view';
-import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { ProjectTeam } from './ProjectTeam';
 import { SharedSettings } from './SharedSettings';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

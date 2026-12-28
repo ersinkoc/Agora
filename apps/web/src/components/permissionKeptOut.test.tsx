@@ -2,6 +2,7 @@
 // t-2128 follow-up ("The window shows a leader's permission a machine kept out"): a machine keeps a leader's permission only when it
 // trusts the device that signed it (S7b, `Grants::team_grant_vouched`); the window knows whom each machine trusts (ADR-0061
 // `NodeTrustedDevices`) and which device signed the permission, so the Team tab names the project's machines that keep it out.
+import { TeamContext, type TeamSource } from './teamSource';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -10,7 +11,7 @@ import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { runHex, teamKey, teamOf, type TeamV } from '../net/team';
 import type { BoardModel } from '../net/view';
-import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { ProjectTeam } from './ProjectTeam';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

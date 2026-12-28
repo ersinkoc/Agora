@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // ADR-0125 Amendment C (t-6479): the owner's switch of a shared board's Review, on the board's settings.
+import { type BoardReviewSwitchApi, BoardReviewSwitchContext } from './boardContexts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandError } from '../net/live';
-import { BoardReviewSwitch, BoardReviewSwitchContext, type BoardReviewSwitchApi } from './BoardReviewSwitch';
+import { BoardReviewSwitch } from './BoardReviewSwitch';
 
 let host: HTMLDivElement;
 let root: Root;

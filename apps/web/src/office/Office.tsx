@@ -8,7 +8,7 @@ import { SidebarNeeds } from './sidebarNeeds';
 import { useTouch } from '../terminal/KeyBar';
 import { PHONE_QUERY } from '../phone/nav';
 import { Menu, type MenuItem } from '../layout/Menu';
-import { BoardView } from '../components/BoardView';
+import { BoardView } from '../shell/DeferredBoard';
 import { Icon } from '../components/Icon';
 import { askKind } from '../components/ApprovalRequest';
 import { requestShown, useAnswerGuard } from '../components/useAnswerGuard';

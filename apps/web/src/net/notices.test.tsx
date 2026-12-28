@@ -2,10 +2,11 @@
 // ADR-0130 Amendment A in the window: the hub's hint, the project's existing channels, the owner's reads of each Review-enabled project's
 // notices (on connecting and after each hint, one project at a time, an older answer never replacing a newer one, a refusal stopping
 // further asks), the channel setting on the board card and the notices as Team chat rows.
+import { type BoardNoticesApi, BoardNoticesContext } from '../components/boardContexts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BoardNotices, BoardNoticesContext, type BoardNoticesApi } from '../components/BoardNotices';
+import { BoardNotices } from '../components/BoardNotices';
 import { merged, TeamChat } from '../components/TeamChat';
 import { CommandError } from './live';
 import { flowRows, noticeRows, personalRows, readNotices, useProjectNotices, type NoticeSettings, type ProjectNoticeModel } from './notices';

@@ -4,17 +4,21 @@ import { useMemo, useState } from 'react';
 // board it cannot show, so it never opens on a later visit.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { demoAgents, demoApprovals, demoBoards, demoMachines } from '../fixtures';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import type { BoardEditApi } from '../net/boardEdit';
 import { boardKey, type BoardModel, type MachineModel } from '../net/view';
-import { BoardEditContext } from '../components/BoardTaskDetails';
+import { BoardEditContext } from '../components/boardContexts';
 import { askOpenTask, takeOpenTask, usePendingOpenTask } from '../components/boardQuery';
 import { PLACES } from './places';
 import type { PlaceProps } from './place';
+import { preloadBoard } from './DeferredBoard';
+
+// A project's pages come on their own (t-15604): in before the first draw, as once the window is idle.
+beforeAll(preloadBoard);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

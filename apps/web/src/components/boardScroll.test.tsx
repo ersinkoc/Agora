@@ -155,7 +155,9 @@ describe('the Board scrolls each column independently (t-5499)', () => {
     const places = readFileSync('src/shell/places.tsx', 'utf8');
     // The project's head, tabs and columns are the scroll area's direct children, so the columns fill its height.
     expect(places).toMatch(/<div className="shell-scroll">\s*<MainHead title=\{board\.project\}/);
-    expect(places).toMatch(/<DetailTabs[^]*?<BoardColumns board=\{board\}/);
+    expect(places).toMatch(/<DetailTabs[^]*?<BoardTasks board=\{board\}/);
+    // The columns are the last of a fragment with nothing around it, in the part of the projects' own pages (t-15604).
+    expect(readFileSync('src/shell/boardProject.tsx', 'utf8')).toMatch(/export function BoardTasks\([^]*?return <>[^]*?<BoardColumns board=\{board\}[^\n]*\n {2}<\/>;/);
     const phone = readFileSync('src/phone/phone.css', 'utf8');
     expect(rule(phone, '.phone-board')).toMatch(/flex: 1/);
     expect(rule(phone, '.phone-board')).toMatch(/overflow: hidden/);

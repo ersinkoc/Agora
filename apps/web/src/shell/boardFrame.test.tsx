@@ -4,20 +4,23 @@
 // bar keeps only the search. The main area names the project with its task count, and a card shows its whole title up to the cut.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { demoAgents, demoApprovals, demoBoards, demoMachines } from '../fixtures';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import type { BoardModel, MachineModel } from '../net/view';
 import type { BoardEditApi } from '../net/boardEdit';
-import { BoardNoticeContext, BoardRecoverContext } from '../components/BoardRecover';
-import { BoardEditContext } from '../components/BoardTaskDetails';
+import { BoardEditContext, BoardNoticeContext, BoardRecoverContext } from '../components/boardContexts';
 import { TITLE_MAX, plain } from '../components/boardColumns';
 import { PLACES } from './places';
 import { setSharedBoardQuery } from '../components/boardQuery';
 import { ALL_TASKS } from '../components/boardChores';
 import type { PlaceProps } from './place';
+import { preloadBoard } from './DeferredBoard';
+
+// A project's pages come on their own (t-15604): in before the first draw, as once the window is idle.
+beforeAll(preloadBoard);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

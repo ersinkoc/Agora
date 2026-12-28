@@ -1,19 +1,8 @@
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import type { NoticeSettings } from '../net/notices';
-
-/**
- * ADR-0130 Amendment A: what the owner's window offers for a project's channel notices. `channels` are the project's existing channels
- * (the `#name`s its agents wrote to in recent Team chat); `save` is left out while the link is not live. Given only to the owner's
- * window (the hub answers these commands to the owner alone in this step).
- */
-export interface BoardNoticesApi {
-  channels: (projectId: string) => readonly string[];
-  read: (projectId: string) => Promise<NoticeSettings>;
-  save?: (projectId: string, read: NoticeSettings, channel: string, dispatcher?: boolean) => Promise<NoticeSettings>;
-}
-export const BoardNoticesContext = createContext<BoardNoticesApi | undefined>(undefined);
+import { BoardNoticesContext } from './boardContexts';
 
 const REASONS: Record<string, string> = { review_off: 'board-notices-paused-review', not_shared: 'board-notices-paused-shared' };
 

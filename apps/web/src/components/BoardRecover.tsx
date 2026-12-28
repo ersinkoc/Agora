@@ -1,12 +1,10 @@
-import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useRef, useState } from 'react';
 import type { BoardModel } from '../net/view';
 import { t } from '../i18n';
-import { downloadName, recoverErrorKey, type BoardNoticeApi, type BoardRecoverApi, type ResetDone, type SavedCopy } from '../net/boardRecover';
+import { downloadName, recoverErrorKey, type ResetDone, type SavedCopy } from '../net/boardRecover';
 import { visible } from '../net/hidden';
 import { Button, Callout, ConfirmDialog } from './kit';
-
-/** ADR-0039 Amendment E: given only to the window of the owner of the whole hub, while the hub offers `board.recover.v1`. */
-export const BoardRecoverContext = createContext<BoardRecoverApi | undefined>(undefined);
+import { BoardNoticeContext, BoardRecoverContext } from './boardContexts';
 
 /**
  * Whether the Board panel asks about recovery: every board the hub keeps (no node writes it), not only one the window takes for shared.
@@ -144,9 +142,6 @@ export function BoardRecoverNotice({ projectId, project }: { projectId: string; 
       onCancel={() => setConfirming(false)} onConfirm={reset} />
   </div>;
 }
-
-/** ADR-0039 Amendment F: given to the window of a member, a viewer or a scoped owner, while the hub offers `board.recover.notice.v1`. */
-export const BoardNoticeContext = createContext<BoardNoticeApi | undefined>(undefined);
 
 /**
  * The notice a person sees when a shared board of their project could not be read: the sentence and that the owner can recover it, with no

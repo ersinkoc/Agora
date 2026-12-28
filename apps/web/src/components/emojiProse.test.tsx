@@ -14,7 +14,7 @@ import { BoardColumns } from './BoardView';
 import { plainProse } from './boardColumns';
 import { parseMailboxMessage } from './chatMailboxParse';
 import { TaskRefText } from './TaskRef';
-import { BoardEditContext } from './BoardTaskDetails';
+import { BoardEditContext } from './boardContexts';
 import type { BoardEditApi } from '../net/boardEdit';
 import { FlowContext } from '../flows/flowSource';
 import { demoFlowRuns, fixedFlowSource } from '../flows/flowDemo';

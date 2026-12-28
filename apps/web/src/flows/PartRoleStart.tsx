@@ -7,7 +7,7 @@ import { useContext, useState, useEffect, useRef } from 'react';
 import { GiveContext } from '../components/GiveTask';
 import { Icon } from '../components/Icon';
 import { Button, Pill } from '../components/kit';
-import { TeamContext } from '../components/ProjectTeam';
+import { TeamContext } from '../components/teamSource';
 import { RoleStart, roleStartChoices } from '../components/roleStart';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';

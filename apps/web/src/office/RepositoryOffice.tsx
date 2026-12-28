@@ -1,6 +1,7 @@
+import { ProjectGitHubContext } from '../components/boardContexts';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
-import { ProjectGitHub, ProjectGitHubContext } from '../components/ProjectGitHub';
+import { ProjectGitHub } from '../shell/DeferredBoard';
 import { t } from '../i18n';
 import { agora } from '../gen/agora.js';
 import type { PanelSources } from '../layout/panels';

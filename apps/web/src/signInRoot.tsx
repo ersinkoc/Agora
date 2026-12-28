@@ -2,6 +2,7 @@
 // docs/reviews/2026-12-12-sign-in-entry-and-first-render.md: the sign-in page at 4× CPU went from 982 to 478 ms). A browser with no
 // session gets this screen from the small entry chunk; the window is a chunk of its own, loaded in idle time once the form is drawn
 // and shown once the sign-in stored its session. The window draws the same screen after a lock or a refused session (`useSignInFlow`).
+import { askAnew } from './net/reloadPage';
 import { useEffect, useSyncExternalStore } from 'react';
 import { afterPaint } from './net/afterPaint';
 import { getLanguage, subscribeLanguage, t } from './i18n';
@@ -31,7 +32,7 @@ export function SignInRoot({ onSignedIn, prefetch }: { onSignedIn: () => void; p
 /** The window's chunk could not be loaded after the sign-in (the hub was updated while the screen was open, so its file name changed,
  *  or the network went): the window's own words for a missing part (t-5444), with Reload. Nothing reloads by itself, so a chunk that
  *  stays missing cannot loop; the session is stored, so the reload opens the window. */
-export function WindowMissing({ reload = () => window.location.reload() }: { reload?: () => void }) {
+export function WindowMissing({ reload = () => askAnew(() => window.location.reload()) }: { reload?: () => void }) {
   useSyncExternalStore(subscribeLanguage, getLanguage);
   return <main className="signin"><section className="signin__card">
     <Callout icon="download" title={t('app-updated')} alert actions={<Button variant="primary" onClick={reload}>{t('app-updated-reload')}</Button>} />

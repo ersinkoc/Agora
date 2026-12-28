@@ -16,6 +16,7 @@ import { installPreloadErrorHandler, quietly } from './net/preloadError';
 import { languageReady } from './i18n';
 import { hubConnection } from './net/session';
 import { PHONE_QUERY } from './phone/width';
+import { opensBoard } from './shell/opensBoard';
 import { SignInRoot, signInFirst, WindowMissing } from './signInRoot';
 
 // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme.
@@ -32,8 +33,11 @@ installDesktopStillPage();
 // The window's chunk, fetched once; a fetch that failed (the network, or a hub updated meanwhile) is tried again at the next call.
 let windowChunk: Promise<typeof import('./windowMain')> | undefined;
 const loadWindow = () => {
-  // A window as narrow as a phone draws the phone's screens first (`prepareWindow`): asked for beside the window's chunk, not after it.
-  if (!windowChunk && window.matchMedia?.(PHONE_QUERY).matches) void quietly(() => import('./phone/Phone')).catch(() => {});
+  // The parts the window opens at (`prepareWindow` waits for them) are asked for beside its chunk, not after it: a round trip less.
+  if (!windowChunk) {
+    if (window.matchMedia?.(PHONE_QUERY).matches) void quietly(() => import('./phone/Phone')).catch(() => {});
+    if (opensBoard(window.location.hash)) void quietly(() => import('./shell/boardProject')).catch(() => {});
+  }
   return (windowChunk ??= import('./windowMain').catch((error: unknown) => { windowChunk = undefined; throw error; }));
 };
 

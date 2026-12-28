@@ -5,7 +5,7 @@ import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, TITLE_MAX, columnsOf, plain } from './boardColumns';
 import { BoardColumns } from './BoardView';
 import { BoardTaskNavigation } from './boardTaskNavigation';
-import { AcknowledgeHandoffContext } from './BoardHandoffs';
+import { AcknowledgeHandoffContext } from './boardContexts';
 
 const task = (id: string, status: BoardTaskModel['status'], extra: Partial<BoardTaskModel> = {}): BoardTaskModel => ({ id, title: `T${id}`, status, owner: status === 'open' ? '' : 'Ada', ...extra });
 const board = (tasks: BoardTaskModel[]): BoardModel => ({ projectId: 'p', project: 'proj', folders: [], tasks, leases: [] });

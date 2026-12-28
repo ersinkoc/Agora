@@ -10,12 +10,13 @@ import { boardFinishMessage } from '../net/boardFinish';
 import { clearReloadDrafts } from '../net/reloadDrafts';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { BoardEditContext, BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
+import { BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
 import { BoardColumns } from './BoardView';
 import { ALL_TASKS, choreTasks } from './boardChores';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { ContextMenuHost, closeContextMenu } from '../layout/ContextMenu';
-import { TeamContext } from './ProjectTeam';
+import { BoardEditContext } from './boardContexts';
+import { TeamContext } from './teamSource';
 import { teamKey, type TeamV } from '../net/team';
 
 const task = (id: string, extra: Partial<BoardTaskModel> = {}): BoardTaskModel => ({

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // t-2128 (ADR-0155 slice 2): the owner allows the leader from the Team tab, only where the board's writer keeps the permission and the
 // leader runs now; the window sends one signed TeamGrantSet to that writer, at the team version it holds, for the leader's bound run.
+import { TeamContext, type TeamSource } from './teamSource';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +14,7 @@ import { grantOffered, LEADER_GIVE_CAPABILITY, MOVE_ON_QUOTA_CAPABILITY, moveOnQ
 import { setStartGrantAccess, START_GRANT_CAPABILITY } from '../net/startGrant';
 import type { BoardModel, MachineModel } from '../net/view';
 import { GiveContext, type StartForTask } from './GiveTask';
-import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { ProjectTeam } from './ProjectTeam';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

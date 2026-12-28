@@ -38,7 +38,7 @@ export function makeGallery({
   SessionBar, SettingsSheet, settingsTarget, needsAttention, DevicePage, SignInCard, BoardRecoverContext, BoardRecoverNotice,
   BoardColumns, ProjectQuotaDialog, ProjectQuotaViewDialog, RouteAdviceSection, GiveContext, CheckpointSection, adviceOf,
   quotaViewOf, once, useDemoSelfUpdates,
-}: typeof import('./galleryParts')) {
+}: typeof import('./galleryParts') & Pick<typeof import('./shell/boardProject'), 'BoardColumns' | 'BoardRecoverNotice' | 'ProjectGitHub'>) {
   const KitGallery = lazyPart(() => import('./components/kit/KitGallery').then(m => ({ default: m.KitGallery })));
   const PolishGallery = lazyPart(() => import('./components/PolishGallery').then(m => ({ default: m.PolishGallery })));
 

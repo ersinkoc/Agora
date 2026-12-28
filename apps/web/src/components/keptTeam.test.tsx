@@ -1,4 +1,5 @@
 // ADR-0174: a machine that keeps a newer shared team than your Agora's, on the machine's row and the project's Team tab.
+import { TeamContext, type TeamSource } from './teamSource';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { applyEvent, fromSnapshot, machines, type BoardModel } from '../net/view';
@@ -6,7 +7,7 @@ import { teamKey, type TeamV } from '../net/team';
 import { applyTeamStatementRefused, type TeamRefusals, type TeamRefusalV } from '../net/teamRefused';
 import { MachineKeptTeams, TeamKeptNotices } from './KeptTeam';
 import { projectNames } from '../net/chatRooms';
-import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { ProjectTeam } from './ProjectTeam';
 
 const refusal = (extra: Partial<TeamRefusalV> = {}): TeamRefusalV => ({ projectId: 'github.com/acme/shop#9f1c2d', node: 'm1', kept: '9', hub: '7', sinceMs: 1, ...extra });
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/[⁨⁩]/g, '').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/\s+/g, ' ');

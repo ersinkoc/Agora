@@ -20,14 +20,16 @@ export function deferredPart<M extends object>(load: () => Promise<M>) {
   return {
     /** Fetches the part ahead of its first draw. A fetch that fails says nothing: the draw tries again, and says it then. */
     preload: (): Promise<void> => (loading ??= quietly(fetched).then(() => {}, () => { loading = undefined; })),
-    /** One of its components, with the component's own props. `screen`: it is all there is on the page. */
-    part<K extends Parts<M>>(name: K, { fallback = <LoadingPane />, screen }: { fallback?: ReactNode; screen?: boolean } = {}) {
+    /** One of its components, with the component's own props. `screen`: it is all there is on the page. `around`: what stands around the
+     *  kept room, or around the words that the part is gone, for a component that is a window over the page. */
+    part<K extends Parts<M>>(name: K, { fallback = <LoadingPane />, screen, around = (content) => content }: { fallback?: ReactNode; screen?: boolean;
+      around?: (content: ReactNode, props: ComponentProps<M[K] extends ComponentType<any> ? M[K] : never>) => ReactNode } = {}) {
       type C = M[K] extends ComponentType<any> ? M[K] : never;
       const Later = lazyPart(() => fetched().then((m) => ({ default: m[name] as ComponentType<any> })));
       return function Part(props: ComponentProps<C>) {
         // Chosen once for as long as it is shown: a part that comes in meanwhile must not start it anew, with what the person typed in it.
         const [Shown] = useState<ComponentType<any>>(() => (ready ? ready[name] as ComponentType<any> : Later));
-        return <PartBoundary screen={screen}><Suspense fallback={fallback}><Shown {...props} /></Suspense></PartBoundary>;
+        return <PartBoundary screen={screen} around={(note) => around(note, props)}><Suspense fallback={around(fallback, props)}><Shown {...props} /></Suspense></PartBoundary>;
       };
     },
   };

@@ -8,7 +8,7 @@ import { setLanguage, t } from '../i18n';
 import type { BoardEditApi } from '../net/boardEdit';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardReviewContext } from './BoardReview';
-import { BoardEditContext } from './BoardTaskDetails';
+import { BoardEditContext } from './boardContexts';
 import { BoardColumns } from './BoardView';
 
 const card = (id: string, extra: Partial<BoardTaskModel> = {}): BoardTaskModel =>

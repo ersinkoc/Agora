@@ -1,22 +1,10 @@
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { sharesName } from '../model';
 import { visible } from '../net/hidden';
 import type { PickupSettings } from '../net/pickup';
 import { Toggle } from './kit';
-
-/**
- * ADR-0131: what the owner's window offers for automatic pickup. `machines` are the machines that have the project, `kinds` the agent
- * kinds the window has seen in it; `save` and `mark` are left out while the link is not live. Given only to the owner's window.
- */
-export interface BoardPickupApi {
-  machines: (projectId: string) => readonly { id: string; name: string }[];
-  kinds: (projectId: string) => readonly string[];
-  read: (projectId: string) => Promise<PickupSettings>;
-  save?: (projectId: string, next: Pick<PickupSettings, 'enabled' | 'nodeIds' | 'agentKinds'>) => Promise<PickupSettings>;
-  mark?: (projectId: string, taskId: string, eligible: boolean) => Promise<void>;
-}
-export const BoardPickupContext = createContext<BoardPickupApi | undefined>(undefined);
+import { BoardPickupContext } from './boardContexts';
 
 const REASONS: Record<string, string> = { review_off: 'board-pickup-paused-review', not_shared: 'board-pickup-paused-shared' };
 

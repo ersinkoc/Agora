@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import { LeaderActionContext } from './CloseAgent';
 import { LeaderMenu, leaderChoices } from './LeaderMenu';
-import { TeamContext, type TeamSource } from './ProjectTeam';
+import { TeamContext, type TeamSource } from './teamSource';
 import type { AgentTileModel } from '../model';
 import type { BoardModel } from '../net/view';
 

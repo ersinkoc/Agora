@@ -1,6 +1,6 @@
 import { useContext } from 'react';
 import { agentRoles, type AgentRoleV } from '../net/team';
-import { TeamContext, type TeamSource } from './ProjectTeam';
+import { TeamContext, type TeamSource } from './teamSource';
 
 const NONE: ReadonlyMap<string, AgentRoleV> = new Map();
 // Worked out once per team source (its value changes with any team, agent or machine change), however many names ask.

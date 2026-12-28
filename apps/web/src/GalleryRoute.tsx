@@ -3,7 +3,8 @@ import { lazyPart, PartBoundary } from './components/UpdatedNotice';
 import { loadDemo } from './demoData';
 import * as parts from './galleryParts';
 
-const load = () => import('./galleryScreens').then(m => ({ default: m.makeGallery(parts) }));
+const load = () => Promise.all([import('./galleryScreens'), import('./shell/boardProject')])
+  .then(([m, { BoardColumns, BoardRecoverNotice, ProjectGitHub }]) => ({ default: m.makeGallery({ ...parts, BoardColumns, BoardRecoverNotice, ProjectGitHub }) }));
 let prepared: Awaited<ReturnType<typeof load>>['default'] | undefined;
 
 // A direct address waits for the samples beside the fixtures, before the window mounts.

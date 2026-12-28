@@ -1,7 +1,7 @@
 // The window already loads these parts. Pass them to the gallery as a group so importing the samples does not split the window
-// into extra shared chunks. Keep sample data and components in galleryScreens, off the ordinary window's load path.
+// into extra shared chunks. Keep sample data and components in galleryScreens, off the ordinary window's load path; what only a place's own part draws comes from that part (GalleryRoute).
 export { Details } from './components/Inspector';
-export { ProjectGitHub, ProjectGitHubContext } from './components/ProjectGitHub';
+export { BoardRecoverContext, ProjectGitHubContext } from './components/boardContexts';
 export { StartApproval } from './components/StartApproval';
 export { actionBytes } from './net/agentInstall';
 export { HelperGrants } from './components/HelperGrants';
@@ -44,8 +44,6 @@ export { settingsTarget } from './shell/places/settings/sections';
 export { needsAttention } from './model';
 export { DevicePage } from './settings/DeferredSettings';
 export { SignInCard } from './pages/SignIn';
-export { BoardRecoverContext, BoardRecoverNotice } from './components/BoardRecover';
-export { BoardColumns } from './components/BoardView';
 export { ProjectQuotaDialog } from './components/ProjectQuota';
 export { ProjectQuotaViewDialog, RouteAdviceSection } from './components/ProjectQuotaView';
 export { GiveContext } from './components/GiveTask';

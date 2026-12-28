@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // ADR-0039 Amendment E point 6 and its note: the Board panel of a shared board the hub cannot read offers its owner the download and,
 // after a checked download, a new board; nothing shows for a board that reads, or for anyone but the owner.
+import { BoardNoticeContext, BoardRecoverContext } from './boardContexts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { boardNoticeApi, type BoardNoticeApi, type BoardRecoverApi, type Fetched, type ResetDone, type SavedCopy } from '../net/boardRecover';
-import { BoardNoticeContext, BoardRecoverContext, BoardRecoverNotice, BoardUnreadableNotice, asksRecovery } from './BoardRecover';
+import { BoardRecoverNotice, BoardUnreadableNotice, asksRecovery } from './BoardRecover';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

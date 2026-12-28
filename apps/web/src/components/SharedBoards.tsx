@@ -1,12 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { getLanguage, t } from '../i18n';
 import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
-import { BoardView } from './BoardView';
 import { Icon } from './Icon';
 import { ProjectBoard } from './ProjectBoard';
 import { OWNER_MAX, plain, TITLE_MAX, plainProse } from './boardColumns';
 import { ProjectMenu, projectRowActions, useProjectRemoval } from './SidebarProjects';
 import { runningInProject, useProjectList } from '../net/projectList';
+import { BoardView } from '../shell/DeferredBoard';
 import type { AgentTileModel } from '../model';
 
 export const ShowAcceptedTasks = createContext(false);

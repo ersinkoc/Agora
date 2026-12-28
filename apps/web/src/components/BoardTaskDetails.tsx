@@ -35,11 +35,6 @@ import { leaderOfLine } from '../net/taskTransfer';
 import { useQuotaViewAccess } from '../net/quotaView';
 import { TaskNumber, taskNumberOf } from './TaskNumber';
 
-export const BoardEditContext = createContext<BoardEditApi | undefined>(undefined);
-/** F518994: while the window's link is away, the last live edits in their away form (`awayBoardEdit`), for an open dialog alone: the
- *  board's buttons read BoardEditContext and stay as they are while away. */
-export const BoardEditAwayContext = createContext<BoardEditApi | undefined>(undefined);
-
 /** t-4142: the agent that holds a claimed or waiting card, when one click can open it: shown to this person, on a machine that is online,
  *  and the agent the card's context names (an anchored card may name another). */
 export const openableHolder = (task: BoardTaskModel): string | undefined =>

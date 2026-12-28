@@ -3,7 +3,7 @@
 // the second area's Show group, folded at first, and the columns read them; the main bar keeps the search, the order and the grouping.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { demoAgents, demoApprovals, demoBoards, demoMachines } from '../fixtures';
 import type { PanelState } from '../layout/panels';
@@ -13,6 +13,10 @@ import { PLACES } from './places';
 import { setSharedBoardQuery } from '../components/boardQuery';
 import { ALL_TASKS } from '../components/boardChores';
 import type { PlaceProps } from './place';
+import { preloadBoard } from './DeferredBoard';
+
+// A project's pages come on their own (t-15604): in before the first draw, as once the window is idle.
+beforeAll(preloadBoard);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

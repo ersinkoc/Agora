@@ -6,8 +6,6 @@ import { MainHead } from './mainHead';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
 import { Details } from '../components/Inspector';
-import { BoardRecovery } from '../components/BoardRecover';
-import { BoardColumns } from '../components/BoardView';
 import { takeOpenTask, useOpenTaskAsk, usePendingOpenTask } from '../components/boardQuery';
 import { Icon } from '../components/Icon';
 import { AgentAvatar, DetailTabs, ListGroup, ListRow, SegmentedControl } from '../components/kit';
@@ -28,7 +26,8 @@ import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import { ALL_BOARDS, type Crumb, type Place, type PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { foldProjectId, sameProject } from '../terminal/typingGrant';
-import { BoardAddTask, BoardFilters, BoardProjectPage, Two } from './boardProject';
+import { BoardAddTask } from './BoardAddTask';
+import { BoardProjectPage, BoardTasks } from './DeferredBoard';
 import { boardPageOf, type BoardPage } from './projectPage';
 import { projectTabWord, useProjectTabs } from './projectViews';
 import { ProjectOverview, agentsOfProject, projectNeeds, reviewOf } from './projectOverview';
@@ -44,6 +43,10 @@ export { needsCount };
 
 const running = (s: PanelState) => s.fleet.filter((a) => !a.closed).length;
 const doing = (s: PanelState) => s.boards.reduce((n, b) => n + (b.writer ? 0 : b.tasks.filter((x) => x.status === 'claimed').length), 0);
+
+function Two({ name, line, strong }: { name: string; line: string; strong?: boolean }) {
+  return <span className="grid min-w-0"><span className={`truncate ${strong ? 'font-semibold' : ''}`}>{name}</span><span className="truncate text-caption font-normal text-muted">{line}</span></span>;
+}
 
 // The second area's head, with the button that folds it away (sideHead.tsx).
 const SideTitle = SideHead;
@@ -335,13 +338,8 @@ function BoardShown(p: PlaceProps & { board: PanelState['boards'][number]; page?
     </p>}
     <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', ...(id === 'changes' ? { count: changed.length } : {}) }))} current={page}
       label={t('projects-tabs')} onSelect={openTab} attrs={(id) => ({ 'data-project-view': id })} />
-    {/* The columns are the scroll area's direct child, as before (shell.css `:has(> [data-board-frame])`), so they fill its height. */}
     {page === 'overview' && <ProjectOverview board={board} state={state} onNeeds={() => p.nav.go('home')} onOpen={openTab} />}
-    {page === 'columns' && <>
-      <BoardRecovery board={board} />
-      <BoardFilters board={board} />
-      <BoardColumns board={board} queryKey={boardKey(board)} onNavigate={() => p.nav.go('agents')} onOpenFlow={() => openTab('flow')} />
-    </>}
+    {page === 'columns' && <BoardTasks board={board} onNavigate={() => p.nav.go('agents')} onOpenFlow={() => openTab('flow')} />}
     {page === 'changes' && <div className="mt-3"><DetailsBody {...p} state={{ ...state, changed }} tab="changes" /></div>}
     {page !== 'overview' && page !== 'columns' && page !== 'changes' && <div className="mt-3"><BoardProjectPage board={board} page={page} machines={state.machines} onTasks={() => openTab('columns')} /></div>}
   </div>;

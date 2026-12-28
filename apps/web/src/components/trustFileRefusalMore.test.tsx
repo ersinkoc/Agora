@@ -2,6 +2,7 @@
 // t-11993 (after t-11979): a team change, a start permission and a flow stop refused by a machine that cannot read one of its trust files
 // whole (`device.trust_file_unreadable` {node_id, file}) said only their general failure ("Try again"). Now the shared error words say
 // it, naming the machine and the file; the refusals they have words of their own for keep them.
+import { TeamContext, type TeamSource } from './teamSource';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,7 +14,7 @@ import { runHex, teamKey, type TeamV } from '../net/team';
 import type { BoardModel, MachineModel } from '../net/view';
 import { StopFlowButton } from '../flows/FlowBoard';
 import type { FlowSource, ProjectFlow } from '../flows/flowSource';
-import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { ProjectTeam } from './ProjectTeam';
 import { StartGrantConfirm } from './StartGrants';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

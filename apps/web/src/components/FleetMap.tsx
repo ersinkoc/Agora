@@ -7,7 +7,7 @@ import { SegmentedControl } from './kit/SegmentedControl';
 import { RoleBadge, roleWords } from './kit/RoleBadge';
 import { useAgentRoles } from './useAgentRole';
 import type { AgentRoleV } from '../net/team';
-import { BoardView } from './BoardView';
+import { BoardView } from '../shell/DeferredBoard';
 import { StateBadge } from './StateBadge';
 import { Icon } from './Icon';
 import { TeamMap } from './TeamMap';

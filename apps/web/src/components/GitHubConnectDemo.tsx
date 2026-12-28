@@ -1,13 +1,14 @@
 // ADR-0172 build step 3 (t-6009): the GitHub tab's connect through a machine's own gh login and a connected tab's read-only label, on
 // demo data (#/gallery/github, also served by a production build). Nothing is sent anywhere: the plans and pages are answered here.
 // The review surface for its screenshots (scripts/screenshots-github-connect.mjs); not part of the visual-regression baselines.
+import { type ProjectGitHubContext } from './boardContexts';
 import { useMemo } from 'react';
 import type { agora } from '../gen/agora.js';
 import type { Device } from '../net/approval';
 import { GH_READ_CAPABILITY } from '../net/githubConnect';
 import { CommandError, type CommandBody } from '../net/live';
 import type { MachineModel } from '../net/view';
-import type { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
+import type { ProjectGitHub } from './ProjectGitHub';
 
 const device = { id: 'web-10a3e055eea9e45f', publicKeyHex: '', keys: undefined as unknown as CryptoKeyPair } satisfies Device;
 const m = (id: string, name: string): MachineModel => ({ id, name, os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0, capabilities: [GH_READ_CAPABILITY] });

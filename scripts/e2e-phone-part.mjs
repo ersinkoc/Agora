@@ -21,6 +21,10 @@ const stack = await startStack();
 try {
   const { page, origin, start } = stack;
   const context = page.context();
+  // What the hub itself answers for a file it does not have, headers and all (never kept, so a Reload asks again).
+  const none = await context.request.get(`${origin}/assets/not-there.js`);
+  assert.equal(none.status(), 404);
+  const GONE = { status: 404, headers: none.headers(), body: await none.body() };
   const shot = (p, name) => (shots ? p.screenshot({ path: join(shots, `${name}.png`), animations: 'disabled' }) : undefined);
   const composer = (p) => p.locator('form textarea');
 
@@ -31,7 +35,7 @@ try {
   // 4, first half: a page whose fetch ahead finds nothing.
   const missed = await context.newPage();
   let refused = 0;
-  await missed.route(PART, (r) => { refused += 1; return r.fulfill({ status: 404, body: '' }); });
+  await missed.route(PART, (r) => { refused += 1; return r.fulfill(GONE); });
   await missed.goto(address);
   await composer(missed).waitFor();
   while (!refused) await missed.waitForTimeout(100);
@@ -70,7 +74,7 @@ try {
   console.log("PASS: a first visit asks for the phone's screens beside the window's code.");
 
   // The same first visit with the part's file not there: the page says so, all of it, and Reload brings the screens once it is.
-  for (const [why, refuse] of [['refused', (r) => r.fulfill({ status: 404, body: '' })], ['the network away', (r) => r.abort('connectionfailed')]]) {
+  for (const [why, refuse] of [['refused', (r) => r.fulfill(GONE)], ['the network away', (r) => r.abort('connectionfailed')]]) {
     const other = await context.browser().newContext({ ignoreHTTPSErrors: true, viewport: NARROW, storageState: await context.storageState() });
     const gone = await other.newPage();
     let tries = 0;

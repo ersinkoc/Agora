@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+import { ProjectGitHubContext } from './boardContexts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { setLanguage, t } from '../i18n';
 import type { CommandBody } from '../net/live';
-import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
+import { ProjectGitHub } from './ProjectGitHub';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const start = Date.UTC(2026, 11, 6, 12);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // ADR-0172 build step 3 (t-6009): the empty GitHub tab's connect through a machine's own gh login, and a connected tab's read-only label.
+import { ProjectGitHubContext } from './boardContexts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,7 +11,7 @@ import { GH_READ_CAPABILITY, projectGitHubConnectMessage } from '../net/githubCo
 import { CommandError, type CommandBody } from '../net/live';
 import type { MachineModel } from '../net/view';
 import { GitHubConnect } from './GitHubConnect';
-import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
+import { ProjectGitHub } from './ProjectGitHub';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

@@ -5,19 +5,22 @@ import { useMemo, useState } from 'react';
 // columns; Tasks goes back. GitHub and Board settings are in More. All projects has no views.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { demoAgents, demoApprovals, demoBoards, demoMachines } from '../fixtures';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
 import type { MachineModel } from '../net/view';
-import { TeamContext, type TeamSource } from '../components/ProjectTeam';
-import { ProjectGitHubContext } from '../components/ProjectGitHub';
-import { BoardReviewSwitchContext } from '../components/BoardReviewSwitch';
+import { TeamContext, type TeamSource } from '../components/teamSource';
+import { BoardReviewSwitchContext, ProjectGitHubContext } from '../components/boardContexts';
 import { teamKey, type TeamV } from '../net/team';
 import { ALL_BOARDS, PLACES } from './places';
 import { projectViewsOf } from './projectViews';
 import type { PlaceProps } from './place';
+import { preloadBoard } from './DeferredBoard';
+
+// A project's pages come on their own (t-15604): in before the first draw, as once the window is idle.
+beforeAll(preloadBoard);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

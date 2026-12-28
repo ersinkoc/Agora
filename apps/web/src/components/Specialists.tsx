@@ -13,7 +13,7 @@ import { uint64 } from '../net/teamActions';
 import { sameProject } from '../terminal/typingGrant';
 import { AskDialog } from './AskDialog';
 import { Icon } from './Icon';
-import type { TeamSource } from './ProjectTeam';
+import { type TeamSource } from './teamSource';
 import { Button } from './kit';
 
 import { specialistIcons as icons, specialistIcon as badge } from './RoleBrief';

@@ -7,7 +7,7 @@ import { setLanguage } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { ALL_TASKS, choreTasks, matches } from './boardChores';
 import { BoardColumns } from './BoardView';
-import { BoardEditContext } from './BoardTaskDetails';
+import { BoardEditContext } from './boardContexts';
 import type { BoardEditApi } from '../net/boardEdit';
 import { taskNumberOf } from './TaskNumber';
 

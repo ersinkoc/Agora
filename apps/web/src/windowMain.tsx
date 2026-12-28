@@ -17,13 +17,15 @@ import { demoFirst, loadDemo } from './demoData';
 import { afterPaint } from './net/afterPaint';
 import { preloadPhone } from './phone/DeferredPhone';
 import { phoneNow } from './phone/PhoneFrame';
+import { preloadBoard } from './shell/DeferredBoard';
+import { opensBoard } from './shell/opensBoard';
 
 export { App } from './App';
 
-/** What the window's first paint needs beyond its chunk: a window as narrow as a phone draws the phone's screens (t-15604); a window without a session (the demo page, the development page) and the
- *  gallery show the demo data, a chunk of its own (t-10828). */
+/** What the window's first paint needs beyond its chunk: the parts it opens at (t-15604: a phone's screens, a project's pages), and, for a
+ *  window without a session (the demo page, the development page) and the gallery, the demo data, a chunk of its own (t-10828). */
 export function prepareWindow(session: boolean): Promise<unknown> {
-  return Promise.all([demoOf(session), phoneNow() ? preloadPhone() : undefined]);
+  return Promise.all([demoOf(session), phoneNow() && preloadPhone(), opensBoard(window.location.hash) && preloadBoard()]);
 }
 
 function demoOf(session: boolean): Promise<unknown> {
@@ -51,5 +53,5 @@ export function startWindow(): void {
   // Inside the desktop app: the commands its menu runs (Close Pane, Reopen Closed Tab, Settings; t-3844).
   installDesktopCommands();
   // The places this window does not show yet, fetched once it is drawn: opened later, they are there, also while the hub is away.
-  afterPaint(() => void preloadPhone());
+  afterPaint(() => { void preloadBoard(); void preloadPhone(); });
 }

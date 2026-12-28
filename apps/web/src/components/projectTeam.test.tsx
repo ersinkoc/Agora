@@ -1,9 +1,10 @@
+import { TeamContext, type TeamSource, useTeamTab } from './teamSource';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { AgentTileModel } from '../model';
 import type { BoardModel } from '../net/view';
 import { runHex, teamKey, teamRows, type TeamV } from '../net/team';
-import { ProjectTeam, TeamContext, useTeamTab, type TeamSource } from './ProjectTeam';
+import { ProjectTeam } from './ProjectTeam';
 
 const run = (byte: number) => new Uint8Array(16).fill(byte);
 const hex = (byte: number) => runHex(run(byte))!;

@@ -3,14 +3,11 @@
 // (DetailTabs), the same in the window and on the phone. A section the project does not have is not there.
 import { useContext } from 'react';
 import { t } from '../i18n';
-import { useTeamTab } from '../components/ProjectTeam';
-import { ProjectGitHubContext } from '../components/ProjectGitHub';
-import { BoardReviewSwitchContext } from '../components/BoardReviewSwitch';
-import { BoardNoticesContext } from '../components/BoardNotices';
-import { BoardPickupContext } from '../components/BoardPickup';
+import { useTeamTab } from '../components/teamSource';
+import { BoardNoticesContext, BoardPickupContext, BoardReviewSwitchContext, ProjectGitHubContext } from '../components/boardContexts';
 import { flowKey, useProjectFlow } from '../flows/flowSource';
 import type { BoardModel } from '../net/view';
-import type { BoardPage } from './boardProject';
+import type { BoardPage } from './projectPage';
 
 /** A project's sections other than Overview and Changes, as `projectViewsOf` lists them. */
 export type ProjectView = Exclude<BoardPage, 'overview' | 'changes'>;
