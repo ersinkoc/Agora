@@ -54,7 +54,7 @@ export function BoardTools({ query, onChange, shown, tasks, groups, colours, add
   const hasPriority = tasks.some(task => task.fields?.priority) || query.priority !== undefined;
   const ranked = hasPriority || tasks.some(task => task.fields?.rank);
   return (
-    <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-x-3 gap-y-2 overflow-auto border-b border-line bg-surface-0 px-3 py-2">
+    <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-x-3 gap-y-2 overflow-auto border-b border-edge bg-surface-0 px-3 py-2">
       <FilterField inputRef={input} value={query.text} maxLength={FILTER_MAX} label={t('board-filter-label')}
         placeholder={compact ? undefined : hint} aria-description={hint} title={hint}
         className="flex-[1_1_14rem]" onChange={(text) => onChange({ ...query, text })} />
@@ -69,12 +69,12 @@ export function BoardTools({ query, onChange, shown, tasks, groups, colours, add
           items={groups.map((v) => ({ value: v, label: t(`board-group-${v}`), title: t(`board-group-${v}`) }))} />
       </div>}
       {withFacets && (hasPriority || labels.length > 0 || query.label) && <div className="flex min-w-0 flex-wrap gap-2">
-        {hasPriority && <select aria-label={t('board-task-filter-priority')} value={query.priority ?? ''} className="min-h-11 rounded-s border border-line bg-surface-1 px-2 text-sm"
+        {hasPriority && <select aria-label={t('board-task-filter-priority')} value={query.priority ?? ''} className="min-h-11 rounded-s border border-input-line bg-input px-2 text-sm"
           onChange={event => onChange({ ...query, priority: event.target.value === '' ? undefined : Number(event.target.value) })}>
           <option value="">{t('board-task-filter-priority')}</option>
           {PRIORITIES.map(priority => <option key={priority} value={priority}>{t(priorityKey(priority))}</option>)}
         </select>}
-        {(labels.length > 0 || query.label) && <select aria-label={t('board-task-filter-label')} value={query.label ?? ''} className="max-w-48 min-h-11 rounded-s border border-line bg-surface-1 px-2 text-sm"
+        {(labels.length > 0 || query.label) && <select aria-label={t('board-task-filter-label')} value={query.label ?? ''} className="max-w-48 min-h-11 rounded-s border border-input-line bg-input px-2 text-sm"
           onChange={event => onChange({ ...query, label: event.target.value || undefined })}>
           <option value="">{t('board-task-filter-label')}</option>
           {labels.map(label => <option key={label.id} value={label.id}>{visible(label.name)}</option>)}

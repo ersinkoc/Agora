@@ -160,7 +160,7 @@ export function HealthSide({ health, machines, now, live, onOpenMachine, inMain 
       </Group>
     </div>
     {/* Pinned at the area's foot, as the Agents list's "Add a project" is. */}
-    {!inMain && <div className="flex-none border-t border-line p-1">
+    {!inMain && <div className="flex-none border-t border-edge p-1">
       <button type="button" className="ide-row text-muted hover:text-ink" onClick={() => onOpenMachine()} data-machine-health-open=""><Icon name="machine" className="size-3.5" />{t('machine-health-open-machines')}</button>
     </div>}
   </>;

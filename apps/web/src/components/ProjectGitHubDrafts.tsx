@@ -157,10 +157,10 @@ export function ActionPreview({ action, onClose, onApprove, busy }: {
     </dl>
     {text && <div className="grid min-w-0 gap-1 text-sm">
       <span className="text-muted">{t('github-action-text')}</span>
-      {saved && <p className="m-0 whitespace-pre-wrap break-words rounded-s border border-line p-2" dir="auto">{visible(saved)}</p>}
+      {saved && <p className="m-0 whitespace-pre-wrap break-words rounded-s border border-edge bg-surface-0 p-2" dir="auto">{visible(saved)}</p>}
       {marked && <div className="grid min-w-0 gap-1" data-github-receipt>
         <span className="text-xs text-muted">{t('github-action-receipt')}</span>
-        <code className="block break-all rounded-s border border-line p-2 font-mono text-xs" dir="ltr">{visible(suffix.trim())}</code>
+        <code className="block break-all rounded-s border border-edge bg-surface-0 p-2 font-mono text-xs" dir="ltr">{visible(suffix.trim())}</code>
       </div>}
       {saved.includes('@') && <p className="m-0 text-xs text-muted">{t('github-action-mentions')}</p>}
     </div>}
@@ -372,7 +372,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
         {drafts.map(({ draftId, input, investigationTaskId }) => {
           const label = input?.operation && OPERATIONS[input.operation as keyof typeof OPERATIONS];
           if (!draftId || !label || !input?.number) return null;
-          return <li key={draftId} className="grid min-w-0 gap-1 border-t border-line pt-2">
+          return <li key={draftId} className="grid min-w-0 gap-1 border-t border-edge pt-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">#{input.number} · {t(label)}</span>
               <div className="flex flex-wrap gap-1">
@@ -399,7 +399,7 @@ export function ProjectGitHubDrafts({ scope, command, canPrepare, canReadStatus,
           if (!label || !record.number || !record.draftId) return null;
           const state = deliveryState(record.delivery?.state);
           const id = record.delivery?.actionId;
-          return <li key={record.draftId} className="grid min-w-0 gap-1 border-t border-line pt-2 text-sm">
+          return <li key={record.draftId} className="grid min-w-0 gap-1 border-t border-edge pt-2 text-sm">
             <span className="font-medium">#{record.number} · {t(label)}</span>
             <span className="text-muted" role="status">{t(`github-action-delivery-${state}`)}</span>
             {state === 'unknown' && canReadStatus && id instanceof Uint8Array && id.length === 16

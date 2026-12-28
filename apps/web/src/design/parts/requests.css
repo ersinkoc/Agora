@@ -104,7 +104,7 @@
 
   /* t-10701: accept several reports in Review. The bar docks under the columns while the person chooses; the dialog lists the chosen
      reports (each readable in place), then the run, then what was not accepted. */
-  .review-batch-bar { @apply flex flex-none flex-wrap items-center gap-2 border-t border-line bg-surface-1 px-3 py-2 text-sm; }
+  .review-batch-bar { @apply flex flex-none flex-wrap items-center gap-2 border-t border-edge bg-surface-1 px-3 py-2 text-sm; }
   .review-batch-bar > [data-review-batch='accept'] { margin-inline-start: auto; }
   .review-choose { @apply mt-0.5 size-4 shrink-0 cursor-pointer; accent-color: var(--accent); }
   /* t-11729: the Review column's head box selects every report shown; its word beside it, in the head's own small type. */

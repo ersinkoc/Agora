@@ -12,7 +12,7 @@ export function ProjectBoard({ board, showIdentity, onOpen }: {
 }) {
   const machines = new Set(board.folders.map(folder => folder.nodeId)).size;
   return <button type="button" data-project-id={board.projectId} aria-haspopup="dialog"
-    className="ide-row min-h-12 w-full items-center gap-2 rounded-m border border-line bg-surface-0 px-3 py-2 text-start" onClick={e => onOpen(e.currentTarget)}>
+    className="ide-row min-h-12 w-full items-center gap-2 rounded-m border border-edge bg-surface-0 px-3 py-2 text-start" onClick={e => onOpen(e.currentTarget)}>
     <Icon name="folder" className="size-4 shrink-0 text-muted" />
     <span className="grid min-w-0 flex-1 gap-0.5">
       <span dir="auto" className="truncate text-xs font-semibold text-ink" title={visible(board.project)}>{visible(board.project)}</span>
@@ -34,7 +34,7 @@ export function ProjectWorkspaces({ board, machines }: {
       <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-project-folders', { count: board.folders.length })}</h3>
       {board.folders.length === 0 ? <p className="m-0 text-xs text-muted">{t('projects-no-folders')}</p> :
         <ul className="m-0 grid list-none gap-2 p-0 text-xs">
-          {board.folders.map(folder => <li key={`${folder.nodeId}\u0000${folder.path}`} className="grid min-w-0 gap-0.5 border-t border-line pt-2">
+          {board.folders.map(folder => <li key={`${folder.nodeId}\u0000${folder.path}`} className="grid min-w-0 gap-0.5 border-t border-edge pt-2">
             <span className="break-words font-medium">{sharesName({ id: folder.nodeId, name: folder.machine }, machines) ? t('machine-name-id', { name: visible(folder.machine), id: visible(folder.nodeId) }) : visible(folder.machine)}</span>
             <code dir="ltr" className="select-text break-all text-muted">{visible(folder.path)}</code>
           </li>)}
@@ -43,7 +43,7 @@ export function ProjectWorkspaces({ board, machines }: {
     {board.leases.length > 0 && <section className="kit-card min-w-0 gap-2">
       <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('projects-locked-files')}</h3>
       <ul className="m-0 grid list-none gap-2 p-0 text-xs text-muted">
-        {board.leases.map(lease => <li key={`${lease.holder}\u0000${lease.path}`} className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-line pt-2">
+        {board.leases.map(lease => <li key={`${lease.holder}\u0000${lease.path}`} className="flex flex-wrap justify-between gap-x-3 gap-y-1 border-t border-edge pt-2">
           <code dir="ltr" className="min-w-0 select-text break-all">{visible(lease.path)}</code><span className="break-all">{visible(lease.holder)}</span>
         </li>)}
       </ul>

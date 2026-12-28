@@ -147,7 +147,7 @@ function SharedLine({ state, shared }: { state: SharedState; shared: SharedView 
   if (state.status === 'failed') return <p className="m-0 text-xs text-muted" role="status" data-clipboard-shared-line="failed">{t('clipboard-failed-line')}</p>;
   const [line, button] = state.status === 'setup' ? ['clipboard-setup-line', 'clipboard-setup']
     : state.status === 'waiting' ? ['clipboard-waiting-line', 'clipboard-open'] : ['clipboard-check-line', 'clipboard-check'];
-  return <div className="flex min-w-0 items-center gap-2 rounded-s border border-line bg-surface-0 p-2" data-clipboard-shared-line={state.status}>
+  return <div className="flex min-w-0 items-center gap-2 rounded-s border border-edge bg-surface-0 p-2" data-clipboard-shared-line={state.status}>
     <p className="m-0 min-w-0 flex-1 text-xs">{t(line)}</p>
     <Button size="sm" className="flex-none" onClick={() => shared.open()}>{t(button)}</Button>
   </div>;
@@ -209,7 +209,7 @@ function ClipboardRow({ row, now, targets, said, say }: { row: Row; now: number;
     ...(row.send ? [{ label: t('clipboard-send-one'), icon: 'upload', run: row.send } satisfies MenuItem] : []),
     { label: t(row.removesHereOnly ? 'clipboard-remove-here' : 'clipboard-remove'), icon: 'close', danger: true, run: () => { row.remove(); say(undefined); } },
   ];
-  return <li className="clipboard-row grid gap-1.5 rounded-s border border-line p-2" data-clipboard-item={row.key}>
+  return <li className="clipboard-row grid gap-1.5 rounded-s border border-edge bg-surface-0 p-2" data-clipboard-item={row.key}>
     <div className="clipboard-row__text line-clamp-2 whitespace-pre-wrap break-words font-mono text-xs" dir="auto" tabIndex={row.secret ? 0 : undefined}
       onMouseEnter={() => setShown(true)} onMouseLeave={() => setShown(false)} onFocus={() => setShown(true)} onBlur={() => setShown(false)}
       aria-label={masked ? t('clipboard-secret-masked') : undefined} title={masked ? t('clipboard-secret-masked') : undefined} data-masked={masked || undefined}>

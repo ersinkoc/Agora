@@ -1,6 +1,6 @@
 /* t-6005 (ADR-0169 decision 7): a flow's steps, a card's run line and the board's flow line (docs/ux/flows.md). Design tokens only. */
 .flow-steps { list-style: none; margin: 0; padding: 0; display: grid; }
-.flow-step { display: grid; grid-template-columns: 1.375rem 1.625rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: start; padding: 0.4375rem 0; border-top: 1px solid var(--border); }
+.flow-step { display: grid; grid-template-columns: 1.375rem 1.625rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: start; padding: 0.4375rem 0; border-top: 1px solid var(--edge); }
 .flow-step:first-child { border-top: 0; }
 .flow-step__n { font-size: var(--text-caption); color: var(--text-muted); text-align: end; padding-top: 0.1875rem; font-variant-numeric: tabular-nums; }
 .flow-step__kind { width: 1.625rem; height: 1.625rem; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); }
@@ -19,7 +19,7 @@
 .flow-step__arm-word--failed { color: var(--danger); }
 
 /* The board's flow line, over the columns. */
-.flow-line { display: flex; align-items: center; gap: 0.75rem; margin: 0 0.75rem; padding: 0.375rem 0.5rem 0.375rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); min-width: 0; }
+.flow-line { display: flex; align-items: center; gap: 0.75rem; margin: 0 0.75rem; padding: 0.375rem 0.5rem 0.375rem 0.75rem; border: 1px solid var(--edge); border-radius: var(--radius-s); background: var(--surface-1); min-width: 0; }
 .flow-line--paused { background: var(--tint-needs); border-color: var(--line-needs); }
 .flow-line__main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.75rem; }
 .flow-line__name { flex: none; white-space: nowrap; }
@@ -59,7 +59,7 @@
 .flow-run__back { flex: none; display: inline-flex; align-items: center; gap: 0.1875rem; padding: 0 0.3125rem; border-radius: var(--radius-xs); background: var(--surface-2); color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* A card's Flow section. In a narrow one each name stands over its words, so the words and the check's output have the whole width (t-16016). */
-.flow-section { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); }
+.flow-section { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--edge); border-radius: var(--radius-m); background: var(--surface-1); }
 .flow-kv { display: grid; grid-template-columns: minmax(5.75rem, auto) minmax(0, 1fr); gap: 0.375rem 0.75rem; margin: 0; font-size: var(--text-body); }
 .flow-kv dt { color: var(--text-muted); font-size: var(--text-caption); padding-top: 0.0625rem; }
 .flow-kv dd { margin: 0; min-width: 0; }
@@ -71,8 +71,8 @@
 .flow-note__head { cursor: pointer; width: fit-content; border-radius: var(--radius-xs); }
 .phone .flow-note__head { min-height: var(--tap); align-content: center; }
 .flow-note[open] > .flow-note__head { margin-bottom: 0.25rem; color: var(--text); }
-.flow-output { margin-top: 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
-.flow-output__head { display: flex; align-items: center; gap: 0.375rem; padding: 0.3125rem 0.5rem; border-bottom: 1px solid var(--border); font-size: var(--text-caption); color: var(--text-muted); }
+.flow-output { margin-top: 0.375rem; border: 1px solid var(--edge); border-radius: var(--radius-s); background: var(--surface-0); }
+.flow-output__head { display: flex; align-items: center; gap: 0.375rem; padding: 0.3125rem 0.5rem; border-bottom: 1px solid var(--edge); font-size: var(--text-caption); color: var(--text-muted); }
 .flow-output__head > svg { flex: none; }
 .flow-output pre { margin: 0; padding: 0.5rem; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
 
@@ -90,9 +90,9 @@
 .flow-page { container-type: inline-size; }
 .flow-page-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 0.75rem; align-items: start; }
 @container (max-width: 48rem) { .flow-page-grid { grid-template-columns: minmax(0, 1fr); } }
-.flow-task { display: grid; gap: 0.25rem; padding: 0.4375rem 0; border-top: 1px solid var(--border); min-width: 0; }
+.flow-task { display: grid; gap: 0.25rem; padding: 0.4375rem 0; border-top: 1px solid var(--edge); min-width: 0; }
 .flow-task:first-child, .flow-row:first-child { border-top: 0; }
-.flow-row { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; padding: 0.375rem 0; border-top: 1px solid var(--border); }
+.flow-row { display: grid; grid-template-columns: 1.125rem minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; padding: 0.375rem 0; border-top: 1px solid var(--edge); }
 /* ADR-0169 Amendment D (t-11088 c2): the flows in force, each chosen to show its page under the list, with its own Stop. */
 .flow-row.flow-list__row { grid-template-columns: minmax(0, 1fr) auto; }
 .flow-list__choose { container-type: inline-size; gap: 0.125rem; margin: -0.25rem 0; padding: 0.25rem 0.5rem; border: 1px solid transparent; border-radius: var(--radius-s); background: none; color: var(--text); cursor: pointer; }
@@ -112,7 +112,7 @@
 @media (max-width: 52rem) { .flow-setup__cols { grid-template-columns: minmax(0, 1fr); } }
 /* t-11010: the templates to start from, as cards with a small drawing of their steps. */
 .flow-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(13rem, 100%), 1fr)); gap: 0.5rem; }
-.flow-template { display: grid; align-content: start; gap: 0.25rem; min-width: 0; padding: 0.5rem 0.625rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); color: var(--text); text-align: start; cursor: pointer; }
+.flow-template { display: grid; align-content: start; gap: 0.25rem; min-width: 0; padding: 0.5rem 0.625rem; border: 1px solid var(--edge); border-radius: var(--radius-s); background: var(--surface-1); color: var(--text); text-align: start; cursor: pointer; }
 .flow-template:hover:not(:disabled) { background: var(--surface-2); }
 .flow-template:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .flow-template[aria-checked="true"] { border-color: var(--accent); background: var(--tint-accent); }
@@ -123,7 +123,7 @@
 .flow-template__step { width: 1.125rem; height: 1.125rem; border-radius: var(--radius-xs); display: grid; place-items: center; background: var(--surface-2); color: var(--text-muted); }
 .flow-template__again { background: transparent; }
 .flow-template__step.flow-step__kind--check { background: var(--tint-accent); color: var(--accent); }
-.flow-setup__text { width: 100%; min-height: 18rem; resize: vertical; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); color: var(--text); padding: 0.5rem; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.5; }
+.flow-setup__text { width: 100%; min-height: 18rem; resize: vertical; border: 1px solid var(--edge); border-radius: var(--radius-s); background: var(--surface-0); color: var(--text); padding: 0.5rem; font-family: var(--font-mono); font-size: var(--text-caption); line-height: 1.5; }
 .flow-setup__foot { position: sticky; bottom: -1.25rem; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.5rem; margin: 0 -1.25rem -1.25rem; padding: 0.75rem 1.25rem 1.25rem; border-top: 1px solid var(--border); background: var(--surface-raised); }
 .flow-setup__scroll-cue { flex: 1 0 100%; display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem; padding: 0.25rem 0.625rem; margin-bottom: 0.25rem; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-caption); cursor: pointer; }
 .flow-setup__scroll-cue:hover { color: var(--text); background: var(--surface-2); }
@@ -178,17 +178,17 @@
 .flow-edit__head > svg:last-child { margin-top: 0.25rem; }
 .flow-edit__row.is-chosen > .flow-edit__head { background: var(--tint-accent); }
 .flow-edit__details { display: grid; gap: 0.625rem; margin: 0.25rem 0 0.5rem; padding: 0.625rem;
-  border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-1); }
+  border: 1px solid var(--edge); border-radius: var(--radius-s); background: var(--surface-1); }
 /* A step's own fields, then each of its ways in a block of its own: where it goes and its cap on one line, its note and the check's output
    under them. A way out (when the times are used up) belongs to the way above it. */
 .flow-edit__fields, .flow-edit__way { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 0.75rem; }
-.flow-edit__way { padding-top: 0.625rem; border-top: 1px solid var(--border); }
+.flow-edit__way { padding-top: 0.625rem; border-top: 1px solid var(--edge); }
 .flow-edit__fields:empty + .flow-edit__way { padding-top: 0; border-top: 0; }
 .flow-edit__way--out { padding-top: 0; border-top: 0; }
 .flow-edit__way--out > .flow-edit__field { grid-column: 1 / -1; }
 .flow-edit__field { display: grid; gap: 0.25rem; min-width: 0; align-content: start; }
 .flow-edit__field--wide { grid-column: 1 / -1; }
-.flow-edit__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
+.flow-edit__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--edge); }
 .flow-edit__list + .flow-edit__refused, .flow-edit > .flow-edit__refused { margin-top: 0.5rem; }
 @media (max-width: 30rem) { .flow-edit__fields, .flow-edit__way { grid-template-columns: minmax(0, 1fr); } }
 /* Dragging (S3b): a row's grip, at the start of its row; a way's end, a dot before its choice. The row being dragged fades, a line shows

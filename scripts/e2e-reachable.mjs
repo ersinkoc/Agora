@@ -439,7 +439,13 @@ try {
       // A task an agent holds, so the phone's Show has an agent to filter by.
       const holder = await meshRelay(stack.bin, stack.home, shellId, 'reachable-claim');
       const taken = await holder.tool('task_create', { title: 'Sort the labels' });
-      const claimed = await holder.tool('task_claim', { task_id: taken.task_id });
+      // Just after a node's restart the board can say it is not ready yet (`board.unavailable`); a person would press again too.
+      let claimed;
+      for (const until = Date.now() + 20_000; ;) {
+        claimed = await holder.tool('task_claim', { task_id: taken.task_id });
+        if (!JSON.stringify(claimed).includes('board.unavailable') || Date.now() > until) break;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
       holder.close();
       if (claimed.error || claimed.rpcError) throw new Error('claimed task: ' + JSON.stringify([taken, claimed]));
       await walk(list.phoneRestart, 'phone');

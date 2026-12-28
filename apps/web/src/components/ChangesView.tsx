@@ -273,9 +273,9 @@ export function ChangesView({ load, read, changed, mark, since }: {
           title={windowed ? t('changes-wrap-long') : undefined} onClick={() => setWrap((w) => !w)}>{t('changes-wrap')}</button>}
         <button type="button" className="ide-iconbtn" onClick={() => setRound((r) => r + 1)} aria-label={t('changes-refresh')} title={t('changes-refresh')}><Icon name="restore" /></button>
       </div>
-      {newer && <p role="status" data-changes-newer="" className="m-0 flex flex-none flex-wrap items-center gap-2 border-b border-line bg-tint-accent px-3 py-1.5 text-xs text-ink">
+      {newer && <p role="status" data-changes-newer="" className="m-0 flex flex-none flex-wrap items-center gap-2 border-b border-edge bg-tint-accent px-3 py-1.5 text-xs text-ink">
         {t('changes-newer')}<button type="button" className="button" onClick={() => setRound((r) => r + 1)}>{t('changes-refresh')}</button></p>}
-      {(diff.truncated || (diff.named && files.some((f) => f.unread))) && <p role="status" className="m-0 flex-none border-b border-line bg-tint-accent px-3 py-1.5 text-xs text-ink">{diff.named ? namedText(files, diff.truncated) : truncatedText(files.length, changed)}</p>}
+      {(diff.truncated || (diff.named && files.some((f) => f.unread))) && <p role="status" className="m-0 flex-none border-b border-edge bg-tint-accent px-3 py-1.5 text-xs text-ink">{diff.named ? namedText(files, diff.truncated) : truncatedText(files.length, changed)}</p>}
 
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div role="listbox" tabIndex={0} aria-label={t('changes-list')} aria-activedescendant={activeOption}
@@ -443,16 +443,16 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
 
   const notices: ReactNode[] = [];
   if (file.partial || (file.unread && !file.binary)) {
-    notices.push(<div key="partial" className="flex flex-wrap items-center gap-2 border-b border-line bg-tint-accent px-3 py-1.5 text-xs">
+    notices.push(<div key="partial" className="flex flex-wrap items-center gap-2 border-b border-edge bg-tint-accent px-3 py-1.5 text-xs">
       <span>{t(file.unread ? 'changes-unread' : 'changes-partial')}</span>
       {single === 'loading' ? <span className="text-muted">{t('start-loading')}</span>
         : <button type="button" className="button" onClick={onLoadSingle}>{t('changes-load-file')}</button>}
       {single === 'failed' && <span role="alert" className="text-danger">{t('changes-load-file-failed')}</span>}
     </div>);
   }
-  if (hidden) notices.push(<p key="hidden" role="note" className="m-0 border-b border-line bg-tint-accent px-3 py-1.5 text-xs">{t('code-hidden-characters')}</p>);
+  if (hidden) notices.push(<p key="hidden" role="note" className="m-0 border-b border-edge bg-tint-accent px-3 py-1.5 text-xs">{t('code-hidden-characters')}</p>);
   if (eolOnly > 0) notices.push(<p key="eol" role="note" className="m-0 border-b border-line px-3 py-1.5 text-xs text-muted">{t('changes-eol', { count: eolOnly })}</p>);
-  if (text === 'stale') notices.push(<p key="stale" role="status" className="m-0 border-b border-line bg-tint-accent px-3 py-1.5 text-xs">{t('changes-stale')}</p>);
+  if (text === 'stale') notices.push(<p key="stale" role="status" className="m-0 border-b border-edge bg-tint-accent px-3 py-1.5 text-xs">{t('changes-stale')}</p>);
   if (text === 'failed') notices.push(<p key="failed" role="alert" className="m-0 flex items-center gap-2 border-b border-line px-3 py-1.5 text-xs">{t('changes-gap-failed')}<button type="button" className="button" onClick={onRetryText}>{t('changes-retry')}</button></p>);
 
   if (file.secret) return <div role="note" className="flex items-start gap-2 p-4 text-muted"><Icon name="lock" className="mt-0.5 size-4" /><div><p className="m-0 font-semibold text-ink">{t('changes-secret')}</p><p className="m-0 text-xs">{t('files-secret')}</p></div></div>;
@@ -479,10 +479,10 @@ export function FileBody({ file, layout, wrap, text, opened, canExpand, onOpenGa
       const label = count === undefined ? t('changes-gap-rest') : t('changes-gap', { count });
       drawn.push(canExpand && text !== 'stale'
         ? <button key={`g${i}`} type="button" onClick={() => onOpenGap(s.gap)} disabled={text === 'loading'}
-            className="touch-row flex w-full items-center gap-2 border-y border-line bg-surface-2 px-3 py-1 text-start font-sans text-xs text-muted transition-colors duration-150 hover:text-ink">
+            className="touch-row flex w-full items-center gap-2 border-y border-edge bg-surface-2 px-3 py-1 text-start font-sans text-xs text-muted transition-colors duration-150 hover:text-ink">
             <span aria-hidden>⋯</span>{text === 'loading' ? t('start-loading') : label}
           </button>
-        : <div key={`g${i}`} className="border-y border-line bg-surface-2 px-3 py-1 font-sans text-xs text-muted">⋯</div>);
+        : <div key={`g${i}`} className="border-y border-edge bg-surface-2 px-3 py-1 font-sans text-xs text-muted">⋯</div>);
       return;
     }
     const lines = (oneSided ? s.lines.filter((l) => l.kind !== 'hunk') : s.lines).slice(0, budget);

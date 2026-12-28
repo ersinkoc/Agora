@@ -159,7 +159,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
             {/* In safe mode no plugin runs; what this browser keeps is listed by name only, to be removed. */}
             {safe && pluginStore.kept().length > 0 && <ul className="m-0 grid list-none gap-2 p-0">
               {pluginStore.kept().map((k) => (
-                <li key={k.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-m border border-line p-3" data-plugin-row={k.id}>
+                <li key={k.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-m border border-edge bg-surface-0 p-3" data-plugin-row={k.id}>
                   <span className="min-w-0 flex-1 truncate font-medium text-ink">{k.name}</span>
                   <span className="text-xs text-muted">{k.version}</span>
                   <Button size="sm" variant="danger-ghost" onClick={() => removePlugin(k.id)}>{t('plugin-remove')}</Button>
@@ -171,7 +171,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
                 const m = p.plugin.manifest;
                 const position = orderedIds.indexOf(m.id);
                 return (
-                  <li key={m.id} className="grid gap-1.5 rounded-m border border-line p-3" data-plugin-row={m.id}>
+                  <li key={m.id} className="grid gap-1.5 rounded-m border border-edge bg-surface-0 p-3" data-plugin-row={m.id}>
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <span className="min-w-0 truncate font-medium text-ink">{m.name}</span>
                       <PluginMark dev={p.dev} />
@@ -203,7 +203,7 @@ export function PluginsDialog({ onClose }: { onClose: () => void }) {
             {/* A hub plugin a development plugin stands in for here: still listed, marked as replaced in this browser, never run. */}
             {replaced.length > 0 && <ul className="m-0 grid list-none gap-2 p-0">
               {replaced.map((p) => (
-                <li key={`hub:${p.plugin.manifest.id}`} className="grid gap-1.5 rounded-m border border-line p-3" data-plugin-row={p.plugin.manifest.id} data-plugin-replaced="">
+                <li key={`hub:${p.plugin.manifest.id}`} className="grid gap-1.5 rounded-m border border-edge bg-surface-0 p-3" data-plugin-row={p.plugin.manifest.id} data-plugin-replaced="">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <span className="min-w-0 truncate font-medium text-ink">{p.plugin.manifest.name}</span>
                     <PluginMark dev={false} />
@@ -289,7 +289,7 @@ function CatalogList({ entries, installed }: { entries: readonly CatalogPlugin[]
       {offered.map(({ e, upgrade }) => {
         const command = `agora hub plugins ${upgrade ? 'upgrade' : 'install'} ${e.id}`;
         return (
-          <li key={e.id} className="grid gap-1.5 rounded-m border border-line p-3" data-catalog-row={e.id}>
+          <li key={e.id} className="grid gap-1.5 rounded-m border border-edge bg-surface-0 p-3" data-catalog-row={e.id}>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="min-w-0 truncate font-medium text-ink">{e.name}</span>
               <span className="text-xs text-muted">{t('plugin-version-by', { version: e.version, author: e.author })}</span>

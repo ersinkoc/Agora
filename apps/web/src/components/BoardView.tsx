@@ -72,7 +72,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
             {board.writer && <span className="truncate text-xs text-muted" dir="auto">{visible(board.writer.name)}</span>}
             <Dialog.Close className="ide-iconbtn" aria-label={t('diff-close')} title={t('diff-close')}><Icon name="close" /></Dialog.Close>
           </header>
-          <div role="tablist" aria-label={t('projects-tabs')} className="flex shrink-0 overflow-x-auto border-b border-line bg-surface-1" onKeyDown={(e) => {
+          <div role="tablist" aria-label={t('projects-tabs')} className="flex shrink-0 overflow-x-auto border-b border-edge bg-surface-1" onKeyDown={(e) => {
             const at = tabs.indexOf(active);
             let next: ProjectTab | undefined;
             const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';

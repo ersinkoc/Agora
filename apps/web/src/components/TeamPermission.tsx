@@ -59,7 +59,7 @@ export function PermissionDialog({ leader, initial, moveOnQuota, busy, error, on
           </fieldset>
           <label className="grid gap-1 text-sm" htmlFor={hoursId}>
             <span className="text-xs font-medium text-muted">{t('team-permission-hours')}</span>
-            <select id={hoursId} className="min-h-11 rounded-s border border-line bg-surface-1 px-2 text-sm" value={hours} disabled={busy} data-team-permission-hours=""
+            <select id={hoursId} className="min-h-11 rounded-s border border-input-line bg-input px-2 text-sm" value={hours} disabled={busy} data-team-permission-hours=""
               onChange={(e) => setHours(Number(e.target.value))}>
               {PERMISSION_HOURS.map((h) => <option key={h} value={h}>{t('team-permission-hours-value', { hours: h })}</option>)}
             </select>

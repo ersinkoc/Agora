@@ -28,7 +28,7 @@
   .board-lane-strip__name { writing-mode: vertical-rl; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 0; }
   /* t-4141 (docs/ux/phone.md): on a phone-narrow window the Board's columns are tabs with their counts, one column at a time; the
      chosen tab has the accent underline, as the Agents list's tabs; the row scrolls sideways rather than wrap at 320 px. */
-  .board-lane-tabs { display: flex; flex: none; column-gap: var(--space-4); overflow-x: auto; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); background: var(--surface-0); font-size: var(--text-12); scrollbar-width: none; }
+  .board-lane-tabs { display: flex; flex: none; column-gap: var(--space-4); overflow-x: auto; padding: 0 var(--space-3); border-bottom: 1px solid var(--edge); background: var(--surface-0); font-size: var(--text-12); scrollbar-width: none; }
   .board-lane-tabs [role='tab'] { display: inline-flex; align-items: center; gap: var(--space-1); min-height: 44px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-muted); font-weight: 500; white-space: nowrap; }
   .board-lane-tabs [role='tab']:hover { color: var(--text); }
   .board-lane-tabs [role='tab'][aria-selected='true'] { color: var(--text); border-bottom-color: var(--accent); }

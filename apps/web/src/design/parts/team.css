@@ -5,7 +5,7 @@
   .team-map-frame { @apply flex min-h-0 min-w-0 flex-1 flex-col; }
   .team-map__tools { @apply flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-3 py-2; }
   .team-map__field { @apply flex items-center gap-2 text-sm text-muted; }
-  .team-map__field select { @apply rounded-m border border-line bg-surface-1 px-2 py-1 text-ink; }
+  .team-map__field select { @apply rounded-m border border-edge bg-surface-1 px-2 py-1 text-ink; }
   .team-map__empty { @apply m-0 p-6 text-center; }
   .team-map { @apply relative min-h-0 flex-1 overflow-auto bg-surface-0 p-4; container-type: inline-size; }
   .team-map__edges { @apply pointer-events-none absolute left-0 top-0; fill: none; stroke: var(--color-line-strong); stroke-width: 1.5; }
@@ -18,7 +18,7 @@
   .team-map__head { @apply m-0 flex items-center gap-2 ps-4 text-sm font-semibold text-ink; }
   .team-map__count { @apply rounded-full bg-surface-2 px-1.5 text-muted; font-size: var(--text-caption); }
   .team-map__cards { @apply grid gap-2 ps-4; }
-  .team-card { @apply grid min-w-0 gap-1.5 rounded-m border border-line bg-surface-1 p-2.5 shadow-card; }
+  .team-card { @apply grid min-w-0 gap-1.5 rounded-m border border-edge bg-surface-1 p-2.5 shadow-card; }
   .team-card--stopped { opacity: 0.6; }
   .team-card__open { @apply -m-1 flex min-w-0 items-center gap-2 rounded-s p-1 text-start text-ink; }
   .team-card__open:hover:not(:disabled) .team-card__name { @apply text-accent; }
@@ -28,7 +28,7 @@
   .team-card__bound { @apply inline-flex items-center gap-1 text-muted; font-size: var(--text-caption); }
   .team-card__where, .team-card__model { @apply flex min-w-0 items-center gap-2 truncate text-muted; font-size: var(--text-caption); }
   .team-card__work { @apply flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1; font-size: var(--text-caption); }
-  .team-card__task { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-s border border-line bg-surface-0 px-1.5 py-0.5 text-ink; }
+  .team-card__task { @apply inline-flex min-w-0 max-w-full items-center gap-1 rounded-s border border-edge bg-surface-0 px-1.5 py-0.5 text-ink; }
   .team-card__task:hover:not(:disabled) { @apply border-accent; }
   .team-card__task-id { @apply shrink-0 font-mono text-muted; }
   /* What a leader may do is read whole: in a narrow card a long one wraps (t-16016). */
@@ -66,7 +66,7 @@
   .team-composer__reply { @apply flex min-w-0 items-center gap-2 text-muted; font-size: var(--text-caption); }
   .team-composer__label { @apply flex-none text-muted; font-size: var(--text-caption); }
   .team-composer__pick { @apply max-w-full justify-start gap-1.5 font-normal; }
-  .team-composer__body { @apply min-h-14 w-full min-w-0 resize-y rounded-s border border-line bg-surface-0 p-2 text-ink; font-size: var(--text-body); }
+  .team-composer__body { @apply min-h-14 w-full min-w-0 resize-y rounded-s border border-edge bg-surface-0 p-2 text-ink; font-size: var(--text-body); }
   .team-composer__foot { @apply flex min-w-0 items-center gap-2; }
   .team-composer__said { @apply min-w-0 flex-1 text-muted; font-size: var(--text-caption); }
   .team-composer__said.text-danger { @apply text-danger; }

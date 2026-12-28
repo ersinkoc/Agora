@@ -85,12 +85,12 @@ export function ClosedSummary({ agent, now, source, onReview, onLastOutput, onHi
         <p className="muted m-0" data-interruption-note={agent.interrupted ? '' : undefined}>{t(agent.interrupted ? (!onResume ? 'interrupted-note-plain' : agent.interrupted.stillRunning ? (agent.interrupted.kept ? 'interrupted-note-kept' : 'interrupted-note-running') : agent.interrupted.resumable ? (agent.interrupted.chatResume === false ? 'interrupted-note' : 'interrupted-note-chat') : 'interrupted-note-new') : agent.restartable?.resumable && onResume ? (agent.terminal === false ? 'closed-note-resume-chat' : 'closed-note-resume') : agent.terminal === false ? 'closed-note-chat' : 'closed-note')}</p>
         {/* t-11462 (ADR-0167 Amendment C): a run its machine keeps for mail says so, with Remove beside it, so a person who closed it
             can keep it closed. */}
-        {waitsForMail && <div className="flex flex-wrap items-center gap-2 rounded-m border border-line bg-surface-1 p-3" data-closed-wakes>
+        {waitsForMail && <div className="flex flex-wrap items-center gap-2 rounded-m border border-edge bg-surface-1 p-3" data-closed-wakes>
           <p className="m-0 min-w-0 flex-1">{t('closed-wakes-on-mail')}</p>
           {onForget && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
         </div>}
         <EndedActions agent={agent} onResume={onResume} resuming={resuming} resumeError={resumeError} />
-        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-m border border-line bg-surface-1 p-4 text-[0.8125rem]">
+        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-m border border-edge bg-surface-1 p-4 text-[0.8125rem]">
           <dt className="text-muted">{t('closed-machine')}</dt><dd className="m-0 truncate">{visible(agent.machine)}</dd>
           <dt className="text-muted">{t('closed-folder')}</dt><dd className="m-0 break-all font-mono text-xs">{visible(agent.workspace || agent.project || '—')}</dd>
           {agent.branch && <><dt className="text-muted">{t('closed-branch')}</dt><dd className="m-0 font-mono text-xs">{visible(agent.branch)}</dd></>}

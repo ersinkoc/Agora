@@ -4,9 +4,9 @@
   .pair-print { @apply font-mono text-ink; font-size: var(--text-caption); letter-spacing: 0.04em; overflow-wrap: anywhere; }
   .pair-number { @apply flex items-baseline gap-4 font-mono font-semibold text-ink; font-size: var(--text-28); letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
   .pair-recent { @apply m-0 grid list-none gap-1 p-0 text-xs text-muted; }
-  .pair-window { @apply grid max-w-[24rem] gap-2 rounded-m border border-line bg-surface-1 p-3; }
+  .pair-window { @apply grid max-w-[24rem] gap-2 rounded-m border border-edge bg-surface-1 p-3; }
   .machines { @apply m-0 grid list-none gap-3 p-0; }
-  .machine { @apply flex flex-wrap items-baseline gap-4 rounded-m border border-line bg-surface-1 px-4 py-3; }
+  .machine { @apply flex flex-wrap items-baseline gap-4 rounded-m border border-edge bg-surface-1 px-4 py-3; }
 }
 @media (pointer: coarse) {
   /* The visible dot stays smaller than its button. Adjacent touch targets meet without overlapping. */
@@ -26,14 +26,14 @@
   .machines-add__title { @apply m-0 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-strong); }
   .machines-add__steps { @apply m-0 grid gap-3 ps-5; list-style: decimal; }
   .machines-add__steps > li { @apply grid gap-2 ps-1; }
-  .machines-cmd { @apply w-max max-w-full rounded-xs border border-line bg-surface-2 px-2 py-1 font-mono text-ink; font-size: var(--text-caption); }
+  .machines-cmd { @apply w-max max-w-full rounded-xs border border-edge bg-surface-2 px-2 py-1 font-mono text-ink; font-size: var(--text-caption); }
   .hub-strip { @apply flex flex-wrap items-center gap-x-4 gap-y-3; padding: 0.75rem 1rem; }
   /* ADR-0086 Amendment E (t-3558 S3b): automatic take-over under the summary. */
   .auto-takeover { @apply flex flex-wrap items-start gap-x-3 gap-y-2; padding: 0.75rem 1rem; }
   .hub-strip__name { @apply m-0 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-body); }
   .hub-strip__stats { @apply m-0 ms-auto flex flex-wrap gap-y-2; }
   .hub-stat { @apply flex flex-col-reverse justify-end px-4; }
-  .hub-stat + .hub-stat { @apply border-s border-line; }
+  .hub-stat + .hub-stat { @apply border-s border-edge; }
   .hub-stat dt { @apply text-muted; font-size: var(--text-caption); }
   .hub-stat dd { @apply m-0 font-semibold text-ink; font-size: var(--text-title); font-variant-numeric: tabular-nums; }
   .hub-stat small { @apply font-medium text-muted; font-size: var(--text-caption); }
@@ -50,14 +50,14 @@
   /* S7c (t-11055): a machine's page on the phone says what the card's head said (system, Hub or Standby, online), over its tabs. */
   .machine-page-head { @apply flex min-w-0 flex-wrap items-center gap-2; }
   .machine-card__name { @apply font-semibold text-ink; font-size: var(--text-title); }
-  .machine-card__foot { @apply flex flex-wrap items-start gap-2 border-t border-line pt-3; }
+  .machine-card__foot { @apply flex flex-wrap items-start gap-2 border-t border-edge pt-3; }
   .machine-card__foot--away { @apply items-center; }
   .machine-card__actions { @apply flex min-w-0 flex-1 flex-wrap items-center gap-2; }
   @media (max-width: 40rem) {
     .machine-card__actions > .machine-card__actions { display: contents; }
     .machine-card__actions:has(> .machine-card__actions) > a { @apply w-full; }
   }
-  .os-tile { @apply grid size-9 flex-none place-items-center rounded-s border border-line bg-surface-2 text-muted; }
+  .os-tile { @apply grid size-9 flex-none place-items-center rounded-s border border-edge bg-surface-2 text-muted; }
   .machine-meter { @apply grid grid-cols-1 gap-1.5; }
   .machine-meter__row { @apply flex flex-wrap justify-between gap-x-3 text-muted; font-size: var(--text-caption); }
   .machine-meter__row > span:last-child { @apply max-w-full wrap-anywhere; }
@@ -70,7 +70,7 @@
   .machine-meter__bar--critical > span { background: var(--danger); }
   .machines-old { @apply gap-3; }
   /* The forget dialog: the machine as a bordered row, and the choice to refuse it as a bordered row with a box. */
-  .forget-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-line px-3 py-2.5; }
+  .forget-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-edge px-3 py-2.5; background: var(--field); }
   /* ADR-0113 amendment: a machine's frame colour, a row of swatches; the chosen one is ringed in the ink colour. */
   .machine-colour { @apply flex flex-wrap items-center gap-1.5; }
   .machine-colour__swatch { @apply grid place-items-center rounded-full; }
@@ -103,7 +103,7 @@
   /* ADR-0019 Amendment A decision 8 (t-645 step 3): the whole fleet, one machine at a time; a dot per machine says where it stands. */
   .fleet-update { width: min(36rem, calc(100vw - 2rem)); }
   .fleet-update__list { @apply grid gap-1.5; max-height: 20rem; overflow: auto; }
-  .fleet-update__row { @apply flex min-w-0 items-start gap-3 rounded-s border border-line px-3 py-2; }
+  .fleet-update__row { @apply flex min-w-0 items-start gap-3 rounded-s border border-edge px-3 py-2; background: var(--field); }
   .fleet-update__row > input { margin-top: 0.2rem; }
   .fleet-update__mark { @apply mt-1.5 size-2.5 shrink-0 rounded-full border border-line-strong; }
   .fleet-update__mark--sending, .fleet-update__mark--updating { @apply border-working bg-working; }
@@ -113,7 +113,7 @@
   .fleet-update__mark--not_sent { @apply border-dashed; }
   /* ADR-0142: a machine's list of agents it can install, and the plan a person signs. */
   .install-list { max-height: 22rem; overflow: auto; }
-  .install-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-line px-3 py-2.5; }
+  .install-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-edge px-3 py-2.5; background: var(--field); }
   .install-dialog { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; width: min(36rem, calc(100vw - 2rem)); }
   /* ADR-0142 Amendment C: a tree plan's file list in the install card, folded under the kit's chevron. */
   .install-files > summary { list-style: none; }

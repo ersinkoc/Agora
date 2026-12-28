@@ -337,7 +337,8 @@ Built-in themes cannot be changed; a test keeps Dark and Light equal to `tokens.
 
 Since Nightfall (2026-12-20), a file that inherits Dark or Light, or leaves colours out, gets Nightfall's values for what it leaves
 out; a theme saved in the window keeps its own, since it is stored with every colour and corner. One exception, since t-15766: a theme that names
-exactly the four corners every theme had before (8, 12, 14, 20 px) never chose them, so it is drawn with today's (4, 6, 8, 10). What is
+exactly the four corners every theme had before (8, 12, 14, 20 px) never chose them, so it is drawn with today's (4, 6, 8, 10). The same
+holds for the four of Large text and Sand (10, 14, 16, 24 px, now 5, 7, 9, 12). What is
 stored, exported and kept by the hub stays as it was, and any other set is drawn as it says. The window as it was before is the
 **Classic** starter theme.
 

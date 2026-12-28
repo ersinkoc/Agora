@@ -106,7 +106,7 @@ export function useProjectRemoval(runningIn: (key: string) => number, lineClassN
   const dialog = removing && <RemoveProjectDialog name={removing.name} agents={runningIn(removing.key)}
     returnFocus={() => removing.opener} fallbackFocus={() => undo.current}
     onKeep={() => setRemoving(undefined)} onRemove={() => remove(removing)} />;
-  const line = removed ? <p role="status" data-project-removed className={`${lineClassName} flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs`}>
+  const line = removed ? <p role="status" data-project-removed className={`${lineClassName} flex items-center gap-2 rounded-s border border-edge bg-surface-1 px-2 py-1 text-xs`}>
     <span className="min-w-0 flex-1 truncate">{t('project-removed', { name: visible(removed.name) })}</span>
     <button ref={undo} type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before, undefined, undefined, removed.quiet ? removed.name : ''); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
   </p> : null;
@@ -258,7 +258,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
                 <Button variant="primary" disabled={!path.trim() || busy} onClick={() => void choose()}>{t('start-select-directory')}</Button>
               </div>
               {adding.list && !browse && <Button variant="ghost" size="sm" className="justify-self-start" disabled={busy} onClick={() => void look(absolute(path.trim()) ? path.trim() : '')}><Icon name="folder" className="size-4" />{t('start-browse')}</Button>}
-              {browse && <div className="grid gap-1 rounded-m border border-line bg-surface-1 p-2" aria-busy={browse.busy}>
+              {browse && <div className="grid gap-1 rounded-m border border-edge bg-surface-1 p-2" aria-busy={browse.busy}>
                 <div className="flex items-center gap-1.5">
                   <button type="button" className="ide-iconbtn" disabled={!browse.listing?.parent || browse.busy} onClick={() => void look(browse.listing?.parent ?? '')} aria-label={t('start-browse-up')} title={t('start-browse-up')}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" /></button>
                   <code dir="ltr" className="min-w-0 flex-1 truncate text-caption" title={visible(browse.listing?.path ?? '')}>{browse.listing ? visible(browse.listing.path) : '…'}</code>

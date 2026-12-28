@@ -97,12 +97,14 @@ const FONT_UI = "'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', 
 const FONT_MONO = "ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace";
 const SHAPE = { 'font-ui': FONT_UI, 'font-mono': FONT_MONO, 'text-16': '16px', 'space-1': '4px', 'radius-xs': '4px', 'radius-s': '6px', 'radius-m': '8px', 'radius-l': '10px' } as const;
 // The corners every theme had until t-15766. A person's theme is kept with every number written out, so one that never asked for corners of
-// its own still names these four: exactly these say nothing, and the theme is drawn in today's. Only where it is drawn: the kept theme
-// and its file stay as they are. A theme that names any other set keeps it.
-const OLD_CORNERS = { 'radius-xs': '8px', 'radius-s': '12px', 'radius-m': '14px', 'radius-l': '20px' } as const;
-const CORNERS = Object.keys(OLD_CORNERS) as (keyof typeof OLD_CORNERS)[];
-export const drawnTokens = (tokens: Tokens): Tokens => (CORNERS.every((n) => tokens[n] === OLD_CORNERS[n])
-  ? { ...tokens, ...Object.fromEntries(CORNERS.map((n) => [n, SHAPE[n]])) } : tokens);
+// its own still names these four, or, made from Large text or Sand, their four: exactly these say nothing, and the theme is drawn in
+// today's. Only where it is drawn: the kept theme and its file stay as they are. A theme that names any other set keeps it.
+const CORNERS = ['radius-xs', 'radius-s', 'radius-m', 'radius-l'] as const;
+const OLD_CORNERS = [[[8, 12, 14, 20], [4, 6, 8, 10]], [[10, 14, 16, 24], [5, 7, 9, 12]]] as const;
+export const drawnTokens = (tokens: Tokens): Tokens => {
+  const now = OLD_CORNERS.find(([old]) => CORNERS.every((n, i) => tokens[n] === `${old[i]}px`))?.[1];
+  return now ? { ...tokens, ...Object.fromEntries(CORNERS.map((n, i) => [n, `${now[i]}px`])) } : tokens;
+};
 
 // The two defaults are design/tokens.css itself (a test holds them equal), so the page looks the same before and after this runs. Since
 // 2026-12-20 they are Nightfall's two sides (ADR-0024 Amendment D); the values before it are the Classic starter theme (starter/classic.json).

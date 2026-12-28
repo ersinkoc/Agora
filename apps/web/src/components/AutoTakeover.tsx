@@ -147,7 +147,7 @@ export function AutoTakeoverDialog({ machines, now, off, onClose, host: given, r
                   const m = machines.find((x) => x.id === r.id);
                   const votesOnly = !!m && onlyVotes(m);
                   const name = nameOf(machines, r.id);
-                  return <li key={r.id} data-auto-takeover-row={r.id} className="flex flex-wrap items-center gap-2 rounded-s border border-line px-2 py-1.5 text-ink">
+                  return <li key={r.id} data-auto-takeover-row={r.id} className="flex flex-wrap items-center gap-2 rounded-s border border-edge bg-surface-0 px-2 py-1.5 text-ink">
                     <label className="flex min-w-0 flex-1 items-center gap-2 @max-[24rem]/takeover:flex-[0_0_100%]">
                       <input type="checkbox" checked={r.on} disabled={busy} onChange={(e) => change(i, { on: e.target.checked })} />
                       <span className="min-w-0 wrap-anywhere text-sm">{name}</span>

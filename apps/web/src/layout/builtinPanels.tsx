@@ -111,7 +111,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
           (a dot and a word), and says each fact once: no row for the address, no second row for the state, its files changed or its time.
           t-4420 (R5-3): the pane's head card above names the agent, its machine and project and its state, so this row keeps the rest:
           the branch, the chips and the files changed. */}
-      <div className="agent-info info-cells flex h-6 flex-none items-stretch overflow-hidden border-b border-line bg-surface-1 text-xs text-muted" data-agent-info="">
+      <div className="agent-info info-cells flex h-6 flex-none items-stretch overflow-hidden border-b border-edge bg-surface-1 text-xs text-muted" data-agent-info="">
         <AgentMenuArea agent={a} where="pane" className="flex min-w-[max(min(16.5rem,70%),45%)] flex-1 items-stretch overflow-hidden" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
           {a.branch && <span className="info-cell flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
           {a.shared && <span role="img" className="info-cell inline-flex flex-none items-center" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
@@ -225,7 +225,7 @@ function Topology({ state, onOpen, onResolve, onChanges, showMessages, loadHisto
   }, [whole]);
   return (
     <div className={whole ? 'map-window' : 'flex min-h-0 min-w-0 flex-1 flex-col'} {...(whole ? { role: 'region', 'aria-label': t('map-link') } : {})}>
-      <div className="flex shrink-0 items-center gap-1 border-b border-line bg-surface-1 px-2 py-1" role="group" aria-label={t('map-panel')}>
+      <div className="flex shrink-0 items-center gap-1 border-b border-edge bg-surface-1 px-2 py-1" role="group" aria-label={t('map-panel')}>
         <OfficeViews view={view} onChange={chooseView} />
         {whole && <button type="button" className="kit-btn kit-btn--sm ms-auto" onClick={() => setWhole(false)} title="Esc">
           <Icon name="close" className="size-3.5" />{t('map-window-back')}</button>}

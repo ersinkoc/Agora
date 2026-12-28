@@ -82,16 +82,16 @@
      `text-card-ink`. Each falls back to the token the region is drawn in without a theme, so nothing changes until a theme sets one. */
   --color-sidebar: var(--sidebar-surface, var(--surface-1));
   --color-sidebar-ink: var(--sidebar-text, var(--text));
-  --color-sidebar-line: var(--sidebar-line, var(--border));
+  --color-sidebar-line: var(--sidebar-line, var(--edge));
   --color-tabbar: var(--tab-bar-surface, var(--surface-0));
   --color-tabbar-ink: var(--tab-bar-text, var(--text));
-  --color-tabbar-line: var(--tab-bar-line, var(--border));
+  --color-tabbar-line: var(--tab-bar-line, var(--edge));
   --color-panebar: var(--pane-bar-surface, var(--surface-1));
   --color-panebar-ink: var(--pane-bar-text, var(--text));
-  --color-panebar-line: var(--pane-bar-line, var(--border));
+  --color-panebar-line: var(--pane-bar-line, var(--edge));
   --color-statusline: var(--status-line-surface, var(--surface-1));
   --color-statusline-ink: var(--status-line-text, var(--text-muted));
-  --color-statusline-line: var(--status-line-line, var(--border));
+  --color-statusline-line: var(--status-line-line, var(--edge));
   /* One card tone (ADR-0024 Amendment B): a theme's cards colour, else the place's card surface (`--card-base`: the main area sets it to
      surface-0, so its cards and tiles sit back), else surface-1. `inline` writes this expression where a utility is used, so it resolves
      on the card itself; shell.css repeats it on .shell-main for the rules that read var(--color-card) by name (cardTone.test.ts). */
@@ -100,12 +100,12 @@
   --color-card-line: var(--cards-line, var(--edge));
   --color-card-line-hover: var(--cards-line, var(--edge-strong));
   --color-card-hover: color-mix(in oklab, var(--cards-text, var(--text)) 4%, var(--cards-surface, var(--card-base, var(--surface-1))));
-  --color-input: var(--inputs-surface, var(--surface-1));
+  --color-input: var(--inputs-surface, var(--field));
   --color-input-ink: var(--inputs-text, var(--text));
-  --color-input-line: var(--inputs-line, var(--border));
-  --color-button: var(--buttons-surface, var(--surface-2));
+  --color-input-line: var(--inputs-line, var(--edge));
+  --color-button: var(--buttons-surface, var(--fill));
   --color-button-ink: var(--buttons-text, var(--text));
-  --color-button-line: var(--buttons-line, var(--border));
+  --color-button-line: var(--buttons-line, var(--edge));
   --color-personentry: var(--person-entries-surface, var(--tint-accent));
   --color-personentry-ink: var(--person-entries-text, var(--text));
   --color-personentry-line: var(--person-entries-line, var(--personentry-edge));
@@ -213,6 +213,8 @@
    - `--tint-chosen` is the chosen row's brand tint: the accent at 16 % over a card in Dark, 10 % in Light.
    - `--card-shadow` is the theme's soft `--shadow` under cards (decision 3's one elevation), and `--pill` / `--pill-in` round a chip,
      a switch or the search field and what sits in it (small corners since t-15766; full round is for dots, counts, avatars and switches); `--pill-track` is the view switch's track and `--chip-fill` a filter chip's fill.
+   - `--fill` and `--field` are the grounds of a quiet button or chip and of a field (t-15766): the text colour at 8 and 6 % over whatever
+     lies under them, so they stand out on every surface without a line. A flat window keeps its surfaces and lines.
    A flat window keeps today's look in all four: Classic is "today's values" (decision 1), so there cards are flat, the chosen row is
    `--tint-accent`, and a hovered card only strengthens its line. */
 :root, [data-theme='dark'] { --tint-chosen-at: 16%; }
@@ -220,11 +222,12 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) { --tint-chosen-at: 10%; }
 }
-:root, [data-theme] { --edge: transparent; --edge-strong: transparent; --card-shadow: var(--shadow); --pill: var(--radius-s); --pill-in: var(--radius-xs); --pill-track: var(--surface-2); --chip-fill: var(--surface-2);
+:root, [data-theme] { --edge: transparent; --edge-strong: transparent; --card-shadow: var(--shadow); --pill: var(--radius-s); --pill-in: var(--radius-xs); --pill-track: var(--surface-2); --chip-fill: var(--fill);
+  --fill: color-mix(in srgb, var(--text) 8%, transparent); --field: color-mix(in srgb, var(--text) 6%, transparent);
   /* N5 (decision 8): the chat's one 760 px column, its boxes and the person's bubble without a line (`--chat-edge` follows `--edge`). */
   --chat-column: 47.5rem; --chat-edge: var(--edge); --personentry-edge: transparent; --chat-stack-gap: var(--space-3); }
 :root[data-layout='flat'], :root[data-layout='flat'] [data-theme] {
-  --edge: var(--border); --edge-strong: var(--border-strong); --card-shadow: none; --pill-track: var(--surface-0); --chip-fill: transparent;
+  --edge: var(--border); --edge-strong: var(--border-strong); --card-shadow: none; --pill-track: var(--surface-0); --chip-fill: transparent; --fill: var(--surface-2); --field: var(--surface-1);
   --tint-chosen: var(--tint-accent);
   --chat-column: 60rem; --personentry-edge: var(--line-accent); --chat-stack-gap: var(--space-2);
 }

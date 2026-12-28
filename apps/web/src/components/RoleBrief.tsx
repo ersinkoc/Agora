@@ -76,7 +76,7 @@ function SavedBriefs({ source, role, limit, change }: { source: BriefSource; rol
 
 export function RoleBrief({ role, value, change, source }: { source?: BriefSource; role: TeamRoleName; value: string; change: (value: string) => void }) {
   const limit = INSTRUCTION_MAX - (rolePreset(role)?.instruction.length ?? 0) - 2;
-  return <div className="grid min-w-0 gap-2 rounded-m border border-line bg-surface-0 p-3">
+  return <div className="grid min-w-0 gap-2 rounded-m border border-edge bg-surface-0 p-3">
     <strong className="text-sm">{t('brief-title')}</strong>
     <div className="flex flex-wrap gap-1.5">
       {source && role !== 'leader' && <SavedBriefs key={JSON.stringify([source.project, source.node, source.version])}
@@ -91,7 +91,7 @@ export function RoleBrief({ role, value, change, source }: { source?: BriefSourc
     </div>
     <textarea rows={5} maxLength={limit} value={value} onChange={event => change(event.target.value)}
       aria-label={t('brief-instructions')} placeholder={t('brief-instructions')}
-      className="w-full resize-y rounded-s border border-line bg-surface-1 p-2 text-sm text-ink focus:border-accent" />
+      className="w-full resize-y rounded-s border border-input-line bg-input p-2 text-sm text-ink focus:border-accent" />
     <div className="flex items-start gap-2 text-xs text-muted"><span>{t('brief-hint')}</span><span className="shrink-0 tabular-nums">{value.length} / {limit}</span></div>
   </div>;
 }

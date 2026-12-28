@@ -335,13 +335,13 @@ export function FileManager({ files, rootName, changed, mark, since, onTerminal,
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col @2xl:flex-row">
-        <div ref={tree} role="tree" aria-label={t('fm-folders')} onKeyDown={onTreeKey} className="hidden max-h-40 flex-none overflow-auto border-b border-line py-1 @2xl:block @2xl:max-h-none @2xl:w-48 @2xl:border-b-0 @2xl:border-e">
+        <div ref={tree} role="tree" aria-label={t('fm-folders')} onKeyDown={onTreeKey} className="hidden max-h-40 flex-none overflow-auto border-b border-edge py-1 @2xl:block @2xl:max-h-none @2xl:w-48 @2xl:border-b-0 @2xl:border-e">
           <TreeNode path="" name={rootName} depth={0} listings={listings} expanded={expanded} list={list} toggle={toggle} current={dir} tabStop={treeTabStop} go={go} />
         </div>
 
         <div className={`min-h-0 min-w-0 flex-1 flex-col ${preview ? 'hidden @4xl:flex' : 'flex'}`}>
           <div ref={grid} role="grid" aria-label={t('fm-list')} aria-rowcount={entries.length + 1} aria-busy={listing === 'loading'} onKeyDown={onGridKey} className="flex min-h-0 flex-1 flex-col">
-            <div role="row" className="flex flex-none items-center gap-2 border-b border-line bg-surface-1 px-3 py-1 text-xs text-muted">
+            <div role="row" className="flex flex-none items-center gap-2 border-b border-edge bg-surface-1 px-3 py-1 text-xs text-muted">
               {columns.map((c) => (
                 <div key={c.key} role="columnheader" aria-sort={sort.key === c.key ? (sort.descending ? 'descending' : 'ascending') : 'none'} className={c.width}>
                   <button type="button" className={`inline-flex items-center gap-1 rounded-xs hover:text-ink ${sort.key === c.key ? 'text-ink' : ''}`} onClick={() => setSort((s) => nextSort(s, c.key))}>
@@ -375,11 +375,11 @@ export function FileManager({ files, rootName, changed, mark, since, onTerminal,
                 })}</div>}
             </div>
           </div>
-          <p className="m-0 flex-none border-t border-line px-3 py-1 text-xs text-muted" aria-live="polite">{Array.isArray(listing) ? t('fm-count', { count: entries.length }) : ''}</p>
+          <p className="m-0 flex-none border-t border-edge px-3 py-1 text-xs text-muted" aria-live="polite">{Array.isArray(listing) ? t('fm-count', { count: entries.length }) : ''}</p>
         </div>
 
         {preview && (
-          <section ref={previewBox} tabIndex={-1} aria-label={t('fm-preview')} className="outline-none flex min-h-0 min-w-0 flex-1 flex-col border-line @4xl:border-s">
+          <section ref={previewBox} tabIndex={-1} aria-label={t('fm-preview')} className="outline-none flex min-h-0 min-w-0 flex-1 flex-col border-edge @4xl:border-s">
             <div className="ide-bar flex-none gap-1.5 border-b py-1">
               <button type="button" className="ide-iconbtn @4xl:hidden" onClick={() => closePreview()} aria-label={t('fm-back')} title={t('fm-back')}><Icon name="chevron" className="rotate-180 rtl:rotate-0" /></button>
               <span className="min-w-0 flex-1 truncate font-mono text-xs font-semibold" dir="ltr" title={visible(preview.path)}>{visible(baseName(preview.path))}</span>

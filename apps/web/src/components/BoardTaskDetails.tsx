@@ -50,7 +50,7 @@ function Holder({ task, onOpened }: { task: BoardTaskModel; onOpened: () => void
   const id = open && openableHolder(task);
   const role = task.ownerId ? roles.get(task.ownerId) : undefined;
   const name = task.owner ? visible(task.owner) : t('board-owner-elsewhere');
-  return <section data-task-holder="" className="flex min-w-0 flex-wrap items-center gap-2 rounded-m border border-line bg-surface-1 px-3 py-2">
+  return <section data-task-holder="" className="flex min-w-0 flex-wrap items-center gap-2 rounded-m border border-edge bg-surface-1 px-3 py-2">
     <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-holder')}</h3>
     {/* The name is never cut: on a narrow window the state moves to the next line instead. */}
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
@@ -225,7 +225,7 @@ function TaskEditor({ board, task, detail, stage, onDone, onCancel, edit, paused
       }
     }
   };
-  const inputStyle = 'min-h-11 w-full rounded-s border border-line bg-surface-0 px-2 py-1 text-body';
+  const inputStyle = 'min-h-11 w-full rounded-s border border-input-line bg-input px-2 py-1 text-body';
   const labelStyle = 'grid min-w-0 gap-1 text-sm font-medium';
   return <form className="grid gap-3" onSubmit={event => void submit(event)}>
     {restored && <div data-task-draft="" className="flex flex-wrap items-center gap-2 text-sm text-muted">
@@ -556,7 +556,7 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
       </section>}
     </>}
     {problem && confirm?.kind !== 'finish' && <p role="alert" className="m-0 text-sm text-danger">{boardText(problem)}</p>}
-    {confirm ? <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
+    {confirm ? <div className="grid gap-2 rounded-m border border-edge bg-surface-1 p-3">
       <p className="m-0 text-sm">{claimChanged ? t('board-task-claim-changed') : confirmLine(confirm)}</p>
       {confirm.kind === 'finish' && noteRestored && <div data-task-draft="" className="flex flex-wrap items-center gap-2 text-sm text-muted">
         <span role="status">{t(note.current?.uncertain ? 'board-draft-uncertain' : 'board-draft-unsaved')}</span>
@@ -568,7 +568,7 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
       {confirm.kind === 'finish' && !claimChanged && <label className="grid min-w-0 gap-1 text-sm font-medium">
         {t(confirm.target === 'done' ? 'board-task-finish-reason' : 'board-task-review-note')}
         <textarea rows={2} dir="auto" maxLength={512} value={reason} disabled={pending} aria-invalid={reasonTooLong}
-          className="min-h-11 w-full rounded-s border border-line bg-surface-0 px-2 py-1 text-body"
+          className="min-h-11 w-full rounded-s border border-input-line bg-input px-2 py-1 text-body"
           onChange={event => {
             if (note.current) note.current.text = event.target.value;
             setReason(event.target.value);
@@ -623,7 +623,7 @@ function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
     onPick(taskId);
   }}>
     <label className="grid gap-1 text-sm font-medium">{t('board-task-id')}
-      <input className="min-h-11 rounded-s border border-line bg-surface-0 px-2 font-mono" dir="ltr"
+      <input className="min-h-11 rounded-s border border-input-line bg-input px-2 font-mono" dir="ltr"
         required maxLength={128} value={id} aria-invalid={invalid} onChange={event => { setId(event.target.value); setInvalid(false); }} />
     </label>
     {invalid && <p className="m-0 text-sm text-danger" role="alert">{t('board-task-id-invalid')}</p>}

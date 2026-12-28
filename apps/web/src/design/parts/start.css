@@ -1,17 +1,17 @@
 /* Start an agent, and the folder browser it opens. */
 @layer components {
-  .start { @apply flex flex-col gap-3 rounded-m border border-line bg-surface-1 p-4; }
+  .start { @apply flex flex-col gap-3 rounded-m border border-edge bg-surface-1 p-4; }
   /* The start window's three parts (StartAgent.tsx): a title band each, as the Agents list's groups have, a hairline between two, and their
      sections a hairline apart. The step that waits for the folder is muted; the others stand out by the number's tint. */
   .start-col { container: start-col / inline-size; padding: 0 1.25rem 1rem; }
   .start-col, .start-section { grid-template-columns: minmax(0, 1fr); }
   @container start-col (max-width: 21rem) { .start-tabs { gap: var(--space-3); } .start-tabs .icon, .start-tabs svg { display: none; } }
-  .start-col + .start-col { border-block-start: var(--line-width, 1px) solid var(--border); }
-  .start-col__head { @apply sticky top-0 z-1 flex items-center gap-2 text-ink; margin: 0 -1.25rem; padding: 0.5rem 1.25rem; background: var(--surface-2); border-block-end: var(--line-width, 1px) solid var(--border); }
+  .start-col + .start-col { border-block-start: var(--line-width, 1px) solid var(--edge); }
+  .start-col__head { @apply sticky top-0 z-1 flex items-center gap-2 text-ink; margin: 0 -1.25rem; padding: 0.5rem 1.25rem; background: var(--surface-2); border-block-end: var(--line-width, 1px) solid var(--edge); }
   .start-col__step { @apply grid size-5 flex-none place-items-center rounded-full text-xs font-semibold tabular-nums; background: var(--tint-accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
   .start-col__head[data-start-step='waits'] { color: var(--text-muted); }
   .start-col__head[data-start-step='waits'] .start-col__step { background: none; color: inherit; box-shadow: inset 0 0 0 1px var(--border-strong); }
-  .start-col :is(.start-section, [data-start-account]) ~ :is(.start-section, [data-start-account]) { border-block-start: var(--line-width, 1px) solid var(--border); padding-block-start: 1rem; }
+  .start-col :is(.start-section, [data-start-account]) ~ :is(.start-section, [data-start-account]) { border-block-start: var(--line-width, 1px) solid var(--edge); padding-block-start: 1rem; }
   .start-col__chosen, .start-col__open { display: none; }
   @container start-col (max-width: 21rem) { .start-cards:not([data-wide]) .start-card { @apply gap-1.5 px-2; } .start-cards:not([data-wide]) .start-card__icon { @apply pe-1.5; } }
   /* Too narrow for three side by side: the steps are one under the other with one open, which takes the room that is left and scrolls by
@@ -64,7 +64,7 @@
     .start-col__head { margin-inline: -1rem; padding-inline: 1rem; }
     .start-col__open { padding-inline: 1rem; }
   }
-  @media (min-width: 56rem) { .start-col + .start-col { border-block-start: 0; border-inline-start: var(--line-width, 1px) solid var(--border); } }
+  @media (min-width: 56rem) { .start-col + .start-col { border-block-start: 0; border-inline-start: var(--line-width, 1px) solid var(--edge); } }
   /* The folder's field and its button, one control. */
   /* The fields' focus ring lies on their own edge: outside it, a neighbour or the column's edge would cover a part of it. */
   .start-cols :is(input:not([type='checkbox'], [type='radio']), select, textarea):focus-visible { outline-offset: -2px; }
@@ -119,7 +119,7 @@
   .start-missing[open] .start-missing__turn { transform: rotate(90deg); }
   /* Earlier conversations (SessionPick.tsx): an agent's own has its way there as the coloured end of the row. */
   .start-session { @apply relative flex min-w-0 items-stretch overflow-hidden; height: 2.75rem; }
-  .start-session + .start-session::before { content: ''; position: absolute; inset-block-start: 0; inset-inline: 0.625rem; height: var(--line-width, 1px); background: var(--border); }
+  .start-session + .start-session::before { content: ''; position: absolute; inset-block-start: 0; inset-inline: 0.625rem; height: var(--line-width, 1px); background: var(--edge); }
   .start-session:hover { background: var(--surface-2); }
   .start-session[data-chosen] { background: var(--tint-accent); }
   .start-session[data-held] { background: var(--surface-2); }

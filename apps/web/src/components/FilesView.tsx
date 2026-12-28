@@ -351,7 +351,7 @@ export function FilesView({ files, load, changed, mark, since, compact = false, 
           </button>}
           <button type="button" className="ide-iconbtn" onClick={() => setRound((r) => r + 1)} aria-label={t('files-refresh')} title={t('files-refresh')}><Icon name="restore" /></button>
         </div>
-        {cut && <p role="status" className="m-0 flex-none border-b border-line bg-tint-accent px-3 py-1.5 text-xs text-ink">{changed !== undefined && changed > status.size ? t('files-truncated-count', { count: status.size, total: changed }) : t('files-truncated')}</p>}
+        {cut && <p role="status" className="m-0 flex-none border-b border-edge bg-tint-accent px-3 py-1.5 text-xs text-ink">{changed !== undefined && changed > status.size ? t('files-truncated-count', { count: status.size, total: changed }) : t('files-truncated')}</p>}
         <div ref={treeRef} className="min-h-0 flex-1 overflow-auto py-1" role="tree" aria-label={t('files-tree')} onKeyDown={onTreeKey}
           onFocus={(e) => { const p = (e.target as HTMLElement).dataset.path; if (p !== undefined) setCursor(p); }}>
           {flat ? (
@@ -392,7 +392,7 @@ export function FilesView({ files, load, changed, mark, since, compact = false, 
           </div>
         ) : (
           <>
-            <div role="tablist" aria-label={t('files-open-files')} className="flex flex-none overflow-x-auto border-b border-line bg-surface-1">
+            <div role="tablist" aria-label={t('files-open-files')} className="flex flex-none overflow-x-auto border-b border-edge bg-surface-1">
               {tabs.map((x) => (
                 <div key={x.path} role="tab" aria-selected={x.path === active} tabIndex={x.path === active ? 0 : -1} className="ide-tab cursor-pointer gap-1.5 pe-1"
                   title={visible(x.path)} onClick={() => choose(x.path)} onAuxClick={(e) => { if (e.button === 1) closeTab(x.path); }}
@@ -563,7 +563,7 @@ export function CodeView({ label, lines, html, marks, matches, current, hidden }
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {hidden && <p role="note" className="m-0 flex-none border-b border-line bg-tint-accent px-3 py-1.5 text-xs">{t('code-hidden-characters')}</p>}
+      {hidden && <p role="note" className="m-0 flex-none border-b border-edge bg-tint-accent px-3 py-1.5 text-xs">{t('code-hidden-characters')}</p>}
       <div ref={box} role="region" aria-label={label} tabIndex={0} className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5 outline-none [tab-size:4]" dir="ltr"
         onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
         <div style={{ height: lines.length * LINE, minWidth: `calc(${widest}ch + ${digits}ch + 4rem)`, position: 'relative' }}>

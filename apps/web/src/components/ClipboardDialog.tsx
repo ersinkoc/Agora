@@ -201,7 +201,7 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
             <Button disabled={busy} onClick={() => run(async (turn) => { if (key) await loadDirectory(key, turn, false); })}>{t('clipboard-window-refresh')}</Button>
           </>}
           {enrolled && <>
-            <details className="rounded-s border border-line p-2" open={known.some((device) => device.deviceId !== deviceId && (!device.enrolled || !matched.has(device.deviceId ?? '')))}>
+            <details className="rounded-s border border-edge bg-surface-0 p-2" open={known.some((device) => device.deviceId !== deviceId && (!device.enrolled || !matched.has(device.deviceId ?? '')))}>
               <summary>{t('clipboard-window-devices')}</summary>
               <p className="mb-2 mt-1 text-sm text-muted">{t('clipboard-window-my-code')} <code>{fingerprints.get(deviceId)}</code></p>
               {known.filter((device) => device.deviceId !== deviceId).map((device) => <div key={device.deviceId} className="flex flex-wrap items-center gap-2 py-1">
@@ -231,7 +231,7 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
             <label className="grid gap-1 text-sm">{t(draft ? 'clipboard-window-share-preview' : 'clipboard-window-add-label')}
               <textarea ref={input} rows={3} value={draft?.text ?? text} readOnly={!!draft} onChange={(event) => {
                 if (fits(event.target.value)) { setText(event.target.value); setNotice(undefined); }
-              }} className="rounded-s border border-line bg-surface-0 p-2" />
+              }} className="rounded-s border border-edge bg-surface-0 p-2" />
             </label>
             <div className="flex flex-wrap gap-2">
               {!draft && <Button disabled={busy || !listing || !recipientsMatched} onClick={() => run(async (turn) => {
@@ -260,7 +260,7 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
             </div>
             {entries.length === 0 && <p className="m-0 text-sm text-muted">{t('clipboard-window-empty')}</p>}
             {entries.length > 0 && <ul className="grid list-none gap-2 p-0">{entries.map((entry) => (
-              <li key={toHex(entry.id)} className="flex min-w-0 items-center gap-2 rounded-s border border-line p-2">
+              <li key={toHex(entry.id)} className="flex min-w-0 items-center gap-2 rounded-s border border-edge bg-surface-0 p-2">
                 <span className="min-w-0 flex-1 truncate" dir="auto">{entry.preview}</span>
                 <time dateTime={new Date(entry.at).toISOString()} className="shrink-0 text-xs text-muted">{new Intl.DateTimeFormat(getLanguage(), { timeStyle: 'short' }).format(entry.at)}</time>
                 {entry.source && <span className="truncate text-xs text-muted" dir="auto">{entry.source}</span>}
@@ -268,7 +268,7 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
               </li>
             ))}</ul>}
             {opened !== undefined && <div className="flex flex-col gap-2">
-              <textarea aria-label={t('clipboard-window-open-item')} value={opened.text} readOnly rows={3} className="rounded-s border border-line bg-surface-0 p-2" />
+              <textarea aria-label={t('clipboard-window-open-item')} value={opened.text} readOnly rows={3} className="rounded-s border border-input-line bg-input p-2" />
               <Button variant="primary" disabled={busy} onClick={() => run(async (turn) => {
                 await writeClipboardText(opened.text, { shared: true });
                 if (valid(turn)) setNotice('clipboard-window-copied');

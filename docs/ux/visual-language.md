@@ -213,7 +213,9 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   on the canvas, bar and body in the card tone with `radius-l`, set apart by `space-2` with no line between them, and the agent's screen
   sits in it as the inset (the theme's terminal colour, `radius-m`, its frame the edge); a theme's own pane spacing, lines or bottom
   bars win, and more contrast and forced colours outline each card (`shell/nightfallPanes.test.ts`). **Tone, not lines**
-  (Amendment B, K3): the neutrals lean toward the accent's hue, borders are faint hairlines of that hue, and no card sits inside a card;
+  (Amendment B, K3; t-15766): a quiet button or chip stands on `--fill`, a field on `--field` (the text colour at 8 and 6 % over what lies
+  under it), and the lines of buttons, fields, badges, heads and cards are `--edge`: none on a canvas. What floats (menus, dialogs, tips),
+  the request card and an empty place to drop on keep a line. The neutrals lean toward the accent's hue, borders are faint hairlines of that hue, and no card sits inside a card;
   rows and groups inside a surface separate by tone and spacing (High contrast keeps solid borders). A raised dark surface may carry a
   1 px inner top highlight, part of the surface and not a second elevation. **The framed look** (Amendment B, the makeover mockup): the
   window's frame (top bar, icon bar, status bar) is `surface-0` with no lines of its own; the panes it holds (the second area, the main

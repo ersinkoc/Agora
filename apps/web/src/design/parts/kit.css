@@ -56,8 +56,8 @@
   .kit-tone-needs { --kit-fg: var(--state-needs-you); --kit-tint: var(--tint-needs); --kit-line: var(--line-needs); }
   .kit-tone-finished { --kit-fg: var(--state-finished); --kit-tint: var(--tint-finished); --kit-line: var(--line-finished); }
   .kit-tone-danger { --kit-fg: var(--danger); --kit-tint: var(--tint-danger); --kit-line: var(--line-danger); }
-  .kit-tone-idle { --kit-fg: var(--state-idle); --kit-tint: var(--tint-idle); --kit-line: var(--border); }
-  .kit-tone-plain { --kit-fg: var(--text-muted); --kit-tint: var(--surface-2); --kit-line: var(--border); }
+  .kit-tone-idle { --kit-fg: var(--state-idle); --kit-tint: var(--tint-idle); --kit-line: var(--edge); }
+  .kit-tone-plain { --kit-fg: var(--text-muted); --kit-tint: var(--surface-2); --kit-line: var(--edge); }
 
   .kit-btn { @apply inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-s border border-button-line bg-button font-medium text-button-ink transition-[background-color,border-color,filter] duration-150 disabled:cursor-not-allowed disabled:opacity-50; height: 2rem; padding-inline: 0.875rem; font-size: var(--text-body); }
   /* A button that waits (`aria-disabled`): it stays focusable and readable, says why beside it, and does nothing; it looks unavailable and
@@ -118,9 +118,9 @@
   .unseen-mark .state__mark { @apply size-2.5; }
   .kit-tag { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-xs bg-surface-2 text-muted; height: 1.25rem; padding-inline: 0.4375rem; font-size: var(--text-caption); }
   .kit-tag--mono { @apply font-mono; }
-  /* t-5806: an agent's team role beside its name. The leader is filled with the accent, the other roles are quiet outlines, a role whose
+  /* t-5806: an agent's team role beside its name. The leader is filled with the accent, the other roles are quiet grounds, a role whose
      agent is not running there now is dashed and muted; on a narrow screen (or compact) one letter in a square chip. */
-  .role-badge { @apply inline-flex flex-none items-center justify-center whitespace-nowrap rounded-xs border border-line text-muted; height: 1.125rem; padding-inline: 0.375rem; font-size: var(--text-caption); font-weight: 550; line-height: 1; }
+  .role-badge { @apply inline-flex flex-none items-center justify-center whitespace-nowrap rounded-xs border border-edge text-muted; background: var(--field); height: 1.125rem; padding-inline: 0.375rem; font-size: var(--text-caption); font-weight: 550; line-height: 1; }
   /* t-11062 (agent-272's read): the leader's chip is as quiet as the others, a button it is not; its crown in the accent colour sets it
      apart, and its word stays at every width but the narrowest (RoleBadge). */
   .role-badge--leader { @apply text-ink; }
@@ -250,7 +250,7 @@
   /* The one filter field (FilterField): icon inside, 32 px, the inset surface and the inputs' line; the field takes the focus ring. */
   .kit-filter {
     display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 2rem; padding-inline: var(--space-2);
-    border: 1px solid var(--color-input-line); border-radius: var(--radius-s); background: var(--inputs-surface, var(--surface-0));
+    border: 1px solid var(--inputs-line, var(--edge)); border-radius: var(--radius-s); background: var(--inputs-surface, var(--field));
     color: var(--text-muted); cursor: text;
   }
   .kit-filter:focus-within { border-color: var(--accent); outline: 1px solid var(--accent); outline-offset: 0; }

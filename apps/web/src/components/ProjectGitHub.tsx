@@ -78,7 +78,7 @@ function Deliveries({ repository, facts }: {
   return <section className="kit-card min-w-0 content-start gap-2">
     <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('github-delivery-history')}</h3>
     <ul className="m-0 grid list-none gap-2 p-0">
-      {[...rows].map(([key, { heading, href, object, actor, time }]) => <li key={key} className="grid min-w-0 gap-1 border-t border-line pt-2">
+      {[...rows].map(([key, { heading, href, object, actor, time }]) => <li key={key} className="grid min-w-0 gap-1 border-t border-edge pt-2">
         {href ? <a className="w-fit text-sm font-medium text-accent" href={href} target="_blank" rel="noreferrer noopener">{heading}</a>
           : <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-2 text-sm"><span>{t('github-delivery-push')}</span>
             <code className="break-all text-xs" dir="ltr">{heading}</code></p>}
@@ -109,7 +109,7 @@ function Items({ repository, pull, items, partial, busy, onInvestigate, onDraft 
           const number = item.number ?? 0;
           if (!Number.isInteger(number) || number <= 0) return null;
           const check = CHECK_LABEL[item.checks as keyof typeof CHECK_LABEL];
-          return <li key={number} className="min-w-0 border-t border-line pt-1.5">
+          return <li key={number} className="min-w-0 border-t border-edge pt-1.5">
             <a className="ide-row items-start px-2 py-1.5 text-sm" href={`${repository}/${pull ? 'pull' : 'issues'}/${number}`}
               target="_blank" rel="noreferrer noopener">
               <span dir="ltr" className="shrink-0 font-mono text-xs leading-5 text-muted">#{number}</span>

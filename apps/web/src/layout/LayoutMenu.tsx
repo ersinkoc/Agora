@@ -125,7 +125,7 @@ function ListDialog({ onApply, onClose }: { onApply: (l: Named) => void; onClose
       {list.length === 0 ? <p className="muted m-0">{t('layout-list-empty')}</p> : (
         <ul className="m-0 grid list-none gap-1 p-0">
           {list.map((l) => (
-            <li key={l.name} className="flex flex-wrap items-center gap-2 rounded-xs border border-line bg-surface-0 px-2.5 py-1.5">
+            <li key={l.name} className="flex flex-wrap items-center gap-2 rounded-xs border border-edge bg-surface-0 px-2.5 py-1.5">
               {renaming?.from === l.name ? (
                 <form className="flex min-w-0 flex-1 gap-2" onSubmit={(e) => { e.preventDefault(); setList(renameNamed(l.name, renaming.to)); setRenaming(undefined); }}>
                   <input autoFocus aria-label={t('layout-save-name')} className="min-w-0 flex-1 py-1" value={renaming.to} maxLength={MAX_NAME} onChange={(e) => setRenaming({ from: l.name, to: e.target.value })} />
@@ -159,7 +159,7 @@ function ImportDialog({ onImport, onClose }: { onImport: (l: import('./tree').La
   return (
     <Shell title={t('layout-import-title')} onClose={onClose}>
       <label className="grid gap-1 text-[0.8125rem]">{t('layout-import-paste')}
-        <textarea className="min-h-40 rounded-s border border-line bg-surface-0 p-2 font-mono text-xs text-ink" value={text} spellCheck={false}
+        <textarea className="min-h-40 rounded-s border border-input-line bg-input p-2 font-mono text-xs text-ink" value={text} spellCheck={false}
           aria-invalid={!!error} aria-describedby={error ? 'layout-import-error' : undefined} onChange={(e) => { readGen.current++; setText(e.target.value); setError(undefined); }} />
       </label>
       <label className="grid gap-1 text-[0.8125rem]">{t('layout-import-file')}

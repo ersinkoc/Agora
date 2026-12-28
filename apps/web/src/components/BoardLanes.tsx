@@ -61,7 +61,7 @@ export function LaneHead({ lane, id, colours, onAdd, action, onFold }: { lane: L
   const look = laneLook(lane);
   const name = laneName(lane);
   return (
-    <h3 id={id} className={`m-0 flex flex-none items-center gap-2 border-b border-line px-1 pb-2 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
+    <h3 id={id} className={`m-0 flex flex-none items-center gap-2 border-b border-edge px-1 pb-2 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
       <span aria-hidden className="kit-chip size-6!"><Icon name={look.icon} className="size-3.5" /></span>
       {lane.by === 'machine' && lane.machine.id && <MachineDot id={lane.machine.id} colours={colours} />}
       <span className="min-w-0 flex-1 truncate" dir="auto" title={visible(name)}>{visible(name)}</span><Tag>{lane.total}</Tag>

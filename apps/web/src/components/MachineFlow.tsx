@@ -82,7 +82,7 @@ export function MachineFlowPermission({ machine, owner }: { machine: FlowMachine
     <ul className="m-0 grid list-none gap-1 p-0">
       {modes.map((value) => {
         const command = commandFor(value);
-        return <li key={value} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
+        return <li key={value} className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-edge pt-2">
           <span className="grid gap-1 text-xs"><b>{t(modeLabel[value])}</b><code dir="ltr" className="text-muted">{command}</code></span>
           <Button size="sm" variant="ghost" aria-label={t('machine-flow-copy', { value: command })} onClick={() => void copyCommand(value, command)}><Icon name="copy" className="size-3.5" />{t(copied === value ? 'machine-flow-copied' : 'machine-flow-copy-button')}</Button>
         </li>;
@@ -90,7 +90,7 @@ export function MachineFlowPermission({ machine, owner }: { machine: FlowMachine
     </ul>
     <p className="sr-only" aria-live="polite">{copied && t('machine-flow-copied-line', { value: commandFor(copied) })}</p>
     <p className="m-0 text-xs text-muted">{t('machine-flow-reconnect')}</p>
-    <details className="border-t border-line pt-2">
+    <details className="border-t border-edge pt-2">
       <summary className="cursor-pointer text-xs"><code dir="ltr">{path}</code></summary>
       <div className="mt-2 grid gap-2 text-xs text-muted">
         <p className="m-0">{t('machine-flow-edit')}</p>
@@ -111,7 +111,7 @@ export function MachineFlowPermission({ machine, owner }: { machine: FlowMachine
         <Button size="sm" variant="primary" disabled={opening} onClick={() => void openLocal()}>{t('machine-flow-change')}</Button>
         {openFailed && <span className="text-xs text-muted" role="status">{t('machine-flow-open-failed')}</span>}
       </div>
-      <details className="border-t border-line pt-2">
+      <details className="border-t border-edge pt-2">
         <summary className="cursor-pointer text-xs">{t('machine-flow-terminal')}</summary>
         <div className="mt-2">{commands}</div>
       </details>

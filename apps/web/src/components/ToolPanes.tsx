@@ -150,7 +150,7 @@ export function ManagerPane({ agent, fleet, filesOf, onPick, onTerminal }: { age
 export function TerminalPane({ agent, source, away }: { agent: AgentTileModel; source: TerminalSource; away?: string }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="agent-info flex h-6 flex-none items-center gap-1.5 overflow-hidden border-b border-line bg-surface-1 px-3 text-xs text-muted" data-agent-info="" title={`${visible(agent.machine)} · ${visible(agent.workspace)}`}>
+      <div className="agent-info flex h-6 flex-none items-center gap-1.5 overflow-hidden border-b border-edge bg-surface-1 px-3 text-xs text-muted" data-agent-info="" title={`${visible(agent.machine)} · ${visible(agent.workspace)}`}>
         <Icon name="machine" className="size-3.5 flex-none" /><span className="min-w-0 truncate">{visible(agent.machine)}</span>
         <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" /><Icon name="folder" className="size-3.5 flex-none" /><span className="min-w-0 truncate">{visible(agent.project || agent.workspace)}</span>
         {agent.branch && <><Icon name="branch" className="ms-1 size-3.5 flex-none" /><span className="min-w-0 truncate font-mono">{visible(agent.branch)}</span></>}

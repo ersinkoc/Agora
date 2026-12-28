@@ -22,7 +22,7 @@ type Catalogue = agora.v1.SpecialistCatalogue.$Properties;
 type Definition = agora.v1.SpecialistDefinition.$Properties;
 type Request = agora.v1.SpecialistRequest.$Properties;
 type Props = { project: string; node: string; version: string; rows: TeamRow<AgentTileModel>[]; send: NonNullable<TeamSource['send']> };
-const field = 'rounded-m border border-line bg-surface-0 p-2 text-sm text-ink min-w-0';
+const field = 'rounded-m border border-edge bg-surface-0 p-2 text-sm text-ink min-w-0';
 
 
 type Answer = 'saved' | 'refused' | 'uncertain';
@@ -151,7 +151,7 @@ function Editor({ project, node, version, rows, send, scope }: Props & { scope: 
   const current = draft?.role ? data?.definitions?.find(d => String(d.role?.id) === String(draft.role?.id)) : blank();
   const changed = ready && !!draft?.role && String(current?.role?.revision) !== String(draft.role.revision);
   const bytes = new TextEncoder().encode(draft?.instructions ?? '').length;
-  return <section data-specialists="" className="grid min-w-0 gap-3 rounded-m border border-line bg-surface-1 p-3 text-sm" aria-busy={busy || !!pending}>
+  return <section data-specialists="" className="grid min-w-0 gap-3 rounded-m border border-edge bg-surface-1 p-3 text-sm" aria-busy={busy || !!pending}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong className="flex items-center gap-2"><Icon name="stack" />{t('specialists-title')}</strong>
       <Button disabled={!ready || !!draft || (data?.definitions?.length ?? 0) >= 32}
@@ -203,7 +203,7 @@ function Editor({ project, node, version, rows, send, scope }: Props & { scope: 
       const assigned = data.assignments?.filter(a => String(a.role?.id) === String(d.role?.id) && String(a.role?.revision) === String(d.role?.revision)) ?? [];
       const available = rows.filter(r => r.state === 'live' && r.member.role === base && r.member.boundRun &&
         !data.assignments?.some(a => runHex(a.runId) === r.member.boundRun && a.agent?.nodeId === r.member.identity.node));
-      return <article key={String(d.role?.id)} className="grid min-w-0 gap-2 rounded-m border border-line bg-surface-0 p-3">
+      return <article key={String(d.role?.id)} className="grid min-w-0 gap-2 rounded-m border border-edge bg-surface-0 p-3">
         <div className="flex flex-wrap items-center gap-2">
           <strong className="inline-flex min-w-0 items-center gap-1.5 rounded-s bg-surface-2 px-2 py-1"><Icon name={badge(d.icon)} /><bdi className="min-w-0 break-words">{visible(d.name ?? '')}</bdi></strong>
           <small className="me-auto text-muted">{t(`team-role-${base}`)}</small>
@@ -285,7 +285,7 @@ export function SpecialistPicker({ names, agents, slot, selected, disabled, choo
     {specialists.length > 0 && <span className="flex w-full flex-wrap gap-1" role="group" aria-label={t('specialists-title')}>
       {specialists.map(({ agent, brief }) => <button key={agentChoice(agent)}
         type="button" disabled={disabled} aria-pressed={active?.agent === agent}
-        className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-m border border-line bg-surface-1 px-2 py-1 text-ink hover:border-accent aria-pressed:border-accent aria-pressed:text-accent pointer-coarse:min-h-11"
+        className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-m border border-edge bg-surface-1 px-2 py-1 text-ink hover:border-accent aria-pressed:border-accent aria-pressed:text-accent pointer-coarse:min-h-11"
         title={visible([brief.name, agent.name, agent.machine].join(' · '))}
         onClick={() => choose(agentChoice(agent))}>
         <Icon name={brief.icon} /><span className="truncate">{visible(brief.name)} · {visible(agent.name)}</span>
@@ -293,7 +293,7 @@ export function SpecialistPicker({ names, agents, slot, selected, disabled, choo
     </span>}
     {active && <details className="w-full" key={JSON.stringify(selected)}>
       <summary className="cursor-pointer text-accent">{t('team-role-about')} · {visible(active.brief.name)}</summary>
-      <div className="my-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-m border border-line bg-surface-1 p-2 text-sm text-ink" dir="auto">{visible(active.brief.instructions)}</div>
+      <div className="my-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-m border border-edge bg-surface-1 p-2 text-sm text-ink" dir="auto">{visible(active.brief.instructions)}</div>
     </details>}
   </>;
 }

@@ -258,7 +258,7 @@ export function AgentQuotaDetails({ agent }: { agent: AgentTileModel }) {
     <ConversationLine agent={agent} now={now} />
     <p className="m-0 text-xs text-muted">{t('quota-agent-shared', { machine: visible(machines.get(node ?? '') ?? agent.machine) })}</p>
     <QuotaRingDetails windows={windows} now={now} />
-    {others.length > 0 && <ul className="m-0 list-none divide-y divide-line border-t border-line p-0">
+    {others.length > 0 && <ul className="m-0 list-none divide-y divide-edge border-t border-edge p-0">
       {others.map((b) => <Bar key={b.key} b={b} now={now} />)}
     </ul>}
   </div>;

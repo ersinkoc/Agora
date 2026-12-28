@@ -156,7 +156,7 @@ function Editor({ draft, scope, current, editing, known, suggested, onSave, onCa
       <label className="grid gap-1.5">
         <span className="text-body font-medium text-ink">{t('ready-field-instruction')}</span>
         <span className="text-caption text-muted">{t('ready-field-instruction-hint')}</span>
-        <textarea value={d.instruction} rows={5} maxLength={INSTRUCTION_MAX + 200} dir="auto" className="min-h-32 rounded-s border border-line bg-surface-0 p-2 text-body text-ink" onChange={(e) => setD({ ...d, instruction: e.target.value })} />
+        <textarea value={d.instruction} rows={5} maxLength={INSTRUCTION_MAX + 200} dir="auto" className="min-h-32 rounded-s border border-input-line bg-input p-2 text-body text-ink" onChange={(e) => setD({ ...d, instruction: e.target.value })} />
         <span className={`text-caption ${used > INSTRUCTION_MAX ? 'text-danger' : 'text-muted'}`}>{t('ready-field-count', { count: used, max: INSTRUCTION_MAX })}</span>
       </label>
       {tried && problem && <p role="alert" className="m-0 text-body text-danger">{t(problem)}</p>}

@@ -45,7 +45,7 @@ export function LoadingPane() {
   const shown = useShownAfter(LOADING_SHAPE_AFTER_MS);
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col" aria-hidden="true" data-loading="pane">
     {shown && <>
-      <div className="flex h-6 flex-none items-center gap-2 border-b border-line px-3"><Skeleton className="h-3 w-24" /><Skeleton className="h-3 w-16" /></div>
+      <div className="flex h-6 flex-none items-center gap-2 border-b border-edge px-3"><Skeleton className="h-3 w-24" /><Skeleton className="h-3 w-16" /></div>
       <div className="grid content-start gap-2.5 p-3">{LINES.map((w, i) => <Skeleton key={i} className={`h-3 ${w}`} />)}</div>
     </>}
   </div>;

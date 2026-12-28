@@ -23,7 +23,7 @@ export function TrustCommand({ command }: { command: string }) {
   const cmdGen = useRef(0);
   useEffect(() => { cmdGen.current++; setCopied(false); }, [command]);
   useEffect(() => () => { cmdGen.current++; }, []);
-  return <div className="flex items-center gap-2 rounded-s border border-line bg-surface-0 px-3 py-2">
+  return <div className="flex items-center gap-2 rounded-s border border-edge bg-surface-0 px-3 py-2">
     <code className="min-w-0 flex-1 break-all font-mono text-caption">{command}</code>
     <Button size="sm" onClick={() => { const gen = cmdGen.current; void copyOrSay(command).then((ok) => { if (ok && cmdGen.current === gen) setCopied(true); }); }}><Icon name="copy" className="size-3.5" />{copied ? t('trust-copied') : t('trust-copy')}</Button>
   </div>;

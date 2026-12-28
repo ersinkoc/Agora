@@ -80,7 +80,7 @@ export function FolderBrowser({ listing, busy, disabled, failed, nearest, onOpen
       </nav>
       {newFolder && listing && <button ref={plus} type="button" className="ide-iconbtn" disabled={busy || disabled} aria-expanded={making} onClick={() => setMaking(!making)} aria-label={t('start-new-folder')} title={t('start-new-folder')}><Icon name="plus" className="size-4" /></button>}
     </div>
-    {making && newFolder && <div className="border-b border-line p-1.5">
+    {making && newFolder && <div className="border-b border-edge p-1.5">
       {newFolder({ onMade: (made) => { step.current = { from: '' }; onOpen(made); }, onClose: () => { setMaking(false); plus.current?.focus(); } })}
     </div>}
     {failed && <p role="alert" className="m-0 px-2 py-1.5 text-caption text-danger">{failed}</p>}
@@ -92,6 +92,6 @@ export function FolderBrowser({ listing, busy, disabled, failed, nearest, onOpen
         <Icon name="chevron" className="size-3.5 flex-none text-muted rtl:rotate-180" />
       </button></li>)}
     </ul>
-    {listing?.truncated && <p className="muted m-0 border-t border-line p-2 text-caption">{t('start-browse-more')}</p>}
+    {listing?.truncated && <p className="muted m-0 border-t border-edge p-2 text-caption">{t('start-browse-more')}</p>}
   </div>;
 }

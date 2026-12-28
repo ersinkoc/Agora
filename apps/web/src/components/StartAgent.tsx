@@ -605,7 +605,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
           <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{title}</Dialog.Title>
           <Dialog.Close ref={closeControl} className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
-        {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="start-scroll flex min-h-0 flex-col overflow-y-auto border-t border-line min-[56rem]:flex-1">
+        {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="start-scroll flex min-h-0 flex-col overflow-y-auto border-t border-edge min-[56rem]:flex-1">
           {ready && <p data-start-ready-intro="" className="m-0 px-5 py-3 text-body text-muted">{t(readyIntro ?? (ready.role ? 'team-start-intro' : 'ready-start-intro'), { name: readyName(ready) })}</p>}
           {forTask && <p data-start-for-task="" dir="auto" className="mx-5 my-3 break-words rounded-m border border-line-accent bg-tint-accent px-3 py-2.5 text-body text-ink">{t('start-for-task', { title: visible(forTask.title), project: visible(forTask.project) })}</p>}
           {/* t-4533: on a wide window three columns side by side, so nothing is scrolled out of view: where, which agent, how it acts.
@@ -730,14 +730,14 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
           </>}
           </div>
           </div>
-          {error && <div className="border-t border-line px-5 py-3">{error === 'approval-not-trusted' && trust
+          {error && <div className="border-t border-edge px-5 py-3">{error === 'approval-not-trusted' && trust
             ? <TrustHint machine={machineLabel} os={machineOs} binary={binary} askApproval={askApproval?.can(node) ? askApproval.ask : undefined} />
             : <p role="alert" className="m-0 text-danger">{typeof error === 'string' ? t(...refusalWords(error, chosenKind?.program)) : refusalSentence(error.refusal, START_OUTCOME, machineLabel)}</p>}</div>}
         </div>}
         {forgetting.dialog}
         <ConfirmDialog stacked keepFirst open={!!pendingOption} icon="bolt" title={t('session-confirm-title')} body={pendingOption ? t('start-confirm-skip-body', { name: skipName(pendingOption) }) : ''}
           cancel={t('session-confirm-no')} confirm={t('start-permission-skip-yes')} onCancel={() => setLaunch(keepAsking)} onConfirm={() => setLaunch(confirmSkip)} />
-        <div className="start-foot flex flex-wrap items-center justify-end gap-x-2 gap-y-2.5 border-t border-line px-5 py-3">
+        <div className="start-foot flex flex-wrap items-center justify-end gap-x-2 gap-y-2.5 border-t border-edge px-5 py-3">
           {info && startable && <div className="me-auto grid min-w-0 flex-1 basis-56 gap-0.5 max-[56rem]:hidden"><AppearsAs kind={kind} />
             {/* What the button starts, read beside it: the last look before it, without one more question. */}
             <p data-start-summary="" className="start-summary" title={summary.join(' · ')}>{risky && <strong>{t('start-summary-skips')} · </strong>}{summary.join(' · ')}</p></div>}

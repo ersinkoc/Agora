@@ -91,7 +91,7 @@ export function ProjectQuotaViewDialog({ access, projectId, name, onClose }: { a
         <div className="grid min-h-0 gap-4 overflow-y-auto px-5 py-4">
           <ProjectQuotaViewSection access={access} projectId={projectId} wide />
         </div>
-        <div className="flex justify-end border-t border-line px-5 py-3">
+        <div className="flex justify-end border-t border-edge px-5 py-3">
           <Button onClick={onClose}>{t('quota-view-close')}</Button>
         </div>
       </Dialog.Content>

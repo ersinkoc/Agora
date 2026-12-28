@@ -278,7 +278,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
         <p className="m-0">{t('start-grant-body')}</p>
         {projects.length > 1 && <label className="grid gap-1">
           <span className={label}>{t('start-grant-project')}</span>
-          <select data-start-grant-first className="min-h-11 rounded-s border border-line bg-surface-1 px-2 text-sm" value={projectId} onChange={(e) => pick(e.target.value)} disabled={busy}>
+          <select data-start-grant-first className="min-h-11 rounded-s border border-input-line bg-input px-2 text-sm" value={projectId} onChange={(e) => pick(e.target.value)} disabled={busy}>
             {projects.map((p) => <option key={p.projectId} value={p.projectId}>{visible(p.name)}</option>)}
           </select>
         </label>}
@@ -463,7 +463,7 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
               {canChoose && <div className="grid min-w-0 gap-2 sm:grid-cols-2">
                 <label className="grid min-w-0 gap-1">
                   <span className="text-xs font-medium text-ink">{t('coordinator-grant-folder')}</span>
-                  <select className="min-h-11 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm" value={draft.folder}
+                  <select className="min-h-11 min-w-0 rounded-s border border-input-line bg-input px-2 text-sm" value={draft.folder}
                     onChange={(e) => change(machine.id, { folder: e.target.value })}>
                     <option value="">{t('coordinator-grant-choose')}</option>
                     {folders.map((path) => <option key={path} value={path}>{visible(path)}</option>)}
@@ -471,7 +471,7 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
                 </label>
                 <label className="grid min-w-0 gap-1">
                   <span className="text-xs font-medium text-ink">{t('coordinator-grant-kind')}</span>
-                  <select className="min-h-11 min-w-0 rounded-s border border-line bg-surface-1 px-2 text-sm" value={draft.kind}
+                  <select className="min-h-11 min-w-0 rounded-s border border-input-line bg-input px-2 text-sm" value={draft.kind}
                     onChange={(e) => change(machine.id, { kind: e.target.value })}>
                     <option value="">{t('coordinator-grant-choose')}</option>
                     {draft.kinds?.map((kind) => <option key={kind.kind} value={kind.kind}>{visible(kind.name)}</option>)}

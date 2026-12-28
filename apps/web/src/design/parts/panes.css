@@ -47,9 +47,9 @@
      drawer over the content, opening from the rail, so the rail never clips. Tokens only; the rail's width is the console's RAIL_WIDTH.
      t-1149: from 700 px up to the wide layout (a desktop window at 120 % or more is about 1000 CSS px) the subject takes its own room and
      pushes the agent list and the panes aside, so it never covers a terminal or its input line; only below 700 px is it a drawer. */
-  .inspector { @apply relative flex min-h-0 border-line bg-surface-1; }
+  .inspector { @apply relative flex min-h-0 border-edge bg-surface-1; }
   /* Match the shell's pixel breakpoint even when the browser's default font is large. */
-  .inspector__panel { @apply flex min-h-0 min-w-0 flex-col border-line bg-surface-1; }
+  .inspector__panel { @apply flex min-h-0 min-w-0 flex-col border-edge bg-surface-1; }
   @media (min-width: 1024px) {
     .inspector { @apply border-s; }
     .inspector__panel { flex: 1; }
@@ -60,7 +60,7 @@
   @media (min-width: 700px) and (max-width: 1023.98px) {
     .inspector__panel { position: static; inset: auto; z-index: auto; flex: none; width: min(45vw, clamp(16rem, 32vw, 22rem)); box-shadow: none; }
   }
-  .rail { @apply flex w-11 flex-none flex-col items-center gap-1 border-s border-line bg-surface-1 py-2; }
+  .rail { @apply flex w-11 flex-none flex-col items-center gap-1 border-s border-edge bg-surface-1 py-2; }
   .rail__btn { @apply relative inline-grid size-9 place-items-center rounded-s text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink; }
   /* A row of the file manager (its folder tree and its list): the chosen one is an accent tint; the one with keyboard focus has a ring on
      all four sides, inside the row so the list's edge never cuts it (no bar on one side, redesign PR 7). */
@@ -72,7 +72,7 @@
   .rail__ghost { position: absolute; pointer-events: none; transform-origin: 0 0; border-radius: var(--radius-s); background: var(--tint-accent); }
   :is(.rail, .inspector__tabs) > .rail__btn[aria-selected='true'] { transition: none; }
   :is(.rail, .inspector__tabs)[data-sliding] > .rail__btn[aria-selected='true'] { background: transparent; }
-  .rail__badge { @apply absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-surface-2 px-1 text-center text-xs leading-4 font-semibold text-ink; border: 1px solid var(--border); }
+  .rail__badge { @apply absolute -end-0.5 -top-0.5 min-w-4 rounded-full bg-surface-2 px-1 text-center text-xs leading-4 font-semibold text-ink; border: 1px solid var(--edge); }
   .rail__badge--alert { @apply border-transparent bg-needs-you text-on-accent; }
   /* The name and shortcut of a rail icon: beside it, towards the panel, on hover and keyboard focus. */
   .rail__btn::after { content: attr(data-tip); @apply pointer-events-none invisible absolute end-full top-1/2 z-30 me-2 -translate-y-1/2 whitespace-nowrap rounded-xs border border-line bg-surface-1 px-2 py-1 text-xs text-ink opacity-0 transition-opacity duration-150; box-shadow: var(--shadow); }
@@ -135,9 +135,9 @@
      means only "needs you", ADR-0102). */
   .typing-grant--ending { @apply bg-surface-2 text-ink; }
   /* t-4403: a grant for one agent is a slim line at the bottom of its pane, under the terminal; with no grant it takes no room. */
-  .pane-typing { @apply flex min-w-0 flex-none items-center border-t border-line bg-surface-1 px-2 py-0.5; }
+  .pane-typing { @apply flex min-w-0 flex-none items-center border-t border-edge bg-surface-1 px-2 py-0.5; }
   .pane-typing:empty { display: none; }
-  .terminal-find__input { @apply w-48 rounded-xs border border-line bg-surface-0 px-2 py-1 text-sm text-ink; }
+  .terminal-find__input { @apply w-48 rounded-xs border border-edge bg-surface-0 px-2 py-1 text-sm text-ink; }
   .terminal-float { @apply pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-col items-end gap-2; }
   .terminal-float > * { @apply pointer-events-auto; }
   .terminal-float > .terminal-link { @apply pointer-events-none; }
@@ -186,12 +186,12 @@
    surface, so the two read as one card; on its files or changes the head closes with a line. A narrow pane keeps the icons: the words
    are squeezed, not removed, so they stay the buttons' names (each also has its tooltip). */
 .pane-head { container: pane-head / inline-size; display: flex; flex: none; align-items: center; gap: var(--space-2); min-width: 0; min-height: 3rem;
-  margin: var(--space-2) var(--space-2) 0; padding: var(--space-1) var(--space-2); border: var(--line-width, 1px) solid var(--border);
+  margin: var(--space-2) var(--space-2) 0; padding: var(--space-1) var(--space-2); border: var(--line-width, 1px) solid var(--edge);
   border-radius: var(--radius-m); background: var(--surface-1); }
 /* t-4420 (R5-3): the card first names the agent: its avatar, its name over "machine · project", and its state pill. On the agent's own
    view the info row (branch, chips, files changed) closes the same card, and the agent's screen is framed under it. */
 .pane-head[data-view='agent'] { border-bottom-width: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
-.pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: var(--space-2); border: var(--line-width, 1px) solid var(--border);
+.pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: var(--space-2); border: var(--line-width, 1px) solid var(--edge);
   border-end-start-radius: var(--radius-m); border-end-end-radius: var(--radius-m); }
 .pane-head:not([data-view='agent']) + * { margin-top: var(--space-2); }
 .pane-head__who { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; }

@@ -55,7 +55,7 @@ export function SharedBoards({ boards, menus }: { boards: readonly BoardModel[];
   const nameCounts = new Map<string, number>();
   for (const board of boards) nameCounts.set(board.project, (nameCounts.get(board.project) ?? 0) + 1);
   return <div className="grid gap-2">
-    {dateFormat && <details className="min-w-0 rounded-m border border-line bg-surface-0">
+    {dateFormat && <details className="min-w-0 rounded-m border border-edge bg-surface-0">
       <summary className="cursor-pointer px-3 py-2 text-xs font-semibold text-ink">{t('board-recently-accepted')}</summary>
       <ul className="m-0 max-h-64 list-none overflow-auto px-1 pb-1">
         {notices.map(({ board, task, revision, decidedAtMs }) => {

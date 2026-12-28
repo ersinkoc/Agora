@@ -85,7 +85,7 @@ export function ConversationHistory({ items, name, older, agentId, trigger = tru
         </div>
         <Dialog.Description className="m-0 text-xs text-muted">{t('chat-browse-hint')}</Dialog.Description>
         {older && <div className="flex flex-wrap items-center gap-2"><ChatDownload read={older} /></div>}
-        <label className="flex items-center gap-2 rounded-m border border-line bg-surface-0 px-3 focus-within:border-accent">
+        <label className="flex items-center gap-2 rounded-m border border-input-line bg-input px-3 focus-within:border-accent">
           <Icon name="search" />
           <input type="search" className="min-w-0 flex-1 bg-transparent py-2 text-sm" aria-label={t('chat-find')} placeholder={t('chat-find')} value={query}
             onChange={event => { setQuery(event.target.value); setOffset(0); }} />
@@ -97,7 +97,7 @@ export function ConversationHistory({ items, name, older, agentId, trigger = tru
           <span className="ide-chip tabular-nums" aria-live="polite">{pos + 1} / {hits.length}</span>
           <button type="button" className="ide-iconbtn pointer-coarse:size-11" disabled={!offset} onClick={() => setOffset(offset - 1)} aria-label={t('chat-next')}><Icon name="chevron" /></button>
         </div>
-        <div key={item?.id} className="h-[45dvh] min-w-0 overflow-auto rounded-m border border-line bg-surface-0 p-4">
+        <div key={item?.id} className="h-[45dvh] min-w-0 overflow-auto rounded-m border border-edge bg-surface-0 p-4">
           {item ? <>
             <div className="mb-3 flex items-center justify-between gap-2 text-xs text-muted">
               <strong className="truncate text-ink">{item.kind === 'user' ? t('chat-you') : visible(name)}</strong>

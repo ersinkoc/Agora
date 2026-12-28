@@ -119,13 +119,13 @@ export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: {
             </div>
             {refused && <QuotaRefused refused={refused} />}
             {saved && !refused && <p role="status" className="m-0 text-caption text-muted">{t('project-quota-saved')}</p>}
-            {view && kept.share && <div className="grid gap-2 border-t border-line pt-4">
+            {view && kept.share && <div className="grid gap-2 border-t border-edge pt-4">
               <span className="font-medium">{t('quota-view-title')}</span>
               <ProjectQuotaViewSection key={kept.signedAt} access={view} projectId={projectId} />
             </div>}
           </>}
         </div>
-        <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
+        <div className="flex flex-wrap justify-end gap-2 border-t border-edge px-5 py-3">
           <Button ref={cancel} onClick={requestClose} disabled={busy}>{t(saved ? 'project-quota-done' : 'start-cancel')}</Button>
           {kept && <Button variant="primary" disabled={busy || !changed || wrong.length > 0 || tooMany} onClick={() => void save()} data-project-quota-save="">{t('project-quota-save')}</Button>}
         </div>

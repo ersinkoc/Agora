@@ -80,7 +80,7 @@ export function TerminalHistory({ source, away, ended }: { source: TerminalSourc
   return <section className="flex h-full min-h-0 min-w-0 flex-col gap-2 p-2" data-terminal-history="">
     <div className="flex flex-wrap items-center gap-2">
       <Icon name="history" /><h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('terminal-past')}</h3>
-      {!gone && <input type="search" className="min-w-0 flex-1 basis-40 rounded-s border border-line bg-surface-1 px-2 py-1 text-sm text-ink"
+      {!gone && <input type="search" className="min-w-0 flex-1 basis-40 rounded-s border border-input-line bg-input px-2 py-1 text-sm text-ink"
         aria-label={t('terminal-find')} placeholder={t('terminal-find')} value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} />}
       <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-label={t('terminal-past-refresh')} title={t('terminal-past-refresh')}
         disabled={kept || lines === 'loading' || away !== undefined} onClick={() => setRefresh(refresh + 1)}><Icon name="refresh" /></button>
@@ -95,7 +95,7 @@ export function TerminalHistory({ source, away, ended }: { source: TerminalSourc
         <span aria-live="polite">{pages.length - page} / {pages.length}</span>
         <button type="button" className="ide-chip pointer-coarse:min-h-11" disabled={!page} onClick={() => setPage(page - 1)}>{t('terminal-past-newer')}</button>
       </div>
-      <div key={page} tabIndex={0} dir="ltr" className="min-h-0 flex-1 overflow-auto rounded-m border border-line bg-surface-0 p-3 text-xs leading-relaxed">
+      <div key={page} tabIndex={0} dir="ltr" className="min-h-0 flex-1 overflow-auto rounded-m border border-edge bg-surface-0 p-3 text-xs leading-relaxed">
         {shown.history && <pre className="m-0 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">{visible(shown.history)}</pre>}
         {shown.final && <>
           <h4 className="my-1 text-xs text-muted normal-case tracking-normal">{t(screen?.alternate ? 'terminal-last-alternate' : 'terminal-last-screen')}</h4>

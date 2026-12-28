@@ -30,7 +30,7 @@
 .everyone-form, .everyone-message {
   border-radius: var(--radius-l);
   background: var(--surface-0);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
 }
 .everyone-message, .everyone-options {
   display: grid;
@@ -60,7 +60,7 @@
   max-width: 100%;
   padding: var(--space-1) var(--space-3);
   min-height: 1.875rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--pill);
   background: var(--surface-raised);
 }
@@ -86,7 +86,7 @@
 .everyone-delivery, .everyone-delivery label { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .everyone-delivery { justify-content: space-between; }
 .everyone-delivery input { accent-color: var(--accent); }
-.everyone-form footer { border-top: 1px solid var(--border); padding: var(--space-3) var(--space-4); }
+.everyone-form footer { border-top: 1px solid var(--edge); padding: var(--space-3) var(--space-4); }
 @container (max-width: 34rem) {
   .everyone-inner, .everyone-options, .everyone-message { padding: var(--space-3); }
   .everyone-dimension { grid-template-columns: minmax(0, 1fr); gap: 0; }

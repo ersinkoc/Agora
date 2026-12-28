@@ -87,7 +87,7 @@ export function GiveRow({ agent, depth, machines, onPick }: { agent: AgentTileMo
   const indent = depth === 0 ? '' : depth === 1 ? 'ms-5' : 'ms-10';
   return (
     <li className={indent} data-agent-id={agent.id}>
-      <button type="button" onClick={onPick} className="grid min-h-11 w-full min-w-0 gap-1 rounded-m border border-line bg-surface-1 px-3 py-2 text-start text-ink transition-colors duration-150 hover:border-line-strong hover:bg-surface-2">
+      <button type="button" onClick={onPick} className="grid min-h-11 w-full min-w-0 gap-1 rounded-m border border-edge bg-surface-1 px-3 py-2 text-start text-ink transition-colors duration-150 hover:border-line-strong hover:bg-surface-2">
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <strong className="min-w-0 break-words text-sm">{plain(agent.name, OWNER_MAX)}</strong>
           {startedAsReady(agent.id) && <Tag>{t('ready-helper')}</Tag>}
@@ -116,7 +116,7 @@ export function GiveConfirm({ task, agent, machines, busy, onSend, onBack }: { t
   );
   return (
     <div className="grid gap-3" data-give-step="confirm">
-      <dl className="m-0 grid gap-2 rounded-m border border-line bg-surface-1 p-3">
+      <dl className="m-0 grid gap-2 rounded-m border border-edge bg-surface-1 p-3">
         {row(t('give-field-task'), plain(task.title, TITLE_MAX) || t('board-task-untitled'))}
         {row(t('give-field-agent'), plain(agent.name, FULL))}
         {row(t('give-field-kind'), plain(agent.kind ?? '', FULL))}
@@ -349,7 +349,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
           <div className="flex min-w-0 items-center gap-3"><span aria-hidden className="kit-chip kit-tone-accent"><Icon name="board" className="size-4" /></span>
             <Dialog.Title className="m-0 min-w-0 break-words text-base font-semibold tracking-normal text-ink normal-case">{title}</Dialog.Title></div>
           {step.at === 'pick' && <>
-            <p id="give-task-title" dir="auto" className="m-0 break-words rounded-s border border-line bg-surface-0 p-2.5 text-sm text-ink">{plain(task.title, TITLE_MAX) || t('board-task-untitled')}</p>
+            <p id="give-task-title" dir="auto" className="m-0 break-words rounded-s border border-edge bg-surface-0 p-2.5 text-sm text-ink">{plain(task.title, TITLE_MAX) || t('board-task-untitled')}</p>
             {step.refusal && <p role="alert" data-give-refusal="" className="m-0 rounded-s border border-danger/60 p-2.5 text-sm text-ink">{t(step.refusal)}</p>}
             {/* ADR-0096: the Helper first (the default target), or what is missing for one; then the running agents; then any other agent. */}
             {helper && (installed === 'none' ? <HelperNone preset={helper} onAdd={addAgent} /> : <HelperCard preset={helper} onClick={() => setStep({ at: 'start', ready: helper })} />)}

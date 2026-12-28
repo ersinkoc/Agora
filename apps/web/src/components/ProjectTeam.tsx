@@ -45,7 +45,7 @@ function Member({ row, machines, act }: { row: TeamRow<AgentTileModel>; machines
   const [open, setOpen] = useState(false);
   const actionsId = useId();
   const machine = agent?.machine ?? visible(machines.get(member.identity.node) ?? member.identity.node);
-  return <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 first:border-t-0 first:pt-0"
+  return <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-edge pt-2 first:border-t-0 first:pt-0"
     data-team-member={`${member.identity.node}/${member.identity.agent}`} data-team-state={row.state}>
     {agent ? <StateAvatar agent={agent} /> : <Icon name="terminal" className="size-4 shrink-0 text-muted" />}
     <span className="grid min-w-32 flex-1 basis-32 gap-0.5">
@@ -176,7 +176,7 @@ function StartedMember({ row, machines, busy, give, forget }: { row: RoleStartRo
   const role = t(`team-role-${start.role}`);
   const node = start.agentKey.slice(0, Math.max(0, start.agentKey.indexOf('/')));
   const machine = agent?.machine ?? visible(machines.get(node) ?? node);
-  return <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 first:border-t-0 first:pt-0"
+  return <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-edge pt-2 first:border-t-0 first:pt-0"
     data-team-start={start.agentKey} data-team-start-state={state}>
     {agent ? <StateAvatar agent={agent} /> : <Icon name="plus" className="size-4 shrink-0 text-muted" />}
     <span className="grid min-w-32 flex-1 basis-32 gap-0.5">
@@ -282,7 +282,7 @@ export function GuideSection({ source, projectId, agents }: { source: SharedSour
     {without.length > 0 && <div className="grid min-w-0 gap-1.5" data-team-guide-no-skills="">
       <p className="m-0 text-xs text-ink">{t('team-guide-no-skills', { count: without.length, names: without.map((a) => visible(a.name)).join(', ') })}</p>
       <p className="m-0 text-xs text-muted">{t('team-guide-no-skills-route')}</p>
-      <code className="block select-all break-words rounded-s border border-line bg-surface-0 px-3 py-2 font-mono text-caption">{t('team-guide-no-skills-line')}</code>
+      <code className="block select-all break-words rounded-s border border-edge bg-surface-0 px-3 py-2 font-mono text-caption">{t('team-guide-no-skills-line')}</code>
     </div>}
     {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
     {(state !== 'current' || elsewhere) && <div className="flex flex-wrap justify-end gap-2">
@@ -327,7 +327,7 @@ function LeaderPermission({ state, grant, now, busy, canAllow, onAllow, onRemove
   startsOn?: readonly { id: string; name: string }[];
 }) {
   const kept = state === 'in-force' || state === 'expired';
-  return <div className="grid min-w-0 grid-cols-1 gap-1.5 border-t border-line pt-2" data-team-permission={state}>
+  return <div className="grid min-w-0 grid-cols-1 gap-1.5 border-t border-edge pt-2" data-team-permission={state}>
     <h4 className="m-0 text-xs font-medium text-muted">{t('team-permission-heading')}</h4>
     {state === 'none' && <p className="m-0 text-xs text-muted">{t('team-permission-none')}</p>}
     {state === 'other-run' && <p className="m-0 text-xs text-muted">{t('team-permission-other-run')}</p>}

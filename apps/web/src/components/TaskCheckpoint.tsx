@@ -135,7 +135,7 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
     {checkpoint ? <>
       <p className="m-0 text-sm text-muted">{t('board-checkpoint-by', { agent: visible(nameOf(checkpoint.holderAgentId ?? task.ownerId ?? '')),
         when: at(num(checkpoint.writtenAtMs), now) })}</p>
-      {checkpoint.summary && <blockquote dir="auto" className="m-0 whitespace-pre-wrap rounded-s border border-line bg-surface-1 px-3 py-2 text-body wrap-anywhere">
+      {checkpoint.summary && <blockquote dir="auto" className="m-0 whitespace-pre-wrap rounded-s border border-edge bg-surface-1 px-3 py-2 text-body wrap-anywhere">
         {visibleText(checkpoint.summary)}</blockquote>}
       <dl className="m-0 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-sm">
         {!!checkpoint.commits?.length && <>
@@ -165,12 +165,12 @@ export function CheckpointSection({ board, task, transfer, transferShared, onMov
       <Button size="sm" disabled={pending} onClick={() => { setOpen(true); setOpenClaim(claim); setProblem(undefined); setDone(undefined); attempt.current = undefined; }}>
         {t('handon-open')}</Button>
     </div>}
-    {handOn === 'offer' && open && checkpoint && <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
+    {handOn === 'offer' && open && checkpoint && <div className="grid gap-2 rounded-m border border-edge bg-surface-1 p-3">
       {targets.length === 0 ? <p className="m-0 text-sm">{writer
         ? t('handon-no-targets', { machine: visible(board.writer?.name ?? '') })
         : t('handon-no-targets-shared')}</p> : <>
         <label className="grid gap-1 text-sm font-medium">{t('handon-target')}
-          <select className="min-h-11 rounded-s border border-line bg-surface-0 px-2" value={chosen?.id ?? ''} disabled={pending}
+          <select className="min-h-11 rounded-s border border-input-line bg-input px-2" value={chosen?.id ?? ''} disabled={pending}
             onChange={event => { setTarget(event.target.value); attempt.current = undefined; }}>
             {/* t-5806: each agent's team role after its name (an option shows only text). */}
             {targets.map(agent => <option key={agent.id} value={agent.id}>{[writer ? visible(agent.name)

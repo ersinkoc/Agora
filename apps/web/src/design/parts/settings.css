@@ -1,12 +1,12 @@
 /* Settings: its cards and rows, themes, keys, packs, and the sign-in page. */
 @layer components {
-  .codebox { @apply rounded-m border border-line bg-surface-2 p-3 text-[0.8125rem]; }
-  .theme-panel { @apply grid gap-4 rounded-l border border-line bg-surface-0 p-4 text-ink; grid-template-columns: minmax(0, 1fr); }
+  .codebox { @apply rounded-m border border-edge bg-surface-2 p-3 text-[0.8125rem]; }
+  .theme-panel { @apply grid gap-4 rounded-l border border-edge bg-surface-0 p-4 text-ink; grid-template-columns: minmax(0, 1fr); }
 
   /* Sign-in: one card in the middle of surface-0. The brand mark and the title, the step with its command, the form, a divider, the
      passkey, and the language as a quiet select in the card's footer. */
   .signin { @apply grid min-h-dvh place-items-center bg-surface-0 px-4 py-10; }
-  .signin__card { @apply grid w-full min-w-0 max-w-sm gap-5 rounded-l border border-line bg-surface-1 p-6; }
+  .signin__card { @apply grid w-full min-w-0 max-w-sm gap-5 rounded-l border border-edge bg-surface-1 p-6; }
   /* A longer language at 320 px ("Sahibinden bu tarayıcıyı onaylamasını isteyin"): the card's full-width buttons wrap rather than widen
      the card past the screen; at their usual length they keep their height. */
   .signin__card .kit-btn.signin__wide { white-space: normal; height: auto; min-height: 2rem; padding-block: 0.25rem; text-align: center; }
@@ -22,7 +22,7 @@
   .signin__wide { @apply w-full; }
   .signin__or { @apply flex items-center gap-3 text-muted; font-size: var(--text-caption); }
   .signin__or::before, .signin__or::after { content: ''; @apply h-px flex-1 bg-line; }
-  .signin__foot { @apply flex items-center justify-center gap-1 border-t border-line pt-4; }
+  .signin__foot { @apply flex items-center justify-center gap-1 border-t border-edge pt-4; }
   .signin__foot select { @apply border-transparent bg-transparent text-muted hover:bg-surface-2 hover:text-ink; }
   .signin-wait { @apply grid gap-3; }
   .signin-wait__status { @apply m-0 flex items-center justify-center gap-2 text-ink; }
@@ -71,19 +71,19 @@
   .settings-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   .settings-more__chev { @apply flex-none transition-transform duration-150 rtl:-scale-x-100; }
   .settings-more[open] .settings-more__chev { @apply rotate-90; }
-  .settings-more__rows > * { @apply border-t border-line; }
+  .settings-more__rows > * { @apply border-t border-edge; }
   .settings-changed-dot { @apply ms-1.5 inline-block size-1.5 rounded-full bg-accent align-middle; }
   .settings-reset-dialog { grid-template-columns: minmax(0, 1fr); }
   .settings-reset-dialog > :is(.kit-dialog__body, .kit-dialog__actions) { grid-column: 1 / -1; }
   .settings-reset-list { @apply my-2 list-disc ps-5 text-ink; font-size: var(--text-body); }
   .set-card__block { @apply grid gap-2 px-4 py-3; }
   .set-card .codebox { @apply font-mono; font-size: var(--text-caption); }
-  .set-value { @apply rounded-s border border-line bg-surface-0 px-2.5 py-1; font-size: var(--text-body); }
+  .set-value { @apply rounded-s border border-edge bg-surface-0 px-2.5 py-1; font-size: var(--text-body); }
   .set-print { @apply tracking-wide; font-size: var(--text-title); }
   /* A form with its labels in one column and its fields in the next, lined up; one column on a narrow card. */
   .set-form { @apply m-0 grid; }
   .set-form__row { @apply grid items-center gap-x-4 gap-y-1.5 px-4 py-2.5; grid-template-columns: minmax(8rem, 12.5rem) minmax(0, 20rem); }
-  .set-form__row + .set-form__row { @apply border-t border-line; }
+  .set-form__row + .set-form__row { @apply border-t border-edge; }
   .set-form__label { font-weight: 550; }
   .set-form__row input { @apply w-full min-w-0 bg-surface-0 py-1.5; }
   .set-form__row textarea { @apply w-full min-w-0 resize-y rounded-s border border-input-line bg-surface-0 px-3 py-1.5 font-mono text-input-ink; font-size: var(--text-caption); }
@@ -102,7 +102,7 @@
   .set-card .kit-setting__control select { @apply bg-surface-0 py-1.5; min-height: 1.5rem; }
   /* A list inside a card: a system tile, a name with a caption, its facts and actions at the end. */
   .set-list { @apply m-0 grid list-none p-0; }
-  .set-list > li + li { @apply border-t border-line; }
+  .set-list > li + li { @apply border-t border-edge; }
   .set-item { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-ink; }
   a.set-item { @apply no-underline transition-colors duration-150 hover:bg-surface-2; }
   .set-item__main { @apply grid min-w-0 flex-1 gap-0.5; flex-basis: 10rem; }
@@ -143,7 +143,7 @@
   /* Agents: a grid of kind cards; one that is not installed is dashed and quieter (its words stay readable). */
   .set-kinds-wrap { @apply grid gap-3 px-4 pb-4 pt-3; }
   .set-kinds { @apply m-0 grid list-none items-start gap-2 p-0; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
-  .set-kind { @apply min-w-0 rounded-s border border-line bg-surface-0; }
+  .set-kind { @apply min-w-0 rounded-s border border-edge bg-surface-0; }
   .set-kinds-add, .set-kinds-group { @apply grid gap-2 pt-1; }
   .set-kinds-add__head { @apply grid gap-0.5; }
   .set-kinds-add__title { @apply m-0 flex items-center gap-2 font-semibold; font-size: var(--text-body); }
@@ -166,7 +166,7 @@
   .set-kind__caption { @apply truncate text-muted; font-size: var(--text-caption); }
   .set-kind__chev { @apply text-muted transition-transform duration-150 rtl:-scale-x-100; }
   .set-kind details[open] .set-kind__chev { @apply rotate-90; }
-  .set-kind__more { @apply grid gap-2 border-t border-line px-2.5 pb-2.5 pt-2; }
+  .set-kind__more { @apply grid gap-2 border-t border-edge px-2.5 pb-2.5 pt-2; }
   /* The bolt sits at a card's end: its tooltip opens toward the start, so it stays on the page. */
   .set-kind .kit-tip { inset-inline-start: auto; inset-inline-end: 0; }
   .set-risk { @apply inline-grid size-5 flex-none place-items-center rounded-xs; color: var(--danger); background: var(--tint-danger); }

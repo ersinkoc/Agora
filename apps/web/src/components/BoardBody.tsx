@@ -320,7 +320,7 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, onOpe
             return <section key={lane.id} aria-label={visible(laneName(lane))} data-lane-frame="" data-folded=""
               data-column={lane.by === 'column' ? lane.column : undefined}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
-              style={laneStyle(true, undefined)} className={`flex min-h-0 flex-col rounded-m border border-line ${dropping}`}>
+              style={laneStyle(true, undefined)} className={`flex min-h-0 flex-col rounded-m border border-edge ${dropping}`}>
               <FoldedLane name={visible(laneName(lane))} count={lane.total} icon={look.icon} tone={look.tone} onUnfold={() => setLanePref(lane.id, { ...pref, fold: false })} />
             </section>;
           }
@@ -330,7 +330,7 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, onOpe
               data-column={lane.by === 'column' ? lane.column : undefined} data-lane-frame={tabLane || !framed ? undefined : ''}
               data-lane={lane.by === 'agent' ? lane.agent || '-' : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
               style={tabLane || !framed ? undefined : laneStyle(false, pref?.width)}
-              className={`flex min-h-0 ${tabLane ? 'min-w-0' : 'relative min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-line p-2 ${!tabLane && !framed ? 'flex-[1_0_16rem]' : ''} ${dropping}`}>
+              className={`flex min-h-0 ${tabLane ? 'min-w-0' : 'relative min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-edge p-2 ${!tabLane && !framed ? 'flex-[1_0_16rem]' : ''} ${dropping}`}>
               {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} onAdd={lane.by === 'column' && lane.column === 'todo' ? addTodo : undefined}
                 action={lane === reviewLane ? batch.head : undefined} onFold={framed ? () => setLanePref(lane.id, { ...pref, fold: true }) : undefined} />}
               {!tabLane && framed && <LaneEdge name={visible(laneName(lane))} width={pref?.width} onWidth={(width) => setLanePref(lane.id, { ...pref, width })} />}

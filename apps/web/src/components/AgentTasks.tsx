@@ -150,7 +150,7 @@ export function AgentTasksDialog({ onClose, ...view }: { agent: AgentTileModel; 
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content ref={content} aria-describedby={undefined} data-agent-tasks-dialog="" onEscapeKeyDown={(e) => { if (belowAnotherDialog(content.current)) e.preventDefault(); }} onKeyDown={(e) => { if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) e.stopPropagation(); }}
         className="fixed inset-2 z-50 flex flex-col overflow-hidden rounded-l border border-line bg-surface-1 shadow-card">
-        <header className="flex flex-none items-center justify-between gap-3 border-b border-line px-4 py-2.5">
+        <header className="flex flex-none items-center justify-between gap-3 border-b border-edge px-4 py-2.5">
           <Dialog.Title className="m-0 min-w-0 truncate text-base font-semibold tracking-normal text-ink normal-case">{t('agent-tasks-title', { name: visible(view.agent.name) })}</Dialog.Title>
           <Dialog.Close className="button">{t('diff-close')}</Dialog.Close>
         </header>

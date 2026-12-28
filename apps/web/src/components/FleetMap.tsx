@@ -355,14 +355,14 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
       </div>}
       {!empty && <MapLegend />}
       {(quietProjects.length > 0 || removedProjects.length > 0 || removal.line) && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface-1 px-3 py-1.5 text-xs" data-map-projects-bar="">
+        <div className="flex flex-wrap items-center gap-2 border-t border-edge bg-surface-1 px-3 py-1.5 text-xs" data-map-projects-bar="">
           {removal.line}
           {quietProjects.length > 0 && <>
             <button type="button" className="ide-chip" aria-expanded={quietOpen} data-map-quiet-toggle="" onClick={() => setQuietOpen((v) => !v)}>
               {t('shell-board-quiet')} ({quietProjects.length})
             </button>
             {quietOpen && quietProjects.map((p) => (
-              <span key={p.id} className="inline-flex items-center gap-1 rounded-s border border-line bg-surface-0 px-2 py-0.5" data-map-quiet={p.id}>
+              <span key={p.id} className="inline-flex items-center gap-1 rounded-s border border-edge bg-surface-0 px-2 py-0.5" data-map-quiet={p.id}>
                 <span className="truncate">{visible(p.name)}</span>
                 <button type="button" className="ide-chip text-ink" onClick={() => removal.ask({ key: p.id, name: p.name })}>{t('project-remove')}</button>
               </span>
@@ -373,7 +373,7 @@ export function FleetMap({ machines, fleet, messages, boards = NO_BOARDS, locati
               {t('shell-board-removed')} ({removedProjects.length})
             </button>
             {removedOpen && removedProjects.map((p) => (
-              <span key={p.id} className="inline-flex items-center gap-1 rounded-s border border-line bg-surface-0 px-2 py-0.5" data-map-removed={p.id}>
+              <span key={p.id} className="inline-flex items-center gap-1 rounded-s border border-edge bg-surface-0 px-2 py-0.5" data-map-removed={p.id}>
                 <span className="truncate text-muted">{visible(p.name)}</span>
                 <button type="button" className="ide-chip text-ink" onClick={() => putBackProject(p.id, p.name)}
                   aria-label={t('project-put-back-named', { name: visible(p.name) })}>{t('project-put-back')}</button>

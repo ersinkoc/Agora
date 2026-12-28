@@ -42,7 +42,7 @@
 .info-cells [data-chip-strip] { align-items: stretch; gap: 0; }
 .info-cells :is([data-chip-slot], [data-chip-more], [data-chip-more] > *) { height: 100%; }
 .info-cells :is(button, [tabindex]):focus-visible { outline-offset: -2px; }
-.agent-screen { margin: var(--space-2); border: var(--line-width, 1px) solid var(--border); border-radius: var(--radius-m);
+.agent-screen { margin: var(--space-2); border: var(--line-width, 1px) solid var(--edge); border-radius: var(--radius-m);
   background: var(--terminal-background, var(--surface-0)); }
 @container pane-body (max-height: 30rem) {
   .agent-screen { margin: 0; border: 0; border-radius: 0; }

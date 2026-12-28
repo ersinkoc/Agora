@@ -255,6 +255,13 @@ describe('theme tokens', () => {
     const today = baseTokens('light');
     expect(drawnTokens(old)).toEqual(today);
     expect(old['radius-l']).toBe('20px');
+    // The two starter themes with corners a quarter larger: a theme made from one kept its old four, and is drawn in its new ones.
+    const quarter = { ...old, 'radius-xs': '10px', 'radius-s': '14px', 'radius-m': '16px', 'radius-l': '24px' };
+    for (const id of ['large-text', 'sand']) {
+      const now = BUILT_IN.find((b) => b.id === id)!.tokens;
+      for (const r of ['radius-xs', 'radius-s', 'radius-m', 'radius-l'] as const) expect(drawnTokens(quarter)[r], `${id} ${r}`).toBe(now[r]);
+    }
+    expect(drawnTokens({ ...quarter, 'radius-m': '14px' })['radius-l']).toBe('24px');
     for (const own of [{ ...old, 'radius-l': '18px' }, { ...old, 'radius-xs': '0px' }, BUILT_IN.find((b) => b.id === 'sand')!.tokens]) expect(drawnTokens(own)).toBe(own);
     const set = new Map<string, string>();
     const root = { style: { setProperty: (k: string, v: string) => { set.set(k, v); }, removeProperty: (k: string) => set.delete(k) }, dataset: {} as Record<string, string | undefined> };
