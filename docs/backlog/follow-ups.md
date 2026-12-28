@@ -10,10 +10,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Show all on a large diff can still pass 100 ms under load** (t-15908, t-16092, 2026-12-28; AERO, 20,000 rows, 12 CPU workers, five runs
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
-- **Two chat rows of the reachable walk can time out behind an approval window** (2026-12-27, seen once in two whole walks on blackview).
-  `agent.chat-image-limit` and `agent.chat-send-again` both failed with `locator.click: Timeout 8000ms exceeded`; the picture of the
-  first shows "fake-adapter · mint wants to run a command" over the chat, asked for in an earlier row. Alone, and in the next whole walk
-  (311 of 311), both were reached. If it comes again, look at which row leaves the request open.
 - **A lone pane's head has free room beside the avatar at 340 to 360 px** (2026-12-28, t-15999's mend). Below 22rem the agent's name
   gives way to the avatar, and about 80 px stay empty. For the new look: use them, for a short name or larger buttons.
 - **A check still pauses after a handoff to another machine** (t-15843, **decision**: ADR-0169 Amendment K, proposed).

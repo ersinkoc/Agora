@@ -58,6 +58,7 @@ try {
   } });
   const { origin, errors, proj, run } = stack;
   let { page } = stack;
+  const desktop = page.context();
   page.setDefaultTimeout(8000);
   let projectId;
   let machineId, ended;
@@ -215,17 +216,50 @@ try {
     await page.waitForFunction(() => !(history.state ?? {}).agoraSheet, null, { timeout: 6000 });
   };
 
+  // The fake agent's "ask" outlives a route change. Escape only defers it. Return to
+  // the agent that asked, deny its fixture request and wait for the turn to finish.
+  const denyRequest = async (hash) => {
+    const id = decodeURIComponent(hash).split('/').pop();
+    if (!/^agent-[0-9]+$/.test(id)) throw new Error('missing fixture agent');
+    // The touch context is signed in but cannot answer. Use the original trusted test
+    // browser for this decision, just as for opening the device removal question.
+    const owner = await desktop.newPage();
+    try {
+      owner.setDefaultTimeout(8000);
+      collectPageErrors(owner, errors);
+      await owner.goto(`${origin}/${hash}`);
+      const card = owner.locator('[data-pinned-request]');
+      await card.waitFor();
+      if (await owner.locator('.attention-card').isVisible()) await owner.keyboard.press('Escape');
+      await card.getByRole('button', { name: 'Deny', exact: true }).click();
+      await card.waitFor({ state: 'hidden' });
+    } finally { await owner.close(); }
+    // The node can still be blocked when the card goes away.
+    const end = Date.now() + 8000;
+    do {
+      const row = run(['agent', 'list']).split('\n').find(line => line.startsWith(id + '\t'));
+      const [, , state, running] = row?.split('\t') ?? [];
+      if (running === 'running' && (state === 'idle' || state === 'done')) return;
+      await page.waitForTimeout(100);
+    } while (Date.now() < end);
+    throw new Error(id + ' did not finish the request');
+  };
+
   const walk = async (entries, label, pageErrors = errors) => {
     for (const e of entries) {
       if (only && !e.id.startsWith(only)) continue;
       const before = pageErrors.length;
       let ok = true;
       let why = '';
+      let request;
       const beforeSize = page.viewportSize();
       try {
         await closeOverlays();
         if (e.landscape) await page.setViewportSize({ width: 844, height: 390 });
-        for (const s of e.steps) await step(s);
+        for (const s of e.steps) {
+          await step(s);
+          if (s.fill && s.text === 'ask') request = new URL(page.url()).hash;
+        }
         if (e.expect) {
           ok = await page.locator(e.expect).first().waitFor({ state: 'visible', timeout: e.wait ?? 6000 }).then(() => true, () => false);
           if (!ok) why = `"${e.expect}" is not shown`;
@@ -249,6 +283,14 @@ try {
       } catch (err) {
         ok = false;
         why = String(err?.message ?? err).split('\n')[0];
+      }
+      // Even if an expectation failed, do not leave the next row a pending decision.
+      if (request) {
+        try { await denyRequest(request); }
+        catch (err) {
+          ok = false;
+          why += (why ? '; ' : '') + 'request left open at ' + request + ': ' + String(err.message).split('\n')[0];
+        }
       }
       if (e.landscape) await page.setViewportSize(beforeSize);
       const newErrors = pageErrors.slice(before);
@@ -320,7 +362,6 @@ try {
   // Playwright's context options (`hasTouch`) instead of a CDP call, so the whole list runs under WebKit (E2E_ENGINE=webkit, the desktop
   // app's engine on macOS) as under Chromium. Both engines then match `(pointer: coarse)` and `(hover: none)` and give touch events, which
   // is what the app reads (not maxTouchPoints). The desktop window is closed first, so one window is open at a time, as before.
-  const desktop = page.context();
   const phone = await desktop.browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true,
     storageState: await desktop.storageState() });
   await page.close();
