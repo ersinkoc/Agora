@@ -5,8 +5,8 @@ work today. This page says what a card shows, and what happens when the same log
 
 ## Where to look
 
-Open **Usage** in the navigation bar or the **Usage** tab in the right panel. On a phone, choose **More → Usage**.
-In `agora tui`, the Usage panel shows the same readings.
+- **Window:** open **Usage** in the navigation bar or the **Usage** tab in the right panel. On a phone, choose **More → Usage**.
+- **Terminal client:** the Usage panel of `agora tui` shows the same readings.
 
 At the top of **All plans**, **Closest to the limit** shows the online plan with the highest current percentage,
 which window it applies to and when it resets. Plans without a fresh reading stay out of this summary.
