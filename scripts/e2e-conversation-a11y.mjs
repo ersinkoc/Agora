@@ -28,11 +28,10 @@ function fixture() {
   });
 }
 
-// ba6699a67. Only the two scrolling blocks and the steps summaries in the long fixture.
+// ba6699a67. Only the two scrolling blocks in the long fixture.
 // A new target for the same rule is still a failure. Drop a rule as soon as its last case passes.
 const known = new Map([
   ['scrollable-region-focusable', /^\.(?:overflow-x-auto|max-h-96)$/],
-  ['label-content-name-mismatch', /group-open.*steps/],
 ]);
 const seen = new Map();
 function classify(error, label, hasAnswer) {
@@ -152,8 +151,9 @@ try {
     for (const sel of ['table', 'blockquote', 'li', 'pre', '[data-status=failed]', '[data-diff-path]'])
       await log.locator(sel).first().waitFor({ state: 'attached' });
     assert.ok((await log.locator('[data-diff-path]').first().getAttribute('data-diff-path')).length > 180);
-    for (const summary of await log.locator('[data-steps]:not([open]) > summary').all()) await summary.click();
-    for (const summary of await log.locator('details:not([open])[data-status=failed] > summary, details:not([open])[data-diff-path] > summary').all()) await summary.click();
+    // An opened one leaves the list, so always the first that is still closed.
+    for (const closed of ['[data-steps]:not([open]) > summary', 'details:not([open])[data-status=failed] > summary, details:not([open])[data-diff-path] > summary'])
+      for (let left = 20; await log.locator(closed).count(); left--) { assert.ok(left, 'does not open: ' + closed); await log.locator(closed).first().click(); }
     await log.locator('[data-status=failed]').first().waitFor();
     await log.locator('[data-diff-path][open]').first().waitFor();
     assert.ok(await log.evaluate(el => el.scrollHeight > el.clientHeight), 'long log');

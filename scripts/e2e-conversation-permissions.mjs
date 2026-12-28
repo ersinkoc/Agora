@@ -134,6 +134,13 @@ try {
   say(guide, 'plan');
   await page.locator('[data-plan]').first().waitFor();
   await settled(guide);
+  // Short turns until the plan's card has left the log, so that the strip stands for it in every layout.
+  const planOut = () => page.locator('[data-plan]').first().evaluate(el => el.getBoundingClientRect().bottom < el.closest('[role=log]').getBoundingClientRect().top);
+  for (let i = 0; !await planOut(); i++) {
+    assert.ok(i < 12, 'the plan stays in sight');
+    say(guide, 'hello');
+    await settled(guide);
+  }
   for (const [lang, text] of Object.entries(words)) {
     for (const width of [1440, 476, 390, 'pane']) {
       const phone = width === 476 || width === 390;
