@@ -8,9 +8,14 @@
 </head>
 <body>
   <div class="drag" data-tauri-drag-region></div>
-  <main>
-    <h1 data-t="title"></h1>
-    <p data-t="intro"></p>
+  <main class="connect">
+    <header>
+      <svg class="mark" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 19 12 5l7 14M8.4 14.5h7.2" />
+      </svg>
+      <h1 data-t="title"></h1>
+      <p data-t="intro"></p>
+    </header>
     <form id="form">
       <label><span data-t="address"></span><input id="hub" placeholder="hub.example.com:7443" autocomplete="off" spellcheck="false" required></label>
       <div class="certificate-heading">

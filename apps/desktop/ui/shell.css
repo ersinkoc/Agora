@@ -14,7 +14,9 @@
   --accent: #8c7dff;
   --on-accent: #0b0a1a;
   --danger: #f87171;
+  --radius-xs: 4px;
   --radius-s: 6px;
+  --radius-m: 8px;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
@@ -79,3 +81,63 @@ button:disabled { opacity: .6; cursor: default; }
 .field-menu button { text-align: start; color: var(--text); background: transparent; padding: .25rem .625rem; }
 .field-menu button:hover:not(:disabled), .field-menu button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .field-menu button:disabled { color: var(--text-muted); cursor: default; }
+
+
+/* The connection form shares its palette and controls with the flow permission window, but not its layout. */
+.connect {
+  max-width: 38rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .875rem;
+  padding-block: max(3rem, var(--agora-title-bar-height, 0px)) 1.5rem;
+  overflow-wrap: anywhere;
+}
+.connect header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: .875rem;
+  margin: 0 .25rem .5rem;
+}
+.connect .mark {
+  grid-row: span 2;
+  width: 3rem;
+  padding: .5rem;
+  color: var(--on-accent);
+  background: var(--accent);
+  border-radius: var(--radius-m);
+}
+.connect h1 { line-height: 1.3; letter-spacing: -.025em; font-weight: 650; }
+.connect header p { font-size: .875rem; color: var(--text-muted); }
+#form { min-width: 0; padding: 1.375rem; background: var(--surface-1); border-radius: var(--radius-m); }
+#form label { font-weight: 550; color: var(--text); gap: .5rem; }
+#hub, #ca, #print {
+  min-width: 0;
+  width: 100%;
+  border-color: var(--border);
+  background: var(--surface-0);
+  border-radius: var(--radius-xs);
+  line-height: 1.5;
+}
+#hub, #ca { padding: .625rem .75rem; font-weight: 400; }
+#hub::placeholder, #ca::placeholder { color: var(--text-muted); opacity: 1; }
+#ca { font: .8125rem/1.5 var(--font-mono); resize: vertical; }
+#form .certificate-heading { margin-bottom: .5rem; }
+.connect button { border-radius: var(--radius-xs); font-size: .875rem; font-weight: 550; }
+#discover { background: var(--surface-2); border-color: transparent; padding: .375rem .75rem; }
+#ca-help, #discover-status { font-size: .8125rem; line-height: 1.55; }
+#note, #confirm, #certificate-changed, #error, #other { font-size: .875rem; }
+#note, #certificate-changed, #error, #other { padding: .75rem; background: var(--surface-2); border-radius: var(--radius-xs); }
+#print { margin-block: .75rem; padding: .875rem; }
+#print-value { margin-inline: auto; line-height: 1.7; }
+#confirm-fetched { margin: .875rem 0 0; }
+#fingerprint-confirmed { flex: none; width: 1rem; height: 1rem; margin-top: .125rem; accent-color: var(--accent); }
+#go { margin-top: .875rem; width: 100%; padding: .6875rem 1rem; }
+.connect button:enabled:hover { filter: brightness(1.08); }
+@media (max-width: 32rem), (max-height: 38rem) {
+  .connect { padding-block-start: max(1.25rem, calc(var(--agora-title-bar-height, 0px) + .75rem)); gap: .5rem; }
+  #form { padding: 1rem; }
+}
+#go:disabled { opacity: 1; background: var(--surface-2); color: var(--text-muted); }
+@media (prefers-color-scheme: light) {
+  #hub, #ca { border-color: color-mix(in srgb, var(--border) 60%, var(--text-muted)); }
+}
