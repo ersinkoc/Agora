@@ -120,7 +120,8 @@ try {
     await page.locator('[data-board-task-dialog]').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('[data-board-task-dialog]').waitFor({ state: 'detached' });
-    assert.equal(await title.evaluate(el => el === document.activeElement), true);
+    // The dialog's library gives the focus back in a task of its own, right after the dialog has left the page.
+    await page.waitForFunction(() => document.activeElement?.matches('[data-column=doing] [data-task-select]'), null, { timeout: 2000 });
   }
   await col('backlog').getByRole('button', { name: 'Details for Write the release notes', exact: true }).click();
   await page.locator('[data-board-task-dialog]').waitFor();

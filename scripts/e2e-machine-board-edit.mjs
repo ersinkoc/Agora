@@ -127,6 +127,9 @@ try {
   await openBoard();
   check(await until(async () => (await page.locator('[data-column="todo"]').count()) > 0, 30000), 'desk\'s board shows To do (desk takes the owner\'s edits)');
   await card(first).waitFor({ timeout: 30000 });
+  // Blocked starts as a strip with its count (t-16326): opened, it shows its card.
+  await page.locator('[data-column="blocked"] [data-lane-unfold]').click();
+  await card(second).waitFor();
   check(await columnOf(second) === 'blocked', `the second card shows as Blocked: it waits on the first (${await columnOf(second)})`);
   const labels = await menuLabels(first);
   await page.locator('[role=menu]').waitFor({ state: 'detached' });
@@ -211,6 +214,8 @@ try {
   check(!!fifth && await until(async () => (await columnOf(fifth)) === 'backlog'), `the agent adds an open fifth card (${fifth})`);
   const askedDone = await finishFromMenu(fifth, 'Done', 'Mark done');
   check(/Mark this task done yourself\?/.test(askedDone), `Mark done is asked in the details (${askedDone.slice(0, 120)})`);
+  // Done starts as a strip as well.
+  await page.locator('[data-column="done"] [data-lane-unfold]').click();
   check(await until(async () => (await columnOf(fifth)) === 'done'), 'the owner marks the open card done: desk moves it to Done');
   await shoot('finished');
 
