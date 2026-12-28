@@ -1,0 +1,1 @@
+- For a project that is on one machine, a task's details now say that its description is kept there and cannot be shown here yet. Before, they said that the details could not be loaded and offered Try again, which could not help. The task's menu no longer offers Move to › Backlog there, because it never did anything.

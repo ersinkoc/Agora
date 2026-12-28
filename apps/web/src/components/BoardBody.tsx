@@ -179,7 +179,9 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, order
     // t-6432: on a machine's own board too, where that machine takes them (`board.finish.v1`, t-6360: its `finish` is the window's
     // only there).
     const finishes = recorded && (!!board.shared || !!board.writer) && !!api?.finish && !board.frozen;
-    return { give: canGive && !board.frozen, 'take-back': recorded && !!api?.takeBack && !board.frozen,
+    // t-16645: a board that is neither shared nor a machine's own is one machine's agents' alone: the hub lists its cards and holds no
+    // claim to take back. The details offer it still, once they have read a claim.
+    return { give: canGive && !board.frozen, 'take-back': recorded && (!!board.shared || !!board.writer) && !!api?.takeBack && !board.frozen,
       return: review, accept: review, place: shapes && inOrder, stage: shapes && todo, reopen: shapes && todo,
       'mark-done': finishes, 'send-to-review': finishes && !!board.reviewEnabled };
   };

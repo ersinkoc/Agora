@@ -37,6 +37,9 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   time with **Show more** at the end of its scroll, which adds 50 (`scripts/e2e-board-scroll.mjs` measures it at 1440, 1024 and a phone). Each card shows its whole plain-text title, cut
   at 120 characters (t-4357), and gives the full title on hover. A press on the title or the card opens the task's details and outlines the card; on a
   board without details it selects the card, and Enter or Space on the title moves focus into its actions.
+- **A project on one machine** (t-16645): its agents' board is that machine's alone, and the hub lists its cards without their words. The
+  details show the card, its holder and its state, and say that the description is kept there and cannot be shown here yet, with nothing to
+  try again; Move to › Backlog is not offered. Giving a task works as on any board ([ADR-0206](../adr/0206-which-board-can-read-a-task.md)).
 - A board with no tasks says so ("No tasks yet") and how a task gets onto it (t-5393). A machine's own board (the project is on that
   machine only, ADR-0039) is written there, so this window cannot add to it: it says that the agents on that machine add the
   project's tasks and to ask one of them for a task. A shared board says that agents' tasks appear there, beside **Add task** where this window may add.

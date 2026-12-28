@@ -77,7 +77,7 @@ describe('a board card', () => {
 
 describe("a board card's Move to", () => {
   const claimed = { id: 't1', taskId: 't-7', title: 'Fix it', status: 'claimed', owner: 'Ada', ownerId: 'n/a' } as unknown as BoardTaskModel;
-  const boardOf = (task: BoardTaskModel, more: Partial<BoardModel> = {}): BoardModel => ({ projectId: 'p', project: 'proj', folders: [], tasks: [task], leases: [], ...more });
+  const boardOf = (task: BoardTaskModel, more: Partial<BoardModel> = {}): BoardModel => ({ projectId: 'p', project: 'proj', shared: true, folders: [], tasks: [task], leases: [], ...more });
   const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
   const drawEdit = (board: BoardModel, api: BoardEditApi) => act(() => root.render(
     <BoardEditContext.Provider value={api}><BoardColumns board={board} /><ContextMenuHost /></BoardEditContext.Provider>));
@@ -217,6 +217,13 @@ describe("a board card's Move to", () => {
     // A machine that does not take a finish offers neither.
     act(() => closeContextMenu());
     drawEdit(own(open, { reviewEnabled: true }), { machine: (id: string) => (id === 'n1' ? { read } : undefined) } as unknown as BoardEditApi);
+    rightClick(card());
+    expect(names()).not.toContain('Move to');
+  });
+
+  // t-16645: the hub holds no claim of a card that only its machine's agents keep, so a take back asked there could never be sent.
+  it('offers no take back for a project on one machine, whose board the hub does not hold', () => {
+    drawEdit(boardOf(claimed, { shared: undefined }), { read: vi.fn(), takeBack: vi.fn() } as unknown as BoardEditApi);
     rightClick(card());
     expect(names()).not.toContain('Move to');
   });

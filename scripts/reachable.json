@@ -130,6 +130,7 @@
     {"id": "project.board.task-number", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "main [data-board-lanes] [data-task-number]"}], "expect": "main [data-board-lanes] [data-task-number][aria-label*='opied']"},
     {"id": "project.board.task-menu", "steps": [{"hash": "#/projects/{project}/tasks"}, {"rightClick": "main [data-board-lanes] [data-task-id]"}], "expect": "[role=menu] [role=menuitem]:has-text('Copy task id')"},
     {"id": "project.board.task-menu.details", "steps": [{"hash": "#/projects/{project}/tasks"}, {"rightClick": "main [data-board-lanes] [data-task-id]"}], "expect": "[role=menu] [role=menuitem]:has-text('Details')"},
+    {"id": "project.board.task-kept-on-machine", "steps": [{"hash": "#/projects/{project}/tasks"}, {"rightClick": "main [data-board-lanes] [data-task-id]"}, {"click": "[role=menuitem]:has-text('Details')"}], "expect": "[data-board-task-dialog] [data-task-kept]"},
     {"id": "project.board.task-menu.give", "steps": [{"hash": "#/projects/{project}/tasks"}, {"rightClick": "main [data-board-lanes] [data-task-id]"}], "expect": "[role=menu] [role=menuitem]:has-text('Give to an agent')"},
     {"id": "project.board.task-menu.move", "steps": [{"hash": "#/projects/{project}/tasks"}, {"rightClick": "main [data-board-lanes] [data-task-id]"}], "expect": "[role=menu] [role=menuitem]:has-text('Move to')"},
     {"id": "project.address.tasks", "steps": [{"hash": "#/projects/{project}/tasks"}], "expect": "main [data-project-view=\"columns\"][aria-current=\"page\"]"},

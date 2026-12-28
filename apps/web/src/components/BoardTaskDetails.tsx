@@ -470,6 +470,9 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
   // A claimed task's claim as read: what Take back and a person's finish name.
   const held = task.status === 'claimed' && revision != null && revision.toString() !== '0';
   const canTakeBack = !!takeBack && held;
+  // t-16645: the project is on one machine and its agents' board is that machine's alone: the hub lists the card without its words, so
+  // asking again cannot help (ADR-0206).
+  const keptOnMachine = listed && !board.shared && !board.writer && !!state && 'error' in state && state.error === 'refusal-task-gone';
   const ownerId = task.ownerId;
   // ADR-0163 Amendment A: an open task needs no claim; a claimed one is moved at the claim read, which ends it as Take back does.
   // t-6432: the claim read is enough, so a machine's own board, which has no Take back from the window, finishes a claimed task too.
@@ -543,8 +546,10 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
       {listed && <Tag>{t(`board-col-${columnOf(task, !!(board.shared || board.writer) && !!api.stage)}`)}</Tag>}
       {listed && task.status === 'done' && (task.owner || task.ownerHidden) &&
         <bdi className="text-sm wrap-anywhere">{task.owner ? visible(task.owner) : t('board-owner-elsewhere')}</bdi>}
-      <p role="alert" className="m-0 text-sm text-danger">{listed && state.error === 'refusal-task-gone' ? t('board-task-read-failed') : boardText(state.error)}</p>
-      <Button size="sm" onClick={() => setRetry(value => value + 1)}>{t('board-task-retry')}</Button>
+      {keptOnMachine ? <p role="status" className="m-0 text-sm text-muted" data-task-kept="">{t('board-task-kept-on-machine')}</p> : <>
+        <p role="alert" className="m-0 text-sm text-danger">{listed && state.error === 'refusal-task-gone' ? t('board-task-read-failed') : boardText(state.error)}</p>
+        <Button size="sm" onClick={() => setRetry(value => value + 1)}>{t('board-task-retry')}</Button>
+      </>}
     </div>}
     {detail && <>
       {detail.detail && <p dir="auto" className="m-0 whitespace-pre-wrap text-body wrap-anywhere"><TaskRefText text={detail.detail} shown={visibleText} project={board.projectId} /></p>}

@@ -5169,6 +5169,7 @@ board-task-claim-changed = The assignment changed. Check the current task before
 board-task-retry = Try again
 board-task-read-rate = { refused-rate } { refused-try-again }
 board-task-read-failed = Could not load task details.
+board-task-kept-on-machine = This project is on one machine. The task’s description is kept there and cannot be shown here yet.
 board-task-loading = Reading task…
 board-task-move-up = Move up
 board-task-move-down = Move down

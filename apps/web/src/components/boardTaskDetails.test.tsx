@@ -610,7 +610,7 @@ it('leaves no late failure of one person to the next after the drafts were forgo
 
 it('keeps the listed assignment visible when the detail reader cannot find the task', async () => {
   const read = vi.fn().mockRejectedValueOnce({ code: 'task.not_found' }).mockResolvedValue({ detail: 'Recovered' });
-  render(board([task('t-1', { status: 'claimed', owner: 'Violet' })], { shared: undefined }), { read });
+  render(board([task('t-1', { status: 'claimed', owner: 'Violet' })]), { read });
   await click('Details for Task t-1');
   const dialog = document.querySelector('[data-board-task-dialog]')!;
   expect(dialog.textContent).toContain('Task t-1');
@@ -620,6 +620,31 @@ it('keeps the listed assignment visible when the detail reader cannot find the t
   await click(t('board-task-retry'));
   expect(dialog.textContent).toContain('Recovered');
   expect(dialog.querySelector('[role=alert]')).toBeNull();
+});
+
+// t-16645: a project on one machine, whose agents' board only that machine holds: the hub lists the card and has no words of it.
+it.each(['en', 'tr'] as const)('says that a project on one machine keeps its task there, with nothing to try again, in %s', async language => {
+  await setLanguage(language);
+  try {
+    const read = vi.fn(async () => { throw { code: 'task.not_found' }; });
+    render(board([task('t-1', { status: 'claimed', owner: 'Violet' })], { shared: undefined }), { read });
+    await click(t('board-task-details-for', { title: 'Task t-1' }));
+    const dialog = document.querySelector('[data-board-task-dialog]')!;
+    expect(dialog.querySelector('[data-task-kept]')?.textContent).toBe(t('board-task-kept-on-machine'));
+    expect(dialog.textContent).toContain('Violet');
+    expect(dialog.querySelector('[role=alert]')).toBeNull();
+    expect([...dialog.querySelectorAll('button')].map(b => b.textContent)).not.toContain(t('board-task-retry'));
+  } finally { await setLanguage('en'); }
+});
+
+it('keeps today’s words and Try again for any other failure on such a project', async () => {
+  const read = vi.fn(async () => { throw { code: 'board.unavailable' }; });
+  render(board([task('t-1')], { shared: undefined }), { read });
+  await click('Details for Task t-1');
+  const dialog = document.querySelector('[data-board-task-dialog]')!;
+  expect(dialog.querySelector('[data-task-kept]')).toBeNull();
+  expect(dialog.querySelector('[role=alert]')).not.toBeNull();
+  expect([...dialog.querySelectorAll('button')].map(b => b.textContent)).toContain(t('board-task-retry'));
 });
 
 it.each(['en', 'tr'] as const)('says to wait before reading a rate-limited task again in %s', async language => {

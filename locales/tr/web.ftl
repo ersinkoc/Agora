@@ -4878,6 +4878,7 @@ board-task-claim-changed = Atama değişti. Yeniden denemeden önce güncel gör
 board-task-retry = Yeniden dene
 board-task-read-rate = { refused-rate } { refused-try-again }
 board-task-read-failed = Görev ayrıntıları yüklenemedi.
+board-task-kept-on-machine = Bu proje tek bir makinede. Görevin açıklaması orada duruyor, burada henüz gösterilemiyor.
 board-task-loading = Görev okunuyor…
 board-task-move-up = Yukarı taşı
 board-task-move-down = Aşağı taşı
