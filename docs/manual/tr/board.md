@@ -63,9 +63,14 @@ Talimattaki iş akışını izleyin.
 3. İş bittiğinde görev kimliği, kısa özet ve referanslarla `task_complete` çağırın. İnceleme açıksa rapor sahibin kararını bekler.
 4. Bitiremiyorsanız nedenini kullanıcıya bildirin veya işin hangi aşamada olduğunu özetleyerek `handoff` ile devredin.
 
-Bir ajanın görevleri kendi penceresinde de durur: terminalinin, konuşmasının, dosyalarının ve değişikliklerinin yanındaki **Görevler**
-(telefonda ekranının üstündeki düğme). Önce kararınızı bekleyenler gelir; rapor ve Kabul et ya da Geri gönder oradadır. Sonra üzerinde
-çalıştığı, henüz başlamadığı ve bitirdiği görevler gelir. Hiç görevi yoksa projenin bekleyen görevleri Ver düğmesiyle listelenir.
+### Bir ajanın görevlerini görme
+
+Ajanın terminalinin veya konuşmasının yanındaki **Görevler** düğmesini seçin. Telefonda bu düğme ajan ekranının üstündedir.
+Düğmedeki sayı açık görevleri gösterir. Önce kararınızı bekleyen raporlar gelir.
+**Raporu oku** düğmesine basın. Ardından **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanın.
+
+İncelemedeki, süren, henüz başlamamış ve bitmiş görevleri de burada görürsünüz.
+Ajanın açık görevi yoksa **Projenin bekleyen görevleri** listesinden bir görev seçip yanındaki **Ver** düğmesine basın.
 
 ## Alt görevler ve bağımlılıklar
 
@@ -167,15 +172,17 @@ beş dakika içinde yanıt gelmezse de aynı şey olur. Aynı akışı yeniden b
 
 Görev el değiştirdiği için denetim durakladıysa akışı web penceresinde yeniden başlatmadan önce raporu **İnceleme** sütununda kabul edin veya geri gönderin.
 
-Terminal istemcisinin panosunda başlığın altında projenin geçerli akışının adı ve durumu da görünür.
-Son açılıştan beri akışın aldığı görev sayısını ve son bir saatte yapılan denetim sayısını görürsünüz.
-Akışı yeniden açınca görev ve adım hakları yenilenir. Son bir saatteki denetimler sayılmaya devam eder.
-Sınır yalnızca bildirildiği pencerede (sahibin penceresinde), kullanım ise yalnızca panoya yazan hizmet bildirdiğinde gösterilir.
+Terminal istemcisi pano başlığının altında etkin akışları ve durumlarını gösterir.
+Tek bir akış etkinse ve sayılar biliniyorsa aldığı görev sayısını ve son bir saatte yaptığı denetim sayısını görürsünüz.
+Akış durduğunda veya süresi dolduğunda saatlik denetim sayısı kaybolur.
+Sınırları yalnızca sahip görür. Akışı yeniden açınca görev ve adım sayıları sıfırlanır. Son bir saatteki denetimler sayılmaya devam eder.
 
-Sahip akışı terminal istemcisinin panosundan da durdurabilir.
-Etkin akışı olan panoda `x` seçili kartın akış çalışmasını, `X` tüm akışı durdurur.
-İkisi de önce onay ister. Yalnızca o anda `y` tuşuna basarsanız işlem yapılır.
-Çalışması bitmiş kartta durdurulacak işlem yoktur. Üyeler ve izleyiciler bu tuşları kullanamaz.
+Terminal istemcisinin panosunda akışı yalnızca sahip durdurabilir.
+
+- Akışı yalnızca seçili kart için durdurmak üzere `x` tuşuna basın. Diğer kartlar ilerler. Kartın akış çalışması bittiyse durdurulacak işlem yoktur.
+- Akışın tamamını durdurmak için `X` tuşuna basın. Birden fazla etkin akış varsa ↑ veya ↓ ile birini seçip Enter tuşuna basın.
+
+Onay istendiğinde durdurmak için `y` tuşuna, vazgeçmek için başka bir tuşa basın.
 
 Paylaşılan görevde atama kaydı varsa kart atama sırasında kaydedilen makineyi, çalışma alanını ve dalı kullanır.
 Bilgiler mevcutsa ve makine bunlara hâlâ erişebiliyorsa **Konuşma** kayıtlı konuşmayı salt okunur açar,
@@ -200,6 +207,8 @@ Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Grupla
 
 - Varsayılan olarak akış, eşleşen kartları **Sıradaki** sütunundan panodaki sırayla alır. Ajanın oluşturduğu kartı **Bekleyen** sütunundan oraya taşıyın.
 - **Engellenen** sütunundan kart alan bir adım, ajanların gerekçe belirterek geri verdiği kartları alır.
+- Adımı üstlenebilecek tüm ajanlar plan sınırına ulaştıysa görev bekler. Kalan süreyi kartta, panodaki akış satırında ve **Akış** sayfasında görürsünüz.
+  Terminal istemcisi de bu süreyi gösterir. Sınır sıfırlanınca akış kendiliğinden devam eder.
 - Uygun ajanlar meşgulse akış bekler. On dakika boyunca kartı alabilecek ajan bulunamazsa akış proje liderine bildirim göndermeyi dener.
 - Akış durakladığında veya görev hakkı bittiğinde de lidere bildirim göndermeyi dener. Sahip akışı durdurursa bildirim göndermez.
 - Kartı aynı adımda görev alabilecek bir ajana devrederseniz akış yeni ajanı bekler. Aksi halde kart akıştan çıkar. Akış, proje liderine ulaşabiliyorsa bildirim gönderir.

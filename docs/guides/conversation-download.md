@@ -19,6 +19,11 @@ no file is made and the window says **Could not download this conversation. Reop
   **Thinking**, **Permission request**, **Changes** and **Notice**. Notices are in your window's language and plans are formatted.
 - Each entry is shown in a fenced block, so a tool result that contains a heading or a link stays text.
 
+## Save a picture separately
+
+Open a picture you sent in the conversation. Use the arrows to find the picture you want in that message.
+Choose **Save image** to download it. If only the preview remains, the button is not shown.
+
 ## What is not in it
 
 - **Only saved entries are included.** Unsent drafts and live-only text are not. The file is built from the saved pages the

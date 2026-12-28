@@ -64,9 +64,14 @@ Follow the workflow in the prompt.
    the report waits for the owner's decision.
 4. If you cannot finish, tell the person why or use `handoff` with a summary of where the work stands.
 
-An agent's own tasks are in its window too: **Tasks**, beside its terminal, conversation, files and changes (on a phone, the button above
-its screen). What waits for your decision comes first, with the report and Accept or Return right there, then what it works on, what it has
-not started and what it finished. When it has none, the project's waiting tasks are listed with a Give button.
+### See one agent’s tasks
+
+Open **Tasks** beside the agent’s terminal or conversation. On a phone, tap **Tasks** above the agent’s screen.
+The number on the button counts open tasks. Reports waiting for your decision come first.
+Choose **Read report**, then **Accept** or **Return to Backlog**.
+
+The view also shows work in review, in progress, not yet started and finished.
+If the agent has no open tasks, choose **Give** beside an available task under **Waiting on the board**.
 
 ## Subtasks and dependencies
 
@@ -166,14 +171,17 @@ of the check’s deadline, excluding time the machine slept. Starting the same f
 
 If a check pauses because the task changed hands, accept or return the report in **Review** before restarting the flow in the web window.
 
-The terminal client's board also names the project's flow in force under the title: its name and state, the tasks taken since the owner
-last enabled it and the checks run in the last hour. Enabling the flow again resets the task and step counts but the checks
-of the last hour still count. It names a limit only where the window was told it (the owner's window), and a
-use only where the board's writer said it.
+The terminal client shows active flows and their states under the board title.
+With one active flow, you can see how many tasks it has taken and how many checks it ran in the last hour, when available.
+The hourly count disappears when the flow stops or expires.
+Only the owner sees the limits. Starting the flow again resets the task and step counts. Checks from the last hour still count.
 
-The owner can stop a flow from the terminal client's board. On a board that has a flow in
-force, `x` stops the flow's run of the selected card and `X` stops the whole flow. Each asks first, and only a fresh `y` stops it; a
-card whose run has ended has nothing to stop. Members and viewers do not get the keys.
+Only the owner can stop a flow from the terminal client’s board.
+
+- Press `x` to stop the flow for the selected card. Other cards continue. If the run has ended, there is nothing to stop.
+- Press `X` to stop a whole flow. If several are active, select one with ↑ or ↓ and press Enter.
+
+At the confirmation, press `y` to stop or any other key to cancel.
 
 Where a shared task has a recorded assignment, the card uses the machine, workspace and branch captured when it
 was assigned. **Conversation** opens the saved conversation read-only, **Files** opens the recorded workspace, and
@@ -198,6 +206,8 @@ Machine grouping appears only when the project spans at least two machines. Grou
 
 - By default a flow takes matching cards from **To do** in board order. Move cards created by agents there from **Backlog**.
 - A step that takes cards from **Blocked** picks up cards agents gave back with a reason.
+- If all agents for a step have reached their plan limit, the task waits. The card, the board’s flow line and the **Flow** page show the time left.
+  The terminal client shows it too. The flow continues automatically when the limit resets.
 - If all eligible agents are busy, the flow waits. If no agent can take the card for ten minutes, the flow tries to notify the project leader.
 - The flow also tries to notify the leader when it pauses or reaches its task limit, but not when the owner stops it.
 - If you hand the card to an agent eligible for that step, the flow waits for the new agent. Otherwise the card leaves the flow. If the project leader is reachable, the flow sends them a notice.

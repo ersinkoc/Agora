@@ -48,6 +48,12 @@ keeps its own settings: one that asks before acting still asks you.
 
 An agent can also take a task by itself (`task_claim`): the card moves to **Doing** the same way.
 
+### Start from an agent
+
+Open **Tasks** in the agent’s window. On a phone, tap **Tasks** above the agent’s screen.
+If the agent has no open tasks, look under **Waiting on the board**. Choose **Give** beside a task.
+You can also read reports and decide on them in this view.
+
 ### Check plan limits before assigning a card
 
 As the owner on the hub machine, replace PROJECT_ID with the full **Project identity** from **Workspaces**
@@ -99,6 +105,14 @@ rather than with the hub's command.
 
 More (dependencies and subtasks, idle agents taking marked tasks, handoffs between agents, held files, the terminal client's keys) is
 in [the board manual](../manual/board.md).
+
+### When a flow waits
+
+If all agents for a step have reached their plan limit, check the card or the **Flow** page for the reset time.
+The flow continues automatically. You don’t need to give the task again.
+
+To stop the flow as the owner, open the board in the terminal client. Press `x` for the selected card or `X` for the whole flow.
+If a list appears, choose the flow and press Enter. Press `y` to confirm.
 
 ### Tell the parent agent when a helper's work is accepted
 

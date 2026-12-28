@@ -123,6 +123,12 @@ message box. Check the ending and reattach any missing images before you send it
 
 The same browser tab keeps unsent chat words and images, and the words of an unfinished task, through a page reload, including one for an update. These drafts are not exported with the files above. Waiting images share a 1.5 MiB allowance across drafts; when an image cannot be kept, the update notice warns before reloading or names the affected chat. Signing in as another person or to another hub clears saved drafts. Terminal settings and cleared agents also update at once in another window of the same browser.
 
+### Pictures in a conversation
+
+Select a picture you sent to see it larger. Use the arrows to move between pictures in the same message.
+**Save image** downloads the picture on screen. If only the preview remains, the button is not shown.
+Press Esc to return to the conversation.
+
 ## Example
 
 Save the JSON example at the end of `agora manual themes` as `slate-teal.json` in a new folder.
