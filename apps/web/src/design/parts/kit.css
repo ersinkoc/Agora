@@ -221,8 +221,8 @@
   /* The one choice as filter chips (SegmentedControl `chips`): chips apart on no track, the chosen one on the accent tint. */
   .kit-seg.kit-seg--chips { @apply gap-1.5 border-0 bg-transparent p-0; }
   .kit-seg--chips .kit-seg__item { @apply border border-edge px-2.5; border-radius: var(--pill-in); background: var(--chip-fill); height: 1.625rem; }
-  .kit-seg--chips .kit-seg__item[aria-checked='true'] { @apply border-transparent text-ink; background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
-  .kit-seg--chips .kit-seg__ghost { border-radius: var(--pill-in); background: var(--tint-accent); box-shadow: inset 0 0 0 1px var(--line-accent); }
+  .kit-seg--chips .kit-seg__item[aria-checked='true'] { @apply border-transparent text-ink; background: var(--chip-on); box-shadow: inset 0 0 0 1px var(--line-accent); }
+  .kit-seg--chips .kit-seg__ghost { border-radius: var(--pill-in); background: var(--chip-on); box-shadow: inset 0 0 0 1px var(--line-accent); }
 
   .kit-setting { @apply flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3; }
   .kit-setting + .kit-setting { @apply border-t border-edge; }
@@ -246,7 +246,7 @@
   .kit-seg__item[aria-checked='true'] { @apply font-semibold text-ink; background: var(--surface-raised); box-shadow: inset 0 0 0 1.5px var(--accent); }
   /* N2e-4 (ADR-0024 Amendment D, decision 3): in Nightfall the chosen item is a chip in the canvas tone sunk into the track; its accent
      ring stays as the mark (the contrast table's 3:1). A flat window and the phone (N7's) keep today's raised thumb. */
-  :root:not([data-layout='flat']) :is(.kit-seg:not([data-sliding]) .kit-seg__item[aria-checked='true'], .kit-seg__ghost):not(.phone *) { background: var(--surface-0); }
+  :root:not([data-layout='flat']) :is(.kit-seg:not([data-sliding]) .kit-seg__item[aria-checked='true'], .kit-seg__ghost):not(.phone *, .kit-seg--chips *) { background: var(--surface-0); }
   .kit-seg__item:disabled { @apply cursor-not-allowed opacity-50; }
   /* A choice that lets an agent act without asking, once chosen: the track takes the red tint, the thumb a red ring and red text. */
   .kit-seg--risk { background: var(--tint-danger); border-color: var(--line-danger); }
@@ -406,7 +406,16 @@
 @media (pointer: fine) {
   :root[data-density='compact'] .kit-row { min-height: 1.625rem; }
   :root[data-density='roomy'] .kit-row { min-height: 2.25rem; }
-  :root[data-density='compact'] :is(.kit-card, .tile):not(.kit-card--dense, .kit-card--flush, .tile--needs-you) { padding: 0.75rem; }
+  /* The room of a wide window (t-15766): a card's and a setting's edge a step smaller; "roomy" is what every window had before. */
+  @media (min-width: 700px) {
+    :root:not([data-density='roomy']) :is(.kit-card, .tile):not(.kit-card--dense, .kit-card--flush, .tile--needs-you) { padding: 0.75rem; }
+    :root:not([data-density='roomy']) :is(.kit-setting, .set-card__head) { padding-block: 0.5rem; }
+    :root:not([data-density='roomy']) .set-content { gap: 1rem; }
+    :root:not([data-density='roomy']) .set-group { gap: 0.5rem; }
+    :root[data-density='compact'] :is(.kit-card, .tile):not(.kit-card--dense, .kit-card--flush, .tile--needs-you) { padding: 0.5rem 0.625rem; }
+    :root[data-density='compact'] :is(.kit-setting, .set-card__head) { padding-block: 0.25rem; }
+    :root[data-density='compact'] .set-content { gap: 0.625rem; }
+  }
   :root[data-density='roomy'] :is(.kit-card, .tile):not(.kit-card--dense, .kit-card--flush, .tile--needs-you) { padding: 1.25rem; }
 }
 

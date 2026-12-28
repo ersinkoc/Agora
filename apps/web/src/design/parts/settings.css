@@ -56,6 +56,10 @@
   :root:not([data-layout='flat']) .set-card:not(.phone *) .kit-btn:not(.kit-btn--primary, .kit-btn--danger, .kit-btn--ghost, .kit-btn--danger-ghost):hover:not(:disabled, [aria-disabled='true']) {
     border-color: var(--buttons-line, var(--edge-strong)); background-color: color-mix(in oklab, var(--color-button), var(--text) 6%);
   }
+  /* A word alone at the end of a setting's row does not read as a button (t-15766): there the quiet button has the plain one's ground. Move up
+     and Move down, a row of bare icons, and "Use the default" under a changed row, an aside, stay bare. */
+  :root:not([data-layout='flat']) .set-card .kit-btn--ghost:not([data-bare], .settings-row-reset) { background: var(--fill); color: var(--text); }
+  :root:not([data-layout='flat']) .set-card .kit-btn--ghost:not([data-bare], .settings-row-reset):hover:not(:disabled) { background: color-mix(in srgb, var(--text) 14%, transparent); }
   .set-card > .set-list:last-child > li:last-child > a.set-item { border-end-start-radius: calc(var(--radius-m) - 1px); border-end-end-radius: calc(var(--radius-m) - 1px); }
   .set-card > * + * { @apply border-t border-card-line; }
   .set-card__head { @apply flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5; }

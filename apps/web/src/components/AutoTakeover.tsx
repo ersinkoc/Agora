@@ -158,8 +158,8 @@ export function AutoTakeoverDialog({ machines, now, off, onClose, host: given, r
                       <option value="voter">{t('auto-takeover-role-voter')}</option>
                     </select>
                     <div className="contents @max-[24rem]/takeover:flex @max-[24rem]/takeover:gap-2">
-                      <Button size="sm" variant="ghost" aria-label={t('auto-takeover-up', { name })} disabled={busy || i === 0} onClick={() => move(i, -1)}><Icon name="arrowUp" className="size-3.5" /></Button>
-                      <Button size="sm" variant="ghost" aria-label={t('auto-takeover-down', { name })} disabled={busy || i === rows.length - 1} onClick={() => move(i, 1)}><Icon name="arrowUp" className="size-3.5 rotate-180" /></Button>
+                      <Button size="sm" variant="ghost" data-bare="" aria-label={t('auto-takeover-up', { name })} disabled={busy || i === 0} onClick={() => move(i, -1)}><Icon name="arrowUp" className="size-3.5" /></Button>
+                      <Button size="sm" variant="ghost" data-bare="" aria-label={t('auto-takeover-down', { name })} disabled={busy || i === rows.length - 1} onClick={() => move(i, 1)}><Icon name="arrowUp" className="size-3.5 rotate-180" /></Button>
                     </div>
                     {votesOnly && <p className="m-0 basis-full text-xs text-muted">{t('auto-takeover-windows')}</p>}
                   </li>;
