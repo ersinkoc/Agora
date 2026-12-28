@@ -1967,11 +1967,11 @@ fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
     let Some((home, node)) = node_with_acp("dies-blocked") else {
         return;
     };
-    // Takes a paste, has no detection rules, never reads its input, and ends after 4 s.
+    // Takes a paste, has no detection rules, never reads its input, and stays alive until the test ends it (t-16184; 60 s backstop).
     let script = home.join("term-dies.script.toml");
     std::fs::write(
         &script,
-        "[[frame]]\ntext = \"\\u001b[?2004hready\"\ndelay_ms = 4000\n",
+        "[[frame]]\ntext = \"\\u001b[?2004hready\"\ndelay_ms = 60000\n",
     )
     .unwrap();
     std::fs::write(
@@ -2001,7 +2001,6 @@ fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
         other => panic!("{other:?}"),
     };
     let dying = started_terminal(&home, "term-dies", "");
-    let started = Instant::now();
     // The line blocks on this write: the program never reads.
     let prompted = c
         .call(Cmd::AgentPrompt(v1::AgentPrompt {
@@ -2011,7 +2010,7 @@ fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
         }))
         .unwrap();
     assert!(prompted.is_ok(), "{prompted:?}");
-    let end = Instant::now() + Duration::from_secs(3);
+    let end = Instant::now() + Duration::from_secs(30);
     let answer = loop {
         let r = c
             .call(Cmd::TaskDispatch(v1::TaskDispatch {
@@ -2036,13 +2035,20 @@ fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
         }
     };
     assert!(answer.is_ok(), "{answer:?}");
-    assert!(
-        started.elapsed() < Duration::from_secs(4),
-        "dispatched before the program ended"
-    );
     assert_eq!(
         task_state(&home, &author, &task),
         ("claimed".to_string(), Some(dying.clone()))
+    );
+    // t-16184: end the program directly (not AgentStop), so the blocked write ends with it and the paste behind it fails.
+    let proc_id = agora_node::ledger::read_entries(&home.join("data"))
+        .unwrap()
+        .into_iter()
+        .find(|e| e.agent_id == dying)
+        .and_then(|e| e.process())
+        .expect("dying agent's process in ledger");
+    assert!(
+        agora_platform::kill_process_if_same(&proc_id).unwrap(),
+        "ended dying agent's process"
     );
     // The program ends; the blocked write ends with it, the paste behind it fails, and the task is given back.
     let end = Instant::now() + Duration::from_secs(30);

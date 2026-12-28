@@ -18,10 +18,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `a_new_connection_is_served_without_waiting_for_a_poll` (`crates/agora-node/src/control/tests.rs`) allows a new connection 40 ms more than
   an open one (p95 of 60 calls); it saw 69.9 ms against 6.8 ms. Alone on the same tree 10 of 10 were green. A busy machine is the guess, not
   shown. If it comes again, note what else ran.
-- **A test of a blocked terminal write can miss its own 4 seconds on a loaded machine** (2026-12-27, seen once on blackview beside other
-  builds). `a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back` (`crates/agora/tests/acp.rs`) failed with
-  "dispatched before the program ended": the program it starts ends after 4 s, and the test's prompt and dispatch took longer. Alone it
-  passed five times of five, and its whole file once. That the load was the cause is not shown.
 - **A lone pane's head has free room beside the avatar at 340 to 360 px** (2026-12-28, t-15999's mend). Below 22rem the agent's name
   gives way to the avatar, and about 80 px stay empty. For the new look: use them, for a short name or larger buttons.
 - **A check still pauses after a handoff to another machine** (t-15843, **decision**: ADR-0169 Amendment K, proposed).
