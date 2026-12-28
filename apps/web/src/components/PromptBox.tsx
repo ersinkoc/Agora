@@ -523,6 +523,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const el = log.current;
     if (!el) return;
     if (before.current !== undefined) { el.scrollTop = keepPosition(el.scrollTop, before.current, el.scrollHeight); before.current = undefined; seenSize.current = sizeOf(el); }
+    else if (followingNow.current) pin();
     const path = goAfter.current;
     goAfter.current = undefined;
     if (path) reveal(path);
@@ -613,7 +614,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // An ended agent's empty chat says it is being read until its machine has answered, never "Nothing said yet." meanwhile (F519065).
   const reading = !!agent.closed && !!source && !unread && (!answered || (!!source.older && recovered !== 'done' && recovered !== 'failed'));
   const readAgain = () => { setRecovered('idle'); setUnknownHere(false); setWaitGen((g) => g + 1); };
-  const toLatest = () => { pin(); followingNow.current = true; setFollow(jumped()); };
+  // Back at the newest entry, only the newest page stays drawn (t-16010): what "Show earlier" or a way to an older file had drawn would
+  // make every later change of the log slow. Nothing held is dropped; "Show earlier" draws it again.
+  const toLatest = () => { pin(); followingNow.current = true; setFollow(jumped()); setShown(PAGE); };
   const earlier = () => { before.current = log.current?.scrollHeight; leave(); setShown((n) => n + PAGE); };
   // The page before the oldest entry held, put in place above it; the reader's line stays where it was (`before`).
   const loadOlder = () => {

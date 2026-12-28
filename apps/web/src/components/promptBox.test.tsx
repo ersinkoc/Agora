@@ -70,6 +70,34 @@ describe('older entries and streaming', () => {
     expect(log.scrollTop).toBe(kept); // not at the bottom: a streamed chunk leaves them alone
     expect(host.textContent).toContain('Jump to latest, 2 new');
   });
+  // t-16010: what was drawn on the way back through a long conversation goes again once the reader is back at its end, and nothing else does.
+  it('draws only the newest page again after "Jump to latest", at the bottom, and "Show earlier" still finds the rest', () => {
+    let push: (l: ChatLine[]) => void = () => {};
+    const source: ChatSource = { connect(on) { push = (l) => on(l, false); on(Array.from({ length: 400 }, (_, i) => user(i + 1)), true); return { close() {} }; } };
+    act(() => root.render(<PromptBox agent={agent()} source={source} />));
+    const log = host.querySelector<HTMLElement>('[role=log]') as HTMLElement;
+    layout(log);
+    const press = (words: RegExp) => act(() => ([...host.querySelectorAll('button')].find((b) => words.test(b.textContent ?? '')) as HTMLElement).click());
+    const drawn = () => log.querySelectorAll('[data-user-message]').length;
+    const first = drawn();
+    expect(first).toBe(120);
+    press(/Show earlier/); press(/Show earlier/);
+    expect(drawn()).toBe(360);
+    // Reading on by hand to the end takes nothing away: only the button (or sending) goes back to one page.
+    scroll(log, log.scrollHeight);
+    expect(drawn()).toBe(360);
+    scroll(log, 0);
+    press(/Jump to latest/);
+    expect(drawn()).toBe(first);
+    expect(gap(log)).toBe(0);
+    expect(host.textContent).not.toContain('Jump to latest');
+    expect(host.textContent).toContain('request 400');
+    act(() => push([chunk(1000)]));
+    expect(gap(log)).toBe(0); // still following
+    press(/Show earlier/); press(/Show earlier/); press(/Show earlier/);
+    expect(host.textContent).toContain('request 1');
+    expect(drawn()).toBe(400);
+  });
   it('follows the tail while the reader is at the bottom', () => {
     let push: (l: ChatLine[]) => void = () => {};
     const source: ChatSource = { connect(on) { push = (l) => on(l, false); on(Array.from({ length: 20 }, (_, i) => user(i + 1)), true); return { close() {} }; } };

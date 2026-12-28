@@ -1,0 +1,1 @@
+- In a long conversation, "Jump to latest" and sending a message now put away the older messages you had opened, so the window stays quick afterwards. "Show earlier" brings them back.

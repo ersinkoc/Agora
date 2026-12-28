@@ -62,7 +62,7 @@ earlier conversation, the plugin's prepared text and its guard, the desktop drop
 | Agent turn: avatar, name, model, time; replies, thought, steps, plan, diffs, notices, permission records | log | Unchanged, apart from F9's words (a running group says "Running a command"). |
 | Files changed (`[data-files-changed]`, Review changes) | log end | Unchanged. |
 | "Working…" (`role=status`) | log end | Says the current step when there is one: "Running a command · 12 s"; else "Working…". |
-| Jump to latest / "N new" | over the log | Unchanged. |
+| Jump to latest / "N new" | over the log | Unchanged. It also leaves only the newest page drawn (t-16010), as sending does; "Show earlier" draws the rest again. |
 | Empty conversation line | log top | Centered in the log: the agent's avatar, "Tell {name} what to do", and up to three of the commands the agent advertised (never invented ones) as chips that put "/command " in the box and focus it (nothing is sent). With none, the title alone. |
 
 New, added only: a **plan strip** (F10). While the latest plan has steps not done, one quiet line sits right above the composer:
