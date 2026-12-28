@@ -16,12 +16,16 @@ export interface AtQuery {
 }
 export interface FileChoice { path: string; isDir: boolean; /** Named or changed in this conversation. */ said?: boolean }
 
+/** The longest "@" word read, in characters. */
+const LOOK_BACK = 1000;
 const TOKEN = /(?:^|[\s([{])@(?:"([^"\n]*)|([^\s"]*))$/u;
 /** The "@" word the caret is in: at the start of a word only, so an address ("a@b.c") never opens the menu. A name with a space is typed
  *  or completed in double quotes (`@"my notes/`). Undefined when the box is not asking for a file. */
 export function atQuery(text: string, caret: number): AtQuery | undefined {
-  const m = TOKEN.exec(text.slice(0, caret));
-  if (!m) return undefined;
+  // Only the end of the text: the pattern starts again at every "(@", and 64 KB of them pasted cost two seconds on each key.
+  const from = Math.max(0, caret - LOOK_BACK);
+  const m = TOKEN.exec(text.slice(from, caret));
+  if (!m || (from > 0 && m.index === 0 && m[0].startsWith('@'))) return undefined;
   const typed = (m[1] ?? m[2] ?? '');
   const start = caret - typed.length - (m[1] !== undefined ? 2 : 1);
   const cut = typed.lastIndexOf('/');

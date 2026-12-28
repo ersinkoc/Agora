@@ -21,6 +21,16 @@ describe('the "@" word at the caret', () => {
     expect(atQuery('@src', 0)).toBeUndefined();
     expect(atQuery('@src/cart more', 4)).toEqual({ start: 0, dir: '', name: 'src' });
   });
+  it('reads only the end of a long text, so a pasted one costs nothing at each key', () => {
+    const paste = `${'(@'.repeat(32_768)}"`;
+    const from = performance.now();
+    expect(ask(`${paste}\nsee @tot`)).toEqual({ start: paste.length + 5, dir: '', name: 'tot' });
+    ask(paste);
+    // Two seconds each before the limit; the bound is wide, for a busy machine.
+    expect(performance.now() - from).toBeLessThan(500);
+    // An address whose "@" is the first character looked at is still an address.
+    expect(ask(`me@${'x'.repeat(999)}`)).toBeUndefined();
+  });
   it('names no folder to read outside the workspace', () => {
     for (const text of ['@/', '@/etc', '@/etc/', '@../', '@src/../../x', '@C:/Users/', '@./', '@~/../a/']) expect(q(text).dir, text).toBeUndefined();
     expect(fileChoices(q('@../'), ['a.ts'], [f('b')])).toEqual([]);
