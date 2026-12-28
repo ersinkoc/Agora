@@ -676,9 +676,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- **`an_opening_access_wait_refuses_at_its_bound` measures 100 ms on a real clock** (agora-hub, `server/tests.rs`, from t-13504). Red once on
-  WHITE in the whole library run of round 46 (2026-12-28): a 30 ms wait took more than 100 ms. A standstill of the computer is the likely
-  cause, not shown. The test should prove that the wait ends while the store is still held, not how fast.
 - **A late start can still outlast the first board call’s retry window** (t-15731). The node retries `agent.not_found` for the
   calling agent while the same run is alive, with a three-second retry budget. If the hub still has not heard of the start, the
   refusal reaches the agent. On a recurrence in `e2e-live-controls` or `e2e-task-handoff-status`, check when the hub heard of it.

@@ -2409,29 +2409,38 @@ mod event_writer_tests {
         let token = signin.start_session(now_ms()).unwrap();
         let (locked, ready) = oneshot::channel();
         let (release, done) = std::sync::mpsc::channel();
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let holding = {
             let hub = Arc::clone(&hub);
+            let released = Arc::clone(&released);
             std::thread::spawn(move || {
                 let guard = hub.store().lock().unwrap();
                 locked.send(()).unwrap();
-                done.recv().unwrap();
+                let _ = done.recv_timeout(Duration::from_secs(5));
+                released.store(true, std::sync::atomic::Ordering::Release);
                 drop(guard);
             })
         };
         ready.await.unwrap();
         let role = || signin.access(&token, now_ms());
         let probe = || signin.access_if_ready(&token, now_ms());
-        let at = std::time::Instant::now();
-        let answer = access_when_ready(
-            &role,
-            Some(&probe),
-            Duration::from_millis(30),
-            &|| true,
-            hub.store().access_turn(),
+        let answer = tokio::time::timeout(
+            Duration::from_secs(10),
+            access_when_ready(
+                &role,
+                Some(&probe),
+                Duration::from_millis(30),
+                &|| true,
+                hub.store().access_turn(),
+            ),
         )
-        .await;
+        .await
+        .expect("access_when_ready must end at its bound while the store is still held");
         assert!(answer.is_none());
-        assert!(at.elapsed() < Duration::from_millis(100));
+        assert!(
+            !released.load(std::sync::atomic::Ordering::Acquire) && !holding.is_finished(),
+            "the wait ended only after the store lock was released"
+        );
         let _ = release.send(());
         holding.join().unwrap();
     }
