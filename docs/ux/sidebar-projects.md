@@ -40,13 +40,19 @@ Unlock to return to the default order by activity and urgency. Status marks and 
    state) and for Needs you, Other agents and Closed too: a quiet 1 px frame on the list's surface, the group's name and counts in a
    title band of a darker surface (surface-2) above its rows, 6 px between cards. Folded, the card is its band. In the window shell's
    Agents list (ADR-0024 Amendment B S5, the makeover mockup the maintainer approved 2026-12-17: no card inside a card) a group is a
-   titled block instead, on the list's own surface with no frame: its name in semibold with a hairline under it, its rows, and 12 px
-   before the next group, so the groups still never run together; with more contrast asked for each group has its frame back. Its
-   rows have no guide
-   line on their start side; in the machine grouping a project is a small text head inside the machine's card, not a card of its own.
+   titled block instead, on the list's own surface with no frame; with more contrast asked for each group has its frame back.
+   There **a group reads as one tree** (t-15767, the maintainer's choice of 2026-12-28, drawing B): the title has the group's mark in
+   its colour (a machine's screen, a project's folder, a kind's logo, a state's mark), its agents stand about 16 px further in, and one
+   1 px line in the text's colour at 26 % (contrast 2.0:1 on the dark ground, 1.7:1 on the light one) runs from the title's arrow to
+   the last of them. It is the only line in the list. A folded group and a group with one agent have none, rows have none of their own,
+   and 6 px part two groups. A helper stands a step further in, with a short line from the agent that started it.
+   Open, a title counts what needs you and all its agents; folded, what works too; its tooltip has every count in words in both.
+   Under a machine a project is a quiet button, not one more agent: it folds its agents and then shows the same counts as a title. Its
+   folder becomes the arrow under the pointer and the keyboard; on a touch screen while it is folded. High contrast draws the line in
+   the text's colour (`components/agentTree.css`).
    The project's colour stays on its folder icon, never a coloured side bar. Screens: `docs/ux/screens/sidebar-groups-{machine,project,
    kind,state}-{dark,light}.png` and the old frame's `sidebar-groups-old-project-{dark,light}.png` (`scripts/screenshots-sidebar-groups.mjs`,
-   which also measures the groups at 220, 288 and 390 px and with more contrast, in both frames, with nine projects and long names).
+   which also measures the groups and the line at 220, 288 and 390 px and with more contrast, in both frames, with nine projects and long names).
 2. **A project with no agent stays.** It says "No agents yet" with a button that starts its usual agent.
 3. **Search** finds projects and agents by name, machine or branch, as the filter does today. It opens every group while it has words, so
    a folded one hides no result; the folds are back when it is cleared.

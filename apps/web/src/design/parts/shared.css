@@ -224,3 +224,5 @@
 .middle-ellipsis > [data-text]::before { content: attr(data-text); }
 .middle-ellipsis > [data-text] { user-select: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .middle-ellipsis > span:last-child { flex: none; max-width: var(--name-end-max, 65%); }
+/* In a group's head the end is held to a part of the head's room, not of the name's own width, which cut short names with room to spare. */
+[data-group-name] > .middle-ellipsis:only-child { flex: 1; }

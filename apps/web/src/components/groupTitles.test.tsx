@@ -34,8 +34,9 @@ it('leaves every head as it is until a look is chosen', () => {
   for (const by of ['machine', 'project', 'kind', 'state'] as const) {
     list(by);
     expect(looks().length).toBeGreaterThan(0);
-    expect(looks().every(([look, colour]) => !look && !colour), by).toBe(true);
-    expect(host.querySelector('[data-title-mark]')).toBeNull();
+    // Each head has its mark in the group's colour (t-15767); a project's is its folder.
+    expect(looks().every(([look, colour]) => !look && !!colour), by).toBe(true);
+    expect(host.querySelectorAll('[data-title-mark]').length).toBe(by === 'project' ? 0 : looks().length);
   }
 });
 

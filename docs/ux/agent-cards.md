@@ -178,7 +178,7 @@ maintainer chose from a sketch of four looks and asked for all of them:
 
 - **Tint** (the first suggestion): the colour, soft, under the whole head. **Card**: a raised, framed head, 44 px high, the mark on a tile.
   **Solid**: the full colour, its words in the surface's. **Line**: a coloured line under the head, and the name in the colour.
-- **Classic** is the head as it always was, and stays until a person chooses.
+- **Classic** is the head without a card, its mark alone in the group's colour, and stays until a person chooses.
 - One look is for every grouping (Machine, Project, Agent, State), and each can have its own.
 - The colour is the group's own: a machine's frame colour (chosen on its page), a project's colour (its menu), a state's own colour, and for
   a kind of agent one of the same four colours, no two alike while they last. A kind's and a state's can be changed in the dialog. What has

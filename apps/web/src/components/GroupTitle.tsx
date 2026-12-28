@@ -8,9 +8,9 @@ import { Icon } from './Icon';
 import { AgentAvatar, StatusMark } from './kit';
 import './groupTitle.css';
 
-/** What a group's section carries for its look: nothing for the head as always. `colour` is the group's, or a state's
+/** What a group's section carries for its look: only the colour of its mark for the head as always. `colour` is the group's, or a state's
  *  own as a CSS value; a group without one is grey. A custom colour brings what its head needs to stay readable (themes/custom.ts). */
-export const titleProps = (look: TitleLook, colour?: MachineColour | `var(${string}`) => look === 'classic' ? {}
+export const titleProps = (look: TitleLook, colour?: MachineColour | `var(${string}`) => look === 'classic' ? { style: headVars(look, colour) as CSSProperties }
   : { 'data-title-look': look, style: headVars(look, colour) as CSSProperties };
 function headVars(look: TitleLook, colour?: MachineColour | `var(${string}`): Record<string, string> {
   if (!colour) return { '--group-colour': 'var(--text-muted)' };

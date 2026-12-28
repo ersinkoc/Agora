@@ -85,7 +85,12 @@ describe("a group's head", () => {
     expect(wide.className.split(' ')).toContain('flex');
     expect(wide.className).not.toContain('invisible');
     expect(counts.querySelector('[data-group-counts-one]')).toBeNull();
-    expect(wide.querySelectorAll('.kit-mark')).toHaveLength(2);
+    // Open, its agents say who works: only what needs you has its mark, before how many there are. Folded, the head says both.
+    expect([...wide.querySelectorAll('.kit-mark')].map((m) => m.parentElement?.lastChild?.textContent)).toEqual(['1']);
+    expect(wide.lastElementChild?.textContent).toBe('4');
+    act(() => head.click());
+    expect([...head.querySelectorAll('[data-group-counts-wide] .kit-mark')].map((m) => m.parentElement?.lastChild?.textContent)).toEqual(['1', '2']);
+    act(() => head.click());
     // The project's spread chip is one of the counts now, not beside them.
     expect(head.querySelectorAll('[role=img][aria-label^="Same project"]').length).toBe(1);
     expect(wide.querySelector('[aria-label^="Same project"]')).not.toBeNull();

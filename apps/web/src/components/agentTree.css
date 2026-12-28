@@ -1,0 +1,30 @@
+/* A group and its agents read as one tree (t-15767): the agents stand further in than their title, and one thin line runs from the title's
+   arrow down to the last of them. It is the only line in the list, drawn once per group, never for a group with one agent or a folded one. */
+.shell-side {
+  --tree-line: color-mix(in srgb, var(--text) 26%, transparent);
+  .ide-group { margin-bottom: 6px; }
+  .ide-group__head > .ide-row { gap: 6px; padding-inline: var(--space-1) 6px; }
+  .ide-group__body { position: relative; padding-inline-start: var(--space-4); }
+  .ide-group[data-tree] > .ide-group__body::before { content: ''; position: absolute; inset-block: 0 1.25rem; inset-inline-start: 10px; border-inline-start: 1px solid var(--tree-line); }
+  .ide-card:not([data-frame]) { padding-inline-start: var(--space-1); }
+  .ide-tree-folder + ul { margin-inline-start: var(--space-1); }
+  /* A helper stands under the agent that started it, with a line of its own from that agent's mark. */
+  [data-helper]::before { content: ''; position: absolute; inset-block: 0 50%; inset-inline-start: -1px; border-inline-start: 1px solid var(--tree-line); }
+  [data-helper]:has(+ [data-helper])::before { bottom: 0; }
+}
+/* A project inside a machine: a quiet word, not one more agent. Its folder turns into the arrow under the pointer and the keyboard, and
+   where a touch screen shows neither, while it is folded. */
+.ide-tree-folder.ide-row { min-height: 24px; gap: 6px; padding: 2px 6px 2px var(--space-1); color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
+.ide-tree-folder:is(:hover, :focus-visible) { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
+.ide-tree-folder__mark { display: inline-flex; flex: none; }
+.ide-tree-folder:not(:hover, :focus-visible) .ide-tree-folder__mark > :last-child { display: none; }
+.ide-tree-folder:is(:hover, :focus-visible) .ide-tree-folder__mark > :first-child { display: none; }
+@media (prefers-contrast: more) { .shell-side { --tree-line: var(--border); } }
+/* A machine's online dot stays a dot, and the group's count stays whole beside the buttons a touch screen always shows. */
+@media (forced-colors: active) { .shell-side { --tree-line: CanvasText; .ide-group__head .bg-finished { forced-color-adjust: none; background: Highlight; } } }
+@media (hover: none) {
+  .ide-tree-folder[aria-expanded=false] .ide-tree-folder__mark > :first-child { display: none; }
+  .ide-tree-folder[aria-expanded=false] .ide-tree-folder__mark > :last-child:last-child { display: inline; }
+  .shell-side .ide-group.ide-group > .ide-group__head > [data-group-actions] { box-shadow: none; }
+}
+@media (pointer: coarse) { .ide-tree-folder.ide-row { min-height: var(--tap); } }

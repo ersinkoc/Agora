@@ -44,7 +44,7 @@ The card design gets two new **fields**, `cpu` and `ram` (the agent's, named so 
 - **Default.** Changed when built (step 4, the maintainer asked to see it, relayed by agent-224 on 2026-12-20): the **default card** (no
   design chosen) says what the agent uses on its second line, after the model and the context bar, in short words, `12% · 1.2 GB`; its
   title has the whole words ("12% of this machine's processor time · 1.2 GB of memory · about 1.2 CPUs", and when it was read once the
-  reading is old). It is the first thing on that line to give way: where the card's content is under 15rem it is left out (the pane head and the machine's
+  reading is old). It is the first thing on that line to give way: where the card's content is under 14rem it is left out (the pane head and the machine's
   table still say it); an agent's request (Needs you) keeps the whole line. The card's height does not change, so nothing moves. The
   built-in designs are unchanged. A new design, **Agent resources** (`footprint`: a plain card, the figure on its own last line), ships in
   the picker, and a person can add the `cpu` (`12% CPU`) and `ram` (`1.2 GB`) fields to any design in the card editor like any other

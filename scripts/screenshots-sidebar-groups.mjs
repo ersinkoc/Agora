@@ -9,8 +9,10 @@
 //      holds the group's name, in a heavier weight. A group with rows has a hairline under its title only where the window is drawn with
 //      lines (Classic's flat layout, more contrast: `--edge`); in Nightfall it has none, as groups part by space and tone (ADR-0024
 //      Amendment D, decision 3; N3a, 0a900eeeb).
-//   2. Groups stand apart: at least 12 px between one group and the next, so they never run together.
-//   3. No row has a guide line on its start side; every agent row lies inside its group.
+//   2. Groups stand apart: at least 6 px between one group and the next in the shell (12 px in the old frame), beside the room under a
+//      group's last row, so they never run together.
+//   3. No row has a guide line of its own on its start side; every agent row lies inside its group. In the shell a group is a tree
+//      (t-15767): its rows stand further in than its title, and one 1 px line joins the title and its rows. A group with one agent has none.
 //   4. The row in front reads on the list: its background differs from the list's.
 //   5. Nothing scrolls sideways.
 //   6. With more contrast asked for, every group has its 1 px frame back.
@@ -126,18 +128,21 @@ try {
         await page.goto(`${base}?w=${width}&by=${by}&frame=${frame}`);
         await page.waitForFunction(() => window.__ready === true && document.querySelectorAll('[data-agent-row]').length > 0);
         await page.evaluate(() => document.fonts.ready);
+        // The heads measure themselves in the frame after the font is in; what they draw then is what a person sees.
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
         // Classic draws the window flat, with lines: the attribute the theme store sets for it.
         if (flat) await page.evaluate(() => { document.documentElement.dataset.layout = 'flat'; });
         const m = await page.evaluate(() => {
           const nav = document.querySelector('nav');
-          const cs = (el) => getComputedStyle(el);
+          const cs = (el, part) => getComputedStyle(el, part);
           const cards = [...nav.querySelectorAll('section')].map((s) => {
             const head = s.firstElementChild;
             const r = s.getBoundingClientRect();
             return { label: s.getAttribute('aria-label') ?? s.dataset.group ?? s.dataset.machineId ?? '?', top: r.top, bottom: r.bottom,
               afterCard: s.previousElementSibling?.tagName === 'SECTION', headButton: !!head?.querySelector(':scope > button'),
               left: r.left, right: r.right, border: cs(s).borderTopWidth, borderColor: cs(s).borderTopColor, radius: parseFloat(cs(s).borderTopLeftRadius), bg: cs(s).backgroundColor,
-              isGroup: s.classList.contains('ide-group'), headText: head?.textContent?.trim() ?? '', headWeight: head ? Number(cs(head).fontWeight) : 0,
+              isGroup: s.classList.contains('ide-group'), tree: cs(s.querySelector(':scope > .ide-group__body') ?? s, '::before').borderInlineStartWidth || '',
+              rows: s.querySelectorAll('.ide-group__body li:not([role=presentation])').length, step: (() => { const row = s.querySelector('[data-agent-row]'); return row && head ? row.getBoundingClientRect().left - head.getBoundingClientRect().left : undefined; })(), inTree: s.hasAttribute('data-group') || s.hasAttribute('data-machine-id'), headText: head?.textContent?.trim() ?? '', headWeight: head ? Number(cs(head).fontWeight) : 0,
               hasRows: !!s.querySelector('[data-agent-row]'), line: head ? `${cs(head).borderBottomWidth} ${cs(head).borderBottomColor}` : '' };
           });
           const sideBg = cs(document.getElementById('list')).backgroundColor;
@@ -175,7 +180,12 @@ try {
         for (let i = 1; i < m.cards.length; i++) {
           if (!m.cards[i].afterCard) continue;
           const gap = m.cards[i].top - m.cards[i - 1].bottom;
-          check(gap >= 12 && gap <= 24, `${label}: ${gap.toFixed(1)} px between "${m.cards[i - 1].label}" and "${m.cards[i].label}"`);
+          check(gap >= (frame === 'old' ? 12 : 6) && gap <= 24, `${label}: ${gap.toFixed(1)} px between "${m.cards[i - 1].label}" and "${m.cards[i].label}"`);
+        }
+        for (const c of m.cards) if (frame === 'shell' && c.inTree && c.hasRows) {
+          check(c.tree === (c.rows > 1 ? '1px' : '0px') , `${label} "${c.label}": one line for more than one agent, none for one (${c.rows} rows, ${c.tree || 'none'})`);
+          check(c.step >= 14 && c.step <= 24, `${label} "${c.label}": its rows stand ${c.step} px further in than its title`);
+          checks += 2;
         }
         check(m.guides.length === 0, `${label}: start-side guide lines ${m.guides.join(', ')}`);
         check(m.outside.length === 0, `${label}: rows outside their group ${m.outside.join(', ')}`);

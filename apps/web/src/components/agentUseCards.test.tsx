@@ -43,7 +43,7 @@ describe("what an agent uses, on the Agents list's default card", () => {
     expect(figure?.closest('[data-agent-facts]')).not.toBeNull();
     expect(figure?.getAttribute('title')).toBe("12% of this machine's processor time · 1.2 GB of memory · about 1.2 CPUs");
     // It is the first to give way on a narrow line, and its figures keep their width while they change.
-    expect(figure?.className).toMatch(/\bhidden\b.*@\[15rem\]:inline/);
+    expect(figure?.className).toMatch(/\bhidden\b.*@\[14rem\]:inline/);
     expect(figure?.className).toContain('tabular-nums');
     expect(figure?.classList.contains('italic')).toBe(false);
   });

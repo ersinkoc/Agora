@@ -57,6 +57,7 @@ import { GroupTabs, ProjectPicker } from './AgentListHead';
 import { shownState } from './StateBadge';
 import { onFontsLoaded } from '../design/fontsLoaded';
 import { figureShortWords, figureTitle, staleResources } from '../net/agentResources';
+import './agentTree.css';
 
 const LARGE_FLEET = 120;
 
@@ -108,12 +109,12 @@ const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, a
                 )}
               </span>
               {/* t-6626: only with a context to show; an empty box would still be a second item on the line. */}
-              {hasContextBar(a.session) && <span className="hidden flex-none items-center @[13rem]:inline-flex" data-agent-context>
+              {hasContextBar(a.session) && <span className="hidden flex-none items-center @[12rem]:inline-flex" data-agent-context>
                 <ContextBar session={a.session} compact />
               </span>}
               {/* t-11669 step 4 (the maintainer asked to see it): what the agent uses, "12% · 1.2 GB", while its machine reads it; it gives way
                   first where the line is narrow (the pane head and the machine's table still say it). Absent is absent. */}
-              {figure && <span className={`hidden flex-none tabular-nums @[15rem]:inline ${old ? 'italic' : ''}`} data-agent-use-line=""
+              {figure && <span className={`hidden flex-none tabular-nums @[14rem]:inline ${old ? 'italic' : ''}`} data-agent-use-line=""
                 title={title}>{figure}</span>}
             </>
           )}
@@ -144,7 +145,9 @@ const DefaultFace = memo(function DefaultFace({ agent: a, number, role, doing, a
 // counts fold into one: what needs you, with its shape, else how many agents. Their words are the tooltip and a screen reader's. The head
 // is measured when its size or its counts' changes (one observer per group head, not per agent); unmeasured (no layout yet) it shows all
 // the counts.
-function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; spread?: ProjectSpread }) {
+// Open (t-15767), the agents below say who works, so the head has what needs you, which may be scrolled away, and how many there are, unless
+// that is one or all of them need you.
+function GroupCounts({ list, spread: sp, open }: { list: readonly AgentTileModel[]; spread?: ProjectSpread; open?: boolean }) {
   const live = list.filter((a) => !a.closed);
   const needs = live.filter((a) => a.state === 'needs-you').length;
   const { working, away } = workingCounts(live);
@@ -190,7 +193,7 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
     const named = head.querySelector('[data-group-name]');
     if (named) observer?.observe(named);
     return () => { stopFonts(); observer?.disconnect(); };
-  }, [words]);
+  }, [words, open]);
   return <span ref={ref} className="flex flex-none items-center text-xs font-normal text-ink" title={words} data-group-counts data-folded={fold ? 'true' : undefined}>
     <span className="sr-only">{words}</span>
     {/* Folded, all the counts stay drawn out of sight (no room, no pointer) so the head can tell when they fit again. */}
@@ -198,8 +201,8 @@ function GroupCounts({ list, spread: sp }: { list: readonly AgentTileModel[]; sp
       {shared && <ProjectChip spread={shared} compact />}
       {changing && <span className="inline-flex flex-none" data-project-changing><Icon name="warn" className="size-3.5" /></span>}
       {needs > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="needs-you" />{needs}</span>}
-      {working > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="working" />{working}</span>}
-      <span className="flex-none">{live.length}</span>
+      {!open && working > 0 && <span className="inline-flex flex-none items-center gap-0.5"><StatusMark state="working" />{working}</span>}
+      {(!open || (live.length !== 1 && live.length !== needs)) && <span className="flex-none">{live.length}</span>}
     </span>
     {fold && <span aria-hidden className="inline-flex items-center gap-0.5" data-group-counts-one>
       {needs > 0 ? <><StatusMark state="needs-you" />{needs}</> : live.length}
@@ -274,10 +277,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const headLook = titleLook(titles, by);
   const carded = headLook !== 'classic';
   const machineColours = useMachineColours();
-  const headColours = useMemo(() => !carded ? undefined : by === 'machine' ? assignMachineColours(knownMachineIds(machines, fleet), machineColours)
-    : by === 'kind' ? kindColours(fleet.map(agentKindOf), titles) : undefined, [carded, by, machines, fleet, machineColours, titles]);
+  const headColours = useMemo(() => by === 'machine' ? assignMachineColours(knownMachineIds(machines, fleet), machineColours)
+    : by === 'kind' ? kindColours(fleet.map(agentKindOf), titles) : undefined, [by, machines, fleet, machineColours, titles]);
   const headOf = (key: string) => {
-    if (!carded) return {};
     if (by === 'state') return titleProps(headLook, titles.stateColours[key] ?? (key === 'failed' ? 'var(--danger)' : `var(--state-${key})`));
     const colour = by === 'project' ? key && (projectColour(key) ?? assignProjectColours([key]).get(key)) : headColours?.get(key);
     return titleProps(headLook, colour || undefined);
@@ -442,7 +444,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
       {...(gives ? { give: gives } : {})} {...(sheet ? { sheet: true } : {})}
       onLess={() => lessOf(a, place, true)} onGone={() => { if (!sheet) lessOf(a, place, false); }} onDone={() => lessOf(a, place, false)} /> : undefined;
-    return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
+    return <li key={a.id} data-helper={depth || undefined} className={depth === 0 ? undefined : depth === 1 ? 'relative ms-4' : 'relative ms-8'}>
     <div className="group relative flex items-center">
     {back && !sheet ? back
     : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
@@ -489,7 +491,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // its group with its ask on its card; a folded group's head still counts it.
   const waiting = by === 'state' || embedded ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
     && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(searchFold(filter.trim()))) || matchesAgentNumber(a.id, searchFold(filter.trim())))));
-  const groupCounts = (list: readonly AgentTileModel[], sp?: ProjectSpread) => <GroupCounts list={list} spread={sp} />;
+  const groupCounts = (list: readonly AgentTileModel[], open: boolean, sp?: ProjectSpread) => <GroupCounts list={list} open={open} spread={sp} />;
+  // The group's line (agentTree.css) joins its agents: a group with one draws none.
+  const treeOf = (count: number) => count > 1 ? { 'data-tree': '' } : {};
   // A group's name keeps 12 characters (its own length when shorter) before its counts fold (t-4238).
   const groupName = (title: string) => <span className="flex min-w-0 flex-1 items-baseline truncate" style={{ minWidth: `${Math.min(12, [...title].length)}ch` }} data-group-name><MiddleEllipsis name={title} /></span>;
   // A group head's + and ⋯ take no room while hidden: they lie over the head's end on hover or focus, as an agent card's do; on a touch
@@ -505,7 +509,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     const active = row.agents.filter((a) => !a.closed);
     const live = fixedOrder ? active : sortByUrgency(active);
     const stopped = row.agents.filter((a) => a.closed);
-    return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="ide-group" {...headOf(row.key)}>
+    return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="ide-group" {...treeOf(row.agents.length)} {...headOf(row.key)}>
       <div className="ide-group__head group relative flex items-center">
         <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)} data-project-row={row.key}
           // The context-menu key or Shift+F10 opens the row's ⋯ (docs/ux/sidebar-projects.md).
@@ -519,7 +523,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
           <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
           {carded ? <TitleMark by="project" groupKey={row.key} /> : <ProjectFolder colour={colour} />}
           {groupName(title)}
-          {groupCounts(row.agents, sp)}
+          {groupCounts(row.agents, !folded.has(key), sp)}
         </button>
         <span className={groupActions} data-group-actions>
           {starter && !watching && <ProjectPlus row={row} starter={starter} machines={machinesNow} className="ide-iconbtn size-6 disabled:opacity-40" />}
@@ -596,13 +600,13 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         const sp = by === 'project' ? spread.get(g.key) : undefined;
         const title = groupTitle(g, by);
         const colour = by === 'project' ? projectColour(g.key) : undefined;
-        return <section key={key} data-group={g.key} className="ide-group" {...headOf(g.key)}>
+        return <section key={key} data-group={g.key} className="ide-group" {...treeOf(g.agents.length)} {...headOf(g.key)}>
           <div className="ide-group__head group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
-              {carded ? <TitleMark by={by} groupKey={g.key} /> : by === 'project' && <ProjectFolder colour={colour} />}
+              {by === 'project' && !carded ? <ProjectFolder colour={colour} /> : <TitleMark by={by} groupKey={g.key} />}
               {groupName(title)}
-              {groupCounts(g.agents, sp)}
+              {groupCounts(g.agents, !folded.has(key), sp)}
             </button>
             {colour && <span className={groupActions} data-group-actions><ProjectColourMenu projectId={g.key} name={title} colour={colour} className="ide-iconbtn size-6" /></span>}
           </div>
@@ -626,27 +630,39 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         const seen = m && !m.online ? t('machine-last-seen', { when: ago(m.lastSeenMs, now) }) : undefined;
         const qualified = !!m && sharesName(m, machines);
         const nameTip = [visible(name), qualified && m ? visible(m.id) : '', seen ? `${t('machine-offline')} · ${seen}` : ''].filter(Boolean).join(' · ');
-        return <section key={machine} data-machine-id={machine} data-online={m?.online ? 'true' : 'false'} className="ide-group" {...headOf(m?.id ?? machine)}>
+        return <section key={machine} data-machine-id={machine} data-online={m?.online ? 'true' : 'false'} className="ide-group" {...treeOf(count + stopped.length)} {...headOf(m?.id ?? machine)}>
           <div className="ide-group__head group relative flex items-center">
             <button type="button" className="ide-row min-w-0 flex-1 font-medium" aria-expanded={!closed} aria-label={t('ide-toggle-machine', { name: visible(name) })} title={seen ? `${t('machine-offline')} · ${seen}` : undefined} onClick={() => fold(machine)}>
               <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${closed ? 'rtl:rotate-180' : 'rotate-90'}`} />
-              {carded ? <TitleMark by="machine" groupKey={machine}>{dot}</TitleMark> : dot}
+              <TitleMark by="machine" groupKey={machine}>{carded && dot}</TitleMark>
               <span className="sr-only">{t(m?.online ? 'machine-online' : 'machine-offline')}</span>
               <span className="flex min-w-0 flex-1 items-baseline truncate" style={{ minWidth: `${Math.min(12, [...visible(name)].length)}ch` }} data-group-name><MiddleEllipsis name={visible(name)} title={nameTip} />{m && qualified && <code className="ms-1.5 text-xs font-normal text-muted">{visible(m.id)}</code>}</span>
               {/* Whole or not at all: where the name's floor and the folded counts leave no room for it, its words wrap out of the
                   one line shown. The dot and the row's tooltip still say it. */}
               {m && !m.online && <span className="flex h-4 min-w-0 flex-initial flex-wrap justify-end overflow-hidden text-xs font-normal text-muted" data-last-seen>
                 <span className="h-4 w-px" /><span className="flex-none whitespace-nowrap">{t('explorer-offline-for', { when: agoShort(m.lastSeenMs, now) })}</span></span>}
-              {(m?.online !== false || count > 0) && groupCounts([...folders.values()].flat())}
+              {!carded && dot}
+              {(m?.online !== false || count > 0) && groupCounts([...folders.values()].flat(), !closed)}
             </button>
             {onStart && m?.online && <span className={groupActions} data-group-actions><button type="button" className="ide-iconbtn size-6" onClick={() => onStart(machine)} aria-label={t('ide-add-here', { machine: visible(name) })} title={t('ide-add-here', { machine: visible(name) })}><Icon name="plus" className="size-3.5" /></button></span>}
           </div>
           {!closed && (folders.size > 0 || stopped.length > 0) && <div className="ide-group__body">
-          {[...folders.entries()].map(([folder, list]) => <div key={folder}>
-            <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-0.5 text-xs text-muted"><ProjectFolder colour={projectColour(list[0]?.projectId)} /><span className="truncate">{visible(list[0]?.project || folder)}</span>{(() => { const sp = list[0]?.projectId ? spread.get(foldProjectId(list[0].projectId)) : undefined; return sharedAcross(sp) ? <ProjectChip spread={sp} compact /> : null; })()}</div>
-            <ExplorerRows {...rowWindow} items={helperTree(leaderFirst(list, roles))} idOf={row => row.agent.id}
-              renderRow={({ agent: a, depth }) => agentRow(a, depth, 'list', true)} />
-          </div>)}
+          {[...folders.entries()].map(([folder, list]) => {
+            const key = `~folder:${machine}:${folder}`;
+            const shut = folded.has(key);
+            const sp = list[0]?.projectId ? spread.get(foldProjectId(list[0].projectId)) : undefined;
+            const title = visible(list[0]?.project || folder);
+            return <div key={folder}>
+              <button type="button" className="ide-row ide-tree-folder" data-tree-folder={folder} aria-expanded={!shut} onClick={() => fold(key)}>
+                <span className="ide-tree-folder__mark"><ProjectFolder colour={projectColour(list[0]?.projectId)} />
+                  <Icon name="chevron" className={`size-3.5 ${shut ? 'rtl:rotate-180' : 'rotate-90'}`} /></span>
+                {groupName(title)}
+                {shut ? groupCounts(list, false, sp) : sharedAcross(sp) && <ProjectChip spread={sp} compact />}
+              </button>
+              {!shut && <ExplorerRows {...rowWindow} items={helperTree(leaderFirst(list, roles))} idOf={row => row.agent.id}
+                renderRow={({ agent: a, depth }) => agentRow(a, depth, 'list', true)} />}
+            </div>;
+          })}
           {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
             <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
             <ExplorerRows {...rowWindow} items={stopped} idOf={agentId} renderRow={stoppedRow} />
