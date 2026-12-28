@@ -4,6 +4,9 @@ Visual exploration requested by the maintainer on 2026-12-28. This is a standalo
 the agent manifests, identity persistence, settings or the state-ring contract. Open [index.html](index.html) directly in a browser;
 `?theme=light` opens the other theme. Assets and scripts are local, with no server or new dependency.
 
+The subsequent [application integration decision](integration-plan.md) names the assigned owner, start condition, release target
+and initial Logo / Character / Emoji preference. The [colour matrix](colour-matrix.html) shows how the SVGs take every agent colour.
+
 Six original silhouettes extend the Office's existing visor, pilot, scout, orb and console vocabulary; a soft star covers another kind.
 The provider names in the mockup are illustrative family associations, not new official logos or fixed instance identities.
 Several agents of one kind still need their visible name/number; a family character alone cannot distinguish every instance.

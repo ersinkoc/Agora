@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Karakterler · Ajan renkleri</title>
+<link rel="stylesheet" href="../../../../apps/web/src/design/tokens.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--surface-0);color:var(--text);font:var(--text-13)/1.5 var(--font-ui)}
+header{padding:var(--space-6) var(--space-8)}h1{font-size:var(--text-20);margin:0}p{margin:var(--space-2) 0;color:var(--text-muted)}
+main{display:grid;grid-template-columns:1fr 1fr}section{padding:var(--space-6);background:var(--surface-0);color:var(--text)}
+table{width:100%;border-collapse:collapse;table-layout:fixed}caption{text-align:start;font-size:var(--text-16);font-weight:600;margin-block-end:var(--space-4)}
+th,td{text-align:center;padding:var(--space-3) var(--space-1);font-weight:400}thead th{font-size:var(--text-12);color:var(--text-muted)}
+tbody th{text-align:start;font-weight:600}tbody tr:nth-child(odd){background:var(--surface-1)}
+svg{width:40px;height:40px;vertical-align:middle}footer{padding:var(--space-4) var(--space-8);color:var(--text-muted)}
+@media(max-width:850px){main{grid-template-columns:1fr}section{padding:var(--space-3)}th,td{padding:var(--space-3) 0}svg{width:32px;height:32px}}
+</style>
+<body data-theme="dark">
+<header><h1>Aynı aile. Ajanın kendi rengi.</h1><p>6 silüet × 7 ajan rengi × 2 tema · 40 px · Durum işaretleri bu tablonun dışında.</p></header>
+<main id="matrix"></main>
+<footer>Şekil türü anlatır; renk, ajanın mevcut rengi. İsim ve durum halkası uygulamada korunur.</footer>
+<script src="characters.js"></script>
+<script>
+const colours=[['amber','Kehribar'],['teal','Turkuaz'],['violet','Mor'],['rose','Gül'],['slate','Gri'],['sky','Mavi'],['mint','Nane']];
+document.getElementById('matrix').innerHTML=['dark','light'].map(theme=>`<section data-theme="${theme}"><table><caption>${theme==='dark'?'Koyu tema':'Açık tema'}</caption><thead><tr><th scope="col">Karakter</th>${colours.map(([,name])=>`<th scope="col">${name}</th>`).join('')}</tr></thead><tbody>${AgentCharacters.map(c=>`<tr><th scope="row">${c.name}</th>${colours.map(([id])=>`<td style="color:var(--agent-${id})" aria-label="${c.name}, ${id}">${CharacterArt.svg(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></section>`).join('');
+</script>
+</html>
