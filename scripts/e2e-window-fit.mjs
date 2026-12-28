@@ -4,17 +4,18 @@ import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
 if (shots) mkdirSync(shots, { recursive: true });
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1', watch: null } });
-await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
+const server = await serveBuild({
+  demoRoutes: true,
+  extendDemo: 'window.demoMachines = demoMachines;',
+});
+const base = `http://127.0.0.1:${server.port}/`;
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -30,7 +31,7 @@ try {
     await page.waitForSelector('.phone__bottom');
     await page.addStyleTag({ content: 'html { transition: none !important; }' });
     await page.evaluate(async () => {
-      const { demoMachines } = await import('/src/fixtures.ts');
+      const { demoMachines } = window;
       demoMachines.find(m => m.id === 'laptop').name = 'W'.repeat(60);
     });
     const open = async (hash, selector) => {

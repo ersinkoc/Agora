@@ -6,26 +6,23 @@
 //   (cd apps/web && npm ci)
 //   PW_DIR=<dir containing node_modules/playwright-core> CHROME=<chromium> node scripts/e2e-request-cards.mjs [proof-directory]
 // PW_DIR and CHROME default to this Mac's Codex runtime and Google Chrome. AGORA_PROOF_DIR (or AGORA_SCREENSHOTS) sets the output;
-// otherwise receipts and screenshots go under ~/.cache/request-cards/. The temporary HTML under apps/web is removed in finally.
+// otherwise receipts and screenshots go under ~/.cache/request-cards/. The HTML lives only in this run's build.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
 const out = resolve(process.env.AGORA_PROOF_DIR ?? process.env.AGORA_SCREENSHOTS ?? process.argv[2]
   ?? join(homedir(), '.cache/request-cards', `${Date.now()}-${process.pid}`));
 const pwDir = process.env.PW_DIR ?? join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node');
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const pw = createRequire(join(resolve(pwDir), 'x.js'))('playwright-core');
-const fixtureName = `request-cards-${process.pid}-${randomUUID()}.html`;
-const fixtureFile = join(web, fixtureName);
+const fixtureName = '__request-cards.html';
 const dialogs = '[role="dialog"]:visible, [role="alertdialog"]:visible';
 const joinTitle = 'A new machine wants to join';
 const addressTitle = "Confirm your Agora's address";
@@ -35,7 +32,6 @@ const errors = [];
 const unexpectedRequests = [];
 let server;
 let browser;
-let fixtureWritten = false;
 
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -170,14 +166,14 @@ const open = async (theme, scenario) => {
     reducedMotion: 'reduce', locale: 'en-US' });
   await context.route('**/*', (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === server.resolvedUrls.local[0].replace(/\/$/, '') || ['data:', 'blob:'].includes(url.protocol)) return route.continue();
+    if (url.origin === `http://127.0.0.1:${server.port}` || ['data:', 'blob:'].includes(url.protocol)) return route.continue();
     unexpectedRequests.push(url.href);
     return route.abort();
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.on('pageerror', (e) => errors.push(`${theme}/${scenario}: ${e.message}`));
-  await page.goto(`${server.resolvedUrls.local[0]}${fixtureName}?scenario=${scenario}`);
+  await page.goto(`http://127.0.0.1:${server.port}/${fixtureName}?scenario=${scenario}`);
   await page.bringToFront();
   await page.waitForFunction(() => !!window.__requestCards);
   await page.waitForFunction((wanted) => document.documentElement.dataset.theme === wanted, theme);
@@ -186,11 +182,7 @@ const open = async (theme, scenario) => {
 
 mkdirSync(out, { recursive: true });
 try {
-  writeFileSync(fixtureFile, html, { flag: 'wx' });
-  fixtureWritten = true;
-  server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error',
-    server: { host: '127.0.0.1', port: 0, fs: { allow: [root] } } });
-  await server.listen();
+  server = await serveBuild({ name: 'request-cards', html });
   browser = await launch(pw, { executablePath: chrome, args: ['--no-sandbox'] });
   for (const theme of ['dark', 'light']) {
     const normal = await open(theme, 'order');
@@ -312,8 +304,6 @@ try {
   throw error;
 } finally {
   try { await browser?.close(); } finally {
-    try { await server?.close(); } finally {
-      if (fixtureWritten && existsSync(fixtureFile)) unlinkSync(fixtureFile);
-    }
+    await server?.close();
   }
 }

@@ -6,10 +6,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
-const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const engine = process.env.E2E_ENGINE ?? 'chromium';
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const shots = process.env.AGORA_SCREENSHOTS;
@@ -22,10 +20,8 @@ const everything = `
     resources: { cpuPermille: 120, memoryBytes: 1.2e9, memoryPeakBytes: 2e9, processes: 14, outliving: 0, children: [], atMs: now } });
   demoApprovals.splice(0, demoApprovals.length); }
 `;
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
-  plugins: [{ name: 't16226', enforce: 'pre', transform: (code, id) => (id.split('?')[0].endsWith('/src/fixtures.ts') ? code + everything : undefined) }] });
-await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
+const server = await serveBuild({ demoRoutes: true, extendDemo: everything });
+const base = `http://127.0.0.1:${server.port}/`;
 const browser = await pw[engine].launch(engine === 'chromium'
   ? { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] } : {});
 const failures = [];

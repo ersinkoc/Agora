@@ -6,19 +6,15 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
-const web = fileURLToPath(new URL('../apps/web/', import.meta.url));
 const playwright = createRequire(resolve(process.env.PW_DIR ?? '.', 'loader.cjs'))('playwright-core');
 const engine = process.env.E2E_ENGINE ?? 'chromium';
 assert.ok(engine === 'chromium' || engine === 'webkit');
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(process.env.AGORA_SCREENSHOTS) : undefined;
 if (shots) mkdirSync(shots, { recursive: true });
 
-const html = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main id="root"></main><script type="module" src="/__board_drag_fixture.tsx"></script></body></html>';
-// Vite names a module with forward slashes, on Windows too.
-const fixtureId = join(web, '__board_drag_fixture.tsx').replaceAll('\\', '/');
+const html = '<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main id="root"></main><script type="module" src="/src/__board-drag.tsx"></script></body></html>';
 const fixture = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -58,21 +54,10 @@ function Fixture() {
 createRoot(document.querySelector('#root')).render(<Fixture/>);
 `;
 
-const server = await createServer({ root: web, server: { host: '127.0.0.1', port: 0, hmr: false }, plugins: [{
-  name: 'board-drag-fixture',
-  resolveId(id) { return id === '/__board_drag_fixture.tsx' || id === fixtureId ? fixtureId : undefined; },
-  load(id) { return id === fixtureId ? fixture : undefined; },
-  configureServer(dev) {
-    dev.middlewares.use('/__board_drag', async (_req, res, next) => {
-      try { res.setHeader('content-type', 'text/html'); res.end(await dev.transformIndexHtml('/__board_drag', html)); }
-      catch (error) { next(error); }
-    });
-  },
-}] });
+const server = await serveBuild({ name: 'board-drag', tsx: true, source: fixture, html });
 let browser;
 try {
-  await server.listen();
-  const port = server.httpServer.address().port;
+  const port = server.port;
   // WEBKIT names WebKit's executable, as in browser-harness.mjs and e2e-engine.mjs (t-12166: it was read for Chromium only).
   browser = await playwright[engine].launch({ ...(process.env.CHROME && engine === 'chromium' ? { executablePath: process.env.CHROME } : {}), ...(process.env.WEBKIT && engine === 'webkit' ? { executablePath: process.env.WEBKIT } : {}) });
   const page = await browser.newPage();
@@ -84,7 +69,7 @@ try {
   let holds = 0;
   const reset = async () => {
     await page.evaluate(() => localStorage.clear());
-    await page.goto(`http://127.0.0.1:${port}/__board_drag${compact ? "?tabs" : ""}`);
+    await page.goto(`http://127.0.0.1:${port}/__board-drag.html${compact ? "?tabs" : ""}`);
     await page.locator('[data-task-id="one"]').waitFor();
     if (compact || page.viewportSize().width < 400) await tab('backlog').waitFor();
   };
@@ -128,7 +113,7 @@ try {
     await page.mouse.up();
   };
   // The first page is slow on a cold machine: Vite prepares the packages for it. Only this one may take longer.
-  await page.goto(`http://127.0.0.1:${port}/__board_drag`, { timeout: 60_000 });
+  await page.goto(`http://127.0.0.1:${port}/__board-drag.html`, { timeout: 60_000 });
   await card('one').waitFor({ timeout: 60_000 });
   for (const [size, viewport] of [['1440', { width: 1440, height: 900 }], ['1024', { width: 1024, height: 768 }], ['phone', { width: 390, height: 844 }]]) {
     compact = size === '1024';

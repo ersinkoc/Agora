@@ -6,24 +6,21 @@
 // PW_DIR and CHROME default to this Mac's Codex runtime and Google Chrome. AGORA_PROOF_DIR (or AGORA_SCREENSHOTS) sets the output;
 // otherwise receipts and both-theme screenshots go under ~/.cache/terminal-paste/. The temporary HTML is removed in finally.
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
 const out = resolve(process.env.AGORA_PROOF_DIR ?? process.env.AGORA_SCREENSHOTS ?? process.argv[2]
   ?? join(homedir(), '.cache/terminal-paste', `${Date.now()}-${process.pid}`));
 const pwDir = process.env.PW_DIR ?? join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node');
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const pw = createRequire(join(resolve(pwDir), 'x.js'))('playwright-core');
-const fixtureName = `terminal-paste-${process.pid}-${randomUUID()}.html`;
-const fixtureFile = join(web, fixtureName);
+const fixtureName = '__terminal-paste.html';
 const dialogSelector = '[data-terminal-paste-confirm]';
 const acceptSelector = '[data-terminal-paste-accept]';
 const cancelSelector = '[data-terminal-paste-cancel]';
@@ -36,7 +33,6 @@ const unexpectedRequests = [];
 const focusResults = [];
 let server;
 let browser;
-let fixtureWritten = false;
 
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -156,14 +152,14 @@ const open = async (theme, touch = false) => {
     reducedMotion: 'reduce', locale: 'en-US', hasTouch: touch });
   await context.route('**/*', (route) => {
     const url = new URL(route.request().url());
-    if (url.origin === server.resolvedUrls.local[0].replace(/\/$/, '') || ['data:', 'blob:'].includes(url.protocol)) return route.continue();
+    if (url.origin === `http://127.0.0.1:${server.port}` || ['data:', 'blob:'].includes(url.protocol)) return route.continue();
     unexpectedRequests.push(url.href);
     return route.abort();
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
   page.on('pageerror', (error) => errors.push(`${theme}: ${error.message}`));
-  await page.goto(`${server.resolvedUrls.local[0]}${fixtureName}`);
+  await page.goto(`http://127.0.0.1:${server.port}/${fixtureName}`);
   await page.bringToFront();
   // The first load after a build may wait for vite's cold dependency bundle (follow-ups, t-4097's leftovers): it gets a minute, the rest
   // keep the page's 15 s. Two runs on an empty cache dir took 26 s each on blackview, so this is headroom, not a measured need.
@@ -177,11 +173,7 @@ const open = async (theme, touch = false) => {
 
 mkdirSync(out, { recursive: true });
 try {
-  writeFileSync(fixtureFile, html, { flag: 'wx' });
-  fixtureWritten = true;
-  server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error',
-    server: { host: '127.0.0.1', port: 0, fs: { allow: [root] } } });
-  await server.listen();
+  server = await serveBuild({ name: 'terminal-paste', html });
   browser = await launch(pw, { executablePath: chrome, args: ['--no-sandbox'] });
   for (const theme of ['dark', 'light']) {
     const fixture = await open(theme);
@@ -369,6 +361,5 @@ try {
   writeFileSync(join(out, 'proof.json'), JSON.stringify({ checks, failures, shots, errors, unexpectedRequests, focusResults }, null, 2) + '\n');
   if (browser) await browser.close();
   if (server) await server.close();
-  if (fixtureWritten && existsSync(fixtureFile)) unlinkSync(fixtureFile);
   console.log(`Proof: ${out} (${checks.length} passed, ${failures.length} failed, ${shots.length} screenshots)`);
 }

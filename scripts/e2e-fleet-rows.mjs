@@ -5,18 +5,14 @@
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-fleet-rows.mjs
 //
-// Runs the web app's own Vite dev server on a free port with a page of its own made in memory (no files are added to apps/web).
+// Runs the web app's own private Vite build on a free port with a page of its own made in memory (no files are added to apps/web).
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
-const requireWeb = createRequire(join(web, 'package.json'));
-const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
-const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 
@@ -44,22 +40,8 @@ const items = cases.map((c, i) => ({ kind: 'approval', key: 'r' + i, approval: {
 createRoot(document.getElementById('root')).render(h('div', { className: 'fleet-console' }, h(AttentionQueue, { items, machines: [], now: Date.now(), onOpen() {}, onResolve() {} })));
 window.__ready = true;
 `;
-const server = await createServer({
-  root: web, configFile: false, logLevel: 'error', server: { port: 0, host: '127.0.0.1' },
-  plugins: [react(), tailwind(), {
-    name: 'fleet-rows-page',
-    resolveId: (id) => (id === 'virtual:fleet-rows' ? '\0virtual:fleet-rows' : undefined),
-    load: (id) => (id === '\0virtual:fleet-rows' ? virtual : undefined),
-    configureServer(s) {
-      s.middlewares.use('/__fleet-rows.html', async (req, res) => {
-        const html = await s.transformIndexHtml('/__fleet-rows.html', '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "virtual:fleet-rows";</script></body></html>');
-        res.setHeader('content-type', 'text/html'); res.end(html);
-      });
-    },
-  }],
-});
-await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/__fleet-rows.html`;
+const server = await serveBuild({ name: 'fleet-rows', source: virtual });
+const base = `http://127.0.0.1:${server.port}/__fleet-rows.html`;
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 let failed = 0;
 for (const [name, width, choice] of [['340', 340], ['420', 420], ['820', 820], ['large-text 340', 340, 'large-text'], ['large-text 820', 820, 'large-text']]) {

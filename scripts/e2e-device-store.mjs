@@ -2,20 +2,19 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
-const web = fileURLToPath(new URL('../apps/web/', import.meta.url));
 const pw = createRequire(join(process.env.PW_DIR, 'x.js'))('playwright-core');
-const server = await createServer({ root: web, logLevel: 'error', server: { host: '127.0.0.1', port: 0, watch: null } });
+const server = await serveBuild({
+  name: 'store-test',
+  source: "import { indexedDbStore, newDevice, thisDevice } from '/src/net/approval.ts'; window.storeTest = { indexedDbStore, newDevice, thisDevice };",
+});
 let browser;
 try {
-  await server.listen();
   browser = await launch(pw, { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] });
   const context = await browser.newContext();
-  const url = `http://127.0.0.1:${server.httpServer.address().port}/store-test`;
-  await context.route(url, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }));
+  const url = `http://127.0.0.1:${server.port}/__store-test.html`;
   // Keep references alive in both pages so collection cannot hide an open connection.
   await context.addInitScript(() => {
     const connections = [];
@@ -29,7 +28,7 @@ try {
   const first = await context.newPage();
   await first.goto(url);
   const saved = await first.evaluate(async () => {
-    const { indexedDbStore, newDevice } = await import('/src/net/approval.ts');
+    const { indexedDbStore, newDevice } = window.storeTest;
     const { id, publicKeyHex } = await newDevice(indexedDbStore());
     return { id, publicKeyHex };
   });
@@ -37,7 +36,7 @@ try {
   await next.goto(url);
   for (const page of [first, next]) {
     const loaded = await page.evaluate(async () => {
-      const { indexedDbStore, thisDevice } = await import('/src/net/approval.ts');
+      const { indexedDbStore, thisDevice } = window.storeTest;
       const { id, publicKeyHex } = await thisDevice(indexedDbStore());
       return { id, publicKeyHex };
     });

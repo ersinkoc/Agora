@@ -13,25 +13,23 @@
 //   E2E_ENGINE=webkit PW_DIR=… node scripts/e2e-office-fit.mjs                      # the desktop app's engine
 //   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-office-fit.mjs      # also writes office-fit-{1200,1280,1440}-{dark,light}.png
 //
-// Runs the web app's own Vite dev server on a free port (no files are added to apps/web).
+// Runs the web app's own private Vite build on a free port (no files are added to apps/web).
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
 import { watchNetwork } from './e2e-network.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
 if (shots) mkdirSync(shots, { recursive: true });
 
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
-await server.listen();
-const { port } = server.httpServer.address();
+const server = await serveBuild({ demoRoutes: true });
+const { port } = server;
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };

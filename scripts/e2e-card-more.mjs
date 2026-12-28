@@ -6,18 +6,15 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
 import { chooseFrame } from './e2e-frame.mjs';
 import { checkA11y } from './browser-harness.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
-const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const executablePath = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { host: '127.0.0.1', port: 0, watch: null } });
-await server.listen();
-const url = `http://127.0.0.1:${server.httpServer.address().port}/#/demo`;
+const server = await serveBuild();
+const url = `http://127.0.0.1:${server.port}/#/demo`;
 const browser = await launch(pw, { executablePath, args: ['--no-sandbox'] });
 const active = page => page.evaluate(() => ({ more: document.activeElement?.getAttribute('data-agent-more'), back: !!document.activeElement?.closest('[data-agent-back]'), action: document.activeElement?.hasAttribute('data-back-action') }));
 try {

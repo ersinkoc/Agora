@@ -13,18 +13,14 @@
 //   AGORA_SCREENSHOTS=docs/ux/screens PW_DIR=… node scripts/e2e-helper-rows.mjs   # also writes agents-helpers-{100,125,125-narrow}-{light,dark}.png,
 //                                                                                 # agents-no-ask-tip-{light,dark}.png and session-no-ask-tip-{light,dark}.png
 //
-// Runs the web app's own Vite dev server on a free port with a page of its own made in memory (no files are added to apps/web).
+// Runs the web app's own private Vite build on a free port with a page of its own made in memory (no files are added to apps/web).
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
-const requireWeb = createRequire(join(web, 'package.json'));
-const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
-const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
@@ -69,22 +65,8 @@ createRoot(document.getElementById('root')).render(params.get('page') === 'sessi
       h(Explorer, { by: 'machine', onBy: noop, spread: new Map(), fleet, machines, open: [], current: 'white/a3', projects: [], project: '', onProject: noop, onToggle: () => { window.__toggled = (window.__toggled ?? 0) + 1; }, onCollapse: noop, onDismiss: noop }))));
 window.__ready = true;
 `;
-const server = await createServer({
-  root: web, configFile: false, logLevel: 'error', server: { port: 0, host: '127.0.0.1' },
-  plugins: [react(), tailwind(), {
-    name: 'helper-rows-page',
-    resolveId: (id) => (id === 'virtual:helper-rows' ? '\0virtual:helper-rows' : undefined),
-    load: (id) => (id === '\0virtual:helper-rows' ? virtual : undefined),
-    configureServer(s) {
-      s.middlewares.use('/__helper-rows.html', async (req, res) => {
-        const html = await s.transformIndexHtml('/__helper-rows.html', '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "virtual:helper-rows";</script></body></html>');
-        res.setHeader('content-type', 'text/html'); res.end(html);
-      });
-    },
-  }],
-});
-await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/__helper-rows.html`;
+const server = await serveBuild({ name: 'helper-rows', source: virtual });
+const base = `http://127.0.0.1:${server.port}/__helper-rows.html`;
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 let failed = 0;
 

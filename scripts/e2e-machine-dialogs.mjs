@@ -5,10 +5,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
-const web = fileURLToPath(new URL('../apps/web/', import.meta.url));
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const out = process.env.E2E_SHOTS;
 if (out) mkdirSync(out, { recursive: true });
@@ -42,13 +40,7 @@ loadLanguage(lang).then(() => {
 });
 `;
 
-const server = await createServer({
-  root: web, logLevel: 'error', server: { host: '127.0.0.1', port: 0, watch: null },
-  plugins: [{ name: 'machine-dialog-fixture', enforce: 'pre', transform(_code, id) {
-    if (id.endsWith('/src/main.tsx')) return fixture;
-  } }],
-});
-await server.listen();
+const server = await serveBuild({ name: 'machine-dialogs', source: fixture, tsx: true });
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
@@ -56,7 +48,7 @@ try {
     const page = await browser.newPage({ locale: lang, colorScheme, reducedMotion: 'reduce', hasTouch: true });
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Page.setFontSizes', { fontSizes: { standard: font } });
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?${lang}`);
+    await page.goto(`http://127.0.0.1:${server.port}/__machine-dialogs.html?${lang}`);
     await page.waitForFunction(() => !!window.showMachineDialog);
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize), font + 'px');
     for (const width of [320, 390, 1280]) {

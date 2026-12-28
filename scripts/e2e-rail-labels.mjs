@@ -7,21 +7,17 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-rail-labels.mjs
 //   E2E_ENGINE=webkit PW_DIR=… node scripts/e2e-rail-labels.mjs                      # the desktop app's engine on macOS
 //
-// Runs the web app's own Vite dev server on a free port (no files are added to apps/web).
+// Runs the web app's own private Vite build on a free port (no files are added to apps/web).
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
-await server.listen();
-const { port } = server.httpServer.address();
+const server = await serveBuild();
+const { port } = server;
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
