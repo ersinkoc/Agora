@@ -4,6 +4,9 @@
 // 2. a window opened at a project asks for them beside its own code, not after it, at a computer's width and a phone's;
 // 3. where their file does not come, the page says so under the project's name and tabs, and Reload brings them.
 // 4. the project's dialog answers a press before they are in, and says so, closable, where their file is gone.
+// Green in Playwright's WebKit on a Mac (build 2388) says nothing about Reload after a file that truly answered 404: that build asks again
+// by itself. Build 2370 on Linux and the system's own WKWebView (the desktop app's engine, macOS 27.2) keep the failed load past a reload,
+// so a change to `net/reloadPage.ts` is tried there, with the file taken out of the built page and put back.
 // PW_DIR=<playwright directory> AGORA_TEST_BINARY=<binary> node scripts/e2e-board-part.mjs [screenshots directory]
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';

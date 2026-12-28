@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { pageSilent, watchNetwork, within } from './e2e-network.mjs';
+import { createServer } from './vite-server.mjs';
 
 const web = fileURLToPath(new URL('../apps/web', import.meta.url));
-const { createServer } = await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite')).href);
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const executablePath = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS;

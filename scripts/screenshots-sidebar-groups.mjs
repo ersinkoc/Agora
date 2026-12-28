@@ -29,11 +29,11 @@ import { mkdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
 import { watchNetwork } from './e2e-network.mjs';
+import { createServer } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
 const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
 const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
 const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');

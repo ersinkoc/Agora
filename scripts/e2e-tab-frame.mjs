@@ -19,13 +19,12 @@
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
+import { createServer } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
-const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';

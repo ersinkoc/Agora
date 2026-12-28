@@ -2,11 +2,11 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
+import { createServer } from './vite-server.mjs';
 
 const web = fileURLToPath(new URL('../apps/web/', import.meta.url));
-const { createServer } = await import(pathToFileURL(createRequire(join(web, 'package.json')).resolve('vite')).href);
 const pw = createRequire(join(process.env.PW_DIR, 'x.js'))('playwright-core');
 const server = await createServer({ root: web, logLevel: 'error', server: { host: '127.0.0.1', port: 0, watch: null } });
 let browser;

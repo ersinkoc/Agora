@@ -8,12 +8,11 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-sidebar-projects-start.mjs [outdir]
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { createServer } from './vite-server.mjs';
 
 const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const out = process.argv[2] ?? fileURLToPath(new URL('../docs/ux/screens', import.meta.url));
-const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 

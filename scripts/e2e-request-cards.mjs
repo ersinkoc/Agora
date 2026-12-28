@@ -13,8 +13,9 @@ import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { launch } from './e2e-engine.mjs';
+import { createServer } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -22,8 +23,6 @@ const out = resolve(process.env.AGORA_PROOF_DIR ?? process.env.AGORA_SCREENSHOTS
   ?? join(homedir(), '.cache/request-cards', `${Date.now()}-${process.pid}`));
 const pwDir = process.env.PW_DIR ?? join(homedir(), '.cache/codex-runtimes/codex-primary-runtime/dependencies/node');
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
 const pw = createRequire(join(resolve(pwDir), 'x.js'))('playwright-core');
 const fixtureName = `request-cards-${process.pid}-${randomUUID()}.html`;
 const fixtureFile = join(web, fixtureName);

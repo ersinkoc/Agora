@@ -75,6 +75,11 @@ sh "$(dirname "$0")/check-case.sh" || fail=1
 # Every scripts/e2e-*.mjs is run by a CI step or named, with why, in scripts/e2e-outside-ci.txt (t-12169: three board scripts went red
 # unseen while nothing ran them, t-12166).
 sh "$(dirname "$0")/check-e2e-listed.sh" || fail=1
+# A script starts Vite's server through scripts/vite-server.mjs only: with the shared cache folder one script's server deletes the
+# packages another one's page is loading, and that page never draws (t-16055).
+grep -nE "resolve\\(['\"]vite['\"]\\)|from ['\"]vite['\"]|import\\(['\"]vite['\"]\\)" scripts/*.mjs | grep -v '^scripts/vite-server\.mjs:' | while IFS=: read -r f n _; do
+  echo "$f:$n: starts Vite by itself: import { createServer } from './vite-server.mjs'"
+done | grep . && fail=1
 # A Rust test that starts a node hides the person's installed host program from it: read by its text, so an ignored test, one behind a
 # feature and one of another system count too.
 bash "$(dirname "$0")/check-test-agent-probes.sh" --text || fail=1

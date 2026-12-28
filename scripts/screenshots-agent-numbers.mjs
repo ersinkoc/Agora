@@ -8,11 +8,11 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createServer } from './vite-server.mjs';
 
 const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const out = process.argv[2] ?? fileURLToPath(new URL('../docs/ux/screens', import.meta.url));
 const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
 const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
 const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
 const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');

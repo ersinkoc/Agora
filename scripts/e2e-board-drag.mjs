@@ -7,10 +7,9 @@ import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createServer } from './vite-server.mjs';
 
 const web = fileURLToPath(new URL('../apps/web/', import.meta.url));
-const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(requireWeb.resolve('vite'));
 const playwright = createRequire(resolve(process.env.PW_DIR ?? '.', 'loader.cjs'))('playwright-core');
 const engine = process.env.E2E_ENGINE ?? 'chromium';
 assert.ok(engine === 'chromium' || engine === 'webkit');

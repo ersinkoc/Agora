@@ -6,6 +6,9 @@
 // 3. a first visit whose fetch of them fails says so in the screen's place, and Reload brings them;
 // 4. a wide window whose fetch ahead failed says nothing; made narrow after the hub was updated, it says so in the screen's place, with
 //    the bar still there, and Reload brings the draft back.
+// Green in Playwright's WebKit on a Mac (build 2388) says nothing about Reload after a file that truly answered 404: that build asks again
+// by itself. Build 2370 on Linux and the system's own WKWebView (the desktop app's engine, macOS 27.2) keep the failed load past a reload,
+// so a change to `net/reloadPage.ts` is tried there, with the file taken out of the built page and put back.
 // PW_DIR=<playwright directory> AGORA_TEST_BINARY=<binary> node scripts/e2e-phone-part.mjs [screenshots directory]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';

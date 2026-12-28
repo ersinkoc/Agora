@@ -6,12 +6,11 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-pane-tabs.mjs [--check-only]
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { createServer } from './vite-server.mjs';
 const web = fileURLToPath(new URL('../apps/web', import.meta.url));
 const out = fileURLToPath(new URL('../docs/ux/screens', import.meta.url));
 const checkOnly = process.argv.includes('--check-only');
-const requireWeb = createRequire(join(web, 'package.json'));
-const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
 const { chromium } = createRequire(join(process.env.PW_DIR, 'x.js'))('playwright-core');
 
 const server = await createServer({ root: web, logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });

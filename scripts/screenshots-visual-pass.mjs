@@ -28,7 +28,7 @@ import { dirname, extname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { hubHeaders } from './hub-headers.mjs';
 import { pack } from './pack-plugin.mjs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -275,8 +275,7 @@ async function staticPart(browser) {
   }).listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));
   // The web app's own Vite in development, where the demo data stands in for a hub on every route (an agent's phone view, #/theme).
-  const requireWeb = createRequire(join(web, 'package.json'));
-  const { createServer: vite } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
+  const { createServer: vite } = await import('./vite-server.mjs');
   const dev = await vite({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
   await dev.listen();
   const bases = { dist: `http://127.0.0.1:${server.address().port}`, dev: `http://127.0.0.1:${dev.httpServer.address().port}` };
