@@ -10,7 +10,7 @@
   .team-map { @apply relative min-h-0 flex-1 overflow-auto bg-surface-0 p-4; container-type: inline-size; }
   .team-map__edges { @apply pointer-events-none absolute left-0 top-0; fill: none; stroke: var(--color-line-strong); stroke-width: 1.5; }
   .team-map__top { @apply relative flex flex-col items-center gap-6 pb-8; }
-  .team-map__owner { @apply inline-flex items-center gap-2 rounded-full border border-line bg-surface-1 px-3 py-1 text-sm font-medium text-ink; }
+  .team-map__owner { @apply inline-flex items-center gap-2 border border-line bg-surface-1 px-3 py-1 text-sm font-medium text-ink; border-radius: var(--pill); }
   .team-map__top [data-team-leader] { @apply w-[min(22rem,100%)]; }
   .team-map__vacant { @apply m-0 rounded-m border border-dashed border-line-strong bg-surface-0 px-3 py-2 text-center text-sm text-muted; }
   .team-map__columns { @apply relative grid gap-x-4 gap-y-8; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }

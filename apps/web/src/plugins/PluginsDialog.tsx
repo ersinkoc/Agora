@@ -320,7 +320,7 @@ export function SafeModeNote({ bar = false }: { bar?: boolean }) {
     );
   }
   return (
-    <div role="status" data-safe-mode="float" className="fixed bottom-8 start-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-line bg-surface-1 py-1.5 pe-1.5 ps-4 text-xs text-ink shadow-card rtl:translate-x-1/2">
+    <div role="status" data-safe-mode="float" className="fixed bottom-8 start-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-s border border-line bg-surface-1 py-1.5 pe-1.5 ps-4 text-xs text-ink shadow-card rtl:translate-x-1/2">
       <span>{t('safe-mode-on')}</span>
       <Button size="sm" onClick={leave}>{t('safe-mode-leave')}</Button>
     </div>

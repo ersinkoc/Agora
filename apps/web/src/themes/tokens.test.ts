@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { issueText, themeName, tokenLabel } from './messages';
 import {
-  AGENT_COLOURS, AGENT_COLOUR_NAMES, BUILT_IN, CONTRAST_PAIRS, agentColours, DERIVED, TOKEN_NAMES, type ParsedTheme, type ThemeIssue, applyTheme, baseTokens, contrast, contrastIssues,
+  AGENT_COLOURS, AGENT_COLOUR_NAMES, BUILT_IN, CONTRAST_PAIRS, agentColours, DERIVED, TOKEN_NAMES, type ParsedTheme, type ThemeIssue, applyTheme, baseTokens, contrast, contrastIssues, drawnTokens,
   TINT_PAIRS, cssVariables, deserialiseTheme, parseTheme, readValue, serialiseTheme, themeFile, themeWarnings, tintIssues,
 } from './tokens';
 import { CONTROLS, DANGER, INDICATORS, TINT_ROLES, kitPalette, tints, type KitColour } from './tints';
@@ -250,13 +250,27 @@ describe('theme tokens', () => {
     expect(issues(light).map((i) => (i.code === 'contrast' ? `${i.fg}/${i.bg}` : i.code))).toEqual(['accent/surface-0', 'accent/surface-1', 'accent/surface-2']);
   });
 
+  it('draws a theme that names the old corners, and only those, in today\'s; what it holds stays (t-15766)', () => {
+    const old = { ...baseTokens('light'), 'radius-xs': '8px', 'radius-s': '12px', 'radius-m': '14px', 'radius-l': '20px' };
+    const today = baseTokens('light');
+    expect(drawnTokens(old)).toEqual(today);
+    expect(old['radius-l']).toBe('20px');
+    for (const own of [{ ...old, 'radius-l': '18px' }, { ...old, 'radius-xs': '0px' }, BUILT_IN.find((b) => b.id === 'sand')!.tokens]) expect(drawnTokens(own)).toBe(own);
+    const set = new Map<string, string>();
+    const root = { style: { setProperty: (k: string, v: string) => { set.set(k, v); }, removeProperty: (k: string) => set.delete(k) }, dataset: {} as Record<string, string | undefined> };
+    applyTheme(root, { id: 'user-1', scheme: 'light', tokens: old });
+    expect([set.get('--radius-xs'), set.get('--radius-l')]).toEqual(['4px', '10px']);
+    applyTheme(root, { id: 'user-2', scheme: 'light', tokens: { ...old, 'radius-l': '18px' } });
+    expect([set.get('--radius-xs'), set.get('--radius-l')]).toEqual(['8px', '18px']);
+  });
+
   it('turns a theme into CSS variables; sizes follow the browser text size', () => {
     const large = BUILT_IN.find((b) => b.id === 'large-text')!;
     const vars = cssVariables(large);
     expect(vars['--surface-0']).toBe(baseTokens('dark')['surface-0']);
     expect(vars['--text-scale']).toBe('1.25');
     expect(vars['--space-1']).toBe('0.25rem');
-    expect(vars['--radius-s']).toBe('14px');
+    expect(vars['--radius-s']).toBe('7px');
     expect(Object.keys(vars).filter((k) => !TOKEN_NAMES.includes(k.slice(2) as never))).toEqual([...DERIVED_NAMES.map((n) => `--${n}`), '--text-scale', ...AGENT_COLOUR_NAMES.map((n) => `--agent-${n}`)]);
     const set = new Map<string, string>();
     const root = { style: { setProperty: (k: string, v: string) => { set.set(k, v); }, removeProperty: (k: string) => set.delete(k) }, dataset: {} as Record<string, string | undefined> };

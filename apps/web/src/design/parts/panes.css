@@ -128,8 +128,8 @@
   .terminal-typing__never { @apply justify-self-start; font-size: var(--text-caption); }
   .typing-never { @apply col-start-2 mt-2 grid min-w-0 gap-2 text-ink; }
   /* t-3728: the live typing grant (t-4403: at a pane's bottom or in the status bar), its End a pill inside it (mockup 2026-12-shell dialogs, Grant). */
-  .typing-grant { @apply inline-flex min-w-0 items-center gap-1.5 rounded-full py-0.5 ps-2.5 pe-0.5 text-xs font-semibold; background: var(--tint-finished); color: var(--state-finished); }
-  .typing-grant__end { @apply rounded-full bg-surface-1 px-2 py-0.5 font-medium text-ink hover:bg-surface-2 disabled:opacity-50; }
+  .typing-grant { @apply inline-flex min-w-0 items-center gap-1.5 py-0.5 ps-2.5 pe-0.5 text-xs font-semibold; border-radius: var(--pill); background: var(--tint-finished); color: var(--state-finished); }
+  .typing-grant__end { @apply bg-surface-1 px-2 py-0.5 font-medium text-ink hover:bg-surface-2 disabled:opacity-50; border-radius: var(--pill-in); }
   .typing-grant__failed { @apply font-medium text-danger; }
   /* t-3816: the last minutes, when Extend shows: no longer the "you can" green, so the end is seen while typing (not amber, which
      means only "needs you", ADR-0102). */
@@ -150,7 +150,7 @@
   /* ADR-0150: in the last reply's dialog the preview has the room of the dialog, not of a card over a terminal. */
   .terminal-offer__preview--tall { @apply max-h-[min(28rem,55dvh)]; }
   .terminal-offer__warn { @apply m-0 text-xs text-ink; }
-  .terminal-jump { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-line bg-surface-1 px-3 py-1 text-xs text-ink hover:bg-surface-2; box-shadow: var(--shadow); }
+  .terminal-jump { @apply inline-flex items-center gap-1 whitespace-nowrap border border-line bg-surface-1 px-3 py-1 text-xs text-ink hover:bg-surface-2; border-radius: var(--pill); box-shadow: var(--shadow); }
   /* t-5244 F2570: the address is wrapped, never cut at the side, so a long host's end (the site it really is) is always in sight; only
      a very long path's end is clamped, below its host. */
   .terminal-link { @apply pointer-events-none m-0 max-w-full self-start line-clamp-8 whitespace-normal [overflow-wrap:anywhere] rounded-xs border border-line bg-surface-1 px-2 py-0.5 font-mono text-xs text-ink; }

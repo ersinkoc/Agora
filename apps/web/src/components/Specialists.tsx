@@ -205,7 +205,7 @@ function Editor({ project, node, version, rows, send, scope }: Props & { scope: 
         !data.assignments?.some(a => runHex(a.runId) === r.member.boundRun && a.agent?.nodeId === r.member.identity.node));
       return <article key={String(d.role?.id)} className="grid min-w-0 gap-2 rounded-m border border-line bg-surface-0 p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <strong className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-surface-2 px-2 py-1"><Icon name={badge(d.icon)} /><bdi className="min-w-0 break-words">{visible(d.name ?? '')}</bdi></strong>
+          <strong className="inline-flex min-w-0 items-center gap-1.5 rounded-s bg-surface-2 px-2 py-1"><Icon name={badge(d.icon)} /><bdi className="min-w-0 break-words">{visible(d.name ?? '')}</bdi></strong>
           <small className="me-auto text-muted">{t(`team-role-${base}`)}</small>
           <Button disabled={!ready || !!draft} onClick={() => reset(d)}>{t('ready-edit')}</Button>
           <Button variant="danger-ghost" disabled={!ready || !!draft} onClick={e => setAsked({ action: { remove: d.role }, from: e.currentTarget })}>{t('layout-delete')}</Button>

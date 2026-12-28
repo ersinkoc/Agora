@@ -324,7 +324,7 @@ on its own background), and refusing would drop such a stored theme on the next 
 | **Dark** | dark | the default dark (`tokens.css`): Nightfall's dark side, ink-blue surfaces and a violet accent (ADR-0024 Amendment D) |
 | **Light** | light | the default light (`tokens.css`): Nightfall's light side |
 | **High contrast** | dark | pure black and white, visible lines, a yellow accent; text at least 15:1 |
-| **Large text** | dark | Dark with text and spacing a quarter larger, softer corners (10, 14, 16, 24 px against Dark's 8, 12, 14, 20) |
+| **Large text** | dark | Dark with text and spacing a quarter larger, softer corners (5, 7, 9, 12 px against Dark's 4, 6, 8, 10) |
 | **Slate** | dark | a cool blue-grey with a teal accent |
 | **Sand** | light | a warm paper tone with a terracotta accent and softer corners (as Large text's) |
 
@@ -336,7 +336,9 @@ on its own background), and refusing would drop such a stored theme on the next 
 Built-in themes cannot be changed; a test keeps Dark and Light equal to `tokens.css` and every built-in theme readable.
 
 Since Nightfall (2026-12-20), a file that inherits Dark or Light, or leaves colours out, gets Nightfall's values for what it leaves
-out; a theme saved in the window keeps its own, since it is stored with every colour and corner. The window as it was before is the
+out; a theme saved in the window keeps its own, since it is stored with every colour and corner. One exception, since t-15766: a theme that names
+exactly the four corners every theme had before (8, 12, 14, 20 px) never chose them, so it is drawn with today's (4, 6, 8, 10). What is
+stored, exported and kept by the hub stays as it was, and any other set is drawn as it says. The window as it was before is the
 **Classic** starter theme.
 
 ## Starter themes

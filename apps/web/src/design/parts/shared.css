@@ -174,7 +174,7 @@
 @layer components {
   /* The "plugin" marker beside a plugin panel's name (ADR-0114 decision 4): the window's words in the base tokens, never shrunk or cut. It
      is in the floor (ADR-0113 decision 3) with what needs the person, so no theme's regions, fonts, weight or line height reach it. */
-  .plugin-mark { display: inline-flex; flex: none; align-items: center; gap: 0.25rem; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--radius-full); background: var(--surface-2); color: var(--text); font-size: 0.6875rem; line-height: 1.125rem; font-weight: 500; white-space: nowrap; }
+  .plugin-mark { display: inline-flex; flex: none; align-items: center; gap: 0.25rem; padding: 0 0.375rem; border: 1px solid var(--border); border-radius: var(--pill-in); background: var(--surface-2); color: var(--text); font-size: 0.6875rem; line-height: 1.125rem; font-weight: 500; white-space: nowrap; }
   .plugin-mark__dev { color: var(--text-muted); }
   .plugin-mark--compact { padding: 0 0.25rem; }
   /* A plugin's tab keeps room for its name's start and the whole marker; the strip scrolls rather than cut it. */

@@ -63,9 +63,6 @@
    accent). */
 .chat-send { background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand); }
 .chat-send:disabled { background: var(--surface-2); color: var(--text-muted); }
-/* The composer's Mode, Model and Effort chips (SessionBar's `session-chip`) are round pills in Nightfall (decision 5), on the phone too
-   (N7b); a flat window keeps today's corners exactly (their `rounded-s`). Unlayered, so it outranks that utility. */
-:root:not([data-layout='flat']) .session-chip { border-radius: var(--radius-full); }
 :root[data-layout='flat'] .chat-send:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 @layer components {
   /* A tool step's kind in a chat log (ADR-0138): a thin bar in the kind's colour, on the step's own line and, one per step,

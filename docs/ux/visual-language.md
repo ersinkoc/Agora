@@ -192,16 +192,18 @@ draw it in neutral ink (the agent list) switch over as they adopt the kit.
   tracking −0.03em, with its facts line under it; a list's head (the list beside the bar, Team chat's message list) 22 at 700; a
   section head (a group's name and count in the main area, "Working 3") 15 at 650 in the text's colour. Each is a step of the
   theme's base text, and the canvas gives a page 32 px of room. Classic and High contrast are drawn flat and keep the sizes above.
-- **Radius and depth:** soft radii (xs 8, s 12, m 14, l 20, and full for pills; ADR-0024 Amendment D), depth from surface tone.
+- **Radius and depth:** small corners (xs 4, s 6, m 8, l 10 since t-15766; 8, 12, 14, 20 before it). Full round is for avatars, dots,
+  counts, meters and switches only; a chip, a segment and the search field take `--pill` (s) and `--pill-in` (xs). Depth from surface tone.
   **One elevation** (ADR-0102): overlays (dialogs, menus, the palette, toasts, tooltips) use the raised surface (`--surface-raised`)
   and the overlay shadow (`--shadow-pop`). Cards, tiles, Settings groups and stat tiles carry the theme's one soft shadow (`--shadow`,
   Amendment D decision 3), which a theme's `shadow: none` turns off; pages, panels and rows carry none.
   **Colour, not lines** (Amendment D decision 3, the kit's slice N3a): a card, a group, a chip, the segmented track and the rows have no
   border, and are told apart by tone. Their 1 px box stays, in `--edge`: transparent by default, the theme's border where the window
   is drawn with lines (Classic and High contrast, `data-layout="flat"`), with more contrast asked for and in forced colours, so nothing
-  moves when the lines show. A theme's own `cards-line` still draws on cards. Pills, chips, counts and segmented controls are round.
+  moves when the lines show. A theme's own `cards-line` still draws on cards. Counts are round; pills, chips and
+  segmented controls have small corners.
   The chosen row is brand-tinted (`--tint-chosen`: the accent at 16 % over a card in Dark, 10 % in Light). A window drawn with lines
-  keeps today's look whole (Classic is "today's values", decision 1): its cards stay flat, its pills keep `radius-s` and `radius-xs`,
+  keeps today's look whole (Classic is "today's values", decision 1): its cards stay flat,
   its chosen row keeps `--tint-accent`, and a hovered card only strengthens its line. Selection keeps its mark:
   a selected card's and a pressed count's accent ring, the segmented thumb's accent ring, a chosen tab's underline. In Nightfall the
   chosen segment sinks into the canvas tone (`surface-0`) inside its track and keeps its ring, and a setting's select and plain button

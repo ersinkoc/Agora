@@ -211,20 +211,20 @@
      none by default; the theme's border where the window is drawn flat (Classic and High contrast set `data-layout='flat'` on the root),
      where the person asks for more contrast, and in forced colours. A theme's own `cards-line` still wins on cards.
    - `--tint-chosen` is the chosen row's brand tint: the accent at 16 % over a card in Dark, 10 % in Light.
-   - `--card-shadow` is the theme's soft `--shadow` under cards (decision 3's one elevation), and `--pill` / `--pill-in` round a pill
-     and what sits in it (decision 5); `--pill-track` is the view switch's track and `--chip-fill` a filter chip's fill.
+   - `--card-shadow` is the theme's soft `--shadow` under cards (decision 3's one elevation), and `--pill` / `--pill-in` round a chip,
+     a switch or the search field and what sits in it (small corners since t-15766; full round is for dots, counts, avatars and switches); `--pill-track` is the view switch's track and `--chip-fill` a filter chip's fill.
    A flat window keeps today's look in all four: Classic is "today's values" (decision 1), so there cards are flat, the chosen row is
-   `--tint-accent`, pills keep `radius-s` / `radius-xs`, and a hovered card only strengthens its line. */
+   `--tint-accent`, and a hovered card only strengthens its line. */
 :root, [data-theme='dark'] { --tint-chosen-at: 16%; }
 [data-theme='light'] { --tint-chosen-at: 10%; }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) { --tint-chosen-at: 10%; }
 }
-:root, [data-theme] { --edge: transparent; --edge-strong: transparent; --card-shadow: var(--shadow); --pill: var(--radius-full); --pill-in: var(--radius-full); --pill-track: var(--surface-2); --chip-fill: var(--surface-2);
+:root, [data-theme] { --edge: transparent; --edge-strong: transparent; --card-shadow: var(--shadow); --pill: var(--radius-s); --pill-in: var(--radius-xs); --pill-track: var(--surface-2); --chip-fill: var(--surface-2);
   /* N5 (decision 8): the chat's one 760 px column, its boxes and the person's bubble without a line (`--chat-edge` follows `--edge`). */
   --chat-column: 47.5rem; --chat-edge: var(--edge); --personentry-edge: transparent; --chat-stack-gap: var(--space-3); }
 :root[data-layout='flat'], :root[data-layout='flat'] [data-theme] {
-  --edge: var(--border); --edge-strong: var(--border-strong); --card-shadow: none; --pill: var(--radius-s); --pill-in: var(--radius-xs); --pill-track: var(--surface-0); --chip-fill: transparent;
+  --edge: var(--border); --edge-strong: var(--border-strong); --card-shadow: none; --pill-track: var(--surface-0); --chip-fill: transparent;
   --tint-chosen: var(--tint-accent);
   --chat-column: 60rem; --personentry-edge: var(--line-accent); --chat-stack-gap: var(--space-2);
 }

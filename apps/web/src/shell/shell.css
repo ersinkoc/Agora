@@ -659,7 +659,7 @@ span.machine-jobs__agent { cursor: default; }
    whole. The inset is counted where the window measures what fits (`canvasInset` in nav.ts). */
 :root:not([data-layout='flat']) .shell { --shell-canvas-gap: var(--space-3); background: var(--ground); }
 :root:not([data-layout='flat']) :is(.shell-top, .shell-bar, .shell-status) { background: var(--ground); }
-:root:not([data-layout='flat']) .shell-search { height: 2.125rem; border-color: var(--edge); border-radius: var(--radius-full); background: var(--surface-1); }
+:root:not([data-layout='flat']) .shell-search { height: 2.125rem; border-color: var(--edge); border-radius: var(--pill); background: var(--surface-1); }
 :root:not([data-layout='flat']) .shell-search:hover { border-color: var(--edge); background: var(--surface-2); }
 :root:not([data-layout='flat']) .shell-side {
   background: var(--ground); border-inline-end-color: var(--edge);

@@ -46,7 +46,6 @@ describe("Nightfall's chat", () => {
 
   it("gives the phone the same chat (N7b)", () => {
     expect(css).not.toMatch(/\.phone\s*\{[^}]*--chat-edge/);
-    expect(css).toContain(":root:not([data-layout='flat']) .session-chip { border-radius: var(--radius-full); }");
   });
 
   it('sends on the brand gradient, and a disabled Send is plain', () => {

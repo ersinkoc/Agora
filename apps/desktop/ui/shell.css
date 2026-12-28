@@ -14,7 +14,7 @@
   --accent: #8c7dff;
   --on-accent: #0b0a1a;
   --danger: #f87171;
-  --radius-s: 12px;
+  --radius-s: 6px;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {

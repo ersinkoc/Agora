@@ -95,7 +95,14 @@ export const hasScheme = (t: Pick<Theme, 'scheme' | 'tokens' | 'looks'>, s: Sche
 
 const FONT_UI = "'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const FONT_MONO = "ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace";
-const SHAPE = { 'font-ui': FONT_UI, 'font-mono': FONT_MONO, 'text-16': '16px', 'space-1': '4px', 'radius-xs': '8px', 'radius-s': '12px', 'radius-m': '14px', 'radius-l': '20px' } as const;
+const SHAPE = { 'font-ui': FONT_UI, 'font-mono': FONT_MONO, 'text-16': '16px', 'space-1': '4px', 'radius-xs': '4px', 'radius-s': '6px', 'radius-m': '8px', 'radius-l': '10px' } as const;
+// The corners every theme had until t-15766. A person's theme is kept with every number written out, so one that never asked for corners of
+// its own still names these four: exactly these say nothing, and the theme is drawn in today's. Only where it is drawn: the kept theme
+// and its file stay as they are. A theme that names any other set keeps it.
+const OLD_CORNERS = { 'radius-xs': '8px', 'radius-s': '12px', 'radius-m': '14px', 'radius-l': '20px' } as const;
+const CORNERS = Object.keys(OLD_CORNERS) as (keyof typeof OLD_CORNERS)[];
+export const drawnTokens = (tokens: Tokens): Tokens => (CORNERS.every((n) => tokens[n] === OLD_CORNERS[n])
+  ? { ...tokens, ...Object.fromEntries(CORNERS.map((n) => [n, SHAPE[n]])) } : tokens);
 
 // The two defaults are design/tokens.css itself (a test holds them equal), so the page looks the same before and after this runs. Since
 // 2026-12-20 they are Nightfall's two sides (ADR-0024 Amendment D); the values before it are the Classic starter theme (starter/classic.json).
@@ -124,7 +131,7 @@ export const BUILT_IN: readonly Theme[] = [
     'state-idle': '#d0d0d0', 'state-unknown': '#b4b4b4',
   }),
   // The dark colours with everything a quarter larger (text and the spacing around it).
-  builtIn('large-text', 'dark', { 'text-16': '20px', 'radius-xs': '10px', 'radius-s': '14px', 'radius-m': '16px', 'radius-l': '24px' }),
+  builtIn('large-text', 'dark', { 'text-16': '20px', 'radius-xs': '5px', 'radius-s': '7px', 'radius-m': '9px', 'radius-l': '12px' }),
   // A cool blue-grey dark with a teal accent.
   builtIn('slate', 'dark', {
     'surface-0': '#0f1419', 'surface-1': '#151c24', 'surface-2': '#1e2732', border: '#2a3541', text: '#e6edf3', 'text-muted': '#9fb0c0',
@@ -135,7 +142,7 @@ export const BUILT_IN: readonly Theme[] = [
   builtIn('sand', 'light', {
     'surface-0': '#f5f1e8', 'surface-1': '#fbf8f2', 'surface-2': '#ece5d6', border: '#ddd3c0', text: '#2b2620', 'text-muted': '#5e5446',
     accent: '#9a4a1f', 'on-accent': '#ffffff', 'state-working': '#2f6690', 'state-needs-you': '#8a5300', 'state-finished': '#3b6e2a',
-    'state-idle': '#5e5446', 'state-unknown': '#6c6356', 'radius-xs': '10px', 'radius-s': '14px', 'radius-m': '16px', 'radius-l': '24px',
+    'state-idle': '#5e5446', 'state-unknown': '#6c6356', 'radius-xs': '5px', 'radius-s': '7px', 'radius-m': '9px', 'radius-l': '12px',
   }),
 ];
 export const DEFAULT_THEME: Record<Scheme, string> = { dark: 'dark', light: 'light' };
@@ -450,7 +457,8 @@ function holdTransitions(root: StyleTarget) {
 export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'scheme'> & Partial<Pick<Theme, 'id' | 'builtIn' | 'looks' | 'chrome' | 'text'>>, scheme: Scheme = theme.scheme) {
   const looks = looksOf(theme);
   const s: Scheme = looks[scheme] ? scheme : theme.scheme;
-  const look = looks[s] ?? { tokens: theme.tokens, ...noExtras() };
+  const kept = looks[s] ?? { tokens: theme.tokens, ...noExtras() };
+  const look = { ...kept, tokens: drawnTokens(kept.tokens) };
   const plain = !!theme.builtIn && theme.id === DEFAULT_THEME[s];
   // A change of scheme lands at once: the kit's rows, buttons and tabs fade their colours over 150 ms (`transition-colors`), which on a
   // theme change drew every row in the other scheme's ink for that moment (and a screenshot taken then caught it). Transitions are off
