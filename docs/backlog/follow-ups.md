@@ -19,11 +19,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agent.chat-image-limit` and `agent.chat-send-again` both failed with `locator.click: Timeout 8000ms exceeded`; the picture of the
   first shows "fake-adapter · mint wants to run a command" over the chat, asked for in an earlier row. Alone, and in the next whole walk
   (311 of 311), both were reached. If it comes again, look at which row leaves the request open.
-- **Five preview tests of the hub fail while thousands of local ports are closing** (2026-12-27, red in two of four runs of all the
-  hub's tests on blackview). `hub_with_a_free_pool` (`crates/agora-hub/src/preview_net.rs`) tries 50 ports the system gives out for one
-  with 16 free ports after it; the ports of connections closed in the last minute count as taken: "no free port with 16 free ports after
-  it". Shown in a container without a network: with 0 and 3,000 such ports all pass, with 7,000 and 12,000 exactly these five fail. Look
-  for the ports outside the range the system gives out, and keep clear of the blocks Windows reserves.
 - **A test of a blocked terminal write can miss its own 4 seconds on a loaded machine** (2026-12-27, seen once on blackview beside other
   builds). `a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back` (`crates/agora/tests/acp.rs`) failed with
   "dispatched before the program ended": the program it starts ends after 4 s, and the test's prompt and dispatch took longer. Alone it
@@ -354,7 +349,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Run its `imported` walk from the entry too. All seven imports (17,102 bytes) already count toward the window.
   Counting them once on the sign-in side gives 220,436 and 749,251 bytes. The proposed 220,000 and 767,000 split
   would miss by 436 bytes at sign-in. The session still fits at 969,687 of 987,000 bytes. Keep the current check
-  until the maintainer decides how to count shared files and divide the same total.
+  until the maintainer decides how to count shared files and divide the same total. These sums are to be measured again before that:
+  on 3b64dba97 (2026-12-28) the entry is 200,638 and the window 699,539.
 - **Project specialists in running flows and board handover** (t-7148, ADR-0185, 2026-12-14).
   The owner can assign a specialty to a run and reuse its brief at launch. The wire fields are defined.
   `flow.specialists.v1` is advertised since ADR-0185 step 14 (t-9230), after the owner UI, both writers, restarts, relay, the pin and
@@ -453,7 +449,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   three or more steps, and look for the plan card in the agent's Chat view. If the call shows only as a step, the record's keys differ
   from `todo_plan` in `crates/agora-adapters/src/transcript.rs`.
 - **A shared skill's header lines that only a lenient reader takes as keys** (t-5148, 2026-12-09). `skill_header_ok` gives a header
-  that holds, after a key, an indented line shaped like `allowed-tools: Bash`, or `description:b`. PyYAML cannot parse such a header, so
+  that holds, after a key, an indented line shaped like `allowed-tools: Bash` (`description:b` is refused since c78c34857). PyYAML cannot parse such a header, so
   a strict reader sees no key. Claude Code retries a header that fails to parse ("changed its line endings and quoted values"), and
   what that retry reads from these lines was not shown: it needs the real agent, which audit probes do not run. Close it with a red
   proof against the agent's own reader (a person's run, or a reader the agent's makers publish). Not a stricter node rule without that
@@ -683,7 +679,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - Git Bash and Windows PowerShell 5.1 do not start at Low integrity;
   - schannel refuses a restricted token, so only programs with OpenSSL (the node's own git) have HTTPS;
   - a folder on a data volume's default ACL is refused with `label_failed` until the person runs `agora confinement prepare-folder`;
-  - an ended confined agent says only "Finished", with no reason; Codex's sign-in menu is read as Idle.
+  - an ended confined agent says only "Finished", with no reason; Codex's sign-in menu was read as Idle
+    (unconfined, the fixture `codex/sign_in.screen` expects Blocked since fed4dfaae; not looked at again confined).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
 - **Windows 11 cold start exceeds the ADR-0022 budget.** After a boot the node took 2,760 ms against 200 ms (2026-11-25).
   [Warm starts](../design/performance.md#windows-11-again-on-0386-t-10809-2026-12-18) took 111–204 ms on 0.3.86.
@@ -850,9 +847,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
   preflight checks that both authority files exist; it cannot tell whose they are. Binding a database to an authority or signed
   hub record needs a separate identity design and review. For now, carry the original pair by hand or use `hub import` and rejoin.
-- **The web files inside the program have 5 KB left under their line** (t-15541, 2026-12-26): 1,884,895 of 1,890,000 bytes, as
-  `check-web-size.mjs` counts them (deflated). Giving a part its own words costs a little here, so no further part gets them until there is
-  room. What fills it, in deflated KB, each part's share estimated from the source maps: the window's own code about 1,020 (components 362,
+- **The web files inside the program have 14 KB left under their line** (t-15541; measured 2026-12-28 on 3b64dba97): 1,875,605 of
+  1,890,000 bytes, as `check-web-size.mjs` counts them (deflated). Giving a part its own words costs a little here, so no further part gets them until there is
+  room. What filled it on 2026-12-26, in deflated KB, each part's share estimated from the source maps: the window's own code about 1,020 (components 362,
   `net` 169, the Office 81, message types 72, themes 45, the rest about 290), libraries about 395 (three 132, xterm with its parts 128,
   react 69, highlight.js 44), words 184 (English 102, Turkish 82), fonts 123, styles 69, the Office's floor picture 57, icons 31. One thing
   to look into, only with the maintainer's word: the component gallery and the demo's data are about 25 of it and ship in every program.
@@ -892,8 +889,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A card open again after a restart does not say why** (t-15701, 2026-12-27). On a machine's own board the leader gets a line in its inbox
   and the node's log names the card, but the card's history holds only flows' lines. A leader whose session is not running at that moment
   misses the line.
-- **A card a flow moves to Blocked gets the line "blocked" twice in its history** (t-15740, 2026-12-27): once for the step and once for the
-  end of the run (`flow_drive.rs`, `Action::BlockAndTell` and `Action::End`), on both boards. It harms nothing.
 - **`restart_adapter_in` drops the agent's waiting turns without a word** (from reading, t-15678, 2026-12-26). Every restart today passes the
   exit first, which empties them; one that did not would leave a flow's card claimed with nothing sent.
 - **A flow's message to the leader is lost when the node ends right after the step's commit** (from reading, t-15677, 2026-12-27). A message
