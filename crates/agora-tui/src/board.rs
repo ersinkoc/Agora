@@ -3088,7 +3088,7 @@ mod tests {
         assert!(rows
             .iter()
             .any(|row| row.contains("No tasks awaiting review.")));
-        assert!(rows[1].contains("G group: Column"));
+        assert!(rows[1].contains("G group: Stage"));
     }
 
     #[test]

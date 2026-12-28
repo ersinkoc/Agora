@@ -109,7 +109,10 @@ const FONT_UI: &str =
     "'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const FONT_MONO: &str = "ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace";
 /// The default sizes and corners, in [`SHAPE_TOKENS`] order, as the web writes them.
-pub const DEFAULT_SHAPE: [&str; 6] = ["16px", "4px", "8px", "12px", "14px", "20px"];
+pub const DEFAULT_SHAPE: [&str; 6] = ["16px", "4px", "4px", "6px", "8px", "10px"];
+/// The default before the corners became smaller. A theme file kept from then still names it and says nothing by it; the web draws
+/// it in today's (`drawnTokens` in `apps/web/src/themes/tokens.ts`).
+const OLD_DEFAULT_SHAPE: [&str; 6] = ["16px", "4px", "8px", "12px", "14px", "20px"];
 pub const DEFAULT_FONTS: [&str; 2] = [FONT_UI, FONT_MONO];
 
 // ---- Regions, terminal, syntax ---------------------------------------------------------------------------------------------------
@@ -510,7 +513,7 @@ impl Theme {
     /// What this theme sets that the terminal client does not draw, in the order the theme list names them.
     pub fn unused(&self) -> Vec<Unused> {
         let mut out = Vec::new();
-        if self.shape.iter().zip(DEFAULT_SHAPE).any(|(a, b)| a != b) {
+        if self.shape != DEFAULT_SHAPE && self.shape != OLD_DEFAULT_SHAPE {
             out.push(Unused::Sizes);
         }
         if self.fonts.iter().zip(DEFAULT_FONTS).any(|(a, b)| a != b) || self.text != DEFAULT_TEXT {
@@ -639,7 +642,7 @@ pub struct BuiltIn {
     pub theme: Theme,
 }
 
-const SOFT_CORNERS: [&str; 4] = ["10px", "14px", "16px", "24px"];
+const SOFT_CORNERS: [&str; 4] = ["5px", "7px", "9px", "12px"];
 
 fn built_in(id: &'static str, scheme: Scheme, colours: [Rgb; 13], shape: [&str; 6]) -> BuiltIn {
     let mut looks = [None, None];
@@ -938,6 +941,24 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_kept_theme_that_names_the_old_default_corners_sets_no_sizes() {
+        let mut theme = built_ins().remove(0).theme;
+        assert!(!theme.unused().contains(&Unused::Sizes));
+        theme.shape = OLD_DEFAULT_SHAPE.map(str::to_string);
+        assert!(!theme.unused().contains(&Unused::Sizes));
+        theme.shape[5] = "21px".to_string();
+        assert!(theme.unused().contains(&Unused::Sizes));
+        // The web's own list of old corners holds the same four.
+        let ts = include_str!("../../../../apps/web/src/themes/tokens.ts");
+        let old = OLD_DEFAULT_SHAPE[2..]
+            .iter()
+            .map(|px| px.trim_end_matches("px"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert!(ts.contains(&format!("const OLD_CORNERS = [[[{old}]")));
     }
 
     #[test]
