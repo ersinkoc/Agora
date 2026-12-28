@@ -1,0 +1,1 @@
+- Everything on a Settings page has the same width.

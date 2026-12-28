@@ -8,8 +8,8 @@
 .shell-settings__flows-btn:hover { background: var(--tint-muted, var(--surface-2)); }
 .shell-settings__flows-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .shell-settings__waiting { color: var(--state-needs-you); font-size: var(--text-12); font-weight: 600; }
-/* One section at one readable width (the mockup's 880 px), whatever the window's. */
-.shell-settings__main > * { max-width: 880px; }
+/* One section at one readable width (its cards' 50rem), whatever the window's. */
+.shell-settings__main > * { max-width: 50rem; }
 .shell-settings__main > .kit-applies { margin-bottom: var(--space-4); }
 /* Notifications' "Tell me when": two choices, one under the other, each with Play while sounds are on. */
 .shell-settings__checks { display: grid; gap: var(--space-2); justify-items: start; }
