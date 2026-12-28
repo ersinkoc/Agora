@@ -2804,6 +2804,141 @@ fn a_give_back_with_no_word_of_the_cause_ends_as_before() {
     s.end();
 }
 
+const TIME_OVER: &str = "the time its owner allowed is over";
+
+/// When the flow of `s` ends, as the hub keeps it.
+fn end_of(s: &Stand) -> u64 {
+    s.hub.boards.flow("p").unwrap().0.expires_at_ms
+}
+
+/// t-16103: the machine sees first that the flow's time is over and gives the card back whose prompt had not gone out, and the hub's pass
+/// that reads the open card took its time before that end. The flow ends as when the hub sees it first: the card in hand, at its give,
+/// open and parked by nobody, and the leader hears that the time is over. Started again, the flow goes on with that card.
+#[test]
+fn a_give_whose_time_its_machine_sees_end_first_ends_as_when_the_hub_does() {
+    use v::DispatchFailureReason::{Expired, FlowStopped};
+    for (name, reason) in [("own", Expired), ("claim", FlowStopped)] {
+        let (mut s, task) = waits_on_its_machine(&format!("ends-there-{name}"));
+        let claim = claim_of(&s, &task);
+        posts(&mut s);
+        let end = end_of(&s);
+        // The release is read at the end, and the pass after it still has a time before it.
+        s.now = end - 1_500;
+        assert!(done(&given_back_untyped(&s, &task, claim, reason)));
+        s.now = end;
+        let _ = s.hub.drive_shared_flows(end - 1);
+        let mut told = Vec::new();
+        for at in 0..90 {
+            s.drive(at * 1_000);
+            told.extend(posts(&mut s));
+        }
+        let run = s.run();
+        assert_eq!(run.state, FlowState::Expired);
+        assert_eq!(run.task.as_deref(), Some(task.as_str()), "{name}");
+        let at = run.run.map(|r| (r.step, r.paused));
+        let over = Some(agora_core::flow_run::Pause::Expired);
+        assert_eq!(at, Some((1, over)), "{name}: at the give");
+        assert_eq!(s.status(&task), TaskStatus::Open, "{name}");
+        assert_eq!(why_given_back(&s, &task), "", "{name}: not Blocked");
+        assert_eq!(told.len(), 1, "{name}: {told:?}");
+        assert!(told[0].2.contains(TIME_OVER), "{name}: {told:?}");
+        s.now += 100_000;
+        s.real = s.now;
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), task, "{name}: given again");
+        s.end();
+    }
+}
+
+/// t-16103: a machine whose clock is an hour ahead says the time is over while this hub holds the flow in force. That ends nothing: the card
+/// is given again, less and less often, and never claimed there; the leader hears once that nobody takes it, and the flow ends at its own
+/// end.
+#[test]
+fn a_machine_with_its_clock_ahead_does_not_end_the_flow_and_is_asked_less_and_less_often() {
+    let (mut s, task) = waits_on_its_machine("clock-ahead");
+    let claim = claim_of(&s, &task);
+    let _ = s.sent();
+    let over = v::DispatchFailureReason::Expired;
+    assert!(done(&given_back_untyped(&s, &task, claim, over)));
+    let end = end_of(&s);
+    let (mut asked, mut told, mut at) = (Vec::new(), Vec::new(), 2);
+    while s.now + at * 1_000 < end + 5_000 {
+        s.drive(at * 1_000);
+        let mut gives = Vec::new();
+        for (_, rx) in s.links.iter_mut() {
+            while let Ok(item) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = item {
+                    match request.command {
+                        Some(Cmd::TaskDispatch(d)) => gives.push(d),
+                        Some(Cmd::MeshPost(p)) => told.push(p.body),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for d in gives {
+            asked.push(at);
+            let (before, now) = (s.run(), s.now + at * 1_000);
+            // What a machine past the end by its own clock answers, before any claim.
+            let no = GiveAnswer::of(Some(&v::CommandResponse {
+                result: Some(v::command_response::Result::Err(v::ErrorInfo {
+                    code: ErrorCode::FlowNotEnabled.as_str().into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }));
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, no, now);
+        }
+        assert_eq!(why_given_back(&s, &task), "", "at {at} s");
+        at += 1;
+    }
+    assert_eq!(asked[..6], [2, 7, 17, 37, 77, 137]);
+    assert!(asked.windows(2).skip(4).all(|w| w[1] - w[0] == 60));
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[0].contains("has waited ten minutes"), "{told:?}");
+    assert!(told[1].contains(TIME_OVER), "{told:?}");
+    let run = s.run();
+    assert_eq!(run.state, FlowState::Expired);
+    assert_eq!(run.task, Some(task));
+    s.end();
+}
+
+/// t-16103: the owner stops the flow and starts it again with a later end, while the machine's word that the earlier end passed is on its
+/// way, or after it came. The flow in force gives the card again either way.
+#[test]
+fn a_flow_started_again_with_a_later_end_goes_on_whatever_the_machine_said_of_the_old_one() {
+    for road in ["before-the-stop", "while-stopped", "after-the-start"] {
+        let (mut s, task) = waits_on_its_machine(&format!("later-end-{road}"));
+        let claim = claim_of(&s, &task);
+        posts(&mut s);
+        let old = end_of(&s);
+        s.now = old - 2_000;
+        let over = v::DispatchFailureReason::Expired;
+        let word = |s: &Stand| assert!(done(&given_back_untyped(s, &task, claim, over)));
+        if road == "before-the-stop" {
+            word(&s);
+        }
+        let sha256 = s.hub.boards.flow("p").unwrap().0.sha256;
+        stop(&s, &sha256);
+        if road == "while-stopped" {
+            word(&s);
+        }
+        s.real = s.now;
+        s.enable().unwrap();
+        assert!(end_of(&s) > old, "{road}");
+        if road == "after-the-start" {
+            word(&s);
+        }
+        s.drive(2_000);
+        assert_eq!(why_given_back(&s, &task), "", "{road}");
+        assert_eq!(s.claimed(), task, "{road}: given again");
+        assert_eq!(s.status(&task), TaskStatus::Claimed, "{road}");
+        s.end();
+    }
+}
+
 /// t-16033: while the flow stood, the person put the card back in the Backlog. The owner enabling the flow does not give it over their
 /// head; the flow goes on with the next card, and takes this one once it is in To do again.
 #[test]
@@ -2833,6 +2968,65 @@ fn a_card_the_person_put_back_meanwhile_is_not_given_again() {
     }
     assert_eq!(s.claimed(), task, "in To do again");
     s.end();
+}
+
+/// t-16103: a card that waits open for its give is the person's once they take it out of To do: the flow lets go of it and takes the next one,
+/// also when the move comes between the give and its claim, and also in a flow that takes from Blocked at another step.
+#[test]
+fn a_card_the_person_takes_out_of_to_do_while_it_waits_for_its_give_is_not_given() {
+    let blocked = format!(
+        "{HOLD}again\"\n\n[[steps]]\nid = \"again\"\nkind = \"take\"\ncolumn = \"blocked\"\nnext = \"give\"\n"
+    );
+    for (name, rest) in [("one", format!("{HOLD}take\"\n")), ("both", blocked)] {
+        for road in ["waits", "on-its-way", "stopped"] {
+            let mut s = Stand::new(&format!("taken-out-{name}-{road}"), &rest, D2, false);
+            let task = s.add("First", v::TaskStage::Todo);
+            s.enable().unwrap();
+            s.drive(0);
+            let (gives, _) = s.sent();
+            let (node, d) = &gives[0];
+            let before = s.run();
+            let to_backlog = v::board_edit::Edit::Change(v::BoardTaskChange {
+                task_id: task.clone(),
+                stage: Some(v::TaskStage::Unspecified as i32),
+                ..Default::default()
+            });
+            let put_off = |s: &Stand| {
+                s.hub
+                    .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Wait, s.now)
+            };
+            if road == "on-its-way" {
+                board_edit(&s, to_backlog);
+                let args = format!(r#"{{"task_id":"{task}"}}"#);
+                let a = s.call_with(node, &d.agent_id, "task_claim", &args, &d.dispatch_ref);
+                assert!(!done(&a), "{name}: claimed over the person's head");
+                put_off(&s);
+            } else {
+                put_off(&s);
+                if road == "stopped" {
+                    let sha256 = s.hub.boards.flow("p").unwrap().0.sha256;
+                    stop(&s, &sha256);
+                }
+                board_edit(&s, to_backlog);
+                if road == "stopped" {
+                    s.enable().unwrap();
+                }
+            }
+            for at in 1..20 {
+                s.drive(at * 1_000);
+            }
+            assert!(s.sent().0.is_empty(), "{name} {road}: given again");
+            assert_eq!(s.status(&task), TaskStatus::Open, "{name} {road}");
+            assert_eq!(why_given_back(&s, &task), "", "{name} {road}");
+            assert_eq!(s.run().task, None, "{name} {road}: let go");
+            if name == "one" {
+                let next = s.add("Second", v::TaskStage::Todo);
+                s.drive(20_000);
+                assert_eq!(s.claimed(), next, "{road}: the next card");
+            }
+            s.end();
+        }
+    }
 }
 
 /// t-16033: a card that opens while the flow is stopped, by any hand but a person's move, stays in To do, so the flow goes on with it when it

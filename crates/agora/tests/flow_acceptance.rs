@@ -1863,7 +1863,8 @@ fn a_queued_give<'a>(world: &'a World, name: &'static str, how: LetGo) -> Row<'a
     let policy = policy.join(agora_node::daemon::POLICY_FILE);
     let flow = without_review();
     if how == LetGo::Expiry {
-        row.holds_for_ms = 8_000;
+        // A give that reaches the machine before the flow does is put off and made again after 5 s, then 10 s.
+        row.holds_for_ms = 25_000;
     }
     row.enable(&flow);
     let card = row.add("One");

@@ -474,7 +474,12 @@ pub(crate) fn give_back_untyped(
     cause: v1::DispatchFailureReason,
 ) -> usize {
     give_back_taken(ctx, mesh, taken, cause, |given, reason| {
-        mesh.give_back_with_reason(given, reason);
+        // t-16103: the time of a flow being over is no agent's no to the card.
+        if reason == v1::DispatchFailureReason::Expired {
+            mesh.give_back_at_its_give(given, reason, false);
+        } else {
+            mesh.give_back_with_reason(given, reason);
+        }
     })
 }
 
@@ -506,7 +511,9 @@ fn give_back_taken(
             Some(tag) if flow_ends_at(mesh, given).unwrap_or(tag.expires_at_ms) <= now => {
                 v1::DispatchFailureReason::Expired
             }
-            Some(tag) if tag.flow.is_some() => v1::DispatchFailureReason::FlowStopped,
+            Some(tag) if tag.flow.is_some() && cause != v1::DispatchFailureReason::Expired => {
+                v1::DispatchFailureReason::FlowStopped
+            }
             _ => cause,
         };
         release(given, reason);

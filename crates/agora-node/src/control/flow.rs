@@ -4002,6 +4002,56 @@ next = "take"
         assert_eq!(w.gives.made.lock().unwrap().len(), 1, "given once");
     }
 
+    /// t-16103: on the machine's own board too, a pass whose time is before the flow's end may read the card after it was taken back at that
+    /// end. It parks nothing: the card is the flow's, at its give, and the flow ends with it in hand. Taken out of To do by the person
+    /// meanwhile, the card is theirs.
+    #[test]
+    fn a_waiting_give_taken_back_at_the_end_is_not_read_as_given_back() {
+        for theirs in [false, true] {
+            let w = with_agent(&format!("flow-end-late-pass-{theirs}"));
+            let (n, ctx) = (&w.n, &w.n.ctx);
+            n.mesh
+                .give_back_untyped_of_last_run(&n.dir.join("data"), |_| None);
+            let ends = started_with(n, &without_given_back(), 30 * 60 * 1_000, false);
+            let (_, sent) = super::super::actions::submit_to_adapter_inner(
+                ctx,
+                ctx.sup(),
+                &w.agent,
+                "hold:busy",
+                Vec::new(),
+                Vec::new(),
+                |_| (),
+            );
+            assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+            let task = agent_task(n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            assert_eq!(ctx.sup().adapter_queue(&w.agent), 1, "it waits");
+            super::super::team::withdraw_ended_gives(ctx, ends);
+            assert_eq!(holder(n, &task), None, "taken back");
+            if theirs {
+                let edit = v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                    task_id: task.clone(),
+                    stage: Some(v1::TaskStage::Unspecified as i32),
+                    ..Default::default()
+                });
+                n.mesh.edit_own_board(P, edit, ends - 1).unwrap();
+            }
+            // The late pass. This machine's clock still allows a give, so the flow makes it again, unless the card is the person's.
+            n.mesh.drive_flows(ends - 1, &mut cache);
+            assert_eq!(reason(n, &task), "", "not Blocked");
+            assert_eq!(holder(n, &task).is_none(), theirs);
+            super::super::team::withdraw_ended_gives(ctx, ends);
+            n.mesh.drive_flows(ends, &mut cache);
+            assert_eq!(holder(n, &task), None, "the card is open");
+            assert_eq!(reason(n, &task), "");
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            let flow = &stored["flows"][0];
+            assert_eq!(flow["task"] == task.as_str(), !theirs, "{flow}");
+            assert_eq!(flow["run"]["paused"] == "expired", !theirs, "{flow}");
+        }
+    }
+
     /// t-15769: a leader's grant ends, or the agent begins to act without asking, while the card is being claimed for a free agent. Nothing
     /// is sent and the card is given back; so is a flow's for such an agent.
     #[test]

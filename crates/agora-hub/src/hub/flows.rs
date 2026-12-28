@@ -1788,6 +1788,7 @@ impl Hub {
             _ => false,
         };
         // A give in flight, or one to try again later, while the run is still the one it gave from: nothing more until it is answered.
+        // t-16103: not past the flow's end. The runner ends it now, and a claim on its way is refused, since the run is another one then.
         {
             let mut pending = self
                 .flow_gives
@@ -1798,7 +1799,9 @@ impl Hub {
             match pending.get(&key) {
                 // Stale pins bypass the wait, not the entry: it stays until the pause is stored (the run then differs from the one it
                 // gave from, and a later pass removes it), so a failed store and recovered pins never dispatch a second give.
-                Some(p) if p.before == before.run && p.holds(now_ms) => {
+                Some(p)
+                    if p.before == before.run && p.holds(now_ms) && now_ms < kept.expires_at_ms =>
+                {
                     if !pins_stale {
                         return false;
                     }
@@ -3207,36 +3210,39 @@ impl Hub {
     /// t-16033: the machine of `agent` gives `task` back because the flow may no longer give it there (its `flow` policy, the agent's mode,
     /// the device the flow was started on): nobody said no to the card. The run that gave it stands at that give again, paused as refused,
     /// and the owner enabling the flow gives it once more. Set in the boards only: the caller stores it with the card's release, or puts
-    /// the boards back. A review is given to the next reviewer by the run itself (t-15675); a run past its end is left to the runner.
-    /// Returns the flow whose run it was.
-    pub(super) fn pause_at_untyped_give(
+    /// the boards back. A review is given to the next reviewer by the run itself (t-15675).
+    ///
+    /// t-16103: given back because the flow's time is over (`expired`: by the machine's clock; or by this hub's), the run stands at its give
+    /// unpaused, and only the runner ends the flow, at the end this hub holds. A machine whose clock is ahead, or that still keeps an
+    /// earlier end, does not end it; it refuses the next give before any claim, so the hub asks again later and later.
+    /// Returns the flow whose run it was, and whether it was paused.
+    pub(super) fn put_at_untyped_give(
         &self,
         project: &str,
         task: &str,
         agent: &str,
+        expired: bool,
         now_ms: u64,
-    ) -> Option<[u8; 32]> {
-        let (kept, mut flow) = self
-            .boards
-            .flows(project)
-            .into_iter()
-            .find(|(kept, flow)| {
-                flow.run.state == FlowState::Enabled
-                    && flow.run.task.as_deref() == Some(task)
-                    && flow.run.given_agent.as_deref() == Some(agent)
-                    && now_ms < kept.expires_at_ms
-            })?;
+    ) -> Option<([u8; 32], bool)> {
+        let (kept, mut flow) = self.boards.flows(project).into_iter().find(|(_, flow)| {
+            flow.run.state == FlowState::Enabled
+                && flow.run.task.as_deref() == Some(task)
+                && flow.run.given_agent.as_deref() == Some(agent)
+        })?;
         let read = self.flow_read(project, &kept)?;
         let run = flow.run.run.as_mut().filter(|r| r.paused.is_none())?;
         if !agora_core::flow_run::give_again(&read.flow, run) {
             return None;
         }
-        run.paused = Some(agora_core::flow_run::Pause::Refused);
+        let paused = !expired && now_ms < kept.expires_at_ms;
+        if paused {
+            run.paused = Some(agora_core::flow_run::Pause::Refused);
+        }
         self.boards.set_flow(project, Some(flow));
-        Some(kept.sha256)
+        Some((kept.sha256, paused))
     }
 
-    /// The run [`Self::pause_at_untyped_give`] paused is stored: said in the log, and to the leader at the next pass.
+    /// The run [`Self::put_at_untyped_give`] paused is stored: said in the log, and to the leader at the next pass.
     pub(super) fn paused_at_untyped_give(&self, project: &str, task: &str, sha256: [u8; 32]) {
         crate::log_line!(
             "flow: {project}: task {task}: its machine no longer allows the give (flow.policy_off); the run waits for the owner"

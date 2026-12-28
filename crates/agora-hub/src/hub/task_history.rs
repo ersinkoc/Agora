@@ -343,21 +343,27 @@ impl Hub {
                     settings.push(super::task_transfer::kept_row(project, task, &left, book));
                 }
             }
-            // t-16033: in one commit with the release, or the flow would read the open card as given back.
-            let stopped = agora_protocol::v1::DispatchFailureReason::FlowStopped;
-            let paused = if call.dispatch_failure_reason() == stopped {
+            // t-16033, t-16103: in one commit with the release, or the flow would read the open card as given back.
+            use agora_protocol::v1::DispatchFailureReason::{Expired, FlowStopped};
+            let reason = call.dispatch_failure_reason();
+            let put_back = if matches!(reason, Expired | FlowStopped) {
                 let before = self.boards.checkpoint(project);
-                self.pause_at_untyped_give(project, task, &agent, now_ms)
-                    .map(|sha256| (sha256, before))
+                self.put_at_untyped_give(project, task, &agent, reason == Expired, now_ms)
+                    .map(|(sha256, paused)| (sha256, paused, before))
             } else {
                 None
             };
             let released = self.release_shared_claim(
                 g, project, key, task, &agent, revision, entry, &settings, now_ms,
             );
-            match (&released, paused) {
-                (Ok(()), Some((sha256, _))) => self.paused_at_untyped_give(project, task, sha256),
-                (Err(_), Some((_, before))) => self.boards.restore(project, before),
+            match (&released, put_back) {
+                (Ok(()), Some((sha256, true, _))) => {
+                    self.paused_at_untyped_give(project, task, sha256)
+                }
+                (Ok(()), Some((_, false, _))) => crate::log_line!(
+                    "flow: {project}: task {task}: its time was over there before its prompt went out; back at the flow's give"
+                ),
+                (Err(_), Some((_, _, before))) => self.boards.restore(project, before),
                 (_, None) => {}
             }
             released

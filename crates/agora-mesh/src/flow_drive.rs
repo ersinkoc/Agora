@@ -318,7 +318,7 @@ impl FlowRuntime {
             Phase::Given { .. } => 0,
             // Its give was taken back when its machine no longer allowed it (t-16033), or never went out: it stands at the give already.
             Phase::At => {
-                if takes_only_to_do(flow) && put_back(mesh, project, task) {
+                if took_from_to_do(flow, &self.used) && put_back(mesh, project, task) {
                     self.let_go();
                 }
                 return;
@@ -330,7 +330,7 @@ impl FlowRuntime {
         {
             return;
         }
-        if takes_only_to_do(flow) && put_back(mesh, project, task) {
+        if took_from_to_do(flow, &self.used) && put_back(mesh, project, task) {
             self.let_go();
             return;
         }
@@ -706,9 +706,10 @@ pub struct Give {
 
 /// t-15725: where the work of a run stands: open, held, reported or done, and what the person decided of which report. A give and a
 /// check are decided in one moment and written in another; the person may accept or return the work in between, and then neither the
-/// review nor the check has a purpose any more, so the writer compares and the next pass decides again.
+/// review nor the check has a purpose any more, so the writer compares and the next pass decides again. So is an open card the person puts
+/// in To do or takes out of it (t-16103).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stood(Option<(TaskStatus, u64, i32)>);
+pub struct Stood(Option<(TaskStatus, u64, i32, bool)>);
 
 impl Stood {
     /// Of the card `task` as the board has it (`None`: not there).
@@ -719,6 +720,10 @@ impl Stood {
                 e.status,
                 review.map_or(0, |r| r.report_revision),
                 review.map_or(0, |r| r.state),
+                e.status == TaskStatus::Open
+                    && e.fields
+                        .as_ref()
+                        .is_some_and(|f| f.stage == v1::TaskStage::Todo as i32),
             )
         }))
     }
@@ -848,17 +853,15 @@ fn left_without_a_word(mesh: &Mesh, project: &str, review: &str) -> bool {
     })
 }
 
-/// Whether every card of `flow` comes from To do.
-fn takes_only_to_do(flow: &Flow) -> bool {
-    !flow.steps.iter().any(|s| {
-        matches!(
-            &s.kind,
-            Kind::Take {
-                column: TakeColumn::Blocked,
-                ..
-            }
-        )
-    })
+/// Whether the card in hand came from To do: the take a run began with stays the next one until the run ends.
+fn took_from_to_do(flow: &Flow, used: &FlowUse) -> bool {
+    matches!(
+        flow.steps.get(used.next_take).map(|s| &s.kind),
+        Some(Kind::Take {
+            column: TakeColumn::Todo,
+            ..
+        })
+    )
 }
 
 /// t-16033: whether the open card `task`, which a flow took from To do, stands there no more: only the person moves it out.
@@ -1173,7 +1176,16 @@ fn decide_step(
                         work = TaskFact::ReviewReturned;
                     }
                 }
-                if elsewhere && run.given_to == Holder::Task {
+                // t-16103: a card that waits open for its give, and that the person took out of To do meanwhile, is theirs.
+                let taken_out = run.phase == Phase::At
+                    && matches!(
+                        flow.steps.get(run.step).map(|s| &s.kind),
+                        Some(Kind::Give { .. })
+                    )
+                    && took_from_to_do(flow, &rt.used)
+                    && left_without_a_word(mesh, project, &task)
+                    && put_back(mesh, project, &task);
+                if taken_out || (elsewhere && run.given_to == Holder::Task) {
                     work = TaskFact::Gone;
                 }
                 Facts {

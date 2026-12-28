@@ -40,6 +40,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ended is given back once the machine's link has been up for 30 seconds here (`LINK_SETTLED_MS`, `crates/agora-hub/src/hub/flows.rs`). No
   message says "that was all": a machine that needs longer to send what the hub missed can still be judged early, and then the card is open
   again and given anew. A real mark needs a field in `schema/`.
+- **A card says only "Waiting" while its machine refuses the give because its own clock is past the flow's end** (t-16103, **decision**,
+  2026-12-28). The machine's clock is ahead of the hub's, or it still keeps an earlier end. The hub asks it again less and less often, up to each
+  minute, and after ten minutes the leader hears that no agent takes the card, which is not the cause. The reason on the card needs a word in
+  the schema, so an ADR first.
 - **A flow paused because a machine never took it says only "refused" on the card** (t-15829, **decision**, 2026-12-27). The leader is told the reason. A
   word of its own on the card (`TaskFlowRun.paused_why`) needs the maintainer's yes, as the word for a check that ran past its time does.
 - **A shared flow that was stopped, or reached its end date, while an agent works on a card pauses at that card's check when it is started
