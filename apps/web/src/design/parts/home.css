@@ -192,3 +192,25 @@
   .attention-card > .approval-req { @apply min-h-0 flex-1 rounded-m; grid-template-rows: auto minmax(0, 1fr) auto; }
   .attention-card .kit-callout__body { @apply flex min-h-0 flex-col gap-2; }
 }
+
+/* t-16411 (the new look, slice 6): Home with something waiting, one page: its head, the requests as cards, then Working now beside
+   what is ready for review and the unread messages. Tokens only. */
+@layer components {
+  .home-asks-page { @apply grid content-start gap-5 p-6; }
+  .home-asks__head { @apply flex items-start gap-4; }
+  .home-asks__title { @apply m-0 font-semibold text-ink; font-size: 1.625rem; line-height: 1.2; }
+  .home-asks__facts { @apply m-0 mt-1 text-sm text-muted; }
+  .home-asks__working { @apply text-muted underline underline-offset-2; }
+  .home-asks__cards { @apply grid gap-3; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); align-items: stretch; }
+  /* The cards of one row are equally high, their presses on the bottom edge (agent-305's point 2): the card fills its cell, and the
+     row under the title takes what is left, so the buttons after it sit at the bottom. Where a card is wide enough to keep its buttons
+     beside the title (requests.css), they stay there. The order of the presses is each card's own. */
+  .home-asks__cards > .approval-req-host { @apply grid; }
+  .home-asks__cards .approval-req { height: 100%; grid-template-rows: auto 1fr; }
+  .home-asks__cards .approval-req > .kit-callout__actions { @apply self-end; }
+  @container (min-width: 36rem) { .home-asks__cards .approval-req--card > .kit-callout__actions { @apply self-center; } }
+  .home-asks__waiting { @apply flex items-center gap-3 rounded-m bg-surface-1 p-4 text-start; }
+  .home-asks__below { @apply grid gap-6; grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr); }
+  .home-asks__side { @apply grid content-start gap-5; }
+  @media (max-width: 900px) { .home-asks__below { grid-template-columns: minmax(0, 1fr); } }
+}

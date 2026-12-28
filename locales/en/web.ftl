@@ -15,6 +15,16 @@ home-overview = Overview
 home-needs-all = All
 home-needs-all-label = Show every request as a card
 home-needs-all-facts = Every request at once
+# t-16411 (the new look, slice 6): Home with something waiting. home-asks-flows counts the flows that end soon or have ended (FlowEndCards).
+home-asks-title = { $count ->
+    [one] One agent needs you
+   *[other] { $count } agents need you
+}
+home-asks-flows = { $count ->
+    [one] 1 flow ending soon or already ended
+   *[other] { $count } flows ending soon or already ended
+}
+home-asks-open = Open
 gallery-title = Component gallery
 attention-title = Needs you
 attention-empty = All calm. Nothing needs you.

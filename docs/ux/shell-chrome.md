@@ -137,8 +137,13 @@ decision 7.4, move 4; `context.working` in `AgentTile.tsx`) is the agent's kind 
 (a team role, acting without asking, a plan near its limit), then its model · effort and, quiet at the end, its state's word with how
 long it has been so ("Working · 12 min"; no pill); what the window does not know is left out,
 and there is no progress line yet (a plan's step count does not reach Home: follow-ups). The Overview's Working group draws the same
-cards; its other groups keep the short cards (decision 9). With nothing chosen, Home opens on what runs out first, else the first report (its address replaced, not a
-step for Back), else the Overview, written as plain `#/home` so the first request that comes still opens; the Overview the person chose
+cards; its other groups keep the short cards (decision 9). With nothing chosen and something waiting, Home is one page (t-16411, the
+new look's slice 6): its head counts the agents that wait ("3 agents need you"; with none, it names the machine asking to join), a flow
+near or at its end and a machine asking to join are named beside it with Working now's count, which jumps down to it; then every request,
+machine asking to join and waiting agent as a card, the one that runs out first first, under one answer guard (T44), each answered as on
+the All page (Allow only beside a request read whole there, else **Review**, which opens `#/home/needs/<id>`); then Working now beside
+Review and the unread messages. A request answered or gone from its own page goes back to this page. With nothing waiting Home is the
+Overview, written as plain `#/home`, and the reports in Review stay one press away in the list; the Overview the person chose
 (`#/home/overview`) stays while requests arrive. No row answers anything. The Needs you place is gone; its count is on Home's icon, and
 `#/needs`, `#/approvals/<id>` and `#/home/needs/<id>` land on Home (`#/home/review/<task>` and `#/home/overview` are its other items).
 The head of the Needs you group ends with **All** (the maintainer's Q1, 2026-12-20, t-11691): it opens `#/home/needs`, every request,

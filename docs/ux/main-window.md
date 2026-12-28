@@ -20,8 +20,8 @@ All projects has the address `#/projects/*`. The old `#/changes` link opens `#/p
 All machines' Plans and Map tabs are `#/machines/plans` and `#/machines/map`, and a machine's id is one encoded part.
 On a phone the same address opens the Machines page on that machine, and `#/machines/map` opens the Map screen on its flat map.
 Usage and Office keep `#/usage` and `#/office` until their icons go.
-A person's move adds a step to Back. An automatic first choice (the first project, the first unread room or
-Home's first request) replaces the address instead, as does the first place shown on load. Back, Forward, a reload
+A person's move adds a step to Back. An automatic first choice (the first project or the first unread room)
+replaces the address instead, as does the first place shown on load. Back, Forward, a reload
 and a copied link open the place, item and tab named by the address. Older links such as `#/board`, `#/messages`,
 `#/needs`, `#/approvals/<request>` and `#/device` still work and take their new form. The phone keeps its own addresses. Widening a phone
 into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav.ts`).

@@ -174,6 +174,7 @@ import { rememberStarted } from './components/launchMemory';
 import { phonePages } from './phone/phonePages';
 import { PhonePlaces, usePhone } from './phone/PhoneFrame';
 import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, chatHash, followHash, needsYou, phoneProjectHash, phoneScreen, type Trail } from './phone/nav';
+import { needsCount } from './net/homeQueue';
 import { ShellAnnouncesRequests } from './components/ApprovalRequest';
 import { AttentionLayer } from './components/AttentionLayer';
 import { UpdatedNotice } from './components/UpdatedNotice';
@@ -1787,7 +1788,9 @@ export function App() {
   // The board, Team chat and Usage: screens of their own on a phone (the side panel holds them on a larger screen).
   const screenNow = phoneScreen(hash);
   // The phone bar's Home count (S7a, t-11055): what Needs you lists, as Home counts it.
-  const phoneNeeds = needsYou(approvalsNow, agents).length + (pairing.ui?.cards.length ?? 0) + giveNoticeList.length + flowEndList.length;
+  // t-16411: the agents that wait, as the window's left bar and Home's title count them (needsCount), not each request: one agent with two
+  // requests is one. Machines asking to join and gives waiting for an OK stay counted beside them.
+  const phoneNeeds = needsCount({ approvals: approvalsNow, fleet: agents, flowEnds: flowEndList.length }) + (pairing.ui?.cards.length ?? 0) + giveNoticeList.length;
   const phonePreview = phone && screenNow.kind === 'preview';
   const openPhonePreview = () => {
     if (phonePreview) return;

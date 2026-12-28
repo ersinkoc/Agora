@@ -12,6 +12,10 @@ import { BoardEditContext } from '../components/boardContexts';
 import { waitsForReview } from '../net/boardEdit';
 import { BoardReview, BoardReviewContext, reviewMayDecide } from '../components/BoardReview';
 import { Details } from '../components/Inspector';
+import { ApprovalCard } from '../components/ApprovalCard';
+import { Button } from '../components/kit';
+import { PairCards } from '../components/Pairing';
+import { requestShown, useAnswerGuard } from '../components/useAnswerGuard';
 import { FleetConsole } from '../components/FleetConsole';
 import { FlowEndCards } from '../components/FlowEndCard';
 import { GiveRefusedCards } from '../components/GiveRefusedCard';
@@ -23,7 +27,7 @@ import { PairRequest } from '../components/PairRequest';
 import { peerText } from '../components/pairChoice';
 import { useAgentMenu } from '../components/agentMenu';
 import { teamUnread } from '../components/UnreadChip';
-import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeDefault, homeNeedsItem, homeReviewItem, needsCount, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents, type ReviewEntry, UNREAD_SHOWN } from '../net/homeQueue';
+import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeNeedsItem, homeReviewItem, needsCount, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents, type ReviewEntry, UNREAD_SHOWN } from '../net/homeQueue';
 import { workingCounts } from '../net/fleet';
 import { visible } from '../net/view';
 import { visibleText } from '../net/untrustedText';
@@ -121,7 +125,7 @@ export function HomeSecond(p: PlaceProps) {
         label={chatLabel({ ...state, messages: held(p) }, u.key) ?? u.key} sub={t('home-unread-count', { count: u.count })} />)}
       {unread.length > UNREAD_SHOWN && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm home-queue__more" data-home-unread-more=""
         onClick={() => nav.go('chat')}>{t('home-open-chat')}</button>}
-      <ListRow overview current={nav.item === HOME_OVERVIEW || (nav.item === undefined && homeDefault(needs, reviews) === HOME_OVERVIEW)} onClick={() => choose(HOME_OVERVIEW)} leading={<Icon name="home" className="size-4 text-muted" />}
+      <ListRow overview current={nav.item === HOME_OVERVIEW || (nav.item === undefined && needs.length + (actions.pairing?.cards.length ?? 0) === 0)} onClick={() => choose(HOME_OVERVIEW)} leading={<Icon name="home" className="size-4 text-muted" />}
         label={t('home-overview')} sub={t('home-head-facts', { agents: live.length, machines })} />
     </div>
   </>;
@@ -163,9 +167,92 @@ function ReviewDetail({ entry: { board, task } }: { entry: ReviewEntry }) {
   </>;
 }
 
+/** t-16411 (the new look, slice 6; docs/ux/mockups/2026-12-new-look `home`): Home with something waiting is one page. Its head says the
+ *  answer ("Three agents need you"), the requests stand under it as cards, each answered there exactly as on the "All" page (one shared
+ *  guard; Allow only where `decidableInline` holds, else Review, which opens today's `needs/<key>` page; a start, a switch and a machine
+ *  that joins keep their own forms), then Working now beside what is ready for review and the unread messages. Display only: no request
+ *  gets a quicker way to Allow than it has today. */
+function HomeAsks({ p, lists }: { p: PlaceProps; lists: ReturnType<typeof useHomeLists> }) {
+  const { needs, reviews, unread } = lists;
+  const { state, actions, nav } = p;
+  const approvals = needs.flatMap((it) => (it.kind === 'approval' ? [it.approval] : []));
+  const waiting = needs.flatMap((it) => (it.kind === 'agent' ? [it.agent] : []));
+  const agentOf = (id: string | undefined) => (id ? state.fleet.find((a) => a.id === id) : undefined);
+  const stale = state.link !== 'live';
+  const listShown = useContext(SideShownContext);
+  // The "All" page's guard, as one list: a card that moves or a request that comes starts every card's wait again (T44).
+  const guard = useAnswerGuard(approvals.map((a) => a.id), (status) => JSON.stringify([approvals.map((a) => [requestShown(a, agentOf(a.agentId)), status(a.id)]),
+    waiting.map((a) => [a.id, a.state]), actions.pairing?.cards.map((c) => c.id) ?? []]), stale);
+  const live = state.fleet.filter((a) => !a.closed);
+  const machines = new Set(live.map((a) => a.machineId || a.machine)).size;
+  // The title counts agents alone (needsCount without its flow ends); a flow that ended and a machine asking to join are named in the facts
+  // line beside it, and with no agent waiting the title names what waits instead. The bars keep needsCount's number (agent-305).
+  const agents = needsCount({ ...state, flowEnds: 0 });
+  const flows = state.flowEnds ?? 0;
+  const joins = actions.pairing?.cards.length ?? 0;
+  // The page is drawn only with an agent waiting or a machine asking to join (HomeMain), so one of the two always names it.
+  const title = agents > 0 ? t('home-asks-title', { count: agents }) : t('pair-section', { count: joins });
+  const told = [flows > 0 && t('home-asks-flows', { count: flows }), joins > 0 && agents > 0 && t('pair-section', { count: joins })].filter(Boolean);
+  // Working as the status bar says it, from the same function: an agent on a machine that is offline is not counted as working.
+  const { working, away } = workingCounts(state.fleet);
+  const goWorking = (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    // A jump, never a glide (reduced motion or not), and the focus goes to Working now's head, so a keyboard and a screen reader follow.
+    const box = document.getElementById('home-working');
+    const head = box?.querySelector<HTMLElement>('.home-working') ?? box;
+    if (!head) return;
+    head.tabIndex = -1;
+    head.focus({ preventScroll: true });
+    head.scrollIntoView({ block: 'start', behavior: 'instant' });
+  };
+  const resolve = actions.resolve;
+  return <div className="shell-scroll home-asks-page" data-home-asks="">
+    <header className="home-asks__head">
+      <div className="min-w-0 grow">
+        <h1 className="home-asks__title">{title}</h1>
+        <p className="home-asks__facts">{t('home-head-facts', { agents: live.length, machines })}
+          {/* agent-305's point 3: with many requests Working now falls under the fold, so its count stands here as a way down to it. */}
+          {told.map((s) => <span key={s as string}> · {s}</span>)}
+          {working + away > 0 && <> · <a className="home-asks__working" href="#home-working" onClick={goWorking}>{[working > 0 && t('shell-status-working', { count: working }), away > 0 && t('count-away', { count: away })].filter(Boolean).join(' · ')}</a></>}</p>
+      </div>
+      {actions.start && <Button variant="primary" onClick={() => actions.start?.()}><Icon name="plus" />{t('action-start-agent')}</Button>}
+    </header>
+    <div className="grid gap-2 empty:hidden" data-plugin-notice-needs="">
+      {state.notice && <p role="alert" className="text-danger m-0">{state.notice}</p>}
+      <GiveRefusedCards />
+    </div>
+    <div className="home-asks__cards" data-home-ask-cards="">
+      {approvals.map((a) => { const agent = agentOf(a.agentId); return <ApprovalCard key={a.id} approval={a} agent={agent} guard={guard} onOpen={agent ? () => actions.openAgent(agent.id) : undefined}
+        onReview={() => nav.go('home', homeNeedsItem(a.id))} onResolve={resolve ? (ok, choice, always) => resolve(a, ok, choice, always) : undefined} />; })}
+      {actions.pairing && <PairCards ui={actions.pairing} />}
+      {waiting.map((a) => <button key={a.id} type="button" className="home-asks__waiting" onClick={() => actions.openAgent(a.id)}>
+        <StateAvatar agent={a} say /><span className="min-w-0 grow truncate font-medium">{visible(a.name)}</span><span className="kit-btn kit-btn--sm">{t('home-asks-open')}</span></button>)}
+    </div>
+    {/* A flow's end stands in the side list when that is shown, here when it is folded, never in both (t-15686). */}
+    {!listShown && <div className="grid gap-2 empty:hidden"><FlowEndCards /></div>}
+    <div className="home-asks__below">
+      <div className="min-w-0 scroll-mt-4" id="home-working"><WorkingNow p={p} /></div>
+      <aside className="home-asks__side">
+        {reviews.length > 0 && <section aria-label={t('board-review-label')}>
+          <ListGroup label={t('board-review-label')} count={reviews.length} />
+          {reviews.map((r) => <ListRow key={r.task.id} onClick={() => nav.go('home', homeReviewItem(r.task.id))}
+            leading={<Icon name="check" className="size-4 text-muted" />} label={visibleText(r.task.title)}
+            sub={[r.board.project, r.task.owner].filter(Boolean).map((s) => visible(s)).join(' · ')} />)}
+        </section>}
+        {unread.length > 0 && <section aria-label={t('home-group-unread')}>
+          <ListGroup label={t('home-group-unread')} count={teamUnread(state.fleet)} />
+          {unread.slice(0, UNREAD_SHOWN).map((u) => <ListRow key={u.key} onClick={() => nav.go('chat', u.key)} leading={<Icon name="chat" className="size-4 text-muted" />}
+            label={chatLabel({ ...state, messages: held(p) }, u.key) ?? u.key} sub={t('home-unread-count', { count: u.count })} />)}
+        </section>}
+      </aside>
+    </div>
+  </div>;
+}
+
 export function HomeMain(p: PlaceProps) {
   const { state, actions, nav } = p;
-  const { needs, reviews } = useHomeLists(p);
+  const lists = useHomeLists(p);
+  const { needs, reviews } = lists;
   const listShown = useContext(SideShownContext);
   const endedAside = useContext(EndedInSideContext);
   const pick = (item: string | undefined) => {
@@ -181,11 +268,10 @@ export function HomeMain(p: PlaceProps) {
   // the hub's lists, which have all come once the link is live (the snapshot holds the requests and boards, and the owner's join requests
   // come before the ping's answer), so the address is kept until then.
   const chosen = pick(nav.item);
-  const fallback = homeDefault(needs, reviews);
-  const { ask, report, all } = chosen.shown ? chosen : pick(fallback);
-  const write = fallback === HOME_OVERVIEW ? undefined : fallback;
+  // t-16411: with nothing chosen, Home is the page of every request (HomeAsks); a choice that is gone (answered) falls back to it too.
+  const { ask, report, all } = chosen.shown ? chosen : { ask: undefined, report: undefined, all: false };
   const listed = state.link === 'live' || nav.item === undefined;
-  useEffect(() => { if (listed && !chosen.shown && nav.item !== write) nav.go('home', write, true); }, [listed, chosen.shown, write, nav]);
+  useEffect(() => { if (listed && !chosen.shown && nav.item !== undefined && nav.item !== HOME_OVERVIEW) nav.go('home', undefined, true); }, [listed, chosen.shown, nav]);
   const notices = <div className="grid gap-2 empty:hidden" data-plugin-notice-needs="">
     {state.notice && <p role="alert" className="text-danger m-0">{state.notice}</p>}
     <GiveRefusedCards />
@@ -222,6 +308,7 @@ export function HomeMain(p: PlaceProps) {
     </div>;
   }
   if (report) return <div className="shell-scroll">{notices}<ReviewDetail key={report.task.id} entry={report} />{ends}<WorkingNow p={p} /></div>;
+  if (nav.item !== HOME_OVERVIEW && needs.length + (actions.pairing?.cards.length ?? 0) > 0) return <HomeAsks p={p} lists={lists} />;
   // The Overview: today's Home, the agents by state, without its request card (the list above shows what needs you). While that list is
   // open beside it, it starts at Working and its head's "N need you" opens the first request (the maintainer's (b), 2026-12-20); with
   // the list folded, its "Needs you" group is back, so a waiting agent is never off screen.

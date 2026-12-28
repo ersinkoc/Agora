@@ -46,7 +46,7 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   always) only beside a request `decidableInline` shows whole. Anything else (an edit, whose lines Home's request page draws; a long, cut or
   structured ask; a request that offers only "always") has **Review** (primary) and **Deny**, which needs no reading and keeps the guard
   (T44). Review opens that request on Home's request page under the window shell (t-11053), where it is drawn whole with every answer.
-  Once it is answered, the next request (the one that runs out first) takes its place on the page, as a new card whose dwell starts again,
+  Once it is answered, Home goes back to its page of every request (t-16411), whose cards' dwell starts again,
   so a second click on the same spot answers nothing; in the old
   frame it opens the agent, as Home's Review does, and so does the Office's card, the same component. The cards above a terminal and
   above a chat's composer are unchanged. Screens: `docs/ux/screens/sidebar-request-review/agents-{1440,1280}-{dark,light}.png`.

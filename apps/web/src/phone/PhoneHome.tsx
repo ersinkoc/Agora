@@ -22,6 +22,7 @@ import { BrandMark, Callout, RoleBadge, StatusPill, Tag } from '../components/ki
 import { useAgentRoles } from '../components/useAgentRole';
 import { PhoneBar, PhoneMoreLink } from './PhoneFrame';
 import { byMachine, needsYou } from './nav';
+import { needsCount } from '../net/homeQueue';
 import { decidableInline, emptyKind } from '../net/fleet';
 import { FleetEmpty } from '../components/FleetConsole';
 import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '../components/Pairing';
@@ -134,7 +135,11 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   const needs = needsYou(approvals, fleet);
   const pairs = pairing?.cards.length ?? 0;
   // ADR-0155 Amendment B: gives that wait for the owner's OK to type, listed under the requests (so one appearing never moves them).
-  const gives = useGiveNoticeCount() + useFlowEndCount();
+  const giveCount = useGiveNoticeCount();
+  const flowEnds = useFlowEndCount();
+  const gives = giveCount + flowEnds;
+  // t-16411: the bottom bar counts the agents that wait, as the window's left bar and Home's title do (needsCount, flow ends in it).
+  const barCount = needsCount({ approvals, fleet, flowEnds }) + pairs + giveCount;
   const groups = useMemo(() => byMachine(fleet, machines), [fleet, machines]);
   // t-14016: the same Resume as the agent's own page and the wide window's list (useResume, link-aware).
   const { resume, resuming, resumeError } = useResume(onResume, link !== 'live');
@@ -177,7 +182,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
         {(view === 'home' || view === 'agents') && <PhoneMoreLink />}
       </>}
       // agent-272's N3: More is opened from any place's ⋯, so it marks no place of the bar (a marked Home under it would mislead).
-      bottom={<PhoneBar current={view === 'agents' ? 'agents' : view === 'more' ? undefined : 'home'} needs={needs.length + pairs + gives} />}>
+      bottom={<PhoneBar current={view === 'agents' ? 'agents' : view === 'more' ? undefined : 'home'} needs={barCount} />}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {pairsHere && <section id="phone-pair" className="phone-section" aria-label={t('attention-title')}>
         <h2 className="phone-section__title">{t('pair-section', { count: pairs })}</h2>

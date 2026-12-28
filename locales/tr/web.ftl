@@ -15,6 +15,16 @@ home-overview = Genel bakış
 home-needs-all = Tümü
 home-needs-all-label = Her isteği kart olarak göster
 home-needs-all-facts = Tüm istekler bir arada
+# t-16411 (the new look, slice 6): Home with something waiting.
+home-asks-title = { $count ->
+    [one] Bir ajan sizi bekliyor
+   *[other] { $count } ajan sizi bekliyor
+}
+home-asks-flows = { $count ->
+    [one] Bir akış bitiyor veya bitti
+   *[other] { $count } akış bitiyor veya bitti
+}
+home-asks-open = Aç
 gallery-title = Bileşen galerisi
 attention-title = Sizi bekleyenler
 attention-empty = Her şey sakin. Sizi bekleyen yok.

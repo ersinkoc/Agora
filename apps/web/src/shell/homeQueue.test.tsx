@@ -102,8 +102,13 @@ describe("Home's queue", () => {
   });
 
   it('opens a report whole: who reported what, its Review state, and the Board’s own Read report', () => {
-    const { go } = draw({ approvals: [] });
-    expect(go).toHaveBeenCalledWith('home', homeReviewItem('shop:t-7'), true);
+    // t-16411: with only reports waiting, Home opens its Overview (no longer the first report by itself); each report is one press away,
+    // its row in the list, and a press opens it whole.
+    const { go } = draw({ approvals: [], agents: fleet.map((a) => (a.state === 'needs-you' ? { ...a, state: 'idle' as const } : a)) });
+    expect(go).not.toHaveBeenCalled();
+    expect(rowNamed('Overview')?.getAttribute('aria-current')).toBe('true');
+    act(() => rowNamed('Fix the login redirect')?.click());
+    expect(go).toHaveBeenCalledWith('home', homeReviewItem('shop:t-7'));
     draw({ item: homeReviewItem('shop:t-7'), approvals: [] });
     expect(main().querySelector('h2')?.textContent).toBe('Fix the login redirect');
     expect(main().textContent).toContain('shop · codex · rose');
@@ -112,7 +117,7 @@ describe("Home's queue", () => {
   });
 
   it('lists no report this window cannot decide', () => {
-    const { go } = draw({ approvals: [], boards: [{ ...board([report]), frozen: true }] });
+    const { go } = draw({ approvals: [], agents: fleet.map((a) => (a.state === 'needs-you' ? { ...a, state: 'idle' as const } : a)), boards: [{ ...board([report]), frozen: true }] });
     // Home falls back to its Overview without writing it as a choice (a request that comes next still opens).
     expect(go).not.toHaveBeenCalled();
     expect(rowNamed('Overview')?.getAttribute('aria-current')).toBe('true');
@@ -194,9 +199,9 @@ describe("Home's queue", () => {
     expect([overview(fleet), overview(away('sky')), overview(away('sky', 'teal'))]).toEqual([['2', undefined], ['1', '1 away'], [undefined, '2 away']]);
   });
 
-  it('opens on what runs out first again once the chosen request is gone', () => {
+  it('goes back to the page of every request once the chosen request is gone', () => {
     const { go } = draw({ item: homeNeedsItem('gone'), approvals: [ask('r2', 'amber', 5000)] });
-    expect(go).toHaveBeenCalledWith('home', homeNeedsItem('r2'), true);
+    expect(go).toHaveBeenCalledWith('home', undefined, true);
   });
 });
 

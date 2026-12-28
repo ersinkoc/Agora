@@ -195,11 +195,21 @@ it('keeps the Windows title bar through standalone and narrow app routes', async
 
 describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140)', () => {
   // t-11053 (S5c): Home opens on the request, whole (NeedsRequest), from its queue.
-  it('Home\'s request, whole', async () => {
+  // t-16411: Home shows every request as a card; a card's Review (or the address) opens the request whole.
+  it('Home\'s cards', async () => {
     await windowAs(MEMBER);
-    await until(() => expect(answers(document.querySelector('[data-needs-page]'))).toEqual([t('approval-deny'), t('approval-allow')]));
+    await until(() => expect(answers(document.querySelector('[data-home-ask-cards]'))).toEqual([t('approval-deny'), t('approval-allow')]));
     again();
     await windowAs(VIEWER);
+    await until(() => expect(document.querySelector('[data-home-ask-cards]')?.textContent).toContain('src/auth.rs'));
+    expect(answers(document.body)).toEqual([]);
+  });
+
+  it('Home\'s request, whole', async () => {
+    await windowAs(MEMBER, '#/home/needs/n1%2Fr1');
+    await until(() => expect(answers(document.querySelector('[data-needs-page]'))).toEqual([t('approval-deny'), t('approval-allow')]));
+    again();
+    await windowAs(VIEWER, '#/home/needs/n1%2Fr1');
     await until(() => expect(document.querySelector('[data-needs-page]')?.textContent).toContain('src/auth.rs'));
     expect(answers(document.body)).toEqual([]);
   });
@@ -269,7 +279,7 @@ describe('a viewer\'s window shows each request with no answers (ADR-0106, #1140
 
   it('an older hub (no role named) keeps the answers', async () => {
     await windowAs(UNSPECIFIED);
-    await until(() => expect(answers(document.querySelector('[data-needs-page]'))).toEqual([t('approval-deny'), t('approval-allow')]));
+    await until(() => expect(answers(document.querySelector('[data-home-ask-cards]'))).toEqual([t('approval-deny'), t('approval-allow')]));
   });
 });
 

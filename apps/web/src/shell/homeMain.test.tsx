@@ -7,7 +7,8 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { demoAgents, demoMachines, demoStartApproval } from '../fixtures';
+import { demoAgents, demoMachines, demoStartApproval, galleryPairing } from '../fixtures';
+import type { PairingUi } from '../components/Pairing';
 import { setLanguage } from '../i18n';
 import type { PanelState } from '../layout/panels';
 import type { HostActions } from '../layout/builtinPanels';
@@ -53,10 +54,10 @@ const later = ask({ id: 'n1/p2', localId: 'p2', action: 'Edit src/auth.rs', deta
 const edit = JSON.stringify({ file_path: 'src/auth.rs', old_string: 'let token = req.header("x-token")?;', new_string: 'let token = req.cookie("session")?;' });
 
 type Go = PlaceProps['nav']['go'];
-type Draw = { item?: string; approvals?: ApprovalModel[]; link?: PanelState['link']; resolve?: HostActions['resolve'] | null; go?: Go & ReturnType<typeof vi.fn<Go>>; extra?: React.ReactNode };
-const draw = ({ item, approvals = [ask(), later], link = 'live', resolve, go = vi.fn<Go>(), extra }: Draw = {}) => {
-  const state: PanelState = { fleet: demoAgents, machines: demoMachines as MachineModel[], approvals, attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link };
-  const actions = { openAgent: () => {}, ...(resolve === null ? {} : { resolve: resolve ?? vi.fn(() => true) }) } as unknown as HostActions;
+type Draw = { item?: string; approvals?: ApprovalModel[]; link?: PanelState['link']; resolve?: HostActions['resolve'] | null; go?: Go & ReturnType<typeof vi.fn<Go>>; extra?: React.ReactNode; fleet?: PanelState['fleet']; pairing?: PairingUi };
+const draw = ({ item, approvals = [ask(), later], link = 'live', resolve, go = vi.fn<Go>(), extra, fleet = demoAgents, pairing }: Draw = {}) => {
+  const state: PanelState = { fleet, machines: demoMachines as MachineModel[], approvals, attention: [], changed: [], messages: [], boards: [], projects: [], now: 0, link };
+  const actions = { openAgent: () => {}, pairing, ...(resolve === null ? {} : { resolve: resolve ?? vi.fn(() => true) }) } as unknown as HostActions;
   const props: PlaceProps = { state, sources: {}, actions, nav: { place: 'home', item: item === undefined || item === 'overview' ? item : homeNeedsItem(item), go }, host: { workspace: () => null, panel: () => null, agentList: () => null } };
   act(() => root.render(<AnswerHoldsProvider listed={approvals.map((x) => x.id)}><Shell places={PLACES} props={props} start={null} end={null} />{extra}</AnswerHoldsProvider>));
   return { go, actions };
@@ -66,20 +67,27 @@ const button = (text: string, within: ParentNode = main()) => [...within.querySe
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
 describe('Home’s main area, a request', () => {
-  it('opens on the request that expires first, whole, and names it in the crumb', () => {
+  // t-16411 (the new look, slice 6): with nothing chosen Home is the page of every request as a card, the one that runs out first first;
+  // it no longer opens one by itself. A card's Review opens the request whole (needs/<key>), as before.
+  it('shows every request as a card, the one that expires first first, and opens one whole only when it is chosen', () => {
     const { go } = draw({ approvals: [later, ask()] });
-    expect(go).toHaveBeenCalledWith('home', homeNeedsItem('n1/p1'), true);
+    expect(go).not.toHaveBeenCalled();
+    const cards = [...main().querySelectorAll('[data-home-ask-cards] .approval-req')];
+    expect(cards.map((c) => c.querySelector('.approval-req__ask')?.textContent)).toEqual(['claude · amber wants to run a command', 'claude · amber wants to change a file']);
+    expect(main().querySelector('[data-needs-page]')).toBeNull();
+    draw({ item: 'n1/p1', approvals: [later, ask()] });
     const page = main().querySelector('[data-needs-page]');
     expect(page?.querySelector('h2')?.textContent).toBe('claude · amber wants to run a command');
     expect(page?.textContent).toContain('cargo test -p agora-hub');
     expect([...main().querySelectorAll('button')].map((b) => b.textContent)).toEqual(expect.arrayContaining(['Deny', 'Allow']));
   });
 
-  it('puts a request with no deadline after the ones that expire, so it never opens first', () => {
-    const open = ask({ id: 'n1/p3', localId: 'p3', expiresAtMs: 0 });
+  it('puts a request with no deadline after the ones that expire, so it is never the first card', () => {
+    const open = ask({ id: 'n1/p3', localId: 'p3', expiresAtMs: 0, detail: 'make lint' });
     expect(needsQueue([open, later, ask()], []).map((x) => x.key)).toEqual(['n1/p1', 'n1/p2', 'n1/p3']);
-    const { go } = draw({ approvals: [open, later] });
-    expect(go).toHaveBeenCalledWith('home', homeNeedsItem('n1/p2'), true);
+    draw({ approvals: [open, later] });
+    const cards = [...main().querySelectorAll('[data-home-ask-cards] .approval-req')];
+    expect(cards.map((c) => c.textContent?.includes('make lint'))).toEqual([false, true]);
   });
 
   it('shows the chosen one, with the agent’s full text open, not one click away', () => {
@@ -253,11 +261,14 @@ describe('Home’s main area, a request', () => {
     expect(rows[1]?.textContent).toContain('codex · rose');
   });
 
-  it('opens the Overview when nothing waits, without writing it as a choice, so the first request that comes still opens', () => {
-    const { go } = draw({ approvals: [] });
+  it('opens the Overview when nothing waits, without writing it as a choice, and the page of requests when one comes', () => {
+    // Nothing waits: no request, and no agent waiting in its terminal (an agent that waits is a card on the page of requests too).
+    const fleet = demoAgents.map((a) => (a.state === 'needs-you' ? { ...a, state: 'idle' as const } : a));
+    const { go } = draw({ approvals: [], fleet });
     expect(go).not.toHaveBeenCalled();
     expect(main().querySelector('[data-home-head]')).not.toBeNull();
-    expect(draw({ approvals: [ask()] }).go).toHaveBeenCalledWith('home', homeNeedsItem('n1/p1'), true);
+    expect(draw({ approvals: [ask()], fleet }).go).not.toHaveBeenCalled();
+    expect(main().querySelector('[data-home-asks]')).not.toBeNull();
     // The Overview the person chose stays, and a request that was answered gives way to Home alone.
     expect(draw({ item: 'overview' }).go).not.toHaveBeenCalled();
     expect(draw({ item: 'gone', approvals: [] }).go).toHaveBeenCalledWith('home', undefined, true);
@@ -287,5 +298,85 @@ describe('a flow that ends, on Home', () => {
       {listed && <Second {...props} />}<div data-main=""><Main {...props} /></div></SideShownContext.Provider></FlowEnds.Provider></AnswerHoldsProvider>));
     expect(host.querySelectorAll('[data-flow-end]')).toHaveLength(1);
     expect(host.querySelectorAll('[data-main] [data-flow-end]')).toHaveLength(listed ? 0 : 1);
+  });
+});
+
+// t-16411 (the new look, slice 6): Home with something waiting is one page of cards. Its title counts the agents that wait (a machine
+// asking to join and a flow at its end are named beside it), and the cards share one answer guard: a card that moves under the pointer,
+// because one was answered or the page itself came, restarts every card's dwell (T44).
+describe('Home, the page of every request', () => {
+  const waits = demoAgents.map((a) => (a.id === 'a1' ? { ...a, state: 'needs-you' as const } : a.state === 'needs-you' ? { ...a, state: 'idle' as const } : a));
+  const calm = demoAgents.map((a) => (a.state === 'needs-you' ? { ...a, state: 'idle' as const } : a));
+  const other = ask({ id: 'n1/p3', localId: 'p3', detail: 'make lint', expiresAtMs: 5_000 });
+  const title = () => main().querySelector('[data-home-asks] h1')?.textContent;
+  const facts = () => main().querySelector('.home-asks__facts')?.textContent ?? '';
+  const cards = () => [...main().querySelectorAll<HTMLElement>('[data-home-ask-cards] .approval-req')];
+
+  it('counts one agent with two requests as one, and names a machine that wants to join beside it, not in the count', () => {
+    draw({ approvals: [ask(), other], fleet: waits, pairing: galleryPairing });
+    expect(cards()).toHaveLength(2);
+    expect(title()).toBe('One agent needs you');
+    expect(facts()).toContain('1 machine wants to join');
+  });
+
+  it('names what waits when no agent does: a machine that wants to join', () => {
+    draw({ approvals: [], fleet: calm, pairing: galleryPairing });
+    expect(title()).toBe('1 machine wants to join');
+    expect(facts()).not.toContain('wants to join');
+    act(() => setLanguage('tr'));
+    try { draw({ approvals: [], fleet: calm, pairing: galleryPairing }); expect(title()).toBe('1 makine katılmak istiyor'); } finally { act(() => setLanguage('en')); }
+  });
+
+  it('restarts the dwell on the cards left when one is answered and goes, so a second quick press never lands on a card that moved', async () => {
+    const resolve = vi.fn(() => true);
+    draw({ approvals: [ask(), other], fleet: waits, resolve });
+    await wait(ATTENTION_DWELL_MS + 10);
+    act(() => button('Allow', cards()[0])!.click());
+    expect(resolve).toHaveBeenCalledTimes(1);
+    // The answered request leaves the lists: the other card moves up under the pointer.
+    draw({ approvals: [other], fleet: waits, resolve });
+    expect(cards()).toHaveLength(1);
+    expect(button('Allow', cards()[0])!.getAttribute('aria-disabled')).toBe('true');
+    act(() => button('Allow', cards()[0])!.click());
+    expect(resolve).toHaveBeenCalledTimes(1);
+    await wait(ATTENTION_DWELL_MS + 10);
+    act(() => button('Allow', cards()[0])!.click());
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(resolve).toHaveBeenLastCalledWith(other, true, undefined, undefined);
+  });
+
+  it('holds a press when the page itself comes under the person reading the calm Home', async () => {
+    const resolve = vi.fn(() => true);
+    draw({ approvals: [], fleet: calm, resolve });
+    expect(main().querySelector('[data-home-head]')).not.toBeNull();
+    await wait(ATTENTION_DWELL_MS + 10);
+    draw({ approvals: [ask()], fleet: waits, resolve });
+    expect(main().querySelector('[data-home-asks]')).not.toBeNull();
+    act(() => button('Allow', cards()[0])!.click());
+    expect(resolve).not.toHaveBeenCalled();
+    await wait(ATTENTION_DWELL_MS + 10);
+    act(() => button('Allow', cards()[0])!.click());
+    expect(resolve).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts working as the status bar does: an agent on an offline machine is not working', () => {
+    const fleet = waits.map((a, i) => (a.state === 'working' && i === waits.findIndex((b) => b.state === 'working') ? { ...a, away: true } : a));
+    const live = fleet.filter((a) => a.state === 'working' && !a.closed);
+    const working = live.filter((a) => !a.away).length;
+    const away = live.filter((a) => a.away).length;
+    expect(away).toBeGreaterThan(0);
+    draw({ approvals: [ask()], fleet });
+    const jump = main().querySelector<HTMLAnchorElement>('.home-asks__working');
+    expect(jump?.textContent).toBe(`${working} working · ${away} away`);
+  });
+
+  it('jumps to Working now at once and gives its head the focus', () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    draw({ approvals: [ask()], fleet: waits });
+    act(() => main().querySelector<HTMLAnchorElement>('.home-asks__working')!.click());
+    const head = main().querySelector('#home-working .home-working');
+    expect(document.activeElement).toBe(head);
+    expect(scroll).toHaveBeenCalledWith({ block: 'start', behavior: 'instant' });
   });
 });
