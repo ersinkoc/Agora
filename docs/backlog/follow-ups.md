@@ -28,9 +28,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   builds). `a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back` (`crates/agora/tests/acp.rs`) failed with
   "dispatched before the program ended": the program it starts ends after 4 s, and the test's prompt and dispatch took longer. Alone it
   passed five times of five, and its whole file once. That the load was the cause is not shown.
-- **The terminal tabs can keep "+N" at one width in WebKit** (2026-12-27, seen once on blackview, machine load 18). `e2e-tab-names`
-  measured 108 widths with the sidebar closed; at 1230 px "+N" stayed though the 728 px of tabs fit the 733 px row. Alone it was green
-  twice, and in the round before too. Not explained: if it comes again, look whether the last measurement is missed or only late.
+- **A lone pane's head has free room beside the avatar at 340 to 360 px** (2026-12-28, t-15999's mend). Below 22rem the agent's name
+  gives way to the avatar, and about 80 px stay empty. For the new look: use them, for a short name or larger buttons.
 - **Long Cargo target paths break three CLI tests on macOS** (**mac**). With a five-digit PID and the default
   macOS temporary directory, all three failed with a 54-byte `CARGO_TARGET_TMPDIR` and passed five times each
   with a 36-byte one. In `agent_start_options` the node never answers. In `node_start_step` the control socket

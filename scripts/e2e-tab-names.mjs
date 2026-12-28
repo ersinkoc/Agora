@@ -129,14 +129,19 @@ try {
     for (let w = 1110; w <= 1640; w += 10) steps.push(w);
     for (let w = 1630; w >= 1100; w -= 10) steps.push(w);
     let bad = 0;
+    let late = 0;
     for (const width of steps) {
       await page.setViewportSize({ width, height: 900 });
       await page.waitForTimeout(120);
-      const m = await page.evaluate(MEASURE);
+      // The strip follows the window's new width in the browser's next frame, which a busy machine draws late (up to 412 ms seen in WebKit):
+      // what is wrong gets 2 s to mend itself, and fails when it stays.
+      let m = await page.evaluate(MEASURE);
+      const since = Date.now();
+      while (m.problems.length && Date.now() - since < 2000) { await page.waitForTimeout(50); m = await page.evaluate(MEASURE); late = Math.max(late, Date.now() - since); }
       if (m.problems.length) bad += 1;
       report(`${engine} sweep ${width} sidebar ${sidebar ? 'open' : 'closed'}`, m, true);
     }
-    console.log(`${engine} sweep sidebar ${sidebar ? 'open' : 'closed'}: ${steps.length} widths, ${bad} with problems`);
+    console.log(`${engine} sweep sidebar ${sidebar ? 'open' : 'closed'}: ${steps.length} widths, ${bad} with problems${late ? `, the slowest settled after ${late} ms` : ''}`);
     await ctx.close();
   }
 } finally {
