@@ -14,6 +14,7 @@ export { AppliesTo, BulkBar, ListGroup, useRowChoice } from './ListParts';
 export { Pill, StatusMark, StatusPill, Tag, stateTone, type Tone } from './Pill';
 export { StateRing, type RingShape } from './StateRing';
 export { RoleBadge, roleWords, type RoleAway } from './RoleBadge';
+export { SectionHead, Tile } from './SectionHead';
 export { SegmentedControl, type Segment } from './SegmentedControl';
 export { useSelectionSlide } from './useSelectionSlide';
 export { StatTile } from './StatTile';

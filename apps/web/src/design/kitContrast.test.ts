@@ -160,6 +160,12 @@ describe('widget kit colours (ADR-0102)', () => {
         for (const r of ROLES) for (const [name, c] of [[r, d.fg[r]], ['text', t.text], ['text-muted', t['text-muted']]] as const) {
           expect(at(c, d.tint[r]), `${theme.id}: ${name} on tint-${r}`).toBeGreaterThanOrEqual(4.5);
         }
+        expect(at(value(tokensCss, 'on-needs'), value(tokensCss, 'needs-fill'))).toBeGreaterThanOrEqual(4.5);
+        for (const s of SURFACES) expect(at(d.fg.needs, t[s])).toBeGreaterThanOrEqual(3);
+        for (const n of ['violet', 'teal', 'sky', 'slate'] as const) {
+          const ink = agentColours(t)[n];
+          expect(at(ink, mix(ink, TINT[theme.scheme], t['surface-1'])), n).toBeGreaterThanOrEqual(3);
+        }
         expect(at(d.onDanger, d.danger), `${theme.id}: on-danger on danger`).toBeGreaterThanOrEqual(4.5);
         for (const s of SURFACES) expect(at(d.danger, t[s]), `${theme.id}: danger on ${s}`).toBeGreaterThanOrEqual(4.5);
         for (const n of AGENT_COLOUR_NAMES) expect(at(t.text, mix(agentColours(t)[n], AVATAR, t['surface-1'])), `${theme.id}: letter on the ${n} avatar`).toBeGreaterThanOrEqual(4.5);

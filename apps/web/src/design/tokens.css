@@ -12,6 +12,9 @@
    `--ground`, `--inset`, `--side` and `--brand-*` are the six colours no theme sets (ADR-0113 amendment of 2026-12-20): they follow from
    the surfaces and the accent (src/themes/derived.ts, which a test holds these values to). */
 :root {
+  /* ADR-0024 E: the answer's fixed fill and ink, independent of the theme. */
+  --needs-fill: #fbbf24;
+  --on-needs: #1c1300;
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
   /* A theme sets the base text size and the spacing unit; the rest of each scale follows (docs/ux/themes.md). The root font size

@@ -72,6 +72,14 @@
   :root:not([data-layout='flat']) .kit-btn--primary { background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand); }
   /* Forced colours force the fill and the ink but not an image: the gradient goes, so the system's button colours stand alone. */
   @media (forced-colors: active) { :root:not([data-layout='flat']) .kit-btn--primary { background-image: none; } }
+  .kit-btn--soft { @apply border-transparent bg-surface-2 text-ink; }
+  .kit-btn--tint { @apply border-transparent; background: var(--tint-accent); color: var(--accent); }
+  .kit-btn--need, .kit-btn--need:hover:not(:disabled):not([aria-disabled='true']) { background: var(--needs-fill); color: var(--on-needs); border-color: var(--state-needs-you); }
+  .kit-btn--need:hover:not(:disabled):not([aria-disabled='true']) { filter: brightness(1.05); }
+  .kit-section-head { @apply flex flex-wrap items-center gap-2 text-ink; }
+  .kit-section-head > div:first-of-type { flex-basis: 9rem; }
+  .kit-section-head :is(h2,h3,h4) { font-size: var(--text-strong); font-weight: 650; }
+  .kit-tile { @apply inline-grid size-7 flex-none place-items-center rounded-xs; background: color-mix(in oklab, var(--tile) var(--tint), var(--surface-1)); color: var(--tile); }
   .kit-btn--danger { background: var(--danger); color: var(--on-danger); }
   .kit-btn--primary:hover:not(:disabled):not([aria-disabled='true']), .kit-btn--danger:hover:not(:disabled):not([aria-disabled='true']) { border-color: transparent; filter: brightness(1.08); }
   .kit-btn--ghost, .kit-btn--danger-ghost { @apply border-transparent bg-transparent; }

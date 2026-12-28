@@ -11,12 +11,13 @@ import { describe, expect, it } from 'vitest';
 // (`{ 'needs-you': 'needs' }`, `x ? 'needs' : …`) as well as a prop, so every quoted needs (any quote) counts (#1082): no table can hide one. The
 // rail's Needs you tab has the same id, `'needs'`; the files that name that tab are listed apart, in TAB_ID, with their own counts.
 const AMBER =
-  /\b(?:text|bg|border|ring|fill|stroke|outline|from|to|via|shadow|divide|decoration|caret|accent)-needs-you\b|--(?:state|color)-needs-you\b|\b(?:tint|line)-needs\b|\bkit-tone-needs\b|\bphone-card--needs\b|\btone(?:=["']|=\{[^}\n]*['"]|:\s*['"])needs['"]|(['"`])needs\1/g;
+  /\b(?:text|bg|border|ring|fill|stroke|outline|from|to|via|shadow|divide|decoration|caret|accent)-needs-you\b|--(?:state|color)-needs-you\b|\b(?:tint|line)-needs\b|\bkit-tone-needs\b|\bphone-card--needs\b|\btone(?:=["']|=\{[^}\n]*['"]|:\s*['"])needs['"]|(['"`])needs?\1|--(?:needs-fill|on-needs)\b|\bkit-btn--need\b/g;
 
 const ALLOWED: Record<string, { uses: number; why: string }> = {
   'components/cardThemes.css': { uses: 2, why: 'the state stripe and request on a card waiting for the person, and the same request on its back' },
   'office/office.css': { uses: 16, why: 'waiting agents and their timers, the machine and floor waiting badges, the request card, Answer and the phone waiting summary' },
-  'design/tokens.css': { uses: 3, why: 'the token itself, Dark and Light' },
+  'components/kit/Button.tsx': { uses: 1, why: 'the answer variant' },
+  'design/tokens.css': { uses: 5, why: 'the token itself, Dark and Light' },
   'flows/flow.ts': { uses: 3, why: 'a card waiting in a flow for the person: its Review decision (asked, or waited for with the report handed in) or a Go on? (t-6005, ADR-0169)' },
   'flows/FlowEditor.tsx': { uses: 1, why: 'a text with comments: the first change to its steps waits for the owner to say Change anyway (t-6175)' },
   'flows/FlowBoard.tsx': { uses: 3, why: 'a flow paused at its limits, which waits for the person to set it up again: its tone and its icon (t-6005), and the icon of the line that names several flows, one of them paused (t-11088)' },
@@ -24,10 +25,10 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'flows/SetupFlow.tsx': { uses: 6, why: 'what the owner must settle before Start flow: a flow it replaces (or, where the board takes one, every flow it ends, t-11088), a part nobody runs, the reason beside Start flow (t-6005), a flow changed after Set up opened (t-13563) and an earlier flow sent before a lost link that is now in force while newer words wait (F518993)' },
   'design/parts/base.css': { uses: 13, why: 'the utility and its Tailwind colour, its tint and hairline, the muted syntax colours mixed from the theme (content, like the diff), and the theme floor that keeps "needs you" out of a theme\'s regions and fonts (ADR-0113)' },
   'design/parts/home.css': { uses: 3, why: 'the needs-you tile (its tint and hairline) and the map\'s ring of an agent that needs you (ADR-0129)' },
-  'design/parts/kit.css': { uses: 15, why: 'the high capacity meter (Amendment E), the kit tone, the state mark, a list group\'s count of what needs you (ListGroup, ADR-0024 Amendment C), the avatar dot, and the theme floor that keeps "needs you" out of a theme\'s state display (ADR-0113)' },
+  'design/parts/kit.css': { uses: 21, why: 'the answer button, the high capacity meter (Amendment E), the kit tone, the state mark, a list group\'s count of what needs you (ListGroup, ADR-0024 Amendment C), the avatar dot, and the theme floor that keeps "needs you" out of a theme\'s state display (ADR-0113)' },
   'design/parts/machines.css': { uses: 1, why: 'a disk running low (ADR-0136)' },
   'design/parts/panes.css': { uses: 3, why: 'the rail alert badge, the terminal bell and the count on an agent\'s Tasks view while a report waits for the person (t-15999)' },
-  'components/kit/KitGallery.tsx': { uses: 4, why: 'the gallery shows the Needs you stat tile and request callout' },
+  'components/kit/KitGallery.tsx': { uses: 5, why: 'the gallery shows the Allow answer, the Needs you stat tile and request callout' },
   'components/FleetConsole.tsx': { uses: 2, why: 'the Needs you stat tile and the Needs you count (its request cards are ApprovalRequest)' },
   'components/FlowEndCard.tsx': { uses: 3, why: 'the Needs you word that a flow of the owner\'s ends soon or has ended: its icon, and its ground once tasks wait in an ended one (t-15686)' },
   'components/GiveRefusedCard.tsx': { uses: 1, why: 'the Needs you notice of a give that waits for the owner\'s OK to type (ADR-0155 Amendment B)' },
@@ -100,6 +101,7 @@ const uses = (): Map<string, number> => {
 
 describe('amber means only "needs you" (ADR-0102)', () => {
   it('finds the amber token and its classes in every form a screen writes them', () => {
+    expect(readFileSync(join(SRC, 'components/kit/KitGallery.tsx'), 'utf8')).toMatch(/<Callout tone="needs"[^\n]*<Button [^>]*variant="need">\{t\('approval-allow'\)\}/);
     const hits = (s: string) => s.match(AMBER)?.length ?? 0;
     expect(hits('className="m-0 text-needs-you"')).toBe(1);
     expect(hits("hover:bg-needs-you/10 border-needs-you/60 ring-1 ring-needs-you")).toBe(3);

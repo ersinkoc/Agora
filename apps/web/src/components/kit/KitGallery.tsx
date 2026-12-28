@@ -5,7 +5,7 @@ import { AGENT_COLOUR_NAMES } from '../../themes/tokens';
 import { Icon } from '../Icon';
 import { registryInfo } from '../../net/registryCatalog';
 import { TEAM_ROLES } from '../../net/team';
-import { AgentAvatar, AppliesTo, BrandMark, BulkBar, Button, Callout, Card, CopyChip, DetailTabs, EmptyState, FilterField, KeyValue, ListGroup, ListRow, Meter, Priority, Segments, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, useRowChoice, type ButtonVariant } from '.';
+import { AgentAvatar, AppliesTo, BrandMark, BulkBar, Button, Callout, Card, CopyChip, DetailTabs, EmptyState, FilterField, KeyValue, ListGroup, ListRow, Meter, Priority, SectionHead, Segments, Tile, Pill, RoleBadge, SegmentedControl, SettingRow, StateRing, StatTile, StatusMark, StatusPill, Tag, Toggle, Tooltip, useRowChoice, type ButtonVariant } from '.';
 import { MainHead } from '../../shell/mainHead';
 import { AgentUseBreakdown, AgentUseFigure } from '../AgentUse';
 import type { AgentResourcesV } from '../../net/agentResources';
@@ -101,6 +101,11 @@ export function KitGallery() {
           <Row key={size}>{VARIANTS.map((v) => <Button key={v} variant={v} size={size}>{t(v.startsWith('danger') ? (v === 'danger' ? 'kit-sample-forget' : 'device-remove') : v === 'primary' ? 'action-start-agent' : v === 'ghost' ? 'fleet-filter-clear' : 'action-open')}</Button>)}
             <Button size={size} disabled>{t('action-open')}</Button></Row>
         ))}
+        <SectionHead title={t('board-review-label')} level={4} hint={t('board-review-on-now')}
+          tile={<Tile icon="folder" colour="violet" />} actions={[
+            <Button key="back" variant="soft">{t('board-review-return')}</Button>,
+            <Button key="yes" variant="tint">{t('board-review-accept')}</Button>,
+          ]} />
       </Section>
       <Section title={t('kit-states')}>
         <Row>
@@ -194,7 +199,7 @@ export function KitGallery() {
         </Row>
       </Section>
       <Section title={t('kit-notices')}>
-        <Callout tone="needs" icon="terminal" title={t('kit-sample-ask', { name: 'codex · teal' })} actions={<><Button size="sm">{t('approval-deny')}</Button><Button size="sm" variant="primary">{t('approval-allow')}</Button></>}>
+        <Callout tone="needs" icon="terminal" title={t('kit-sample-ask', { name: 'codex · teal' })} actions={<><Button size="sm">{t('approval-deny')}</Button><Button size="sm" variant="need">{t('approval-allow')}</Button></>}>
           <code className="font-mono">cargo test -p agora-core</code>
         </Callout>
         <Callout tone="info" icon="machine" title={t('kit-sample-offline')}>{t('kit-sample-offline-line')}</Callout>
