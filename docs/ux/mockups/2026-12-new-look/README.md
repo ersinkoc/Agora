@@ -124,6 +124,14 @@ today's words unless marked as new. Nothing here changes who may do a thing, or 
 | Old machines | The folded line opens in place, on All, with one row for each: name, last seen, Manage, Forget. Clean up stays on the line. Forget asks each time and keeps the choice about its return; the result stands on the row |
 | An offline machine | Its row and its page keep Rename and Copy machine ID beside Forget; what needs the machine itself says why it is off |
 
+### Team chat and Usage: the places the pictures leave out
+
+| Today | Where it stays | Presses |
+| --- | --- | --- |
+| Show all in a panel filtered to one agent | Beside the agent's name. Show all messages in the same panel. | 1 → 1 |
+| Close the full message in the side panel | At the end of the reader's heading. Close or Escape leaves the panel open and returns focus to the same row, or the first row if that one is gone. | 1 → 1 |
+| Cancel a reply | A labelled × at the end of the reply line above the composer. Clear the reply target and keep the draft. | 1 → 1 |
+
 ### Every line of today's menus
 
 Read in the code of 0.3.104. "Same" means the same menu, with an icon and its name.

@@ -431,6 +431,46 @@ try {
     }
   }
 
+  // The mailbox sample has a thread, an attachment and reported plan windows. No sign-in or delivery.
+  if (list.demoMailbox.some(row => !only || row.id.startsWith(only))) {
+    const mobile = page;
+    const guest = await desktop.browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+    try {
+      page = await guest.newPage();
+      page.setDefaultTimeout(8000);
+      collectPageErrors(page, errors);
+      let connected = false;
+      page.on('websocket', () => { connected = true; });
+      // Make Copy text offer the message for manual copying. Never write the host clipboard.
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', { value: undefined });
+        document.execCommand = () => false;
+      });
+      // The named demo exports stay local to this signed-out context. A channel and two matching
+      // readings exercise the real folder and account controls without changing the product samples.
+      await page.route('**/assets/fixtures-*.js', route => {
+        const original = JSON.stringify(route.request().url() + '?original');
+        return route.fulfill({ contentType: 'text/javascript', body: `
+          export * from ${original};
+          import { demoMessages, demoQuota } from ${original};
+          demoMessages.push({ from: 'claude · amber', fromId: 'a1', to: '#review',
+            body: '[#review] Check the draft', atMs: Date.now() - 1800000, crossMachine: false });
+          for (const machineId of ['laptop', 'build']) demoQuota.push({
+            machineId, tool: 'claude', window: 'five_hour', usedPercent: 43,
+            resetsAtMs: Date.now() + 3600000, observedAtMs: Date.now() - 60000,
+          });
+        ` });
+      });
+      await page.goto(`${origin}/?demo-mailbox#/demo`);
+      await page.locator('nav.shell-bar').waitFor();
+      await walk(list.demoMailbox, 'sample');
+      check(!connected, 'sample mailbox never opens a hub connection');
+    } finally {
+      await guest.close();
+      page = mobile;
+    }
+  }
+
   // The demo and the sign-in boundary need a phone that never signed in, without the desktop's storage.
   if (list.demoPhone.some(row => !only || row.id.startsWith(only))) {
     const mobile = page;
