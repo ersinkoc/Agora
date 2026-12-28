@@ -60,9 +60,9 @@ const pages = [
   // A plugin's panel (ADR-0114, docs/ux/plugins.md): the sample plugin, loaded for development and granted, beside Usage; the window's
   // pane bar with the plugin's name and its marker above the sandboxed frame. Captured once the plugin has drawn.
   { name: 'plugin', hash: '#/demo', ready: 'iframe[data-plugin-frame]', frameReady: 'body[data-ready]', quiet: true, only: 'desktop',
-    // At this width the login-fix counts fold after measurement. The wide chip makes the head taller and moves every row below
-    // it by 3.44 px (10,897 changed pixels in dark). The plugin frame can be ready before the sidebar finishes folding.
-    act: (page) => page.locator('[data-project-row="demo-login"] [data-group-counts-one]').waitFor(),
+    // The login-fix counts are measured after the first draw and may fold; a head of another height moves every row below it (10,897
+    // changed pixels in dark). The plugin frame can be ready before the sidebar has finished.
+    act: countsSettled,
     storage: {
       'agora.shell.place': 'agents',
       'agora.plugins.dev.v1': JSON.stringify([{ text: pack(join(root, 'apps/web/plugins/sample')) }]),
@@ -73,8 +73,8 @@ const pages = [
   // scheme suggests, Aurora (dark) and Lagoon (light). A desktop only: the phone's Agents list has no address in the built demo (`#/demo`
   // is its Home), so e2e-card-editor checks it at 390 px on the development server.
   { name: 'cards-theme', hash: '#/demo', ready: '[data-agent-row][data-frame]', quiet: true, only: 'desktop',
-    // As `plugin` above: the login-fix counts fold after measurement, and the wide ones move every row below (CI run 51499857285).
-    act: (page) => page.locator('[data-project-row="demo-login"] [data-group-counts-one]').waitFor(),
+    // As `plugin` above: the login-fix counts settle after measurement (CI run 51499857285).
+    act: countsSettled,
     storage: {
       'agora.shell.place': 'agents',
       'agora.theme.choice.v1': JSON.stringify({ dark: 'starter-aurora', light: 'starter-lagoon' }),
@@ -87,6 +87,22 @@ const pages = [
   // Its dates are written in the browser's zone and language, so both are fixed; notifications are allowed so the switch is enabled.
   { name: 'settings', hash: '#/gallery/settings', ready: '[data-settings] .set-kind', context: { locale: 'en-US', timezoneId: 'UTC', permissions: ['notifications'] } },
 ];
+/** The login-fix head has its counts, folded or whole, and neither they nor its height changed for 20 frames. */
+async function countsSettled(page) {
+  const head = page.locator('[data-project-row="demo-login"]');
+  await head.locator('[data-group-counts]').waitFor();
+  await head.evaluate((row) => new Promise((done) => {
+    let last = '', same = 0;
+    const look = () => {
+      const counts = row.querySelector('[data-group-counts]');
+      const now = `${counts?.dataset.folded} ${counts?.parentElement.getBoundingClientRect().height}`;
+      same = now === last ? same + 1 : 0;
+      last = now;
+      if (same >= 20) done(); else requestAnimationFrame(look);
+    };
+    look();
+  }));
+}
 function packPages() {
   const harbour = { 'agora-theme': 2, name: 'Harbour', inherits: 'slate', dark: { tokens: { accent: '#5cc8c2' } }, light: { tokens: { accent: '#0b6e69', 'on-accent': '#ffffff' } } };
   const review = { version: 1, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', id: 'p1', panel: 'changes', bind: { follow: 'selection' } }, { type: 'pane', id: 'p2', panel: 'plugin.clock.face' }] } };
