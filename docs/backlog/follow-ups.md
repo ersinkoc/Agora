@@ -14,6 +14,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agent.chat-image-limit` and `agent.chat-send-again` both failed with `locator.click: Timeout 8000ms exceeded`; the picture of the
   first shows "fake-adapter · mint wants to run a command" over the chat, asked for in an earlier row. Alone, and in the next whole walk
   (311 of 311), both were reached. If it comes again, look at which row leaves the request open.
+- **The test of a new connection to the node went red once** (2026-12-28, blackview, in a whole run of the node's tests).
+  `a_new_connection_is_served_without_waiting_for_a_poll` (`crates/agora-node/src/control/tests.rs`) allows a new connection 40 ms more than
+  an open one (p95 of 60 calls); it saw 69.9 ms against 6.8 ms. Alone on the same tree 10 of 10 were green. A busy machine is the guess, not
+  shown. If it comes again, note what else ran.
 - **A test of a blocked terminal write can miss its own 4 seconds on a loaded machine** (2026-12-27, seen once on blackview beside other
   builds). `a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back` (`crates/agora/tests/acp.rs`) failed with
   "dispatched before the program ended": the program it starts ends after 4 s, and the test's prompt and dispatch took longer. Alone it
