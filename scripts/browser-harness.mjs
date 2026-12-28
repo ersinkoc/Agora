@@ -23,6 +23,7 @@ import { devNull, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertScratchHome, scratchHomeEnv } from './scratch-home.mjs';
+import { launchWebKit } from './webkit-home.mjs';
 import { guardInstalledAgentManifests } from './test-manifest-guard.mjs';
 import { nameNetworkDeath } from './e2e-network.mjs';
 import { tellTimeouts } from './e2e-timeout.mjs';
@@ -354,7 +355,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     children.push(node);
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit
-      ? await pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
+      ? await launchWebKit(pw)
       : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox', ...aliasArgs, ...(headed ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : [])], headless: !headed,
         // AGORA_SCROLLBARS=1: classic scrollbars that take room, as a desktop browser draws them (headless hides them by default).
         ...(process.env.AGORA_SCROLLBARS ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {}) });

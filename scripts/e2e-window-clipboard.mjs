@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire, stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
+import { launchWebKit } from './webkit-home.mjs';
 
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const source = readFileSync(new URL('../apps/web/src/net/clipboard.ts', import.meta.url), 'utf8');
 const js = stripTypeScriptTypes(source);
 const engine = process.env.E2E_ENGINE === 'webkit' ? 'webkit' : 'chromium';
 const browser = await (engine === 'webkit'
-  ? pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
+  ? launchWebKit(pw)
   : pw.chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] }));
 
 try {

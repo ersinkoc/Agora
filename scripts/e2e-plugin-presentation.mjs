@@ -8,6 +8,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubBody, hubHeaders } from './hub-headers.mjs';
 import { chooseFrame } from './e2e-frame.mjs';
+import { launchWebKit } from './webkit-home.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = process.env.AGORA_PLUGIN_WEB ?? join(root, 'apps/web/dist');
@@ -62,7 +63,7 @@ const screenshots = process.env.AGORA_PLUGIN_SCREENSHOTS;
 const consoleErrors = [];
 try {
   browser = webkit
-    ? await pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
+    ? await launchWebKit(pw)
     : await pw.chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
   const context = await browser.newContext({ viewport: { width: 1000, height: 800 }, locale: 'en-US' });
   await context.addInitScript((values) => {

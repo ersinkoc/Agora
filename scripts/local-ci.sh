@@ -143,7 +143,7 @@ else
   mkdir -p "$e2e_tmp"
   trap 'rm -rf "${e2e_tmp:?}"' EXIT
   webkit=yes
-  if ! TMPDIR="$e2e_tmp" node -e "require(process.env.PW_DIR + '/node_modules/playwright-core').webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {}).then((b) => b.close(), () => process.exit(3))" >"$logs/webkit-probe.log" 2>&1; then
+  if ! TMPDIR="$e2e_tmp" node --input-type=module -e "import { createRequire } from 'node:module'; import { launchWebKit } from './scripts/webkit-home.mjs'; const pw = createRequire(process.env.PW_DIR + '/x.js')('playwright-core'); await launchWebKit(pw).then((b) => b.close(), () => process.exit(3));" >"$logs/webkit-probe.log" 2>&1; then
     webkit=no
   fi
   # One line per script run: `SCRIPT [--engine ENGINE]`, or `SCRIPT env webkit` for a step of ci.yml that sets

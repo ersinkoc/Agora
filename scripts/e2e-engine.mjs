@@ -1,4 +1,5 @@
 import { nameNetworkDeath } from './e2e-network.mjs';
+import { launchWebKit } from './webkit-home.mjs';
 
 // The browser engine of the real-browser scripts that start their own browser (the others go through browser-harness.mjs, which
 // reads the same variables). Chromium by default; E2E_ENGINE=webkit runs Playwright's WebKit instead, the engine of the desktop app
@@ -10,6 +11,6 @@ export const engine = process.env.E2E_ENGINE === 'webkit' ? 'webkit' : 'chromium
 // WebKit takes none of them.
 export function launch(pw, chromium) {
   return engine === 'webkit'
-    ? pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
+    ? launchWebKit(pw)
     : pw.chromium.launch(chromium).then(nameNetworkDeath);
 }
