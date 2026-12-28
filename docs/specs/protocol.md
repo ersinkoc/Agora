@@ -4893,6 +4893,8 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   the same or an older version changes nothing, a flow stopped or replaced stays ended at its version (`flow.stale_version` when relayed
   again as it was), and a v1 statement replaces every flow, nothing older coming back. Each give and check is judged against the flow
   its hash names (another flow kept but not that one: `flow.stale_version`).
+  The machine carries out one project's team statements, enables and stops one after the other, in the order they came, also across a
+  new link; another project's never wait for them.
 - **Shape** (`agora_protocol::flow::shape`, before any signature): the names and project as above, a flow of 1 byte to 64 KiB, a 32-byte
   hash, bindings sorted and each bound (a role other than unspecified; an agent with ids and a 16-byte run), at most 32 bindings, the
   budget within its caps, a team version, and a lifetime of at most 24 hours (`protocol.invalid_message` `field` `flow`); not past its

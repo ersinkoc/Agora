@@ -309,6 +309,12 @@ pub(crate) struct HubTeams {
     /// The last refusal for a lower version said in the log, per project: `(kept, stated)`, so a hub that restates the same
     /// statement at every Welcome is said once (t-2128 S7b).
     said: Mutex<BTreeMap<String, (u64, u64)>>,
+    /// The hub's commands about each project's team and flows, in the order they came (t-16256): kept here, not with the link, so one of
+    /// a link that ended is not overtaken by the next link's.
+    pub(crate) in_order: super::in_order::InOrder,
+    /// Run once, before a flow is kept or dropped: a test holds that command there.
+    #[cfg(test)]
+    pub(crate) before_flow: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -440,6 +446,21 @@ impl HubTeams {
             projects: Mutex::new(projects),
             noted: Default::default(),
             said: Mutex::new(BTreeMap::new()),
+            in_order: Default::default(),
+            #[cfg(test)]
+            before_flow: Default::default(),
+        }
+    }
+
+    #[cfg(test)]
+    fn hold_flow(&self) {
+        let held = self
+            .before_flow
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(held) = held {
+            held();
         }
     }
 
@@ -548,6 +569,8 @@ impl HubTeams {
         }
         let meaning = vouch(&self.grants)?;
         let pinned = record.first() == Some(&0);
+        #[cfg(test)]
+        self.hold_flow();
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
         let Some(projects) = guard.as_mut() else {
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
@@ -686,6 +709,8 @@ impl HubTeams {
     /// relayed again is refused, and only a newer one of the owner's brings it back.
     pub(crate) fn drop_flow(&self, project: &str, sha256: &[u8]) -> Result<bool, Error> {
         let project = agora_core::fold_project_id(project).into_owned();
+        #[cfg(test)]
+        self.hold_flow();
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
         let Some(projects) = guard.as_mut() else {
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub_teams.unreadable"));
@@ -1454,7 +1479,7 @@ impl super::MeshServer {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
@@ -1465,28 +1490,28 @@ mod tests {
         }
     }
 
-    struct Dir(PathBuf);
+    pub(crate) struct Dir(pub(crate) PathBuf);
     impl Drop for Dir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
-    fn dir(tag: &str) -> Dir {
+    pub(crate) fn dir(tag: &str) -> Dir {
         let d = std::env::temp_dir().join(format!("agora-hub-teams-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         Dir(d)
     }
 
-    fn key() -> EcdsaKeyPair {
+    pub(crate) fn key() -> EcdsaKeyPair {
         let rng = ring::rand::SystemRandom::new();
         let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
         EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng).unwrap()
     }
 
-    fn trust(dir: &Path, id: &str, key: &EcdsaKeyPair) {
+    pub(crate) fn trust(dir: &Path, id: &str, key: &EcdsaKeyPair) {
         let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
         crate::device_trust::confirm(&file, id, key.public_key().as_ref(), true).unwrap();
     }
@@ -1497,11 +1522,16 @@ mod tests {
 
     /// [`teams`] of the machine `node`.
     fn teams_of(dir: &Path, node: &str) -> HubTeams {
+        teams_in(dir, node, &["p"])
+    }
+
+    /// [`teams_of`], of a machine with these projects.
+    pub(crate) fn teams_in(dir: &Path, node: &str, ours: &[&str]) -> HubTeams {
         let approvals = Arc::new(crate::approvals::NodeApprovals::new(node, Box::new(Nobody)));
         let grants =
             crate::grants::Grants::new(node, approvals, crate::grants::SignedCommands::default())
                 .with_owner_file(dir.join(crate::approvals::TRUSTED_DEVICES_FILE));
-        HubTeams::open(dir, Arc::new(grants), ["p"])
+        HubTeams::open(dir, Arc::new(grants), ours.iter().copied())
     }
 
     fn lead() -> v1::TeamAgentIdentity {
@@ -1558,7 +1588,7 @@ mod tests {
     }
 
     /// The hub's statement at `version`: the leader bound to run 2, with `grant`.
-    fn statement(version: u64, grant: Option<v1::TeamGrant>) -> v1::TeamChanged {
+    pub(crate) fn statement(version: u64, grant: Option<v1::TeamGrant>) -> v1::TeamChanged {
         v1::TeamChanged {
             project_id: "p".into(),
             team_version: version,
@@ -1627,7 +1657,7 @@ mod tests {
 
     /// The owner's flow statement for `p` made at `version` with `flow` as its bytes, signed by `key` as `device` two hours before
     /// `expires` (a relay on a later link is the same statement, long past its signing window).
-    fn flow_statement(
+    pub(crate) fn flow_statement(
         key: &EcdsaKeyPair,
         device: &str,
         version: u64,

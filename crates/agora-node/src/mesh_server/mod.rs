@@ -31,6 +31,7 @@ mod connection;
 pub(crate) mod flow_driver;
 pub(crate) mod flow_writer;
 pub(crate) mod hub_team;
+mod in_order;
 mod inbox_wakes;
 mod jobs;
 mod kept_tasks;

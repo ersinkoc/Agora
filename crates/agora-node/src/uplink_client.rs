@@ -2934,29 +2934,36 @@ where
                     // ADR-0169 Amendment A decision 1 (t-6269 S3d-1b): the owner's flow on a shared project, relayed by the hub, is
                     // kept here only, on a link that agreed `flow.shared.v1`; any other link's goes the control path, which refuses a
                     // shared project's (`protocol.invalid_message` `project_id`).
-                    if welcome
+                    let shared_flow = welcome
                         .capabilities
                         .iter()
                         .any(|c| c == agora_protocol::handshake::FLOW_SHARED_V1)
-                        && mesh
-                            .as_deref()
-                            .is_some_and(|m| m.shared_flow_project(&req).is_some())
-                    {
-                        let (mesh, tx) = (mesh.clone(), answers_tx.clone());
-                        tokio::task::spawn_blocking(move || {
-                            let _ = tx.send(shared_flow_answer(mesh.as_deref(), req));
-                        });
+                        .then(|| mesh.as_deref()?.shared_flow_project(&req))
+                        .flatten();
+                    if let Some(project) = shared_flow {
+                        let ends_a_check = matches!(
+                            &req.command,
+                            Some(command_request::Command::FlowCheckEnd(_))
+                        );
+                        let (of, tx) = (mesh.clone(), answers_tx.clone());
+                        let answer = move || {
+                            let _ = tx.send(shared_flow_answer(of.as_deref(), req));
+                        };
+                        if ends_a_check {
+                            // Names its check's run id, so its place among the flow's commands changes nothing: it waits for none.
+                            tokio::task::spawn_blocking(answer);
+                        } else {
+                            in_project_order(mesh.as_deref(), &project, answer);
+                        }
                         continue;
                     }
                     // ADR-0155 slice 2 (t-2128 S7b, agora-ac's F1): the hub's statement of a shared project's team is taken here only;
                     // the local control socket refuses it (`team.statement.local`), as it refuses a `MeshPost`.
-                    if matches!(
-                        &req.command,
-                        Some(command_request::Command::TeamStatement(_))
-                    ) {
-                        let (mesh, tx) = (mesh.clone(), answers_tx.clone());
-                        tokio::task::spawn_blocking(move || {
-                            let _ = tx.send(team_statement_answer(mesh.as_deref(), req));
+                    if let Some(command_request::Command::TeamStatement(change)) = &req.command {
+                        let project = agora_core::fold_project_id(&change.project_id).into_owned();
+                        let (of, tx) = (mesh.clone(), answers_tx.clone());
+                        in_project_order(mesh.as_deref(), &project, move || {
+                            let _ = tx.send(team_statement_answer(of.as_deref(), req));
                         });
                         continue;
                     }
@@ -4114,6 +4121,21 @@ pub(crate) fn mesh_post_answer(
             }
             Err(e) => command_response::Result::Err(e.to_info()),
         }),
+    }
+}
+
+/// t-16256: carries out `answer`, a team statement or a flow's enable or stop of `project`, off the link's own task and after every one
+/// that came before it for that project, on this link or an earlier one. A node that keeps no statements only refuses them, in any order.
+fn in_project_order(
+    mesh: Option<&crate::mesh_server::MeshServer>,
+    project: &str,
+    answer: impl FnOnce() + Send + 'static,
+) {
+    match mesh.and_then(|m| m.hub_statements()) {
+        Some(teams) => teams.in_order.run(project, answer),
+        None => {
+            tokio::task::spawn_blocking(answer);
+        }
     }
 }
 
@@ -6687,6 +6709,166 @@ mod tests {
         let (_, again) = run(true);
         assert!(again.len() == 1 && want(&again[0]), "{again:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-16256: the hub's stop and start of one flow, as it sends them one after the other, with the first held on its way to the disk:
+    /// the second waits for it, so the machine ends with what the hub said last. Another project's statement is answered meanwhile.
+    #[test]
+    fn a_flows_stop_and_start_are_carried_out_in_the_order_the_hub_sent_them() {
+        use crate::mesh_server::hub_team::tests as teams;
+        use agora_protocol::v1;
+        use command_request::Command as C;
+        // Whether the flow is in force once `first` (held) and then the rest were answered; `running`: it was before.
+        let in_force_after = |tag: &str, running: bool, sent: fn(C, C, C) -> [C; 3]| {
+            let d = teams::dir(tag);
+            let owner = teams::key();
+            teams::trust(&d.0, "d1", &owner);
+            let mesh = Arc::new(
+                crate::mesh_server::MeshServer::new(
+                    &d.0.join("m"),
+                    agora_mesh::broker::Limits::default(),
+                )
+                .unwrap(),
+            );
+            mesh.set_hub_statements(Arc::new(teams::teams_in(&d.0, "n", &["p", "q"])));
+            let until = crate::grants::now_ms() + 60_000;
+            let enable = |version: u64| {
+                C::FlowEnable(v1::FlowEnable {
+                    expected_team_version: version - 1,
+                    statement: Some(teams::flow_statement(&owner, "d1", version, b"one", until)),
+                })
+            };
+            let C::FlowEnable(v1::FlowEnable {
+                statement: Some(one),
+                ..
+            }) = enable(3)
+            else {
+                unreachable!()
+            };
+            let stop = C::FlowStop(v1::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: one.flow_sha256,
+                task_id: String::new(),
+            });
+            let request = |id: usize, command: C| CommandRequest {
+                request_id: id.to_string(),
+                command: Some(command),
+                ..Default::default()
+            };
+            mesh.take_team_statement(&teams::statement(3, None))
+                .unwrap();
+            if running {
+                mesh.take_shared_flow(&request(0, enable(3))).unwrap();
+            }
+            // A start after a stop is signed at the newer team version; a start before it at the one kept.
+            let start = enable(if running { 4 } else { 3 });
+            let [first, second, third] =
+                sent(stop, C::TeamStatement(teams::statement(4, None)), start);
+            let mut other = teams::statement(1, None);
+            other.project_id = "q".into();
+            let (reached, mut held) = tokio::sync::mpsc::unbounded_channel();
+            let (open, gate) = std::sync::mpsc::channel::<()>();
+            let statements = mesh.hub_statements().unwrap();
+            *statements.before_flow.lock().unwrap() = Some(Box::new(move || {
+                let _ = reached.send(());
+                let _ = gate.recv();
+            }));
+            let sink = Arc::new(EventSink::open(&d.0.join("events"), "n").unwrap());
+            // Two blocking threads: the one held, and one that takes the rest in turn, so what overtakes the first is done before the
+            // other project's answer opens the gate.
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .max_blocking_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let answered = rt.block_on(async {
+                let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+                let hub = async move {
+                    let mut c = ws::accept(hub_io).await.unwrap();
+                    c.recv().await.unwrap().unwrap();
+                    let welcome = Welcome {
+                        chosen_generation: 1,
+                        capabilities: vec![agora_protocol::handshake::FLOW_SHARED_V1.into()],
+                        ..Default::default()
+                    };
+                    let w = frame(STREAM_CONTROL, kinds::WELCOME, welcome.encode_to_vec());
+                    c.send(&w).await.unwrap();
+                    assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::RESUME);
+                    let ok = ResumeOk { from_seq: 1 };
+                    c.send(&frame(STREAM_CONTROL, kinds::RESUME_OK, ok.encode_to_vec()))
+                        .await
+                        .unwrap();
+                    let command =
+                        |id, what| frame(STREAM_COMMANDS, 0, request(id, what).encode_to_vec());
+                    c.send(&command(1, first)).await.unwrap();
+                    held.recv().await.unwrap();
+                    c.send(&command(2, second)).await.unwrap();
+                    c.send(&command(3, third)).await.unwrap();
+                    c.send(&command(4, C::TeamStatement(other))).await.unwrap();
+                    let mut answered = Vec::new();
+                    while answered.len() < 4 {
+                        let f = c.recv().await.unwrap().unwrap();
+                        if f.stream_id != STREAM_COMMANDS {
+                            continue;
+                        }
+                        let answer = CommandResponse::decode(f.payload.as_slice()).unwrap();
+                        if answer.request_id == "4" {
+                            open.send(()).unwrap();
+                        }
+                        assert!(
+                            matches!(answer.result, Some(command_response::Result::Ok(_))),
+                            "{answer:?}"
+                        );
+                        answered.push(answer.request_id);
+                    }
+                    answered
+                };
+                let (stop, none) = (AtomicBool::new(false), AtomicBool::new(false));
+                let slow = Liveness {
+                    ping_every: Duration::from_secs(60),
+                    deadline: Duration::from_secs(120),
+                    suspended_after: Duration::from_secs(120),
+                    post_deadline: POST_DEADLINE,
+                };
+                let talk = async {
+                    let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
+                    converse(
+                        conn,
+                        &sink,
+                        &stop,
+                        None,
+                        None,
+                        None,
+                        Some(Arc::clone(&mesh)),
+                        None,
+                        None,
+                        slow,
+                        None,
+                        &none,
+                        None,
+                        false,
+                        None,
+                        None,
+                    )
+                    .await
+                };
+                tokio::select! {
+                    answered = hub => answered,
+                    ended = talk => panic!("the link ended: {ended:?}"),
+                }
+            });
+            let kept = statements.kept("p").unwrap();
+            (answered, kept.flow.is_some())
+        };
+        let stopped_then_started =
+            in_force_after("stop-start", true, |stop, team, start| [stop, team, start]);
+        let started_then_stopped =
+            in_force_after("start-stop", false, |stop, team, start| [start, team, stop]);
+        let order = ["4", "1", "2", "3"].map(String::from).to_vec();
+        assert_eq!(
+            (stopped_then_started, started_then_stopped),
+            ((order.clone(), true), (order, false))
+        );
     }
 
     /// ADR-0086 step 3: the serving dial never trusts the CA set aside at a takeover. With the new CA pinned, the old hub (its server

@@ -42,9 +42,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Many shared flows speaking at once reach their leaders a minute late** (t-15842, 2026-12-27). A machine takes thirty posts a minute from
   all the hub's flows together, and the rest are sent again a minute later, so a leader can read "has paused" after the card went all the way.
   One notice that gathers several would be better than a higher limit or a sender for each project.
-- **A machine takes each of the hub's commands on a thread of its own** (t-15832, from reading, 2026-12-27). The hub sends a flow's stop and
-  its next start a whole answered statement apart, but on a machine whose disk stalls the two could still swap, and the flow would stay
-  stopped there. One ordered worker for team statements and flows (`uplink_client.rs`) would close it.
 - **A flow stopped in the moment between its give and its wait does not give a once returned card again** (t-15681, from reading,
   2026-12-27). Nothing stored says when that give was made, so a card the person ever returned could be this round's return or an older one. It
   reads as given back, and the leader hears of it. A give's own time in the stored run would settle it.
