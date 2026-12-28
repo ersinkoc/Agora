@@ -12,19 +12,15 @@
 // On the phone (the demo window at 390 × 844, #/agent/a9), the top bar's Runs-inside chip is its icon alone (f75df8a47): a tap on it
 // shows its words, inside the screen on both sides and clear of Next.
 //
-// Runs the web app's own Vite dev server on a free port with a page of its own made in memory (no files are added to apps/web).
+// Builds the in-memory page beside the demo window once (t-16283).
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
-const requireWeb = createRequire(join(web, 'package.json'));
-const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
-const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
@@ -78,27 +74,10 @@ window.__openSheet = () => {
 window.__chips = chips.length;
 window.__ready = true;
 `;
-const server = await createServer({
-  root: web, configFile: false, logLevel: 'error', server: { port: 0, host: '127.0.0.1' },
-  plugins: [react(), tailwind(), {
-    name: 'chip-tip-page',
-    resolveId: (id) => (id === 'virtual:chip-tip' ? '\0virtual:chip-tip' : undefined),
-    load: (id) => (id === '\0virtual:chip-tip' ? virtual : undefined),
-    configureServer(s) {
-      s.middlewares.use('/__chip-tip.html', async (req, res) => {
-        const html = await s.transformIndexHtml('/__chip-tip.html', '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "virtual:chip-tip";</script></body></html>');
-        res.setHeader('content-type', 'text/html'); res.end(html);
-      });
-    },
-  }],
-});
-await server.listen();
-const base = `http://127.0.0.1:${server.httpServer.address().port}/__chip-tip.html`;
-// The demo window (the app's own config), for the phone's agent screen.
-const app = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1', watch: null } });
-await app.listen();
-const appBase = `http://127.0.0.1:${app.httpServer.address().port}/`;
-const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+const server = await serveBuild({ name: 'chip-tip', source: virtual });
+const appBase = `http://127.0.0.1:${server.port}/`;
+const base = appBase + '__chip-tip.html';
+let browser;
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 
@@ -123,6 +102,7 @@ async function open(themeId, options = {}) {
 }
 
 try {
+  browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
   // Classic is a starter theme (its id `starter-classic`); its shot is chip-tip-classic.png.
   for (const themeId of ['dark', 'light', 'starter-classic', 'high-contrast']) {
     const look = themeId.replace('starter-', '');
@@ -241,7 +221,10 @@ try {
   for (const scheme of ['dark', 'light']) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     const page = await ctx.newPage();
-    await page.goto(`${appBase}#/agent/a9`);
+    // On a built window the sample screens live under #/demo. Use the same entry as
+    // following the sample agent link, without a hub or a second app server.
+    await page.addInitScript(() => history.replaceState({ demoPage: '#/agent/a9' }, ''));
+    await page.goto(`${appBase}#/demo`);
     await page.waitForSelector('.phone__top [data-runs-inside]', { timeout: 60000 });
     await page.evaluate(() => document.fonts.ready);
     const chip = page.locator('.phone__top [data-runs-inside]');
@@ -276,9 +259,7 @@ try {
   console.log(`FAIL the run stopped: ${err?.stack ?? err}`);
   failed++;
 } finally {
-  await browser.close();
-  await server.close();
-  await app.close();
+  try { await browser?.close(); } finally { await server.close(); }
 }
 console.log(`${failed ? 'FAIL' : 'ok  '} chip tooltips (${engine})`);
 process.exit(failed ? 1 : 0);

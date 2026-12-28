@@ -24,7 +24,6 @@ import { engine, launch } from './e2e-engine.mjs';
 import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
@@ -74,23 +73,7 @@ function Harness() {
 createRoot(document.getElementById('root')).render(h(Harness));
 window.__ready = true;
 `;
-const tabPage = join(web, '__tab-frame.html').replaceAll('\\', '/');
-const server = await serveBuild({
-  root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error',
-  build: { rolldownOptions: { input: [join(web, 'index.html'), tabPage], output: { codeSplitting: true } } },
-  plugins: [{
-    name: 'tab-frame-page',
-    enforce: 'pre',
-    resolveId(id) {
-      if (id === tabPage) return tabPage;
-      if (id === 'virtual:tab-frame') return '\0virtual:tab-frame';
-    },
-    load(id) {
-      if (id === '\0virtual:tab-frame') return virtual;
-      if (id === tabPage) return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "virtual:tab-frame";</script></body></html>';
-    },
-  }],
-});
+const server = await serveBuild({ name: 'tab-frame', source: virtual });
 const { port } = server;
 let browser;
 const failures = [];

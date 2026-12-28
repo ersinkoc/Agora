@@ -39,7 +39,27 @@ export async function createServer(options) {
 }
 
 // A browser check with build-only inputs. Preview serves only this run's files on loopback.
-export async function serveBuild(options) {
+export async function serveBuild(fixture) {
+  const options = { root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error' };
+  if (fixture) {
+    // The usual chunk groups assume one entry. With two they can start the app on
+    // the fixture page as well, replacing its root. Let the bundler separate them.
+    const html = join(web, '__' + fixture.name + '.html').replaceAll('\\', '/');
+    const entry = 'virtual:' + fixture.name;
+    options.build = { rolldownOptions: { input: [join(web, 'index.html'), html], output: { codeSplitting: true } } };
+    options.plugins = [{
+      name: fixture.name + '-page',
+      enforce: 'pre',
+      resolveId(id) {
+        if (id === html) return html;
+        if (id === entry) return '\0' + entry;
+      },
+      load(id) {
+        if (id === '\0' + entry) return fixture.source;
+        if (id === html) return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "${entry}";</script></body></html>`;
+      },
+    }];
+  }
   const temp = realpathSync(tmpdir());
   sweep(temp);
   const outDir = mkdtempSync(join(temp, `${PREFIX}build-${process.pid}-`));

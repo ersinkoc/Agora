@@ -10,27 +10,24 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-ui-font.mjs
 //   E2E_ENGINE=webkit PW_DIR=… node scripts/e2e-ui-font.mjs                      # the desktop app's engine on macOS
 //
-// Runs the web app's own Vite dev server on a free port (no files are added to apps/web).
+// Serves a private build of the demo window (t-16283).
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
-const web = join(root, 'apps/web');
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 
-const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1' } });
-await server.listen();
-const { port } = server.httpServer.address();
-const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+const server = await serveBuild();
+const { port } = server;
+let browser;
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
 const ok = (msg) => console.log(`ok   ${msg}`);
 
 try {
+  browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
   for (const scheme of ['dark', 'light']) {
     for (const lang of ['en', 'tr']) {
       const where = `${engine} ${scheme} ${lang}`;
@@ -86,8 +83,7 @@ try {
     }
   }
 } finally {
-  await browser.close();
-  await server.close();
+  try { await browser?.close(); } finally { await server.close(); }
 }
 if (failures.length) { console.log(`${failures.length} failed`); process.exit(1); }
 console.log('ui font: all ok');
