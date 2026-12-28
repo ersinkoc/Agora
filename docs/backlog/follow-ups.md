@@ -180,12 +180,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   backslashes (`.\pkg\tool.exe`, as the converter writes Windows entries) finds nothing in a `.tar.gz`
   (`archive_program_missing`). And an archive made with `tar -C dir .` holds an entry named only `./` for the folder itself, which the
   spec refuses as `archive_unsafe_path`: harmless, but then the whole package cannot be installed.
-- **Three node tests with a time in them went red once on a busy machine** (round 40, 2026-12-28, blackview, one whole run of agora-node beside
-  another project's tests; the load a few minutes later was 19). `state_events_during_turn_settle_preserve_prompt_order` (the settling was
-  not over), `a_launch_before_the_probe_has_answered_does_not_wait_for_it_and_is_the_screen_launch` ("the launch waited for the probe") and
+- **Two node tests with a time in them went red once on a busy machine** (round 40, 2026-12-28, blackview, one whole run of agora-node beside
+  another project's tests; the load a few minutes later was 19). `a_launch_before_the_probe_has_answered_does_not_wait_for_it_and_is_the_screen_launch` ("the launch waited for the probe") and
   `a_restart_left_to_the_nodes_loop_holds_no_lock_through_its_handshake` (a lock waited for 868 ms, allowed 500). On the quiet machine each
   was green 5 of 5 alone and the whole library 3005/0; macOS and Windows were green at once. That the load was the cause is likely, not
-  shown. All three compare wall-clock times.
+  shown. Both compare wall-clock times.
 - **A WrongStack conversation held by a run outside Agora can still be picked** (ADR-0154 Amendment A, t-15493). The node
   refuses a conversation its own agents hold or are loading, but looks for no sign of a `wstack` started by hand on the same
   conversation (whether WrongStack leaves one, such as a lock beside `acp-sessions/<id>.json`, was not checked). Such a session

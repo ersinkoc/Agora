@@ -1361,6 +1361,14 @@ mod adapter_option_tests {
                 t0,
             )
             .unwrap();
+        // The agent says that it is idle once its session is open. Read before anything is held: read right behind a Working below, it would
+        // end that turn and hold P2 anew.
+        let mut events = Vec::new();
+        while !sup.adapters[&id].state_reported {
+            assert!(t0.elapsed() < Duration::from_secs(60), "no first state");
+            std::thread::sleep(Duration::from_millis(5));
+            sup.poll_adapters(t0, &mut events, false);
+        }
         let e = sup.adapters.get_mut(&id).unwrap();
         if !e.capabilities.iter().any(|c| c == "turns") {
             e.capabilities.push("turns".into());
@@ -1392,7 +1400,6 @@ mod adapter_option_tests {
                 message: String::new(),
             },
         ];
-        let mut events = Vec::new();
         sup.poll_adapters(t0 + Duration::from_millis(50), &mut events, false);
         assert_eq!(
             sup.adapters[&id].settling.as_ref().map(|((q, _), _)| q.tag),
