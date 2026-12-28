@@ -3966,29 +3966,46 @@ const MAX_SCOPES_COLLECTED: usize = 256;
 /// [`crate::collect_empty_scopes`] on Linux: the empty agent scopes of this user's manager are stopped (`systemctl --user stop
 /// --no-block`), on a thread of its own. Only where agents get scopes (`in_own_scope`); nothing that runs is touched.
 pub(crate) fn collect_empty_scopes() {
-    if !user_scopes() {
-        return;
-    }
-    // SAFETY: getuid cannot fail.
-    let uid = unsafe { libc::getuid() };
-    let app = std::path::PathBuf::from(format!(
-        "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
-    ));
-    let empty = empty_agent_scopes(&app, std::time::SystemTime::now());
-    if empty.is_empty() {
+    let late = take_late_job_units(std::time::Instant::now(), LATE_JOB_AGE);
+    let empty = if user_scopes() {
+        // SAFETY: getuid cannot fail.
+        let uid = unsafe { libc::getuid() };
+        let app = std::path::PathBuf::from(format!(
+            "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice"
+        ));
+        empty_agent_scopes(&app, std::time::SystemTime::now())
+    } else {
+        Vec::new()
+    };
+    if empty.is_empty() && late.is_empty() {
         return;
     }
     let _ = std::thread::Builder::new()
         .name("agora-scope-collect".into())
         .spawn(move || {
-            let _ = std::process::Command::new("systemctl")
-                .args(["--user", "stop", "--no-block", "--"])
-                .args(&empty)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status();
+            if !empty.is_empty() {
+                let _ = std::process::Command::new("systemctl")
+                    .args(["--user", "stop", "--no-block", "--"])
+                    .args(&empty)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+            reset_failed_job_units(&late);
         });
+}
+
+fn reset_failed_job_units(units: &[String]) {
+    for unit in units {
+        reset_failed_job_unit(unit);
+    }
+}
+
+/// Clears only timed-out job scope records at least `min_age` old (`reset-failed` only, never `stop`).
+#[cfg(test)]
+fn collect_late_job_units(min_age: std::time::Duration) {
+    reset_failed_job_units(&take_late_job_units(std::time::Instant::now(), min_age));
 }
 
 /// [`crate::recheck_own_scopes`] on Linux: a scoped start that ended at once may mean the user manager went away (a session ended,
@@ -4113,12 +4130,65 @@ pub(crate) fn job_unit_of(name: &str) -> String {
 /// How long the user manager may take to have a confined job's step in its scope with the cap in force.
 const SCOPE_MADE_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long a timed-out job scope waits before `collect_empty_scopes` runs `reset-failed` on it (a queued request may still finish).
+const LATE_JOB_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// t-16201: job scope units whose `put_in_job_scope` timed out and may be recorded as `failed` later by the user manager.
+/// Cleared with `reset-failed` only (never `stop`), so nothing that runs in a unit is touched.
+static LATE_JOB_UNITS: std::sync::Mutex<Vec<(String, std::time::Instant)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn note_late_job_unit(unit: &str, at: std::time::Instant) {
+    if !job_unit(unit) {
+        return;
+    }
+    let mut late = LATE_JOB_UNITS.lock().unwrap_or_else(|e| e.into_inner());
+    if late.len() < 64 && !late.iter().any(|(u, _)| u == unit) {
+        late.push((unit.to_owned(), at));
+    }
+}
+
+fn take_late_job_units(now: std::time::Instant, min_age: std::time::Duration) -> Vec<String> {
+    let mut late = LATE_JOB_UNITS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut due = Vec::new();
+    let mut keep = Vec::new();
+    for (unit, at) in late.drain(..) {
+        if now.saturating_duration_since(at) >= min_age {
+            due.push(unit);
+        } else {
+            keep.push((unit, at));
+        }
+    }
+    *late = keep;
+    due
+}
+
+fn reset_failed_job_unit(unit: &str) {
+    if !job_unit(unit) {
+        return;
+    }
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "reset-failed", "--", unit])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 /// ADR-0197 Amendment A (t-12772): puts process `pid`, a start step that waits for its plan, into `scope` and returns once the kernel
 /// says that it is there, with the cap in force; [`SCOPE_MADE_WITHIN`] bounds all of it once connected. The step is this process's
 /// child and not collected, so its number is no other's. After a time-out the request may still wait in the manager's queue while the
 /// caller ends and collects the step: systemd holds the process by pidfd where it can, an older one by its number.
 pub(crate) fn put_in_job_scope(pid: u32, scope: &crate::JobScope) -> io::Result<()> {
-    let until = std::time::Instant::now() + SCOPE_MADE_WITHIN;
+    put_in_job_scope_within(pid, scope, SCOPE_MADE_WITHIN)
+}
+
+fn put_in_job_scope_within(
+    pid: u32,
+    scope: &crate::JobScope,
+    within: std::time::Duration,
+) -> io::Result<()> {
+    let until = std::time::Instant::now() + within;
     let made = std::os::unix::net::UnixStream::connect(user_bus_path())
         .and_then(|bus| logind::start_scope(bus, until, &scope.unit, pid, scope.memory_max));
     made.and_then(|()| loop {
@@ -4130,7 +4200,17 @@ pub(crate) fn put_in_job_scope(pid: u32, scope: &crate::JobScope) -> io::Result<
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     })
-    .map_err(|e| io::Error::other(crate::ScopeNotMade(e)))
+    .map_err(|e| {
+        // On a Unix socket a read/write timeout is `WouldBlock` (`os error 11`), or `TimedOut`. Only note it here:
+        // never block the bounded start on `systemctl`; `collect_empty_scopes` clears it later with `reset-failed` only.
+        if matches!(
+            e.kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        ) {
+            note_late_job_unit(&scope.unit, std::time::Instant::now());
+        }
+        io::Error::other(crate::ScopeNotMade(e))
+    })
 }
 
 /// Whether the control group at `dir` has exactly the cap asked for (its files are there to read when there is none).
@@ -4611,6 +4691,70 @@ mod scope_tests {
         std::fs::remove_file(dir.join("cpu.stat")).unwrap();
         assert!(scope_usage_at(&dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-16201: a job scope whose `put_in_job_scope` times out (1 ms) is noted for late cleanup and cleared by
+    /// `collect_late_job_units` (`reset-failed` only, never `stop`), touching no other unit.
+    #[test]
+    fn a_timed_out_job_scope_clears_its_failed_record() {
+        if !own_scopes_now() {
+            eprintln!("SKIP: no user scopes on this machine");
+            return;
+        }
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let unit = job_unit_of(&format!("agora-job-t16201-{}", std::process::id()));
+        let scope = crate::JobScope {
+            unit: unit.clone(),
+            memory_max: Some(64 << 20),
+        };
+        let res = put_in_job_scope_within(child.id(), &scope, std::time::Duration::from_millis(1));
+        drop(child.stdin.take());
+        let _ = child.kill();
+        let _ = child.wait();
+        if res.is_ok() {
+            eprintln!("SKIP: scope finished within 1 ms ({unit})");
+            return;
+        }
+        let listed = || {
+            let out = std::process::Command::new("systemctl")
+                .args([
+                    "--user",
+                    "list-units",
+                    "--all",
+                    "--plain",
+                    "--no-legend",
+                    "--",
+                ])
+                .arg(&unit)
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        // Wait until the unit is listed as `failed` before checking that collection clears it.
+        let appear = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !listed().contains("failed") && std::time::Instant::now() < appear {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if !listed().contains("failed") {
+            eprintln!("SKIP: timed-out scope never appeared as failed ({unit})");
+            return;
+        }
+        // Not due yet while `min_age` has not elapsed.
+        collect_late_job_units(LATE_JOB_AGE);
+        assert!(
+            !listed().is_empty(),
+            "unit cleared before min_age elapsed ({unit})"
+        );
+        // Once due, `collect_late_job_units` clears the failed record for this unit only.
+        collect_late_job_units(std::time::Duration::ZERO);
+        let left = listed();
+        reset_failed_job_unit(&unit);
+        assert!(left.is_empty(), "failed job unit stayed behind: {left}");
     }
 
     /// Only an empty scope of an agent or a job, old enough, is collected: one something runs in, one just made, and another program's

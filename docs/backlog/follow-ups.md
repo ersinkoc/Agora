@@ -79,12 +79,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Commands sent to another machine still say `agora node`** (0.3.99). The browser and hub CLI may address an older machine that does not know `agora wing`. Keep those copyable commands and the mixed local/remote takeover instruction on the old spelling until the oldest supported machine version understands `wing`; then switch the output, tests and guides together.
 
-- **confined_job_scope can be red once in a while on blackview** (2026-12-26). In a whole run of `agora` the four `a_confined_job_*` tests
-  failed together, and alone the same target failed 1 of 5 and 2 of 5 on different tests a few minutes later; on the pristine main it
-  failed the same way, so nothing brought it in. The node's own lines say the scope was "not made" (`No such file or directory`,
-  `Resource temporarily unavailable (os error 11)`, `timed out`) while the test then finds scope units `loaded active running` and calls
-  them left behind. It is the machine's systemd user instance making the scope slowly, not the code; it was green in the 0.3.104 landing
-  run the same day. A run of `agora`'s own tests alone on a quiet machine decides.
+- **confined_job_scope once showed `loaded active running` units on blackview** (2026-12-26; checked 2026-12-28, t-16201). On 2026-12-26
+  the four `a_confined_job_*` tests failed together with `No such file or directory`, `Resource temporarily unavailable (os error 11)` or
+  `timed out`, then saw scope units `loaded active running`. On 2026-12-28, 20 of 20 runs on a quiet blackview were green (14.7–16.9 s).
+  A 1 ms `SCOPE_MADE_WITHIN` probe produced `loaded failed failed` records with no cgroup or process (not cleared by
+  `collect_empty_scopes`, `end_orphan_job_scopes`, or `job_scope_ended_by_memory`); `put_in_job_scope` now notes timed-out
+  (`TimedOut`/`WouldBlock`) units for `collect_empty_scopes` to clear with `reset-failed` only (never `stop`) after 60 s.
+  What caused `loaded active running` on 2026-12-26 is not shown.
 - **Check the Settings keyboard filter on a real iPhone in landscape** (t-14532, **human**). Open Settings, Keyboard,
   focus Find a command or a key, type, then dismiss the keyboard. In a WebKit component test with a simulated
   visual viewport, the field was below the visible area at 844 × 390 and 667 × 375. The test did not simulate
