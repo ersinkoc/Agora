@@ -3,7 +3,7 @@
 // once: an agent number that names its machine ("Laptop #12", two agents share 12), the acts-without-asking bolt, the finished-unseen
 // check and the ×, beside a plugin's panel (its "plugin" marker). Cases: one tab group across the window at 1440,
 // 1024 and 390 px; a window split narrow (a 22 % group of two tabs at 1024 px); a lone tab in a 15 % group. Each with the tab of most
-// marks in front; a hidden × is measured where it lies (it keeps its room). Part 2 opens the development page (#/demo) and checks every other
+// marks in front; a hidden × is measured where it lies (it keeps its room). Part 2 opens the demo page (#/demo) and checks every other
 // tab-like row the window has: the left list's group tabs, Team chat's rooms, the Board's lanes, Settings' sections, at 1440 and 390 px.
 // Checks, for every tab in view (not behind "+N"):
 //   1. Every part of the tab (avatar, name, each mark, the ×, hidden by opacity or not) lies inside the tab's box.
@@ -15,13 +15,13 @@
 //   E2E_ENGINE=webkit PW_DIR=… node scripts/e2e-tab-frame.mjs
 //   AGORA_SCREENSHOTS=<dir> PW_DIR=… node scripts/e2e-tab-frame.mjs     # also writes tab-frame-<engine>-<case>-{dark,light}.png
 //
-// Runs the web app's own Vite dev server on a free port with a page of its own made in memory (no files are added to apps/web).
+// Build the window and the in-memory page together once. No module transforms during the walk (t-16220).
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { engine, launch } from './e2e-engine.mjs';
-import { createServer } from './vite-server.mjs';
+import { serveBuild } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -74,23 +74,25 @@ function Harness() {
 createRoot(document.getElementById('root')).render(h(Harness));
 window.__ready = true;
 `;
-const server = await createServer({
-  root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error', server: { port: 0, host: '127.0.0.1', watch: null },
+const tabPage = join(web, '__tab-frame.html').replaceAll('\\', '/');
+const server = await serveBuild({
+  root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error',
+  build: { rolldownOptions: { input: [join(web, 'index.html'), tabPage], output: { codeSplitting: true } } },
   plugins: [{
     name: 'tab-frame-page',
-    resolveId: (id) => (id === 'virtual:tab-frame' ? '\0virtual:tab-frame' : undefined),
-    load: (id) => (id === '\0virtual:tab-frame' ? virtual : undefined),
-    configureServer(s) {
-      s.middlewares.use('/__tab-frame.html', async (req, res) => {
-        const html = await s.transformIndexHtml('/__tab-frame.html', '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "virtual:tab-frame";</script></body></html>');
-        res.setHeader('content-type', 'text/html'); res.end(html);
-      });
+    enforce: 'pre',
+    resolveId(id) {
+      if (id === tabPage) return tabPage;
+      if (id === 'virtual:tab-frame') return '\0virtual:tab-frame';
+    },
+    load(id) {
+      if (id === '\0virtual:tab-frame') return virtual;
+      if (id === tabPage) return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script type="module">import "virtual:tab-frame";</script></body></html>';
     },
   }],
 });
-await server.listen();
-const { port } = server.httpServer.address();
-const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+const { port } = server;
+let browser;
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
 let checked = 0;
@@ -162,7 +164,7 @@ async function paneCase(scheme, width, layout) {
   await ctx.close();
 }
 
-// The other tab-like rows of the window, on its development page.
+// The other tab-like rows of the window, on its demo page.
 const OTHER = [
   ['agents', '[role=tablist] [role=tab]'],
   ['chat', '[role=tablist] [role=tab], [data-chat-room]'],
@@ -193,6 +195,7 @@ async function otherCase(scheme, width) {
 }
 
 try {
+  browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
   for (const scheme of ['dark', 'light']) {
     for (const width of [1440, 1024, 390]) await paneCase(scheme, width, 'one');
     await paneCase(scheme, 1024, 'split');
@@ -200,8 +203,7 @@ try {
     for (const width of [1440, 390]) await otherCase(scheme, width);
   }
 } finally {
-  await browser.close();
-  await server.close();
+  try { await browser?.close(); } finally { await server.close(); }
 }
 if (failures.length) { console.log(`${failures.length} failed of ${checked} looks`); process.exit(1); }
 console.log(`tab frames: all ${checked} looks ok`);

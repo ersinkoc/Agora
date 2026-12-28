@@ -739,13 +739,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (t-13417, `a9633d3dc`) passed all six checks without a network retry in 184 s (39 designs and 40 previews in
   English, Turkish and English with forced colours). Four CI scripts start Chromium themselves and print no note:
   `e2e-connect-src`, `e2e-plugin-presentation`, `e2e-preview-inspection-gestures`, `e2e-window-clipboard`.
-- **`e2e-tab-frame.mjs` was red once in two whole browser runs on blackview, cause unknown** (2026-12-26, trees of rounds 25 and 28; alone
-  2 of 2 green each time). It serves the window from Vite's development server, not from the built program: once the page did not get
-  `/src/windowMain.tsx`, once the first page was not ready within 30 s, at load 11 with a second script beside it. All file watchers of
-  the machine were in use the second time (`ENOSPC` 1838 times in the log, though the script asks for none), but in the green runs too.
-  Next step: say in the log which request the page waits for, or serve the built files.
-  Again on 2026-12-27 (round 36's tree, four scripts at a time, load 12): the page of `paneCase` was not ready within its 30 s (line 144);
-  green 2 of 2 alone.
 - **One click of `e2e-board-view.mjs` got no answer for 12 s in CI, cause unknown** (run 51499857285, 2026-12-24, line 190: "Projects" in
   the bar, right after the window went from 1440 to 800 px; the log ends at "scrolling into view if needed"). Not seen again: 48 trials of
   that moment on macOS with the processor slowed up to 20x (at most 0.94 s, 11 to 13 layouts, no loop; 0.3.98 did the same work) and 38

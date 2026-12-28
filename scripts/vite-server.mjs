@@ -37,3 +37,24 @@ export async function createServer(options) {
   server.close = async () => { try { await close(); } finally { remove(); } };
   return server;
 }
+
+// A browser check with build-only inputs. Preview serves only this run's files on loopback.
+export async function serveBuild(options) {
+  const temp = realpathSync(tmpdir());
+  sweep(temp);
+  const outDir = mkdtempSync(join(temp, `${PREFIX}build-${process.pid}-`));
+  const remove = () => rmSync(outDir, { recursive: true, force: true, maxRetries: 3 });
+  process.once('exit', remove);
+  try {
+    await vite.build({ ...options, build: { ...options.build, outDir, emptyOutDir: false } });
+    const server = await vite.preview({ root: options.root, configFile: false, logLevel: 'error',
+      build: { outDir }, preview: { host: '127.0.0.1', port: 0 } });
+    return { port: server.httpServer.address().port, async close() {
+      try { await server.close(); } finally { remove(); process.off('exit', remove); }
+    } };
+  } catch (error) {
+    remove();
+    process.off('exit', remove);
+    throw error;
+  }
+}
