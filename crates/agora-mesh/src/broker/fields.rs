@@ -325,9 +325,16 @@ impl Mesh {
         if extra == 0 {
             return Ok(Vec::new());
         }
+        // Everything a retained card still names keeps its card: a dependency, a parent, and the card it reviews (ADR-0155), as
+        // `trim_done` has always kept them. An archive that removed a review's card left the review pointing at nothing.
         let protected: BTreeSet<_> = rows
             .iter()
-            .flat_map(|(_, row)| row.depends_on.iter().chain(row.parent_task_id.iter()))
+            .flat_map(|(_, row)| {
+                row.depends_on
+                    .iter()
+                    .chain(row.parent_task_id.iter())
+                    .chain(row.reviews.iter())
+            })
             .collect();
         let mut eligible: Vec<_> = rows
             .into_iter()
@@ -1286,6 +1293,95 @@ mod tests {
             state: "idle".into(),
         });
         id
+    }
+
+    /// ADR-0177: archiving removes the archived cards beyond the bound that nothing retained refers to, oldest first. A review card
+    /// refers to the card it reviews (`reviews`, ADR-0155) as a child to its parent and a dependent to its dependency, and
+    /// `trim_done` keeps all three; so does the archive.
+    #[test]
+    fn an_archived_card_a_retained_card_reviews_is_not_evicted_for_room() {
+        let (mut mesh, work) = full_archive("reviews");
+        archive_one_more(&mut mesh);
+        assert!(
+            mesh.board_task("p", work.as_str()).is_ok(),
+            "the reviewed card stays"
+        );
+        assert!(
+            mesh.board_task("p", "t-10000").is_err(),
+            "the oldest card nothing refers to went"
+        );
+    }
+
+    /// The control: the same board with the card referred to as a dependency or as a parent, kept as it always was.
+    #[test]
+    fn an_archived_card_a_retained_card_depends_on_or_is_child_of_is_not_evicted_for_room() {
+        for link in ["depends_on", "parent_task_id"] {
+            let (mut mesh, work) = full_archive(link);
+            archive_one_more(&mut mesh);
+            assert!(mesh.board_task("p", work.as_str()).is_ok(), "{link}");
+            assert!(mesh.board_task("p", "t-10000").is_err(), "{link}");
+        }
+    }
+
+    /// A board whose archive holds exactly [`ARCHIVED`] cards: `t-1` (referred to by `t-2` through `link`) and, from `t-10000` on,
+    /// cards nothing refers to.
+    fn full_archive(link: &str) -> (Mesh, TaskId) {
+        let mut mesh = Mesh::new(Limits::default());
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[]), 0)
+            .unwrap();
+        let review = mesh
+            .edit_board("p", "owner", new_task("review", &[]), 1)
+            .unwrap();
+        let row = mesh.tasks.get_mut(&review).unwrap();
+        match link {
+            "reviews" => row.reviews = Some(work.clone()),
+            "parent_task_id" => row.parent_task_id = Some(work.clone()),
+            _ => row.depends_on.push(work.clone()),
+        }
+        mesh.edit_board("p", "owner", archive(&work, true), 2)
+            .unwrap();
+        for n in 0..ARCHIVED - 1 {
+            let id = TaskId::new(format!("t-{}", 10_000 + n));
+            let fields = TaskFields {
+                archived: true,
+                ..Default::default()
+            };
+            let record = TaskRec {
+                task: Task::new(id.clone(), "filler"),
+                project: "p".to_owned(),
+                creator: None,
+                detail: String::new(),
+                depends_on: Vec::new(),
+                parent_task_id: None,
+                summary: None,
+                review: None,
+                fields: Some(fields),
+                reviews: None,
+                holders: super::super::Holders::default(),
+                authors: super::super::Holders::default(),
+            };
+            mesh.insert_task(id, record);
+        }
+        assert_eq!(archived_cards(&mesh), ARCHIVED);
+        (mesh, work)
+    }
+
+    fn archived_cards(mesh: &Mesh) -> usize {
+        mesh.tasks
+            .values()
+            .filter(|r| r.project == "p" && r.is_archived())
+            .count()
+    }
+
+    /// Archives one more card, over the bound: one archived card goes for room, and the bound is kept.
+    fn archive_one_more(mesh: &mut Mesh) {
+        let one_more = mesh
+            .edit_board("p", "owner", new_task("one more", &[]), 3)
+            .unwrap();
+        mesh.edit_board("p", "owner", archive(&one_more, true), 4)
+            .unwrap();
+        assert_eq!(archived_cards(mesh), ARCHIVED, "the bound is kept");
     }
 
     /// Evidence audit, T10 (G020): a fixed-seed sweep of every call that writes a string every window's snapshot carries whole (task
