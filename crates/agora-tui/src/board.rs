@@ -279,6 +279,8 @@ impl BoardOptions {
 enum Lane {
     Column(Column),
     Agent(String),
+    /// Held by an agent out of this person's sight (`owner_redacted`): never its name.
+    UnseenAgent,
     Machine(String),
 }
 
@@ -797,7 +799,9 @@ pub fn board_for_writer(
                 (machine_id, machine)
             };
             grouped.entry((name, id)).or_insert_with(|| Cards {
-                lane: if group == Group::Agent {
+                lane: if group == Group::Agent && owner_id.is_empty() && task.owner_redacted {
+                    Lane::UnseenAgent
+                } else if group == Group::Agent {
                     Lane::Agent(name.to_owned())
                 } else {
                     Lane::Machine(name.to_owned())
@@ -1221,6 +1225,16 @@ fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, 
                     Column::Done => (key!("tui-board-col-done"), key!("tui-board-col-done-empty")),
                 };
                 (t(heading, &args), col.cards.is_empty().then_some(empty))
+            }
+            Lane::UnseenAgent => {
+                let name = t(key!("tui-board-unseen-agent"), &[]);
+                (
+                    t(
+                        key!("tui-board-lane"),
+                        &[("name", Arg::Str(name)), count(col.total)],
+                    ),
+                    None,
+                )
             }
             Lane::Agent(name) | Lane::Machine(name) => {
                 let name = if name.is_empty() {
@@ -2693,6 +2707,26 @@ mod tests {
         assert!(lines
             .iter()
             .any(|(_, l)| l.starts_with("  Held elsewhere · tui-board-owner-elsewhere")));
+
+        // t-16326: grouped by agent it is not among the cards nobody holds.
+        let mut options = BoardOptions::default();
+        assert!(options.handle(b'G', &b));
+        let by_agent = board_with(&s, "p1", &[], &options, &text);
+        let lane = |title: &str| {
+            by_agent
+                .columns
+                .iter()
+                .find(|c| c.cards.iter().any(|card| card.title == title))
+                .map(|c| c.lane.clone())
+        };
+        assert_eq!(lane("Held elsewhere"), Some(Lane::UnseenAgent));
+        assert_eq!(lane("Open work"), Some(Lane::Agent(String::new())));
+        let lines = board_lines(&by_agent, &text);
+        for heading in ["tui-board-unseen-agent", "tui-board-no-agent"] {
+            assert!(lines
+                .iter()
+                .any(|(kind, l)| *kind == LineKind::Heading && l.contains(heading)));
+        }
     }
 
     #[test]

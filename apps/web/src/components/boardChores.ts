@@ -120,7 +120,7 @@ export function filterChoices(tasks: readonly BoardCard[], q: BoardQuery, by: Gr
 
 /** A lane has its own count and page, whether it groups by status, agent or machine. */
 export type Lane = { id: string; total: number; cards: BoardCard[] } & (
-  { by: 'column'; column: ColumnId } | { by: 'agent'; agent: string } | { by: 'machine'; machine: BoardIdentity }
+  { by: 'column'; column: ColumnId } | { by: 'agent'; agent: string; /** Held by an agent this person is not shown (ADR-0049 Amendment B): never its name. */ unseen?: boolean } | { by: 'machine'; machine: BoardIdentity }
 );
 
 export function lanesOf(tasks: readonly BoardCard[], q: BoardQuery, shown: Readonly<Record<string, number>> = {}, review = false, revealId?: string, todo = false): Lane[] {
@@ -131,15 +131,16 @@ export function lanesOf(tasks: readonly BoardCard[], q: BoardQuery, shown: Reado
     return columnsOf(list, byColumn, review || tasks.some((t) => t.status === 'review'), revealId, todo)
       .map((c) => ({ id: `col:${c.id}`, by: 'column', column: c.id, total: c.total, cards: c.cards }));
   }
-  const by = new Map<string, { group: BoardIdentity; tasks: BoardCard[] }>();
+  const by = new Map<string, { group: BoardIdentity; unseen: boolean; tasks: BoardCard[] }>();
   for (const task of list) {
     const group = identity(task, q.group);
-    const lane = by.get(group.id);
-    if (lane) lane.tasks.push(task); else by.set(group.id, { group, tasks: [task] });
+    const unseen = q.group === 'agent' && !group.id && !!task.ownerHidden;
+    const id = unseen ? 'agent-unseen' : `${q.group}:${group.id}`;
+    const lane = by.get(id);
+    if (lane) lane.tasks.push(task); else by.set(id, { group, unseen, tasks: [task] });
   }
-  return [...by.values()].sort((a, b) => compareNames(a.group, b.group)).map(({ group, tasks }) => {
-    const id = `${q.group}:${group.id}`;
+  return [...by].sort(([, a], [, b]) => compareNames(a.group, b.group) || Number(a.unseen) - Number(b.unseen)).map(([id, { group, unseen, tasks }]) => {
     const common = { id, total: tasks.length, cards: pageOf(tasks, shown[id], revealId) };
-    return q.group === 'agent' ? { ...common, by: 'agent', agent: group.name } : { ...common, by: 'machine', machine: group };
+    return q.group === 'agent' ? { ...common, by: 'agent', agent: group.name, ...(unseen ? { unseen } : {}) } : { ...common, by: 'machine', machine: group };
   });
 }

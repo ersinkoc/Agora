@@ -13,6 +13,7 @@ import { COLUMN_PAGE } from './boardColumns';
 import { BoardEditContext } from './boardContexts';
 import { TeamContext, type TeamSource } from './teamSource';
 import { BoardColumns } from './BoardBody';
+import { laneName } from './BoardLanes';
 import { saveLanePrefs } from './boardColumnPrefs';
 import { BoardTaskNavigation } from './boardTaskNavigation';
 
@@ -158,12 +159,26 @@ describe('the board\'s tools', () => {
     expect(cards()).toHaveLength(5);
   });
 
+  it('keeps what an unseen agent holds apart from what nobody holds, and offers no nameless filter', () => {
+    const tasks = [
+      { id: 'a', title: 'Free', status: 'open', owner: '' },
+      { id: 'b', title: 'Held out of sight', status: 'claimed', owner: '', ownerHidden: true },
+      { id: 'c', title: 'Done out of sight', status: 'done', owner: '', ownerHidden: true },
+      { id: 'd', title: 'Done by a person', status: 'done', owner: '' },
+    ] as BoardTaskModel[];
+    const lanes = lanesOf(tasks, { ...ALL_TASKS, group: 'agent' });
+    expect(lanes.map((l) => [l.id, laneName(l), l.cards.map((c) => c.id)])).toEqual([
+      ['agent:', 'Unassigned', ['a', 'd']], ['agent-unseen', 'An agent you cannot see', ['b', 'c']]]);
+    expect(filterChoices(tasks, ALL_TASKS, 'agent')).toEqual([]);
+    expect(lanesOf(tasks, { ...ALL_TASKS, group: 'machine' })).toHaveLength(1);
+  });
+
   it('groups by agent with a lane per agent, each card saying its column', () => {
     act(() => root.render(<BoardColumns board={board} />));
     act(() => radio('Group', 'Agent').click());
     const lanes = [...host.querySelectorAll('[data-lane]')].map((l) => l.getAttribute('data-lane'));
     expect(lanes).toEqual(['-', 'claude · amber', 'codex · teal']);
-    expect(host.querySelector('[data-lane="-"] h3')?.textContent).toContain('Nobody yet');
+    expect(host.querySelector('[data-lane="-"] h3')?.textContent).toContain('Unassigned');
     expect(host.querySelector('[data-lane="claude · amber"] [data-task-id="p/3"]')?.textContent).toContain('Done');
     act(() => radio('Sort', 'Newest').click());
     expect(cards()[0]).toBe('p/5');

@@ -1,0 +1,1 @@
+- Grouped by agent, the board keeps the tasks nobody holds (**Unassigned**) apart from those held by an agent you cannot see, in the window and in the terminal.
