@@ -3581,7 +3581,7 @@ prompt-closed = Bu ajan sona erdi, istek alamaz.
 chat-turn-took = { $time } sürdü
 chat-thought-for = { $time } düşündü
 chat-plan-progress = { $done } / { $total } tamam
-# The plan strip's name for a screen reader (t-11614 F10): what pressing it does, then the progress and the step in hand.
+# The plan line's name starts with this, for a screen reader; the step in hand and the progress, as shown, follow (t-16191).
 chat-plan-show = Planı göster
 chat-review-changes = Değişiklikleri incele
 chat-diff-show-all = Tüm { $count } satırı göster

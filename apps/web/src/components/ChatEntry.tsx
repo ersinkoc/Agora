@@ -94,7 +94,7 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
         <button type="button" className="ide-iconbtn h-6 w-auto px-2 text-xs pointer-coarse:h-11" aria-pressed={wrap} onClick={() => setWrap((w) => !w)} data-wrap>{t('changes-wrap')}</button>
         <CopyButton text={text} />
       </div>
-      <ScrollBox label={name} className="max-h-96 overflow-auto rounded-m">
+      <ScrollBox label={lang ? `${t('chat-code')}, ${lang}` : t('chat-code')} className="max-h-96 overflow-auto rounded-m">
         <pre dir="ltr" className={`m-0 px-3 pt-0.5 pb-3 font-mono text-xs leading-5 ${wrap ? 'wrap-anywhere whitespace-pre-wrap' : 'w-max min-w-full'}`}>
           {html ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{shown}</code>}
         </pre>
@@ -706,6 +706,7 @@ export function PlanStrip({ lines, turnOver, onGo, log }: { lines: readonly Chat
       {/* Its name is what it shows, after what it opens (t-16191). */}
       <span className="sr-only">{t('chat-plan-show')}: </span>
       <bdi className="min-w-0 truncate font-medium text-ink">{strip.step ? visible(strip.step) : t('chat-plan-label')}</bdi>
+      <span className="sr-only">, </span>
       <span className="flex-none tabular-nums">{t('chat-plan-progress', { done: strip.done, total: strip.total })}</span>
       <Icon name="chevron" className="size-3 flex-none rtl:rotate-180" />
     </button>

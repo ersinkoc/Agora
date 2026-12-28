@@ -39,7 +39,7 @@ describe('the plan strip (F10)', () => {
     const go = vi.fn();
     act(() => root.render(<PlanStrip lines={lines} turnOver={false} onGo={go} />));
     const strip = host.querySelector<HTMLButtonElement>('[data-plan-strip]');
-    expect(strip?.textContent).toBe('Show the plan: fix the bug1 of 2 done');
+    expect(strip?.textContent).toBe('Show the plan: fix the bug, 1 of 2 done');
     expect([...strip!.querySelectorAll('[data-plan-bars] > span')]).toHaveLength(2);
     // Its name says what pressing it does (agent-272's N1).
     expect(strip?.hasAttribute('aria-label')).toBe(false);

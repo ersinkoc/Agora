@@ -3800,7 +3800,7 @@ prompt-closed = This agent has ended, so it cannot take a request.
 chat-turn-took = took { $time }
 chat-thought-for = Thought for { $time }
 chat-plan-progress = { $done } of { $total } done
-# The plan strip's name for a screen reader (t-11614 F10): what pressing it does, then the progress and the step in hand.
+# The plan line's name starts with this, for a screen reader; the step in hand and the progress, as shown, follow (t-16191).
 chat-plan-show = Show the plan
 chat-review-changes = Review changes
 chat-diff-show-all = Show all { $count } lines

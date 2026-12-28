@@ -239,7 +239,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const seen = useRef(0);
   // Older entries are being drawn above the reader: the height before, and the diff to scroll to once they are in.
   const before = useRef<number | undefined>(undefined);
-  const goAfter = useRef<(() => HTMLElement | undefined) | undefined>(undefined);
+  const goAfter = useRef<string | undefined>(undefined);
   // #1060: what the scroll handler and the size observer need without waiting for a render: whether the log follows, its sizes when last
   // seen, and whether the log itself was just resized (the scroll event of an offset the resize clamped can come a frame later, with the
   // sizes already back).
@@ -538,9 +538,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (!el) return;
     if (before.current !== undefined) { el.scrollTop = keepPosition(el.scrollTop, before.current, el.scrollHeight); before.current = undefined; seenSize.current = sizeOf(el); }
     else if (followingNow.current) pin();
-    const find = goAfter.current;
+    const path = goAfter.current;
     goAfter.current = undefined;
-    if (find) reveal(find);
+    if (path) reveal(path);
   }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The reader is at the bottom: new entries keep them there (one jump, never smooth: a smooth scroll fights the next chunk). Otherwise
@@ -648,8 +648,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       setPast(more && older.length > 0 ? 'more' : 'none');
     }, () => { if (olderGen.current === gen) setPast('failed'); });
   };
-  const reveal = (find: () => HTMLElement | undefined): boolean => {
-    const target = find();
+  // Pressed in a turn (`from`), a file goes to that turn's own change of it; from anywhere else, to its last one.
+  const reveal = (path: string, from?: Element): boolean => {
+    const target = [...((from?.closest('[data-turn]') ?? log.current)?.querySelectorAll<HTMLElement>('[data-diff-path]') ?? [])].reverse().find((d) => d.dataset.diffPath === path);
     if (!target) return false;
     // The change may sit in a row of a folded group: open every fold around it.
     for (let el: HTMLElement | null = target; el; el = el.parentElement) if (el instanceof HTMLDetailsElement) el.open = true;
@@ -658,10 +659,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (el && !atBottom(el)) leave();
     return true;
   };
-  // To something in the log: what is older than what is drawn needs earlier entries first (keeping the position), then it goes there.
-  const goToFound = (find: () => HTMLElement | undefined) => { if (!reveal(find) && view.hidden > 0) { goAfter.current = find; earlier(); } };
-  // Pressed in a turn (`from`), a file goes to that turn's own change of it; from anywhere else, to its last one.
-  const goTo = (path: string, from?: Element) => goToFound(() => [...((from?.closest('[data-turn]') ?? log.current)?.querySelectorAll<HTMLElement>('[data-diff-path]') ?? [])].reverse().find((d) => d.dataset.diffPath === path));
+  // A file whose change is older than what is drawn: draw earlier entries (keeping the position), then go to it.
+  const goTo = (path: string, from?: Element) => { if (!reveal(path, from) && view.hidden > 0) { goAfter.current = path; earlier(); } };
   // A permission record points at the pinned request below the conversation: take the reader there (the request stays where it is answered).
   const showRequest = approvals ? () => { const el = pinned.current; if (el) { el.scrollIntoView?.({ block: 'nearest' }); el.focus(); } } : undefined;
 
