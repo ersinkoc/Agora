@@ -32,6 +32,8 @@ export interface MenuItem {
   heading?: string; // a muted heading above this row, naming the group it starts
   headingLead?: ReactNode; // a mark before the heading (an agent's state dot, t-5511)
   title?: string; // the row's whole sentence, for a row whose label and hint say it in short: its tooltip and its accessible name (ADR-0196)
+  id?: string; // names the row for the list while it is open, for a label that can change meanwhile (a count): without it the label is its name
+  pending?: boolean; // the row stands for rows still on their way ("Loading…"): the open list fills in when they come
   hintFirst?: boolean; // the hint is cut short before the label (a long host beside an agent's name, ADR-0196)
 }
 
@@ -45,8 +47,23 @@ export function nextByLetter(labels: readonly string[], from: number, letter: st
   return -1;
 }
 
-// A row's key: its label, and which of its namesakes it is; never its place, or a row that comes above would build every row anew.
-const keyOf = (items: readonly MenuItem[], i: number) => `${items[i]?.label}\n${items.slice(0, i).filter((x) => x.label === items[i]?.label).length}`;
+// A row's key: its name, and which of its namesakes it is; never its place, or a row that comes above would build every row anew.
+const nameOf = (item: MenuItem | undefined) => item?.id ?? item?.label;
+const keyOf = (items: readonly MenuItem[], i: number) => `${nameOf(items[i])}\n${items.slice(0, i).filter((x) => nameOf(x) === nameOf(items[i])).length}`;
+
+// While a list is open no row moves under the pointer (t-16942): it keeps the rows and the order it opened with (`first`). A row that
+// comes waits for the next opening; one that goes stays, greyed and without effect; what a row says and does is the newest (`now`).
+interface Row { key: string; item: MenuItem }
+const rowsOf = (items: readonly MenuItem[]): Row[] => items.map((item, i) => ({ key: keyOf(items, i), item }));
+// A list that opened with nothing to choose, or with rows still on their way, is not that list yet: it fills in.
+const filled = (rows: readonly Row[]) => rows.some((r) => !r.item.disabled) && !rows.some((r) => r.item.pending);
+const heldRows = (first: readonly Row[], now: readonly Row[]): MenuItem[] => {
+  const live = new Map(now.map((r) => [r.key, r.item]));
+  return first.map(({ key, item }) => {
+    const x = live.get(key);
+    return x ? { ...x, divider: item.divider, heading: item.heading, headingLead: item.headingLead } : { ...item, disabled: true, why: undefined };
+  });
+};
 
 const underOf = (item: MenuItem) => (item.disabled && item.why) || item.under;
 
@@ -71,10 +88,17 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
   label: string; root: MenuItem[]; anchor: () => DOMRect | undefined; align?: 'start' | 'end';
   inside?: (n: Node) => boolean; onClose: (refocus: boolean) => void;
 }) {
-  const [trail, setTrail] = useState<MenuItem[]>([]);
+  const [trail, setTrail] = useState<Row[]>([]);
   const [hint, setHint] = useState<string | undefined>(); // the name of the tile the pointer or focus is on
   const list = useRef<HTMLDivElement>(null);
-  const page = trail.length ? (trail[trail.length - 1]?.items ?? []) : root;
+  const now = rowsOf(trail.reduce<readonly MenuItem[]>((items, step) => rowsOf(items).find((r) => r.key === step.key)?.item.items ?? [], root));
+  // What the list on show opened with, taken again for each level, and until it is filled.
+  const level = trail.map((r) => r.key).join('\n\n');
+  const [opened, setOpened] = useState<{ level: string; rows: Row[]; seen: string }>();
+  const stands = opened?.level === level && filled(opened.rows);
+  const seen = JSON.stringify([level, now.map((r) => [r.key, !!r.item.disabled, !!r.item.pending])]);
+  if (!stands && opened?.seen !== seen) setOpened({ level, rows: now, seen });
+  const page = stands ? heldRows(opened.rows, now) : now.map((r) => r.item);
   const keymap = useKeymap();
   const sheet = useSyncExternalStore(subscribeSheet, isSheet, () => false);
   const ids = useId();
@@ -135,18 +159,20 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     const stopFonts = onFontsLoaded(again);
     return () => { stopFonts(); window.removeEventListener('resize', again); document.removeEventListener('scroll', again, true); vv?.removeEventListener('resize', again); vv?.removeEventListener('scroll', again); };
   }, [place, sheet]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A list can change while it is open (a row comes or goes). A row is known by its label, so the focus stays on it. When the row with the
-  // focus itself goes, the list takes the focus: the arrows go on, and an Enter meant for that row never runs the one now in its place.
+  // The focused row can go (greyed, or away while the list fills in): the list takes the focus then, so the arrows go on from there, and an
+  // Enter meant for that row never runs another.
   const held = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (held.current && !held.current.isConnected && document.activeElement === document.body) list.current?.focus({ preventScroll: true });
+    const row = held.current;
+    const lost = row && (!row.isConnected || (row as HTMLButtonElement).disabled);
+    if (lost && (document.activeElement === document.body || document.activeElement === row)) list.current?.focus({ preventScroll: true });
   });
   // The first item takes focus whenever a list opens.
   useEffect(() => { list.current?.querySelector<HTMLElement>('[role^=menuitem]:not([disabled])')?.focus({ preventScroll: true }); }, [trail]);
 
   const choose = (item: MenuItem) => {
     if (item.disabled) return;
-    if (item.items) { setTrail((cur) => [...cur, item]); return; }
+    if (item.items) { const key = keyOf(page, page.indexOf(item)); setTrail((cur) => [...cur, { key, item }]); return; }
     close();
     item.run?.();
   };
@@ -167,8 +193,10 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
         if (Math.abs(step) === 1) { e.preventDefault(); return; } // the row's end: stay
       }
     }
-    if (e.key === 'ArrowDown') { e.preventDefault(); all[(at + 1) % all.length]?.focus(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); all[at < 0 ? all.length - 1 : (at - 1 + all.length) % all.length]?.focus(); }
+    // With the focus on the list itself, the arrows go on from the row that had it.
+    const next = at >= 0 ? at + 1 : Math.max(0, all.findIndex((x) => !!held.current && !!(held.current.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING) && held.current.isConnected));
+    if (e.key === 'ArrowDown') { e.preventDefault(); all[next % all.length]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); all[(next - (at >= 0 ? 2 : 1) + all.length) % all.length]?.focus(); }
     else if (e.key === 'Home') { e.preventDefault(); all[0]?.focus(); }
     else if (e.key === 'End') { e.preventDefault(); all[all.length - 1]?.focus(); }
     else if (e.key === back && trail.length) { e.preventDefault(); setTrail((cur) => cur.slice(0, -1)); }
@@ -181,7 +209,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     }
   };
 
-  const title = visible((trail.length ? trail[trail.length - 1]?.label : label) ?? '');
+  const title = visible((trail.length ? trail[trail.length - 1]?.item.label : label) ?? '');
   // t-6385: inside a modal dialog (Radix) the rest of the page takes no pointer and no focus, and a press outside the dialog closes it.
   // The menu is drawn outside the dialog (in a portal, often from the window's one host), so it is a layer of its own above the dialog:
   // its own layer takes the pointer, its branch makes a press or focus in it count as
@@ -195,7 +223,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     <DismissableLayer style={{ display: 'contents' }} onPointerDownOutside={keep} onFocusOutside={keep}>
     {/* A sheet's dimmed screen: a press on it is outside the list, so it closes the menu as any press outside does. */}
     {sheet && <div data-menu-scrim aria-hidden className="menu-scrim" />}
-    <div ref={list} role="menu" aria-label={title} onKeyDown={onKey} onFocus={(e) => { held.current = e.target; }} tabIndex={-1} data-menu-sheet={sheet || undefined}
+    <div ref={list} role="menu" aria-label={title} onKeyDown={onKey} onFocus={(e) => { if (e.target !== e.currentTarget) held.current = e.target; }} tabIndex={-1} data-menu-sheet={sheet || undefined}
       style={sheet ? undefined : { position: 'fixed', left: 0, top: 0 }}
       className={sheet ? 'menu-sheet outline-none' : 'z-50 grid outline-none min-w-56 max-w-[min(20rem,calc(100vw-1rem))] gap-px overflow-y-auto overscroll-contain rounded-s border border-line bg-surface-1 p-1 text-[0.8125rem] text-ink shadow-card'}>
       {sheet && <><span aria-hidden className="menu-sheet__grab" /><p data-menu-sheet-title aria-hidden className="menu-sheet__title">{title}</p></>}

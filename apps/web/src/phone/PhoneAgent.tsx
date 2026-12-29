@@ -192,7 +192,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent && <AgentQuotaButton agent={agent} className="phone-iconbtn" />}
         {agent && <CloseAgentMenu agent={agent} history={!agent.closed && (agent.terminal === false || (asChat && (!!chatSource || !source)))}
           {...(takesImages ? { images: () => imagePick.current?.click() } : {})}
-          {...(!chatShown && showsUnread(agent) ? { mail: { label: t('agent-unread', { count: agent.unreadMessages ?? 0 }), under: unreadWhy(agent), icon: 'chat' as const, run: () => { go(chatHash(agent.id)); } } } : {})} />}
+          {...(!chatShown && showsUnread(agent) ? { mail: { id: 'unread', label: t('agent-unread', { count: agent.unreadMessages ?? 0 }), under: unreadWhy(agent), icon: 'chat' as const, run: () => { go(chatHash(agent.id)); } } } : {})} />}
         {/* t-12184: on a phone held upright (480 px and under) Next is its arrow and count, so the agent's name keeps its room; its
             words stay its name and tooltip, and it stays a finger wide. */}
         {next && <Button className="phone-next" onClick={() => onOpen(next)} aria-label={t('phone-next', { count: elsewhere.length })} title={t('phone-next', { count: elsewhere.length })}>

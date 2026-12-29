@@ -105,7 +105,7 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
 
   // The menu lists the tabs that are cut off, each with its state (a mark and in words), so one that needs you is never out of reach unseen.
   const hidden = (): MenuItem[] => tabs.filter((x) => hiddenIds.includes(x.id)).map((x) => ({
-    label: x.label, checked: x.active, run: () => onPick(x.id),
+    id: x.id, label: x.label, checked: x.active, run: () => onPick(x.id),
     lead: x.state ? <StateMark state={x.state} failed={x.failed} /> : undefined,
     hint: x.state ? (x.failed ? t('state-failed') : x.word ?? t(`state-${x.state}`)) : undefined,
   }));

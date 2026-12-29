@@ -283,6 +283,84 @@ describe('a list that changes while it is open', () => {
     press('Enter');
     expect(run).not.toHaveBeenCalled();
     press('ArrowUp');
-    expect(at()).toBe('Theme');
+    expect(at()).toBe('Layout');
+  });
+});
+
+describe('an open list keeps its rows where they are (t-16942)', () => {
+  type Item = Parameters<typeof Menu>[0]['items'];
+  const draw = (rows: Item) => act(() => root.render(<Menu label="Mode" items={rows} align="start"><span>Mode</span></Menu>));
+  const open = () => act(() => { host.querySelector('button')?.click(); });
+  const rows = () => [...document.body.querySelectorAll<HTMLButtonElement>('[role=menu] [data-label]')];
+  const words = () => rows().map((r) => (r.disabled ? `(${r.dataset.label})` : r.dataset.label));
+  const press = (key: string) => act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+
+  it('a row that comes waits for the next opening, one that goes stays greyed and does nothing', () => {
+    const run = vi.fn();
+    draw([{ label: 'Layout' }, { label: 'Tools', run }, { label: 'Theme' }]);
+    open();
+    draw([{ label: 'Preview' }, { label: 'Layout' }, { label: 'Theme' }]);
+    expect(words()).toEqual(['Layout', '(Tools)', 'Theme']);
+    act(() => { rows()[1]?.click(); });
+    expect(run).not.toHaveBeenCalled();
+    press('Escape');
+    open();
+    expect(words()).toEqual(['Preview', 'Layout', 'Theme']);
+  });
+
+  it('what a row says and does stays the newest, a count in its label too', () => {
+    const old = vi.fn();
+    const now = vi.fn();
+    draw([{ id: 'waiting', label: '2 waiting', run: old }, { label: 'Breaks', checked: false }]);
+    open();
+    draw([{ id: 'waiting', label: '3 waiting', run: now }, { label: 'Breaks', checked: true }]);
+    expect(words()).toEqual(['3 waiting', 'Breaks']);
+    expect(rows()[1]?.getAttribute('aria-checked')).toBe('true');
+    act(() => { rows()[0]?.click(); });
+    expect(old).not.toHaveBeenCalled();
+    expect(now).toHaveBeenCalledTimes(1);
+  });
+
+  it('a list that opened empty, or with rows on their way, fills in', () => {
+    draw([]);
+    open();
+    draw([{ label: 'One' }]);
+    expect(words()).toEqual(['One']);
+    press('Escape');
+    draw([{ label: 'Loading…', disabled: true, pending: true }, { label: 'Elsewhere' }]);
+    open();
+    draw([{ label: 'claude' }, { label: 'codex' }, { label: 'Elsewhere' }]);
+    expect(words()).toEqual(['claude', 'codex', 'Elsewhere']);
+    // Filled, it stands.
+    draw([{ label: 'new' }, { label: 'claude' }, { label: 'codex' }, { label: 'Elsewhere' }]);
+    expect(words()).toEqual(['claude', 'codex', 'Elsewhere']);
+  });
+
+  it('a level below fills in, stands, and greys whole when its row goes', () => {
+    const kinds = (items: { label: string; disabled?: boolean; pending?: boolean }[]) => [{ label: 'Start on' , items }, { label: 'Other' }];
+    draw(kinds([{ label: 'Loading…', disabled: true, pending: true }]));
+    open();
+    press('ArrowRight');
+    expect(words()).toEqual(['(Loading…)']);
+    draw(kinds([{ label: 'claude' }, { label: 'codex' }]));
+    expect(words()).toEqual(['claude', 'codex']);
+    draw(kinds([{ label: 'agy' }, { label: 'claude' }, { label: 'codex' }]));
+    expect(words()).toEqual(['claude', 'codex']);
+    draw([{ label: 'Other' }]);
+    expect(words()).toEqual(['(claude)', '(codex)']);
+    press('Escape');
+    expect(words()).toEqual(['Other']);
+  });
+
+  it('the arrows go on from a row that was greyed under the focus', () => {
+    draw([{ label: 'One' }, { label: 'Two' }, { label: 'Three' }, { label: 'Four' }]);
+    open();
+    press('ArrowDown');
+    draw([{ label: 'One' }, { label: 'Three' }, { label: 'Four' }]);
+    expect(document.activeElement?.getAttribute('role')).toBe('menu');
+    press('ArrowDown');
+    expect((document.activeElement as HTMLElement).dataset.label).toBe('Three');
+    press('ArrowUp');
+    expect((document.activeElement as HTMLElement).dataset.label).toBe('One');
   });
 });

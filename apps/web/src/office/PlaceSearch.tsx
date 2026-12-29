@@ -52,7 +52,7 @@ export function PlaceSearch({ places, onVisit, onFiltering, projectFilter, child
       </form>
       {projectFilter}
       <Menu label={t('office-filter-state')} align="end" className="kit-btn kit-btn--sm office-filter" items={() => [
-        { label: t('office-waiting', { count }), checked: filter === 'waiting', run: () => toggle('waiting') },
+        { id: 'waiting', label: t('office-waiting', { count }), checked: filter === 'waiting', run: () => toggle('waiting') },
         { label: t('office-breaks'), hint: String(breaks), checked: filter === 'garden', run: () => toggle('garden') },
       ]}>{t('office-filter-state')}<Icon name="chevronDown" /></Menu>
     </div>

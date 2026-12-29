@@ -66,7 +66,7 @@ export function useTopMore({ agents, previews, drawnHere, onOpen, goPlace, showP
   });
   // The agents past the rows: one row that counts them and opens the Agents place.
   const offersPast = elsewhere.length - offerRows.length;
-  if (offersPast > 0) offerRows.push({ label: t('open-url-more-rest', { count: offersPast }), icon: 'agents', run: () => goPlace('agents') });
+  if (offersPast > 0) offerRows.push({ id: 'more-rest', label: t('open-url-more-rest', { count: offersPast }), icon: 'agents', run: () => goPlace('agents') });
   const moreItems = (): MenuItem[] => {
     // t-4268 (the t-4232 gap audit): More is always there with Preview and Layout. ADR-0024 Amendment D move 3 (the maintainer's "evet",
     // 2026-12-20): Tools ▾ and the theme button left the top bar for More, with the same rows, commands and keys, at every width.

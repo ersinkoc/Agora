@@ -1,0 +1,1 @@
+- While a menu is open its rows stay where they are: a new one waits for the next opening, and one that no longer applies turns grey.

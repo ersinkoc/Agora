@@ -200,7 +200,7 @@ export function startMenuItems(row: SidebarProject, starter: ProjectStarter, mac
   const place = (usual && live.find((p) => p.node === usual.node)) ?? live[0];
   const kindItems = (at: { node: string; path: string }): MenuItem[] => {
     const kinds = starter.kindsOf(at.node);
-    if (kinds === 'loading') return [{ label: t('project-start-kinds-loading'), disabled: true }];
+    if (kinds === 'loading') return [{ label: t('project-start-kinds-loading'), disabled: true, pending: true }];
     if (kinds === 'failed') return [{ label: t('project-start-kinds-failed'), disabled: true }];
     const order = kindOrder(kinds.filter((k) => k.kind !== 'shell'));
     const items = [...order.installed, ...order.untested, ...order.missing].map((k): MenuItem => {

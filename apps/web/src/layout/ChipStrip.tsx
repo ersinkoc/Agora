@@ -76,6 +76,7 @@ export function ChipStrip({ slots, cutFirst }: { slots: readonly ChipSlot[]; cut
   }, []);
   // The menu names each chip that left by its own words, and runs a chip that is a button (Team chat for the unread chip).
   const items = (): MenuItem[] => [...(strip.current?.querySelectorAll<HTMLElement>(':scope > [data-chip-cut] > *') ?? [])].map((chip) => ({
+    id: chip.parentElement?.dataset.chipSlot,
     label: visible(chip.textContent?.trim() || chip.getAttribute('aria-label') || ''),
     ...(chip instanceof HTMLButtonElement ? { run: () => chip.click() } : {}),
   }));
