@@ -201,6 +201,28 @@ describe('a flow on the board (t-6005)', () => {
     } finally { setLanguage('en'); }
   });
 
+  it.each(['en', 'tr'])('says beside a waiting check that its machine is offline, on the card and in its details, in %s (t-17233)', (language) => {
+    setLanguage(language);
+    try {
+      const base = fixedFlowSource('p', AT), flow = base.flow('p')!;
+      const check = flow.flow!.steps.find((s) => s.kind === 'check')!.id;
+      const run: TaskFlowRun = { name: 'x', sha: DEMO_FLOW_SHA, stepId: check, loopCount: 0, state: 'waiting' };
+      const offlineHolder = vi.fn((_: unknown, slot: string, id: string) => (slot === 'developer' && id === 'n/dev' ? 'Laptop' : undefined));
+      const draw = (flowRun: TaskFlowRun, ownerId?: string) => mount({ ...base, offlineHolder }, <><FlowRunLine flowKey="p" run={flowRun} ownerId={ownerId} /><TaskFlowSection flowKey="p" task={{ id: 'a', title: 'a', ownerId, flowRun }} /></>);
+      draw(run, 'n/dev');
+      const said = language === 'en' ? 'Laptop is offline' : 'Laptop çevrimdışı';
+      const line = host.querySelector('[data-flow-run]')!;
+      expect(line.textContent).toBe(`${language === 'en' ? 'Waiting' : 'Bekliyor'} · ${said}`);
+      expect(line.getAttribute('title')).toContain(said);
+      expect(host.querySelector('[data-flow-check-offline]')?.textContent).toBe(said);
+      // No agent known, another agent, a check that runs, and another step: nothing is said.
+      for (const [other, id] of [[run, undefined], [run, 'n/rev'], [{ ...run, state: 'running' as const }, 'n/dev'], [{ ...run, stepId: 'give-developer' }, 'n/dev']] as const) {
+        draw(other, id);
+        expect(host.textContent).not.toContain(said);
+      }
+    } finally { setLanguage('en'); }
+  });
+
   it('says that a flow in force stands still at a paused task, why, and how it goes on (t-17060)', () => {
     const source = { ...fixedFlowSource('p', AT), enable: async () => {} } as FlowSource;
     const stopped = { ...board.tasks[0]!, title: 'Fix the bill', flowRun: { name: 'x', sha: DEMO_FLOW_SHA, stepId: 'tests', loopCount: 0, state: 'paused' as const, pausedWhy: 'refused' as const } };

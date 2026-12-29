@@ -278,6 +278,13 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
       if (slot !== undefined && nodes.some((node) => !ids.has(node))) return [];
       return o.machines.filter((m) => ids.has(m.id)).map((m) => m.name);
     },
+    offlineHolder: (flow, slot, agentId) => {
+      const b = flow.bindings.find((x) => x.slot === slot);
+      const held = b && team(flow.key)?.members.find((m) => `${m.identity.node}/${m.identity.agent}` === agentId);
+      if (!b || !('role' in b ? held?.role === b.role : `${b.agent.node}/${b.agent.agent}` === agentId)) return undefined;
+      const machine = o.machines.find((m) => m.id === agentId.slice(0, agentId.indexOf('/')));
+      return machine && !machine.online ? machine.name : undefined;
+    },
     // t-15884: the agents the flow may give the part to are those running now; with none of them there is no limit to wait for.
     ...(o.quota ? { planLimit: (flow: ProjectFlow, slot: string, now: number) => {
       const b = flow.bindings.find((x) => x.slot === slot);

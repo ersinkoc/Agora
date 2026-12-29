@@ -5731,6 +5731,8 @@ flow-stop-failed = Akış durdurulamadı. Yeniden deneyin.
 flow-return-task = Akışa geri ver
 flow-blocked-chip = Akış: { $column }
 flow-section-blocked-line = Akış onu { $column } olarak kenara koydu.
+# { $machine }: bekleyen denetimin çalıştığı makine. Beklemenin yanında bir bilgi, nedeni değil.
+flow-check-machine-offline = { $machine } çevrimdışı
 flow-section-blocked-at = Kenara koyduğu adım
 flow-section-blocked-unknown = Akış bu görevi kenara ayırdı.
 flow-section-title = Akış

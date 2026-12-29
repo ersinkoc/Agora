@@ -6151,6 +6151,8 @@ flow-stop-failed = The flow was not stopped. Try again.
 flow-return-task = Give back to the flow
 flow-blocked-chip = { $column } by the flow
 flow-section-blocked-line = The flow set it aside as { $column }.
+# { $machine }: the machine a waiting check runs on. A fact beside the wait, not its reason.
+flow-check-machine-offline = { $machine } is offline
 flow-section-blocked-at = Set aside at
 flow-section-blocked-unknown = The flow set this task aside.
 flow-section-title = Flow

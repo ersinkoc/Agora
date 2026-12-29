@@ -176,6 +176,15 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect([stands(new Map()), stands(one), stands(both)]).toEqual([false, false, true]);
   });
 
+  it('names the machine of the agent that does a part only while it is not connected (t-17233)', () => {
+    const hex = '07'.repeat(16);
+    const flow = { key: alpha, bindings: [{ slot: 'developer', role: 'developer' }, { slot: 'one', agent: { node: 'alpha', agent: 'dev', name: 'dev' } }, { slot: 'reviewer', role: 'reviewer' }] } as unknown as ProjectFlow;
+    const at = (online: boolean, slot: string, id = 'alpha/dev') => liveFlowSource(inputs({ machines: [{ id: 'alpha', name: 'Laptop', online }],
+      teams: new Map([[alpha, { projectId: P, writer: 'alpha', version: '3', members: [{ identity: { node: 'alpha', agent: 'dev', firstRun: hex }, role: 'developer', boundRun: hex }] }]]) })).offlineHolder!(flow, slot, id);
+    expect([at(false, 'developer'), at(false, 'one')]).toEqual(['Laptop', 'Laptop']);
+    expect([at(true, 'developer'), at(false, 'reviewer'), at(false, 'gone'), at(false, 'developer', 'alpha/other'), at(false, 'one', 'alpha/other')]).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
   it('offers flows where the board\'s writer offers flow.v1, and says each machine\'s own choice', () => {
     const src = liveFlowSource(inputs());
     expect(src.offered(alpha)).toBe(true);

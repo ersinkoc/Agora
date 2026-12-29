@@ -17,6 +17,7 @@ import { blockedByFlow, firstSentence, pausedAt, pauseExplanation, planLimitSent
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
+import { holdersAt } from './flowPaths';
 import { flowReviewNotice } from './flowReview';
 import './flows.css';
 
@@ -127,6 +128,16 @@ function limitOfRun(source: FlowSource | undefined, flow: ProjectFlow | undefine
 function distrustOfRun(source: FlowSource | undefined, flow: ProjectFlow | undefined, run: TaskFlowRun): Distrust | undefined {
   const step = run.state === 'waiting' ? flow?.flow?.steps.find((s) => s.id === run.stepId) : undefined;
   return flow && step?.kind === 'give' ? distrustOf(source, flow, step.slot) : undefined;
+}
+
+/** The machine a waiting check of `run` runs on, while it is not connected (t-17233). Only where every path of the flow leaves the task with
+ *  one part and the card's own agent does that part: a check runs with the agent the flow gave the work to last. */
+function offlineOfRun(source: FlowSource | undefined, flow: ProjectFlow | undefined, run: TaskFlowRun, agentId: string | undefined): string | undefined {
+  const index = run.state === 'waiting' ? flow?.flow?.steps.findIndex((s) => s.id === run.stepId) ?? -1 : -1;
+  if (!agentId || !flow?.flow || flow.flow.steps[index]?.kind !== 'check') return undefined;
+  const holders = holdersAt(flow.flow)[index];
+  const slot = holders?.size === 1 ? holders.values().next().value : undefined;
+  return slot === undefined ? undefined : source?.offlineHolder?.(flow, slot, agentId);
 }
 
 /** t-6579: which limits a running flow has reached: all its tasks taken, or all of this hour's checks used. */
@@ -267,12 +278,12 @@ const RUN_ICON: Record<string, IconName> = { ...STEP_ICON, paused: 'stopCircle',
 
 /** A card's run line: where the task is in its flow, and how many times it went back. The phrase wraps to two lines; the whole sentence is
  *  in its title. */
-export function FlowRunLine({ flowKey, run, inReview }: { flowKey: string | undefined; run: TaskFlowRun; inReview?: boolean }) {
+export function FlowRunLine({ flowKey, run, inReview, ownerId }: { flowKey: string | undefined; run: TaskFlowRun; inReview?: boolean; ownerId?: string }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
   const sameFlow = flowOfRun(flows, flow, run);
   const limit = limitOfRun(source, sameFlow, run, source?.now ?? hubNow());
   useMinute(!!limit);
-  const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings, { limit, inReview, distrust: distrustOfRun(source, sameFlow, run) });
+  const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings, { limit, inReview, distrust: distrustOfRun(source, sameFlow, run), offline: offlineOfRun(source, sameFlow, run, ownerId) });
   return (
     <span className={`flow-run flow-run--${p.tone}`} title={p.title} data-flow-run={run.stepId}>
       <Icon name={RUN_ICON[p.icon] ?? 'flow'} className="size-3.5 flex-none" />
@@ -332,7 +343,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
   todoLabels?: readonly string[];
   onGiveBack?: () => void;
   pending?: boolean;
-  flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
+  flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; ownerId?: string; flowRun?: TaskFlowRun;
   review?: { state?: string; byPerson?: boolean } | null;
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
@@ -359,6 +370,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
   const stopped = run.state === 'paused' && run.pausedWhy === 'stopped';
   const distrust = distrustOfRun(source, sameFlow, run);
   const why = pauseExplanation(run);
+  const offline = offlineOfRun(source, sameFlow, run, task.ownerId);
   const reviewNotice = task.review?.state === 'pending' ? flowReviewNotice(sameFlow, run, task.review.byPerson) : undefined;
   const [note, output, head] = noteOf(run);
   return (
@@ -373,7 +385,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
         {why && <><dt>{t(stopped ? 'flow-stop-label' : 'flow-pause-label')}</dt><dd data-flow-pause-reason="" className="wrap-anywhere">{why}</dd></>}
         {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
-        <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ?? t('flow-review-unknown')}</dd>
+        <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ?? t('flow-review-unknown')}{offline && <div className="text-muted" data-flow-check-offline="">{t('flow-check-machine-offline', { machine: offline })}</div>}</dd>
         {distrust ? <><dt>{t('flow-section-waits')}</dt><dd data-flow-run-untrusted="">{t('flow-untrusted-machines', distrust)} {t('flow-untrusted-next')}</dd></>
           : limit && <><dt>{t('flow-section-waits')}</dt><dd data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</dd></>}
         {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{t('flow-run-went-back', { count: run.loopCount })}</dd></>}

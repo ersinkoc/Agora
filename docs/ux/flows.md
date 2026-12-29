@@ -65,6 +65,9 @@ this task** (the owner) asks once. The task's history shows each step as "**Flow
 (ADR-0169 decision 7, audit). History names each check beside its result. Other steps keep their recorded name in the action's
 tooltip. It has no graph version from which to recover the old step's
 sentence. A task set aside by the flow shows its current column when known. A release entry alone does not say where it went.
+A waiting check whose machine is not connected says so beside the wait ("Waiting · *machine* is offline"). It is a fact the window knows,
+not the reason, which the run does not carry. It is said only where every path of the flow leaves the task with one part and the card's own
+agent does that part, because a check runs with the agent the flow gave the work to last.
 
 ## The Flow page (frames 3, 3b)
 

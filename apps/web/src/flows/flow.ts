@@ -198,8 +198,9 @@ export type Distrust = { count: number; machines: string };
 export type RunTone = 'plain' | 'working' | 'needs';
 
 /** A card's run line: a short phrase and its tone, and the full sentence for the tooltip. `seen`: what the window knows beside the run, the
- *  plan limit its give waits for, whether the task is in Review, and the machines that refuse the give (t-17060). */
-export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: readonly FlowBinding[] = [], seen: { limit?: { wait: PlanWait; now: number }; inReview?: boolean; distrust?: Distrust } = {}): { text: string; tone: RunTone; icon: FlowStepKind | 'paused' | 'ended'; title: string } {
+ *  plan limit its give waits for, whether the task is in Review, the machines that refuse the give (t-17060), and the machine of a waiting
+ *  check that is not connected (t-17233). */
+export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: readonly FlowBinding[] = [], seen: { limit?: { wait: PlanWait; now: number }; inReview?: boolean; distrust?: Distrust; offline?: string } = {}): { text: string; tone: RunTone; icon: FlowStepKind | 'paused' | 'ended'; title: string } {
   const index = flow ? flow.steps.findIndex((s) => s.id === run.stepId) : -1;
   const step = index >= 0 && flow ? flow.steps[index] : undefined;
   const title = step && flow ? t('flow-run-title', { flow: run.name, n: index + 1, step: stepSentence(flow, index, bindings).text }) : t('flow-run-title-unknown', { flow: run.name });
@@ -231,6 +232,8 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
     // F518990: a check out is `running`; a run that stands at its check without one (its machine away after a resume) only waits.
     case 'check': return run.state === 'running'
       ? { text: t('flow-run-checking', { command: visible(commandLine(step.argv)) }), tone: 'working', icon: 'check', title }
+      // t-17233: the machine it runs on is away. Said beside the wait as a fact: the run does not carry the reason.
+      : seen.offline ? { text: `${t('flow-run-waiting')} · ${t('flow-check-machine-offline', { machine: seen.offline })}`, tone: 'plain', icon: 'check', title: `${title}\n${t('flow-check-machine-offline', { machine: seen.offline })}` }
       : { text: t('flow-run-waiting'), tone: 'plain', icon: 'check', title };
     case 'ask': return { text: t(step.on === 'review' ? 'flow-run-your-review' : 'flow-run-waiting-you'), tone: 'needs', icon: 'ask', title };
     default: return { text: t('flow-run-moving'), tone: 'plain', icon: step.kind, title };

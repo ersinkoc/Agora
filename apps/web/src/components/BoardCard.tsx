@@ -239,7 +239,7 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
           else if (event.detail === 0) (actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')
             ?? card.current?.querySelector<HTMLElement>('.board-card__head [aria-haspopup=menu]'))?.focus();
         }}>{plainProse(title, TITLE_MAX)}</button>
-      {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} inReview={task.status === 'review'} />}
+      {task.flowRun && <FlowRunLine flowKey={flowKey} run={task.flowRun} inReview={task.status === 'review'} ownerId={task.ownerId} />}
       {task.flowRun && !onDetails && <FlowCardStep flowKey={flowKey} run={task.flowRun} />}
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
       <div className={`flex flex-wrap gap-1 empty:hidden ${flowBlocked && onGiveBack ? 'items-center' : ''}`}>

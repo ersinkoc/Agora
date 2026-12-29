@@ -16,7 +16,7 @@ import { LinkChip } from './LinkChip';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { FlowContext } from '../flows/flowSource';
 import { FlowPage } from '../flows/FlowPage';
-import { BoardFlowLine, TaskFlowSection } from '../flows/FlowBoard';
+import { BoardFlowLine, FlowRunLine, TaskFlowSection } from '../flows/FlowBoard';
 import { demoFlowRuns, fixedFlowSource } from '../flows/flowDemo';
 import { BoardEditContext, type BoardNoticesApi, BoardNoticesContext, type BoardPickupApi, BoardPickupContext } from './boardContexts';
 import { TeamContext, type TeamSource } from './teamSource';
@@ -125,6 +125,7 @@ const flowBoard: BoardModel = { ...board, projectId: 'polish-flow', tasks: board
   return run ? { ...task, flowRun: run } : task;
 }) };
 const galleryFlows = fixedFlowSource('polish-flow', AT);
+const waitingCheck = { ...flowRuns.get(2)!, stepId: galleryFlows.flow('polish-flow')!.flow!.steps.find((step) => step.kind === 'check')!.id, state: 'waiting' as const };
 // ADR-0169 Amendment D (t-11088 c2): the same board with three flows in force, one paused at its limits, and its Flow page's list.
 const manyFlows = (() => {
   const first = galleryFlows.flow('polish-flow')!;
@@ -400,6 +401,11 @@ export function PolishGallery() {
           </FlowContext.Provider>
           <FlowContext.Provider value={{ ...manyFlows, untrusted: () => ['Laptop', 'Build server'], standsStill: () => true }}>
             <div data-polish-flows-untrusted className="mt-3 max-w-sm"><BoardFlowLine flowKey="polish-flow" tasks={flowBoard.tasks} onOpen={() => {}} /></div>
+          </FlowContext.Provider>
+          {/* t-17233: a check that waits while the machine it runs on is not connected, on a card's line and in its details. */}
+          <FlowContext.Provider value={{ ...galleryFlows, offlineHolder: () => 'Build server' }}>
+            <div data-polish-flow-check-offline className="mt-3 grid max-w-sm gap-2"><FlowRunLine flowKey="polish-flow" run={waitingCheck} ownerId="laptop/a2" />
+              <TaskFlowSection flowKey="polish-flow" task={{ id: 'check', title: '', ownerId: 'laptop/a2', flowRun: waitingCheck }} /></div>
           </FlowContext.Provider>
           <TaskFlowSection flowKey="polish-flow" task={{ id: 'paused', title: '', flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'lost', lastNote: flowRuns.get(1)!.lastNote } }} />
         </div>}
