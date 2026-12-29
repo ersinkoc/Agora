@@ -23,8 +23,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
 - **A check still pauses after a handoff to another machine** (t-15843; ADR-0169 Amendment K, accepted 2026-12-29, waits on its build).
   The hub asks the new holder’s machine even if the agent has already reported. That machine has no record of assigning the card,
-  so it refuses the check (`checkout`). No check runs in the previous holder’s folder. The open question is whether the new
-  holder’s report should let the machine run the check.
+  so it refuses the check (`checkout`). No check runs in the previous holder’s folder. By Amendment K the new
+  holder’s report lets the machine run the check.
 - **A card cannot show that the agent has yet to confirm receipt** (t-15886). The board needs a delivery acknowledgement in the snapshot to distinguish a pending handoff from work in progress.
 - **A waiting check does not say why it waits** (t-15886). The window says that its machine is offline where it knows which machine it is (t-17233). The reason itself, and the machine after a review by another part, need a field in the snapshot.
 - **The terminal shows a flow step’s ID but not its kind** (t-15886). The task snapshot needs the step kind so the terminal can distinguish a check from a wait without guessing from the ID.
@@ -721,6 +721,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - `flow_acceptance`, row `back`, on WHITE: the reviewer's second prompt was not in its record, once in 10 runs; then 20 of 20 green
     alone and 20 of 20 whole. The row prints now where a prompt stays.
   - `flow_acceptance` on gmktec ended once with exit 101; its log was overwritten by the next run.
+- **A reload of Machines, Jobs can hang in WebKit on a Mac** (agent-38, 2026-12-29, round 60's whole walk; **mac**). One of the twelve reloads in
+  the row `phone.machine-fleet.narrow-reload` (390 px, dark) had no `load` event within 30 s. Afterwards, 20 turns each with the same program:
+  round 60's window 240 of 240 reloads, the longest 52 ms; round 59's 240 of 240, but two reloads of the same page (320 px, light) took 10,065 and
+  10,050 ms, with no request left open and nothing in the hub's log but a replay checkpoint. The cause is not known, and the whole walk had
+  written down no requests. Next: record them on every run of the row, and find what waits ten seconds.
 - **The walk's row `phone.tap.column` guesses a wide phone** (agent-38, WebKit, 2026-12-29). It turns the phone to 844 × 390 and folds out a
   board column (`[data-lane-unfold]`). At 640 × 320 the board shows tabs instead (up to 699 px), so the row times out there; the tab itself
   answers a tap. Only a walk at a size of one's own meets it: pick the column by its tab when there is no fold.
