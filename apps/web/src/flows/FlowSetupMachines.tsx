@@ -28,9 +28,9 @@ export function FlowSetupMachines({ machines, owner, warnings, onDevice }: {
       {warnings.map((warning) => {
         const targets = owner ? machines.filter((machine) => warning.targets.includes(machine.id)) : [];
         return <div key={warning.slot ?? warning.kind} className="flow-replace flex-col" data-flow-machine-warn={warning.kind}>
-          <p role="alert" className="m-0 flex items-start gap-2"><Icon name="warn" className="size-4 flex-none text-danger" />{warning.text}</p>
+          <p role="alert" className="m-0 flex items-start gap-2"><Icon name="warn" className="size-4 flex-none text-danger" /><span className="min-w-0 wrap-anywhere">{warning.text}</span></p>
           {targets.length > 0 && <div className="flex flex-wrap gap-2 ps-6">{targets.map((machine) =>
-            <Button key={machine.id} size="sm" onClick={() => {
+            <Button key={machine.id} size="sm" className="h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere pointer-coarse:min-h-11" onClick={() => {
               setSelected(machine.id);
               rows.current.get(machine.id)?.querySelector('button')?.focus();
             }}>{t('machine-manage-name', { name: visible(machine.name) })}</Button>)}</div>}
