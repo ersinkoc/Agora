@@ -1,1 +1,0 @@
-- New flows start with editable notes and messages in the window's language. Existing flows keep their text. Task details explain when a missing label keeps a To do task out of a flow.

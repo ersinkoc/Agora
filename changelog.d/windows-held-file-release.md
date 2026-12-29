@@ -1,1 +1,0 @@
-- On Windows, a task assigned just as its agent ends is released promptly even when another program briefly holds one of the files. Before, the task could stay assigned for up to a minute.

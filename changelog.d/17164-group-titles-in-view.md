@@ -1,1 +1,0 @@
-- Group titles has moved from Card designs to the Agents list’s View menu, with Off beside the four looks. Colours and more… opens the colour and per-grouping choices.

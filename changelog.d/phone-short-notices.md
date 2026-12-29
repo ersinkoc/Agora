@@ -1,1 +1,0 @@
-- Short notices sit above the phone’s bottom bar or message box, leaving page controls and drafts accessible. If a notice moves a request’s buttons, they briefly wait again before they can answer.

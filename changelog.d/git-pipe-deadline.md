@@ -1,1 +1,0 @@
-- On Windows, a Git comparison or change count no longer waits for a program Git started to close its output after the time or output limit is reached.

@@ -1,1 +1,0 @@
-- On a machine’s own board, the program keeps a flow’s notice to its leader when it closes just as the flow stops or pauses a card, and tries to deliver it after the next start. Previously, the notice could be lost at that moment.

@@ -1,1 +1,0 @@
-- The Flow page keeps the last reported number of tasks taken after Stop. If no count arrived, the page shows only the task limit.

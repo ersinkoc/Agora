@@ -1,2 +1,0 @@
-- In Machines › All, each machine’s row shows its last reported update progress or result, on desktop and phone. A lost connection labels this as the last report, without saying the update stopped. A success message clears after ten minutes; the line also clears when the machine reports a version newer than that update.
-- The opened row and group choices in All stay as you chose them while you visit a machine, another page or change the window’s width. Reloading or closing the window clears these choices.

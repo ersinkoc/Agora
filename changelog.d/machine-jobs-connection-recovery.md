@@ -1,1 +1,0 @@
-- If Jobs cannot load because the connection failed, it shows Retry and tries again when the connection returns, keeping the window and your drafts open. A failed Jobs load no longer claims the program was updated; Reload appears when the window confirms a changed version.

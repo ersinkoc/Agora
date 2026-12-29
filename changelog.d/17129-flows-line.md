@@ -1,1 +1,0 @@
-- Running flows with the same name show the task label or column they take work from. The board’s summary of several flows is shorter on a phone.

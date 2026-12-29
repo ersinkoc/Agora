@@ -1,1 +1,0 @@
-- Agent characters are larger and easier to recognise inside the same avatars. Logos, emoji, state rings and list row heights keep their sizes.

@@ -1,2 +1,0 @@
-- The terminal distinguishes stopped flows from paused ones. Returning or taking back work in a flow no longer promises that it will stay in Backlog, because the flow may give it to an agent again.
-- In task details, **Move to To do** replaces **Give back to the flow** for the same **t** action. Stopping a task’s flow also says that work already given stays with its agent.

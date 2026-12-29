@@ -1,1 +1,0 @@
-- Needs you in the side panel no longer says all is calm while reports wait for your review: it shows how many wait and opens the first. If the connection drops, it keeps the last known count.

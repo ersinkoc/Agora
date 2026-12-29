@@ -1,1 +1,0 @@
-- Stopped flows now say so on their task cards. Task details show recorded actions and the card’s current column.

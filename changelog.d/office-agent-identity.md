@@ -1,1 +1,0 @@
-- When names are shown in Office, each agent’s name has the same logo, character or emoji beside it that it uses elsewhere in the window.
