@@ -6,7 +6,6 @@
   .pair-recent { @apply m-0 grid list-none gap-1 p-0 text-xs text-muted; }
   .pair-window { @apply grid max-w-[24rem] gap-2 rounded-m border border-edge bg-surface-1 p-3; }
   .machines { @apply m-0 grid list-none gap-3 p-0; }
-  .machine { @apply flex flex-wrap items-baseline gap-4 rounded-m border border-edge bg-surface-1 px-4 py-3; }
 }
 @media (pointer: coarse) {
   /* The visible dot stays smaller than its button. Adjacent touch targets meet without overlapping. */

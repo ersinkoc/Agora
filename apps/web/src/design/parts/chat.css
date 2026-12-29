@@ -9,8 +9,6 @@
   ::highlight(chat-find-now) { background-color: var(--accent); color: var(--on-accent); }
   /* The message the reader is on, where its match has no place in the text or the browser marks none. */
   [data-found] { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius-s); }
-  .messages { @apply m-0 grid list-none gap-2 p-0; }
-  .messages li { @apply break-words; }
 }
 @media (pointer: coarse) {
   /* The prompt sits inside three horizontal clips. Leave the sides clipped for the chip strip

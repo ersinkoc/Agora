@@ -1,6 +1,5 @@
 /* Start an agent, and the folder browser it opens. */
 @layer components {
-  .start { @apply flex flex-col gap-3 rounded-m border border-edge bg-surface-1 p-4; }
   /* The start window's three parts (StartAgent.tsx): a title band each, as the Agents list's groups have, a hairline between two, and their
      sections a hairline apart. The step that waits for the folder is muted; the others stand out by the number's tint. */
   .start-col { container: start-col / inline-size; padding: 0 1.25rem 1rem; }
@@ -195,8 +194,6 @@
   .folder-browser__list:focus-visible { outline: none; }
   .folder-browser__list:focus-visible .folder-browser__empty { outline: 2px solid var(--accent); }
   .folder-browser[aria-busy='true'] .folder-browser__list { opacity: 0.6; }
-  .start > label { @apply grid min-w-0 gap-1; }
-  .start input:not([type='checkbox']), .start select { @apply min-w-0 w-full; }
 }
 @media (pointer: coarse) {
   /* The start window's own controls. */

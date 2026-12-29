@@ -106,7 +106,6 @@
   .muted { @apply text-[0.8125rem] text-muted; }
   .link { @apply bg-transparent p-0 text-left text-accent hover:underline; }
   .mono { @apply font-mono break-all select-all; }
-  .stack { @apply grid justify-items-start gap-3; }
   .page p, .page h1, .page h2 { margin: 0; }
 
   .button {
@@ -133,7 +132,6 @@
   .gallery { @apply max-w-5xl; }
   .gallery__row { @apply flex flex-wrap items-center gap-4; }
   .page .terminal-host { height: clamp(320px, 65vh, 720px); @apply border border-line; }
-  .focus { @apply grid gap-4; }
 
   /* The command palette: one overlay (raised surface, the overlay shadow), groups with a quiet heading, a leading icon or the agent's
      avatar per row, its shortcut at the end; the selected row is an accent tint (no outline). Key hints in the footer. */
