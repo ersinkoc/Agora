@@ -6377,6 +6377,7 @@ flow-refused-edge = “{ $key }” cannot go that way with its limit or output
 flow-refused-branch = a check must lead to its “If the check passed”, and only a check may
 flow-refused-unreachable = no step leads to it
 flow-setup-text-refused = The text is not a flow yet
+flow-setup-give-accepted = Step { $n } gives the task to an agent after you accept it. Accepted work is done, so remove that step
 flow-setup-review-off = Review is off for this project, and this flow waits for your Review decision
 
 ## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").
@@ -7085,6 +7086,7 @@ flow-word-held = An agent has the task.
 flow-word-reported = Reported complete.
 flow-word-given_back = Given back by its agent.
 flow-word-sent_to_review = A person sent this task to Review, so the flow asks no agent about it.
+flow-word-review_withdrawn = A person took over this review, so the flow asks no reviewer.
 flow-word-left = The review was left without an answer.
 flow-word-review_accepted = Accepted.
 flow-word-review_returned = Returned for changes.

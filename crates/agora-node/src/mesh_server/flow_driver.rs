@@ -679,6 +679,21 @@ impl MeshServer {
         let mut log = Vec::new();
         // The whole decision under one mesh lock, taken after the board's (the same order): `decide` must stay free of I/O, so this
         // lock is held only for pure work.
+        // t-17137: a review given before the update that marks them gets its mark first, in a step of its own.
+        let review = before.review_task.as_deref().map(agora_core::TaskId::new);
+        let unmarked = review.filter(|id| {
+            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            mesh.flow_review_unmarked(id)
+        });
+        if let Some(review) = unmarked {
+            let mut change = |m: &mut Mesh| {
+                m.flow_marks_review(&review);
+                Ok(())
+            };
+            let change = Some(&mut change as &mut BoardChange<'_>);
+            let written = board.write_flow(&self.mesh, project, before, change);
+            return written.ok().map(|()| Step::Wrote(Vec::new()));
+        }
         let decision = {
             let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             flow_drive::decide(&step, &before, &mesh, &mut new_run_id, &mut log)
@@ -1003,6 +1018,10 @@ impl MeshServer {
                         // The node's own word for a check it did not run; any other refusal says only that it was one.
                         Err(e) => flow_drive::Checked::refused(crate::flow_checks::why_refused(e)),
                     };
+                    let card = rt.task.clone().and_then(|task| {
+                        let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                        mesh.board_task(project, &task).ok()
+                    });
                     flow_drive::check_answered(
                         &mut rt,
                         &flow,
@@ -1010,6 +1029,8 @@ impl MeshServer {
                         kept.expires_at_ms,
                         a.run_id,
                         answer,
+                        card.as_ref(),
+                        super::now_ms(),
                     )
                     .map(|taken| (statement.name, taken))
                 });

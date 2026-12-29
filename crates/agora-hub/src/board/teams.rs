@@ -879,6 +879,22 @@ impl super::Boards {
         };
         let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = g.get_mut(project)?;
+        // t-17137: a review given before the update that marks them gets its mark first, in a step of its own.
+        let review = before
+            .run
+            .review_task
+            .as_deref()
+            .map(agora_core::TaskId::new);
+        if let Some(review) = review.filter(|id| mesh.flow_review_unmarked(id)) {
+            mesh.flow_marks_review(&review);
+            return Some(Stepped::Wrote(Box::new(FlowStepped {
+                events: mesh.take_events(),
+                run: before.run.clone(),
+                notices: Vec::new(),
+                taken: Vec::new(),
+                to_person: Vec::new(),
+            })));
+        }
         let mut run_id = || {
             let mut id = [0u8; 16];
             ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut id)

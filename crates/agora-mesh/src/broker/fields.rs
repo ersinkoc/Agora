@@ -889,6 +889,36 @@ impl Mesh {
         }
     }
 
+    /// t-17137: a review card a flow gives gets the mark of To do with its claim, as the work it reviews has: a person's take-back clears it,
+    /// and an agent that ends or a give that never arrived does not. Unseen while an agent holds the card.
+    pub fn flow_marks_review(&mut self, id: &TaskId) {
+        let todo = agora_protocol::v1::TaskStage::Todo as i32;
+        let Some(row) = self
+            .tasks
+            .get_mut(id)
+            .filter(|row| Self::is_flow_review(row))
+        else {
+            return;
+        };
+        let fields = row.fields.get_or_insert_with(TaskFields::default);
+        if std::mem::replace(&mut fields.stage, todo) != todo {
+            self.emit_task_fields(id);
+        }
+    }
+
+    /// Whether an agent holds the review card `id` of a flow without that mark: it was given before Agora set it.
+    pub fn flow_review_unmarked(&self, id: &TaskId) -> bool {
+        self.tasks.get(id).is_some_and(|row| {
+            Self::is_flow_review(row)
+                && !row.is_archived()
+                && matches!(row.task.state(), TaskState::Claimed(_))
+                && row
+                    .fields
+                    .as_ref()
+                    .is_none_or(|f| f.stage != agora_protocol::v1::TaskStage::Todo as i32)
+        })
+    }
+
     /// ADR-0169 (t-6003 Q9): the actor a flow's move names as the one that gave a card back.
     pub const FLOW_RELEASER: &'static str = "flow";
 
@@ -1006,6 +1036,7 @@ impl Mesh {
         }
         self.task_claim(target, id)?;
         let tid = TaskId::new(id);
+        self.flow_marks_review(&tid);
         let given_back = self.flow_take_given_back(project, id);
         let rec = self
             .tasks

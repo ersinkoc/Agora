@@ -73,6 +73,8 @@ pub enum Unrunnable {
     ReviewOff { step: String },
     /// A `move` to `doing` on a machine's own board: a card is Doing there only by a give (t-6003 Q2).
     MoveDoing { step: String },
+    /// A `give` drawn after the person's Accept: the work is done then, and no board gives a done card (t-17137).
+    GiveAccepted { step: String },
 }
 
 /// Whether `flow` can run on a board with Review on or off. The writer refuses to enable it otherwise.
@@ -106,9 +108,40 @@ pub fn runnable(flow: &Flow, review_on: bool) -> Result<(), Unrunnable> {
     Ok(())
 }
 
-/// [`runnable`] on a machine's own board, which has no To do or Blocked column (t-6003 Q9): there a card is Doing only by a give.
+/// t-17137: the first `give` a run reaches after the person accepted the work, before its next `take`. Not told of the `next` of a `wait`
+/// for `review_decided`, which a returned card takes too. Asked at enable only: a flow in force stands as it did.
+pub fn give_after_accept(flow: &Flow) -> Option<usize> {
+    // Also where the `next` goes once a loop drawn there is used up.
+    let starts = flow.steps.iter().flat_map(|s| {
+        let next = match &s.kind {
+            Kind::Ask {
+                on: AskFor::Review,
+                next,
+                ..
+            } => Some(next),
+            _ => None,
+        };
+        next.into_iter()
+            .flat_map(|e| [Some(e.to), e.exhausted.as_ref().map(|e| e.to)])
+            .flatten()
+    });
+    let seen = reach(flow, starts, |_, kind, _, _| {
+        !matches!(kind, Kind::Take { .. } | Kind::Ask { .. })
+    });
+    flow.steps
+        .iter()
+        .zip(seen)
+        .position(|(s, seen)| seen && matches!(s.kind, Kind::Give { .. }))
+}
+
+/// What a board refuses to enable: [`runnable`], and a card is Doing only by a give, on a machine's own board (t-6003 Q9) and on the hub's.
 pub fn runnable_on_node_board(flow: &Flow, review_on: bool) -> Result<(), Unrunnable> {
     runnable(flow, review_on)?;
+    if let Some(at) = give_after_accept(flow) {
+        return Err(Unrunnable::GiveAccepted {
+            step: flow.steps[at].id.clone(),
+        });
+    }
     match flow.steps.iter().find(|s| {
         matches!(
             s.kind,
@@ -504,6 +537,8 @@ pub enum TaskFact {
     GivenBack,
     /// A review task that is open again with no word: its agent's session ended, or the give never reached it.
     Left,
+    /// A review task its person took from the reviewer, marked done or deleted: they look at the work themselves (t-17137).
+    ReviewWithdrawn,
     /// A person accepted its Review.
     ReviewAccepted,
     /// A person returned its Review.
@@ -601,6 +636,8 @@ pub enum Early {
     Undone(usize),
     /// The review that was out, with the decision: `ReviewAccepted` or `ReviewReturned`. The run waits for it no longer.
     Unreviewed(TaskFact),
+    /// The review that was out: the person took it over (t-17137).
+    Withdrawn,
 }
 
 /// A flow in force, read with what its statement says.
@@ -759,15 +796,22 @@ fn given_back_way(flow: &Flow, mut at: usize) -> Result<Option<&Edge>, ()> {
                 given_back,
                 ..
             }) => return Ok(given_back.as_ref()),
+            // Its `next` is the way drawn for a card given back.
+            Some(Kind::Wait {
+                on: WaitFor::GivenBack,
+                next,
+                ..
+            }) => return Ok(Some(next)),
             _ => return Err(()),
         }
     }
     Err(())
 }
 
-/// Whether a run at step `at` that waits for a report has no way drawn for a card given back: it would set the card aside.
-pub fn no_way_given_back(flow: &Flow, at: usize) -> bool {
-    matches!(given_back_way(flow, at), Ok(None))
+/// Whether a run at step `at` waits for a report with a way drawn for a card given back that gives or moves the card to nobody, a `message` for
+/// one: it is followed whole, also for a card the person takes back, and the card stays theirs (t-17069).
+pub fn only_tells_of_a_give_back(flow: &Flow, at: usize) -> bool {
+    matches!(given_back_way(flow, at), Ok(Some(_))) && !goes_on_taken_back(flow, at)
 }
 
 /// [`goes_on_returned`] for a card the person takes back from its agent, by the way drawn for a card given back.
@@ -942,6 +986,12 @@ impl Runner<'_> {
         }
     }
 
+    /// t-17137: the check the run waits for answered, and the person had returned the work meanwhile: their word decides the way, not the
+    /// check's branch.
+    pub fn returned_while_checked(&self, run: &mut RunState, now_ms: u64) {
+        self.go_to_decision(run, TaskFact::ReviewReturned, now_ms);
+    }
+
     /// t-15675: the give a review task that was left goes back to from the wait `at`: the one give that leads to it. Counted with the
     /// run's loops, under a key no give has an edge for, so an earlier release reads it; `None` once this give was tried
     /// [`REVIEW_RETRIES`] times (another review step of the run is another job, with its own tries), or when several gives lead here.
@@ -1100,6 +1150,7 @@ impl Runner<'_> {
                                     | TaskFact::GivenBack
                                     | TaskFact::Left
                                     | TaskFact::Gone
+                                    | TaskFact::ReviewWithdrawn
                             )
                         )
                         && *on != WaitFor::ReviewDecided
@@ -1107,6 +1158,22 @@ impl Runner<'_> {
                         if let Some(decided) = self.decided_early(run, facts.task) {
                             facts.task = decided;
                             *early = Some(Early::Unreviewed(decided));
+                            self.go_to_decision(run, decided, now_ms);
+                            continue;
+                        }
+                    }
+                    // t-17137: the person looks at the work themselves: nobody else is asked for a review of it.
+                    if fact == Some(TaskFact::ReviewWithdrawn) && *on != WaitFor::ReviewDecided {
+                        *early = Some(Early::Withdrawn);
+                        self.go_to_decision(run, TaskFact::SentToReview, now_ms);
+                        continue;
+                    }
+                    // t-17137: decided, or sent to Review by the person, while the flow waits for a give-back: that comes no more, and
+                    // its time is not waited for.
+                    if *on == WaitFor::GivenBack && run.given_to == Holder::Task {
+                        if let Some(decided) = self.decided_early(run, facts.task).filter(|d| {
+                            *d != TaskFact::ReviewReturned || facts.task == TaskFact::ReviewReturned
+                        }) {
                             self.go_to_decision(run, decided, now_ms);
                             continue;
                         }
@@ -1924,6 +1991,7 @@ next = "tests-passed"
         match early? {
             Early::Undone(step) => flow.steps.get(step).map(|s| s.id.as_str()),
             Early::Unreviewed(_) => None,
+            Early::Withdrawn => None,
         }
     }
 
@@ -2095,20 +2163,24 @@ next = "tests-passed"
         let dev = include_str!("../../../manifests/flows/dev-review.toml");
         let wait = "id = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\n";
         assert_eq!(dev.matches(wait).count(), 1, "{dev}");
-        for (edge, no_way, goes_on) in [
-            ("", true, false),
+        for (edge, only_told, goes_on) in [
+            ("", false, false),
             (
                 "given_back = { to = \"give-developer\", max = 2 }\n",
                 false,
                 true,
             ),
-            ("given_back = \"tell-leader\"\n", false, false),
-            ("given_back = \"take\"\n", false, false),
+            ("given_back = \"tell-leader\"\n", true, false),
+            ("given_back = \"take\"\n", true, false),
         ] {
             let flow = parse(dev.replace(wait, &format!("{wait}{edge}")).as_bytes()).unwrap();
             for step in ["give-developer", "wait-developer"] {
                 let at = flow.steps.iter().position(|s| s.id == step).unwrap();
-                assert_eq!(no_way_given_back(&flow, at), no_way, "{step}: {edge}");
+                assert_eq!(
+                    only_tells_of_a_give_back(&flow, at),
+                    only_told,
+                    "{step}: {edge}"
+                );
                 assert_eq!(goes_on_taken_back(&flow, at), goes_on, "{step}: {edge}");
             }
         }

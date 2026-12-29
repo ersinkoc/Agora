@@ -64,7 +64,8 @@ stands before the `check` (t-15905).
 
 **The person may decide before the flow asks.** An Accept or a Return of the work that comes before the run reaches its `ask` stands: the
 run gives and checks nothing more, goes to the next step ahead that waits for that decision and takes its way there, or ends when there is
-none. The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675). The same holds while the
+none. A Return that comes while a check is out decides the way too, whatever the check answers, and a decision is read at once by a `wait` for
+`given_back`, also one with `seconds` (t-17137). The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675). The same holds while the
 work's review is still out: the run goes on in the same pass and does not wait for the reviewer (t-15781). An agent that already works on
 the review keeps that card; its later report takes the person's decision and its later no moves nothing. On a machine's own board a give
 of the review that is not typed yet is taken back; on a shared board a give already carried to its machine stays with its agent. A review
@@ -74,9 +75,11 @@ with a reason on returned work stays for the give that sends the work back, whic
 **A card the person returns or takes back is in the Backlog** (ADR-0163, t-17069), also one a flow took from To do, and no flow takes it
 until the person puts it in To do. One case stays as it was: a flow that has the card in hand and draws a way for returned work (the
 `returned` edge of its `ask`, or the `next` of its `wait` for `review_decided`), or for a card given back (the `given_back` edge of its
-`wait` for `reported`) when the person takes it back, that gives or moves the card before the next `take`. That run goes on with the card,
+`wait` for `reported`, or the `next` of its `wait` for `given_back`) when the person takes it back, that gives or moves the card before the next `take`. That run goes on with the card,
 which stands in To do until then, also while the flow is stopped. A give the board takes back by itself, because it never reached its agent,
-leaves its card in To do.
+leaves its card in To do. So an open card that a flow took from To do and that stands there no more is the person's, at whatever step the run is
+(t-17137): the run ends, and a failed check, a time that ran out or a way drawn for something else gives it to nobody. A way that only tells of
+it (a `message`) is followed whole first, each step of it, and the card stays in the Backlog.
 
 A **back edge** points at the step itself or an earlier one in `steps`, other than a `take`. An edge to a `take` step ends the task's run
 and takes the next task; it is not a loop. Every other edge must point at a later step. A flow whose steps cannot all be reached from the
@@ -190,6 +193,9 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
   back with nowhere set to go, give it back with the reason `blocked` (by `flow`) and tell the leader. A card the flow blocked is
   therefore not taken again by `take todo`, nor by `take blocked` (that takes the cards an agent gave back, never the flow's own park: t-7128, a flow that took from Blocked looped on a card the agent kept giving back); the person returns it, by moving it to To do, also when it stands there already (t-15815): that clears the reason, and the flow takes the card as a new one. A review card keeps its reviewer's reason. A person's take-back clears the reason too.
 - `move` to `doing` is refused at enable: a card is Doing there only by a give.
+- A `give` drawn after the person's Accept, before the next `take`, is refused at enable (t-17137): accepted work is done, and no board gives
+  a done card. Setting up a flow names the step. A flow in force that has one stands as before: it pauses there (refused).
+  Once stopped it cannot be enabled again, and a change of it cannot be signed, until that step is gone.
 - A card in Review or Done is the person's: a `move` of one pauses its run (refused). The Blocked of a used-up loop, or of a review nobody
   finished, leaves such a card where it is, tells the leader why and ends the run (t-15675).
 - **A review its agent left** (its session ended, or the give never reached it: the review card is open again with no reason) goes to an agent
@@ -211,7 +217,13 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
     that held the card hears it as it does a Take back: by a fixed notice on both boards (best effort on a shared board: a machine that is
     not connected gets none, and a flow's own take-back sends nothing).
   - *Mark done* ends the run, and so does deleting the card. The leader is told nothing.
-  - A card the person opens again from Done while its check or its reviewer is out is read as one they returned.
+  - A card the person opens again from Done while its check or its reviewer is out: put in the Backlog it is theirs and the run ends; put in
+    To do it is read as one they returned.
+  - *The flow's review card*: when the person takes it back from its reviewer, marks it done or deletes it, they look at the work themselves.
+    No reviewer is asked again, the leader is told, and the run goes to the next step ahead that waits for the person's decision, or ends
+    when there is none; the work stays in Review. The history says `review_withdrawn`. The board tells a take-back from a review its agent
+    left by To do, which a flow's give sets on the review card with the claim (unseen while an agent holds it). So a review its agent left
+    without a word stands in To do, not in the Backlog, until the flow gives it again; no flow takes a review card from there.
   - A change of the title, the text or the labels moves no run: a give not made yet carries the new text, and labels are read only by `take`.
 
 **A flow that stands still says so** (t-15681, both boards, `crates/agora-mesh/src/flow_stand.rs`). A run paused for anything but the

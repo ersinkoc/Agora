@@ -2403,6 +2403,10 @@ impl Hub {
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(run_id, (project.to_string(), kept_answer.clone()));
         };
+        let card = run
+            .task
+            .clone()
+            .and_then(|task| self.boards.board_task(project, &task).ok());
         let Some(taken) = agora_mesh::flow_drive::check_answered(
             &mut run,
             &flow,
@@ -2410,6 +2414,8 @@ impl Hub {
             kept.expires_at_ms,
             run_id,
             answer,
+            card.as_ref(),
+            now_ms,
         ) else {
             crate::log_line!("flow: {project}: a check's answer no run waits on, dropped");
             return;

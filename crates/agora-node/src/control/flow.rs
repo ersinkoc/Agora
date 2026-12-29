@@ -5144,10 +5144,17 @@ next = "take"
         let stands = || n.mesh.flow_gives_now(P, &sha, &first, "a").is_some();
         assert!(stands());
         n.mesh
-            .board_change_for_test(P, |m| {
-                m.review_decide(P, &task, 1, "dev-1", false, now + 2500)
-                    .map_err(|_| invalid("task"))
-            })
+            .local_review_decide(
+                &v1::LocalTaskReviewDecide {
+                    project_id: P.into(),
+                    task_id: task.clone(),
+                    report_revision: 1,
+                    decision: v1::TaskReviewDecision::Return as i32,
+                    authorization: None,
+                },
+                "dev-1",
+                now + 2500,
+            )
             .unwrap();
         n.mesh.drive_flows(now + 3000, &mut cache);
         assert!(!stands(), "an untyped give of it is taken back");
@@ -5729,6 +5736,137 @@ next = "take"
                 ),
                 ("", true, 0),
                 "{line}"
+            );
+        }
+    }
+
+    /// t-17137: on a machine's own board too, a review card the person takes back from its reviewer is given to nobody again, and the leader
+    /// is told once. This flow waits for no word of the person's, so its run ends.
+    #[test]
+    fn a_review_card_taken_back_is_given_to_nobody_again() {
+        let (n, _gives) = reviewing_on(led("flow-review-over"), reviewer_a(), REVIEWED);
+        let now = crate::grants::now_ms();
+        let (task, mut cache) = work_reported(&n, now);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+        assert_eq!(holder(&n, &review).as_deref(), Some("a"));
+        let claim = n.mesh.claim_revision_of(P, &review).unwrap().unwrap();
+        n.mesh.take_back_bound(P, &review, claim).unwrap();
+        for pass in [3, 60, 200] {
+            n.mesh.drive_flows(now + pass * 1000, &mut cache);
+        }
+        assert_eq!(holder(&n, &review), None);
+        assert_eq!(stored_flow(&n)["run"], serde_json::Value::Null);
+        assert_eq!(
+            task_of(&n, &task).status,
+            agora_mesh::broker::TaskStatus::Review
+        );
+        let told = flow_notices(&n, "a");
+        let told = told
+            .iter()
+            .filter(|n| format!("{n:?}").contains("The person took over the review"));
+        assert_eq!(told.count(), 1);
+    }
+
+    /// t-17137, on a machine's own board: a review its agent held when the machine was updated gets its mark at the flow's first pass, so an
+    /// agent that ends without a word is not read as a person who took the review over.
+    #[test]
+    fn a_review_given_before_the_update_is_not_read_as_taken_over() {
+        let (n, _gives) = reviewing_on(led("flow-review-unmarked"), reviewer_a(), REVIEWED);
+        let now = crate::grants::now_ms();
+        let (_, mut cache) = work_reported(&n, now);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+        let id = agora_core::TaskId::new(review.as_str());
+        let marked = || task_of(&n, &review).fields.unwrap().stage == v1::TaskStage::Todo as i32;
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.to_backlog(&id);
+                Ok(())
+            })
+            .unwrap();
+        assert!(!marked());
+        n.mesh.drive_flows(now + 3000, &mut cache);
+        assert!(marked());
+        n.mesh
+            .board_change_for_test(P, |m| {
+                assert!(m.task_release(&AgentId::new("a"), &review));
+                Ok(())
+            })
+            .unwrap();
+        for pass in [4, 30, 60] {
+            n.mesh.drive_flows(now + pass * 1000, &mut cache);
+        }
+        assert_eq!(holder(&n, &review).as_deref(), Some("a"), "given again");
+        let told = flow_notices(&n, "a");
+        assert!(!format!("{told:?}").contains("took over"), "{told:?}");
+    }
+
+    /// t-17137, on a machine's own board: a way that only tells of a take-back or a Return is followed whole, and the card is in the Backlog
+    /// for the person.
+    #[test]
+    fn a_way_that_only_tells_of_it_is_followed_and_the_card_stays_the_persons() {
+        let told_of = PINNED
+            .replace("next = \"tell-leader\"", "next = \"mine\"\ngiven_back = \"say\"")
+            + "\n[[steps]]\nid = \"mine\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"tell-leader\"\nreturned = \"say\"\n\n\
+               [[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"It came back.\"\nnext = \"take\"\n";
+        for returned in [false, true] {
+            let n = led(&format!("flow-only-told-{returned}"));
+            guarded(&n);
+            n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
+                .unwrap();
+            let enable = signed(
+                &n.owner,
+                "dev-1",
+                told_of.clone().into(),
+                vec![role("developer", v1::TeamRole::Developer)],
+                2,
+                |s| {
+                    s.name = "lead-dev".into();
+                    s.expires_at_ms = s.issued_at_ms + 8 * 60 * 60 * 1000;
+                },
+            );
+            info(&n, enable).unwrap();
+            n.mesh
+                .set_flow_gives(Arc::new(ClaimFirst::default()) as Arc<_>);
+            let now = crate::grants::now_ms();
+            let task = agent_task(&n, "work");
+            put_in_to_do(&n, &task);
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(now, &mut cache);
+            assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+            n.mesh.drive_flows(now + 1000, &mut cache);
+            if returned {
+                report(&n, &task);
+                n.mesh.drive_flows(now + 2000, &mut cache);
+                let decide = v1::LocalTaskReviewDecide {
+                    project_id: P.into(),
+                    task_id: task.clone(),
+                    report_revision: 1,
+                    decision: v1::TaskReviewDecision::Return as i32,
+                    authorization: None,
+                };
+                n.mesh
+                    .local_review_decide(&decide, "dev-1", now + 2500)
+                    .unwrap();
+            } else {
+                let claim = n.mesh.claim_revision_of(P, &task).unwrap().unwrap();
+                n.mesh.take_back_bound(P, &task, claim).unwrap();
+            }
+            for pass in [3, 4, 5, 60] {
+                n.mesh.drive_flows(now + pass * 1000, &mut cache);
+            }
+            let told = flow_notices(&n, "a");
+            let times = told.iter().filter(|b| b.contains("It came back.")).count();
+            assert_eq!(times, 1, "{returned}: {told:?}");
+            assert_eq!(holder(&n, &task), None, "{returned}");
+            assert_eq!(task_of(&n, &task).fields.unwrap().stage, 0, "{returned}");
+            assert_eq!(
+                stored_flow(&n)["run"],
+                serde_json::Value::Null,
+                "{returned}"
             );
         }
     }

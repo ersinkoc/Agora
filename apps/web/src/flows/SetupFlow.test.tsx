@@ -461,6 +461,25 @@ describe('Set up a flow (t-6005)', () => {
     await act(async () => { resolveEnable(); });
   });
 
+  it('keeps Start off and names the step when a flow gives the task after you accept it (t-17137)', () => {
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
+    const enable = vi.fn(async () => undefined);
+    mount({ ...fixedFlowSource('p', AT), team: () => team, review: () => true, enable });
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    const steps = (last: string, returned = '') => `format = 1\nname = "x"\nslots = ["developer"]\n
+[[steps]]\nid = "take"\nkind = "take"\nnext = "give"\n
+[[steps]]\nid = "give"\nkind = "give"\nslot = "developer"\nnext = "wait"\n
+[[steps]]\nid = "wait"\nkind = "wait"\nfor = "reported"\nnext = "ask"\n
+[[steps]]\nid = "ask"\nkind = "ask"\nfor = "review"\nnext = "${last}"\n${returned}
+[[steps]]\nid = "after"\nkind = "give"\nslot = "developer"\nnext = "end"\n
+[[steps]]\nid = "end"\nkind = "wait"\nfor = "reported"\nnext = "take"\n`;
+    const box = () => q<HTMLTextAreaElement>('[data-flow-text]')!;
+    setText(box(), steps('after'));
+    expect(q('[data-flow-setup-reason]')?.textContent).toBe('Step 5 gives the task to an agent after you accept it. Accepted work is done, so remove that step');
+    setText(box(), steps('take', 'returned = "after"\n'));
+    expect(q('[data-flow-setup-reason]')?.textContent ?? '').not.toContain('after you accept it');
+  });
+
   it('keeps Start off, saying why, while a flow that waits for a Review decision is set up on a board without Review (t-6476)', () => {
     const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
     mount({ ...fixedFlowSource('p', AT), team: () => team, review: () => false });

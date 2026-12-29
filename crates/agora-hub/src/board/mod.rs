@@ -2466,6 +2466,16 @@ impl Boards {
         mesh.take_events()
     }
 
+    /// t-17137: the claim of a flow's give marks a review card ([`Mesh::flow_marks_review`]).
+    pub(crate) fn flow_marks_review(&self, project: &str, task: &str) -> Vec<Body> {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mesh) = boards.get_mut(project) else {
+            return Vec::new();
+        };
+        mesh.flow_marks_review(&TaskId::new(task));
+        mesh.take_events()
+    }
+
     pub(crate) fn take_back(
         &self,
         project: &str,

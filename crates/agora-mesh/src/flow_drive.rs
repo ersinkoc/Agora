@@ -36,6 +36,9 @@ const REVIEW_BACK_NOTICE: &str =
 /// t-15681: the agent that held the flow's task handed it to one the flow would not have given it to: the flow is not its task's any more.
 const HANDED_ON_NOTICE: &str =
     "This task was handed to an agent outside the flow, so the flow stopped working on it. Nothing it still had to do will happen by itself: ";
+/// t-17137: the person took the flow's review card back, marked it done or deleted it.
+const REVIEW_WITHDRAWN_NOTICE: &str =
+    "The person took over the review of this task, so the flow asks no reviewer for it. The work waits for the person's own decision: ";
 /// t-15713: the owner confirmed the flow with fresh pins that do not name the agent of this task.
 const NOT_CONFIRMED_NOTICE: &str =
     "The flow was confirmed without the agent that has this task, so the flow stopped working on it. It stays with its agent: ";
@@ -509,7 +512,9 @@ impl Checked {
 /// Takes the answer to the check `run_id` into `rt`'s run, only while the flow runs and its run waits on that check, unpaused. A check
 /// that ran moves the run along its branch, with the history entry of the check (`passed` or `failed`); a refused one pauses the run
 /// (refused), and a lost one pauses it as a restart does ([`agora_core::flow_run::Pause::CheckLost`]). `None` when nothing waits on
-/// it (the answer is dropped); else the history to record with the run, the same for a machine's own board and the hub's.
+/// it (the answer is dropped); else the history to record with the run, the same for a machine's own board and the hub's. `card` is the
+/// run's card now: a person's Return since the check was sent decides the way, not the answer (t-17137).
+#[allow(clippy::too_many_arguments)]
 pub fn check_answered(
     rt: &mut FlowRuntime,
     flow: &Flow,
@@ -517,13 +522,22 @@ pub fn check_answered(
     expires_at_ms: u64,
     run_id: [u8; 16],
     answer: Checked,
+    card: Option<&crate::broker::TaskEntry>,
+    now_ms: u64,
 ) -> Option<Vec<Taken>> {
     if !waits_on_check(rt) {
         return None;
     }
     let task = rt.task.clone()?;
     let run = rt.run.as_mut()?;
-    if !matches!(run.phase, Phase::CheckSent { run_id: sent, .. } if sent == run_id) {
+    let Phase::CheckSent {
+        run_id: sent,
+        at_ms,
+    } = run.phase
+    else {
+        return None;
+    };
+    if sent != run_id {
         return None;
     }
     match answer {
@@ -545,6 +559,10 @@ pub fn check_answered(
                 },
                 went_back: run.loop_count,
             };
+            if card.is_some_and(|card| returned_at(card, at_ms)) {
+                runner.returned_while_checked(run, now_ms);
+                return Some(vec![entry]);
+            }
             runner
                 .check_result(run, run_id, outcome, tail, &mut rt.used)
                 .then(|| vec![entry])
@@ -852,15 +870,29 @@ pub fn ready_review(mesh: &Mesh, project: &str, review: &str, task: &str) -> boo
 /// t-15675: whether the open card `task` was returned by the person at `since_ms` or later (when the run's wait for its report began), and
 /// not given back: a report returned in an earlier round of the run says nothing of this one.
 fn returned_since(mesh: &Mesh, project: &str, task: &str, since_ms: u64) -> bool {
-    mesh.board_task(project, task).is_ok_and(|e| {
-        e.status == TaskStatus::Open
-            && e.fields
-                .as_ref()
-                .is_none_or(|f| f.release_reason.is_empty())
-            && e.review.as_ref().is_some_and(|r| {
-                r.metadata.state() == v1::TaskReviewState::Returned
-                    && r.metadata.decided_at_ms >= since_ms
-            })
+    mesh.board_task(project, task)
+        .is_ok_and(|e| returned_at(&e, since_ms))
+}
+
+fn returned_at(card: &crate::broker::TaskEntry, since_ms: u64) -> bool {
+    card.status == TaskStatus::Open
+        && card
+            .fields
+            .as_ref()
+            .is_none_or(|f| f.release_reason.is_empty())
+        && card.review.as_ref().is_some_and(|r| {
+            r.metadata.state() == v1::TaskReviewState::Returned
+                && r.metadata.decided_at_ms >= since_ms
+        })
+}
+
+/// t-17137: whether the person took over the flow's review card `review` that an agent of the flow had: took it back (which clears the To
+/// do a flow's give sets on it, [`Mesh::flow_marks_review`]), marked it done or deleted it.
+fn review_withdrawn(mesh: &Mesh, project: &str, review: &str) -> bool {
+    mesh.board_task(project, review).is_ok_and(|e| {
+        e.fields.as_ref().is_some_and(|f| f.archived)
+            || (e.status == TaskStatus::Done && e.owner.is_none())
+            || (left_without_a_word(mesh, project, review) && put_back(mesh, project, review))
     })
 }
 
@@ -1225,21 +1257,24 @@ fn decide_step(
                         work = TaskFact::ReviewReturned;
                     }
                 }
-                // t-16103: a card that waits open for its give, and that the person took out of To do meanwhile, is theirs. So is the
-                // one they took back from its agent (t-17069): that clears To do, and a give that never arrived does not. A way the flow
-                // draws for a card given back is still gone.
-                let at_give = run.phase == Phase::At
-                    && matches!(
-                        flow.steps.get(run.step).map(|s| &s.kind),
-                        Some(Kind::Give { .. })
-                    );
-                let took_back = run.given_to == Holder::Task
-                    && work == TaskFact::GivenBack
-                    && agora_core::flow_run::no_way_given_back(flow, run.step);
-                // t-17069: at a give past the report an open card is one the person returned, which leaves To do too. A return is told
-                // apart above for a card the run gave.
-                let taken_out = ((at_give && !runner.past_report(run.step)) || took_back)
-                    && took_from_to_do(flow, &rt.used)
+                // An open card that a flow took from To do and that stands there no more is the person's: they took it back, returned it or
+                // moved it (t-16033, t-16103, t-17069), and where the flow draws a way for that, the card stayed in To do. t-17137: so at
+                // every step that does something with the card. A way that only tells of it, for a Return or a take-back, is followed whole.
+                let step = flow.steps.get(run.step).map(|s| &s.kind);
+                let at = run.phase == Phase::At;
+                let read_as_returned = !agora_core::flow_run::goes_on_returned(flow, run.step)
+                    && returned_since(mesh, project, &task, 0)
+                    && (work == TaskFact::ReviewReturned
+                        || runner.past_report(run.step) && !runner.sent_back_here(&run));
+                let only_told = (at
+                    && matches!(step, Some(Kind::Message { .. } | Kind::Branch { .. })))
+                    || (run.given_to == Holder::Task
+                        && work == TaskFact::GivenBack
+                        && !(at && matches!(step, Some(Kind::Give { .. })))
+                        && agora_core::flow_run::only_tells_of_a_give_back(flow, run.step));
+                let taken_out = took_from_to_do(flow, &rt.used)
+                    && !read_as_returned
+                    && !only_told
                     && left_without_a_word(mesh, project, &task)
                     && put_back(mesh, project, &task);
                 if taken_out || (elsewhere && run.given_to == Holder::Task) {
@@ -1251,6 +1286,18 @@ fn decide_step(
                     review: rt.review_task.as_deref().map(|r| {
                         if elsewhere && run.given_to == Holder::Review {
                             return TaskFact::Gone;
+                        }
+                        // Not of one that waits at its give: that card is open because nobody has it yet.
+                        let waits = run.phase == Phase::At
+                            && matches!(
+                                flow.steps.get(run.step).map(|s| &s.kind),
+                                Some(Kind::Give { .. })
+                            );
+                        if run.given_to == Holder::Review
+                            && !waits
+                            && review_withdrawn(mesh, project, r)
+                        {
+                            return TaskFact::ReviewWithdrawn;
                         }
                         match fact_of(mesh, project, r, given, false, false) {
                             TaskFact::GivenBack if left_without_a_word(mesh, project, r) => {
@@ -1292,13 +1339,21 @@ fn decide_step(
                     rt.review_task = None;
                 }
             }
+            let withdrawn = (early == Some(Early::Withdrawn)).then_some(TaskFact::ReviewWithdrawn);
+            if withdrawn.is_some() {
+                notices = leader_notices(s, &task, format!("{REVIEW_WITHDRAWN_NOTICE}{task}"));
+                rt.review_task = None;
+            }
             // The step the run left by a board fact on its way (one record for the edges it followed in this pass).
             // A decision on work under review is said also when it ends the run: the flow did not wait for the reviewer.
-            if decided.is_some() || (run.step != at && !matches!(action, Action::End(_))) {
+            if decided.or(withdrawn).is_some()
+                || (run.step != at && !matches!(action, Action::End(_)))
+            {
                 taken.push(Taken {
                     task: task.clone(),
                     step_id: step_id.clone(),
                     why: decided
+                        .or(withdrawn)
                         .or(facts.review.filter(|_| reviewed))
                         .unwrap_or(facts.task)
                         .into(),

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { runPhrase, type Flow } from './flow';
 import { checksByHolder } from './flowCheckHolders';
+import { giveAfterAccept } from './flowPaths';
 import { readFlow } from './flowRead';
 import { writeFlow } from './flowWrite';
 
@@ -40,4 +41,15 @@ it('warns about check permissions after a second Take starts a new card', () => 
     { id: 'branch-b', kind: 'branch', ifTrue: { to: 0 }, ifFalse: { to: 4 } },
   ] });
   expect([...checksByHolder(flow)]).toEqual([['alpha', [3]], ['beta', [7]]]);
+});
+
+// person_table.rs has this flow too: the window and the board refuse the same ones (t-17137).
+it('finds a give after the Accept also where a loop drawn there is used up', () => {
+  const flow = checked({ name: 'f', slots: ['d'], steps: [
+    { id: 'take', kind: 'take', column: 'todo', next: { to: 1 } },
+    { id: 'msg', kind: 'message', to: { leader: true }, text: 'x', next: { to: 2 } },
+    { id: 'ask', kind: 'ask', on: 'review', next: { to: 1, max: 1, exhausted: { to: 3 } } },
+    { id: 'give', kind: 'give', slot: 'd', next: { to: 0 } },
+  ] });
+  expect(giveAfterAccept(flow)).toBe(3);
 });

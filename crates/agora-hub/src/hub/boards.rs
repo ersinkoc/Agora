@@ -1382,6 +1382,7 @@ impl Hub {
                         .filter(|_| by_flow)
                         .map(|id| id.as_str().to_owned())
                 });
+                events.append(&mut self.boards.flow_marks_review(project, task));
                 let (reason, mut cleared) = self.boards.flow_take_given_back(project, task);
                 given_back = reason;
                 events.append(&mut cleared);

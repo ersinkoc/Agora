@@ -1227,6 +1227,7 @@ tui-flow-word-held = Kart bir ajandaydı.
 tui-flow-word-reported = Ajan işi tamamladığını bildirdi.
 tui-flow-word-given_back = Ajan kartı geri verdi.
 tui-flow-word-sent_to_review = Görevi bir kişi İnceleme’ye gönderdi; akış bu iş için hiçbir ajana sormaz.
+tui-flow-word-review_withdrawn = İncelemeyi bir kişi üstlendi; akış denetçiye sormaz.
 tui-flow-word-left = İnceleme yanıtsız kaldı.
 tui-flow-word-review_accepted = İş kabul edildi.
 tui-flow-word-review_returned = İş düzeltme için geri gönderildi.

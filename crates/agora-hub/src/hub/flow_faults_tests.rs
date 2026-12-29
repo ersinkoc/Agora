@@ -3701,3 +3701,247 @@ fn a_card_the_person_sent_to_review_is_never_checked_in_an_agents_folder() {
     assert_eq!(s.status(&task), TaskStatus::Review);
     s.end();
 }
+
+/// The agent that has `task` reports it, and the flow's review of it is given to the other one: who holds it, and its card.
+fn reviewer_given(s: &mut Stand, task: &str) -> (String, String, String) {
+    let author = s.run().given_agent.unwrap();
+    let (node, agent) = author.split_once('/').unwrap();
+    let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+    assert!(done(&s.call(node, agent, "task_complete", &report)));
+    let mut held = None;
+    for at in 2..12 {
+        s.drive(at * 1_000);
+        let Some((node, d)) = s.sent().0.pop() else {
+            continue;
+        };
+        let before = s.run();
+        let claim = format!(r#"{{"task_id":"{}"}}"#, d.task_id);
+        let a = s.call_with(&node, &d.agent_id, "task_claim", &claim, &d.dispatch_ref);
+        let answer = if done(&a) {
+            GiveAnswer::Done
+        } else {
+            GiveAnswer::Refused(ErrorCode::TaskReviewerIsAuthor, String::new())
+        };
+        let now = s.now + at * 1_000;
+        s.hub
+            .flow_give_answered("p", &d.dispatch_ref, &before, answer, now);
+        if done(&a) {
+            held = Some((node, d.agent_id, d.task_id));
+            break;
+        }
+    }
+    held.expect("a review was given")
+}
+
+/// t-17137: the person takes the flow's review card from its reviewer, or marks it done: they look at the work themselves. No reviewer is asked
+/// again, also after the hub started anew in between; the leader is told once, the work waits in Review, and the person's Accept goes the
+/// way of the `ask`.
+#[test]
+fn a_review_card_the_person_takes_over_is_given_to_nobody() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"mine\"\n\n\
+         [[steps]]\nid = \"mine\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n"
+    );
+    for (way, restart) in [("back", false), ("back", true), ("done", false)] {
+        let what = format!("{way} {restart}");
+        let mut s = Stand::new(&format!("over-{way}-{restart}"), &rest, both, true);
+        s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        let task = s.claimed();
+        s.drive(1_000);
+        let (.., card) = reviewer_given(&mut s, &task);
+        s.drive(20_000);
+        if restart {
+            again(&mut s, None);
+        }
+        posts(&mut s);
+        let claim_revision = claim_of(&s, &card);
+        if way == "back" {
+            let take = v::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: card.clone(),
+                claim_revision,
+                ..Default::default()
+            };
+            s.hub.task_take_back("owner", &take, s.now).unwrap();
+        } else {
+            let finish = v::BoardTaskFinish {
+                task_id: card.clone(),
+                target: v::TaskFinishTarget::Done as i32,
+                claim_revision,
+                ..Default::default()
+            };
+            board_edit(&s, v::board_edit::Edit::Finish(finish));
+        }
+        for at in [21_000, 60_000, 200_000] {
+            s.drive(at);
+        }
+        let (gives, _) = s.sent();
+        assert!(gives.is_empty(), "{what}: given to {}", gives[0].1.agent_id);
+        let run = s.run();
+        assert_eq!(run.review_task, None, "{what}");
+        assert_eq!(run.task.as_deref(), Some(task.as_str()), "{what}");
+        assert_eq!(
+            run.run.map(|r| (r.step, r.paused)),
+            Some((5, None)),
+            "{what}"
+        );
+        assert_eq!(s.status(&task), TaskStatus::Review, "{what}");
+        review(&s, &task, v::TaskReviewDecision::Accept);
+        s.drive(201_000);
+        assert_eq!((s.run().task, s.run().run), (None, None), "{what}");
+        assert_eq!(s.status(&task), TaskStatus::Done, "{what}");
+        s.end();
+    }
+}
+
+/// t-17137: the person returns the work while its check is out, and the check fails: their word decides. With a way drawn for returned work the
+/// card goes along that one, not to where a failed check leads; without one it is theirs.
+#[test]
+fn a_return_while_the_check_is_out_goes_before_the_checks_answer() {
+    use agora_mesh::flow_drive::Checked;
+    for drawn in [true, false] {
+        let returned = if drawn {
+            "returned = { to = \"give\", max = 2, note = \"The person returned it.\" }\n"
+        } else {
+            ""
+        };
+        let rest = format!(
+            "{HOLD}tests\"\n\n[[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\nnext = \"passed\"\n\n\
+             [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"mine\"\n\
+             if_false = {{ to = \"give\", max = 2, note = \"The check failed.\" }}\n\n\
+             [[steps]]\nid = \"mine\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n{returned}"
+        );
+        let mut s = Stand::new(&format!("return-checked-{drawn}"), &rest, D2, true);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.claimed();
+        s.drive(1_000);
+        let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+        assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+        s.drive(2_000);
+        let (_, checks) = s.sent();
+        assert_eq!(checks.len(), 1, "the check is out");
+        let id = checks[0].run_id.clone().try_into().unwrap();
+        s.now += 2_500;
+        review(&s, &card, v::TaskReviewDecision::Return);
+        s.hub.check_came_back(&id);
+        let failed = Checked::Ran {
+            outcome: false,
+            tail: None,
+        };
+        s.hub.flow_check_answered("p", id, failed, s.now + 500);
+        s.drive(1_500);
+        let (gives, _) = s.sent();
+        if drawn {
+            assert_eq!(gives.len(), 1, "{:?}", s.run());
+            let (node, d) = &gives[0];
+            let args = format!(r#"{{"task_id":"{card}"}}"#);
+            let a = s.call_with(node, &d.agent_id, "task_claim", &args, &d.dispatch_ref);
+            let said = format!("{a:?}");
+            assert!(said.contains("The person returned it."), "{said}");
+            assert!(!said.contains("The check failed."), "{said}");
+        } else {
+            assert!(gives.is_empty(), "given to {}", gives[0].1.agent_id);
+            assert_eq!((s.run().task, s.run().run), (None, None));
+            assert_eq!(s.status(&card), TaskStatus::Open);
+        }
+        s.end();
+    }
+}
+
+/// t-17137: on the shared board a way that only tells of a take-back or a Return is followed whole: the leader hears of it once, the card is in
+/// the Backlog for the person, and no flow gives it.
+#[test]
+fn a_way_that_only_tells_of_it_is_followed_and_the_card_stays_the_persons() {
+    let rest = format!(
+        "{HOLD}mine\"\ngiven_back = \"say\"\n\n\
+         [[steps]]\nid = \"mine\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = \"say\"\n\n\
+         [[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"It came back.\"\nnext = \"take\"\n"
+    );
+    for returned in [false, true] {
+        let mut s = Stand::new(&format!("only-told-{returned}"), &rest, D2, true);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), card);
+        s.drive(1_000);
+        if returned {
+            let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+            assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+            s.drive(2_000);
+            posts(&mut s);
+            review(&s, &card, v::TaskReviewDecision::Return);
+        } else {
+            posts(&mut s);
+            let take = v::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: card.clone(),
+                claim_revision: claim_of(&s, &card),
+                ..Default::default()
+            };
+            s.hub.task_take_back("owner", &take, s.now).unwrap();
+        }
+        let mut told = 0;
+        for at in [3_000, 4_000, 5_000, 60_000] {
+            s.drive(at);
+            let now = s.now + at;
+            let sends = s.hub.take_notice_sends();
+            told += sends
+                .iter()
+                .filter(|n| format!("{:?}", n.owed).contains("It came back."))
+                .count();
+            for send in sends {
+                s.hub
+                    .flow_notice_answered(send.owed, Some(&said(Ok(()))), now);
+            }
+        }
+        assert_eq!(told, 1, "{returned}");
+        assert!(s.sent().0.is_empty(), "{returned}: given to nobody");
+        let row = s.hub.boards.board_task("p", &card).unwrap();
+        assert_eq!(row.status, TaskStatus::Open, "{returned}");
+        assert_eq!(row.fields.unwrap().stage, 0, "{returned}: in the Backlog");
+        assert_eq!((s.run().task, s.run().run), (None, None), "{returned}");
+        s.end();
+    }
+}
+
+/// t-17137: a review its agent held when the hub was updated has no mark of To do yet. The flow's first pass sets it, so an agent that ends
+/// without a word is not read as a person who took the review over: it is given again.
+#[test]
+fn a_review_given_before_the_update_is_not_read_as_taken_over() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    let mut s = Stand::new("unmarked", &rest, both, true);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    let (node, agent, card) = reviewer_given(&mut s, &task);
+    s.hub.boards.to_backlog("p", &card);
+    s.drive(20_000);
+    let stage = |s: &Stand| {
+        let row = s.hub.boards.board_task("p", &card).unwrap();
+        row.fields.unwrap().stage
+    };
+    assert_eq!(stage(&s), v::TaskStage::Todo as i32);
+    // Stored too, not only held.
+    again(&mut s, None);
+    assert_eq!(stage(&s), v::TaskStage::Todo as i32);
+    posts(&mut s);
+    let owner = format!("{node}/{agent}");
+    assert!(s.hub.boards.release_for_test("p", &card, &owner));
+    for at in [21_000, 22_000, 23_000] {
+        s.drive(at);
+    }
+    assert_eq!(s.run().review_task.as_deref(), Some(card.as_str()));
+    s.end();
+}

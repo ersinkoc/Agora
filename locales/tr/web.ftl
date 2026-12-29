@@ -5937,6 +5937,7 @@ flow-refused-edge = “{ $key }” sınırı ya da çıktısıyla o yöne gideme
 flow-refused-branch = bir denetim kendi “Denetim geçtiyse” adımına gitmeli, ve yalnızca bir denetim gidebilir
 flow-refused-unreachable = hiçbir adım ona gitmiyor
 flow-setup-text-refused = Metin henüz bir akış değil
+flow-setup-give-accepted = { $n }. adım, görevi siz kabul ettikten sonra bir ajana veriyor. Kabul edilen iş bitmiştir; bu adımı kaldırın
 flow-setup-review-off = Bu projede İnceleme kapalı, oysa bu akış sizin İnceleme kararınızı bekliyor
 
 ## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").
@@ -6588,6 +6589,7 @@ flow-word-held = Kart bir ajandaydı.
 flow-word-reported = Ajan işi tamamladığını bildirdi.
 flow-word-given_back = Ajan kartı geri verdi.
 flow-word-sent_to_review = Görevi bir kişi İnceleme’ye gönderdi; akış bu iş için hiçbir ajana sormaz.
+flow-word-review_withdrawn = İncelemeyi bir kişi üstlendi; akış denetçiye sormaz.
 flow-word-left = İnceleme yanıtsız kaldı.
 flow-word-review_accepted = İş kabul edildi.
 flow-word-review_returned = İş düzeltme için geri gönderildi.

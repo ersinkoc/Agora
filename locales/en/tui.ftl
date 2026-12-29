@@ -1308,6 +1308,7 @@ tui-flow-word-held = An agent has the task.
 tui-flow-word-reported = Reported complete.
 tui-flow-word-given_back = Given back by its agent.
 tui-flow-word-sent_to_review = A person sent this task to Review, so the flow asks no agent about it.
+tui-flow-word-review_withdrawn = A person took over this review, so the flow asks no reviewer.
 tui-flow-word-left = The review was left without an answer.
 tui-flow-word-review_accepted = Accepted.
 tui-flow-word-review_returned = Returned for changes.

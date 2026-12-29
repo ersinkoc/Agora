@@ -3,8 +3,8 @@
 use super::*;
 use crate::broker::{AgentInfo, Limits};
 use agora_protocol::v1::{
-    board_edit::Edit, BoardTaskChange, BoardTaskCreate, BoardTaskFinish, BoardTaskReopen,
-    TaskFinishTarget, TaskStage,
+    board_edit::Edit, BoardTaskArchive, BoardTaskChange, BoardTaskCreate, BoardTaskFinish,
+    BoardTaskReopen, TaskFinishTarget, TaskStage,
 };
 
 struct Table {
@@ -71,6 +71,17 @@ impl Table {
                 to: Some(To::Role(role as i32)),
             });
         }
+        let leader = AgentIdentity {
+            node: NodeId::new("n"),
+            agent: AgentId::new("lead"),
+            first_run: RunId::new([9; 16]),
+        };
+        let run = crate::broker::team::ProvenRun {
+            identity: leader.clone(),
+            run: RunId::new([8; 16]),
+        };
+        crate::broker::team::set_role(&mut team, 3, &leader, Some(Role::Leader), Some(&run))
+            .unwrap();
         let create = Edit::Create(BoardTaskCreate {
             title: "work".into(),
             stage: TODO,
@@ -189,15 +200,22 @@ impl Table {
     }
 
     fn answer(&mut self, outcome: bool) {
-        let b = Budget::resolve(0, 0, 0).unwrap();
-        let runner = Runner {
-            flow: &self.flow,
-            budget: b,
-            expires_at_ms: u64::MAX,
-            sends_reported_back: !self.review_on,
+        let card = self.mesh.board_task("p", "t-1").ok();
+        let answer = Checked::Ran {
+            outcome,
+            tail: None,
         };
-        let run = self.rt.run.as_mut().unwrap();
-        assert!(runner.check_result(run, [5; 16], outcome, None, &mut self.rt.used));
+        let taken = check_answered(
+            &mut self.rt,
+            &self.flow,
+            &self.statement,
+            u64::MAX,
+            [5; 16],
+            answer,
+            card.as_ref(),
+            self.now,
+        );
+        assert!(taken.is_some());
     }
 
     fn at(&self) -> String {
@@ -616,5 +634,381 @@ fn a_review_card_sent_to_review_is_not_checked_in_its_reviewers_folder() {
             t.did
         );
         assert_eq!(t.card("t-1").0, TaskStatus::Review);
+    }
+}
+
+/// Returned while it is checked, and a way is drawn for a card given back at the step the failed check leads to: that way is not one for a
+/// Return.
+#[test]
+fn a_returned_card_takes_no_way_drawn_for_a_give_back() {
+    let steps = give("fix", "d", "wait-fix")
+        + &wait("wait-fix", "next = \"tests\"\ngiven_back = \"take\"")
+        + &give("give", "d", "wait")
+        + &wait("wait", "next = \"tests\"")
+        + &step("tests", "check", "argv = [\"true\"]\nnext = \"result\"")
+        + &step("result", "branch", "if_true = \"take\"\nif_false = \"fix\"");
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    t.decide("t-1", false);
+    let stage = t.card("t-1").1;
+    t.since();
+    t.answer(false);
+    t.drive();
+    assert_eq!((stage, t.holder("t-1")), (0, None), "{:?}", t.did);
+}
+
+/// "It goes to the next step ahead that waits for that decision and takes its way there": a return while the check is out, the
+/// check fails, and the flow draws `returned` to another agent.
+#[test]
+fn a_return_while_the_check_is_out_takes_the_returned_way() {
+    let steps = give("give", "d", "wait")
+        + &wait("wait", "next = \"tests\"")
+        + &step("tests", "check", "argv = [\"true\"]\nnext = \"result\"")
+        + &step("result", "branch", "if_true = \"ask\"\nif_false = \"give\"")
+        + &step(
+            "ask",
+            "ask",
+            "for = \"review\"\nnext = \"take\"\nreturned = \"other\"",
+        )
+        + &give("other", "e", "wait-other")
+        + &wait("wait-other", "next = \"take\"");
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    t.decide("t-1", false);
+    t.since();
+    t.answer(false);
+    t.drive();
+    assert_eq!(t.holder("t-1"), Some(AgentId::new("b")), "{:?}", t.did);
+}
+
+/// The `next` of a wait for a give-back is a way drawn for one: a card the person takes back goes it when it gives the card on, and then never
+/// stood in the Backlog. When it leads to the next take the card is theirs.
+#[test]
+fn a_take_back_at_a_wait_for_a_give_back() {
+    for (next, holder, stage) in [("other", Some(AgentId::new("b")), TODO), ("take", None, 0)] {
+        let mut steps = give("give", "d", "wait")
+            + &step(
+                "wait",
+                "wait",
+                &format!(
+                    "for = \"given_back\"
+next = \"{next}\""
+                ),
+            );
+        if next == "other" {
+            steps += &give("other", "e", "wait-other");
+            steps += &wait("wait-other", "next = \"take\"");
+        }
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        t.take_back("t-1");
+        assert_eq!(t.card("t-1").1, stage);
+        t.drive();
+        assert_eq!(t.holder("t-1"), holder, "{:?}", t.did);
+    }
+}
+
+/// A take-back is no Return: at an ask reached because the time ran out, with the card still at its agent.
+fn at_an_ask_by_timeout(returned: &str) -> Table {
+    let steps = give("give", "d", "wait")
+        + &wait("wait", "seconds = 60\ntimeout = \"ask\"\nnext = \"ask\"")
+        + &step(
+            "ask",
+            "ask",
+            &format!("for = \"review\"\nnext = \"take\"{returned}"),
+        );
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.now += 100_000;
+    t.drive();
+    assert_eq!(
+        (t.at().as_str(), t.holder("t-1")),
+        ("ask", Some(AgentId::new("a"))),
+        "{:?}",
+        t.did
+    );
+    t.since();
+    t.take_back("t-1");
+    t.drive();
+    t
+}
+
+#[test]
+fn a_take_back_at_an_ask_is_not_given_again() {
+    let t = at_an_ask_by_timeout("\nreturned = \"give\"");
+    assert_eq!((t.holder("t-1"), t.card("t-1").1), (None, 0), "{:?}", t.did);
+}
+
+#[test]
+fn a_take_back_at_an_ask_is_not_called_a_return() {
+    let t = at_an_ask_by_timeout("");
+    assert!(!t.did.iter().any(|d| d.contains("returned")), "{:?}", t.did);
+}
+
+/// A give drawn after the person's Accept can never be made: refused at enable with its step, never for a flow in force.
+#[test]
+fn a_give_after_an_accept_is_refused_at_enable() {
+    use agora_core::flow_run::{give_after_accept, runnable_on_node_board, Unrunnable};
+    let ask = |next: &str, more: &str| {
+        let rest = format!("for = \"review\"\nnext = \"{next}\"{more}");
+        asks(&step("ask", "ask", &rest))
+    };
+    let after = give("after", "e", "wait-after") + &wait("wait-after", "next = \"take\"");
+    let refused = [
+        ask("after", "") + &after,
+        ask("say", "")
+            + "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"d\"\ntext = \"x\"\nnext = \"after\"\n"
+            + &after,
+    ];
+    for steps in refused {
+        let t = Table::new(true, &steps);
+        let step = "after".to_string();
+        assert_eq!(
+            runnable_on_node_board(&t.flow, true),
+            Err(Unrunnable::GiveAccepted { step })
+        );
+    }
+    for steps in [
+        ask("take", ""),
+        ask("take", "\nreturned = \"after\"") + &after,
+    ] {
+        assert_eq!(give_after_accept(&Table::new(true, &steps).flow), None);
+    }
+}
+
+/// The same give where the Accept's `next` is a loop, and the give comes once that is used up. `flowPaths.test.ts` has this flow too.
+#[test]
+fn a_give_after_an_accept_whose_loop_is_used_up_is_refused_too() {
+    let text = "format = 1\nname = \"f\"\nslots = [\"d\"]\n\
+        [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"msg\"\n\
+        [[steps]]\nid = \"msg\"\nkind = \"message\"\nto = \"leader\"\ntext = \"x\"\nnext = \"ask\"\n\
+        [[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = { to = \"msg\", max = 1, exhausted = \"give\" }\n\
+        [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"d\"\nnext = \"take\"\n";
+    let flow = agora_core::flow::parse(text.as_bytes()).unwrap();
+    assert_eq!(agora_core::flow_run::give_after_accept(&flow), Some(3));
+}
+
+/// "The run goes on in the same pass": a decision at a wait for a give-back that also waits for its time.
+#[test]
+fn an_accept_at_a_wait_for_a_give_back_is_read_at_once() {
+    let steps = give("give", "d", "wait")
+        + &step(
+            "wait",
+            "wait",
+            "for = \"given_back\"\nseconds = 3600\ntimeout = \"ask\"\nnext = \"take\"",
+        )
+        + &step("ask", "ask", "for = \"review\"\nnext = \"tell\"")
+        + LAST;
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.decide("t-1", true);
+    t.drive();
+    assert_eq!(t.at(), "-", "{:?}", t.did);
+    assert!(t.did.iter().any(|d| d == "tell messaged"), "{:?}", t.did);
+}
+
+fn at_the_reviewer() -> Table {
+    let steps = give("give", "d", "wait")
+        + &wait("wait", "next = \"review\"")
+        + &give("review", "r", "wait-review")
+        + &wait("wait-review", "next = \"ask\"")
+        + &step("ask", "ask", "for = \"review\"\nnext = \"take\"");
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    assert_eq!(
+        (t.at().as_str(), t.holder("t-2")),
+        ("wait-review", Some(AgentId::new("c"))),
+        "{:?}",
+        t.did
+    );
+    t.since();
+    t
+}
+
+/// The person takes the flow's review card from its reviewer, marks it done, or deletes it: they look at the work themselves. No reviewer is
+/// asked again, the leader is told, and the run stands at the `ask`, where their Accept takes `next`.
+#[test]
+fn the_person_takes_over_the_review() {
+    for how in ["take back", "done", "delete"] {
+        let mut t = at_the_reviewer();
+        match how {
+            "done" => t.finish("t-2", TaskFinishTarget::Done),
+            _ => t.take_back("t-2"),
+        }
+        if how == "delete" {
+            let edit = Edit::Archive(BoardTaskArchive {
+                task_id: "t-2".into(),
+                archived: true,
+            });
+            t.mesh.edit_board("p", "owner", edit, t.now).unwrap();
+        }
+        t.drive();
+        assert_eq!(t.at(), "ask", "{how} {:?}", t.did);
+        assert_eq!(
+            (t.holder("t-2"), t.card("t-1").0),
+            (None, TaskStatus::Review),
+            "{how}"
+        );
+        assert_eq!(t.did[0], "wait-review review_withdrawn", "{how}");
+        assert!(
+            t.did[1].starts_with("told: The person took over the review"),
+            "{how} {:?}",
+            t.did
+        );
+        assert_eq!(t.did.len(), 2, "{how} {:?}", t.did);
+        t.decide("t-1", true);
+        t.drive();
+        assert_eq!(t.at(), "-", "{how} {:?}", t.did);
+    }
+}
+
+/// A reviewer whose session ends lets the review go without a word: that is no person's take-back, and another give follows.
+#[test]
+fn a_review_its_agent_left_is_given_again() {
+    let mut t = at_the_reviewer();
+    assert!(t.mesh.task_release(&AgentId::new("c"), "t-2"));
+    t.drive();
+    assert_eq!(t.holder("t-2"), Some(AgentId::new("c")), "{:?}", t.did);
+}
+
+/// A way that only tells of a take-back or a Return is followed whole, each message of it, and the card stays in the Backlog for the person.
+#[test]
+fn a_way_of_messages_is_followed_whole_and_the_card_stays_theirs() {
+    let say = |id: &str, next: &str| {
+        let rest = format!("to = \"leader\"\ntext = \"{id}\"\nnext = \"{next}\"");
+        step(id, "message", &rest)
+    };
+    let steps = give("give", "d", "wait")
+        + &wait("wait", "next = \"ask\"\ngiven_back = \"one\"")
+        + &step(
+            "ask",
+            "ask",
+            "for = \"review\"\nnext = \"take\"\nreturned = \"one\"",
+        )
+        + &say("one", "two")
+        + &say("two", "take");
+    for returned in [false, true] {
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        if returned {
+            t.report("a", "t-1");
+            t.drive();
+            t.since();
+            t.decide("t-1", false);
+        } else {
+            t.since();
+            t.take_back("t-1");
+        }
+        t.drive();
+        for said in ["one messaged", "two messaged"] {
+            let times = t.did.iter().filter(|d| *d == said).count();
+            assert_eq!(times, 1, "{returned} {said} {:?}", t.did);
+        }
+        assert_eq!(
+            (t.at().as_str(), t.holder("t-1")),
+            ("-", None),
+            "{returned}"
+        );
+        assert_eq!(
+            t.card("t-1"),
+            (TaskStatus::Open, 0, String::new()),
+            "{returned}"
+        );
+    }
+}
+
+/// The reviewer's session ended without a word, and the person decides the WORK before the flow looks: the board closes the review card with
+/// that decision, and nobody took the review over.
+#[test]
+fn a_decision_on_the_work_is_not_a_review_taken_over() {
+    for (ask, accept) in [(false, true), (false, false), (true, true), (true, false)] {
+        let steps = give("give", "d", "wait")
+            + &wait("wait", "next = \"review\"")
+            + &give("review", "r", "wait-review")
+            + &if ask {
+                wait("wait-review", "next = \"ask\"")
+                    + &step("ask", "ask", "for = \"review\"\nnext = \"take\"")
+            } else {
+                wait("wait-review", "next = \"take\"")
+            };
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        t.report("a", "t-1");
+        t.drive();
+        t.since();
+        assert!(t.mesh.task_release(&AgentId::new("c"), "t-2"));
+        t.decide("t-1", accept);
+        t.drive();
+        let word = if accept {
+            "review_accepted"
+        } else {
+            "review_returned"
+        };
+        let what = format!("ask {ask} accept {accept}: {:?}", t.did);
+        assert_eq!(t.did[0], format!("wait-review {word}"), "{what}");
+        assert!(!t.did.iter().any(|d| d.contains("took over")), "{what}");
+        assert_eq!(t.at(), "-", "{what}");
+    }
+}
+
+/// The review is taken over before the flow has looked at its give, also with a message drawn between the give and the wait.
+#[test]
+fn a_review_taken_over_right_after_its_give_is_said_too() {
+    let between = [
+        give("review", "r", "wait-review"),
+        give("review", "r", "say")
+            + &step(
+                "say",
+                "message",
+                "to = \"d\"\ntext = \"x\"\nnext = \"wait-review\"",
+            ),
+    ];
+    for (at, review) in between.into_iter().enumerate() {
+        let steps = give("give", "d", "wait")
+            + &wait("wait", "next = \"review\"")
+            + &review
+            + &wait("wait-review", "next = \"ask\"")
+            + &step("ask", "ask", "for = \"review\"\nnext = \"take\"");
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        t.report("a", "t-1");
+        while t.did.last().is_none_or(|d| d != "gave t-2 to c") {
+            assert!(t.pass(), "{at} {:?}", t.did);
+        }
+        t.since();
+        if at == 1 {
+            let mut before = t.rt.clone();
+            t.pass();
+            assert_eq!(t.did[0], "review reported", "with no take-back");
+            std::mem::swap(&mut before, &mut t.rt);
+            t.since();
+        }
+        t.take_back("t-2");
+        t.drive();
+        let told = t.did.iter().filter(|d| d.contains("took over")).count();
+        assert_eq!((t.at().as_str(), told), ("ask", 1), "{at} {:?}", t.did);
+        // A run that leaves a give for a step before the wait says what the work was then, "reported", also with nobody taking anything over.
+        assert!(
+            at == 1 || !t.did.iter().any(|d| d.contains("reported")),
+            "{at} {:?}",
+            t.did
+        );
+        assert!(
+            t.did.iter().any(|d| d.ends_with("review_withdrawn")),
+            "{at} {:?}",
+            t.did
+        );
+        assert_eq!(
+            (t.holder("t-2"), t.rt.review_task.clone()),
+            (None, None),
+            "{at}"
+        );
     }
 }
