@@ -340,6 +340,7 @@ impl RunState {
         }
         self.step = give;
         self.phase = Phase::At;
+        self.stand_before_task_give();
         if text || tail {
             self.carried = Some(Note {
                 text: self.last_note.clone().filter(|_| text),
@@ -347,6 +348,16 @@ impl RunState {
             });
         }
         true
+    }
+
+    /// F519188: the run stands right before a give of the task itself again, which `Runner::complete` took the sent-back mark of. The task
+    /// was given only because nothing said the person had decided it: at a step reached only after the report, the work was sent back
+    /// there. The mark goes back, so the card that is open again is given once more, not read as the person's return
+    /// ([`Runner::sent_back_here`] still asks for the edge that sent it back). A review task's give leaves it as it is.
+    fn stand_before_task_give(&mut self) {
+        if self.given_to == Holder::Task {
+            self.sent_back = true;
+        }
     }
 
     /// [`Runner::lost`], for a writer that reads its runs back before it has the flow at hand.
@@ -553,6 +564,7 @@ pub fn give_again(flow: &Flow, run: &mut RunState) -> bool {
     // Stopped between the give and the wait: the run still stands at its give.
     if matches!(run.phase, Phase::Given { .. }) && run.given_to == Holder::Task {
         run.phase = Phase::At;
+        run.stand_before_task_give();
         return true;
     }
     if !matches!(run.phase, Phase::Waiting { .. })
@@ -567,6 +579,7 @@ pub fn give_again(flow: &Flow, run: &mut RunState) -> bool {
     };
     run.step = give;
     run.phase = Phase::At;
+    run.stand_before_task_give();
     true
 }
 
@@ -3361,5 +3374,113 @@ next = "take"
                 "{outcome}"
             );
         }
+    }
+
+    /// F519188: a give a failed check sent the work back to, at a step only reached after the report, whose prompt never reached its
+    /// agent (t-15701) or whose flow was enabled again before it did, at the give or at its own wait (t-15681), stands at that give
+    /// again: the open card is given once more, never read as the person's return.
+    #[test]
+    fn a_sent_back_give_that_never_arrived_is_given_again_not_read_as_returned() {
+        let flow = parse(
+            br#"format = 1
+name = "fix-give"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+next = "give-dev"
+
+[[steps]]
+id = "give-fix"
+kind = "give"
+slot = "developer"
+next = "wait-fix"
+
+[[steps]]
+id = "wait-fix"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "give-dev"
+kind = "give"
+slot = "developer"
+next = "wait-dev"
+
+[[steps]]
+id = "wait-dev"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["true"]
+next = "tests-passed"
+
+[[steps]]
+id = "tests-passed"
+kind = "branch"
+if_true = "take"
+if_false = { to = "give-fix", max = 3 }
+"#,
+        )
+        .unwrap();
+        let r = runner(&flow);
+        let fix = flow.steps.iter().position(|s| s.id == "give-fix").unwrap();
+        let mut used = FlowUse::default();
+        let mut run = r.start(&mut used);
+        r.advance(&mut run, task(TaskFact::Open), &mut used, 1);
+        r.complete(&mut run, done_given(Holder::Task), &mut used, 1);
+        r.advance(&mut run, task(TaskFact::Held), &mut used, 2);
+        assert!(matches!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, 3),
+            Action::Check { .. }
+        ));
+        r.complete(&mut run, Done::CheckSent { run_id: [7; 16] }, &mut used, 3);
+        assert!(r.check_result(&mut run, [7; 16], false, None, &mut used));
+        assert_eq!(
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, 4),
+            give("developer", GiveTarget::Task { reopen: true }, None)
+        );
+        r.complete(&mut run, done_given(Holder::Task), &mut used, 4);
+        let undelivered = {
+            let mut run = run.clone();
+            assert!(run.undelivered(&flow, fix, false, false));
+            run
+        };
+        let enabled_at_give = {
+            let mut run = run.clone();
+            assert!(give_again(&flow, &mut run));
+            run
+        };
+        let enabled_at_wait = {
+            let mut run = run.clone();
+            r.advance(&mut run, task(TaskFact::Held), &mut used.clone(), 5);
+            assert!(matches!(run.phase, Phase::Waiting { .. }));
+            assert!(give_again(&flow, &mut run));
+            run
+        };
+        let mut wrong = Vec::new();
+        for (way, run) in [
+            ("undelivered", undelivered),
+            ("enabled again at the give", enabled_at_give),
+            ("enabled again at its wait", enabled_at_wait),
+        ] {
+            for fact in [TaskFact::Open, TaskFact::GivenBack] {
+                let mut run = run.clone();
+                let action = r.advance(&mut run, task(fact), &mut used.clone(), 6);
+                if action != give("developer", GiveTarget::Task { reopen: false }, None)
+                    || run.step != fix
+                {
+                    wrong.push(format!("{way}, {fact:?}: {action:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

@@ -3318,6 +3318,64 @@ fn a_give_made_again_carries_the_same_note() {
     }
 }
 
+/// F519188: work a failed check sent back to a give that only comes after a report, whose prompt never reached its agent: the open card is
+/// given once more, never read as returned by the person. The round it went back for is not counted again.
+#[test]
+fn work_a_check_sent_back_is_given_again_when_its_prompt_never_arrived() {
+    use agora_mesh::flow_drive::Checked;
+    use v::DispatchFailureReason::{Expired, FlowStopped, Refused};
+    let checked = CHECK.strip_prefix("tests\"\n\n").unwrap().replace(
+        "if_false = \"take\"",
+        "if_false = { to = \"fix\", max = 1, note = \"The check failed.\" }",
+    );
+    let rest = format!(
+        "{HOLD}tests\"\n\n[[steps]]\nid = \"fix\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"fixed\"\n\n\
+         [[steps]]\nid = \"fixed\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tests\"\n\n{checked}"
+    );
+    for why in [Refused, Expired, FlowStopped] {
+        let (mut s, card, check) = checking_with(&format!("sent-back-{why:?}"), &rest);
+        s.hub.check_came_back(&check);
+        let failed = Checked::Ran {
+            outcome: false,
+            tail: None,
+        };
+        s.hub.flow_check_answered("p", check, failed, s.now + 3_000);
+        s.drive(4_000);
+        let claim_it = |s: &mut Stand| {
+            let gives = s.sent().0;
+            assert_eq!(gives.len(), 1, "{why:?}: {:?}", s.run());
+            let (node, d) = &gives[0];
+            let before = s.run();
+            let args = format!(r#"{{"task_id":"{card}"}}"#);
+            let a = s.call_with(node, &d.agent_id, "task_claim", &args, &d.dispatch_ref);
+            assert!(done(&a), "{why:?}: {:?}", a.verdict);
+            assert!(format!("{a:?}").contains("The check failed."), "{why:?}");
+            (d.dispatch_ref.clone(), before)
+        };
+        let (reference, before) = claim_it(&mut s);
+        let claim = claim_of(&s, &card);
+        assert!(done(&given_back_untyped(&s, &card, claim, why)));
+        let answer = match why {
+            Refused => GiveAnswer::Wait,
+            _ => GiveAnswer::Done,
+        };
+        s.hub
+            .flow_give_answered("p", &reference, &before, answer, s.now + 5_000);
+        s.now += 20_000;
+        if why == FlowStopped {
+            s.enable().unwrap();
+        }
+        s.drive(0);
+        claim_it(&mut s);
+        let run = s.run();
+        // Enabling the flow starts its budget anew; the run is the same.
+        let taken = u32::from(why != FlowStopped);
+        assert_eq!(run.used.tasks_taken, taken, "{why:?}: not taken afresh");
+        assert_eq!(run.run.map(|r| r.loop_count), Some(1), "{why:?}");
+        s.end();
+    }
+}
+
 /// t-16103, the control: in a running flow a card the person returned goes back to its agent in the same run. Returning it is no move out of
 /// To do.
 #[test]

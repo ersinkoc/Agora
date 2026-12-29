@@ -264,6 +264,8 @@ note.
   not chosen there.
   When the machine says so only after the run went on (the wait's time ran out, a message went out), nothing done since is undone (t-16148):
   back at the first wait the give is made again with the run's counts kept, and at a later wait the card is read as given back.
+- Work that was sent back to a give stays sent back when that give is made again (F519188): the open card is not read as the person's Return,
+  and the loop it came back along is not counted a second time.
 - A shared give made again carries the note of the one that never reached its agent, unless the hub started again in between.
 - **On a machine's own board** a give taken back because its agent began to act without asking (t-16050) puts the run at that give again, in
   one commit with the open card: the flow gives it to another agent of the slot, or with none pauses there (refused) until the owner enables
