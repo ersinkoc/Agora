@@ -2394,7 +2394,7 @@ function taskContext(v: View, projectId: string, owner: AgentTileModel | undefin
 }
 
 /** A machine names who gave a card back with its own name before it, also when that was its flow (`desk/flow`); the hub's board says `flow`.
- *  The window reads one word, so the card says "Blocked by the flow" and offers the way back on both boards. */
+ *  The window reads one word, so the card says "Set aside by the flow" and offers the way back on both boards. */
 const localFields = (fields: agora.v1.TaskFields.$Properties | null | undefined, writer: string) =>
   (fields?.releasedBy === `${writer}/flow` ? { ...fields, releasedBy: 'flow' } : fields ?? undefined);
 

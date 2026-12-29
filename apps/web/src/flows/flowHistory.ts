@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 // Every word the writer can emit is also covered by the shared agora-mesh/flow-words.txt fixture. True means the literal step id
 // helps explain the sentence; there is no saved graph hash here, so never guess a past step's description from today's flow.
 export const FLOW_HISTORY_WORDS = {
-  taken: false, given: true, reopened: false, messaged: true, moved: true, passed: true, failed: true,
+  taken: false, given: true, reopened: false, messaged: true, moved: true, set_aside: true, passed: true, failed: true,
   decided_before: true, handed_on: false, agent_not_confirmed: false, not_delivered: true,
   open: true, held: true, reported: true, given_back: true, sent_to_review: true, review_withdrawn: true, left: true, review_accepted: true, review_returned: true, gone: true,
   next: false, returned: false, blocked: true, task_gone: false, stopped: false,

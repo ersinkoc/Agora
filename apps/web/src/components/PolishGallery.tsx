@@ -120,7 +120,7 @@ const flowRuns = demoFlowRuns();
 const flowBoard: BoardModel = { ...board, projectId: 'polish-flow', tasks: board.tasks.map((task) => {
   // An agent works on t6, so its give runs; one that waits is a card nobody has (t-15884).
   const run = task.taskId === 't6' ? { ...flowRuns.get(1)!, state: 'running' as const } : task.taskId === 't3' ? flowRuns.get(2) : task.taskId === 't1' ? flowRuns.get(3) : undefined;
-  // t1 the flow went back on until it set it aside (Blocked by the flow, t-6005).
+  // t1 the flow went back on until it set it aside (Set aside by the flow, t-6005).
   if (task.taskId === 't1' && run) return { ...task, flowRun: run, fields: { ...task.fields, releaseReason: 'blocked', releasedBy: 'flow' } };
   return run ? { ...task, flowRun: run } : task;
 }) };

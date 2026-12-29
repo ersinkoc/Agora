@@ -892,6 +892,23 @@ mod tests {
         assert_eq!(hub.lock().task_history, rebuilt);
     }
 
+    #[test]
+    fn a_new_flow_word_survives_replay_and_checkpoint_rewrite() {
+        let hub = board();
+        let text = "park · set_aside · went back 0";
+        let record = history("p", "t-1", Kind::FlowStep, 21, "", "flow:triage", "", text);
+        hub.store_hub_events(&mut hub.lock(), vec![record], &[], None, 21)
+            .unwrap();
+        let mut rows = History::default();
+        View::rebuild_observing(hub.store(), |event| rows.apply(event)).unwrap();
+        for _ in 0..2 {
+            let mut bytes = Vec::new();
+            rows.put(&mut bytes);
+            rows = History::get(&mut crate::projection::snap::Reader { bytes: &bytes }).unwrap();
+            assert_eq!(rows.for_task("p", "t-1").next().unwrap().text, text);
+        }
+    }
+
     /// t-4725: a claim that asks for its revision (the node's own claim for a leader's give) is answered with that revision and the
     /// earlier note, nothing more; the revision lets only its holder give the task back, as a dispatched claim's does.
     #[test]

@@ -274,7 +274,7 @@ describe('a flow on the board (t-6005)', () => {
     expect(host.textContent).toContain('It took all its tasks.');
   });
 
-  it('says a card the flow set aside as Blocked by the flow, on the card and in its details (t-6005)', () => {
+  it('says that the flow set a card aside, without naming a column it is not in, on the card and in its details (t-6005)', () => {
     const fields = { releaseReason: 'blocked', releasedBy: 'flow' };
     const setAside: BoardModel = { ...board, tasks: [
       { id: 'p/t4', taskId: 't4', title: 'Set aside', status: 'open', owner: '', fields },
@@ -285,7 +285,7 @@ describe('a flow on the board (t-6005)', () => {
     expect(blockedByFlow(setAside.tasks[1]!)).toBe(false);
     mount(fixedFlowSource('p', AT), <BoardColumns board={setAside} />);
     const card = (id: string) => host.querySelector(`[data-task-id="${id}"]`)!;
-    expect(card('p/t4').querySelector('[data-flow-blocked]')?.textContent).toBe('Blocked by the flow');
+    expect(card('p/t4').querySelector('[data-flow-blocked]')?.textContent).toBe('Set aside by the flow');
     expect(card('p/t4').textContent).not.toContain('Returned');
     expect(card('p/t5').querySelector('[data-flow-blocked]')).toBeNull();
     expect(card('p/t5').textContent).toContain('Returned · blocked');
@@ -297,7 +297,8 @@ describe('a flow on the board (t-6005)', () => {
     // A run the flow blocked ended on the step that blocked it.
     const ended = { ...setAside.tasks[0]!, flowRun: { ...runs.get(1)!, state: 'ended' as const } };
     mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={ended} />);
-    expect(host.textContent).toContain('The flow set it aside as Blocked.');
+    expect(host.textContent).toContain('The flow set this task aside.');
+    expect(host.textContent).not.toContain('Blocked');
     expect(host.textContent).toContain('Set aside at');
     expect(host.querySelector('[data-flow-stop]')).toBeNull();
     host.remove();
@@ -802,6 +803,8 @@ describe('giving a card back to its flow', () => {
       edit.mockClear();
     };
     const row = host.querySelector('[data-task-id="p/t3"]')!;
+    expect(row.querySelector('[data-flow-blocked]')?.textContent).toBe(language === 'tr' ? 'Akış kenara ayırdı' : 'Set aside by the flow');
+    expect(row.closest('[data-column]')?.getAttribute('data-column')).toBe(stage ? 'todo' : 'backlog');
     await press(row);
     await act(async () => row.querySelector<HTMLButtonElement>('[data-task-select]')!.click());
     await press(document.querySelector('[data-board-task-dialog] [data-flow-section]')!);

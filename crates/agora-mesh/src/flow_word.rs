@@ -38,6 +38,7 @@ words! {
     Messaged = "messaged",
     /// A move step.
     Moved = "moved",
+    SetAside = "set_aside",
     /// A check passed.
     Passed = "passed",
     /// A check failed.

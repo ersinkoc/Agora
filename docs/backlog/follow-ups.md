@@ -28,8 +28,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A card cannot show that the agent has yet to confirm receipt** (t-15886). The board needs a delivery acknowledgement in the snapshot to distinguish a pending handoff from work in progress.
 - **A waiting check does not say why it waits** (t-15886). The window says that its machine is offline where it knows which machine it is (t-17233). The reason itself, and the machine after a review by another part, need a field in the snapshot.
 - **The terminal shows a flow step’s ID but not its kind** (t-15886). The task snapshot needs the step kind so the terminal can distinguish a check from a wait without guessing from the ID.
-- **A card says "Flow: Blocked" while it stands in To do** (walk t-17045, 2026-12-29). Steps: a flow's agent ends while it holds the card (its
-  machine restarted). The card carries the chip in To do, the Blocked count says 0, and the flow's steps say "Move to Blocked".
 - **One review shows as two** (walk t-17045, 2026-12-29). Steps: the reviewer accepts and the flow waits for the owner. The work's card and the
   flow's review card, both of the same title, say that they wait for the owner, and Home counts two; one Accept on the work's card ends both.
 - **A flow that ended with no card in hand is not shown to a window opened later** (t-15686, from reading, 2026-12-27). An ended flow leaves

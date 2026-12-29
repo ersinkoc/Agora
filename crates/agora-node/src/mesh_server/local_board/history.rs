@@ -303,6 +303,22 @@ mod tests {
         LocalBoards::empty(PathBuf::from("unused.json"), "n", BTreeSet::new())
     }
 
+    // A previous reader need not know a new word to keep the line on its next write.
+    #[test]
+    fn a_new_flow_word_survives_a_history_read_and_rewrite() {
+        let saved = History::from([("t-1".into(), vec![line("park · set_aside · went back 0")])]);
+        let mut history = saved.clone();
+        for _ in 0..2 {
+            let bytes = serde_json::to_vec(&File {
+                history: store(&history, |_| true),
+            })
+            .unwrap();
+            let file: File = serde_json::from_slice(&bytes).unwrap();
+            history = restore(file.history, |_| true);
+            assert_eq!(history, saved);
+        }
+    }
+
     fn line(text: &str) -> Line {
         Line {
             at_ms: 1,

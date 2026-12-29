@@ -743,7 +743,7 @@ class Hub {
         console.log(`NOTE  given back: ${flat(await ask(b.had.back, 'task_release', { task_id: b.cards.back, reason: 'needs-a-key.' }))}`);
         b.review = await until(async () => { const l = await ask(b.leader, 'task_list'); return l.find?.((t) => t.task_id !== b.cards.read && t.title === `${b.name}-read.` && t.owner); }, 60);
         check(`before, ${b.name} read: the work is at its reviewer`, holder(b, b.review?.owner)?.role === 'reviewer', flat(await standing(b)));
-        check(`before, ${b.name} back: the card is Blocked by the flow`, !!await until(async () => { const x = await task(b, b.cards.back); return x.release_reason === 'blocked' && x.released_by === 'flow'; }, 30), flat(await task(b, b.cards.back)));
+        check(`before, ${b.name} back: the flow set the card aside`, !!await until(async () => { const x = await task(b, b.cards.back); return x.release_reason === 'blocked' && x.released_by === 'flow'; }, 30), flat(await task(b, b.cards.back)));
         await ask(b.leader, 'send_message', { to: `${b.had.held.m.id}/${b.had.held.a}`, body: `${b.name}-unread.` });
       }
       await sleep(5000); was = agents();
@@ -774,7 +774,7 @@ class Hub {
         const notes = [...new Map([...b.told.matchAll(/"body":"((?:[^"\\]|\\.)*)".*?"message_id":"(m-\d+)"/g)].map((m) => [m[2], m[1]])).values()];
         console.log(`NOTE  ${b.name}'s leader has ${notes.length} messages: ${notes.join(' | ').slice(0, 3000)}`);
         for (const n of NAMES) check(`${at(n)}: the leader is told once that the card passed`, passed(notes, n) === 1, notes.join(' | '));
-        check(`${at('back')}: the leader is told once why the card was blocked`, notes.filter((m) => m.includes('moved this task to Blocked') && new RegExp(`${b.cards.back}\\b`).test(m)).length === 1, notes.join(' | '));
+        check(`${at('back')}: the leader is told once why the card was set aside`, notes.filter((m) => (m.includes('moved this task to Blocked') || m.includes('set this task aside')) && new RegExp(`${b.cards.back}\\b`).test(m)).length === 1, notes.join(' | '));
       }
       if (back && OLD !== NEW) {
         console.log(`\n######## back to ${OLD}, with cards the new version's flows gave`); await sleep(3000); for (const b of boards) { b.stood = await standing(b); }

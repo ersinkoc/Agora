@@ -1754,7 +1754,7 @@ next = "take"
         let want = vec![
             step("take · taken · went back 0"),
             step("tell · messaged · went back 0"),
-            step("park · moved · went back 0"),
+            step("park · set_aside · went back 0"),
             // The run's last step, how it ended (a flow of one task: the budget is spent at the next take).
             step("park · next · went back 0"),
         ];

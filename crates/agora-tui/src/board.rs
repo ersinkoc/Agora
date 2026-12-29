@@ -839,7 +839,13 @@ pub fn board_for_writer(
             pickup: task.pickup_eligible && column == Column::Backlog,
             handoffs,
             handoff_history,
-            fields: task.fields.clone(),
+            fields: task.fields.clone().map(|mut fields| {
+                // A local board qualifies its flow with its own writer, as it does its agents.
+                if writer.is_some_and(|id| fields.released_by.strip_suffix("/flow") == Some(id)) {
+                    fields.released_by = "flow".into();
+                }
+                fields
+            }),
             flow_run: task.flow_run.clone(),
             flow_waits: None,
             chosen: false,

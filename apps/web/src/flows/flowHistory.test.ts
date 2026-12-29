@@ -35,6 +35,7 @@ describe('saved flow history', () => {
   it('uses the literal saved step only when it helps, without consulting a current flow graph', () => {
     expect(flowHistoryLine(row(text('given')))).toEqual({ key: 'flow-word-given', stepId: 'check.tests', wentBack: 2 });
     expect(flowHistoryLine(row(text('taken', '0')))).toEqual({ key: 'flow-word-taken', stepId: undefined, wentBack: 0 });
+    expect(flowHistoryLine(row(text('set_aside')))?.key).toBe('flow-word-set_aside');
     expect(flowHistoryLine(row(text('new_word')))).toEqual({ key: 'flow-word-unknown', wentBack: 2 });
     expect(flowHistoryLine(row(text('passed', '4294967295', '0' + 'a'.repeat(63))))?.wentBack).toBe(4294967295);
   });

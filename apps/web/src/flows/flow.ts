@@ -145,7 +145,7 @@ export function stepSentence(flow: Flow, index: number, bindings: readonly FlowB
     case 'branch':
       return { text: t('flow-step-branch'), arms: { passed: edgePhrase(flow, index, step.ifTrue), failed: edgePhrase(flow, index, step.ifFalse), passedLoop: loopPhrase(flow, index, step.ifTrue), failedLoop: loopPhrase(flow, index, step.ifFalse) } };
     case 'move':
-      return { text: t('flow-step-move', { column: column(step.column) }), then: then(step.next) };
+      return { text: step.column === 'blocked' ? t('flow-step-set-aside') : t('flow-step-move', { column: column(step.column) }), then: then(step.next) };
     case 'message': {
       const to = 'leader' in step.to ? t('flow-to-leader') : 'person' in step.to ? t('flow-to-you') : who(step.to.slot);
       return { text: t('flow-step-message', { to, text: visible(step.text) }), then: then(step.next) };
@@ -243,8 +243,8 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
 /** ADR-0169 (t-6003 Q9): who a card the flow gave back names as its giver (`TaskFields.released_by`, `Mesh::FLOW_RELEASER`). */
 export const FLOW_RELEASER = 'flow';
 
-/** A card the flow set aside as Blocked: open, given back by the flow with a reason. A machine's own board has no Blocked column for it, so
- *  the card says it (t-6005). */
+/** A card the flow set aside: open, given back by the flow with a reason. The Blocked column holds only cards that wait on another task
+ *  (ADR-0163), so it stays in Backlog or To do and the card says what happened (t-6005, t-17233). */
 export function blockedByFlow(task: { status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null }): boolean {
   return task.status === 'open' && task.fields?.releasedBy === FLOW_RELEASER && !!task.fields.releaseReason;
 }

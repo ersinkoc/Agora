@@ -193,7 +193,9 @@ pub(super) fn provenance(fields: Option<&TaskFields>, t: Text<'_>) -> Vec<String
             &[("name", Arg::Str(one_line(&fields.created_by, NAME_MAX)))],
         ));
     }
-    if !fields.release_reason.is_empty() {
+    if fields.released_by == "flow" && fields.release_reason == "blocked" {
+        lines.push(t(key!("tui-flow-set-aside"), &[]));
+    } else if !fields.release_reason.is_empty() {
         lines.push(t(
             key!("tui-task-release-reason"),
             &[(
@@ -240,6 +242,7 @@ fn flow_word(word: &str) -> (&'static str, bool) {
         "given" => (key!("tui-flow-word-given"), true),
         "reopened" => (key!("tui-flow-word-reopened"), false),
         "messaged" => (key!("tui-flow-word-messaged"), true),
+        "set_aside" => (key!("tui-flow-word-set_aside"), true),
         "moved" => (key!("tui-flow-word-moved"), true),
         "passed" => (key!("tui-flow-word-passed"), true),
         "failed" => (key!("tui-flow-word-failed"), true),
@@ -706,6 +709,46 @@ mod tests {
             Some(Command::TaskTakeBack(request))
                 if request.project_id == "p" && request.task_id == "t-2" && request.claim_revision == 73
         ));
+    }
+
+    #[test]
+    fn a_card_set_aside_by_a_flow_does_not_name_a_column() {
+        use agora_protocol::v1::{Snapshot, TaskFields, TaskSnapshot};
+        for (writer, released_by) in [(None, "flow"), (Some("desk"), "desk/flow")] {
+            let snapshot = Snapshot {
+                tasks: vec![TaskSnapshot {
+                    task_id: "t-1".into(),
+                    project_id: "p".into(),
+                    local_board_node_id: writer.unwrap_or_default().into(),
+                    fields: Some(TaskFields {
+                        released_by: released_by.into(),
+                        release_reason: "blocked".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            for (catalog, expected) in [
+                (agora_i18n::Catalog::english(), "Set aside by the flow"),
+                (agora_i18n::Catalog::turkish(), "Akış kenara ayırdı"),
+            ] {
+                let t =
+                    |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+                let b = crate::board::board_for_writer(
+                    &snapshot,
+                    "p",
+                    writer,
+                    &[],
+                    &Default::default(),
+                    &t,
+                );
+                let mut fields = b.cards()[0].1.fields.clone().unwrap_or_default();
+                assert_eq!(provenance(Some(&fields), &t), [expected]);
+                fields.released_by = "desk/agent-1".into();
+                assert!(provenance(Some(&fields), &t)[0].contains("blocked"));
+            }
+        }
     }
 
     #[test]

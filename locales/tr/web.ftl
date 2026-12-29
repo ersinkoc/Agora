@@ -5584,6 +5584,7 @@ flow-step-check-sub-seconds = yer: { $dir }, en çok { $seconds } sn, görevi tu
 flow-step-check-at-least = “{ $after }” sonrasındaki sayı en az { $bound } ise geçer
 flow-step-check-at-most = “{ $after }” sonrasındaki sayı en çok { $bound } ise geçer
 flow-step-branch = Denetim geçtiyse
+flow-step-set-aside = Kenara ayır
 flow-step-move = Taşı: { $column }
 flow-step-message = Bildir ({ $to }): “{ $text }”
 flow-step-ask-review = İnceleme kararını bekle
@@ -5729,13 +5730,13 @@ flow-stop-task-title = Akış bu görev için durdurulsun mu?
 flow-stop-task-body-held = “{ $title }” { $agent } ajanında kalır. Akış diğer görevlerle sürer. Akışın kartı yeniden alabilmesi için kartı Sıradaki’ye taşıyın.
 flow-stop-task-body = “{ $title }” akıştan çıkar. Akış diğer görevlerle sürer. Akışın kartı yeniden alabilmesi için kartı Sıradaki’ye taşıyın.
 flow-stop-failed = Akış durdurulamadı. Yeniden deneyin.
-# { $column }: görev listesinin bekleyen görevler sütunu (board-col-blocked).
 flow-return-task = Akışa geri ver
-flow-blocked-chip = Akış: { $column }
-flow-section-blocked-line = Akış onu { $column } olarak kenara koydu.
+# The card stays in its column, so no column is named here.
+flow-blocked-chip = Akış kenara ayırdı
+flow-section-aside-label = Kenara ayrıldı
 # { $machine }: bekleyen denetimin çalıştığı makine. Beklemenin yanında bir bilgi, nedeni değil.
 flow-check-machine-offline = { $machine } çevrimdışı
-flow-section-blocked-at = Kenara koyduğu adım
+flow-section-blocked-at = Kenara ayırdığı adım
 flow-section-blocked-unknown = Akış bu görevi kenara ayırdı.
 flow-section-title = Akış
 flow-section-flow = Akış
@@ -6598,6 +6599,7 @@ flow-word-taken = Akış bu kartı aldı.
 flow-word-given = Kart bir ajana verildi.
 flow-word-reopened = Kart yeniden çalışılmak üzere açıldı.
 flow-word-messaged = Mesaj gönderildi.
+flow-word-set_aside = Akış kenara ayırdı.
 flow-word-moved = Akış kartı taşıdı.
 flow-word-passed = Denetim başarılı oldu.
 flow-word-failed = Denetim başarısız oldu.

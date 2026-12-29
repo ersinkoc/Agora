@@ -243,7 +243,7 @@ export function Card({ task, at, projectId, writer, writerName, flowKey, frozen,
       {task.flowRun && !onDetails && <FlowCardStep flowKey={flowKey} run={task.flowRun} />}
       {task.flowRun && !onDetails && <FlowNoteFold run={task.flowRun} />}
       <div className={`flex flex-wrap gap-1 empty:hidden ${flowBlocked && onGiveBack ? 'items-center' : ''}`}>
-        {flowBlocked && <Tag><span className="inline-flex items-center gap-1" data-flow-blocked=""><Icon name="flow" className="size-3" />{t('flow-blocked-chip', { column: t('board-col-blocked') })}</span></Tag>}
+        {flowBlocked && <Tag><span className="inline-flex items-center gap-1" data-flow-blocked=""><Icon name="flow" className="size-3" />{t('flow-blocked-chip')}</span></Tag>}
         {flowBlocked && onGiveBack && <GiveBackToFlow onClick={onGiveBack} />}
         {(task.fields?.labels ?? []).map(label => <Tag key={label}><bdi>{visible(label)}</bdi></Tag>)}
         {stale && <Tag><span className="text-risk">{t('board-task-stale')}</span></Tag>}

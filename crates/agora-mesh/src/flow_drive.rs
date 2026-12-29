@@ -22,7 +22,7 @@ use crate::flow_word::StepWord;
 /// The reason a flow's Blocked carries (fixed text: the window shows it as the flow's, ADR-0169).
 pub const BLOCKED_REASON: &str = "blocked";
 /// The leader's notice when the flow blocks a card (a loop used up, or a card given back with nowhere set to go).
-const BLOCKED_NOTICE: &str = "The flow moved this task to Blocked and stopped working on it. If its agent gave it back, the reason is on the card. The flow takes it \
+const BLOCKED_NOTICE: &str = "The flow set this task aside and stopped working on it. If its agent gave it back, the reason is on the card. The flow takes it \
      again only when the person moves it to To do: ";
 /// t-15675: the same when the work was reported, so its card stays where it is: why the flow stopped, by what the run last met.
 const REVIEW_LOST_NOTICE: &str =
@@ -1578,7 +1578,12 @@ fn decide_step(
                     if column != MoveColumn::Doing {
                         set_aside = Some((task.clone(), reason));
                     }
-                    taken.push(acted(StepWord::Moved, &run));
+                    let word = if column == MoveColumn::Blocked {
+                        StepWord::SetAside
+                    } else {
+                        StepWord::Moved
+                    };
+                    taken.push(acted(word, &run));
                     log.push(format!(
                         "flow: {project} {name}: task {task} step {step_id}: moved to {column:?}"
                     ));
@@ -2296,7 +2301,7 @@ mod stop_tests {
         });
         let id = mesh.edit_board("p", "owner", create, 0).unwrap();
         mesh.task_claim(&a, id.as_str()).unwrap();
-        for (column, aside) in [("doing", false), ("todo", true)] {
+        for (column, aside) in [("doing", false), ("todo", true), ("blocked", true)] {
             let text = format!(
                 "format = 1\nname = \"f\"\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"move\"\n[[steps]]\nid = \"move\"\nkind = \
                  \"move\"\ncolumn = \"{column}\"\nnext = \"take\"\n"
@@ -2328,6 +2333,18 @@ mod stop_tests {
                 panic!("{column}: {decided:?}");
             };
             assert_eq!(w.set_aside.is_some(), aside, "{column}");
+            let moved = w.taken.iter().find(|t| t.step_id == "move").unwrap();
+            assert_eq!(
+                moved.why.as_str(),
+                if column == "blocked" {
+                    "set_aside"
+                } else {
+                    "moved"
+                }
+            );
+            if column == "blocked" {
+                assert!(BLOCKED_NOTICE.starts_with("The flow set this task aside"));
+            }
         }
     }
 

@@ -5968,6 +5968,7 @@ flow-step-check-sub-seconds = in { $dir }, at most { $seconds } s, on the machin
 flow-step-check-at-least = passes when the number after “{ $after }” is at least { $bound }
 flow-step-check-at-most = passes when the number after “{ $after }” is at most { $bound }
 flow-step-branch = If the check passed
+flow-step-set-aside = Set it aside
 flow-step-move = Move it to { $column }
 flow-step-message = Tell { $to } “{ $text }”
 flow-step-ask-review = Wait for your Review decision
@@ -6149,10 +6150,10 @@ flow-stop-task-title = Stop the flow for this task?
 flow-stop-task-body-held = “{ $title }” stays with { $agent }. The flow goes on with the other tasks. To let the flow take this card again, move it to To do.
 flow-stop-task-body = “{ $title }” leaves the flow. The flow goes on with the other tasks. To let the flow take this card again, move it to To do.
 flow-stop-failed = The flow was not stopped. Try again.
-# { $column }: the Board's column of waiting tasks (board-col-blocked).
 flow-return-task = Give back to the flow
-flow-blocked-chip = { $column } by the flow
-flow-section-blocked-line = The flow set it aside as { $column }.
+# The card stays in its column, so no column is named here.
+flow-blocked-chip = Set aside by the flow
+flow-section-aside-label = Set aside
 # { $machine }: the machine a waiting check runs on. A fact beside the wait, not its reason.
 flow-check-machine-offline = { $machine } is offline
 flow-section-blocked-at = Set aside at
@@ -7092,6 +7093,7 @@ flow-word-taken = The flow took this task.
 flow-word-given = Given to an agent.
 flow-word-reopened = Opened again for another round.
 flow-word-messaged = Message sent.
+flow-word-set_aside = Set aside by the flow.
 flow-word-moved = Moved by the flow.
 flow-word-passed = The check passed.
 flow-word-failed = The check failed.

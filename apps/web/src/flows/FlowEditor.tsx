@@ -393,7 +393,7 @@ function StepFields({ flow, step, bindings, locked, set, refuse }: {
       return null;
     case 'move':
       return <Choice label={t('flow-edit-column')} value={step.column} locked={locked} data="column" onChange={(c) => set({ column: c })}
-        options={[['todo', column('todo')], ['doing', column('doing')], ['blocked', column('blocked')]]} />;
+        options={[['todo', column('todo')], ['doing', column('doing')], ['blocked', t('flow-step-set-aside')]]} />;
     case 'message': {
       const to = 'leader' in step.to ? 'leader' : 'person' in step.to ? 'person' : `slot:${step.to.slot}`;
       return <>

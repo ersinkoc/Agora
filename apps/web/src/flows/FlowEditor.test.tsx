@@ -82,6 +82,17 @@ const order = () => qa('[data-flow-step]').map((li) => li.dataset.flowStep);
 afterEach(() => { setLanguage('en'); host?.remove(); document.body.innerHTML = ''; });
 
 describe('the flow editor (t-6175)', () => {
+  it.each(['en', 'tr'])('describes a move that sets work aside without renaming the stored column (%s)', language => {
+    setLanguage(language);
+    const start = FORK.replace('column = "doing"', 'column = "blocked"');
+    mount(start);
+    click(q('[data-flow-edit-step="5"]'));
+    const word = language === 'tr' ? 'Kenara ayır' : 'Set it aside';
+    expect(q('[data-flow-edit-step="5"]')?.textContent).toContain(word);
+    expect(q('[data-flow-edit-field="column"] option[value="blocked"]')?.textContent).toBe(word);
+    expect(latest).toBe(start);
+  });
+
   it('requires text editing before an oversized visual rewrite and preserves the original', () => {
     const compact = ['format=1', 'name="a"', '[[steps]]', 'id="t"', 'kind="take"', 'next="m0"',
       ...Array.from({ length: 60 }, (_, i) => ['[[steps]]', `id="m${i}"`, 'kind="message"', 'to="person"', `text="${'é'.repeat(512)}"`, `next="${i === 59 ? 't' : `m${i + 1}`}"`]).flat(), ''].join('\n');

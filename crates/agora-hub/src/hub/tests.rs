@@ -3471,7 +3471,7 @@ pub(super) mod hub_tests {
             parked[2..4],
             [
                 at("hold · open · went back 0"),
-                at("park · moved · went back 0")
+                at("park · set_aside · went back 0")
             ]
         );
         assert_eq!(steps(&hub, "t-2")[0], at("take · taken · went back 0"));

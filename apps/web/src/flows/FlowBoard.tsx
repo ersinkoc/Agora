@@ -361,7 +361,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
     }
     return blocked ? <section className="flow-section" data-flow-section="blocked" aria-label={t('flow-section-title')}>
       <h3 className="m-0 flex items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
-      <dl className="flow-kv"><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-unknown')}</dd></dl>
+      <dl className="flow-kv"><dt>{t('flow-section-aside-label')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-unknown')}</dd></dl>
       {giveBack}
     </section> : null;
   }
@@ -383,7 +383,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
       <dl className="flow-kv">
         <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{stopped ? t('flow-state-stopped') : t(`flow-run-state-${run.state}`)}</Pill></dd>
         {why && <><dt>{t(stopped ? 'flow-stop-label' : 'flow-pause-label')}</dt><dd data-flow-pause-reason="" className="wrap-anywhere">{why}</dd></>}
-        {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
+        {blocked && <><dt>{t('flow-section-aside-label')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-unknown')}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
         <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ?? t('flow-review-unknown')}{offline && <div className="text-muted" data-flow-check-offline="">{t('flow-check-machine-offline', { machine: offline })}</div>}</dd>
         {distrust ? <><dt>{t('flow-section-waits')}</dt><dd data-flow-run-untrusted="">{t('flow-untrusted-machines', distrust)} {t('flow-untrusted-next')}</dd></>

@@ -64,7 +64,8 @@ everything after the first blank line stands in the box, headed **Note continued
 this task** (the owner) asks once. The task's history shows each step as "**Flow** *name*, for *the person who set it up*: what and why"
 (ADR-0169 decision 7, audit). History names each check beside its result. Other steps keep their recorded name in the action's
 tooltip. It has no graph version from which to recover the old step's
-sentence. A task set aside by the flow shows its current column when known. A release entry alone does not say where it went.
+sentence. A card the flow set aside says **Set aside by the flow**: it stays in Backlog or To do, as the Blocked column holds only cards
+that wait on another task (ADR-0163), and its details name its current column when known. A release entry alone does not say where it went.
 A waiting check whose machine is not connected says so beside the wait ("Waiting · *machine* is offline"). It is a fact the window knows,
 not the reason, which the run does not carry. It is said only where every path of the flow leaves the task with one part and the card's own
 agent does that part, because a check runs with the agent the flow gave the work to last.
@@ -254,11 +255,11 @@ and reads it again, as the machine will.
     stay in the row, so colour is never the only sign.
 - **Choosing a step** (a click or a tap on its row) opens its details under the row, and its lines come forward:
   - its own fields: the column and label of a Take, who a Give goes to, what a Wait waits for, a check's command (one line, a quoted
-    word kept whole, using JSON escapes for newlines, tabs, quotes and backslashes inside double quotes), folder and time limit, where a Move goes, a message's reader and text;
+    word kept whole, using JSON escapes for newlines, tabs, quotes and backslashes inside double quotes), folder and time limit, the destination of a Move or **Set it aside** (stored as `blocked`), a message's reader and text;
     an incomplete or invalid quoted word is refused without changing the saved command;
   - for each of its ways, a **Goes to** choice of every step by number and sentence;
-  - a way back adds **At most** *n* **times** (1 to 10), its **Note**, and **When the times are used up** (by default, move it to
-    Blocked and tell the leader). A branch's way adds **Add the check's output**;
+  - a way back adds **At most** *n* **times** (1 to 10), its **Note**, and **When the times are used up** (by default, set it
+    aside and tell the leader). A branch's way adds **Add the check's output**;
   - a Wait's time limit comes with its **If the time runs out** way, and goes with it;
   - **Move up**, **Move down**, **Add a step after** (a check comes with its branch), and **Remove** (what led to the step goes where
     it went).

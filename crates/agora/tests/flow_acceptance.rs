@@ -102,7 +102,7 @@ const ALL_THE_WAY: &str = "[flow accept] A card went all the way.";
 const WENT: &str = " A card went all the way.";
 const REFUSED: &str = "the machine or the board refused its next step";
 const BLOCKED: &str =
-    "[flow accept] The flow moved this task to Blocked and stopped working on it. If its agent gave it back, the reason is on the card. \
+    "[flow accept] The flow set this task aside and stopped working on it. If its agent gave it back, the reason is on the card. \
      The flow takes it again only when the person moves it to To do: ";
 
 /// Something a row can take away and bring back. While it is away every other look at it waits, so only rows that run alone do that.
@@ -1629,7 +1629,7 @@ fn handed_on_to_somebody_else(world: &World) -> Row<'_> {
     row
 }
 
-/// Row 5: the developer's session ends with the card in its hands: the card goes to Blocked and the leader hears why, once; it is not
+/// Row 5: the developer's session ends with the card in its hands: the flow sets the card aside and the leader hears why, once; it is not
 /// given again by itself, and the next card goes to the other developer.
 fn the_developer_ends(world: &World) -> Row<'_> {
     the_developer_ends_on(world, "ended")
@@ -2009,7 +2009,7 @@ fn confirmed_with_a_give_queued(world: &World) -> Row<'_> {
     a_queued_give(world, "queue-again", LetGo::Confirmed)
 }
 
-/// Row 6: the machine stops with a give nobody has read, and gives the card back when it starts again: it goes to Blocked and the leader
+/// Row 6: the machine stops with a give nobody has read, and gives the card back when it starts again: the flow sets it aside and the leader
 /// hears of it once; put back by a person, it is given once more.
 fn restarted_with_a_give_queued(world: &World) -> Row<'_> {
     a_queued_give(world, "queue-restart", LetGo::Restart)
