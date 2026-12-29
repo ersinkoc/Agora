@@ -1386,9 +1386,16 @@ impl Hub {
                 let (reason, mut cleared) = self.boards.flow_take_given_back(project, task);
                 given_back = reason;
                 events.append(&mut cleared);
-                refused_review = bound.before.review_task.as_deref().and_then(|review| {
-                    let reason = self.boards.flow_refused_review(project, review, task)?;
-                    Some((review.to_owned(), reason))
+                // t-17069: work the person returned after its review was refused begins a new run, which knows no review yet.
+                let review = bound.before.review_task.clone().or_else(|| {
+                    let review = self.boards.flow_left_review(project, task)?;
+                    let lines = g.task_history.for_task(project, task).rev();
+                    self.flow_had_it_last(project, bound, lines)
+                        .then_some(review)
+                });
+                refused_review = review.and_then(|review| {
+                    let reason = self.boards.flow_refused_review(project, &review, task)?;
+                    Some((review, reason))
                 });
                 // Closed in the same commit: the next report gets a review task of its own.
                 let mut closed_review = None;

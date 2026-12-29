@@ -70,7 +70,12 @@ work's review is still out: the run goes on in the same pass and does not wait f
 the review keeps that card; its later report takes the person's decision and its later no moves nothing. On a machine's own board a give
 of the review that is not typed yet is taken back; on a shared board a give already carried to its machine stays with its agent. A review
 card of the flow's that nobody holds is closed (archived) once the person decided the work or a newer review of it is there. One given back
-with a reason on returned work stays for the give that sends the work back, which takes the reason along and closes it.
+with a reason on returned work stays for the give that sends the work back, which takes the reason along and closes it. That give may be
+in a later run (t-17069): with no `given_back` way the reviewer's no ends the run, the person returns the work and puts it in To do, and
+the flow takes it anew. It counts as the same flow by its **name**, not its version: a flow the owner set up again under its name goes on,
+and one under another name says nothing of that review. When another flow had the card in between, the newest review of the task is not that
+one, or the reviewer gave no reason, nothing is taken along. The board does not keep which report a review was made
+for: when an agent the person gave the card to by hand mended it in between, the reason goes along all the same.
 
 **A card the person returns or takes back is in the Backlog** (ADR-0163, t-17069), also one a flow took from To do, and no flow takes it
 until the person puts it in To do. One case stays as it was: a flow that has the card in hand and draws a way for returned work (the

@@ -1454,6 +1454,9 @@ impl MeshServer {
             taken: &g.taken,
             now_ms: g.now_ms,
         };
+        // t-17069: work the person returned after its review was refused begins a new run, which knows no review yet.
+        let new_run = g.before.review_task.is_none()
+            && boards.flow_had_it_last(task, &g.statement.name, &g.taken);
         let prompt = boards.give_flow_claim(
             &self.mesh,
             project,
@@ -1475,10 +1478,14 @@ impl MeshServer {
                 }
                 // t-15676: work a reviewer gave back goes to its holder with the reviewer's reason, and that review is closed with
                 // it: the next report gets a review task of its own.
+                let left = new_run
+                    .then(|| m.flow_left_review(project, task).map(str::to_owned))
+                    .flatten();
                 let refused = g
                     .before
                     .review_task
                     .as_deref()
+                    .or(left.as_deref())
                     .and_then(|r| Some((r, m.flow_refused_review(project, r, task)?)));
                 let prompt = m
                     .flow_dispatch(

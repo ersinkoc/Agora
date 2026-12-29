@@ -682,6 +682,26 @@ impl Taken {
     }
 }
 
+/// t-17069: whether the flow `name` was the last one to have a card before the run that gives it now, by the card's `FLOW_STEP` lines
+/// (agent, text), the newest first. `taken` are the steps this give's commit adds, not among the lines yet. When the run's own beginning is
+/// not there any more the answer is no.
+pub fn had_it_last<'a>(
+    lines: impl Iterator<Item = (&'a str, &'a str)>,
+    name: &str,
+    taken: &[Taken],
+) -> bool {
+    let is_ours = |agent: &str| agent.strip_prefix("flow:") == Some(name);
+    let mut lines = lines.filter(|(agent, _)| agent.starts_with("flow:"));
+    if !taken.iter().any(|step| step.why == StepWord::Taken) {
+        // This run began in an earlier commit: its lines go back to the one that says it took the card.
+        let begins = |text: &str| text.split(" · ").nth(1) == Some(StepWord::Taken.as_str());
+        if !lines.any(|(agent, text)| is_ours(agent) && begins(text)) {
+            return false;
+        }
+    }
+    lines.next().is_some_and(|(agent, _)| is_ours(agent))
+}
+
 /// A run to write, with what goes in its commit.
 #[derive(Debug)]
 pub struct Write {
@@ -2337,7 +2357,39 @@ mod stop_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{CardNote, MAX_CARD_NOTE};
+    use super::{had_it_last, CardNote, StepWord, Taken, MAX_CARD_NOTE};
+
+    /// t-17069: the last flow that had a card before this run, by the card's lines, the newest first.
+    #[test]
+    fn the_flow_that_had_a_card_last_is_the_one_before_this_run() {
+        let ours = "flow:triage";
+        let taken = Taken {
+            task: "t-1".into(),
+            step_id: "take".into(),
+            why: StepWord::Taken,
+            went_back: 0,
+        };
+        let ended = (ours, "read · blocked · went back 0");
+        let took = (ours, "take · taken · went back 0");
+        let other = ("flow:other", "take · blocked · went back 0");
+        let person = ("", "take · taken · went back 0");
+        let had = |lines: &[(&str, &str)], new: bool| {
+            let taken = if new {
+                std::slice::from_ref(&taken)
+            } else {
+                &[]
+            };
+            had_it_last(lines.iter().copied(), "triage", taken)
+        };
+        assert!(had(&[ended, took], true));
+        assert!(had(&[person, ended, took], true), "a person's line is none");
+        assert!(!had(&[], true), "the first run");
+        assert!(!had(&[other, ended, took], true));
+        assert!(had(&[took, ended, took], false), "taken a pass earlier");
+        assert!(!had(&[took, other, ended], false));
+        assert!(!had(&[took], false), "the first run");
+        assert!(!had(&[ended], false), "its beginning is not there any more");
+    }
 
     /// t-13522: a card says the note and the check's output apart, and both in one as before; the three agree when they are cut.
     #[test]

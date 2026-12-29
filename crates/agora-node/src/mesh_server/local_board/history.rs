@@ -238,6 +238,25 @@ impl LocalBoards {
         }
     }
 
+    /// t-17069: [`agora_mesh::flow_drive::had_it_last`] of the flow `name` and card `task`.
+    pub(in crate::mesh_server) fn flow_had_it_last(
+        &self,
+        task: &str,
+        name: &str,
+        taken: &[Taken],
+    ) -> bool {
+        let lines: Vec<(String, &str)> = self
+            .history
+            .get(task)
+            .into_iter()
+            .flatten()
+            .rev()
+            .map(|l| (format!("flow:{}", l.flow), l.text.as_str()))
+            .collect();
+        let lines = lines.iter().map(|(agent, text)| (agent.as_str(), *text));
+        agora_mesh::flow_drive::had_it_last(lines, name, taken)
+    }
+
     /// A card's history as a window's `TaskRead` reads it: the flow's steps, oldest first.
     pub(in crate::mesh_server) fn history_of(&self, task: &str) -> Vec<v1::TaskHistoryEntry> {
         self.history

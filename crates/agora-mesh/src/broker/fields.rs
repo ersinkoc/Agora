@@ -1097,6 +1097,23 @@ impl Mesh {
         .then(|| fields.release_reason.clone())
     }
 
+    /// t-17069: the review task a flow made for `task` that its reviewer gave back with a reason, when an earlier run of the card left it:
+    /// the newest review of the task, whoever made that, and still open ([`Self::flow_refused_review`]).
+    pub fn flow_left_review(&self, project: &str, task: &str) -> Option<&str> {
+        let (id, row) = self
+            .tasks
+            .iter()
+            .filter(|(_, row)| {
+                row.project == project && row.reviews.as_ref().is_some_and(|r| r.as_str() == task)
+            })
+            .max_by_key(|(id, _)| number(id))?;
+        (Self::is_flow_review(row)
+            && self
+                .flow_refused_review(project, id.as_str(), task)
+                .is_some())
+        .then(|| id.as_str())
+    }
+
     /// ADR-0169 decision 4 (t-6003 S3b-3c): the agent whose checkout a flow's check of task `id` of `project` runs in: the one that
     /// holds it, or that reported it and no person decided it yet (Review). Never for an open, finished or archived task.
     pub fn flow_check_holder(&self, project: &str, id: &str) -> Option<&AgentId> {
@@ -1314,6 +1331,35 @@ mod tests {
             mesh.flow_refused_review("p", review.as_str(), id.as_str()),
             Some("no test".into())
         );
+    }
+
+    /// t-17069: the review an earlier run left on a card is the newest one, given back with a reason. One let go without a word is none, and
+    /// neither is an older one behind it.
+    #[test]
+    fn the_review_an_earlier_run_left_has_a_reason_and_is_the_newest() {
+        let mut mesh = Mesh::new(Limits::default());
+        let (holder, reviewer) = (agent(&mut mesh, "node/a"), agent(&mut mesh, "node/b"));
+        let id = mesh
+            .edit_board("p", "owner", new_task("card", &[]), 0)
+            .unwrap();
+        mesh.task_claim(&holder, id.as_str()).unwrap();
+        mesh.task_complete(&holder, id.as_str(), "done").unwrap();
+        assert_eq!(mesh.flow_left_review("p", id.as_str()), None);
+        let first = mesh.flow_create_review("p", id.as_str(), 1).unwrap();
+        mesh.task_claim(&reviewer, first.as_str()).unwrap();
+        assert_eq!(mesh.flow_left_review("p", id.as_str()), None, "still held");
+        mesh.task_release(&reviewer, first.as_str());
+        assert_eq!(mesh.flow_left_review("p", id.as_str()), None, "no word");
+        mesh.task_claim(&reviewer, first.as_str()).unwrap();
+        mesh.give_back(&reviewer, first.as_str(), "no test")
+            .unwrap();
+        assert_eq!(
+            mesh.flow_left_review("p", id.as_str()),
+            Some(first.as_str())
+        );
+        assert_eq!(mesh.flow_left_review("q", id.as_str()), None);
+        mesh.flow_create_review("p", id.as_str(), 2).unwrap();
+        assert_eq!(mesh.flow_left_review("p", id.as_str()), None, "a newer one");
     }
 
     fn archive(task: &TaskId, archived: bool) -> Edit {

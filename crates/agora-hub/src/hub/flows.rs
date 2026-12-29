@@ -3533,6 +3533,26 @@ impl Hub {
                 })
     }
 
+    /// t-17069: whether the flow of the give `bound`, by its name, was the last one to have the card before this run
+    /// ([`agora_mesh::flow_drive::had_it_last`]); `lines` is the card's history, the newest first.
+    pub(super) fn flow_had_it_last<'a>(
+        &self,
+        project: &str,
+        bound: &crate::dispatch_ref::FlowBound,
+        lines: impl Iterator<Item = &'a v1::TaskHistoryEntry>,
+    ) -> bool {
+        let Some(name) = self
+            .boards
+            .flow_by(project, &bound.sha256)
+            .and_then(|(kept, _)| stored_statement(&kept.statement))
+            .map(|s| s.name)
+        else {
+            return false;
+        };
+        let lines = lines.map(|e| (e.actor_agent_id.as_str(), e.text.as_str()));
+        agora_mesh::flow_drive::had_it_last(lines, &name, &bound.taken)
+    }
+
     /// S3d-3b: the claim of a flow's give is made (at `claim_revision`, when the board numbered it): the run with the give in it is set,
     /// and the history of the steps it took is `project`'s to store with the claim (`by`: who enabled it), with a line on `closed`, the
     /// refused review task closed with it (t-15676).

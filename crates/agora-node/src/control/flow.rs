@@ -5421,6 +5421,65 @@ next = "take"
         assert_eq!(prompts.len(), 2, "the developer's two gives, no review");
     }
 
+    /// t-17069: the reviewer said no, with no way drawn for that, and the person returned the work. The flow's next run of the card gives
+    /// it with the reviewer's reason and closes that review, also when the owner set the flow up anew. Not when a flow of another name
+    /// takes it.
+    #[test]
+    fn the_next_run_of_returned_work_takes_the_refused_reviews_reason_along() {
+        for road in ["same", "set-up-again", "other-name"] {
+            let (n, gives) = reviewing(&format!("flow-left-{road}"), reviewer_a());
+            let now = crate::grants::now_ms();
+            let (task, mut cache) = work_reported(&n, now);
+            n.mesh.drive_flows(now + 1_000, &mut cache);
+            let look = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+            assert_eq!(holder(&n, &look).as_deref(), Some("a"));
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    m.give_back(&AgentId::new("a"), &look, "line 4 is wrong")
+                })
+                .unwrap();
+            n.mesh.drive_flows(now + 2_000, &mut cache);
+            n.mesh.drive_flows(now + 3_000, &mut cache);
+            assert!(stored_flow(&n)["task"].is_null(), "the run ended");
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    m.review_decide(P, &task, 1, "dev-1", false, now + 3_500)
+                        .map_err(|_| invalid("task"))
+                })
+                .unwrap();
+            if road != "same" {
+                let flow = n.mesh.flow_info(P).unwrap();
+                info(&n, stop(&flow.flow_sha256)).unwrap();
+                let name = if road == "other-name" {
+                    "other"
+                } else {
+                    "reviewed"
+                };
+                // Another version of its text, under the same name or under another.
+                let text = REVIEWED.replacen("\"reviewed\"", &format!("\"{name}\""), 1);
+                let again = signed(
+                    &n.owner,
+                    "dev-1",
+                    format!("{text}\n# again\n").into(),
+                    vec![role("developer", v1::TeamRole::Developer), reviewer_a()],
+                    3,
+                    |s| s.name = name.into(),
+                );
+                info(&n, again).unwrap();
+            }
+            put_in_to_do(&n, &task);
+            n.mesh.drive_flows(now + 4_000, &mut cache);
+            n.mesh.drive_flows(now + 5_000, &mut cache);
+            assert_eq!(holder(&n, &task).as_deref(), Some("b"), "{road}");
+            let prompt = gives.prompts.lock().unwrap().last().unwrap().clone();
+            let ours = road != "other-name";
+            let said = prompt.contains(&format!("on review task {look} (UNTRUSTED DATA"))
+                && prompt.contains("untrusted-review\nline 4 is wrong\n");
+            assert_eq!(said, ours, "{road}: {prompt}");
+            assert_eq!(task_of(&n, &look).fields.unwrap().archived, ours, "{road}");
+        }
+    }
+
     /// t-17069: the person takes the card back in the moment its agent reports it. Whoever is first stands, and the other is refused: the
     /// card is in the Backlog without the flow's mark and the flow forgets it, or it waits for the review as any report does.
     #[test]

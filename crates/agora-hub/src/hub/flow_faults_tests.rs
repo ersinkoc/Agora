@@ -22,6 +22,8 @@ struct Stand {
     )>,
     key: crate::devices::tests::Key,
     flow: Vec<u8>,
+    /// What the owner calls it.
+    name: &'static str,
     real: u64,
     now: u64,
     _runtime: tokio::runtime::Runtime,
@@ -70,6 +72,7 @@ impl Stand {
             links: Vec::new(),
             key: crate::devices::tests::Key::new(),
             flow: format!("{TAKE_GIVE}{rest}").into_bytes(),
+            name: "triage",
             real,
             now,
             _runtime: runtime,
@@ -227,7 +230,7 @@ impl Stand {
         let version = self.hub.boards.team("p").version();
         let mut s = v::FlowStatement {
             project_id: "p".into(),
-            name: "triage".into(),
+            name: self.name.into(),
             flow_sha256: ring::digest::digest(&ring::digest::SHA256, &self.flow)
                 .as_ref()
                 .to_vec(),
@@ -3558,6 +3561,89 @@ fn a_take_back_after_the_report_is_refused() {
     assert_eq!(row.status, TaskStatus::Review);
     assert_eq!(s.run().task.as_deref(), Some(card.as_str()));
     s.end();
+}
+
+/// t-17069: the reviewer said no, with no way drawn for that, and the person returned the work. The flow's next run of the card gives it
+/// with the reviewer's reason and closes that review, also after the owner set the flow up anew. Not when a flow of another name takes it.
+#[test]
+fn the_next_run_of_returned_work_takes_the_refused_reviews_reason_along() {
+    let two: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    // Gives go out until one is claimed: who, which card, and what the claim answered.
+    let given = |s: &mut Stand, from: u64| -> (String, String, String, String) {
+        for at in from..from + 12 {
+            s.drive(at * 1_000);
+            let Some((node, d)) = s.sent().0.pop() else {
+                continue;
+            };
+            let before = s.run();
+            let claim = format!(r#"{{"task_id":"{}"}}"#, d.task_id);
+            let a = s.call_with(&node, &d.agent_id, "task_claim", &claim, &d.dispatch_ref);
+            let answer = if done(&a) {
+                GiveAnswer::Done
+            } else {
+                GiveAnswer::Refused(ErrorCode::TaskReviewerIsAuthor, String::new())
+            };
+            let now = s.now + at * 1_000;
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, answer, now);
+            if done(&a) {
+                return (node, d.agent_id, d.task_id, format!("{:?}", a.verdict));
+            }
+        }
+        panic!("nothing was given");
+    };
+    for road in ["same", "set-up-again", "other-name"] {
+        let mut s = Stand::new(&format!("left-review-{road}"), &rest, two, true);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        let (node, agent, work, answer) = given(&mut s, 0);
+        assert_eq!(work, card);
+        assert!(!answer.contains("flow_review_note"), "{answer}");
+        let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+        s.drive(13_000);
+        assert!(done(&s.call(&node, &agent, "task_complete", &report)));
+        let (node, agent, look, _) = given(&mut s, 14);
+        assert_ne!(look, card, "the review");
+        let no = format!(r#"{{"task_id":"{look}","reason":"line 4 is wrong"}}"#);
+        assert!(done(&s.call(&node, &agent, "task_release", &no)));
+        s.drive(27_000);
+        s.drive(28_000);
+        assert!(s.run().task.is_none(), "{road}: the run ended");
+        review(&s, &card, v::TaskReviewDecision::Return);
+        let archived = |s: &Stand| {
+            let row = s.hub.boards.board_task("p", &look).unwrap();
+            row.fields.unwrap().archived
+        };
+        assert!(!archived(&s), "{road}");
+        if road != "same" {
+            let sha256 = s.run().sha256;
+            stop(&s, &sha256);
+            // Another version of its text, under the same name or under another.
+            s.flow.extend(b"\n# again\n");
+            if road == "other-name" {
+                s.name = "other";
+                let text = String::from_utf8(s.flow.clone()).unwrap();
+                s.flow = text.replacen("\"triage\"", "\"other\"", 1).into_bytes();
+            }
+            s.enable().unwrap();
+        }
+        let to_do = v::board_edit::Edit::Change(v::BoardTaskChange {
+            task_id: card.clone(),
+            stage: Some(v::TaskStage::Todo as i32),
+            ..Default::default()
+        });
+        board_edit(&s, to_do);
+        let (_, _, again, answer) = given(&mut s, 29);
+        assert_eq!(again, card, "{road}");
+        let ours = road != "other-name";
+        assert_eq!(answer.contains("line 4 is wrong"), ours, "{road}: {answer}");
+        assert_eq!(archived(&s), ours, "{road}");
+        s.end();
+    }
 }
 
 /// t-16565: a card the person returned was given again, and the flow was stopped right after that give, whose agent ended without a word.

@@ -2442,6 +2442,16 @@ impl Boards {
             .flow_refused_review(project, review, task)
     }
 
+    /// The refused review an earlier run of `task` left ([`agora_mesh::broker::Mesh::flow_left_review`], t-17069).
+    pub(crate) fn flow_left_review(&self, project: &str, task: &str) -> Option<String> {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)?
+            .flow_left_review(project, task)
+            .map(str::to_owned)
+    }
+
     /// Why the card a flow gives now was given back before, which is no longer on it (t-15894), and the board's events of that.
     pub(crate) fn flow_take_given_back(
         &self,
