@@ -1,0 +1,16 @@
+[
+  {"alpha":"unknown","beta":"unknown","runs":[],"state":"running"},
+  {"alpha":"refuses","beta":"unknown","runs":[],"state":"running"},
+  {"alpha":"refuses","beta":"trusts","runs":[],"state":"running"},
+  {"alpha":"refuses","beta":"refuses","runs":[],"state":"still"},
+  {"alpha":"refuses","beta":"offline","runs":[],"state":"still"},
+  {"alpha":"refuses","beta":"restarted","runs":[],"state":"still"},
+  {"alpha":"refuses","beta":"closed","runs":[],"state":"still"},
+  {"alpha":"offline","beta":"closed","runs":[],"state":"running"},
+  {"alpha":"trusts","beta":"refuses","runs":[],"state":"running"},
+  {"alpha":"refuses","beta":"refuses","runs":["paused"],"state":"paused"},
+  {"alpha":"trusts","beta":"trusts","runs":["ended","paused"],"state":"paused"},
+  {"alpha":"refuses","beta":"refuses","runs":["paused","waiting"],"state":"still"},
+  {"alpha":"trusts","beta":"trusts","runs":["paused","running"],"state":"running"},
+  {"alpha":"trusts","beta":"trusts","runs":["ended"],"state":"running"}
+]

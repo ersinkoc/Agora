@@ -306,6 +306,10 @@ With only the second source, or a change without its statement, the window says 
 before this window opened", with no limits and no "until". The Flow page has no meters and does not say who does each part. Set up's
 "This replaces …" names the flow only. Stop works, because it needs only the version.
 
+The terminal board names a paused flow and its known reason before the counts. It says “Standing still” and names the machines
+when every online machine with a running agent bound to a part reports that it does not trust the signing device. A missing
+trust list does not count as a refusal. A paused card takes precedence when all unfinished runs of this version are paused.
+
 In the terminal client (`agora tui`), a board with two or more active flows shows their count and names (cut at the end when long so the
 count stays visible), and `X` opens a picker showing every active flow's full name to choose which one to stop. `x` stops the selected
 card's own flow run (even if the board's flow is already stopped; the hub or node refuses if the run is over). Hourly checks are shown

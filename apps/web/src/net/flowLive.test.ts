@@ -1,5 +1,6 @@
 // t-6005 S5b: what a live window knows of a board's flow (`flowOf`: its changes since the window opened, else the cards' runs), and the
 // owner's FlowEnable and FlowStop to the board's writer.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
@@ -10,7 +11,7 @@ import { applyEvent, fromSnapshot } from './view';
 import { teamKey } from './team';
 import { flowKey, flowOfRun, type ProjectFlow } from '../flows/flowSource';
 import { LEAD_DEV_REVIEW_TOML } from '../flows/flowTemplate';
-import type { TaskFlowRun } from '../flows/flow';
+import { pausedAt, type TaskFlowRun } from '../flows/flow';
 
 const P = 'p1';
 const SHA = new Uint8Array(32).fill(0xab);
@@ -152,6 +153,27 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(names(src(undefined))).toEqual([]);
     expect(names(src(new Map([['beta', ['web-desk']]])))).toEqual([]);
     expect(names(src(new Map([['alpha', ['web-desk']]]), 'reviewer'))).toEqual([]);
+  });
+
+  it('uses the same board flow states as the terminal', () => {
+    type Row = { alpha: string; beta: string; runs: TaskFlowRun['state'][]; state: string };
+    const rows = JSON.parse(readFileSync(new URL('../../../../crates/agora-tui/tests/fixtures/flow-state.json', import.meta.url), 'utf8')) as Row[];
+    const hex = '07'.repeat(16);
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'alpha', changed(S.FLOW_STATE_ENABLED, 3, { statement: statement() }), 500);
+    const members = ['alpha', 'beta'].map(node => ({ identity: { node, agent: 'dev', firstRun: hex }, role: 'developer' as const, boundRun: hex }));
+    for (const row of rows) {
+      const machines = (['alpha', 'beta'] as const).map(id => ({ id, name: id, online: row[id] !== 'offline' }));
+      const agents = machines.map(({ id }) => ({ id: id + '/dev', name: 'dev', machine: id, firstRunId: hex,
+        runId: new Uint8Array(16).fill(row[id] === 'restarted' ? 8 : 7), closed: row[id] === 'closed' }));
+      const trusted = new Map<string, string[]>();
+      for (const { id } of machines) if (row[id] !== 'unknown') trusted.set(id, [row[id] === 'refuses' ? 'other' : 'web-me']);
+      const source = liveFlowSource(inputs({ changes: flows, machines, agents: agents as never, trusted,
+        teams: new Map([[alpha, { projectId: P, writer: 'alpha', version: '3', members }]]) }));
+      const flow = source.flow(alpha)!;
+      const state = pausedAt(row.runs.map(state => run(state)), flow) ? 'paused' : source.standsStill!(flow) ? 'still' : 'running';
+      expect(state, JSON.stringify(row)).toBe(row.state);
+    }
   });
 
   it('names the machines of one part only when every agent the part could go to is on one that refuses (t-17060)', () => {

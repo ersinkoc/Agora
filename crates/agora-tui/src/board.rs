@@ -1028,21 +1028,33 @@ fn flow_line(s: &Snapshot, project_id: &str, writer: Option<&str>, t: Text<'_>) 
         })
         .collect();
     if active.len() > 1 {
-        let mut names = active
-            .iter()
-            .filter_map(|f| {
-                let c = f.change.as_ref()?;
-                let st = state_key(c.state())?;
-                Some(format!("{} ({})", one_line(&c.name, NAME_MAX), t(st, &[])))
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+        // Put interruptions first so a long running name cannot hide them on a narrow board.
+        let mut interrupted = Vec::new();
+        let mut other = Vec::new();
+        let mut reasons = Vec::new();
+        for change in active.iter().filter_map(|f| f.change.as_ref()) {
+            let name = one_line(&change.name, NAME_MAX);
+            if let Some((state, why)) = flow_wait::interruption(s, change, writer, t) {
+                interrupted.push(format!("{state} · {name}"));
+                if let Some(why) = why {
+                    reasons.push(format!("{name} · {why}"));
+                }
+            } else if let Some(key) = state_key(change.state()) {
+                other.push(format!("{name} ({})", t(key, &[])));
+            }
+        }
+        interrupted.extend(other);
+        let mut names = interrupted.join(", ");
         if names.chars().count() > FLOW_MANY_MAX {
             names = names
                 .chars()
                 .take(FLOW_MANY_MAX.saturating_sub(1))
                 .collect::<String>();
             names.push('…');
+        }
+        for reason in reasons {
+            names.push_str(" · ");
+            names.push_str(&reason);
         }
         return Some(t(
             key!("tui-board-flow-many"),
@@ -1054,14 +1066,26 @@ fn flow_line(s: &Snapshot, project_id: &str, writer: Option<&str>, t: Text<'_>) 
     }
     let in_force = active.first().copied().or_else(|| all.first().copied())?;
     let change = in_force.change.as_ref()?;
-    let state = state_key(change.state())?;
+    let interruption = flow_wait::interruption(s, change, writer, t);
+    let (key, state, why) = match interruption {
+        Some((state, why)) => (key!("tui-board-flow-interrupted"), state, why),
+        None => (
+            key!("tui-board-flow"),
+            t(state_key(change.state())?, &[]),
+            None,
+        ),
+    };
     let mut line = t(
-        key!("tui-board-flow"),
+        key,
         &[
             ("name", Arg::Str(one_line(&change.name, NAME_MAX))),
-            ("state", Arg::Str(t(state, &[]))),
+            ("state", Arg::Str(state)),
         ],
     );
+    if let Some(why) = why {
+        line.push_str(" · ");
+        line.push_str(&why);
+    }
     let budget = change.statement.as_ref().and_then(|st| st.budget.as_ref());
     let in_force_now = matches!(change.state(), FlowState::Enabled | FlowState::BudgetSpent);
     let count = |n: u32| Arg::Num(i64::from(n));

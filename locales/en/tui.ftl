@@ -544,6 +544,9 @@ tui-board-card-held =
     }
 tui-board-flow = Flow · { $name } · { $state }
 tui-board-flow-many = Flows ({ $count }) · { $flows }
+tui-board-flow-interrupted = Flow · { $state } · { $name }
+tui-board-flow-still = Standing still
+tui-board-flow-refusing = Machines that don’t trust the signing device: { $machines }
 tui-board-flow-running = Running
 tui-board-flow-budget-spent = Budget spent
 tui-board-flow-stopped = Stopped

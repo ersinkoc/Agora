@@ -56,22 +56,24 @@ fn limit<'a>(
     each?.into_iter().min_by_key(|l| l.resets_at_ms)
 }
 
-/// The agents running now that `slot` of the flow is given to.
+/// Running members bound to the requested slot, or to any part for the board heading.
 fn part<'a>(
     s: &'a Snapshot,
     team: Option<&ProjectTeam>,
     st: &FlowStatement,
-    slot: &str,
+    slot: Option<&str>,
 ) -> Vec<&'a AgentSnapshot> {
-    let Some(to) = st.bindings.iter().find(|b| b.slot == slot) else {
-        return Vec::new();
-    };
     let members = team.into_iter().flat_map(|t| &t.members);
     members
-        .filter(|m| match &to.to {
-            Some(To::Role(role)) => m.role == *role,
-            Some(To::Agent(agent)) => m.agent.as_ref() == Some(agent),
-            None => false,
+        .filter(|m| {
+            st.bindings.iter().any(|b| {
+                slot.is_none_or(|slot| b.slot == slot)
+                    && match &b.to {
+                        Some(To::Role(role)) => m.role == *role,
+                        Some(To::Agent(agent)) => m.agent.as_ref() == Some(agent),
+                        None => false,
+                    }
+            })
         })
         .filter_map(|m| {
             let id = m.agent.as_ref()?;
@@ -81,9 +83,82 @@ fn part<'a>(
                     && a.agent_id.rsplit('/').next() == Some(id.agent_id.as_str())
                     && !m.bound_run_id.is_empty()
                     && a.run_id == m.bound_run_id
+                    && (a.first_run_id.is_empty() || a.first_run_id == id.first_run_id)
             })
         })
         .collect()
+}
+
+/// As in the window's pausedAt and liveFlowSource.standsStill. An absent
+/// trust list in a snapshot is unknown, never evidence of a refusal.
+pub(super) fn interruption(
+    s: &Snapshot,
+    change: &FlowChanged,
+    writer: Option<&str>,
+    t: Text<'_>,
+) -> Option<(String, Option<String>)> {
+    if change.state() != FlowState::Enabled {
+        return None;
+    }
+    let mut runs = s
+        .tasks
+        .iter()
+        .filter(|card| {
+            card.local_board_node_id == writer.unwrap_or_default()
+                && agora_core::same_project(&card.project_id, &change.project_id)
+                && !card.fields.as_ref().is_some_and(|f| f.archived)
+        })
+        .filter_map(|card| card.flow_run.as_ref())
+        .filter(|run| {
+            run.flow_sha256 == change.flow_sha256 && run.state() != TaskFlowRunState::Ended
+        });
+    if let Some(first) = runs.next() {
+        if first.state() == TaskFlowRunState::Paused
+            && runs.all(|run| run.state() == TaskFlowRunState::Paused)
+        {
+            let why = super::tasks::flow_pause_key(&first.paused_why).map(|key| t(key, &[]));
+            return Some((t(key!("tui-task-flow-state-paused"), &[]), why));
+        }
+    }
+
+    let st = change.statement.as_ref()?;
+    if st.flow.is_empty() || st.signer_device_id.is_empty() {
+        return None;
+    }
+    let team = team(s, &change.project_id, writer);
+    let mut machines = Vec::new();
+    for agent in part(s, team, st, None) {
+        let Some(node) = s
+            .nodes
+            .iter()
+            .find(|n| n.node_id == agent.node_id && n.online)
+        else {
+            continue;
+        };
+        if node.trusted_device_ids.is_empty()
+            || node.trusted_device_ids.contains(&st.signer_device_id)
+        {
+            return None;
+        }
+        if !machines.contains(&node.node_id.as_str()) {
+            machines.push(node.node_id.as_str());
+        }
+    }
+    if machines.is_empty() {
+        return None;
+    }
+    let names = machines
+        .into_iter()
+        .map(|id| super::machine_label(s, id, t))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some((
+        t(key!("tui-board-flow-still"), &[]),
+        Some(t(
+            key!("tui-board-flow-refusing"),
+            &[("machines", Arg::Str(names))],
+        )),
+    ))
 }
 
 /// The part in words: its role, the agent it names, else the slot's own name.
@@ -167,7 +242,7 @@ pub fn run_waits_for(
             let who = part_word(s, st, slot, t);
             let team = team(s, project_id, writer);
             Some(
-                match limit(&part(s, team, st, slot), &s.agents, quotas, now_ms) {
+                match limit(&part(s, team, st, Some(slot)), &s.agents, quotas, now_ms) {
                     Some(l) => limit_line(who, l, now_ms, t),
                     None => t(key!("tui-task-flow-waits-for"), &[("who", Arg::Str(who))]),
                 },
@@ -207,7 +282,7 @@ pub fn parts_at_limit(
             let Kind::Give { slot, .. } = &step.kind else {
                 continue;
             };
-            let Some(l) = limit(&part(s, team, st, slot), &s.agents, quotas, now_ms) else {
+            let Some(l) = limit(&part(s, team, st, Some(slot)), &s.agents, quotas, now_ms) else {
                 continue;
             };
             let line = limit_line(part_word(s, st, slot, t), l, now_ms, t);
@@ -311,6 +386,201 @@ mod tests {
         let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
         let flows = read_flows(s, "p", None);
         run_waits_for(s, ("p", None, &flows), (r, review), q, NOW, &t).unwrap_or_default()
+    }
+
+    #[test]
+    fn board_flow_needs_a_known_signer_and_a_matching_live_part() {
+        use agora_protocol::v1::NodeSnapshot;
+        let mut s = snapshot(vec![agent("alpha/dev", "")], TOML);
+        s.nodes.push(NodeSnapshot {
+            node_id: "alpha".into(),
+            hostname: "Laptop".into(),
+            online: true,
+            trusted_device_ids: vec!["other".into()],
+            ..Default::default()
+        });
+        let catalog = agora_i18n::Catalog::english();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let line = |s: &Snapshot| super::super::flow_line(s, "p", None, &text).unwrap();
+        assert!(line(&s).contains("Running"));
+        let st = s.flows[0]
+            .change
+            .as_mut()
+            .unwrap()
+            .statement
+            .as_mut()
+            .unwrap();
+        st.signer_device_id = "web-me".into();
+        st.bindings[0].to = Some(To::Agent(s.team[0].members[0].agent.clone().unwrap()));
+        assert!(line(&s).contains("Standing still"));
+        s.agents[0].first_run_id = vec![3; 16];
+        assert!(line(&s).contains("Running"));
+        s.agents[0].first_run_id.clear();
+        let mut other = s.flows[0].clone();
+        let c = other.change.as_mut().unwrap();
+        c.name = "other".into();
+        c.flow_sha256 = vec![8; 32];
+        c.statement = None;
+        s.flows.insert(0, other);
+        let both = line(&s);
+        assert!(
+            both.contains("other (Running)")
+                && both.contains("Standing still")
+                && both.contains("Laptop"),
+            "{both}"
+        );
+        assert!(both.find("Standing still").unwrap() < both.find("Running").unwrap());
+    }
+
+    #[test]
+    fn board_flow_pause_is_scoped_to_writer_project_and_flow_version() {
+        use agora_protocol::v1::TaskSnapshot;
+        let mut s = snapshot(vec![], TOML);
+        let mut paused = run("tests", TaskFlowRunState::Paused);
+        paused.paused_why = "lost".into();
+        let card = TaskSnapshot {
+            task_id: "t-1".into(),
+            project_id: "p".into(),
+            flow_run: Some(paused),
+            ..Default::default()
+        };
+        let catalog = agora_i18n::Catalog::english();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let line = |s: &Snapshot| super::super::flow_line(s, "p", None, &text).unwrap();
+        s.tasks = vec![
+            TaskSnapshot {
+                local_board_node_id: "alpha".into(),
+                ..card.clone()
+            },
+            TaskSnapshot {
+                project_id: "q".into(),
+                ..card.clone()
+            },
+        ];
+        let mut other = card.clone();
+        other.flow_run.as_mut().unwrap().flow_sha256 = vec![9; 32];
+        s.tasks.push(other);
+        assert!(line(&s).contains("Running"));
+        s.tasks.push(card);
+        let paused = line(&s);
+        assert!(
+            paused.contains("Paused") && paused.contains("did not report"),
+            "{paused}"
+        );
+        s.tasks
+            .last_mut()
+            .unwrap()
+            .flow_run
+            .as_mut()
+            .unwrap()
+            .paused_why = "not-a-known-reason".into();
+        let unknown = line(&s);
+        assert!(
+            unknown.contains("Paused")
+                && !unknown.contains("not-a-known-reason")
+                && !unknown.contains("did not report"),
+            "{unknown}"
+        );
+    }
+
+    // The same cases exercise liveFlowSource and pausedAt in flowLive.test.ts.
+    #[test]
+    fn board_flow_state_matches_the_window() {
+        use agora_protocol::v1::{NodeSnapshot, TaskSnapshot};
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../tests/fixtures/flow-state.json")).unwrap();
+        for row in rows {
+            let mut a = agent("alpha/dev", "");
+            a.run_id = vec![7; 16];
+            let mut b = agent("beta/dev", "");
+            b.node_id = "beta".into();
+            b.run_id = vec![7; 16];
+            let mut s = snapshot(vec![a, b], TOML);
+            let change = s.flows[0].change.as_mut().unwrap();
+            change.name = "dev".into();
+            change.statement.as_mut().unwrap().signer_device_id = "web-me".into();
+            for (i, node) in ["alpha", "beta"].into_iter().enumerate() {
+                let mode = row[node].as_str().unwrap();
+                s.nodes.push(NodeSnapshot {
+                    node_id: node.into(),
+                    hostname: if i == 0 { "Laptop" } else { "Server" }.into(),
+                    online: mode != "offline",
+                    trusted_device_ids: match mode {
+                        "unknown" => vec![],
+                        "refuses" => vec!["other".into()],
+                        _ => vec!["web-me".into()],
+                    },
+                    ..Default::default()
+                });
+                if mode == "closed" {
+                    s.agents[i].running = false;
+                }
+                if mode == "restarted" {
+                    s.agents[i].run_id = vec![8; 16];
+                }
+            }
+            for (i, state) in row["runs"].as_array().unwrap().iter().enumerate() {
+                let mut flow_run = run(
+                    "tests",
+                    match state.as_str().unwrap() {
+                        "paused" => TaskFlowRunState::Paused,
+                        "ended" => TaskFlowRunState::Ended,
+                        "waiting" => TaskFlowRunState::Waiting,
+                        "running" => TaskFlowRunState::Running,
+                        _ => panic!("unexpected case: {row}"),
+                    },
+                );
+                if state == "paused" {
+                    flow_run.paused_why = "lost".into();
+                }
+                s.tasks.push(TaskSnapshot {
+                    task_id: format!("t-{i}"),
+                    project_id: "p".into(),
+                    flow_run: Some(flow_run),
+                    ..Default::default()
+                });
+            }
+            for (catalog, words, reason) in [
+                (
+                    agora_i18n::Catalog::english(),
+                    ["Running", "Standing still", "Paused"],
+                    "did not report",
+                ),
+                (
+                    agora_i18n::Catalog::turkish(),
+                    ["Çalışıyor", "İlerlemiyor", "Duraklatıldı"],
+                    "bildirmedi",
+                ),
+            ] {
+                let text =
+                    |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+                let board = super::super::board(&s, "p", &[], &text);
+                let heading = board.flow.as_ref().unwrap();
+                let word = match row["state"].as_str().unwrap() {
+                    "still" => {
+                        assert!(heading.contains("Laptop"), "{row}: {heading}");
+                        words[1]
+                    }
+                    "paused" => {
+                        assert!(heading.contains(reason), "{row}: {heading}");
+                        words[2]
+                    }
+                    "running" => words[0],
+                    _ => panic!("unexpected case: {row}"),
+                };
+                assert!(heading.contains(word), "{row}: {heading}");
+                for width in [32, 140] {
+                    let mut term =
+                        ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 12))
+                            .unwrap();
+                    term.draw(|f| super::super::draw_board(f, &board, 0, "", "", &text, false))
+                        .unwrap();
+                    let buf = term.backend().buffer();
+                    let line = (0..width).map(|x| buf[(x, 2)].symbol()).collect::<String>();
+                    assert!(line.contains(word), "{width} {row}: {line}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -395,7 +395,7 @@ fn flow_state_key(state: TaskFlowRunState) -> &'static str {
 
 /// ADR-0169 E: an older writer can omit the word and a newer one can add words.
 /// Only known reasons select a translation. Never show the wire value.
-fn flow_pause_key(word: &str) -> Option<&'static str> {
+pub(super) fn flow_pause_key(word: &str) -> Option<&'static str> {
     Some(match word {
         "tasks" => key!("tui-task-flow-pause-tasks"),
         "steps" => key!("tui-task-flow-pause-steps"),
