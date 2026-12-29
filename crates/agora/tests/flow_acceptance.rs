@@ -327,20 +327,57 @@ impl Hand {
             .unwrap()
             .iter()
             .filter_map(|m| m["body"].as_str())
-            .filter(|b| b.starts_with("[flow "))
-            .map(|b| match b.split_once(WENT) {
-                // t-15894: a message step's text names its task after it; the rows compare the owner's words.
-                Some((flow, task)) => {
-                    let id = task
-                        .strip_prefix(" (task t-")
-                        .and_then(|t| t.strip_suffix(')'));
-                    assert!(id.is_some_and(|n| n.parse::<u64>().is_ok()), "{b}");
-                    format!("{flow}{WENT}")
-                }
-                None => b.to_string(),
-            })
+            .flat_map(notices_in)
             .collect()
     }
+}
+
+/// The notices one message holds: what a flow, or several, had to say to one reader while a post to it was out comes as one, a notice a
+/// line (t-16565). None in a message that is not a flow's.
+fn notices_in(body: &str) -> Vec<String> {
+    if !body.starts_with("[flow ") {
+        return Vec::new();
+    }
+    // A flow's own text may have lines too: only a line with a flow's name begins a notice.
+    let mut notices: Vec<String> = Vec::new();
+    for line in body.split('\n') {
+        match notices.last_mut() {
+            Some(open) if !line.starts_with("[flow ") => {
+                open.push('\n');
+                open.push_str(line);
+            }
+            _ => notices.push(line.to_string()),
+        }
+    }
+    notices
+        .into_iter()
+        .map(|b| match b.split_once(WENT) {
+            // t-15894: a message step's text names its task after it; the rows compare the owner's words.
+            Some((flow, task)) => {
+                let id = task
+                    .strip_prefix(" (task t-")
+                    .and_then(|t| t.strip_suffix(')'));
+                assert!(id.is_some_and(|n| n.parse::<u64>().is_ok()), "{b}");
+                format!("{flow}{WENT}")
+            }
+            None => b,
+        })
+        .collect()
+}
+
+#[test]
+fn a_message_of_several_notices_is_read_as_each_of_them() {
+    let two = "[flow accept] A card went all the way. (task t-1)\n[flow second] It paused.\nAsk its owner.\n\
+               [flow accept] A card went all the way. (task t-12)";
+    assert_eq!(
+        notices_in(two),
+        [
+            ALL_THE_WAY,
+            "[flow second] It paused.\nAsk its owner.",
+            ALL_THE_WAY
+        ]
+    );
+    assert!(notices_in("t-1 is yours").is_empty());
 }
 
 /// One row: its project, its agents by name, and the file its checks write themselves into.
@@ -1265,7 +1302,10 @@ fn the_reviewer_gives_it_back_on<'a>(world: &'a World, name: &'static str) -> Ro
     assert_ne!(first, second);
     row.hand("rev").report(&second);
     row.leader_hears(&[ALL_THE_WAY]);
-    assert!(row.task(&card).done && row.task(&second).done);
+    // Both are done before the leader is told, on the board that says so: a machine's own is ahead of the hub.
+    let done = || row.task(&card).done && row.task(&second).done;
+    row.hub_knows(done);
+    assert!(done());
     row.closing_look();
     row
 }
