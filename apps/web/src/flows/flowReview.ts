@@ -1,6 +1,6 @@
 import { t } from '../i18n';
 import { reviewReturnRoute } from './flowRead';
-import { loopPhrase, pauseExplanation, stepSentence, type TaskFlowRun } from './flow';
+import { isBackEdge, loopMax, pauseExplanation, stepSentence, type TaskFlowRun } from './flow';
 import { flowOfRun, useProjectFlow, type ProjectFlow } from './flowSource';
 
 /** A pending report may precede the flow's own review request. Tell the person what is known without restricting their decision. */
@@ -13,9 +13,9 @@ export function useFlowReview(key: string | undefined, run: TaskFlowRun | undefi
   if (!route) return { notice };
   const { index, edge } = route;
   const next = stepSentence(current.flow, edge.to, current.bindings);
-  const then = t('board-task-return-step', { step: [next.text, next.code].filter(Boolean).join(' '), n: edge.to + 1 });
-  const loop = loopPhrase(current.flow, index, edge);
-  return { notice, onReturn: [t('flow-review-return-route', { then }), loop].filter(Boolean).join(' ') };
+  const step = [next.text, next.code].filter(Boolean).join(' ');
+  const max = isBackEdge(current.flow, index, edge) ? loopMax(edge) : 0;
+  return { notice, onReturn: t('flow-review-return-route', { step, n: edge.to + 1, max }) };
 }
 
 /** Whether the run stands at the person's decision on the report. */

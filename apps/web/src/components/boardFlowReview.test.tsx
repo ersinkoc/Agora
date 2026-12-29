@@ -40,7 +40,7 @@ it.each(['next', 'message-only', 'unknown'])('only describes a return that can m
   await shown(runAt('ask'), mode === 'unknown', fixedFlowSource('p', Date.now(), { flow: steps }));
   await act(async () => byText(t('board-review-read')).click());
   const route = host.querySelector('[data-review-return-route]');
-  if (mode === 'next') expect(route?.textContent).toContain('Give it to Developer (2)');
+  if (mode === 'next') expect(route?.textContent).toContain('Give it to Developer (step 2, at most 3 times).');
   else expect(route).toBeNull();
   expect(byText(t('board-review-return'))).toBeTruthy();
 });
@@ -62,7 +62,7 @@ it('pauses both decisions if the return route arrives while reading', async () =
       </BoardReviewContext.Provider>
     </FlowContext.Provider>));
     const route = host.querySelector('[data-review-return-route]')!;
-    expect(route.textContent).toContain('(2)');
+    expect(route.textContent).toContain('(step 2, at most 2 times).');
     await act(async () => { back.click(); accept.click(); });
     expect(decide).not.toHaveBeenCalled();
     expect(route.previousElementSibling).toBe(host.querySelector('[data-review-flow]'));
@@ -86,6 +86,18 @@ it('does not predict pending checks after a person sent the task to Review', asy
   expect(host.textContent).not.toContain('checks or review may still be pending');
 });
 
+it.each([true, false])('only includes a repeat limit on a back edge (back: %s)', async (back) => {
+  const steps = structuredClone(flow.flow!);
+  const ask = steps.steps[7]!;
+  if (ask.kind !== 'ask') throw new Error('review');
+  steps.steps[8] = { id: 'give-again', kind: 'give', slot: 'developer', next: { to: 0 } };
+  ask.returned = back ? { to: 1, max: 1 } : { to: 8 };
+  await shown(runAt('ask'), false, fixedFlowSource('p', Date.now(), { flow: steps }));
+  await act(async () => byText(t('board-review-read')).click());
+  expect(host.querySelector('[data-review-return-route]')?.textContent).toContain(
+    back ? 'Give it to Developer (step 2, at most once).' : 'Give it to Developer (step 9).');
+});
+
 it.each(['en', 'tr'])('names the reassignment on Return only after the report is read in %s', async (lang) => {
   setLanguage(lang);
   const steps = structuredClone(flow.flow!);
@@ -95,8 +107,9 @@ it.each(['en', 'tr'])('names the reassignment on Return only after the report is
   await shown(runAt('check'), false, fixedFlowSource('p', Date.now(), { flow: steps }));
   expect(host.querySelector('[data-review-return-route]')).toBeNull();
   await act(async () => byText(t('board-review-read')).click());
-  expect(host.querySelector('[data-review-return-route]')?.textContent).toContain('(2)');
-  expect(host.querySelector('[data-review-return-route]')?.textContent).toContain(lang === 'tr' ? 'Görevi ver' : 'Give it to');
+  expect(host.querySelector('[data-review-return-route]')?.textContent).toBe(lang === 'tr'
+    ? 'Geri gönderirseniz kart Bekleyenler’e dönmez. Görevi ver: Geliştirici (2. adım, en çok 2 kez).'
+    : 'If you return it, the card skips Backlog. Give it to Developer (step 2, at most 2 times).');
   expect(byText(t('board-review-return'))).toBeTruthy();
 });
 

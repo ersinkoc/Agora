@@ -6566,7 +6566,10 @@ office-plan-view = Plan
 flow-review-not-ready = Akış henüz bu rapor için kararınızı beklemiyor.
 flow-review-step = { $n }. adım: { $step }.
 flow-review-early = Denetimler veya inceleme henüz bitmemiş olabilir.
-flow-review-return-route = İşi geri gönderirseniz akış kartı Bekleyenler’de bırakmadan geri dönüş kuralını uygular. Sonraki adım: { $then }.
+flow-review-return-route = Geri gönderirseniz kart Bekleyenler’e dönmez. { $step } ({ $max ->
+    [0] { $n }. adım
+   *[other] { $n }. adım, en çok { $max } kez
+}).
 flow-review-ready = Akış incelemenizi bekliyor.
 flow-review-unknown = Bu pencerede akışın hangi adımda olduğu görünmüyor.
 flow-edit-text-required = Bu akış görsel düzenleyicide kaydedilemeyecek kadar uzun. Metin olarak düzenleyin.

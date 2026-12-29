@@ -7063,7 +7063,11 @@ office-plan-view = Plan
 flow-review-not-ready = The flow hasn’t asked for your decision on this report yet.
 flow-review-step = Step { $n }: { $step }.
 flow-review-early = Checks or review may still be pending.
-flow-review-return-route = If you return this work, the flow follows its return rule instead of leaving it in Backlog. Next step: { $then }.
+flow-review-return-route = If you return it, the card skips Backlog. { $step } ({ $max ->
+    [0] step { $n }
+    [one] step { $n }, at most once
+   *[other] step { $n }, at most { $max } times
+}).
 flow-review-ready = The flow is waiting for your review.
 flow-review-unknown = This window does not know which step the flow is at.
 flow-edit-text-required = Edit this flow as text. It is too long to save from the visual editor.
