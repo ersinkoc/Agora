@@ -5,7 +5,7 @@ import { act, Component, Suspense, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
-import { appUpdated } from '../net/preloadError';
+import { appUpdated, installPreloadErrorHandler } from '../net/preloadError';
 import { clearReloadDrafts, keepDraft, keepLeftDraft } from '../net/reloadDrafts';
 import { canRun, runCommand } from '../keys/registry';
 import { lazyPart, PartBoundary, PartMissing, UpdatedNotice, UpdatedToast } from './UpdatedNotice';
@@ -24,6 +24,26 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks()
 
 const toasts = () => document.querySelectorAll('[data-updated-notice]');
 const settle = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
+
+it('keeps the confirmed update toast for a script preload event outside lazyPart without replacing an already loaded view', async () => {
+  const marker = '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg" type="image/svg+xml"><div id="root"></div>';
+  const boot = document.createElement('div'); boot.innerHTML = `${marker}<script type="module" src="/assets/index-old.js"></script>`;
+  document.body.append(boot);
+  const events = new EventTarget(); installPreloadErrorHandler(events as unknown as Window);
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(`${marker}<script type="module" src="/assets/index-new.js"></script>`, { headers: { 'content-type': 'text/html' } }))));
+  try {
+    act(() => root.render(<><p data-ready="">An already loaded view</p><UpdatedNotice /></>));
+    const ready = host.querySelector('[data-ready]');
+    await act(async () => {
+      events.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: new TypeError('a button import failed') }));
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    });
+    await vi.waitFor(() => expect(toasts()).toHaveLength(1));
+    expect(toasts()[0]?.textContent).toContain('Reload to continue.');
+    expect(toasts()[0]?.querySelector('[data-updated-reload]')).not.toBeNull();
+    expect(host.querySelector('[data-ready]')).toBe(ready);
+  } finally { boot.remove(); vi.unstubAllGlobals(); }
+});
 
 // What caught an error before PartBoundary existed: here a boundary of the test's own.
 class Outer extends Component<{ children: ReactNode }, { error?: unknown }> {

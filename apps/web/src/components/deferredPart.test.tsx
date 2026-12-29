@@ -7,6 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appUpdated, installPreloadErrorHandler, quietly } from '../net/preloadError';
 import { deferredPart } from './deferredPart';
 
+// What the hub's own page proves about this build (partFiles.test.ts): here a replacement build, so only the quiet fetch keeps it unsaid.
+const proof = vi.hoisted(() => ({ result: 'updated' as 'updated' | 'same' }));
+vi.mock('../net/partFiles', () => ({ capturePartFiles: () => {}, verifyPartFiles: async () => proof.result }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function Note({ name }: { name: string }) {
@@ -85,9 +89,16 @@ describe('a fetch ahead of its use (t-15604)', () => {
       expect(failed(target, 'Unable to preload CSS for /assets/x.css')).toBe(false);
       throw new Error('gone');
     })).rejects.toThrow('gone');
+    await Promise.resolve();
     expect(appUpdated.get()).toBe(false);
+    // Afterwards the error is taken, and it says "updated" only when the hub's page proves another build (t-17036).
+    proof.result = 'same';
     expect(failed(target, 'Unable to preload CSS for /assets/x.css')).toBe(true);
-    expect(appUpdated.get()).toBe(true);
+    await new Promise((done) => setTimeout(done));
+    expect(appUpdated.get()).toBe(false);
+    proof.result = 'updated';
+    expect(failed(target, 'Unable to preload CSS for /assets/x.css')).toBe(true);
+    await vi.waitFor(() => expect(appUpdated.get()).toBe(true));
   });
 });
 

@@ -14,6 +14,8 @@ const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPh
 import { meshRelay } from './mesh-relay.mjs';
 import { checkPluginTerminalLink } from './plugin-terminal-link.mjs';
 import { goPlace } from './e2e-frame.mjs';
+import { partRecovery } from './part-recovery.mjs';
+import { showUpdatedNotice } from './update-notice-fixture.mjs';
 import { machineTabsStay } from './machine-tabs-stay.mjs';
 import { machineTabsNotch } from './machine-tabs-notch.mjs';
 
@@ -169,8 +171,25 @@ try {
               if (geometry.inner !== width || geometry.scroll > width || !geometry.visible) failures.push(`${width} ${theme} ${tab} after reload: ${JSON.stringify(geometry)}`);
               if (tab === 'jobs') {
                 const ended = probe.locator('[data-fleet-jobs-ended]');
+                await probe.evaluate(() => {
+                  delete window.__machineFleetEndedTouch;
+                  window.addEventListener('touchstart', event => {
+                    const point = event.touches[0] ?? event.changedTouches[0];
+                    if (point) window.__machineFleetEndedTouch = { x: point.clientX, y: point.clientY };
+                  }, { once: true, capture: true, passive: true });
+                });
                 await ended.tap({ timeout: 8000 });
-                if (await ended.getAttribute('aria-expanded') !== 'true') failures.push(`${width} ${theme}: Ended does not open by touch`);
+                try {
+                  await probe.waitForFunction(() => document.querySelector('[data-fleet-jobs-ended]')?.getAttribute('aria-expanded') === 'true', undefined, { timeout: 1500 });
+                } catch {
+                  const touch = await ended.evaluate(element => {
+                    const point = window.__machineFleetEndedTouch, hit = point && document.elementFromPoint(point.x, point.y);
+                    return { point, button: element.getBoundingClientRect().toJSON(), expanded: element.getAttribute('aria-expanded'),
+                      atPoint: hit ? { tag: hit.tagName, id: hit.id, class: hit.getAttribute('class') } : null };
+                  });
+                  failures.push(`${width} ${theme}: Ended did not open after one touch: ${JSON.stringify(touch)}`);
+                  continue;
+                }
                 await probe.locator('[data-fleet-jobs] .machine-jobs__note').first().waitFor({ timeout: 15000 });
                 const notes = await probe.locator('[data-fleet-jobs] .machine-jobs__note').evaluateAll(nodes => nodes.map(el => {
                   const r = el.getBoundingClientRect(), box = el.closest('.machine-jobs__list').getBoundingClientRect(), row = el.closest('[data-job]').getBoundingClientRect();
@@ -339,7 +358,8 @@ try {
     else if (s.phoneFlowDemo) await page.goto(`${origin}/?demo-flow=phone#/demo`);
     else if (s.back) await page.goBack();
     else if (s.reload) await page.reload();
-    else if (s.updateNotice) await page.evaluate(() => window.dispatchEvent(new Event('vite:preloadError')));
+    else if (s.updateNotice) await showUpdatedNotice(page, origin);
+    else if (s.partRecovery) await partRecovery({ page, origin, collectPageErrors, errors });
     else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.folder ? proj : s.text ?? '');
     else throw new Error(`unknown step ${JSON.stringify(s)}`);
     await page.waitForTimeout(150);

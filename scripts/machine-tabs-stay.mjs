@@ -16,18 +16,29 @@ export async function machineTabsStay({ page, origin, collectPageErrors, errors,
         await selected.waitFor({ timeout: 15000 });
         await probe.waitForFunction(theme => document.documentElement.lang === 'tr' && document.documentElement.dataset.theme === theme, theme);
         await probe.evaluate(() => document.fonts.ready);
+        await probe.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const view = await selected.evaluate(el => {
           const r = el.getBoundingClientRect(), nav = el.closest('nav').getBoundingClientRect();
           return { top: nav.top, inner: innerWidth, scroll: document.documentElement.scrollWidth, scale: visualViewport?.scale,
             visible: r.left >= nav.left - 1 && r.right <= nav.right + 1, count: document.querySelectorAll('[data-machine-fleet-tab]').length };
         });
         if (view.inner !== width || view.scroll > width || Math.abs(view.scale - 1) > .001 || !view.visible || view.count !== 5) throw Error(`${width} ${theme} ${tab}: ${JSON.stringify(view)}`);
-        if (Math.abs(view.top - reference) > 1) throw Error(`${width} ${theme} ${tab} ${mode}: tabs moved from ${reference} to ${view.top}`);
+        if (Math.abs(view.top - reference) > 1) {
+          const layout = await selected.evaluate(element => {
+            const header = document.querySelector('.page-frame__phonebar'), slot = element.closest('.phone-machine-tabs');
+            return { scrollY, header: header?.getBoundingClientRect().toJSON(), slot: slot?.getBoundingClientRect().toJSON(),
+              tap: getComputedStyle(document.documentElement).getPropertyValue('--tap'), coarse: matchMedia('(pointer:coarse)').matches };
+          });
+          throw Error(`${width} ${theme} ${tab} ${mode}: tabs moved from ${reference} to ${view.top}; ${JSON.stringify(layout)}`);
+        }
         views.push({ width, theme, tab, mode, ...view });
         if (onView) await onView(probe, { width, theme, tab, mode, ...view });
       };
       await probe.goto(`${origin}/#/machines`);
       await probe.locator('[data-machine-fleet-tab=health][aria-current=page]').waitFor({ timeout: 15000 });
+      await probe.waitForFunction(theme => document.documentElement.lang === 'tr' && document.documentElement.dataset.theme === theme, theme);
+      await probe.evaluate(() => document.fonts.ready);
+      await probe.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const reference = await probe.locator('[data-machine-fleet-tab=health]').evaluate(el => el.closest('nav').getBoundingClientRect().top);
       for (const tab of tabs) { await probe.locator(`[data-machine-fleet-tab=${tab}]`).tap(); await measure(tab, 'tap'); }
       // Map retains its existing Map / 3D / Plan selector and Back, in addition to the fleet strip.

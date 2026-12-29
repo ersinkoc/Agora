@@ -264,3 +264,26 @@ scrollable. This gets its own reachable row.
 
   The mark stays the neutral dashed ring.
 - **The jobs' share of the machine's load** is still said by no figure (section 2).
+
+## When the view cannot load
+
+Opening Jobs for the first time may need a part of the window that is not here yet. A failed request alone does not mean the
+program was updated. With no connection, the part says the window cannot reach its hub, with Retry now. It retries only that part
+when the browser comes online, the existing hub connection returns, or the person presses Retry now. The document and unsent drafts
+stay in place. There is no automatic page reload or idle retry loop. A reachable, unchanged window with an unavailable part explains
+that the part could not load and offers the same retry.
+
+Only positive evidence of a replacement bootstrap keeps the existing Updated/Reload flow, including its draft and image guards.
+After a foreground failure the window asks for its own bootstrap HTML, without its token query or redirects, at most once per
+concurrent diagnosis, with a three-second limit and a 512 KiB body limit. A complete same-origin bootstrap must contain the root,
+a manifest, an icon and a module script in the assets folder. Changed module filenames or application links then prove a replacement
+build, including a new icon or entry filename family. Already-preloaded styles, a login page, an empty body, a bootstrap lacking
+those required same-origin markers (including empty or missing addresses), a redirect or an unreachable hub are not update evidence. Returned HTML stays in an inert template and is
+never mounted or executed. Normal successful loads make no such request.
+
+This recovery applies only to Machine Jobs and fleet Jobs, whose shared stylesheet loads statically with their wrapper. It adds no
+global stylesheet repair or changes to other deferred parts. Departing-document cancellation stays quiet; an empty Jobs module or
+an error while validating its prefetch is caught, leaves no unchecked property read, and allows a later visible load to retry.
+
+The shared update notice still covers scripts loaded by ordinary buttons outside the lazy-part boundary. It uses the same positive
+bootstrap evidence and retains the existing manual Reload and draft protections; a loaded view is never replaced by that notice.

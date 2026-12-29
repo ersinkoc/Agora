@@ -1,32 +1,36 @@
-// A machine's Jobs (MachineJobs.tsx) in a chunk of its own (t-12050). It is loaded as soon as the window hears of a machine whose node
-// offers job.v1 (`preloadMachineJobs`, from App), so it is in before a page draws jobs; drawn once it is in, with no Suspense. If a page
-// draws jobs before that, its place is kept: the "Jobs" head and the rows' height, so nothing below moves when it comes (agent-272).
+// Jobs' shared stylesheet is loaded with this wrapper, before either Jobs script is needed.
 import { Suspense, type ComponentProps, type ComponentType } from 'react';
 import { t } from '../i18n';
 import { JOB_CAPABILITY, jobsInOrder } from '../net/jobs';
-import { lazyPart, PartBoundary } from './UpdatedNotice';
+import { PartBoundary } from './UpdatedNotice';
+import { jobPart } from './JobPart';
+import { pageLeaving } from '../net/preloadError';
 import './machineJobs.css';
 
 type Props = ComponentProps<typeof import('./MachineJobs').MachineJobs>;
 const load = () => import('./MachineJobs');
 let ready: ComponentType<Props> | undefined;
 let loading: Promise<unknown> | undefined;
-const LazyMachineJobs = lazyPart(() => load().then((m) => { ready = m.MachineJobs; return { default: m.MachineJobs }; }));
-const LazyFleetJobs = lazyPart(() => import('./FleetJobs').then(module => ({ default: module.FleetJobs })));
+const fetched = async () => {
+  const module = await load();
+  if (pageLeaving()) throw new Error('the Jobs load ended while leaving');
+  const View = module?.MachineJobs;
+  if (!View) throw new Error('the Jobs part loaded as an empty module');
+  ready = View;
+  return { default: View };
+};
+const LazyMachineJobs = jobPart(fetched);
+const LazyFleetJobs = jobPart(() => import('./FleetJobs').then(module => ({ default: module?.FleetJobs })));
 
-/** The global Jobs page shares the existing row/actions chunk, loaded only when this page is opened. */
 export function FleetJobs(props: ComponentProps<typeof import('./FleetJobs').FleetJobs>) {
   return <PartBoundary><Suspense fallback={<p role="status" className="text-muted">{t('machine-jobs-page-loading')}</p>}><LazyFleetJobs {...props} /></Suspense></PartBoundary>;
 }
 
-/** Loads the Jobs view once, ahead of its first draw; a failed load is left to the draw, which says the window was updated. */
+/** A failed or empty prefetch is caught and retryable; opening Jobs owns its local failure and retry. */
 export function preloadMachineJobs(): void {
-  loading ??= load().then((m) => { ready = m.MachineJobs; }, () => { loading = undefined; });
+  loading ??= fetched().then(() => {}).catch(() => { loading = undefined; });
 }
-
-/** Whether a machine draws its Jobs: its node offers job.v1, and it has jobs or is its own page (`empty`). */
 const draws = ({ m, empty }: Pick<Props, 'm' | 'empty'>) => !!m.online && !!m.capabilities?.includes(JOB_CAPABILITY) && (!!empty || !!m.jobs?.length);
-
 export function MachineJobs(props: Props) {
   if (!draws(props)) return null;
   const Ready = ready;

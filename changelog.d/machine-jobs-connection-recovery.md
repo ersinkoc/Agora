@@ -1,0 +1,2 @@
+- Show a connection failure when Jobs cannot load, retry the part when the connection returns, and retain the window and drafts. Show its Updated/Reload flow only for a confirmed replacement build.
+- Avoid an uncaught Jobs preload error while leaving a page, and keep failed or empty preloads retryable.

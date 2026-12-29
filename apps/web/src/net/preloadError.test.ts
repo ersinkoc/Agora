@@ -1,69 +1,54 @@
-// t-5385: `vite:preloadError` is taken quietly while the page leaves.
-// t-5444: while the page stays the window is marked as updated (once), so it can say "Agora was updated"; a stylesheet's error is taken
-// then too, a script's is left to throw.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { appUpdated, installPreloadErrorHandler } from './preloadError';
-
-// Vite's preload helper's words for a stylesheet, and the browser's for a script that is gone.
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appUpdated, installPreloadErrorHandler, quietly } from './preloadError';
 const CSS = new Error('Unable to preload CSS for http://hub/assets/TerminalView-1.css');
 const SCRIPT = new TypeError('Failed to fetch dynamically imported module: http://hub/assets/TerminalView-1.js');
-
+let fixture: HTMLElement;
+const html = (name: string) => `<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg" type="image/svg+xml"><div id="root"></div><script type="module" src="/assets/index-${name}.js"></script>`;
+const changed = () => new Response(html('new'), { headers: { 'content-type': 'text/html' } });
 function host() {
-  const target = new EventTarget();
-  installPreloadErrorHandler(target as unknown as Window);
-  return (type: string, payload: unknown = CSS) => {
-    const e = Object.assign(new Event(type, { cancelable: true }), { payload });
-    target.dispatchEvent(e);
-    return e;
-  };
+  const target = new EventTarget(); installPreloadErrorHandler(target as unknown as Window);
+  return (type: string, payload: unknown = CSS) => { const event = Object.assign(new Event(type, { cancelable: true }), { payload }); target.dispatchEvent(event); return event; };
 }
-
-beforeEach(() => appUpdated.reset());
-
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+beforeEach(() => {
+  appUpdated.reset(); fixture = document.createElement('div'); fixture.innerHTML = html('old'); document.body.append(fixture);
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(changed())));
+});
+afterEach(() => { fixture.remove(); vi.unstubAllGlobals(); });
 describe('installPreloadErrorHandler', () => {
-  it('takes the error while the page is leaving, and says nothing then', () => {
-    for (const leave of ['pagehide', 'beforeunload']) {
-      const fire = host();
-      fire(leave);
+  it('takes all errors quietly while departing, including empty-module-producing JS cancellation', async () => {
+    for (const leave of ['beforeunload', 'pagehide']) {
+      const fire = host(); fire(leave);
       expect(fire('vite:preloadError').defaultPrevented).toBe(true);
-      expect(appUpdated.get()).toBe(false);
+      expect(fire('vite:preloadError', SCRIPT).defaultPrevented).toBe(true); await settle(); expect(appUpdated.get()).toBe(false);
     }
+    expect(fetch).not.toHaveBeenCalled();
   });
-
-  it('takes it while the page stays, and marks the window as updated: no uncaught error, no reload', () => {
-    const fire = host();
+  it('takes active CSS as before, leaves JS rejected, and marks a confirmed changed bootstrap once', async () => {
+    const fire = host(), heard = vi.fn(), stop = appUpdated.subscribe(heard);
     expect(fire('vite:preloadError').defaultPrevented).toBe(true);
-    expect(appUpdated.get()).toBe(true);
+    expect(fire('vite:preloadError', SCRIPT).defaultPrevented).toBe(false); expect(appUpdated.get()).toBe(false);
+    await settle(); expect(appUpdated.get()).toBe(true); expect(heard).toHaveBeenCalledTimes(1); stop();
   });
-
-  it('while the page stays, leaves a script\'s error to throw, so the import rejects instead of resolving to nothing, and still marks', () => {
-    const fire = host();
-    expect(fire('vite:preloadError', SCRIPT).defaultPrevented).toBe(false);
-    expect(appUpdated.get()).toBe(true);
-    expect(fire('vite:preloadError', null).defaultPrevented).toBe(false);
-    // While the page leaves, every one is taken, as before (t-5385).
-    fire('pagehide');
-    expect(fire('vite:preloadError', SCRIPT).defaultPrevented).toBe(true);
+  it('does not call an offline or unchanged bootstrap an update', async () => {
+    const fire = host(); vi.mocked(fetch).mockRejectedValueOnce(new TypeError('offline'));
+    fire('vite:preloadError'); await settle(); expect(appUpdated.get()).toBe(false);
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(html('old'), { headers: { 'content-type': 'text/html' } }));
+    fire('vite:preloadError'); await settle(); expect(appUpdated.get()).toBe(false);
   });
-
-  it('marks it again once the page is back from the back-forward cache', () => {
-    const fire = host();
-    fire('pagehide');
-    fire('vite:preloadError');
-    expect(appUpdated.get()).toBe(false);
-    fire('pageshow');
-    fire('vite:preloadError');
-    expect(appUpdated.get()).toBe(true);
+  it('resumes checking after back-forward cache return and ignores a late diagnosis after pagehide', async () => {
+    const fire = host(); fire('vite:preloadError'); fire('pagehide'); await settle(); expect(appUpdated.get()).toBe(false);
+    fire('pageshow'); fire('vite:preloadError'); await settle(); expect(appUpdated.get()).toBe(true);
   });
-
-  it('tells its listeners once, however many parts are missing', () => {
-    const heard = vi.fn();
-    const stop = appUpdated.subscribe(heard);
+  it('a background preload alone stays quiet', async () => {
+    const fire = host(); await quietly(async () => { fire('vite:preloadError'); }); await settle();
+    expect(appUpdated.get()).toBe(false); expect(fetch).not.toHaveBeenCalled();
+  });
+  it('keeps the window-wide notice for an ordinary script failure only when the bootstrap really changed', async () => {
     const fire = host();
-    fire('vite:preloadError');
-    fire('vite:preloadError');
-    appUpdated.mark();
-    expect(heard).toHaveBeenCalledTimes(1);
-    stop();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(html('old'), { headers: { 'content-type': 'text/html' } }));
+    fire('vite:preloadError', SCRIPT); await settle(); expect(appUpdated.get()).toBe(false);
+    fire('vite:preloadError', SCRIPT); await settle(); expect(appUpdated.get()).toBe(true);
   });
 });

@@ -3,16 +3,20 @@
 // closed tab) WebKit fails every stylesheet still loading, and the throw landed as an uncaught error on a page that was already
 // leaving (CI 48330649244, e2e-live-controls under WebKit). Vite lets the page take the error (`vite:preloadError`, cancelable).
 //
-// t-5444: the other failure is a window left open while its hub was updated: the part's file names changed with the update, so its
-// stylesheet or script is a 404. That error is taken too, and the window says so once ("Agora was updated. Reload to continue.",
-// components/UpdatedNotice.tsx). It never reloads by itself: an unsent draft must survive. Only a stylesheet's error is taken then:
-// Vite goes on to load the part's script, and the part draws without its styles. A script's error is left to throw, because a taken
-// one makes Vite's import resolve to nothing (its helper ends in `baseModule().catch(handlePreloadError)`) and the part would fail
-// later on an empty module; thrown, it reaches the part's own boundary, which draws the same words in its place (`lazyPart`,
-// `PartBoundary`).
+// t-5444: after a hub update, an old window can ask for a stylesheet or script whose file name the hub no longer has. A confirmed
+// replacement bootstrap marks the window once, offering the existing manual Reload with its draft guard. An offline request or the
+// same bootstrap does not prove an update (t-17036). This shared notice also covers button imports outside `lazyPart`.
+//
+// A stylesheet's error is taken: Vite goes on to load the script, so the part can still draw while the notice offers Reload. A script's
+// error is left to reject into its loader. Taking it makes Vite resolve its import to nothing (`baseModule().catch(handlePreloadError)`)
+// and a later module-property read would fail. Only a departing document takes every error (t-5385); Jobs validates an empty result and
+// catches its prefetch rejection (t-17038). A window-wide update hint never replaces an already loaded part.
+
+import { capturePartFiles, verifyPartFiles } from './partFiles';
 
 type Listener = () => void;
 let updated = false;
+let leaving = false;
 const listeners = new Set<Listener>();
 
 /** Whether this window has found a part of itself missing since it was opened: the hub it came from was updated. */
@@ -45,10 +49,15 @@ function stylesheet(payload: unknown): boolean {
   return payload instanceof Error && payload.message.startsWith('Unable to preload CSS');
 }
 
-/** Hears `vite:preloadError` on `host`: taken quietly while the page is leaving; while it stays, said (`appUpdated`), and taken only
- *  for a stylesheet. */
+export const pageLeaving = () => leaving;
+/** A person can cancel beforeunload. Their explicit Retry confirms this document is still in use. */
+export const pageRemains = () => { leaving = false; };
+
+/** Take departing-document errors quietly. Otherwise leave script failures with their loader, take a stylesheet failure, and keep the
+ *  existing window notice only when the server positively names a replacement build. */
 export function installPreloadErrorHandler(host: Pick<Window, 'addEventListener'> = window): void {
-  let leaving = false;
+  leaving = false;
+  if (typeof document !== 'undefined') capturePartFiles();
   host.addEventListener('pagehide', () => { leaving = true; });
   host.addEventListener('beforeunload', () => { leaving = true; });
   // A page kept in the back-forward cache comes back alive.
@@ -56,7 +65,9 @@ export function installPreloadErrorHandler(host: Pick<Window, 'addEventListener'
   host.addEventListener('vite:preloadError', (e) => {
     if (leaving) { e.preventDefault(); return; }
     if (quiet > 0) return;
-    appUpdated.mark();
     if (stylesheet((e as Event & { payload?: unknown }).payload)) e.preventDefault();
+    void verifyPartFiles().then(result => {
+      if (!leaving && result === 'updated') appUpdated.mark();
+    });
   });
 }

@@ -55,3 +55,51 @@ describe("a machine's Jobs, loaded on its own", () => {
     expect(host.querySelector('[data-machine-jobs-loading]')).toBeNull();
   });
 });
+
+it('retries an empty Jobs export from a prefetch without an unhandled rejection', async () => {
+  let deliveries = 0;
+  vi.doMock('./MachineJobs', () => ({ get MachineJobs() {
+    deliveries++; return deliveries === 1 ? undefined : () => <p data-real="">jobs</p>;
+  } }));
+  const { MachineJobs, preloadMachineJobs } = await import('./DeferredMachineJobs');
+  preloadMachineJobs(); await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  preloadMachineJobs(); await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  act(() => root.render(<MachineJobs m={machine([job('running')])} now={NOW} agent={agent} />));
+  expect(deliveries).toBe(2); expect(host.querySelector('[data-real]')).not.toBeNull();
+  expect(host.querySelector('[data-machine-jobs-loading]')).toBeNull();
+});
+
+it('catches a preloader fulfilled-side validation error and leaves a later foreground failure visible', async () => {
+  let reads = 0;
+  vi.doMock('./MachineJobs', () => ({ get MachineJobs() { reads++; throw new TypeError('bad module'); } }));
+  const { MachineJobs, preloadMachineJobs } = await import('./DeferredMachineJobs');
+  preloadMachineJobs(); await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  preloadMachineJobs(); await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(reads).toBe(2);
+  await act(async () => { root.render(<MachineJobs m={machine([job('running')])} now={NOW} agent={agent} />); await new Promise(resolve => setTimeout(resolve, 10)); });
+  expect(host.querySelector('[data-part-unavailable]')).not.toBeNull();
+  expect(host.querySelector('[data-part-updated]')).toBeNull();
+});
+
+it('does not let a pending Jobs prefetch mute another foreground import update notice', async () => {
+  let arrive: () => void = () => {};
+  const pending = new Promise<void>(resolve => { arrive = resolve; });
+  vi.doMock('./MachineJobs', async () => { await pending; return { MachineJobs: () => <p>jobs</p> }; });
+  const { preloadMachineJobs } = await import('./DeferredMachineJobs');
+  const { appUpdated, installPreloadErrorHandler } = await import('../net/preloadError'); appUpdated.reset();
+  const marker = '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg" type="image/svg+xml"><div id="root"></div>';
+  const boot = document.createElement('div'); boot.innerHTML = `${marker}<script type="module" src="/assets/index-old.js"></script>`; document.body.append(boot);
+  const events = new EventTarget(); installPreloadErrorHandler(events as unknown as Window);
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(new Response(`${marker}<script type="module" src="/assets/index-new.js"></script>`, { headers: { 'content-type': 'text/html' } }))));
+  try {
+    preloadMachineJobs();
+    await act(async () => {
+      events.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: new TypeError('another foreground import failed') }));
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    });
+    expect(appUpdated.get()).toBe(true);
+  } finally {
+    await act(async () => { arrive(); await pending; await new Promise(resolve => setTimeout(resolve, 10)); });
+    boot.remove(); vi.unstubAllGlobals();
+  }
+});

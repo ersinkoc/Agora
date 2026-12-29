@@ -7138,3 +7138,6 @@ machine-updates-page-details-label = Details, { $name }
 machine-updates-page-update-label = Update { $name } to { $version }
 machine-updates-page-held = Last received facts. Connect this window and the machine to check or update programs.
 machine-updates-page-unavailable = Agent program checks and updates are unavailable in this window.
+
+# Jobs could not load, without evidence of a replacement build. Retry keeps the window and drafts.
+part-unavailable = Jobs could not be loaded
