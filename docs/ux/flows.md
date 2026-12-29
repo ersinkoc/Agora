@@ -187,6 +187,14 @@ It counts in Home's number, the tab title and the app badge. The needs-you sound
 background notification says "A flow ends soon" or "A flow has ended", with no name. Reminders about waiting requests leave it out, and
 no card opens over the window for it. A window opened after the end, for a flow with no task in hand, does not know of it (follow-ups).
 
+## When it stands still at a task (t-17060)
+
+A flow works on one task at a time. While that task's run is paused (a refused step, a check whose result was lost), its writer still says
+the flow is enabled, but it takes nothing else. So the line of the board, the list of several flows and the Flow page say **Paused**, not
+**Running**: "It stopped at “*task*” and takes no other task.", then why, with **Set up again…** as the main button; the Flow page adds
+"To go on, set the flow up again." for the owner. Needs you lists it as well, in full amber, "The flow *name* is paused", with **Open flow**
+and **Later**. The window does not know when it paused, so no sound plays for it.
+
 ## Editing a flow
 
 ADR-0169 phase (b), t-6175: Set up's steps are the editor, with no canvas beside them. A step's place in the order is all its layout is,

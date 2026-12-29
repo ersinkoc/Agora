@@ -69,6 +69,25 @@ describe('when a flow is told about', () => {
   });
 });
 
+describe('a flow that stands still at a paused task (t-17060)', () => {
+  const paused = (over: object = {}) => ({ id: 'p/t-1', title: 'Fix the bill', flowRun: { sha: 'aa', state: 'paused', stepId: 'c', name: 'bugs', loopCount: 0, pausedWhy: 'refused', ...over } });
+  const on = (tasks: object[], now = T0 + MIN, later?: ReadonlySet<string>, f = flow(24)) => flowEnds(source([f]), [{ ...board, tasks } as unknown as BoardModel], now, later);
+  it('is told once, with its task and why, and without a sound', () => {
+    const [e] = on([paused()]).ends;
+    expect(e).toMatchObject({ over: false, sinceMs: 0, paused: { task: 'Fix the bill', why: 'refused' } });
+    expect(on([paused()], T0 + MIN, new Set([e!.key])).ends).toEqual([]);
+    // Set up again and paused again is a new word.
+    expect(on([paused()], T0 + MIN, new Set([e!.key]), flow(24, { issuedAtMs: T0 + 1 })).ends).toHaveLength(1);
+  });
+  it('is not told while a run of the same version goes on, of another version, or when the time is over', () => {
+    expect(on([paused(), paused({ state: 'waiting' })]).ends).toEqual([]);
+    expect(on([paused({ sha: 'cc' })]).ends).toEqual([]);
+    expect(on([paused({ state: 'ended' })]).ends).toEqual([]);
+    expect(on([paused()], T0 + 25 * HOUR).ends).toMatchObject([{ over: true }]);
+    expect(on([paused()], T0 + 25 * HOUR).ends[0]?.paused).toBeUndefined();
+  });
+});
+
 describe('how it is told', () => {
   const end = (over: boolean, sinceMs = T0): FlowEnd => ({ key: `k${over}`, at: 'p', sha: 'aa', projectId: 'p', name: 'bugs', over, endsAtMs: T0, sinceMs, tasks: 0 });
   const item = (e: FlowEnd): NoticeItem => ({ kind: 'flow', key: e.key, end: e });

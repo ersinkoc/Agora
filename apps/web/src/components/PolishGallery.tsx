@@ -350,6 +350,7 @@ const flowEndSample: FlowEndsUi = {
   ends: [
     { key: 'end-1', at: 'auth', sha: 'aa', projectId: 'auth', name: 'bugs', over: false, endsAtMs: AT + 2 * 3_600_000, sinceMs: AT, tasks: 2 },
     { key: 'end-2', at: 'auth', sha: 'bb', projectId: 'auth', name: 'docs', over: true, endsAtMs: AT, sinceMs: AT, tasks: 1 },
+    { key: 'end-3', at: 'auth', sha: 'cc', projectId: 'auth', name: 'release', over: false, endsAtMs: AT + 9 * 3_600_000, sinceMs: 0, tasks: 1, paused: { task: 'Fix the login redirect', why: 'refused' } },
   ],
   onOpen: () => {},
 };
@@ -441,7 +442,7 @@ export function PolishGallery() {
       <div data-polish-give-refused className="grid max-w-md gap-2">
         <GiveNotices.Provider value={giveRefusedSample}><GiveRefusedCards /></GiveNotices.Provider>
       </div>
-      {/* t-15686: a flow of the owner's that ends soon, and one that has ended, in Needs you. */}
+      {/* t-15686: a flow of the owner's that ends soon, one that has ended, and one that stands still at a task, in Needs you. */}
       <div data-polish-flow-end className="grid max-w-md gap-2">
         <FlowEnds.Provider value={flowEndSample}><FlowEndCards /></FlowEnds.Provider>
       </div>

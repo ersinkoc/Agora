@@ -13,7 +13,7 @@ import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
 import { useMinute } from '../net/minute';
 import type { PlanWait } from '../net/flowPlan';
-import { blockedByFlow, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type TaskFlowRun } from './flow';
+import { blockedByFlow, pausedAt, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
@@ -24,7 +24,9 @@ const SpecialistNotice = lazy(() => import('./SpecialistFlow').then(m => ({ defa
 
 const STATE_TONE: Record<FlowState, Tone> = { enabled: 'working', budget_spent: 'needs', stopped: 'plain', expired: 'plain', replaced: 'plain' };
 
-export function FlowStatePill({ state }: { state: FlowState }) {
+/** `paused`: the flow is in force but stands still at a paused task (`pausedAt`), which is paused for the person, not running. */
+export function FlowStatePill({ state: said, paused }: { state: FlowState; paused?: boolean }) {
+  const state = paused ? 'budget_spent' : said;
   return <Pill tone={STATE_TONE[state]}>{t(`flow-state-${state.replace('_', '-')}`)}</Pill>;
 }
 
@@ -158,7 +160,7 @@ export const flowInForce = (f: ProjectFlow): boolean => f.state === 'enabled' ||
 
 /** The board's flow line: the flow in force, or the one that just ended, over the columns. With several in force (ADR-0169 Amendment D)
  *  it names them, each with its state, and Open: each is stopped on the Flow page. */
-export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | undefined; tasks: readonly { flowRun?: TaskFlowRun }[]; onOpen: () => void }) {
+export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | undefined; tasks: readonly { title?: string; flowRun?: TaskFlowRun }[]; onOpen: () => void }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
   const flowControl = useRef<HTMLButtonElement>(null);
   const many = flows.filter(flowInForce);
@@ -166,13 +168,13 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   const waits = source ? many.map((f) => planFacts(f, planWaits(source, f, now), now)) : [];
   useMinute(waits.some((w) => w.length > 0));
   if (source && many.length > 1) {
-    const paused = many.some((f) => f.state === 'budget_spent');
+    const paused = many.some((f) => f.state === 'budget_spent' || pausedAt(tasks, f));
     return <div className={`flow-line ${paused ? 'flow-line--paused' : ''}`} data-flow-line="many">
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main flow-line__main--many">
         <b className="flow-line__name">{t('flow-line-many', { count: many.length })}</b>
         {many.map((f, i) => <span key={f.sha} className="flow-line__fact inline-flex min-w-0 items-center gap-1" data-flow-line-flow={f.sha} title={waits[i]?.join(' · ') || undefined}>
-          <span className="truncate">{f.name}</span><FlowStatePill state={f.state} /></span>)}
+          <span className="truncate">{f.name}</span><FlowStatePill state={f.state} paused={!!pausedAt(tasks, f)} /></span>)}
       </span>
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
     </div>;
@@ -180,22 +182,25 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   if (!source || !flow || flow.state === 'replaced') return null;
   const running = flow.state === 'enabled';
   const taken = tasksTaken(tasks, flow);
-  const parts = running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
+  const still = pausedAt(tasks, flow);
+  const why = still && pauseExplanation(still.flowRun);
+  const parts = still ? [t('flow-line-task-paused', { title: visibleText(still.title ?? '') }), ...(why ? [why] : [])] : running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
   const facts = parts.join(' · ');
   const full = flowAtLimit(flow, taken);
+  const paused = flow.state === 'budget_spent' || !!still;
   return <>
     {running && flow.specialists && source.specialistsOffered?.(flow.key) &&
       <Suspense fallback={null}><SpecialistNotice source={source} flow={flow} /></Suspense>}
-    <div className={`flow-line ${flow.state === 'budget_spent' ? 'flow-line--paused' : ''}`} data-flow-line={flow.state}>
-      <Icon name={flow.state === 'budget_spent' ? 'warn' : 'flow'} className={`size-4 flex-none ${flow.state === 'budget_spent' ? 'text-needs-you' : 'text-muted'}`} />
+    <div className={`flow-line ${paused ? 'flow-line--paused' : ''}`} data-flow-line={flow.state} data-flow-paused={still ? '' : undefined}>
+      <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main">
         <b className="flow-line__name">{t('flow-line-name', { name: flow.name })}</b>
-        <FlowStatePill state={flow.state} />
+        <FlowStatePill state={flow.state} paused={!!still} />
         <span className={`flow-line__facts${full.tasks || full.checks ? ' flow-line__facts--full' : ''}${running && waits.flat().length ? ' flow-line__facts--waits' : ''}`} title={facts}>{parts.map((p, i) => <span key={i} className="flow-line__fact" data-flow-fact={i}>{i > 0 && <span className="flow-line__dot"> · </span>}{p}</span>)}</span>
       </span>
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
       <StopFlowButton source={source} flow={flow} fallbackFocus={() => flowControl.current} />
-      {!running && source.enable && <SetupFlowButton source={source} flowKey={flow.key} current={flow} fallbackFocus={() => flowControl.current} label={t('flow-setup-again')} variant={flow.state === 'budget_spent' ? 'primary' : 'secondary'} />}
+      {(!running || still) && source.enable && <SetupFlowButton source={source} flowKey={flow.key} current={flow} fallbackFocus={() => flowControl.current} label={t('flow-setup-again')} variant={paused ? 'primary' : 'secondary'} />}
       {!flowInForce(flow) && source.dismiss && <Button size="sm" variant="ghost" className="flow-line__dismiss" aria-label={t('flow-line-dismiss')} onClick={() => source.dismiss?.(flow.key)}><Icon name="close" className="size-3.5" /></Button>}
     </div>
   </>;

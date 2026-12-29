@@ -172,6 +172,14 @@ export function pauseExplanation(run: TaskFlowRun): string | undefined {
   return run.state === 'paused' && run.pausedWhy ? t(`flow-pause-${run.pausedWhy}`) : undefined;
 }
 
+/** t-17060: the task a flow in force stands still at. Its writer says the flow is enabled, but it works on one task at a time: while that
+ *  run is paused it takes no other. A run of the same version that goes on says the flow does work. */
+export function pausedAt<T extends { flowRun?: TaskFlowRun }>(tasks: readonly T[], flow: { sha: string; state: string }): (T & { flowRun: TaskFlowRun }) | undefined {
+  if (flow.state !== 'enabled') return undefined;
+  const runs = tasks.filter((x): x is T & { flowRun: TaskFlowRun } => x.flowRun?.sha === flow.sha && x.flowRun.state !== 'ended');
+  return runs.every((x) => x.flowRun.state === 'paused') ? runs[0] : undefined;
+}
+
 /** Which plan limit a part waits for, and when it resets. */
 export const planLimitSentence = (slot: string, bindings: readonly FlowBinding[], wait: PlanWait, now: number, zone = false): string =>
   t('flow-plan-limit-line', { who: slotWord(slot, bindings), kind: wait.window, window: windowLabel(wait.window), time: untilText(wait.resetsAtMs - now), when: (zone ? resetAtText : resetShortText)(wait.resetsAtMs, now) });

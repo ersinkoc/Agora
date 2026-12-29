@@ -143,6 +143,27 @@ describe('a flow on the board (t-6005)', () => {
     expect(stop).toHaveBeenCalledWith('p', DEMO_FLOW_SHA, undefined);
   });
 
+  it('says that a flow in force stands still at a paused task, why, and how it goes on (t-17060)', () => {
+    const source = { ...fixedFlowSource('p', AT), enable: async () => {} } as FlowSource;
+    const stopped = { ...board.tasks[0]!, title: 'Fix the bill', flowRun: { name: 'x', sha: DEMO_FLOW_SHA, stepId: 'tests', loopCount: 0, state: 'paused' as const, pausedWhy: 'refused' as const } };
+    mount(source, <BoardFlowLine flowKey="p" tasks={[stopped]} onOpen={() => {}} />);
+    const line = host.querySelector('[data-flow-line]')!;
+    expect(line.textContent).toContain('Paused');
+    expect(line.textContent).not.toContain('Running');
+    expect(line.textContent).toContain('It stopped at “Fix the bill” and takes no other task. · A step was refused or could not finish.');
+    expect(line.textContent).toContain('Set up again…');
+    expect(host.querySelector('[data-flow-stop="flow"]')).not.toBeNull();
+    host.remove();
+    mount(source, <FlowPage board={{ ...board, tasks: [stopped] }} />);
+    expect(host.querySelector('[data-flow-still]')?.textContent).toContain('To go on, set the flow up again.');
+    expect(host.querySelector('[data-flow-change]')?.textContent).toContain('Set up again…');
+    host.remove();
+    // Another task of the same flow goes on: it does run.
+    mount(source, <BoardFlowLine flowKey="p" tasks={[stopped, { ...stopped, flowRun: { ...stopped.flowRun, state: 'running' as const } }]} onOpen={() => {}} />);
+    expect(host.textContent).toContain('Running');
+    expect(host.textContent).not.toContain('Fix the bill');
+  });
+
   it('says a paused flow, and draws nothing with no source or no flow', () => {
     mount(fixedFlowSource('p', AT, { state: 'budget_spent' }), <BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} />);
     expect(host.textContent).toContain('It took its 10 tasks.');

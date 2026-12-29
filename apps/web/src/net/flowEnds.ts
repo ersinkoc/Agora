@@ -1,6 +1,7 @@
 // t-15686: a flow's end, told to its owner before it comes and when it has come. Worked out from the flows the window holds (their signed
 // statements name both times), so nothing is sent for it. Pure, but for the ends put off with Later, which this browser keeps.
 import { flowKey, type FlowSource, type ProjectFlow } from '../flows/flowSource';
+import { pausedAt } from '../flows/flow';
 import type { BoardModel } from './view';
 
 const HOUR = 3_600_000;
@@ -16,6 +17,8 @@ export interface FlowEnd {
   projectId: string;
   name: string;
   over: boolean;
+  /** t-17060: it stands still at a paused task, named here, and takes no other until it is set up again. */
+  paused?: { task: string; why?: string };
   endsAtMs: number;
   /** When this stage began: a window opened later shows it without a sound. */
   sinceMs: number;
@@ -40,6 +43,15 @@ export function flowEnds(source: FlowSource | undefined, boards: readonly BoardM
     const last = source.flow(at);
     const flows = new Map([...(source.flows?.(at) ?? []).filter((f) => f.state !== 'expired'), ...(last ? [last] : [])].map((f) => [f.sha, f]));
     for (const f of flows.values()) {
+      // No time of the pause is known, so it is told without a sound; a flow whose time is over says that instead.
+      const still = pausedAt(board.tasks, f);
+      if (still && !(f.expiresAtMs && now >= f.expiresAtMs)) {
+        const key = `flow-paused:${at}:${f.sha}:${f.issuedAtMs}:${still.id}:${still.flowRun.stepId}:${still.flowRun.loopCount}`;
+        if (f.expiresAtMs) nextAt = Math.min(nextAt, f.expiresAtMs);
+        if (!later.has(key)) ends.push({ key, at, sha: f.sha, projectId: board.projectId, name: f.name, over: false, endsAtMs: f.expiresAtMs, sinceMs: 0, tasks: 1,
+          paused: { task: still.title, ...(still.flowRun.pausedWhy ? { why: still.flowRun.pausedWhy } : {}) } });
+        continue;
+      }
       if (f.known || !(f.expiresAtMs > f.issuedAtMs)) continue;
       const running = f.state === 'enabled' || f.state === 'budget_spent';
       if (!running && f.state !== 'expired') continue;

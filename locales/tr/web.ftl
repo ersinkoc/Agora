@@ -5643,6 +5643,8 @@ flow-line-many = { $count ->
 flow-line-budget-spent = { $tasks } görevini aldı. Verilmiş işler ajanlarında kalır.
 flow-line-expired = Süresi { $time } saatinde doldu.
 flow-line-stopped = { $time } saatinde durduruldu.
+flow-line-task-paused = “{ $title }” görevinde durdu, başka görev almıyor.
+flow-paused-next = Sürdürmek için akışı yeniden kurun.
 flow-line-dismiss = Bu satırı gizle
 # t-15686: Needs you, a flow of the owner's that ends soon or has ended.
 flow-end-soon = Akış bitiyor ({ $time }): { $name }
@@ -5656,6 +5658,7 @@ flow-end-over-line = { $count ->
    *[other] İçinde { $count } görev bekliyor.
 }
 flow-end-open = Akışı aç
+flow-end-paused = { $name } akışı duraklatıldı
 notify-body-flow-soon = Bir akış birazdan bitiyor
 notify-body-flow-over = Bir akış bitti
 flow-facts-earlier = bu pencere açılmadan önce kuruldu

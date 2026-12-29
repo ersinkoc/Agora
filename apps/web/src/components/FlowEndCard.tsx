@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import type { FlowSource } from '../flows/flowSource';
 import { flowEnds, flowEndsLater, type FlowEnd } from '../net/flowEnds';
 import { visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
 import { resetShortText } from '../net/quota';
 import type { BoardModel } from '../net/view';
@@ -47,20 +48,20 @@ export function useFlowEnds(source: FlowSource | undefined, boards: readonly Boa
 }
 
 export const flowEndTitle = (e: FlowEnd, now: number): string =>
-  t(e.over ? 'flow-end-over' : 'flow-end-soon', { name: visible(e.name), time: resetShortText(e.endsAtMs, now) });
+  t(e.paused ? 'flow-end-paused' : e.over ? 'flow-end-over' : 'flow-end-soon', { name: visible(e.name), time: resetShortText(e.endsAtMs, now) });
 
 /** Every end, one small card each: in Home's list, on the page of every request, in the side panel and on the phone's Home. It is a hint, so
- *  its ground is quiet with the amber icon; full amber only once tasks wait in a flow that has ended. */
+ *  its ground is quiet with the amber icon; full amber only once tasks wait in a flow that has ended, or that stands still. */
 export function FlowEndCards() {
   const { ends, onOpen } = useContext(FlowEnds);
   const now = hubNow();
-  return <>{ends.map((e) => <section key={e.key} data-flow-end={e.over ? 'over' : 'soon'} aria-label={flowEndTitle(e, now)}
-    className={`flex min-w-0 gap-2 rounded-m border px-3 py-2 text-ink ${e.over && e.tasks > 0 ? 'border-needs-you/60 bg-tint-needs' : 'border-line bg-surface-1'}`}>
+  return <>{ends.map((e) => <section key={e.key} data-flow-end={e.paused ? 'paused' : e.over ? 'over' : 'soon'} aria-label={flowEndTitle(e, now)}
+    className={`flex min-w-0 gap-2 rounded-m border px-3 py-2 text-ink ${e.paused || (e.over && e.tasks > 0) ? 'border-needs-you/60 bg-tint-needs' : 'border-line bg-surface-1'}`}>
     <Icon name="flow" className="mt-0.5 size-4 flex-none text-needs-you" />
     <div className="min-w-0 flex-1">
       <p className="m-0 text-sm font-medium wrap-anywhere">{flowEndTitle(e, now)}</p>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span className="text-caption text-muted">{t(e.over ? 'flow-end-over-line' : 'flow-end-soon-line', { count: e.tasks })}</span>
+        <span className="text-caption text-muted">{e.paused ? t('flow-line-task-paused', { title: visibleText(e.paused.task) }) : t(e.over ? 'flow-end-over-line' : 'flow-end-soon-line', { count: e.tasks })}</span>
         <span className="flex gap-1">
           <Button size="sm" onClick={() => onOpen(e)}>{t('flow-end-open')}</Button>
           <Button size="sm" variant="ghost" onClick={() => flowEndsLater.add(e.key)}>{t('attention-later')}</Button>
