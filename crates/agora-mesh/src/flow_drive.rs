@@ -205,11 +205,14 @@ impl FlowRuntime {
     }
 
     /// t-15828: the person put the card `task` in To do: a run of it that was ended before no longer keeps the flow's `take` from it.
-    /// Whether it did.
+    /// t-17210: and a run that has it in hand reads that as the person's newest word. Whether anything changed.
     pub fn take_again(&mut self, task: &str) -> bool {
         let before = self.stopped.len();
         self.stopped.retain(|id| id != task);
-        self.stopped.len() != before
+        let mut run = self.run.as_mut();
+        let run = run.as_mut().filter(|_| self.task.as_deref() == Some(task));
+        let told = run.is_some_and(|run| run.put_in_to_do());
+        self.stopped.len() != before || told
     }
 }
 

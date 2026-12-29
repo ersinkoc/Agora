@@ -1174,4 +1174,271 @@ fn a_return_counts_also_with_an_old_reason_on_the_card() {
     }
 }
 
+/// t-17210 (C): one Return is read once: a message that leads back to the same `ask` is sent once, and the card stays in the Backlog.
+#[test]
+fn one_return_is_read_once() {
+    let ask = |rest: &str| step("ask", "ask", rest);
+    let mut steps = give("give", "d", "wait") + &wait("wait", "next = \"say\"") + SAY;
+    steps += &ask("for = \"review\"\nnext = \"take\"\nreturned = \"say\"");
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    assert_eq!(t.at(), "ask", "{:?}", t.did);
+    t.since();
+    t.decide("t-1", false);
+    t.drive();
+    let theirs = (TaskStatus::Open, 0, String::new());
+    assert_eq!((t.card("t-1"), t.at()), (theirs, "-".into()), "{:?}", t.did);
+    let told = t.did.iter().filter(|d| d.starts_with("told:")).count();
+    assert_eq!(told, 1, "{:?}", t.did);
+}
+
+/// The same for a card given back at a `wait`: the message goes out once. Taken back, the card is the person's; given back by its agent, or
+/// left without a word, it goes to Blocked with the leader told, so that no run takes it again by itself. A new give is read anew.
+#[test]
+fn one_card_given_back_is_read_once() {
+    let say = SAY.replace("\"ask\"", "\"wait\"");
+    let steps =
+        give("give", "d", "wait") + &wait("wait", "next = \"take\"\ngiven_back = \"say\"") + &say;
+    for how in ["taken back", "said no", "left"] {
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        t.since();
+        match how {
+            "taken back" => t.take_back("t-1"),
+            "said no" => t.says_no("a", "t-1"),
+            _ => assert!(t.mesh.task_release(&AgentId::new("a"), "t-1")),
+        }
+        t.drive();
+        let said = t.did.iter().filter(|d| d.contains("look (task")).count();
+        assert_eq!((said, t.at().as_str()), (1, "-"), "{how} {:?}", t.did);
+        let (stage, reason) = match how {
+            "taken back" => (0, ""),
+            _ => (TODO, BLOCKED_REASON),
+        };
+        assert_eq!(
+            t.card("t-1"),
+            (TaskStatus::Open, stage, reason.into()),
+            "{how}"
+        );
+    }
+}
+
+/// A run a release before t-17210 stored, with no mark of what it read, in the middle of such a way: it is read, and the way ends there.
+#[test]
+fn a_stored_run_of_an_older_release_ends_that_way_too() {
+    let steps = give("give", "d", "wait")
+        + &wait("wait", "next = \"say\"")
+        + SAY
+        + &step(
+            "ask",
+            "ask",
+            "for = \"review\"\nnext = \"take\"\nreturned = \"say\"",
+        );
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    t.decide("t-1", false);
+    let run = t.rt.run.as_ref().unwrap();
+    let mut old = serde_json::to_value(crate::flow_store::store(run)).unwrap();
+    // The Return was read once: the older run took the way back and counted it.
+    let say = t.flow.steps.iter().position(|s| s.id == "say").unwrap();
+    old["step"] = say.into();
+    old["phase"] = serde_json::to_value(crate::flow_store::store(&RunState {
+        phase: Phase::At,
+        ..run.clone()
+    }))
+    .unwrap()["phase"]
+        .clone();
+    old["loops"] = serde_json::json!([[say + 1, "returned", 1]]);
+    t.rt.run = crate::flow_store::restore(serde_json::from_value(old).unwrap());
+    assert!(t.rt.run.is_some());
+    t.since();
+    t.drive();
+    assert_eq!((t.card("t-1").1, t.at().as_str()), (0, "-"), "{:?}", t.did);
+    let told = t.did.iter().filter(|d| d.starts_with("told:")).count();
+    assert!(told <= 2, "{:?}", t.did);
+}
+
+/// t-17210: a Return was read and its way of messages is on its way back to the same `ask` when the person puts the card in To do, an agent
+/// takes it outside the flow and reports, and the person accepts, with the flow running or stopped meanwhile. That Accept is a word of its
+/// own: the step after it is done.
+#[test]
+fn a_new_word_after_a_read_one_is_read_too() {
+    let steps = give("give", "d", "wait")
+        + &wait("wait", "next = \"ask\"")
+        + SAY
+        + &step(
+            "ask",
+            "ask",
+            "for = \"review\"\nnext = \"after\"\nreturned = \"say\"",
+        )
+        + &step(
+            "after",
+            "message",
+            "to = \"leader\"\ntext = \"accepted\"\nnext = \"take\"",
+        );
+    for stopped in [false, true] {
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        t.report("a", "t-1");
+        t.drive();
+        t.decide("t-1", false);
+        t.pass();
+        assert_eq!(t.at(), "ask", "on its way back: {:?}", t.did);
+        if stopped {
+            t.rt.move_to(FlowState::Stopped);
+        }
+        let edit = Edit::Change(BoardTaskChange {
+            task_id: "t-1".into(),
+            stage: Some(TODO),
+            ..Default::default()
+        });
+        t.mesh.edit_board("p", "owner", edit, t.now).unwrap();
+        t.rt.take_again("t-1");
+        t.mesh.task_claim(&AgentId::new("a"), "t-1").unwrap();
+        t.report("a", "t-1");
+        t.decide("t-1", true);
+        t.since();
+        if stopped {
+            t.start_again();
+        }
+        t.drive();
+        let accepted = t
+            .did
+            .iter()
+            .filter(|d| d.contains("accepted (task"))
+            .count();
+        assert_eq!(
+            (accepted, t.at().as_str()),
+            (1, "-"),
+            "{stopped} {:?}",
+            t.did
+        );
+    }
+}
+
+/// t-17210: a word read a second time ends the run where nothing takes the card again by itself: accepted work is done, and a returned card
+/// that the person put in To do goes to Blocked with the leader told. Before, the flow gave that card until its tasks were used up.
+#[test]
+fn a_word_read_again_never_starts_the_card_anew() {
+    for accept in [true, false] {
+        let (next, returned) = if accept {
+            ("say", "take")
+        } else {
+            ("take", "say")
+        };
+        let ask = format!("for = \"review\"\nnext = \"{next}\"\nreturned = \"{returned}\"");
+        let steps = give("give", "d", "say")
+            + &SAY.replace("\"ask\"", if accept { "\"ask\"" } else { "\"move\"" })
+            + &if accept {
+                String::new()
+            } else {
+                step("move", "move", "column = \"todo\"\nnext = \"ask\"")
+            }
+            + &step("ask", "ask", &ask);
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        if !accept {
+            // The move took the card from its agent, which goes on with it by itself.
+            t.mesh.task_claim(&AgentId::new("a"), "t-1").unwrap();
+        }
+        t.report("a", "t-1");
+        t.decide("t-1", accept);
+        t.since();
+        if !accept {
+            let edit = Edit::Change(BoardTaskChange {
+                task_id: "t-1".into(),
+                stage: Some(TODO),
+                ..Default::default()
+            });
+            t.mesh.edit_board("p", "owner", edit, t.now).unwrap();
+            t.rt.take_again("t-1");
+        }
+        t.drive();
+        let gives = t.did.iter().filter(|d| d.starts_with("gave")).count();
+        let blocked = t.did.iter().filter(|d| d.contains(BLOCKED_NOTICE)).count();
+        let (status, _, reason) = t.card("t-1");
+        let now = (status, reason.as_str(), gives, blocked, t.at());
+        let wanted = if accept {
+            (TaskStatus::Done, "", 0, 0, "-".into())
+        } else {
+            (TaskStatus::Open, BLOCKED_REASON, 1, 1, "-".into())
+        };
+        assert_eq!(now, wanted, "{:?}", t.did);
+    }
+}
+
+/// t-17210: an agent that took the card again by itself and says no once more says something new.
+#[test]
+fn a_second_no_of_the_agent_is_a_new_word() {
+    let mut steps = give("give", "d", "wait");
+    steps += &step("wait", "wait", "for = \"given_back\"\nnext = \"say\"");
+    steps += SAY;
+    let back = "{ to = \"wait\", max = 3 }";
+    let mut t = Table::new(true, &steps.replace("\"ask\"", back));
+    t.drive();
+    t.says_no("a", "t-1");
+    t.pass();
+    let told = |t: &Table| t.did.iter().filter(|d| d.contains(" (task")).count();
+    assert_eq!(told(&t), 1, "{:?}", t.did);
+    t.mesh.task_claim(&AgentId::new("a"), "t-1").unwrap();
+    t.drive();
+    t.says_no("a", "t-1");
+    t.pass();
+    assert_eq!(told(&t), 2, "{:?}", t.did);
+}
+
+/// t-17210: what an `ask` or a `wait` read is forgotten when an agent has the card again; how often a branch went back is not.
+#[test]
+fn a_branch_that_goes_back_when_it_is_true_does_so_max_times() {
+    let mut steps = give("give", "d", "wait") + &wait("wait", "next = \"check\"");
+    steps += &step("check", "check", "argv = [\"true\"]\nnext = \"br\"");
+    let back = "if_true = { to = \"give\", max = 1 }\nif_false = \"take\"";
+    steps += &step("br", "branch", back);
+    let mut t = Table::new(false, &steps);
+    t.drive();
+    for round in 0..2 {
+        assert_eq!(t.holder("t-1"), Some(AgentId::new("a")), "round {round}");
+        t.drive();
+        t.report("a", "t-1");
+        t.drive();
+        t.answer(true);
+        t.drive();
+    }
+    let gives = t.did.iter().filter(|d| d.starts_with("gave ")).count();
+    assert_eq!((gives, t.at()), (2, "-".into()), "{:?}", t.did);
+}
+
+/// t-17210: the flow read the person's Return and told of it, and before it looks again the person puts the card in To do. That is their
+/// newest word: the card is taken anew, not blocked.
+#[test]
+fn a_card_put_in_to_do_after_a_read_return_is_taken_anew() {
+    let ask = "for = \"review\"\nnext = \"take\"\nreturned = \"say\"";
+    let mut steps = give("give", "d", "wait") + &wait("wait", "next = \"say\"") + SAY;
+    steps += &step("ask", "ask", ask);
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    t.decide("t-1", false);
+    t.since();
+    while !t.did.iter().any(|d| d.starts_with("told:")) {
+        assert!(t.pass(), "{:?}", t.did);
+    }
+    assert_ne!(t.at(), "-", "in the middle of it");
+    let to_do = Edit::Change(BoardTaskChange {
+        task_id: "t-1".into(),
+        stage: Some(TODO),
+        ..Default::default()
+    });
+    t.mesh.edit_board("p", "owner", to_do, t.now).unwrap();
+    t.rt.take_again("t-1");
+    t.drive();
+    let given = (TaskStatus::Claimed, TODO, String::new());
+    assert_eq!(t.card("t-1"), given, "{:?}", t.did);
+}
+
 mod all_flows;

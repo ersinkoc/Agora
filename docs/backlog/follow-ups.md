@@ -902,12 +902,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   walk reached all 506 checks. The production section-row collapse was measured and fixed separately; it does not explain the remaining
   timeout. The helper now keeps width, theme, stage and child-page state in one error line. Keep that evidence on the next occurrence;
   the cause is not established, and no retry or skipped assertion was added.
-- **Four faults of flows nobody ships** (measured on the mesh harness against round 57, which has the same, t-17210, 2026-12-29). Known by kind
+- **Five faults of flows nobody ships** (measured on the mesh harness against round 57, which has the same, t-17210, 2026-12-29). Known by kind
   in `person_table::all_flows::known`; each kind goes from there when it is mended.
   - At an `ask`, a card open with no reason is read as the person's Return, also when its agent's session ended or the person took it back. So
     is a card left while the flow stood, when a `timeout` led to a later `wait`. (An agent's no with a reason is not, since t-17210.)
   - A card the person has just put in To do goes to Blocked. `give`, a `message`, an `ask` whose `returned` leads back to the message: the flow
     is stopped, the agent says no, the person puts the card in To do and starts the flow.
   - One card is taken again and again until the tasks are used up. `give`, a `move` to To do, `take`: nothing stands between two gives.
+  - A card the flow itself moved is read as given back or returned. `give`, a `move`, a `wait` or an `ask` whose way back leads to the give: it
+    is given again, with no word of anybody, until the way back is used up.
   - A `wait` drawn after the person's Accept stands still for good. `give`, `wait` for `given_back` whose `timeout` leads back, `ask`, another
     `wait`: the report, the time, Start, the Accept.

@@ -6,12 +6,19 @@
 //! smallest flow and the shortest order that show it.
 //!
 //! A change of `flow_run.rs` or `flow_drive.rs` is ready when this test, with `AGORA_FLOW_STEPS=3`, was run on it and on the release before,
-//! with every fault of both written out and compared one by one, and the change shows none that the release does not have.
+//! with every fault of both written out and compared one by one, and the change shows none that the release does not have:
+//! `node scripts/flow-compare.mjs <release>`.
 //!
-//! `AGORA_FLOW_STEPS` and `AGORA_FLOW_PRESSES` set a larger bound, `AGORA_FLOW_THREADS` the threads.
+//! `AGORA_FLOW_STEPS` and `AGORA_FLOW_PRESSES` set a larger bound, `AGORA_FLOW_THREADS` the threads. `AGORA_FLOW_OUT` names a file that gets
+//! every fault, the known ones too, one a line; `AGORA_FLOW_PLAY` one with such lines, which [`faults_of_a_file_are_there`] plays.
 //!
-//! Not seen here: what a node and a hub do around a pass (carrying a give, a prompt that does not arrive, rates, restarts between two writes),
-//! labels, two cards at once, and a flow that takes from Blocked.
+//! A press can also come between two looks of the flow, before it is at rest: that is [`P::Once`], on by default; `AGORA_FLOW_GAPS=0` leaves it
+//! out.
+//!
+//! Not judged or not seen here, so that nobody reads this test as more than it is:
+//! - a card handed on, or taken by an agent the flow never gave it to, is not played;
+//! - a step's `exhausted`, `go_on`, labels, a flow that takes from Blocked, and two cards at once are not drawn;
+//! - what a node or a hub does around a pass: carrying a give, a prompt that does not arrive, rates, restarts between two writes.
 use super::*;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -45,6 +52,11 @@ impl S {
 
 type Drawing = Vec<S>;
 
+/// The rule that was broken, and what more there is to say.
+type Fault = (&'static str, String);
+
+const READ_AS_RETURN: &str = "9 read as the person's Return, and they returned nothing";
+
 fn name(at: usize) -> String {
     match at {
         0 => "take".into(),
@@ -53,14 +65,15 @@ fn name(at: usize) -> String {
     }
 }
 
-fn text_of(d: &Drawing) -> String {
+fn text_of(d: &Drawing, times: u8) -> String {
     let mut out = String::new();
     for (i, s) in d.iter().enumerate() {
         let at = i + 1;
-        // A way back is gone once, so that what comes after the last time is reached too.
+        // A way back is gone `times` times: once, so that what comes after the last time is reached too, and twice, since a word that is
+        // read again and again is not seen where a way back ends after one.
         let to = |to: usize| {
             if to != 0 && to <= at {
-                format!("{{ to = \"{}\", max = 1 }}", name(to))
+                format!("{{ to = \"{}\", max = {times} }}", name(to))
             } else {
                 format!("\"{}\"", name(to))
             }
@@ -153,6 +166,8 @@ enum P {
     TimeGoes,
     StopsFlow,
     StartsFlow,
+    /// No press: the flow looked once only since the press before, and the next comes at once.
+    Once,
 }
 use P::*;
 
@@ -174,7 +189,11 @@ struct World<'a> {
     own: bool,
     /// A give waits: every agent of its slot has a card.
     busy: bool,
-    faults: Vec<(&'static str, String)>,
+    /// The steps that did something since the last press, in their order; 0 is the end of the run.
+    acted: Vec<usize>,
+    /// The presses since the flow was at rest: each is a word, and what is drawn for it may be done once.
+    words: usize,
+    faults: Vec<Fault>,
 }
 
 fn copy(t: &Table) -> Table {
@@ -204,6 +223,24 @@ fn ahead(d: &Drawing, from: usize) -> Vec<usize> {
     seen
 }
 
+/// Where a run that goes on to `to` may do something first: at `to`, or, when that waits or is `left_out`, there or at the first step after
+/// it that acts.
+fn firsts(d: &Drawing, to: usize, left_out: impl Fn(S) -> bool) -> Vec<usize> {
+    let mut seen = Vec::new();
+    let mut todo = vec![to];
+    while let Some(at) = todo.pop() {
+        if seen.contains(&at) {
+            continue;
+        }
+        seen.push(at);
+        let waits = |s: S| matches!(s, Reported(..) | GivenBack(..) | Decided(_) | Ask(..));
+        if at > 0 && (waits(d[at - 1]) || left_out(d[at - 1])) {
+            todo.extend(d[at - 1].edges());
+        }
+    }
+    seen
+}
+
 /// Whether the way that begins at `from` gives or moves the card before the next take.
 fn acts(d: &Drawing, from: Option<usize>) -> bool {
     from.is_some_and(|from| {
@@ -217,6 +254,21 @@ const REVIEW: bool = true;
 const WORK: bool = false;
 
 impl World<'_> {
+    /// The same world once more, with nothing noted yet.
+    fn again(&self) -> Self {
+        World {
+            drawing: self.drawing,
+            table: copy(&self.table),
+            held: self.held,
+            fresh: self.fresh,
+            own: self.own,
+            busy: false,
+            acted: Vec::new(),
+            words: self.words,
+            faults: Vec::new(),
+        }
+    }
+
     fn card_id(&self, review: bool) -> Option<String> {
         if !review {
             return Some("t-1".into());
@@ -246,8 +298,26 @@ impl World<'_> {
     /// The drawing's step the run stands at (a branch counts as its check).
     fn at(&self) -> Option<usize> {
         let run = self.table.rt.run.as_ref()?;
-        let id = self.table.flow.steps[run.step].id.trim_end_matches('b');
+        self.step_of(&self.table.flow.steps[run.step].id)
+    }
+
+    fn step_of(&self, id: &str) -> Option<usize> {
+        let id = id.trim_end_matches('b');
         (0..=self.drawing.len()).find(|n| name(*n) == id)
+    }
+
+    /// The person sent the work to Review, or closed its review: no agent's folder is there to check.
+    fn by_hand(&self) -> bool {
+        let of_the_run = self.table.rt.review_task.as_deref().map(str::to_owned);
+        let cards = [self.card_id(WORK), self.card_id(REVIEW), of_the_run];
+        cards.into_iter().flatten().any(|card| {
+            let e = self.table.mesh.board_task("p", &card).ok();
+            e.is_some_and(|e| match e.review {
+                Some(r) => !r.metadata.reported_by_user_id.is_empty(),
+                // A review card no agent ever had, marked done.
+                None => e.status == TaskStatus::Done && e.owner.is_none(),
+            })
+        })
     }
 
     fn paused(&self) -> bool {
@@ -364,14 +434,18 @@ impl World<'_> {
         out
     }
 
-    /// The step whose message the press must send, when the drawing leads there at once and nobody else had a word since the give.
-    fn must_tell(&self, press: P) -> Option<usize> {
-        let returned = self
-            .entry(WORK)
-            .is_some_and(|e| e.status == TaskStatus::Open);
+    /// The step the press must lead to, when the drawing leads there at once and nobody else had a word since the give.
+    fn drawn_way(&self, press: P) -> Option<(P, usize)> {
+        let decided = self.entry(WORK).is_none_or(|e| {
+            let theirs = |r: &crate::broker::ReviewReport| {
+                r.metadata.state() != v1::TaskReviewState::Pending
+            };
+            // A check of work the person sent to Review sends the card back to nobody.
+            e.status == TaskStatus::Open || e.review.as_ref().is_some_and(theirs) || self.by_hand()
+        });
         if self.paused()
             || self.held.is_some()
-            || (returned && matches!(press, Passes | Fails | TimeGoes))
+            || (decided && matches!(press, Passes | Fails | TimeGoes))
         {
             return None;
         }
@@ -383,6 +457,9 @@ impl World<'_> {
             (Reported(n, ..), Reports(r)) if waits && r != on_work => n,
             (Reported(_, Some(b), _), SaysNo(r)) if waits && r != on_work => b,
             (GivenBack(n, _), SaysNo(r)) if waits && r != on_work => n,
+            // A review its agent left is given again first.
+            (Reported(_, Some(b), _), Leaves(WORK)) if waits && on_work => b,
+            (GivenBack(n, _), Leaves(WORK)) if waits && on_work => n,
             (Reported(_, _, Some(t)) | GivenBack(_, Some(t)), TimeGoes) => t,
             (Check(t, _), Passes) => t,
             (Check(_, f), Fails) => f,
@@ -391,7 +468,11 @@ impl World<'_> {
             _ => return None,
         };
         // A way back may be used up; then the drawing's `exhausted` counts.
-        (to > at && matches!(self.drawing[to - 1], Tell(_))).then_some(to)
+        let went_back = run
+            .loops
+            .keys()
+            .any(|(from, _)| self.step_of(&self.table.flow.steps[*from].id) == Some(at));
+        (to == 0 || to > at || !went_back).then_some((press, to))
     }
 
     fn press(&mut self, press: P) {
@@ -493,6 +574,7 @@ impl World<'_> {
                 rt.give_again(&t.flow, &t.mesh, "p");
                 t.rt = rt;
             }
+            Once => {}
         }
     }
 
@@ -556,10 +638,7 @@ impl World<'_> {
                     && !returned
                     && w.taken.iter().any(|t| t.why == StepWord::Returned)
                 {
-                    self.fault(
-                        "9 read as the person's Return, and they returned nothing",
-                        String::new(),
-                    );
+                    self.fault(READ_AS_RETURN, String::new());
                 }
                 if let Some((task, reason)) = &w.set_aside {
                     if let Some(held) = self.held {
@@ -598,7 +677,21 @@ impl World<'_> {
                         w.notices.len().to_string(),
                     );
                 }
+                for t in &w.taken {
+                    if matches!(
+                        t.why,
+                        StepWord::Moved
+                            | StepWord::SetAside
+                            | StepWord::Messaged
+                            | StepWord::Blocked
+                    ) {
+                        self.acted.extend(self.step_of(&t.step_id));
+                    }
+                }
                 self.table.rt = w.runtime;
+                if self.table.rt.run.is_none() {
+                    self.acted.push(0);
+                }
             }
             Decision::MakeReview { mut made, task, .. } => {
                 let now = self.table.now;
@@ -607,6 +700,9 @@ impl World<'_> {
                 self.table.rt = made;
             }
             Decision::Give(g) => {
+                let run = g.after.run.as_ref().unwrap();
+                self.acted
+                    .extend(self.step_of(&self.table.flow.steps[run.step].id));
                 let to = g.candidates[0].agent.clone();
                 let work = g.task == "t-1";
                 if work {
@@ -664,14 +760,16 @@ impl World<'_> {
                     self.fault("1 held back, checked", String::new());
                 }
                 self.table.rt = c.after;
+                self.acted.extend(self.at());
             }
         }
         true
     }
 
     /// Passes until nothing changes, then the rules on a state at rest.
-    fn rest(&mut self, must_tell: Option<usize>) {
+    fn rest(&mut self, drawn: Option<(P, usize)>) {
         self.table.did.clear();
+        self.acted.clear();
         let mut passes = 0;
         while self.pass() {
             passes += 1;
@@ -690,7 +788,7 @@ impl World<'_> {
             .count();
         let gives = self.table.did.split(|d| d == "run: taken");
         let gives = gives.map(|run| run.iter().filter(|d| *d == "run: given").count());
-        if gives.max().unwrap_or(0) > ways {
+        if gives.max().unwrap_or(0) > ways * self.words {
             self.fault("1 given more often than drawn", String::new());
         }
         // The most between two gives: once for each way drawn to it.
@@ -703,16 +801,49 @@ impl World<'_> {
         for (i, s) in self.drawing.iter().enumerate() {
             let ways = self.drawing.iter().flat_map(|s| s.edges());
             let ways = ways.filter(|to| *to == i + 1).count();
-            if matches!(s, Tell(_)) && told(self, i + 1) > ways {
+            if matches!(s, Tell(_)) && told(self, i + 1) > ways * self.words {
                 self.fault("4 a message sent twice", name(i + 1));
             }
         }
-        if let Some(s) = must_tell {
-            if told(self, s) == 0 {
-                self.fault("4 a drawn message not sent", name(s));
+        // Rule 4: a press takes the way that is drawn for it.
+        if let Some((press, to)) = drawn {
+            // Work the person sent to Review gets no check and no reviewer, and a give of the card its agent holds changes nothing.
+            let work = self.entry(WORK);
+            let by_hand = self.by_hand();
+            let held = work.is_some_and(|e| e.status == TaskStatus::Claimed);
+            let left_out = |s| match s {
+                Check(..) => by_hand,
+                Give(..) => by_hand || held,
+                _ => false,
+            };
+            let first = self.acted.first().copied().or(self.at());
+            let drawn = first.is_some_and(|f| firsts(self.drawing, to, left_out).contains(&f));
+            // Paused it stands for all to see. Returned with no way that gives or moves the card, it is the person's in the Backlog.
+            let theirs = first == Some(0)
+                && self.held.is_some()
+                && !matches!(to.checked_sub(1).map(|i| self.drawing[i]), Some(Tell(_)));
+            let left = first == Some(0)
+                && matches!(press, Leaves(WORK) | SaysNo(WORK) | TimeGoes)
+                && firsts(self.drawing, to, left_out)
+                    .iter()
+                    .any(|at| *at > 0 && matches!(self.drawing[at - 1], Ask(..) | Decided(_)));
+            if left && self.held.is_none() {
+                self.fault(READ_AS_RETURN, String::new());
+            } else if !(drawn || theirs || self.paused()) {
+                let first = first.map_or("nothing".into(), name);
+                self.fault(
+                    "4 the drawn way is not taken",
+                    format!("to {}, but {first}", name(to)),
+                );
             }
         }
         self.at_rest();
+        // A flow that is stopped has read none of them yet.
+        self.words = if self.table.rt.state == FlowState::Enabled {
+            1
+        } else {
+            self.words + 1
+        };
     }
 
     fn at_rest(&mut self) {
@@ -874,8 +1005,9 @@ impl World<'_> {
     }
 }
 
-/// How often a fault was seen, and the smallest drawing (with Review or without) and order that show it.
-type Example = (usize, Drawing, bool, Vec<P>);
+/// How often a fault was seen, and the smallest drawing (with Review or without, and how often a way back is gone) and
+/// order that show it.
+type Example = (usize, Drawing, (bool, u8), Vec<P>);
 
 #[derive(Default)]
 struct Seen {
@@ -884,6 +1016,9 @@ struct Seen {
     presses: usize,
     /// By rule and what it says.
     faults: BTreeMap<(&'static str, String), Example>,
+    /// The lines for `AGORA_FLOW_OUT`, when it is set.
+    write_out: bool,
+    out: String,
 }
 
 /// How unlike a flow somebody would draw: a step that leads to itself, a give nothing waits for, a wait with no give before it.
@@ -913,7 +1048,16 @@ fn odd(d: &Drawing) -> usize {
 }
 
 impl Seen {
-    fn found(&mut self, d: &Drawing, on: bool, order: &[P], faults: &[(&'static str, String)]) {
+    /// Every fault as a line of `AGORA_FLOW_OUT`, before the known ones are left out.
+    fn write(&mut self, d: &Drawing, on: (bool, u8), order: &[P], faults: &[Fault]) {
+        if self.write_out {
+            for (rule, what) in faults {
+                writeln!(self.out, "{rule}|{what}|{}|{}|{d:?}|{order:?}", on.0, on.1).unwrap();
+            }
+        }
+    }
+
+    fn found(&mut self, d: &Drawing, on: (bool, u8), order: &[P], faults: &[Fault]) {
         for (rule, what) in faults {
             let new = (1, d.clone(), on, order.to_vec());
             let e = self.faults.entry((rule, what.clone()));
@@ -928,6 +1072,7 @@ impl Seen {
     }
 
     fn join(&mut self, other: Seen) {
+        self.out += &other.out;
         self.flows += other.flows;
         self.states += other.states;
         self.presses += other.presses;
@@ -941,8 +1086,8 @@ impl Seen {
 }
 
 /// The table of a drawing, or `None` when a board refuses it.
-fn table(d: &Drawing, review_on: bool) -> Option<Table> {
-    let text = text_of(d);
+fn table(d: &Drawing, review_on: bool, times: u8) -> Option<Table> {
+    let text = text_of(d, times);
     let head = |s: &str| {
         let slots: Vec<String> = ["d", "e", "r"]
             .iter()
@@ -959,8 +1104,14 @@ fn table(d: &Drawing, review_on: bool) -> Option<Table> {
     Some(Table::new(review_on, &text))
 }
 
-fn explore(d: &Drawing, review_on: bool, length: usize, out: &mut Seen) {
-    let Some(table) = table(d, review_on) else {
+/// Whether a drawing has a way back to a step.
+fn goes_back(d: &Drawing) -> bool {
+    let back = |(i, s): (usize, &S)| s.edges().iter().any(|to| *to != 0 && *to <= i + 1);
+    d.iter().enumerate().any(back)
+}
+
+fn explore(d: &Drawing, review_on: bool, times: u8, length: usize, gaps: bool, out: &mut Seen) {
+    let Some(table) = table(d, review_on, times) else {
         return;
     };
     out.flows += 1;
@@ -971,42 +1122,53 @@ fn explore(d: &Drawing, review_on: bool, length: usize, out: &mut Seen) {
         fresh: false,
         own: false,
         busy: false,
+        acted: Vec::new(),
+        words: 1,
         faults: Vec::new(),
     };
     start.rest(None);
+    out.write(d, (review_on, times), &[], &start.faults);
     start.faults.retain(|(rule, _)| !known(d, rule));
-    out.found(d, review_on, &[], &start.faults);
+    out.found(d, (review_on, times), &[], &start.faults);
     // The least presses a state was reached with.
     let mut seen = HashMap::from([(start.key(), 0)]);
     let mut todo = std::collections::VecDeque::from([(start, Vec::new())]);
     while let Some((world, order)) = todo.pop_front() {
         out.states += 1;
-        if order.len() == length {
+        let pressed = |order: &[P]| order.iter().filter(|p| **p != Once).count();
+        if pressed(&order) == length {
             continue;
         }
         for press in world.presses() {
             out.presses += 1;
-            let mut next = World {
-                drawing: d,
-                table: copy(&world.table),
-                held: world.held,
-                fresh: world.fresh,
-                own: world.own,
-                busy: false,
-                faults: Vec::new(),
-            };
-            let tell = next.must_tell(press);
+            let mut next = world.again();
+            let way = next.drawn_way(press);
             next.press(press);
-            next.rest(tell);
             let mut order = order.clone();
             order.push(press);
+            if gaps && pressed(&order) < length {
+                let mut once = next.again();
+                once.table.did.clear();
+                once.acted.clear();
+                // What it says of this one look the way to rest says too.
+                once.words += 1;
+                if once.pass() && once.faults.is_empty() {
+                    let mut order = order.clone();
+                    order.push(Once);
+                    if seen.insert(once.key(), pressed(&order)).is_none() {
+                        todo.push_back((once, order));
+                    }
+                }
+            }
+            next.rest(way);
+            out.write(d, (review_on, times), &order, &next.faults);
             next.faults.retain(|(rule, _)| !known(d, rule));
             if !next.faults.is_empty() {
                 // What comes after a fault says nothing new.
-                out.found(d, review_on, &order, &next.faults);
+                out.found(d, (review_on, times), &order, &next.faults);
                 continue;
             }
-            if seen.insert(next.key(), order.len()).is_none() {
+            if seen.insert(next.key(), pressed(&order)).is_none() {
                 todo.push_back((next, order));
             }
         }
@@ -1071,8 +1233,10 @@ fn known(d: &Drawing, rule: &str) -> bool {
         .iter()
         .any(|s| matches!(s, Reported(_, _, Some(to)) if waits(*to)));
     match rule {
-        "9 read as the person's Return, and they returned nothing" => asks || late,
+        READ_AS_RETURN => asks || late,
         "1 blocked, and the person had just put it in To do" => true,
+        // Its own `move` is read as an agent's no by a wait after it, or as the person's Return by an ask.
+        "1 given more often than drawn" => d.iter().any(|s| matches!(s, Move(..))),
         "1 taken twice for one word" => d.iter().any(|s| matches!(s, Move(false, _))),
         "5 stands still with no cause" => asks,
         _ => false,
@@ -1091,6 +1255,24 @@ fn drawn_by_hand() -> Vec<Drawing> {
             Reported(6, Some(1), None),
             Ask(0, Some(1)),
         ],
+        // Shipped too: a reviewer's no is the leader's, with and without the tests.
+        vec![
+            Give('d', 2),
+            Reported(3, None, None),
+            Check(4, 1),
+            Give('r', 5),
+            Reported(6, None, None),
+            Ask(0, Some(1)),
+        ],
+        vec![
+            Give('d', 2),
+            Reported(3, None, None),
+            Give('r', 4),
+            Reported(5, None, None),
+            Ask(0, Some(1)),
+        ],
+        // A check that sends back when it passes, on purpose.
+        vec![Give('d', 2), Reported(3, None, None), Check(1, 0)],
         vec![
             Give('d', 2),
             Reported(3, Some(4), None),
@@ -1138,19 +1320,27 @@ fn every_small_flow_keeps_the_rules() {
     let began = std::time::Instant::now();
     let threads = number("AGORA_FLOW_THREADS", 4);
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let out = std::env::var_os("AGORA_FLOW_OUT");
+    let gaps = number("AGORA_FLOW_GAPS", 1) > 0;
     let mut all = Seen::default();
     std::thread::scope(|s| {
         let hands: Vec<_> = (0..threads)
             .map(|_| {
                 s.spawn(|| {
-                    let mut seen = Seen::default();
+                    let mut seen = Seen {
+                        write_out: out.is_some(),
+                        ..Seen::default()
+                    };
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(d) = drawings.get(i) else {
                             return seen;
                         };
                         for review_on in [true, false] {
-                            explore(d, review_on, length, &mut seen);
+                            explore(d, review_on, 1, length, gaps, &mut seen);
+                            if goes_back(d) {
+                                explore(d, review_on, 2, length, gaps, &mut seen);
+                            }
                         }
                     }
                 })
@@ -1160,6 +1350,9 @@ fn every_small_flow_keeps_the_rules() {
             all.join(h.join().unwrap());
         }
     });
+    if let Some(out) = &out {
+        std::fs::write(out, &all.out).unwrap();
+    }
     println!(
         "{} texts, {} flows, {} states, {} presses, {:?}",
         drawings.len(),
@@ -1170,9 +1363,67 @@ fn every_small_flow_keeps_the_rules() {
     );
     for ((rule, what), (n, d, on, order)) in &all.faults {
         println!(
-            "{rule}: {what} ({n} times)\n   review {on} odd {} {d:?}\n   {order:?}",
+            "{rule}: {what} ({n} times)\n   review {} max {} odd {} {d:?}\n   {order:?}",
+            on.0,
+            on.1,
             odd(d)
         );
     }
     assert!(all.faults.is_empty(), "{} kinds of fault", all.faults.len());
+}
+
+/// Plays the lines `AGORA_FLOW_OUT` wrote, for `scripts/flow-compare.mjs`: a state is reached by many orders and kept once, so a fault of a
+/// change that its release seems not to have may be one it has by another order.
+#[test]
+#[ignore = "needs AGORA_FLOW_PLAY"]
+fn faults_of_a_file_are_there() {
+    let lines = std::fs::read_to_string(std::env::var_os("AGORA_FLOW_PLAY").unwrap()).unwrap();
+    let steps = std::env::var("AGORA_FLOW_STEPS").map_or(2, |v| v.parse().unwrap());
+    let drawings: HashMap<String, Drawing> = all_texts(steps)
+        .into_iter()
+        .chain(drawn_by_hand())
+        .map(|d| (format!("{d:?}"), d))
+        .collect();
+    for line in lines.lines() {
+        let part: Vec<&str> = line.split('|').collect();
+        let d = &drawings[part[4]];
+        let mut w = World {
+            drawing: d,
+            table: table(d, part[2] == "true", part[3].parse().unwrap()).unwrap(),
+            held: None,
+            fresh: false,
+            own: false,
+            busy: false,
+            acted: Vec::new(),
+            words: 1,
+            faults: Vec::new(),
+        };
+        w.rest(None);
+        let order = part[5].trim_matches(['[', ']']);
+        let names: Vec<&str> = order.split(", ").filter(|p| !p.is_empty()).collect();
+        let all = names.iter().enumerate().all(|(i, name)| {
+            if *name == "Once" {
+                return true;
+            }
+            let mut presses = w.presses().into_iter();
+            let Some(press) = presses.find(|p| format!("{p:?}") == *name) else {
+                return false;
+            };
+            w.faults.clear();
+            w.busy = false;
+            let way = w.drawn_way(press);
+            w.press(press);
+            if names.get(i + 1) == Some(&"Once") {
+                w.table.did.clear();
+                w.words += 1;
+                w.pass();
+            } else {
+                w.rest(way);
+            }
+            true
+        });
+        if !all || !w.faults.iter().any(|(rule, _)| *rule == part[0]) {
+            println!("NOT THERE {line}");
+        }
+    }
 }

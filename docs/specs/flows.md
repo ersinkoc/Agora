@@ -88,6 +88,9 @@ it (a `message`) is followed whole first, each step of it, and the card stays in
 this: a card the agent gave back and the person then put in the Backlog is not given, checked, moved or blocked (t-17210). Nor is an agent's
 no the person's Return: a card given back with a reason at an `ask` for a review, or at a `wait` for `review_decided`, never takes the way
 drawn for a Return. It goes to Blocked and the leader is told. The person's Return takes an older reason off the card.
+One word is read once: when the way drawn for a decision, or for a card given back, leads back to the same step and nobody was given the
+card since, the flow does not go round again. Accepted work is then done, a card the person put in To do since is taken anew, and any other
+goes to Blocked with the leader told. An agent that takes the card again by itself says something new with its next report or no (t-17325).
 
 A **back edge** points at the step itself or an earlier one in `steps`, other than a `take`. An edge to a `take` step ends the task's run
 and takes the next task; it is not a loop. Every other edge must point at a later step. A flow whose steps cannot all be reached from the

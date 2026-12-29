@@ -3672,6 +3672,59 @@ fn a_return_is_the_persons_also_with_an_old_reason_on_the_card() {
     s.end();
 }
 
+/// t-17210: an agent's no is not the person's Return, and one word is read once. The flow tells of the no, and at its `ask` the card goes
+/// to Blocked, not back to the agent; of a Return it tells once too, and the card stays in the Backlog.
+#[test]
+fn a_no_and_a_return_are_each_read_once_for_what_they_are() {
+    for road in ["no", "return"] {
+        let (next, returned) = match road {
+            "no" => ("ask\"\ngiven_back = \"say", "give"),
+            _ => ("ask", "say"),
+        };
+        let say = "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"look\"\nnext = \"ask\"\n\n";
+        let ask = format!(
+            "[[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = \"{returned}\"\n"
+        );
+        let mut s = Stand::new(
+            &format!("once-{road}"),
+            &format!("{HOLD}{next}\"\n\n{say}{ask}"),
+            D2,
+            true,
+        );
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), card);
+        s.drive(1_000);
+        if road == "no" {
+            let no = format!(r#"{{"task_id":"{card}","reason":"cannot"}}"#);
+            assert!(done(&s.call("n2", "d2", "task_release", &no)));
+        } else {
+            let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+            assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+            s.drive(2_000);
+            review(&s, &card, v::TaskReviewDecision::Return);
+        }
+        for at in 3..9 {
+            s.drive(at * 1_000);
+        }
+        assert!(s.sent().0.is_empty(), "{road}: nobody is given it");
+        assert!(s.run().task.is_none(), "{road}");
+        let row = s.hub.boards.board_task("p", &card).unwrap();
+        let fields = row.fields.unwrap();
+        let by = if road == "no" { "flow" } else { "" };
+        assert_eq!(fields.released_by, by, "{road}: {}", fields.release_reason);
+        let request = v::TaskRead {
+            project_id: "p".into(),
+            task_id: card.clone(),
+        };
+        let history = s.hub.task_read(&request, None, s.now).unwrap().history;
+        let said = history.iter().filter(|e| e.text.contains("say · messaged"));
+        assert_eq!(said.count(), 1, "{road}: {history:?}");
+        s.end();
+    }
+}
+
 /// t-17069: the agent's report came first, so the person's take-back of that moment is refused and the flow goes on with the report.
 #[test]
 fn a_take_back_after_the_report_is_refused() {

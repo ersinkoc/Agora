@@ -323,6 +323,27 @@ pub const LATE_REVIEW_MS: u64 = 2 * 60 * 60 * 1000;
 /// an earlier release reads the run.
 const LATE_REVIEW: EdgeKey = EdgeKey::Returned;
 
+/// t-17210: the mark of an `ask` or a `wait` that read a decision, or a card given back, since the run's last give, kept as
+/// [`LATE_REVIEW`] is, under a key neither has an edge for. Its count says which word that was ([`word_of`]).
+const READ: EdgeKey = EdgeKey::IfTrue;
+
+/// Which word the card says: an Accept, a Return, or given back or left. Far above any `max`, so that no count of a branch is taken for one.
+fn word_of(task: TaskFact) -> u8 {
+    match task {
+        TaskFact::ReviewAccepted => 0x81,
+        TaskFact::ReviewReturned => 0x82,
+        _ => 0x83,
+    }
+}
+
+/// Whether an entry of the run's loops is that mark.
+fn is_read(key: EdgeKey, count: u8) -> bool {
+    key == READ && count & 0x80 != 0
+}
+
+/// Added to [`word_of`]: the person put the card in To do since.
+const TO_DO: u8 = 4;
+
 impl RunState {
     /// t-15895: whether the review the run waits for, still with its agent, is out for [`LATE_REVIEW_MS`] at `now_ms`, the `away_ms` that
     /// agent's machine could not be reached left out. `true` once for each time the run waits for a review.
@@ -391,6 +412,33 @@ impl RunState {
         if self.given_to == Holder::Task {
             self.sent_back = true;
         }
+    }
+
+    /// t-17210: step `at` reads the decision, or that the card was given back. Where the run ends when that is the word it read last and
+    /// nothing was given since: the flow told of it on the way that led back here, and one word of a person or an agent is read once.
+    /// Accepted work is done; a card the person put in To do since is taken anew (a Return was said when it was read); any other goes to
+    /// Blocked, since one that stood in To do would be taken again at once (the writer blocks none that the person has in the Backlog).
+    /// `None` for another word, which is a new one: the person accepted what they had returned.
+    fn read_before(&mut self, at: usize, task: TaskFact) -> Option<Phase> {
+        let word = word_of(task);
+        let last = self.loops.insert((at, READ), word)?;
+        (last & !TO_DO == word).then_some(match task {
+            TaskFact::ReviewAccepted => Phase::Ended(EndWhy::Next),
+            _ if last & TO_DO != 0 => Phase::Ended(EndWhy::TaskGone),
+            _ => Phase::Blocking,
+        })
+    }
+
+    /// t-17210: the person put the run's card in To do. Whether that changed the run.
+    pub fn put_in_to_do(&mut self) -> bool {
+        let mut changed = false;
+        for ((_, key), word) in &mut self.loops {
+            if is_read(*key, *word) && *word & TO_DO == 0 {
+                *word |= TO_DO;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Whether the run took the back edge `key` ([`Kind::edges`]) of step `from`.
@@ -955,7 +1003,15 @@ impl Runner<'_> {
             }
             TaskFact::SentToReview if !self.past_accept(run.step) => Some(TaskFact::SentToReview),
             // Read as returned at a wait: a decision not acted on yet, wherever the flow stands. The step that asks for it takes it.
-            TaskFact::ReviewReturned if !self.sent_back_here(run) => Some(TaskFact::ReviewReturned),
+            // Not again on the way that step took for it (t-17210).
+            TaskFact::ReviewReturned
+                if !self.sent_back_here(run)
+                    && !next_decision(self.flow, run.step)
+                        .and_then(|ask| run.loops.get(&(ask, READ)))
+                        .is_some_and(|word| word & !TO_DO == word_of(task)) =>
+            {
+                Some(TaskFact::ReviewReturned)
+            }
             // Only open: whether that is the person's return is told by where the flow stands.
             TaskFact::Open | TaskFact::GivenBack
                 if self.past_report(run.step) && !self.sent_back_here(run) =>
@@ -1075,6 +1131,10 @@ impl Runner<'_> {
         }
         if now_ms >= self.expires_at_ms {
             return self.pause(run, Pause::Expired);
+        }
+        // t-17210: an agent has the card again, also one that took it by itself: what the card says after this is a new word.
+        if facts.task == TaskFact::Held {
+            run.loops.retain(|(_, key), n| !is_read(*key, *n));
         }
         // t-17210: what an open card says is read for the step the run stands at, so a card given back is one for the step the run already
         // waits at, not for one it comes to in this round.
@@ -1236,6 +1296,20 @@ impl Runner<'_> {
                         }
                         _ => None,
                     };
+                    // What was read is one word: the decision where it waits for one, else that the card was given back.
+                    let word = match (on, fact) {
+                        (WaitFor::ReviewDecided, _) => Some(facts.task),
+                        (_, Some(TaskFact::GivenBack | TaskFact::Left)) => {
+                            Some(TaskFact::GivenBack)
+                        }
+                        _ => None,
+                    };
+                    if let (Some(word), true) = (word, taken.is_some()) {
+                        if let Some(end) = run.read_before(at, word) {
+                            run.phase = end;
+                            continue;
+                        }
+                    }
                     match taken {
                         Some((key, Some(edge))) => {
                             self.follow(run, used, at, key, edge);
@@ -1274,14 +1348,19 @@ impl Runner<'_> {
                 ) => match facts.task {
                     // t-17210: no agent has the work any more, and nobody can decide it.
                     TaskFact::GivenBack if waits_at == Some(at) => run.phase = Phase::Blocking,
-                    TaskFact::ReviewAccepted => self.follow(run, used, at, EdgeKey::Next, next),
-                    TaskFact::ReviewReturned => match returned {
-                        Some(edge) => {
+                    TaskFact::ReviewAccepted | TaskFact::ReviewReturned => {
+                        let accepted = facts.task == TaskFact::ReviewAccepted;
+                        if let Some(end) = run.read_before(at, facts.task) {
+                            run.phase = end;
+                        } else if accepted {
+                            self.follow(run, used, at, EdgeKey::Next, next);
+                        } else if let Some(edge) = returned {
                             self.follow(run, used, at, EdgeKey::Returned, edge);
                             take_return(&mut facts);
+                        } else {
+                            run.phase = Phase::Ended(EndWhy::Returned);
                         }
-                        None => run.phase = Phase::Ended(EndWhy::Returned),
-                    },
+                    }
                     _ => return Action::Wait { until_ms: None },
                 },
                 (
@@ -1356,6 +1435,7 @@ impl Runner<'_> {
                 run.carried = None;
                 run.sent_back = false;
                 run.given_to = to;
+                run.loops.retain(|(_, key), n| !is_read(*key, *n));
             }
             Done::CheckSent { run_id } => {
                 run.phase = Phase::CheckSent {
