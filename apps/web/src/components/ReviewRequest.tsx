@@ -143,7 +143,7 @@ export function ReviewStart({ approval: x, agent, busy, stale, onResolve, titleW
   const sent = g.status(x.id) === 'sent';
   return (
     <StartApproval key={`${x.id}:${x.detail}`} approval={x} start={start} density="full" titleWrap={titleWrap} lead={lead}
-      busy={busy || !g.canAnswer(x.id)} onResolve={onResolve ? (ok, choice) => g.answer(x.id, () => onResolve(ok, choice)) : undefined}
+      busy={busy || g.stale || g.status(x.id) !== 'open'} waiting={!g.ready()} onResolve={onResolve ? (ok, choice) => g.answer(x.id, () => onResolve(ok, choice)) : undefined}
       foot={onResolve ? <>{(stale || sent) && <p role={sent ? 'status' : undefined} className="m-0 text-xs text-muted">{t(sent ? 'approval-sent' : 'fleet-stale-no-answer')}</p>}<ApprovalTrustNotice approvalId={x.id} /></> : undefined} />
   );
 }

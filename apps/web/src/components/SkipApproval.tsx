@@ -54,7 +54,7 @@ export function useSkipAnswer(approval: ApprovalModel, busy: boolean | undefined
   };
   const answerable = capable && !!onResolve;
   const off = sent || !!busy || held || !answerable;
-  return { capable, answerable, ready, wait, answer, denyOff: off || (denyWaits && !ready), allowOff: off || !ready };
+  return { capable, answerable, ready, wait, answer, off, denyOff: off || (denyWaits && !ready), allowOff: off || !ready };
 }
 
 /** The id the answer is signed over, beside the agent's name for it, only where it says something the name does not: "Turbo turbo" read
@@ -133,8 +133,8 @@ export function SkipApproval({ approval, busy, onResolve, density = 'card', titl
             (ADR-0102). The dwell and "Read it first" are unchanged. */}
         {/* Read-only without `onResolve` (a viewer's window, ADR-0106): no answers at all. */}
         {onResolve && <>
-          <Button size="sm" disabled={g.denyOff} onClick={() => g.answer(false)}>{t('approval-deny')}</Button>
-          <Button size="sm" variant="danger" className="relative overflow-hidden" disabled={g.allowOff} aria-describedby={!g.ready ? g.wait : undefined} onClick={() => g.answer(true)}>
+          <Button size="sm" disabled={g.off} aria-disabled={g.denyOff || undefined} onClick={g.denyOff ? undefined : () => g.answer(false)}>{t('approval-deny')}</Button>
+          <Button size="sm" variant="danger" className="relative overflow-hidden" disabled={g.off} aria-disabled={g.allowOff || undefined} aria-describedby={!g.ready ? g.wait : undefined} onClick={g.allowOff ? undefined : () => g.answer(true)}>
             {t('approval-allow')}
             {g.answerable && <span aria-hidden className={`absolute inset-x-0 bottom-0 h-0.5 origin-left bg-current opacity-60 transition-transform ease-linear motion-reduce:transition-none ${g.ready ? 'scale-x-100' : 'scale-x-0'}`} style={{ transitionDuration: `${ATTENTION_DWELL_MS}ms` }} />}
           </Button>

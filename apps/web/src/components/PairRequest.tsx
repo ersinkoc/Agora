@@ -200,13 +200,13 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
           <div className="flex flex-wrap justify-end gap-2">
             {later}
             <Button onClick={onBack}>{t('pair-back')}</Button>
-            <Button variant="primary" disabled={blocked || waiting || !state.armed} aria-describedby={why ? `${id}-why` : undefined} onClick={() => onSend(true)}>{t('pair-confirm-yes')}</Button>
+            <Button variant="primary" disabled={blocked || !state.armed} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : () => onSend(true)}>{t('pair-confirm-yes')}</Button>
           </div>
         ) : (
           <div className="flex flex-wrap justify-end gap-2">
             {later}
-            <Button disabled={busy || blocked || waiting} aria-describedby={why ? `${id}-why` : undefined} onClick={() => onSend(false)}>{t('pair-deny')}</Button>
-            <Button variant="primary" disabled={busy || blocked || waiting} aria-describedby={why ? `${id}-why` : undefined} onClick={onApprove}>{t('pair-approve')}</Button>
+            <Button disabled={busy || blocked} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : () => onSend(false)}>{t('pair-deny')}</Button>
+            <Button variant="primary" disabled={busy || blocked} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : onApprove}>{t('pair-approve')}</Button>
           </div>
         )}
         {moreWaiting !== undefined && <RequestWaiting count={moreWaiting} />}

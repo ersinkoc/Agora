@@ -297,7 +297,8 @@ describe('card: the side panel, above a terminal, above a composer', () => {
     const allow = button('Allow', dialog())!;
     expect(allow.className).toContain('kit-btn--danger');
     expect(buttons(dialog()).map((b) => b.textContent)).toEqual(['Close', 'Deny', 'Allow']);
-    expect(allow.disabled).toBe(true);
+    expect(allow.disabled).toBe(false);
+    expect(allow.getAttribute('aria-disabled')).toBe('true');
     expect(dialog().textContent).toContain('Read it first');
     act(() => allow.click());
     expect(onResolve).not.toHaveBeenCalled();

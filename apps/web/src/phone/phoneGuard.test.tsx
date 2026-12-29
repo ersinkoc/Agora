@@ -194,10 +194,16 @@ describe.each(surfaces)('request cards on %s keep T44 (#1048 item 4)', (_name, d
     const on = vi.fn();
     render([{ ...(demoStartApproval as ApprovalModel), agentId: agent.id }], on);
     const allow = () => [...host.querySelectorAll('.phone__main button')].find((b) => b.textContent === 'Allow') as HTMLButtonElement;
-    expect(allow().disabled).toBe(true);
-    act(() => allow().click());
+    const target = allow();
+    expect(document.activeElement).not.toBe(target);
+    expect(target.disabled).toBe(false);
+    expect(target.getAttribute('aria-disabled')).toBe('true');
+    target.focus();
+    act(() => target.click());
     expect(on).not.toHaveBeenCalled();
     dwell();
+    expect(document.activeElement).toBe(target);
+    expect(target.hasAttribute('aria-disabled')).toBe(false);
     act(() => { allow().click(); allow().click(); });
     expect(on).toHaveBeenCalledTimes(1);
   });

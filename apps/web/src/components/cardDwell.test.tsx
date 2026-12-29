@@ -215,10 +215,16 @@ describe('a card drawn alone has a dwell of its own (#1045)', () => {
     dwell(); // the card's own dwell ran out: Review's dialog starts one of its own (a second click on Review never lands on Allow)
     act(() => ([...host.querySelectorAll('button')].find((b) => b.textContent === 'Review') as HTMLButtonElement).click());
     const allow = () => [...document.querySelectorAll('[data-review-dialog] button')].find((b) => b.textContent === 'Allow') as HTMLButtonElement;
-    expect(allow().disabled).toBe(true);
-    act(() => allow().click());
+    const target = allow();
+    expect(document.activeElement).not.toBe(target);
+    expect(target.disabled).toBe(false);
+    expect(target.getAttribute('aria-disabled')).toBe('true');
+    target.focus();
+    act(() => target.click());
     expect(on).not.toHaveBeenCalled();
     dwell();
+    expect(document.activeElement).toBe(target);
+    expect(target.hasAttribute('aria-disabled')).toBe(false);
     act(() => { allow().click(); allow().click(); });
     expect(on).toHaveBeenCalledTimes(1);
   });

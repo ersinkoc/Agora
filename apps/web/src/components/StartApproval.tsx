@@ -73,10 +73,12 @@ export function StartSummary({ start }: { start: StartRequest }) {
 // hidden character written as a visible escape. Redesign PR 5: this is the full request, in the request frame: Review's dialog
 // (`full`, the prompt whole in the dialog's own scroll) and the phone's card. Panes and the side panel show `StartSummary` with Review.
 // Without `onResolve` (a viewer's window, ADR-0106) it is read-only: the whole request, with no answers and no choice of a grant.
-export function StartApproval({ approval, start, busy, onResolve, density = 'card', titleWrap, lead, foot }: {
+export function StartApproval({ approval, start, busy, waiting, onResolve, density = 'card', titleWrap, lead, foot }: {
   approval: ApprovalModel;
   start: StartRequest;
   busy?: boolean;
+  /** A temporary dwell leaves an already focused answer in the tab order. */
+  waiting?: boolean;
   onResolve?: (approved: boolean, choice: StartChoice) => void;
   density?: ApprovalDensity;
   titleWrap?: (title: ReactElement) => ReactNode;
@@ -130,8 +132,8 @@ export function StartApproval({ approval, start, busy, onResolve, density = 'car
         {/* Redesign PR 4: Deny, then Allow, as on every request. An Allow that starts a helper that would not ask is the danger button
             (ADR-0102), and it still opens the confirmation below first. */}
         {onResolve && <>
-          <Button size="sm" disabled={busy} onClick={() => onResolve(false, { grant: 0, nested: false })}>{t('approval-deny')}</Button>
-          <Button size="sm" variant={skipping.length > 0 ? 'danger' : 'primary'} disabled={busy || confirming} onClick={() => (skipping.length > 0 ? setConfirming(true) : onResolve(true, choice()))}>{t('approval-allow')}</Button>
+          <Button size="sm" disabled={busy} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => onResolve(false, { grant: 0, nested: false })}>{t('approval-deny')}</Button>
+          <Button size="sm" variant={skipping.length > 0 ? 'danger' : 'primary'} disabled={busy || confirming} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => (skipping.length > 0 ? setConfirming(true) : onResolve(true, choice()))}>{t('approval-allow')}</Button>
         </>}
       </>}>
       <div className="flex flex-col gap-2 text-xs">
@@ -169,7 +171,7 @@ export function StartApproval({ approval, start, busy, onResolve, density = 'car
         {onResolve && confirming && <div role="alertdialog" aria-label={t('session-confirm-title')} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-s border border-danger/60 bg-surface-2 px-3 py-2">
           <div className="min-w-0 flex-1 basis-64"><strong className="block">{t('session-confirm-title')}</strong>
             <span className="text-muted">{t('start-confirm-skip-body', { name: skipping.map(optionName).join(', ') })}</span></div>
-          <button type="button" className="button px-3 py-1 text-xs" disabled={busy} onClick={() => { setConfirming(false); onResolve(true, choice()); }}>{t('start-confirm-skip-yes')}</button>
+          <button type="button" className="button px-3 py-1 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled={busy} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => { setConfirming(false); onResolve(true, choice()); }}>{t('start-confirm-skip-yes')}</button>
           <button type="button" className="button button--primary px-3 py-1 text-xs" autoFocus onClick={() => setConfirming(false)}>{t('session-confirm-no')}</button>
         </div>}
       </div>

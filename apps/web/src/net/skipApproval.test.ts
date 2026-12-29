@@ -174,6 +174,9 @@ describe('the card', () => {
   const buttons = () => [...host.querySelectorAll('button')];
   const dwell = (ms = 650) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const named = (text: string) => buttons().find((b) => b.textContent === text) as HTMLButtonElement;
+  // The dwell leaves the button in the tab order (t-16968): it says it waits, and a press does nothing.
+  const waits = (b: HTMLButtonElement) => !b.disabled && b.getAttribute('aria-disabled') === 'true';
+  const offered = (b: HTMLButtonElement) => !b.disabled && !b.hasAttribute('aria-disabled');
   it('shows the machine\'s own rendering with the real ids beside the agent\'s names, and Allow and Deny', async () => {
     vi.useFakeTimers();
     markSkipCapable('laptop');
@@ -197,15 +200,15 @@ describe('the card', () => {
     markSkipCapable('laptop');
     const answers: boolean[] = [];
     act(() => root.render(createElement(SkipApproval, { approval: card(), onResolve: (ok) => { answers.push(ok); } })));
-    expect(named('Allow').disabled).toBe(true);
-    expect(named('Deny').disabled).toBe(false);
+    expect(waits(named('Allow'))).toBe(true);
+    expect(offered(named('Deny'))).toBe(true);
     expect(host.textContent).toContain('Read it first');
     act(() => named('Allow').click()); // a click inside the dwell does nothing
     expect(answers).toEqual([]);
     await dwell(300);
-    expect(named('Allow').disabled).toBe(true);
+    expect(waits(named('Allow'))).toBe(true);
     await dwell(400);
-    expect(named('Allow').disabled).toBe(false);
+    expect(offered(named('Allow'))).toBe(true);
     expect(host.textContent).not.toContain('Read it first');
     act(() => { named('Allow').click(); named('Allow').click(); });
     expect(answers).toEqual([true]);
@@ -217,11 +220,15 @@ describe('the card', () => {
   it('the dwell starts again when the card says something else', async () => {
     vi.useFakeTimers();
     markSkipCapable('laptop');
-    act(() => root.render(createElement(SkipApproval, { approval: card(), onResolve: () => {} })));
+    const answers: boolean[] = [];
+    const onResolve = (ok: boolean) => { answers.push(ok); };
+    act(() => root.render(createElement(SkipApproval, { approval: card(), onResolve })));
     await dwell();
-    expect(named('Allow').disabled).toBe(false);
-    act(() => root.render(createElement(SkipApproval, { approval: card(detail({ value: 'other' })), onResolve: () => {} })));
-    expect(named('Allow').disabled).toBe(true);
+    expect(offered(named('Allow'))).toBe(true);
+    act(() => root.render(createElement(SkipApproval, { approval: card(detail({ value: 'other' })), onResolve })));
+    expect(waits(named('Allow'))).toBe(true);
+    act(() => named('Allow').click());
+    expect(answers).toEqual([]);
     vi.useRealTimers();
   });
   it('a config option shows its own id too, and hidden characters in the agent\'s words are written out', () => {

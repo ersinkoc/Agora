@@ -38,6 +38,31 @@ const show = (over: { offline?: boolean; nameTaken?: boolean; onAnswer?: (a: boo
 };
 
 describe('the two presses of Approve', () => {
+  for (const label of ['Deny', APPROVE, 'Yes, they match']) it('keeps focus on ' + label + ' through a dwell without acting', async () => {
+    const { answers } = show();
+    await wait(ATTENTION_DWELL_MS);
+    if (label === 'Yes, they match') {
+      click(button(APPROVE));
+      await wait(MIN_THINK_MS);
+    }
+    const target = button(label);
+    expect(document.activeElement).not.toBe(target);
+    target.focus();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(target.disabled).toBe(false);
+    expect(target.getAttribute('aria-disabled')).toBe('true');
+    click(target);
+    expect(answers).toEqual([]);
+    expect(document.activeElement).toBe(target);
+    await wait(ATTENTION_DWELL_MS);
+    expect(target.hasAttribute('aria-disabled')).toBe(false);
+    expect(document.activeElement).toBe(target);
+    click(target);
+    await wait(0);
+    if (label === APPROVE) expect(button('Yes, they match')).toBeTruthy();
+    else expect(answers).toEqual([[label !== 'Deny', false]]);
+  });
+
   it('holds a new join and restarts the wait on window focus, even with no list', async () => {
     const { answers } = show();
     click(button('Deny'));

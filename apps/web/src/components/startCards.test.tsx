@@ -316,7 +316,8 @@ describe('a start that would not ask, and a switch to act without asking: the da
     press(card(), 'Review');
     const d = dialog()!;
     expect(d.textContent).toContain('session only');
-    expect(get(d, 'Allow').disabled).toBe(true);
+    expect(get(d, 'Allow').disabled).toBe(false);
+    expect(get(d, 'Allow').getAttribute('aria-disabled')).toBe('true');
     expect(d.textContent).toContain('Read it first');
     dwell(ATTENTION_DWELL_MS + 10);
     press(d, 'Allow');

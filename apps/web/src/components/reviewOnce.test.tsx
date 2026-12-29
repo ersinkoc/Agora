@@ -186,7 +186,8 @@ describe('one Review from Home (#1070)', () => {
     const d = dialog()!;
     expect(d.querySelector('[data-skip-approval]')).not.toBeNull();
     expect(get(d, 'Allow').getAttribute('data-variant')).toBe('danger');
-    expect(get(d, 'Allow').disabled).toBe(true);
+    expect(get(d, 'Allow').disabled).toBe(false);
+    expect(get(d, 'Allow').getAttribute('aria-disabled')).toBe('true');
     expect(d.textContent).toContain(t('skip-approval-read-first'));
     dwell(ATTENTION_DWELL_MS + 10);
     press(d, 'Allow');
@@ -205,8 +206,10 @@ describe('a freshly opened Review answers nothing before its open dwell, for a s
     // The first click opens Review; the second lands where its answers are: on Deny, and on Allow.
     act(() => homeReview().click());
     const d = dialog()!;
-    expect(get(d, 'Deny').disabled).toBe(true);
-    expect(get(d, 'Allow').disabled).toBe(true);
+    expect(get(d, 'Deny').disabled).toBe(false);
+    expect(get(d, 'Deny').getAttribute('aria-disabled')).toBe('true');
+    expect(get(d, 'Allow').disabled).toBe(false);
+    expect(get(d, 'Allow').getAttribute('aria-disabled')).toBe('true');
     press(d, 'Deny');
     press(d, 'Allow');
     expect(on).not.toHaveBeenCalled();
