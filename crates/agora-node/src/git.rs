@@ -2591,7 +2591,15 @@ fn read_capped(
         }
         let _ = child.kill();
     }
-    (reader.join().unwrap_or_default(), timed_out)
+    let bytes = reader.join().unwrap_or_default();
+    // At the byte cap the reader is already done. End any remaining writers before
+    // the caller waits for the launcher, even while the job handle is still held.
+    if !timed_out && bytes.len() as u64 >= cap {
+        if let Some(tree) = tree {
+            tree.end();
+        }
+    }
+    (bytes, timed_out)
 }
 
 /// Reads at most `cap` bytes of `child`'s output (stopped at `until` when one is given), stops it if the cap or the time cut that
