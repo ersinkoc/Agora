@@ -1,0 +1,1 @@
+- Join requests now wait a moment after moving so a quick second press cannot answer the wrong card.

@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
+import { ATTENTION_DWELL_MS } from '../net/attention';
 import { MIN_THINK_MS } from './pairChoice';
 import { PairRequest, type PairAnswer } from './PairRequest';
 import type { Live } from '../net/live';
@@ -37,8 +38,39 @@ const show = (over: { offline?: boolean; nameTaken?: boolean; onAnswer?: (a: boo
 };
 
 describe('the two presses of Approve', () => {
+  it('holds a new join and restarts the wait on window focus, even with no list', async () => {
+    const { answers } = show();
+    click(button('Deny'));
+    expect(answers).toEqual([]);
+    await wait(ATTENTION_DWELL_MS);
+    expect(button('Deny').disabled).toBe(false);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    click(button('Deny'));
+    expect(answers).toEqual([]);
+    await wait(ATTENTION_DWELL_MS);
+    click(button('Deny'));
+    await wait(0);
+    expect(answers).toEqual([[false, false]]);
+  });
+
+  it('does not send an armed yes just after the link returns', async () => {
+    const { answers, onAnswer } = show();
+    await wait(ATTENTION_DWELL_MS);
+    click(button(APPROVE));
+    await wait(MIN_THINK_MS);
+    show({ offline: true, onAnswer });
+    show({ offline: false, onAnswer });
+    click(button('Yes, they match'));
+    expect(answers).toEqual([]);
+    await wait(ATTENTION_DWELL_MS);
+    click(button('Yes, they match'));
+    await wait(0);
+    expect(answers).toEqual([[true, false]]);
+  });
+
   it('one press of Approve sends nothing: it asks "do the numbers match?"', async () => {
     const { answers } = show();
+    await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE));
     await wait(0);
     expect(answers).toEqual([]);
@@ -47,6 +79,7 @@ describe('the two presses of Approve', () => {
 
   it('the yes does nothing before the question has been up for half a second, and sends exactly one approval after', async () => {
     const { answers } = show();
+    await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE));
     // A click right away (a double-click on Approve) hits a disabled button and is ignored.
     expect(button('Yes, they match').disabled).toBe(true);
@@ -65,6 +98,7 @@ describe('the two presses of Approve', () => {
 
   it('Go back returns to the card and nothing was sent; Deny is one press', async () => {
     const { answers } = show();
+    await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE));
     click(button('Go back'));
     expect(button(APPROVE)).toBeTruthy();
@@ -76,6 +110,7 @@ describe('the two presses of Approve', () => {
 
   it('the yes does not work while the link is down', async () => {
     const { answers } = show();
+    await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE));
     await wait(MIN_THINK_MS + 10);
     // The link goes down while the question is up.
@@ -92,6 +127,7 @@ describe('the two presses of Approve', () => {
     // Not taken: there is no checkbox, and replace is false.
     let r = show();
     expect(host.querySelector('input[type=checkbox]')).toBeNull();
+    await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE)); await wait(MIN_THINK_MS + 10); click(button('Yes, they match')); await wait(0);
     expect(r.answers).toEqual([[true, false]]);
     // Taken, not ticked: false. Taken and ticked: true.
@@ -99,17 +135,20 @@ describe('the two presses of Approve', () => {
     r = show({ nameTaken: true });
     const box = host.querySelector('input[type=checkbox]') as HTMLInputElement;
     expect(box.checked).toBe(false);
+    await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE)); await wait(MIN_THINK_MS + 10); click(button('Yes, they match')); await wait(0);
     expect(r.answers).toEqual([[true, false]]);
     act(() => root.unmount()); root = createRoot(host);
     r = show({ nameTaken: true });
     click(host.querySelector('input[type=checkbox]') as HTMLElement);
+    await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE)); await wait(MIN_THINK_MS + 10); click(button('Yes, they match')); await wait(0);
     expect(r.answers).toEqual([[true, true]]);
   });
 
   it('ticking Replace starts the two presses over', async () => {
     show({ nameTaken: true });
+    await wait(ATTENTION_DWELL_MS);
     click(button(APPROVE));
     click(host.querySelector('input[type=checkbox]') as HTMLElement);
     expect(host.textContent).not.toContain('Do the numbers and fingerprints match exactly?');

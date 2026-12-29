@@ -29,6 +29,8 @@ import type { ApprovalModel } from '../net/view';
 export type AnswerResult = void | boolean | PromiseLike<void | boolean>;
 export type AnswerStatus = 'open' | 'held' | 'sent';
 export interface AnswerGuard {
+  /** The surface's dwell alone. Join requests keep their own two-step answer state. */
+  ready: () => boolean;
   /** Whether a press on this request's answers would send now. */
   canAnswer: (id: string) => boolean;
   /** Sends `send()` for this request if it can be answered now, and holds the request until the result settles. */
@@ -151,12 +153,13 @@ export function useAnswerGuard(listed: readonly string[], layoutOf: (status: (id
   // (also for a failure that came back before any redraw, and on a surface whose layout does not draw the status).
   useEffect(() => holds.onSettle((id) => { if (shown.current.has(id)) restart(); }), [holds, restart]);
 
-  const canAnswer = (id: string) => !stale && ready.current === layout && holds.status(id) === 'open';
+  const settled = () => !stale && ready.current === layout;
+  const canAnswer = (id: string) => settled() && holds.status(id) === 'open';
   // The guard is here as well as on the buttons: a press during the dwell, on a held or answered request (on any surface), or from an older
   // drawing sends nothing.
   const answer = (id: string, send: () => unknown) => {
     if (!canAnswer(id)) return;
     holds.hold(id, send);
   };
-  return { canAnswer, answer, status, restart, stale, holds };
+  return { ready: settled, canAnswer, answer, status, restart, stale, holds };
 }

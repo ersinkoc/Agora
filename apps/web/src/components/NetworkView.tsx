@@ -1,3 +1,4 @@
+import { useHubRelease } from '../net/hubRelease';
 import { InitialConnection } from '../net/agentLife';
 import { StateAvatar } from './StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
@@ -36,10 +37,9 @@ import { HelperGrants, type HelperGrant } from './HelperGrants';
 import { Icon } from './Icon';
 import { BrandMark, Button, Callout, ListRow, Pill, StatusPill, Tooltip } from './kit';
 import { NoAskBadge } from './NoAskBadge';
-import { PairWindowControl, type PairingUi } from './Pairing';
+import { PairCards, PairWindowControl, type PairingUi } from './Pairing';
 import type { MachinePart } from '../shell/machineItem';
 import type { MachineListLayout } from '../shell/place';
-import { PairRequest } from './PairRequest';
 import { MachinesReleaseLine } from './ReleaseNotice';
 import { RootStepLines, RootStepNotice } from './RootStep';
 import { AgentNamespacesNotice } from './AgentNamespaces';
@@ -211,6 +211,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
     entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
     hubVersion: offers.hubVersion,
   })}><Icon name="download" />{t('fleet-update-open')}</Button>;
+  const release = useHubRelease();
   const lines = !selected && <>
       <div className="machines__head">
         {/* t-11071: the intro keeps a readable width (16rem); the buttons wrap under it rather than squeezing it to a word a line. */}
@@ -240,7 +241,14 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       </section>}
 
       {/* A request to join, in full: who asks (name, system and address on rows of their own), the number, then its two presses. */}
-      {pairing?.cards.map((c) => <PairRequest key={c.id} inline wide now={clock} request={c} offline={pairing.offline} trust={pairing.canTrust} onAnswer={(a, r, tr) => pairing.onAnswer(c, a, r, tr)} />)}
+      {/* Keep the join dwell in step with the rows above, including the reply to the release list.
+          Neither the running clock nor a machine's changing load moves these controls. */}
+      {!!pairing?.cards.length && <PairCards ui={pairing} wide now={clock} above={[
+        linkLive, canAdd, adding, !!agentUpdates, !!fleetButton, !!offers?.noneKept, !!everythingFrom,
+        release?.ready, release?.available, release?.phase, release?.failure,
+        all.filter(m => m.rootStep).map(m => [m.id, m.name, m.rootStep?.build]),
+        adding && [pairing.window?.open, pairing.loopbackOnly],
+      ]} />}
 
       {!fleetLines && <section aria-label={t('network-hub')} className="kit-card hub-strip">
         <BrandMark size="l" />

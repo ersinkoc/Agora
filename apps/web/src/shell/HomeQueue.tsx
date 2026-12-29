@@ -227,7 +227,7 @@ function HomeAsks({ p, lists }: { p: PlaceProps; lists: ReturnType<typeof useHom
     </div>
     <div className="home-asks__cards" data-home-ask-cards="">
       {needs.map(it => {
-        if (it.kind === 'pair') return pairing && <PairRequest key={it.key} inline onHeightChange={guard.restart} request={it.card}
+        if (it.kind === 'pair') return pairing && <PairRequest key={it.key} inline guard={guard} request={it.card}
           offline={pairing.offline} trust={pairing.canTrust} onAnswer={(a, r, tr) => pairing.onAnswer(it.card, a, r, tr)} />;
         if (it.kind === 'approval') {
           const { approval: a, agent } = it;

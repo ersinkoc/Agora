@@ -242,7 +242,7 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
       <bdi className="fleet-ask__name">{peerText(c.name)}</bdi>,
       <>
         <p className="fleet-ask__what">{t('pair-row-what')}</p>
-        {open && pairing && <div id={`pair-row-${c.id}`} className="mt-2"><PairRequest inline request={c} offline={pairing.offline} trust={pairing.canTrust} onAnswer={(a, r, tr) => pairing.onAnswer(c, a, r, tr)} /></div>}
+        {open && pairing && <div id={`pair-row-${c.id}`} className="mt-2"><PairRequest inline guard={guard} request={c} offline={pairing.offline} trust={pairing.canTrust} onAnswer={(a, r, tr) => pairing.onAnswer(c, a, r, tr)} /></div>}
       </>,
       <Button size="sm" variant="primary" aria-expanded={onReview ? undefined : open} aria-controls={onReview ? `pair-request-${c.id}` : `pair-row-${c.id}`} aria-label={t('pair-review-for', { name: isolated(c.name) })} onClick={() => reviewPair(it.key, c.id)}>{open && !onReview ? t('pair-hide') : t('fleet-review')}</Button>,
       undefined, <span className="fleet-ask__where">{t('pair-row-where')}</span>);

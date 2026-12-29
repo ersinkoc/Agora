@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useAnswerGuard, type AnswerGuard } from './useAnswerGuard';
 import { t } from '../i18n';
 import { span } from '../net/fleet';
 import type { PairCard, PairRecent, PairWindow } from '../net/pairing';
@@ -26,8 +27,21 @@ export interface PairingUi {
 }
 
 // The full cards, one after the other. Used where there is no queue to put them in (the phone list, a page that is not Home).
-export function PairCards({ ui, inline = true, onHeightChange }: { onHeightChange?: () => void; ui: PairingUi; inline?: boolean }) {
-  return <>{ui.cards.map((c) => <PairRequest key={c.id} inline={inline} onHeightChange={onHeightChange} request={c} offline={ui.offline} trust={ui.canTrust} onAnswer={(a, r, tr) => ui.onAnswer(c, a, r, tr)} />)}</>;
+type PairList = { above?: readonly unknown[]; ui: PairingUi; inline?: boolean; wide?: boolean; now?: number; guard?: AnswerGuard };
+
+export function PairCards(props: PairList) {
+  if (!props.ui.cards.length) return null;
+  return props.guard ? pairRows(props, props.guard) : <JoinList {...props} />;
+}
+
+function JoinList(props: PairList) {
+  const guard = useAnswerGuard([], () => JSON.stringify([props.above, props.ui.cards.map(c => [c.id, c.nameTaken])]), props.ui.offline);
+  return pairRows(props, guard);
+}
+
+function pairRows({ ui, inline = true, wide, now }: PairList, guard: AnswerGuard) {
+  return <>{ui.cards.map((c) => <PairRequest key={c.id} guard={guard} inline={inline} wide={wide} now={now} request={c}
+    offline={ui.offline} trust={ui.canTrust} onAnswer={(a, r, tr) => ui.onAnswer(c, a, r, tr)} />)}</>;
 }
 
 // "A machine named X was approved": one line each, a little while after the request ended. The name is what the machine called itself.

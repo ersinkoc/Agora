@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useAnswerGuard, type AnswerGuard } from './useAnswerGuard';
 import { t } from '../i18n';
 import { fingerprint } from '../net/devices';
 import { span } from '../net/fleet';
@@ -16,11 +17,11 @@ export type PairAnswer = 'ok' | 'taken' | 'failed' | 'trust-failed';
 // Approving takes two presses ("Numbers match…", then "Yes, they match"), so a reflex click never lets a machine in. A deny, or a mismatch
 // on the other side, ends that request; asking again starts a new one with a new number. Nothing here is stored: the number lives in this
 // component's props and nowhere else.
-export function PairRequest(props: {
+type PairProps = {
+  guard?: AnswerGuard;
   request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
   // Shown in place (the gallery, the queue) instead of floating over the window.
   inline?: boolean;
-  onHeightChange?: () => void;
   // As wide as its page (My machines): who asks at the start, the number and its presses at the end; narrow, they stack as usual.
   wide?: boolean;
   // `approve` answers yes; `replace` says an enrolled machine of the same name is replaced. Resolves to what the hub said.
@@ -36,27 +37,21 @@ export function PairRequest(props: {
   moreWaiting?: number;
   // Puts a floating card off without answering the request. Inline cards keep their existing controls.
   onLater?: () => void;
-}) {
-  return <PairRequestInner key={props.request.id} {...props} />;
+};
+
+export function PairRequest(props: PairProps) {
+  return props.guard ? <PairRequestInner key={props.request.id} {...props} guard={props.guard} />
+    : <SinglePairRequest key={props.request.id} {...props} />;
 }
 
-function PairRequestInner({ onHeightChange, request, onAnswer, trust, inline, wide, offline, now: clock, moreWaiting, onLater }: {
-  request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
-  // Shown in place (the gallery, the queue) instead of floating over the window.
-  inline?: boolean;
-  onHeightChange?: () => void;
-  // As wide as its page (My machines): who asks at the start, the number and its presses at the end; narrow, they stack as usual.
-  wide?: boolean;
-  // `approve` answers yes; `replace` says an enrolled machine of the same name is replaced. Resolves to what the hub said.
-  onAnswer: (approve: boolean, replace: boolean, alsoTrust: boolean) => Promise<PairAnswer>;
-  trust?: boolean;
-  // The link to the hub is not live: an answer cannot be sent, and the card says so.
-  offline?: boolean;
-  // The time to count down from; by default the clock, once a second.
-  now?: number;
-  moreWaiting?: number;
-  onLater?: () => void;
-}) {
+// A floating request or one opened on its own has no list to supply the dwell.
+function SinglePairRequest(props: PairProps) {
+  const { request: r } = props;
+  const guard = useAnswerGuard([], () => JSON.stringify([r.id, r.nameTaken, props.moreWaiting]), props.offline);
+  return <PairRequestInner {...props} guard={guard} />;
+}
+
+function PairRequestInner({ guard, request, onAnswer, trust, inline, wide, offline, now: clock, moreWaiting, onLater }: PairProps & { guard: AnswerGuard }) {
   const [state, act] = useReducer(pairCardReducer, initialPairCard);
   const [ticked, setTicked] = useState(() => Date.now());
   // A5.2: the browser's device code, computed here from its key (never taken from the hub), and the choice to trust it, unticked to start (the owner ticks it only after comparing the fingerprint).
@@ -88,23 +83,24 @@ function PairRequestInner({ onHeightChange, request, onAnswer, trust, inline, wi
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; busyRef.current = false; }; }, []);
   const send = async (approve: boolean) => {
     // Only a send the steps allow goes out (a yes only from the question once it is armed).
-    if (busyRef.current || pairCardReducer(state, { type: 'send', approve }) === state) return;
+    if (!guard.ready() || busyRef.current || pairCardReducer(state, { type: 'send', approve }) === state) return;
     busyRef.current = true;
     act({ type: 'send', approve });
     const r = await onAnswer(approve, approve && !!request.nameTaken && state.replace, approve && offer && alsoTrust).catch((): PairAnswer => 'failed');
     busyRef.current = false;
     if (mounted.current) act({ type: 'answered', answer: r });
   };
-  return <PairCardView onHeightChange={onHeightChange} request={request} state={state} inline={inline} wide={wide} offline={offline} now={clock ?? ticked} moreWaiting={moreWaiting} onLater={onLater}
+  return <PairCardView waiting={!guard.ready()} onHeightChange={guard.restart} request={request} state={state} inline={inline} wide={wide} offline={offline} now={clock ?? ticked} moreWaiting={moreWaiting} onLater={onLater}
     print={print} trust={offer ? { on: alsoTrust, set: setAlsoTrust } : undefined}
-    onApprove={() => act({ type: 'approve' })} onBack={() => act({ type: 'back' })} onSend={(a) => void send(a)} onReplace={(on) => act({ type: 'replace', on })} />;
+    onApprove={() => { if (guard.ready()) act({ type: 'approve' }); }} onBack={() => act({ type: 'back' })} onSend={(a) => void send(a)} onReplace={(on) => act({ type: 'replace', on })} />;
 }
 
 // The card as a pure function of its state (render is pure): what it shows for the request, the clock, the link and the owner's steps.
-export function PairCardView({ onHeightChange, request, state, inline, wide, offline, now, onApprove, onBack, onSend, onReplace, moreWaiting, onLater, print, trust }: {
+export function PairCardView({ waiting, onHeightChange, request, state, inline, wide, offline, now, onApprove, onBack, onSend, onReplace, moreWaiting, onLater, print, trust }: {
   request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
   state: PairCardState;
   inline?: boolean;
+  waiting?: boolean;
   onHeightChange?: () => void;
   wide?: boolean;
   offline?: boolean;
@@ -204,13 +200,13 @@ export function PairCardView({ onHeightChange, request, state, inline, wide, off
           <div className="flex flex-wrap justify-end gap-2">
             {later}
             <Button onClick={onBack}>{t('pair-back')}</Button>
-            <Button variant="primary" disabled={blocked || !state.armed} aria-describedby={why ? `${id}-why` : undefined} onClick={() => onSend(true)}>{t('pair-confirm-yes')}</Button>
+            <Button variant="primary" disabled={blocked || waiting || !state.armed} aria-describedby={why ? `${id}-why` : undefined} onClick={() => onSend(true)}>{t('pair-confirm-yes')}</Button>
           </div>
         ) : (
           <div className="flex flex-wrap justify-end gap-2">
             {later}
-            <Button disabled={busy || blocked} aria-describedby={why ? `${id}-why` : undefined} onClick={() => onSend(false)}>{t('pair-deny')}</Button>
-            <Button variant="primary" disabled={busy || blocked} aria-describedby={why ? `${id}-why` : undefined} onClick={onApprove}>{t('pair-approve')}</Button>
+            <Button disabled={busy || blocked || waiting} aria-describedby={why ? `${id}-why` : undefined} onClick={() => onSend(false)}>{t('pair-deny')}</Button>
+            <Button variant="primary" disabled={busy || blocked || waiting} aria-describedby={why ? `${id}-why` : undefined} onClick={onApprove}>{t('pair-approve')}</Button>
           </div>
         )}
         {moreWaiting !== undefined && <RequestWaiting count={moreWaiting} />}

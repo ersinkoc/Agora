@@ -314,6 +314,33 @@ describe('Home, the page of every request', () => {
   const cards = () => [...main().querySelectorAll<HTMLElement>('[data-home-ask-cards] .approval-req')];
 
   for (const [page, item] of [['Home', undefined], ['All', 'all']] as const) {
+    it(page + ' holds a join answer when a request above it goes away', async () => {
+      vi.setSystemTime(0);
+      const onAnswer = vi.fn<PairingUi['onAnswer']>(async () => 'ok');
+      const pairing = { ...galleryPairing, onAnswer, cards: galleryPairing.cards.map(c => ({ ...c, expiresMs: 8_000 })) };
+      const show = (approvals: ApprovalModel[]) => draw({ item, approvals, pairing, fleet: waits });
+      const join = () => main().querySelector<HTMLElement>('.pair-card')!;
+      const deny = () => button('Deny', join())!;
+      show([ask(), later]);
+      const first = join();
+      await wait(ATTENTION_DWELL_MS + 10);
+      expect(deny().disabled).toBe(false);
+      show([later]);
+      expect(join()).toBe(first);
+      act(() => deny().click());
+      expect(onAnswer).not.toHaveBeenCalled();
+      act(() => button('Numbers match…', join())!.click());
+      expect(button('Yes, they match', join())).toBeUndefined();
+      await wait(ATTENTION_DWELL_MS - 1);
+      act(() => deny().click());
+      expect(onAnswer).not.toHaveBeenCalled();
+      await wait(1);
+      act(() => deny().click());
+      await wait(0);
+      expect(onAnswer).toHaveBeenCalledTimes(1);
+      expect(onAnswer.mock.calls[0]?.[1]).toBe(false);
+    });
+
     for (const cause of ['expiry', 'name taken']) it(page + ' holds an answer after the join above changes height on ' + cause, async () => {
       vi.setSystemTime(0);
       // jsdom has no layout. Report the two sizes when Replace appears or goes away.

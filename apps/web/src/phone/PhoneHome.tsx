@@ -161,7 +161,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   const pairsHere = asksHere && pairing && pairs > 0;
   // Everything above the cards that can move them: the notice, the link row, requests to join, the trust callout, and the items listed
   // among the cards (on Home the one shown: a swap restarts the dwell).
-  const guard = useAskGuard(asks, stale, [view, notice ?? '', link, pairsHere ? pairs : 0, pairing?.recent.length ?? 0, !!pairing?.window?.open, !!(pairing?.window?.open && pairing?.loopbackOnly === true), empty, distrusted,
+  const guard = useAskGuard(asks, stale, [view, notice ?? '', link, pairsHere ? pairing.cards.map(c => [c.id, c.nameTaken]) : [], pairing?.recent.length ?? 0, !!pairing?.window?.open, !!(pairing?.window?.open && pairing?.loopbackOnly === true), empty, distrusted,
     listed.map((n) => (n.kind === 'agent' ? n.agent.id : n.approval.id)), publicNames.join('\n')]);
   const title = t(view === 'agents' ? 'console-agents' : view === 'more' ? 'layout-more' : 'home-title');
   const rest = needs.length - listed.length;
@@ -186,7 +186,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {pairsHere && <section id="phone-pair" className="phone-section" aria-label={t('attention-title')}>
         <h2 className="phone-section__title">{t('pair-section', { count: pairs })}</h2>
-        <div className="grid gap-2"><PairCards ui={pairing} /></div>
+        <div className="grid gap-2"><PairCards ui={pairing} guard={guard} /></div>
       </section>}
       {empty && (view === 'home' || view === 'agents') && <FleetEmpty kind={empty} machines={machines} onStart={onStart ? () => onStart() : undefined} pairing={pairing && (empty === 'empty' || empty === 'first-run') && link === 'live' ? pairing : undefined} guest={guest} watching={watching} />}
       {pairing && asksHere && <div className="px-3"><PairRecentList recent={pairing.recent} /></div>}
