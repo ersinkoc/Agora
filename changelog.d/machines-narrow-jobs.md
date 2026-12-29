@@ -1,0 +1,1 @@
+- Fleet Plans, Jobs and Updates fit narrow screens after a reload; long job notes stay inside their cards, and Ended aligns at the start of its heading.

@@ -485,7 +485,8 @@
     {"id": "phone.machine-fleet.jobs", "steps": [{"hash": "#/machines?view=jobs"}], "expect": "[data-fleet-jobs]"},
     {"id": "phone.machine-fleet.updates", "steps": [{"hash": "#/machines?view=updates"}], "expect": "[data-fleet-updates]"},
     {"id": "phone.machine-fleet.plans", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-fleet-tab=plans]"}], "expect": "[data-usage-all=tab]"},
-    {"id": "phone.machine-fleet.all", "steps": [{"hash": "#/machines?view=jobs"}, {"click": "[data-machine-fleet-tab=health]"}], "expect": ".machine-card"}
+    {"id": "phone.machine-fleet.all", "steps": [{"hash": "#/machines?view=jobs"}, {"click": "[data-machine-fleet-tab=health]"}], "expect": ".machine-card"},
+    {"id": "phone.machine-fleet.narrow-reload", "steps": [{"hash": "#/machines"}, {"machineFleetNarrow": true}], "expect": "[data-machine-fleet-tab=health][aria-current=page]", "when": "Both browser engines; TR320/390, both themes, direct addresses then reload, long unbroken note, selected tab and real Ended touch"}
   ],
   "machineDemo": [
     {"id": "machine.list.select-text", "steps": [{"key": "Escape"}, {"demoPage": "window", "resetDemo": true}, {"place": "Machines"}, {"click": ".shell-list button:has-text(\"All machines\")"}, {"dragText": "[data-machine-health-row=laptop] .machine-list__brief-item code"}], "expect": "[data-machine-health-row=laptop] .machine-list__toggle[aria-expanded=false]", "when": "Signed-out samples; real selection and narrow project access, no machine action"},

@@ -1,7 +1,7 @@
 /* Machines' All list: the name remains a link; the quiet space is its separate disclosure button. */
 .machine-list { min-width: 0; container-type: inline-size; --machine-actions-width: 4.5rem; --machine-os-size: calc(var(--space-1) * 9); --machine-name-line: calc(var(--text-13) * 1.5); --machine-name-inset: calc(var(--space-4) + var(--space-2) + var(--machine-os-size) + var(--space-3)); --machine-columns: minmax(12rem, 1.4fr) minmax(6rem, .7fr) minmax(6rem, .8fr) minmax(14rem, 1.4fr) var(--machine-actions-width); }
 /* Fleet notices may be hidden independently; their grid gap must not separate the tabs from the list. */
-.machines.machines--list { display: block; }
+.machines.machines--list { display: block; min-width: 0; }
 .machine-list .machine-health-side--main { max-width: none; gap: var(--space-3); }
 .machine-list .ide-group__body { padding-inline: 0; }
 .machine-list__columns, .machine-list__summary { display: grid; grid-template-columns: var(--machine-columns); align-items: center; gap: var(--space-4); }

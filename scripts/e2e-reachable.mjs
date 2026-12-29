@@ -134,6 +134,63 @@ try {
         if (reopen) await sidebar.click();
       }
     }
+    else if (s.machineFleetNarrow) {
+      // Separate signed-in contexts preserve the caller's language, width and screen. The same guard runs under both engines.
+      const browser = page.context().browser();
+      const storageState = await page.context().storageState();
+      const failures = [];
+      const addresses = [['plans', '#/machines/plans'], ['jobs', '#/machines?view=jobs'], ['updates', '#/machines?view=updates']];
+      for (const width of [320, 390]) for (const theme of ['dark', 'light']) {
+        const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width, height: width === 320 ? 640 : 844 },
+          hasTouch: true, isMobile: true, colorScheme: theme, storageState });
+        try {
+          await context.addInitScript(theme => { localStorage.setItem('ui.language', 'tr'); localStorage.setItem('agora.theme', theme); }, theme);
+          const probe = await context.newPage();
+          collectPageErrors(probe, errors);
+          for (const [tab, hash] of addresses) {
+            try {
+              await probe.goto(`${origin}/${hash}`);
+              const selected = probe.locator(`[data-machine-fleet-tab=${tab}][aria-current=page]`);
+              await selected.waitFor({ timeout: 15000 });
+              await probe.reload();
+              await selected.waitFor({ timeout: 15000 });
+              await probe.evaluate(() => document.fonts.ready);
+              await probe.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+              const geometry = await selected.evaluate(el => {
+                const r = el.getBoundingClientRect(), box = el.closest('nav').getBoundingClientRect();
+                return { inner: innerWidth, scroll: document.documentElement.scrollWidth, visible: r.left >= box.left - 1 && r.right <= box.right + 1 };
+              });
+              if (geometry.inner !== width || geometry.scroll > width || !geometry.visible) failures.push(`${width} ${theme} ${tab} after reload: ${JSON.stringify(geometry)}`);
+              if (tab === 'jobs') {
+                const ended = probe.locator('[data-fleet-jobs-ended]');
+                await ended.tap({ timeout: 8000 });
+                if (await ended.getAttribute('aria-expanded') !== 'true') failures.push(`${width} ${theme}: Ended does not open by touch`);
+                await probe.locator('[data-fleet-jobs] .machine-jobs__note').first().waitFor({ timeout: 15000 });
+                const notes = await probe.locator('[data-fleet-jobs] .machine-jobs__note').evaluateAll(nodes => nodes.map(el => {
+                  const r = el.getBoundingClientRect(), box = el.closest('.machine-jobs__list').getBoundingClientRect(), row = el.closest('[data-job]').getBoundingClientRect();
+                  return { text: el.textContent, fits: r.left >= box.left - 1 && r.right <= box.right + 1 && r.left >= row.left - 1 && r.right <= row.right + 1 };
+                }));
+                if (!notes.some(n => n.text.includes('cekirdek_olcumu_'.repeat(8))) || notes.some(n => !n.fits)) failures.push(`${width} ${theme}: long job note escapes its card`);
+              }
+            } catch (error) { failures.push(`${width} ${theme} ${tab}: ${error.message}`); }
+          }
+        } finally { await context.close(); }
+      }
+      const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 }, storageState });
+      try {
+        const probe = await context.newPage();
+        collectPageErrors(probe, errors);
+        await probe.goto(`${origin}/#/machines?view=jobs`);
+        await probe.locator('[data-fleet-jobs-ended]').waitFor({ timeout: 15000 });
+        await probe.evaluate(() => document.fonts.ready);
+        const offset = await probe.locator('[data-fleet-jobs-ended] .kit-group__label').evaluate(el => {
+          const text = document.createRange(); text.selectNodeContents(el);
+          return Math.abs(text.getBoundingClientRect().left - document.querySelector('#fleet-jobs-running').getBoundingClientRect().left);
+        });
+        if (offset > 1) failures.push(`1440: Ended label is ${offset}px away from the Running heading's start`);
+      } finally { await context.close(); }
+      if (failures.length) throw new Error(failures.join('; '));
+    }
     else if (s.machineColumns) {
       await page.locator('main [data-machine-list] .machine-list__columns').waitFor();
       await page.evaluate(() => {
@@ -405,7 +462,7 @@ try {
           const endedJob = await jobs.tool('job_wait', { job_id: quick.job_id, timeout_s: 30 });
           if (endedJob?.job_id !== quick.job_id || endedJob.state !== 'done') throw new Error('seed job_wait: ' + JSON.stringify(endedJob));
           // A benchmark: it takes no memory cap, which a machine whose job scopes cannot hold one would end a test job for at once.
-          submitted = await jobs.tool('job_submit', { argv: [process.execPath, '-e', 'console.log("started"); setTimeout(() => {}, 600000)'], class: 'bench', note: 'reachable seed', timeout_s: 900 });
+          submitted = await jobs.tool('job_submit', { argv: [process.execPath, '-e', 'console.log("started"); setTimeout(() => {}, 600000)'], class: 'bench', note: 'cekirdek_olcumu_'.repeat(8), timeout_s: 900 });
           if (submitted.error || submitted.rpcError) throw new Error('seed job: ' + JSON.stringify(submitted));
         }
       } finally { jobs.close(); }
