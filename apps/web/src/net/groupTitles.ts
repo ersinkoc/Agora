@@ -7,6 +7,9 @@ import { assignColours, choiceStore, parseChoices, withChoice, type MachineColou
 export const TITLE_LOOKS = ['tint', 'card', 'solid', 'line'] as const;
 /** `classic` is the head without a card. */
 export type TitleLook = 'classic' | (typeof TITLE_LOOKS)[number];
+export const LOOKS: readonly TitleLook[] = ['classic', ...TITLE_LOOKS];
+/** What a look is called; a head without a card is "Off". */
+export const LOOK_WORD: Record<TitleLook, string> = { classic: 'cards-title-off', tint: 'cards-title-tint', card: 'cards-title-card', solid: 'cards-title-solid', line: 'cards-title-line' };
 /** `all` is every grouping's look, `byGroup` a grouping's own, `kindColours` and `stateColours` the colours chosen for kinds of agent and
  *  for states. A machine's and a project's colour stay in their own stores (machineColour.ts, projectColour.ts); a state without a choice
  *  has the colour of its mark. */
@@ -42,6 +45,11 @@ export function chooseGroupLook(by: GroupBy, look: TitleLook | undefined): void 
   if (look) byGroup[by] = look;
   else delete byGroup[by];
   store.set({ ...now, byGroup });
+}
+/** The look for what the list shows now: a grouping with a look of its own takes it, else every grouping does, so a choice always shows. */
+export function chooseShownLook(by: GroupBy, look: TitleLook): void {
+  if (store.latest().byGroup[by]) chooseGroupLook(by, look);
+  else chooseTitleLook(look);
 }
 /** Chooses the colour of a kind's or a state's head; none is its automatic one again. */
 export function chooseHeadColour(of: 'kindColours' | 'stateColours', key: string, colour: MachineColour | undefined): void {

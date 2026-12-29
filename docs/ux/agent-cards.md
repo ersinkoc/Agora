@@ -178,7 +178,7 @@ maintainer chose from a sketch of four looks and asked for all of them:
 
 - **Tint** (the first suggestion): the colour, soft, under the whole head. **Card**: a raised, framed head, 44 px high, the mark on a tile.
   **Solid**: the full colour, its words in the surface's. **Line**: a coloured line under the head, and the name in the colour.
-- **Classic** is the head without a card, its mark alone in the group's colour, and stays until a person chooses.
+- **Off** is the head without a card (`classic` where it is kept), its mark alone in the group's colour, and stays until a person chooses.
 - One look is for every grouping (Machine, Project, Agent, State), and each can have its own.
 - The colour is the group's own: a machine's frame colour (chosen on its page), a project's colour (its menu), a state's own colour, and for
   a kind of agent one of the same four colours, no two alike while they last. A kind's and a state's can be changed in the dialog. What has
@@ -188,7 +188,9 @@ maintainer chose from a sketch of four looks and asked for all of them:
   whatever the colour (`themes/custom.ts`): black or white words on a solid head, and a line, an icon or a name moved towards the text's
   colour where the chosen one would be lost on the theme. A state's mark keeps its own colour.
 
-It opens from Agent card designs, **Group titles**; a choice shows at once. It is kept on this device under `fleet.groupTitles.v1`,
+It is chosen in the list itself: the **View** menu (section 8) has **Group titles** with Off and the four looks, the one in force marked. A
+grouping with a look of its own takes that choice, else every grouping does. **Colours and more…** below them opens the window with the looks,
+a look for each grouping and the colours of kinds and states; the colour window lies over it (t-17164). A choice shows at once. It is kept on this device under `fleet.groupTitles.v1`,
 `{ v: 1, all, byGroup, kindColours, stateColours }` (`net/groupTitles.ts`). That is a key of its own because an older window that saves the card designs
 drops fields it does not know. The Needs you, Other agents and Closed sections are no groups of a grouping and keep their heads.
 `scripts/e2e-agents-list-fit.mjs` measures every look in every grouping at 220 and 288 px in both themes: nothing leaves the head, and its

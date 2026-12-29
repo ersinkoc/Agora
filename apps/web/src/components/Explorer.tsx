@@ -506,7 +506,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     </div>}
     {/* The window shell (t-3977): the filter and the project on one row, then the tabs; the old frame keeps a row each and its select. */}
     <div className={embedded ? 'agent-list-head flex flex-none items-center gap-2' : 'flex flex-none items-center gap-2 p-2'}>
-      <ViewMenu view={listView} cards={cards} fleet={fleet} current={current} designFor={designFor} closeDesign={() => setDesignFor(undefined)} factsOf={a => {
+      <ViewMenu view={listView} cards={cards} by={by} fleet={fleet} current={current} designFor={designFor} closeDesign={() => setDesignFor(undefined)} factsOf={a => {
         const machine = machineOf.get(machineKey(a));
         return { agent: a, machine, number: numbers.get(a.id), role: roles.get(a.id), doing: doingOf?.(a), now, stale,
           title: !watching ? sessionFor(a, machine)?.title : undefined };

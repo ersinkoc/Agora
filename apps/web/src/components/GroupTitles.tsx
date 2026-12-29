@@ -1,8 +1,8 @@
 // Group titles: how the heads of the Agents list's groups look, for all groupings or for each, and the colours of the kinds of agent
 // and of the states.
-// A choice shows in the list at once and is kept on this device. Opened from the card designs, so it is loaded only then.
+// A choice shows in the list at once and is kept on this device. Opened from the list's View menu, so it is loaded only then.
 import { agentKindOf, GROUP_BYS, STATE_GROUPS } from '../net/fleet';
-import { chooseGroupLook, chooseHeadColour, chooseTitleLook, kindColours, TITLE_LOOKS, titleLook, useGroupTitles, type TitleLook } from '../net/groupTitles';
+import { chooseGroupLook, chooseHeadColour, chooseTitleLook, kindColours, LOOKS, LOOK_WORD, titleLook, useGroupTitles, type TitleLook } from '../net/groupTitles';
 import type { MachineColour } from '../net/machineColour';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
@@ -13,8 +13,7 @@ import { titleProps, TitleMark } from './GroupTitle';
 import { Icon } from './Icon';
 import * as Dialog from './kit/Dialog';
 
-const looks: readonly TitleLook[] = ['classic', ...TITLE_LOOKS];
-const word = (look: TitleLook) => t(look === 'classic' ? 'cards-classic' : `cards-title-${look}`);
+const word = (look: TitleLook) => t(LOOK_WORD[look]);
 
 export default function GroupTitles({ agents, close }: { agents: readonly AgentTileModel[]; close: () => void }) {
   const titles = useGroupTitles();
@@ -30,7 +29,7 @@ export default function GroupTitles({ agents, close }: { agents: readonly AgentT
         </div>
         <div className="grid min-w-0 grid-cols-1 content-start gap-3 overflow-auto p-1">
           <div role="group" aria-label={t('cards-titles')} className="group-title__looks">
-            {looks.map(look => <button key={look} type="button" className="card-choice-main" data-title-choice={look}
+            {LOOKS.map(look => <button key={look} type="button" className="card-choice-main" data-title-choice={look}
               aria-pressed={titles.all === look} onClick={() => chooseTitleLook(look)}>
               <span aria-hidden className="ide-group block" {...titleProps(look, 'teal')}>
                 <span className="ide-group__head flex items-center gap-2 px-2">
@@ -45,7 +44,7 @@ export default function GroupTitles({ agents, close }: { agents: readonly AgentT
             {GROUP_BYS.map(by => <label key={by}>{t(GROUP_WORD[by])}
               <select data-title-group={by} value={titles.byGroup[by] ?? ''} onChange={e => chooseGroupLook(by, (e.target.value || undefined) as TitleLook | undefined)}>
                 <option value="">{t('cards-default', { name: word(titles.all) })}</option>
-                {looks.map(look => <option key={look} value={look}>{word(look)}</option>)}
+                {LOOKS.map(look => <option key={look} value={look}>{word(look)}</option>)}
               </select>
             </label>)}
           </div>

@@ -242,7 +242,11 @@ describe('the View menu', () => {
     render();
     expect(button().getAttribute('aria-label')).toBe('View: Card');
     act(() => button().click());
-    expect(menu().map((x) => [x.dataset.label, x.getAttribute('aria-checked')])).toEqual([['Line', 'false'], ['Card', 'true'], ['Detailed', 'false'], ['Tiles', 'false'], ['Table', 'false'], ['Working agents in detail', 'false'], ['Classic', 'false'], ['Card designs…', null]]);
+    expect(menu().map((x) => [x.dataset.label, x.getAttribute('aria-checked')])).toEqual([['Line', 'false'], ['Card', 'true'], ['Detailed', 'false'], ['Tiles', 'false'], ['Table', 'false'], ['Working agents in detail', 'false'], ['Classic', 'false'], ['Card designs…', null],
+      // How the groups' titles look (t-17164).
+      ['Off', 'true'], ['Tint', 'false'], ['Card', 'false'], ['Solid', 'false'], ['Line', 'false'], ['Colours and more…', null]]);
+    // One of the views and one of the looks is chosen, each by a name of its own.
+    expect(menu().filter((x) => x.getAttribute('aria-checked') === 'true').map((x) => [x.getAttribute('role'), x.getAttribute('aria-label') ?? x.dataset.label])).toEqual([['menuitemradio', 'Card'], ['menuitemradio', 'Group titles: Off']]);
     act(() => menu()[0]!.click());
     expect(row('ask').dataset.view).toBe('line');
     expect(button().getAttribute('aria-label')).toBe('View: Line');

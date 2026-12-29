@@ -1,6 +1,6 @@
 import { searchFold } from '../searchFold';
 import * as Dialog from './kit/Dialog';
-import { lazy, Suspense, useContext, useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { restoreDialogFocus } from './kit/dialogFocus';
 import { getLanguage, t } from '../i18n';
 import { visible } from '../net/hidden';
@@ -21,7 +21,6 @@ import { Button, FilterField, StatusMark } from './kit';
 import type { PreviewSource } from './CardDesigns';
 import { foldName } from './startPins';
 
-const GroupTitles = lazy(() => import('./GroupTitles'));
 
 function example(): Facts {
   const choice = (id: string) => ({ id, name: id, description: '', skipsPermissions: false });
@@ -128,7 +127,6 @@ export function Editor({ close, width, fleet, current, factsOf, standalone }: Pr
   const [pinned, setPinned] = useState(base.pinned ?? []);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
-  const [titles, setTitles] = useState(false);
   function clearSearch() {
     setSearch('');
     setFilter('');
@@ -292,8 +290,6 @@ export function Editor({ close, width, fleet, current, factsOf, standalone }: Pr
           <StateCards rules={rules} change={setRules} fallback={id} choices={choices} edits={edits} themed={themed} />
           <TargetCards agents={agents} current={agentId} rules={rules} targets={targets} change={setTargets}
             fallback={id} choices={choices} edits={edits} factsOf={previewFacts} themed={themed} />
-          <Button size="sm" data-group-titles-open="" onClick={() => setTitles(true)}>{t('cards-titles')}</Button>
-          {titles && <Suspense fallback={null}><GroupTitles agents={agents} close={() => setTitles(false)} /></Suspense>}
         </div>
       </div>
       <div className="card-studio">

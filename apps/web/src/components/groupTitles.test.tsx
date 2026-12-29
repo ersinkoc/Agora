@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { chooseGroupLook, chooseTitleLook, GROUP_TITLES_KEY } from '../net/groupTitles';
+import { chooseListView } from '../net/listView';
 import type { MachineModel } from '../net/view';
 import { ColourDialogHost } from './ColourChoice';
 import { Explorer } from './Explorer';
@@ -67,6 +68,31 @@ it('the dialog chooses a look for all, one for a grouping and a kind\'s colour, 
   expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!)).toEqual({ v: 1, all: 'card', byGroup: { state: 'line' }, kindColours: { codex: 'mint' }, stateColours: {} });
   act(() => { state.value = ''; state.dispatchEvent(new Event('change', { bubbles: true })); });
   expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!).byGroup).toEqual({});
+});
+
+it('is chosen in the list\'s View menu, with Off, for what the list shows; a table has no titles (t-17164)', () => {
+  const pick = (name: string, last = false) => {
+    act(() => host.querySelector<HTMLButtonElement>('[data-list-view-menu] button')!.click());
+    const rows = [...document.querySelectorAll<HTMLButtonElement>(`[role=menu] [data-label="${name}"]`)];
+    act(() => rows.at(last ? -1 : 0)!.click());
+  };
+  const shown = () => host.querySelector<HTMLElement>('.ide-group')!.dataset.titleLook;
+  const kept = () => JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!);
+  list('project');
+  pick('Card', true);
+  expect(shown()).toBe('card');
+  // A grouping with a look of its own takes the choice, so what is chosen always shows; the others stay.
+  act(() => chooseGroupLook('project', 'line'));
+  pick('Solid');
+  expect([shown(), kept().all, kept().byGroup]).toEqual(['solid', 'card', { project: 'solid' }]);
+  pick('Off');
+  expect([shown(), kept().all, kept().byGroup]).toEqual([undefined, 'card', { project: 'classic' }]);
+  act(() => { chooseGroupLook('project', undefined); chooseListView('table'); });
+  act(() => host.querySelector<HTMLButtonElement>('[data-list-view-menu] button')!.click());
+  const labels = [...document.querySelectorAll<HTMLElement>('[role=menu] [data-label]')].map((x) => x.dataset.label);
+  expect(labels).not.toContain('Tint');
+  expect(labels).toContain('Colours and more…');
+  act(() => chooseListView('card'));
 });
 
 it('closes only the colour window on Escape, and the keyboard is back on the swatch that asked (t-17164)', async () => {

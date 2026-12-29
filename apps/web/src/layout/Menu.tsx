@@ -84,10 +84,12 @@ const run = (items: MenuItem[], from: number): MenuItem[] => {
 // arrows move, Enter or Space chooses, Right or Enter opens a submenu, Left goes back, Escape closes. Submenus replace the list (one
 // level visible at a time), which also works on a phone. `onClose(refocus)`: refocus is true when the person closed it by key or by
 // choosing, so focus goes back to what opened it.
-export function MenuList({ label, root, anchor, align = 'end', inside, onClose }: {
+export function MenuList({ label, root, anchor, align = 'end', tall, inside, onClose }: {
   label: string; root: MenuItem[]; anchor: () => DOMRect | undefined; align?: 'start' | 'end';
+  tall?: boolean; // as high as the window lets it, for a list whose last rows nobody would look for below the 24rem
   inside?: (n: Node) => boolean; onClose: (refocus: boolean) => void;
 }) {
+  const most = tall ? Infinity : 384; // 24rem
   const [trail, setTrail] = useState<Row[]>([]);
   const [hint, setHint] = useState<string | undefined>(); // the name of the tile the pointer or focus is on
   const list = useRef<HTMLDivElement>(null);
@@ -113,12 +115,12 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     const vv = window.visualViewport;
     const view = vv ? { left: vv.offsetLeft, top: vv.offsetTop, right: vv.offsetLeft + vv.width, bottom: vv.offsetTop + vv.height } : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     el.style.maxHeight = 'none';
-    const natural = { width: el.offsetWidth, height: Math.min(el.scrollHeight + (el.offsetHeight - el.clientHeight), 384) }; // at most 24rem
+    const natural = { width: el.offsetWidth, height: Math.min(el.scrollHeight + (el.offsetHeight - el.clientHeight), most) };
     const p = placeMenu(r, natural, view, align, getComputedStyle(el).direction === 'rtl');
     el.style.left = `${p.left}px`;
     el.style.top = `${p.top}px`;
-    el.style.maxHeight = `${Math.min(p.maxHeight, 384)}px`;
-  }, [align, anchor, sheet]);
+    el.style.maxHeight = `${Math.min(p.maxHeight, most)}px`;
+  }, [align, anchor, sheet, most]);
   const close = (refocus = true) => { setTrail([]); setHint(undefined); onClose(refocus); };
 
   useEffect(() => {
@@ -285,7 +287,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
 }
 
 // A menu button: the list opens below it on a click or Down, and Escape or a choice gives focus back to the button.
-export function Menu({ label, items, children, className = 'ide-iconbtn', align = 'end', disabled, onOpen }: { label: string; items: MenuItem[] | (() => MenuItem[]); children: ReactNode; className?: string; align?: 'start' | 'end'; disabled?: boolean; onOpen?: () => void }) {
+export function Menu({ label, items, children, className = 'ide-iconbtn', align = 'end', tall, disabled, onOpen }: { label: string; items: MenuItem[] | (() => MenuItem[]); children: ReactNode; className?: string; align?: 'start' | 'end'; tall?: boolean; disabled?: boolean; onOpen?: () => void }) {
   const [open, setOpen] = useState(false);
   // `onOpen`: the menu was opened, so its rows were seen (More's dot for a new row goes out, ADR-0196).
   const show = () => { setOpen(true); onOpen?.(); };
@@ -299,7 +301,7 @@ export function Menu({ label, items, children, className = 'ide-iconbtn', align 
         onKeyDown={(e) => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); show(); } }}>
         {children}
       </button>
-      {open && <MenuList label={label} root={typeof items === 'function' ? items() : items} anchor={anchor} align={align}
+      {open && <MenuList label={label} root={typeof items === 'function' ? items() : items} anchor={anchor} align={align} tall={tall}
         inside={(n) => !!button.current?.contains(n)} onClose={close} />}
     </span>
   );

@@ -6264,6 +6264,8 @@ list-view-working-hint = Diğer ajanlar seçtiğiniz görünümde kalır
 list-view-design-hint = Seçtiğiniz kart tasarımı
 list-view-classic-hint = Ajan başına iki sade satır
 list-view-designs = Kart tasarımları…
+# Grup başlıklarının renklerini ve her gruplama için ayrı görünümü açar.
+list-view-title-colours = Renkler ve diğerleri…
 cards-choose-design = Tasarım seç
 cards-classic = Klasik
 cards-classic-hint = Klasik görünüm ilk iki satırlı düzeni korur. Özelleştirmek için bir tasarım seçin.
@@ -6470,6 +6472,9 @@ cards-state-conflict = Başka bir pencerede durum ataması değişti veya tasar�
 cards-targets = Ajan ve grup
 cards-agent = Ajan
 cards-titles = Grup başlıkları
+# Görünüm menüsündeki satırın ekran okuyucudaki adı; bir görünüm aynı adı taşıyabilir.
+cards-title-named = Grup başlıkları: { $name }
+cards-title-off = Kapalı
 cards-title-tint = Hafif renk
 cards-title-card = Kart
 cards-title-solid = Dolu

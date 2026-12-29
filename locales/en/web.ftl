@@ -6720,6 +6720,8 @@ list-view-working-hint = The others stay as chosen above
 list-view-design-hint = Your card design
 list-view-classic-hint = Two quiet lines per agent
 list-view-designs = Card designs…
+# Opens the colours of the group titles, and a look of its own for each grouping.
+list-view-title-colours = Colours and more…
 cards-choose-design = Choose a design
 cards-classic = Classic
 cards-classic-hint = Classic keeps the original two lines. Choose a design to customize it.
@@ -6941,6 +6943,9 @@ cards-state-conflict = Another window changed a state assignment or removed its 
 cards-targets = Agent & group
 cards-agent = Agent
 cards-titles = Group titles
+# A look's row in the View menu, for a screen reader: a view may have the same name.
+cards-title-named = Group titles: { $name }
+cards-title-off = Off
 cards-title-tint = Tint
 cards-title-card = Card
 cards-title-solid = Solid
