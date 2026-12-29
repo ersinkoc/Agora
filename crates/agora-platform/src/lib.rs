@@ -4998,6 +4998,13 @@ pub(crate) trait PtyControlOps: Send + Sync {
     fn detach_draining(&self) {
         self.detach();
     }
+    /// Whether a held terminal's child has exited according to its holder: `None` for a direct
+    /// terminal (whose own pipe closure already proves the child cannot take Enter), `Some(true)`
+    /// only when the holder explicitly reports exit, `Some(false)` while running, detached, timed
+    /// out, or unreachable.
+    fn held_child_exited(&self) -> Option<bool> {
+        None
+    }
 }
 
 impl PtyControl {
@@ -5027,6 +5034,10 @@ impl PtyControl {
     /// Stop the reader while a live consumer drains its output through disconnection.
     pub fn detach_draining(&self) {
         self.inner.detach_draining();
+    }
+    /// Read-only exit check for held terminals (`None` for direct terminals).
+    pub fn held_child_exited(&self) -> Option<bool> {
+        self.inner.held_child_exited()
     }
 }
 

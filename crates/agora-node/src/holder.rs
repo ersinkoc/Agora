@@ -1176,14 +1176,32 @@ impl EndCheck {
         agent: &str,
         list: impl FnOnce() -> io::Result<Vec<AgentInfo>> + Send + 'static,
     ) -> io::Result<Option<ExitStatus>> {
+        self.check_list_with(queue, agent, false, list)
+    }
+
+    /// Same as [`Self::check_list`], but when `wait_asking` is true also waits up to [`END_CHECK_WAIT`] for an
+    /// exit check that is already in flight (`EndState::Asking`). Used by [`HeldControl::is_exited`] so a
+    /// concurrent terminal-actor query does not immediately turn into a false "still running".
+    fn check_list_with(
+        self: &Arc<Self>,
+        queue: &Arc<EndQueue>,
+        agent: &str,
+        wait_asking: bool,
+        list: impl FnOnce() -> io::Result<Vec<AgentInfo>> + Send + 'static,
+    ) -> io::Result<Option<ExitStatus>> {
         let mut st = self.lock();
-        if matches!(*st, EndState::Idle) {
+        let should_wait = if matches!(*st, EndState::Idle) {
             *st = EndState::Asking;
             if !queue.enqueue(agent, self, list) {
                 // No thread now: asked again at the next check.
                 *st = EndState::Idle;
                 return Ok(None);
             }
+            true
+        } else {
+            wait_asking && matches!(*st, EndState::Asking)
+        };
+        if should_wait {
             st = self
                 .answered
                 .wait_timeout_while(st, END_CHECK_WAIT, |s| matches!(s, EndState::Asking))
@@ -1246,6 +1264,21 @@ impl HeldControl for AgentLink {
                 .or_owe_end(&self.agent, self.session.release(&self.agent));
         }
         Ok(status)
+    }
+
+    fn is_exited(&self) -> io::Result<bool> {
+        if self.let_go.load(Ordering::Acquire) {
+            return Err(io::Error::from(LATE));
+        }
+        let session = Arc::clone(&self.session);
+        // Never release here: EndCheck caches `Ended` so the terminal actor's later `exit_status()`
+        // still reads the exit status and performs the single release.
+        let status =
+            self.end
+                .check_list_with(&self.session.checks, &self.agent, true, move || {
+                    session.call(|c| c.list()).map_err(to_io)
+                })?;
+        Ok(status.is_some())
     }
 }
 
@@ -2417,6 +2450,53 @@ mod tests {
         let end = Arc::new(EndCheck::default());
         let e = settled(&end, || panic!("boom"), |r| r.is_err());
         assert!(e.is_err());
+    }
+
+    #[test]
+    fn is_exited_waits_for_in_flight_asking_without_releasing() {
+        let end = Arc::new(EndCheck::default());
+        let queue = Arc::new(EndQueue::default());
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let started = {
+            let end = Arc::clone(&end);
+            let queue = Arc::clone(&queue);
+            std::thread::spawn(move || {
+                end.check_list(&queue, "test", move || {
+                    rx.recv().unwrap();
+                    Ok(vec![AgentInfo {
+                        agent: "test".into(),
+                        pid: 1,
+                        state: AgentState::Exited {
+                            code: Some(7),
+                            signal: None,
+                        },
+                    }])
+                })
+            })
+        };
+        // Bounded wait until the first question is in flight (`EndState::Asking`).
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !matches!(*end.lock(), EndState::Asking) {
+            assert!(
+                Instant::now() < deadline,
+                "first check never entered Asking"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Release the in-flight answer right after Entering `Asking` via a signal (no fragile sleep vs 50 ms);
+        // `wait_asking = true` must wait and observe Exited.
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let releaser = std::thread::spawn(move || {
+            go_rx.recv().unwrap();
+            tx.send(()).unwrap();
+        });
+        go_tx.send(()).unwrap();
+        let got = end
+            .check_list_with(&queue, "test", true, || unreachable!("must not re-ask"))
+            .unwrap();
+        assert_eq!(got.unwrap().code, Some(7));
+        releaser.join().unwrap();
+        let _ = started.join().unwrap();
     }
 
     #[test]

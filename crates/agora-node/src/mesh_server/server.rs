@@ -3179,15 +3179,173 @@ impl MeshServer {
     /// Pastes `held`'s prompt, on its terminal's input line. Its row on disk goes once the text and the Enter are written (t-15701): with
     /// less than that the agent was not told, so the node's next start gives the card back, unless the agent runs another run by then.
     pub(crate) fn paste_given(
-        &self,
+        self: &Arc<Self>,
         c: &crate::terminal::InputHandle,
         held: &crate::task_dispatch::Held,
     ) {
-        match crate::task_dispatch::paste_prompt(c, held) {
-            Ok(true) => self.dispatches().kept.settled(&held.given),
-            Ok(false) => {}
-            Err(e) => self.paste_failed(&held.given, &e),
+        let shared_noted = held.given.shared.then(|| {
+            held.given.leader.as_ref().and_then(|t| {
+                self.hub_statements()?
+                    .noted_give(&t.project, &held.given.task_id)
+            })
+        });
+        let outcome = crate::task_dispatch::paste_prompt(c, held);
+        let exited = if matches!(
+            outcome,
+            Ok(crate::task_dispatch::PasteOutcome::EnterPipeClosed)
+        ) && !self.dispatches().pastes_cut_off()
+        {
+            c.held_child_exited()
+        } else {
+            None
+        };
+        let retry = self.paste_given_outcome(held, outcome, exited);
+        if retry {
+            let mesh = Arc::clone(self);
+            let given = held.given.clone();
+            let c = c.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("paste-exit-check".into())
+                .spawn(move || {
+                    let _ = mesh.watch_paste_exit_and_give_back(
+                        &given,
+                        shared_noted.flatten(),
+                        move || c.held_child_exited(),
+                        Duration::from_millis(250),
+                        Duration::from_secs(3),
+                    );
+                })
+            {
+                crate::log_line!(
+                    "task {}: could not start paste exit check for {} ({e}); keeping task",
+                    held.given.task_id,
+                    held.given.agent.as_str()
+                );
+            }
         }
+    }
+
+    /// Whether this exact claim still stands according to what the node holds:
+    /// - Own board: `local_boards::assignment_is_current(task_id, anchor.revision)`.
+    /// - Shared board: the `noted_give` counter recorded when the paste began has not changed.
+    fn given_claim_is_current(
+        &self,
+        given: &crate::task_dispatch::Given,
+        shared_noted: Option<u64>,
+    ) -> bool {
+        if !given.shared {
+            if let Some(anchor) = given.anchor.as_ref() {
+                if let Some(boards) = self
+                    .local_boards
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                {
+                    return boards.assignment_is_current(&given.task_id, anchor.revision);
+                }
+            }
+            return true;
+        }
+        if let (Some(t), Some(teams)) = (given.leader.as_ref(), self.hub_statements()) {
+            return teams.noted_give(&t.project, &given.task_id) == shared_noted;
+        }
+        true
+    }
+
+    /// Handles the outcome of `paste_prompt`. Returns `true` when the caller should spawn a background
+    /// retry thread (`EnterPipeClosed` on a held terminal where the holder has not yet confirmed exit).
+    ///
+    /// Note on held terminals: they write to the node's own copy (`conpty.rs:2058 write_all_to`,
+    /// `unixhold.rs:1128 slot.write`), so a lost keeper link does not itself give `BrokenPipe` there;
+    /// on Unix it can come indirectly when `exit_status` fails -> `LOST` -> `slot.end()` -> `BrokenPipe`
+    /// with the end unknown (`unixhold.rs:1065-1071`). That is the case that requires `is_exited()`.
+    pub(crate) fn paste_given_outcome(
+        &self,
+        held: &crate::task_dispatch::Held,
+        outcome: io::Result<crate::task_dispatch::PasteOutcome>,
+        held_child_exited: Option<bool>,
+    ) -> bool {
+        match outcome {
+            Ok(crate::task_dispatch::PasteOutcome::Entered) => {
+                self.dispatches().kept.settled(&held.given);
+                false
+            }
+            Ok(crate::task_dispatch::PasteOutcome::EnterMissed) => false,
+            Ok(crate::task_dispatch::PasteOutcome::EnterPipeClosed) => {
+                if self.dispatches().pastes_cut_off() {
+                    return false;
+                }
+                match held_child_exited {
+                    None => {
+                        self.give_back(&held.given);
+                        false
+                    }
+                    Some(true) => {
+                        crate::log_line!(
+                            "task {}: {} exited (ask 1), giving task back after Enter pipe closed",
+                            held.given.task_id,
+                            held.given.agent.as_str()
+                        );
+                        self.give_back(&held.given);
+                        false
+                    }
+                    Some(false) => true,
+                }
+            }
+            Err(e) => {
+                self.paste_failed(&held.given, &e);
+                false
+            }
+        }
+    }
+
+    /// Polls `check` off `InputLine` (with no broker or dispatch lock held) after `EnterPipeClosed`
+    /// on a held terminal, in case the holder had not yet collected the child on ask 1. Checks that
+    /// this exact claim still stands before each ask and again before giving back, so a late call
+    /// never wipes a newer claim's `runs_dispatched` or `progress` entry for the same agent and task.
+    /// Returns the ask number (2-based) that confirmed exit and gave the task back, or `None` if it
+    /// stayed alive, unreachable, the claim ended or changed, or the node began stopping.
+    pub(crate) fn watch_paste_exit_and_give_back(
+        &self,
+        given: &crate::task_dispatch::Given,
+        shared_noted: Option<u64>,
+        mut check: impl FnMut() -> Option<bool>,
+        poll: Duration,
+        max_wait: Duration,
+    ) -> Option<u32> {
+        let started = std::time::Instant::now();
+        let mut attempt = 1u32;
+        while started.elapsed() < max_wait {
+            std::thread::sleep(poll);
+            if self.dispatches().pastes_cut_off()
+                || !self.given_claim_is_current(given, shared_noted)
+            {
+                return None;
+            }
+            attempt += 1;
+            if check() == Some(true) {
+                if self.dispatches().pastes_cut_off()
+                    || !self.given_claim_is_current(given, shared_noted)
+                {
+                    return None;
+                }
+                crate::log_line!(
+                    "task {}: {} exited (ask {}), giving task back after Enter pipe closed",
+                    given.task_id,
+                    given.agent.as_str(),
+                    attempt
+                );
+                self.give_back(given);
+                return Some(attempt);
+            }
+        }
+        crate::log_line!(
+            "task {}: {} did not confirm exit after Enter pipe closed ({} asks); keeping task",
+            given.task_id,
+            given.agent.as_str(),
+            attempt
+        );
+        None
     }
 
     /// The paste of `given`'s prompt failed: its terminal is gone, and the card is given back. A node that stops cuts off a paste its

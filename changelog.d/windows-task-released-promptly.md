@@ -1,0 +1,1 @@
+- When an agent exits just as a task prompt is being sent to it, the task is now returned to the board right away instead of staying claimed for about a minute.

@@ -10488,4 +10488,268 @@ mod server_tests {
         drop(server);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn paste_given_outcome_respects_pipe_missed_kept_and_cut_off() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-paste-outcome-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
+        server.adopt_local_board_without_review("p").unwrap();
+        let mk_info = |id: &str| {
+            let mut i = notice_info(id);
+            i.project = "p".into();
+            i
+        };
+        let sock_a = server.register(mk_info("a")).unwrap();
+        let sock_b = server.register(mk_info("b")).unwrap();
+        let mut a = Client::new(&sock_a);
+        let mut b = Client::new(&sock_b);
+        let agent = AgentId::new("a");
+        let make_held = |task_id: &str| {
+            let claim = server.dispatch_claim("p", &agent, task_id, None).unwrap();
+            crate::task_dispatch::Held {
+                given: crate::task_dispatch::Given {
+                    leader: None,
+                    agent: agent.clone(),
+                    task_id: task_id.into(),
+                    shared: false,
+                    anchor: claim.anchor,
+                },
+                prompt: "prompt".into(),
+            }
+        };
+        let owner_of = |c: &mut Client, task_id: &str| {
+            c.tool("task_list", json!({}))
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["task_id"] == task_id)
+                .unwrap()["owner"]
+                .clone()
+        };
+
+        // 1. Direct terminal, EnterMissed -> stays claimed, no retry.
+        let t1 = a.tool("task_create", json!({"title":"missed"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let h1 = make_held(&t1);
+        assert!(!server.paste_given_outcome(
+            &h1,
+            Ok(crate::task_dispatch::PasteOutcome::EnterMissed),
+            None,
+        ));
+        assert_eq!(owner_of(&mut a, &t1), "a");
+
+        // 2. Kept terminal where holder says Running/unknown (`Some(false)`) -> stays claimed, requests retry.
+        let t2 = a.tool("task_create", json!({"title":"kept-running"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let h2 = make_held(&t2);
+        assert!(server.paste_given_outcome(
+            &h2,
+            Ok(crate::task_dispatch::PasteOutcome::EnterPipeClosed),
+            Some(false),
+        ));
+        assert_eq!(owner_of(&mut a, &t2), "a");
+
+        // 2b. Kept terminal retry: Running, Running, Exited -> given back on ask 3.
+        let mut seq = [Some(false), Some(true)].into_iter();
+        let ask = server.watch_paste_exit_and_give_back(
+            &h2.given,
+            None,
+            move || seq.next().unwrap_or(Some(false)),
+            Duration::from_millis(5),
+            Duration::from_millis(200),
+        );
+        assert_eq!(ask, Some(3));
+        assert!(
+            owner_of(&mut a, &t2).is_null(),
+            "holder confirming Exited on retry must give back"
+        );
+
+        // 2c. Kept terminal retry: Running all the time -> stays claimed, returns None.
+        let t2c = a.tool("task_create", json!({"title":"kept-always-running"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let h2c = make_held(&t2c);
+        let ask_none = server.watch_paste_exit_and_give_back(
+            &h2c.given,
+            None,
+            || Some(false),
+            Duration::from_millis(5),
+            Duration::from_millis(25),
+        );
+        assert_eq!(ask_none, None);
+        assert_eq!(owner_of(&mut a, &t2c), "a");
+
+        // 2d. Kept terminal where holder already says Exited (`Some(true)`) -> given back at once, no retry.
+        let t2d = a.tool("task_create", json!({"title":"kept-exited-now"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let h2d = make_held(&t2d);
+        assert!(!server.paste_given_outcome(
+            &h2d,
+            Ok(crate::task_dispatch::PasteOutcome::EnterPipeClosed),
+            Some(true),
+        ));
+        assert!(
+            owner_of(&mut a, &t2d).is_null(),
+            "holder confirming Exited on ask 1 must give back at once"
+        );
+
+        // 2e. Late watcher must NOT wipe a NEW claim's `runs_dispatched` when the same agent
+        //     was released and re-claimed the same card before the old handle reported exit.
+        let t2e = a.tool("task_create", json!({"title":"reclaimed-same-agent"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let h2e_old = make_held(&t2e);
+        // Simulate release + new claim of the same card by the same agent (different revision).
+        server.give_back(&h2e_old.given);
+        let h2e_new = make_held(&t2e);
+        server.dispatches().claimed(&agent, &t2e, false);
+        assert_ne!(
+            h2e_old.given.anchor.as_ref().map(|x| x.revision),
+            h2e_new.given.anchor.as_ref().map(|x| x.revision)
+        );
+        assert!(server.dispatches().runs_dispatched(&agent));
+        let ask_stale = server.watch_paste_exit_and_give_back(
+            &h2e_old.given,
+            None,
+            || Some(true),
+            Duration::from_millis(5),
+            Duration::from_millis(50),
+        );
+        assert_eq!(
+            ask_stale, None,
+            "stale watcher must stop quietly without calling give_back"
+        );
+        assert_eq!(
+            owner_of(&mut a, &t2e),
+            "a",
+            "new claim must remain owned by a"
+        );
+        assert!(
+            server.dispatches().runs_dispatched(&agent),
+            "late watcher must not wipe the new run's runs_dispatched entry"
+        );
+
+        // 3. Direct terminal, EnterPipeClosed, NOT stopping -> given back at once.
+        //    Then another agent claims it, and a late leave_as for `a` must not steal `b`'s claim.
+        let t3 = a.tool("task_create", json!({"title":"closed"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let h3 = make_held(&t3);
+        assert!(!server.paste_given_outcome(
+            &h3,
+            Ok(crate::task_dispatch::PasteOutcome::EnterPipeClosed),
+            None,
+        ));
+        assert!(
+            owner_of(&mut a, &t3).is_null(),
+            "closed direct pipe must give back"
+        );
+        assert_eq!(b.tool("task_claim", json!({"task_id": t3}))["ok"], true);
+        server.unregister(&agent);
+        assert_eq!(
+            owner_of(&mut b, &t3),
+            "b",
+            "late leave_as must not steal b's claim"
+        );
+
+        // 4. Direct terminal, EnterPipeClosed, stopping (pastes_cut_off) -> stays claimed.
+        let sock_a2 = server.register(mk_info("a2")).unwrap();
+        let mut a2 = Client::new(&sock_a2);
+        let agent2 = AgentId::new("a2");
+        let t4 = a2.tool("task_create", json!({"title":"stopping"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let claim4 = server.dispatch_claim("p", &agent2, &t4, None).unwrap();
+        let h4 = crate::task_dispatch::Held {
+            given: crate::task_dispatch::Given {
+                leader: None,
+                agent: agent2.clone(),
+                task_id: t4.clone(),
+                shared: false,
+                anchor: claim4.anchor,
+            },
+            prompt: "prompt".into(),
+        };
+        server.dispatches().cut_pastes_off();
+        assert!(!server.paste_given_outcome(
+            &h4,
+            Ok(crate::task_dispatch::PasteOutcome::EnterPipeClosed),
+            None,
+        ));
+        assert_eq!(owner_of(&mut a2, &t4), "a2");
+
+        server.unregister(&agent2);
+        server.unregister(&AgentId::new("b"));
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn paste_exit_watcher_stops_when_cut_off_happens_inside_check() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir =
+            std::env::temp_dir().join(format!("agora-paste-cut-inside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
+        server.adopt_local_board_without_review("p").unwrap();
+        let mut info = notice_info("a");
+        info.project = "p".into();
+        let sock_a = server.register(info).unwrap();
+        let mut a = Client::new(&sock_a);
+        let agent = AgentId::new("a");
+        let task_id = a.tool("task_create", json!({"title":"cutoff-in-check"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let claim = server.dispatch_claim("p", &agent, &task_id, None).unwrap();
+        let given = crate::task_dispatch::Given {
+            leader: None,
+            agent: agent.clone(),
+            task_id: task_id.clone(),
+            shared: false,
+            anchor: claim.anchor,
+        };
+        let dispatches = server.dispatches();
+        let got = server.watch_paste_exit_and_give_back(
+            &given,
+            None,
+            || {
+                dispatches.cut_pastes_off();
+                Some(true)
+            },
+            Duration::from_millis(5),
+            Duration::from_millis(50),
+        );
+        assert_eq!(got, None);
+        assert_eq!(
+            a.tool("task_list", json!({}))
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["task_id"] == task_id)
+                .unwrap()["owner"],
+            "a"
+        );
+        server.unregister(&agent);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

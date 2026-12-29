@@ -921,6 +921,12 @@ impl InputLine {
 }
 
 impl InputHandle {
+    /// Read-only exit check for held terminals (`None` for direct terminals, `Some(true)` only when
+    /// the holder confirms exit, `Some(false)` while running, detached, timed out, or unreachable).
+    pub fn held_child_exited(&self) -> Option<bool> {
+        self.control.held_child_exited()
+    }
+
     #[cfg(test)]
     pub(crate) fn hold_writer_for_test(&self, action: impl FnOnce()) {
         self.line.write(action);

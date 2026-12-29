@@ -130,23 +130,47 @@ pub fn type_prompt(control: &crate::terminal::InputHandle, text: &str) -> io::Re
     control.write_input(b"\r")
 }
 
+/// Result of pasting a dispatch prompt and pressing Enter (t-17217).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PasteOutcome {
+    /// Both the prompt text and Enter were written.
+    Entered,
+    /// The prompt text was written, then Enter failed for a reason other than a closed input pipe (the agent may still be alive).
+    EnterMissed,
+    /// The prompt text was written, then Enter failed with `BrokenPipe` (`ERROR_NO_DATA` on Windows maps to `BrokenPipe` in `std`).
+    EnterPipeClosed,
+}
+
+/// True when `e` means the input pipe itself is closed (`std::io::ErrorKind::BrokenPipe`, which also covers Windows `ERROR_NO_DATA`).
+pub(crate) fn is_input_pipe_closed(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::BrokenPipe
+}
+
 /// ADR-0095: pastes a dispatch prompt ([`paste_bytes`]), then, after a short pause, Enter. Blocks for the pause. An error: the text was
-/// not taken whole. `false`: the text was, the Enter not (t-15678): the program ended, and the claim ends with its run, or this node let
-/// go of a terminal its holder keeps, and the text is in its input box; the task stays the agent's for now
-/// ([`crate::mesh_server::MeshServer::paste_given`]). A node that stops waits for a paste under way ([`Dispatches::pasting`]), so the
-/// second is left to a crash or a lost holder.
-pub fn paste_prompt(control: &crate::terminal::InputHandle, given: &Held) -> io::Result<bool> {
+/// not taken whole. [`PasteOutcome::EnterMissed`]: the text was written, Enter failed for a reason other than `BrokenPipe`.
+/// [`PasteOutcome::EnterPipeClosed`]: the text was written, then Enter hit `BrokenPipe` (t-17217): on a direct (non-kept) terminal
+/// when the node is not stopping (`!pastes_cut_off()`), the task is given back at once instead of waiting for `leave_as`.
+pub(crate) fn paste_prompt(
+    control: &crate::terminal::InputHandle,
+    given: &Held,
+) -> io::Result<PasteOutcome> {
     control.write_input(&paste_bytes(&given.prompt))?;
     std::thread::sleep(Duration::from_millis(150));
-    let entered = control.write_input(b"\r");
-    if let Err(e) = &entered {
-        crate::log_line!(
-            "task {}: its prompt is in the input box of {}, but Enter was not taken ({e})",
-            given.given.task_id,
-            given.given.agent.as_str()
-        );
+    match control.write_input(b"\r") {
+        Ok(()) => Ok(PasteOutcome::Entered),
+        Err(e) => {
+            crate::log_line!(
+                "task {}: its prompt is in the input box of {}, but Enter was not taken ({e})",
+                given.given.task_id,
+                given.given.agent.as_str()
+            );
+            if is_input_pipe_closed(&e) {
+                Ok(PasteOutcome::EnterPipeClosed)
+            } else {
+                Ok(PasteOutcome::EnterMissed)
+            }
+        }
     }
-    Ok(entered.is_ok())
 }
 
 /// A terminal agent's hold slot.
@@ -1298,5 +1322,21 @@ mod tests {
         assert!(wake.wait_timeout(Duration::from_millis(1000), &mut last));
         assert!(t1.elapsed() < Duration::from_millis(500));
         h.join().unwrap();
+    }
+
+    #[test]
+    fn is_input_pipe_closed_matches_broken_pipe_only() {
+        assert!(is_input_pipe_closed(&io::Error::from(
+            io::ErrorKind::BrokenPipe
+        )));
+        assert!(!is_input_pipe_closed(&io::Error::from(
+            io::ErrorKind::WouldBlock
+        )));
+        assert!(!is_input_pipe_closed(&io::Error::from(
+            io::ErrorKind::TimedOut
+        )));
+        assert!(!is_input_pipe_closed(&io::Error::from(
+            io::ErrorKind::Interrupted
+        )));
     }
 }

@@ -24,6 +24,12 @@ pub trait HeldControl: Send + Sync {
     /// How the agent ended: `Ok(None)` while it runs; the status once it ended, taken from the holder (which forgets the agent then).
     /// `Err` when the holder cannot be asked (it ended): the agent's own end is then unknown.
     fn exit_status(&self) -> std::io::Result<Option<crate::ExitStatus>>;
+    /// Read-only check whether the held agent has exited, without releasing it from the holder.
+    /// Waits briefly for an in-flight exit check as well so a concurrent actor query does not cause
+    /// a false "still running". `Ok(false)` while running or still unknown; `Err` if unreachable.
+    fn is_exited(&self) -> std::io::Result<bool> {
+        Ok(false)
+    }
     /// Resizes the agent's terminal through the holder (M2.6: on Windows the pseudo-console stays in the holder, so the node's copy of
     /// the pipe ends cannot resize it). On Unix the node resizes its own copy of the master and never asks this.
     fn resize(&self, cols: u16, rows: u16) -> std::io::Result<()> {

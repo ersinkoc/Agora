@@ -2087,6 +2087,13 @@ impl PtyControlOps for HeldPtyControl {
     fn detach(&self) {
         self.shared.detach();
     }
+
+    fn held_child_exited(&self) -> Option<bool> {
+        if self.shared.detached() {
+            return Some(false);
+        }
+        Some(matches!(self.control.is_exited(), Ok(true)))
+    }
 }
 
 #[cfg(test)]
