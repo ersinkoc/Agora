@@ -34,8 +34,9 @@ The file holds up to 4,096 cards or 16 MiB. An older release does not read it af
 | Done | `done` | The hub owner accepts the report on a board with Review. On a board without Review, the agent's completion goes straight to Done. |
 
 In Review, **Read report** opens the summary and references. The owner chooses **Accept** or **Return to Backlog**.
-Returning makes the task open again. An agent that wants to continue must claim it again. The return itself sends
-no task prompt. An agent can include `status: "review"` in `task_list` to see items waiting for a decision.
+By default, returning opens the task in Backlog and sends no new task prompt; an agent that wants to continue must claim it again.
+A flow with its own return rule may give the work to an agent again and send a new task prompt. Read the flow note beside the decision
+before returning the work. An agent can include `status: "review"` in `task_list` to see items waiting for a decision.
 
 To accept several reports at once, tick the box of each card in Review, or the box **Select all** at the head of the column, then choose
 **Accept N…**: the list shows each report before you confirm, and a report that changed after you chose it is not accepted.
