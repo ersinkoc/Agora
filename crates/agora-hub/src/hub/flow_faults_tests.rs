@@ -3577,6 +3577,58 @@ fn a_card_given_back_with_a_reason_is_the_persons_in_the_backlog() {
     }
 }
 
+/// t-17210: an agent's no at an `ask` is not the person's Return: the way drawn for a Return is not taken, and the card goes to Blocked with
+/// the leader told.
+#[test]
+fn an_agents_no_at_an_ask_is_not_the_persons_return() {
+    let ask = "ask\"\n\n[[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = \"give\"\n";
+    let mut s = Stand::new("no-at-ask", ask, D2, true);
+    let card = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), card);
+    s.drive(1_000);
+    let no = format!(r#"{{"task_id":"{card}","reason":"cannot"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_release", &no)));
+    for at in 2..7 {
+        s.drive(at * 1_000);
+    }
+    assert!(s.sent().0.is_empty(), "nobody is given it");
+    let fields = s.hub.boards.board_task("p", &card).unwrap().fields.unwrap();
+    assert_eq!(fields.released_by, "flow", "{}", fields.release_reason);
+    s.end();
+}
+
+/// t-17210: the agent said no, took the card again by itself before the flow looked, and reported. The person's Return is theirs and takes
+/// the way drawn for it: the reason of before says nothing any more.
+#[test]
+fn a_return_is_the_persons_also_with_an_old_reason_on_the_card() {
+    let ask = "ask\"\n\n[[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = \"give\"\n";
+    let mut s = Stand::new("return-old-reason", ask, D2, true);
+    let card = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), card);
+    s.drive(1_000);
+    let sha256 = s.run().sha256;
+    stop(&s, &sha256);
+    let no = format!(r#"{{"task_id":"{card}","reason":"cannot"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_release", &no)));
+    let claim = format!(r#"{{"task_id":"{card}"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_claim", &claim)));
+    let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+    s.now += 100_000;
+    s.enable().unwrap();
+    s.drive(0);
+    review(&s, &card, v::TaskReviewDecision::Return);
+    for at in 1..6 {
+        s.drive(at * 1_000);
+    }
+    assert_eq!(s.claimed(), card, "given along the way for a Return");
+    s.end();
+}
+
 /// t-17069: the agent's report came first, so the person's take-back of that moment is refused and the flow goes on with the report.
 #[test]
 fn a_take_back_after_the_report_is_refused() {

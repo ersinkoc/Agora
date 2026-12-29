@@ -5,6 +5,9 @@
 //! before with as many presses left is not looked at again: all orders up to a length, no sample, no seed. A fault is printed with the
 //! smallest flow and the shortest order that show it.
 //!
+//! A change of `flow_run.rs` or `flow_drive.rs` is ready when this test, with `AGORA_FLOW_STEPS=3`, was run on it and on the release before,
+//! with every fault of both written out and compared one by one, and the change shows none that the release does not have.
+//!
 //! `AGORA_FLOW_STEPS` and `AGORA_FLOW_PRESSES` set a larger bound, `AGORA_FLOW_THREADS` the threads.
 //!
 //! Not seen here: what a node and a hub do around a pass (carrying a give, a prompt that does not arrive, rates, restarts between two writes),

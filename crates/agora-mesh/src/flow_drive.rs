@@ -835,8 +835,15 @@ pub fn fact_of(
         return TaskFact::Gone;
     }
     match entry.status {
-        // A returned Review opens the card again.
-        TaskStatus::Open if asking_review => TaskFact::ReviewReturned,
+        // A returned Review opens the card again. Not the card an agent gave back and said why (t-17210); any other open card is read as before.
+        TaskStatus::Open
+            if asking_review
+                && !fields.is_some_and(|f| {
+                    !f.release_reason.is_empty() && f.released_by != Mesh::FLOW_RELEASER
+                }) =>
+        {
+            TaskFact::ReviewReturned
+        }
         TaskStatus::Open if fields.is_some_and(|f| !f.release_reason.is_empty()) => {
             TaskFact::GivenBack
         }

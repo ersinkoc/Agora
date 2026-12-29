@@ -1100,4 +1100,78 @@ fn a_refused_move_leaves_a_returned_card_in_the_backlog() {
     assert!(t.did.iter().any(|d| d.ends_with("returned")), "{:?}", t.did);
 }
 
+const SAY: &str = "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"look\"\nnext = \"ask\"\n";
+
+/// t-17210 (B): an agent's no is not the person's Return: at an `ask`, or a `wait` for the decision, the card goes to Blocked and the leader
+/// is told, and the way drawn for a Return is not taken.
+#[test]
+fn an_agents_no_is_not_read_as_the_persons_return() {
+    for ask in [
+        step(
+            "ask",
+            "ask",
+            "for = \"review\"\nnext = \"take\"\nreturned = \"give\"",
+        ),
+        step("ask", "ask", "for = \"review\"\nnext = \"take\""),
+        step("ask", "wait", "for = \"review_decided\"\nnext = \"give\""),
+    ] {
+        let steps = give("give", "d", "wait")
+            + &wait("wait", "next = \"ask\"\ngiven_back = \"say\"")
+            + SAY
+            + &ask;
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        t.since();
+        t.says_no("a", "t-1");
+        t.drive();
+        let blocked = (TaskStatus::Open, TODO, BLOCKED_REASON.to_string());
+        assert_eq!(
+            (t.card("t-1"), t.at()),
+            (blocked, "-".into()),
+            "{:?}",
+            t.did
+        );
+        let told = |text: &str| t.did.iter().filter(|d| d.contains(text)).count();
+        assert_eq!(
+            (told("look (task"), told(BLOCKED_NOTICE)),
+            (1, 1),
+            "{:?}",
+            t.did
+        );
+        assert_eq!(told("returned"), 0, "{:?}", t.did);
+    }
+}
+
+/// t-17210: an agent's reason that was still on the card when its work was reported is no agent's no any more: the person's Return after it
+/// takes the way drawn for a Return, at an `ask` and at a `wait`.
+#[test]
+fn a_return_counts_also_with_an_old_reason_on_the_card() {
+    for ask in [
+        step(
+            "ask",
+            "ask",
+            "for = \"review\"\nnext = \"take\"\nreturned = \"give\"",
+        ),
+        step("ask", "wait", "for = \"review_decided\"\nnext = \"give\""),
+    ] {
+        let mut t = Table::new(true, &(give("give", "d", "ask") + &ask));
+        t.drive();
+        t.says_no("a", "t-1");
+        t.mesh.task_claim(&AgentId::new("a"), "t-1").unwrap();
+        t.report("a", "t-1");
+        t.drive();
+        t.since();
+        t.decide("t-1", false);
+        t.drive();
+        let given = (TaskStatus::Claimed, TODO, String::new());
+        assert_eq!(
+            (t.card("t-1"), t.at()),
+            (given, "ask".into()),
+            "{:?}",
+            t.did
+        );
+        assert!(!t.did.iter().any(|d| d.contains(BLOCKED_NOTICE)));
+    }
+}
+
 mod all_flows;

@@ -85,7 +85,9 @@ which stands in To do until then, also while the flow is stopped. A give the boa
 leaves its card in To do. So an open card that a flow took from To do and that stands there no more is the person's, at whatever step the run is
 (t-17137): the run ends, and a failed check, a time that ran out or a way drawn for something else gives it to nobody. A way that only tells of
 it (a `message`) is followed whole first, each step of it, and the card stays in the Backlog. An agent's reason on the card changes none of
-this: a card the agent gave back and the person then put in the Backlog is not given, checked, moved or blocked (t-17210).
+this: a card the agent gave back and the person then put in the Backlog is not given, checked, moved or blocked (t-17210). Nor is an agent's
+no the person's Return: a card given back with a reason at an `ask` for a review, or at a `wait` for `review_decided`, never takes the way
+drawn for a Return. It goes to Blocked and the leader is told. The person's Return takes an older reason off the card.
 
 A **back edge** points at the step itself or an earlier one in `steps`, other than a `take`. An edge to a `take` step ends the task's run
 and takes the next task; it is not a loop. Every other edge must point at a later step. A flow whose steps cannot all be reached from the

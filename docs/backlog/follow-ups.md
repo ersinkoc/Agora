@@ -902,8 +902,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the cause is not established, and no retry or skipped assertion was added.
 - **Four faults of flows nobody ships** (measured on the mesh harness against round 57, which has the same, t-17210, 2026-12-29). Known by kind
   in `person_table::all_flows::known`; each kind goes from there when it is mended.
-  - At an `ask`, an agent's no is read as the person's Return. `give`, `wait` whose `given_back` leads to an `ask`: the agent says no, and the
-    way drawn for a Return is taken. So is a card left while the flow stood, when a `timeout` led to a later `wait`.
+  - At an `ask`, a card open with no reason is read as the person's Return, also when its agent's session ended or the person took it back. So
+    is a card left while the flow stood, when a `timeout` led to a later `wait`. (An agent's no with a reason is not, since t-17210.)
   - A card the person has just put in To do goes to Blocked. `give`, a `message`, an `ask` whose `returned` leads back to the message: the flow
     is stopped, the agent says no, the person puts the card in To do and starts the flow.
   - One card is taken again and again until the tasks are used up. `give`, a `move` to To do, `take`: nothing stands between two gives.

@@ -5440,6 +5440,97 @@ next = "take"
         }
     }
 
+    /// A flow whose `ask` sends returned work back to its developer `b`, and tells of a card given back on the way there.
+    fn asking(tag: &str) -> (Node, Arc<ClaimFirst>) {
+        let head = REVIEWED
+            .split("[[steps]]\nid = \"wait-developer\"")
+            .next()
+            .unwrap();
+        let flow = head.replace("\"developer\", \"reviewer\"", "\"developer\"")
+            + "[[steps]]\nid = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"ask\"\ngiven_back = \"say\"\n\n\
+               [[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"look\"\nnext = \"ask\"\n\n\
+               [[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = \"give-developer\"\n";
+        let n = led(tag);
+        guarded(&n);
+        n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
+            .unwrap();
+        let bind = vec![role("developer", v1::TeamRole::Developer)];
+        let enable = signed(&n.owner, "dev-1", flow.into(), bind, 2, |s| {
+            s.name = "reviewed".into()
+        });
+        info(&n, enable).unwrap();
+        let gives = Arc::new(ClaimFirst::default());
+        n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        (n, gives)
+    }
+
+    /// t-17210: an agent's no is not the person's Return: the flow tells of it once, and at its `ask` the card goes to Blocked, not back to
+    /// the agent along the way drawn for a Return.
+    #[test]
+    fn an_agents_no_is_not_given_along_the_way_for_a_return() {
+        let (n, gives) = asking("flow-no-return");
+        let now = crate::grants::now_ms();
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        n.mesh
+            .board_change_for_test(P, |m| m.give_back(&AgentId::new("b"), &task, "cannot"))
+            .unwrap();
+        for at in 1..8 {
+            n.mesh.drive_flows(now + at * 1000, &mut cache);
+        }
+        assert_eq!(holder(&n, &task), None);
+        assert_eq!(task_of(&n, &task).fields.unwrap().released_by, "flow");
+        assert_eq!(gives.prompts.lock().unwrap().len(), 1, "no second give");
+        let said = flow_notices(&n, "a");
+        let looks = said.iter().filter(|t| t.contains("look (task")).count();
+        assert_eq!((looks, said.len()), (1, 2), "{said:?}");
+    }
+
+    /// t-17210: the agent said no, took the card again by itself before the flow looked, and reported. The person's Return is theirs and
+    /// takes the way drawn for it: the reason of before says nothing any more.
+    #[test]
+    fn a_return_is_the_persons_also_with_an_old_reason_on_the_card() {
+        let (n, gives) = asking("flow-return-old-reason");
+        let now = crate::grants::now_ms();
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(now, &mut cache);
+        n.mesh
+            .board_change_for_test(P, |m| m.give_back(&AgentId::new("b"), &task, "cannot"))
+            .unwrap();
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_claim(&AgentId::new("b"), &task)
+                    .map_err(|_| invalid("task"))?;
+                m.task_complete(&AgentId::new("b"), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        for at in 1..4 {
+            n.mesh.drive_flows(now + at * 1000, &mut cache);
+        }
+        n.mesh
+            .local_review_decide(
+                &v1::LocalTaskReviewDecide {
+                    project_id: P.into(),
+                    task_id: task.clone(),
+                    report_revision: 1,
+                    decision: v1::TaskReviewDecision::Return as i32,
+                    authorization: None,
+                },
+                "dev-1",
+                now + 4500,
+            )
+            .unwrap();
+        for at in 5..9 {
+            n.mesh.drive_flows(now + at * 1000, &mut cache);
+        }
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"), "given again");
+        assert_eq!(gives.prompts.lock().unwrap().len(), 2);
+    }
+
     /// t-15675 (E17): the person returns the work while the flow waits for a free reviewer. The work never goes to the reviewer as a
     /// task to do; its run ends and the card, in the Backlog (t-17069), goes to the developer once the person puts it in To do.
     #[test]

@@ -1076,6 +1076,9 @@ impl Runner<'_> {
         if now_ms >= self.expires_at_ms {
             return self.pause(run, Pause::Expired);
         }
+        // t-17210: what an open card says is read for the step the run stands at, so a card given back is one for the step the run already
+        // waits at, not for one it comes to in this round.
+        let waits_at = matches!(run.phase, Phase::Waiting { .. }).then_some(run.step);
         // Every pass either answers or follows an edge, which counts a step: the steps budget ends the loop. The bound is a guard.
         for _ in 0..=MAX_STEPS_PER_TASK as usize + self.flow.steps.len() {
             if let Phase::Ended(why) = run.phase {
@@ -1217,6 +1220,12 @@ impl Runner<'_> {
                                 | TaskFact::ReviewReturned,
                             ),
                         ) if seconds.is_none() => Some((EdgeKey::GivenBack, None)),
+                        // t-17210: no agent has the work any more, and nobody can decide it.
+                        (WaitFor::ReviewDecided, _)
+                            if facts.task == TaskFact::GivenBack && waits_at == Some(at) =>
+                        {
+                            Some((EdgeKey::GivenBack, None))
+                        }
                         (WaitFor::ReviewDecided, _)
                             if matches!(
                                 facts.task,
@@ -1263,6 +1272,8 @@ impl Runner<'_> {
                     },
                     Phase::Waiting { .. },
                 ) => match facts.task {
+                    // t-17210: no agent has the work any more, and nobody can decide it.
+                    TaskFact::GivenBack if waits_at == Some(at) => run.phase = Phase::Blocking,
                     TaskFact::ReviewAccepted => self.follow(run, used, at, EdgeKey::Next, next),
                     TaskFact::ReviewReturned => match returned {
                         Some(edge) => {

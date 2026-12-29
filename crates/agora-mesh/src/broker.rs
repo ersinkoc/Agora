@@ -4973,8 +4973,12 @@ impl Mesh {
         review.metadata.reviewer_id = reviewer.to_string();
         review.metadata.decided_at_ms = now_ms;
         let decision = review.metadata.clone();
-        if !accept && !kept {
-            self.to_backlog(&tid);
+        if !accept {
+            // An agent's reason still on the card is older than the report this answers: it is no agent's no any more (t-17210).
+            self.clear_reason(&tid);
+            if !kept {
+                self.to_backlog(&tid);
+            }
         }
 
         // A person's decision is also the decision on the pending review reports the flow made for this work: those reviews are done.

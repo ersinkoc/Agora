@@ -878,6 +878,18 @@ impl Mesh {
         Ok(())
     }
 
+    /// Takes the reason card `id` was given back with, and who gave it, off the card.
+    pub(super) fn clear_reason(&mut self, id: &TaskId) {
+        let Some(fields) = self.tasks.get_mut(id).and_then(|row| row.fields.as_mut()) else {
+            return;
+        };
+        if !fields.release_reason.is_empty() || !fields.released_by.is_empty() {
+            fields.release_reason.clear();
+            fields.released_by.clear();
+            self.emit_task_fields(id);
+        }
+    }
+
     /// ADR-0163 (t-17069): a card the person takes back or returns from Review goes to the Backlog, also one that was taken from To do:
     /// left there, a flow takes it again at once. The person's To do sets the stage after it. Not for a claim the board itself ends.
     pub fn to_backlog(&mut self, id: &TaskId) {
