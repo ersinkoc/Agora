@@ -159,10 +159,8 @@ const asked = () => (HubSocket.last?.sent ?? []).map((b) => decodeFrame(b)).filt
 const buttons = (within: ParentNode | null) => [...(within?.querySelectorAll('button') ?? [])].map((b) => b.textContent?.trim() ?? '');
 // Allow, Deny and "Allow always" in both its words (ADR-0101).
 const ANSWERS = [t('approval-allow'), t('approval-deny'), t('approval-allow-always'), t('approval-allow-always-kept')];
-// The shell can already have opened the first agent. Clicking a focused row closes it.
 async function openFirstAgent() {
-  const row = document.querySelector('[data-agent-row="n1/a1"]');
-  if (row?.getAttribute('aria-current') !== 'true') await click(row);
+  await click(document.querySelector('[data-agent-row="n1/a1"]'));
   expect(document.querySelector('[data-pane][data-agent="n1/a1"]')).not.toBeNull();
 }
 const answers = (within: ParentNode | null) => buttons(within).filter((b) => ANSWERS.includes(b));

@@ -1,0 +1,1 @@
+- Clicking the agent that is already in front, in the agents list, no longer closes its tab.

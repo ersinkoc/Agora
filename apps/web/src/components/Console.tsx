@@ -402,12 +402,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     [shownAgents.join('\n'), current?.id, stored.touched, showAgents, showDetails, leftWidth, rightWidth]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The tree: selecting an agent shows it in a pane that follows the selection; else it opens in the pane in focus (as a tab) or
-  // comes to the front where it is shown; selecting the one in focus closes it.
+  // comes to the front where it is shown. The one in front stays there (t-16982): its tab closes by its own × and menu.
   const select = (id: string) => {
     setSelection(id);
     if (allPanes.some((p) => followOf(p) === 'selection')) return;
-    if (focusedPane && bindOf(focusedPane) === id && visiblePanes(ws, narrow).some((p) => p.id === focusedPane.id)) dispatch({ type: 'close', pane: focusedPane.id });
-    else dispatch({ type: 'open', agent: id });
+    dispatch({ type: 'open', agent: id });
   };
   const presetAgents = () => [...new Set([...shownAgents, ...fleet.filter((a) => !a.closed).map((a) => a.id)])];
   const resetLayout = () => setStored({ ws: homeWorkspace(), touched: false });

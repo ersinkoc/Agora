@@ -275,8 +275,8 @@ Focus + strip:
   min/max: drag them, or focus one and use the arrows (Shift: bigger steps; Home/End: the limits). Panes are `role=region` with a
   label (`role=tabpanel` in a tab group).
 - **Selecting an agent in the list**: a pane that follows the selection shows it; otherwise it comes to the front where it is
-  shown, or opens as a new tab in the pane in focus (filling it when it is empty); selecting the agent of the pane in focus closes
-  that pane (as the tabs did before layouts).
+  shown, or opens as a new tab in the pane in focus (filling it when it is empty). Selecting the agent already in front leaves it
+  there; its tab closes by its ×, Delete on the tab, Close in its menus, or `w`.
 - **Follow attention**: each such pane shows a different agent that needs you, oldest first, keeps it while it still needs you,
   then moves on; with nothing waiting it says so.
 - **Phones** (narrower than 700 px): no tiling; every pane is a tab of one group and only the pane in focus is drawn. The saved

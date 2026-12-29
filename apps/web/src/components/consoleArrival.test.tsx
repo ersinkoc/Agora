@@ -70,3 +70,15 @@ it('an agent the person starts or asks for comes in front', () => {
   act(() => requestPlace('agents', 'n1/two'));
   expect(front()).toEqual(['n1/two']);
 });
+
+it('a click in the list on the agent in front leaves it there, and its tab still closes by its own ways', () => {
+  draw('one', 'two');
+  const row = (id: string) => host.querySelector<HTMLElement>(`[data-agent-row="n1/${id}"]`)!;
+  act(() => row('one').click());
+  expect(front()).toEqual(['n1/one']);
+  act(() => row('two').click());
+  act(() => row('two').click());
+  expect(front()).toEqual(['n1/two']);
+  act(() => { document.querySelector('[role=tab][id^=tab-][aria-selected=true]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true })); });
+  expect(front()).toEqual(['n1/one']);
+});
