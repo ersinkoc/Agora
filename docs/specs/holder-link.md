@@ -386,6 +386,12 @@ wants to write that cannot fit one frame fails that write on the node's side, be
   (`skips_permissions_now`) until the agent reports new ones. Its `AgentStarted` says `same_process` (ADR-0104 decision 2), so the hub and the
   window keep its tokens, model, context level and own cost (#930); usage the old node was still gathering (up to 5 s) is lost only when it was
   killed: a clean stop logs it first (below).
+  Its turn goes on too (t-17018): its state is the newest `state/update` of the session among the `seen` lines, else the ledger's, and
+  while that is working or blocked a prompt sent to it waits behind the turn, as it did under the old node. In any other state a
+  prompt waits up to 3 s: the old node may have sent one the agent has not said `working` to yet. For those 3 s the agent does not count
+  as free, so no Inbox notice and no flow's give reaches it either. All of this only for an adapter that reports its turns. A turn the old
+  node ended by the cancel's grace alone (the agent never said that it stopped) counts as open again, until the agent says something else
+  or the person presses Stop once more.
   Its earlier conversation is shown again (ADR-0104 C1, #931): before the node reads anything new from the holder, it fills the agent's chat
   ring from the end of the transcript the old node wrote (`<data>/transcripts/<id>.jsonl`, ADR-0089), numbers on after the file's highest
   id, rebuilds the tool calls and the plan that change in place, shows a permission entry still pending there as cancelled (the request is

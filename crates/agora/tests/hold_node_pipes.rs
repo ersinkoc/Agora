@@ -405,6 +405,58 @@ fn a_prompt_queued_behind_a_kept_agents_turn_over_its_nodes_restart() {
     );
 }
 
+/// t-17018: a chat agent the holder keeps over its node's restart is still in its turn, so a prompt the person types right after the
+/// restart waits behind that turn, and goes out once when it ends. It was sent into the running turn: the new node took the agent for
+/// one at rest.
+#[test]
+fn a_prompt_typed_right_after_a_nodes_restart_waits_behind_the_kept_agents_turn() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("typed-after-kept", &["--turns"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let send = |node: &Node, text: &str| -> bool {
+        let sent = command(node.socket().unwrap(), prompt_command(&id, text));
+        match sent.unwrap().unwrap().result {
+            Some(Ok_::AgentPrompt(r)) => r.queued,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!send(&node, "hold:busy"), "the first prompt is sent");
+    wait_for("the turn to run", || said(&node, &id, "busy"));
+    let pid = pid_of(&node, &id);
+    drop(node);
+    assert!(alive(pid), "the adapter ended with its node");
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    assert_eq!(state_of(&node, &id), Some(AgentState::Working));
+    assert!(
+        send(&node, "typed after"),
+        "the prompt went into the running turn"
+    );
+    std::fs::write(rig.folder.join("go.txt"), "go").unwrap();
+    wait_for("the answer to it", || agent_said(&node, &id, "typed after"));
+    wait_for("the agent to be idle", || {
+        state_of(&node, &id) == Some(AgentState::Idle)
+    });
+    // At rest again, a prompt is sent at once.
+    assert!(!send(&node, "at rest"));
+    wait_for("the next answer", || agent_said(&node, &id, "at rest"));
+    let times = |text: &str| {
+        let entries = chat(&node, &id);
+        let of = |role: v1::ChatRole| {
+            entries
+                .iter()
+                .filter(|e| e.role == role as i32 && e.code.is_empty() && e.text == text)
+                .count()
+        };
+        (of(v1::ChatRole::User), of(v1::ChatRole::Agent))
+    };
+    assert_eq!(times("typed after"), (1, 1), "{:?}", chat(&node, &id));
+}
+
 /// F518958: the ordinary board keeps a held agent's claim across a real node stop and start,
 /// without enabling local Review or changing the board's writer.
 #[test]

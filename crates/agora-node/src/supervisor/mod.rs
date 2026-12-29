@@ -1704,6 +1704,28 @@ impl AdapterRich {
         }
     }
 
+    /// t-17018: the agent was taken up from the holder in `state`, the last it reported. A turn it was in goes on, so what is typed now
+    /// waits behind it, until the agent says that it ended or the person stops it ([`Self::cancelled`]). Any other state is not proof that
+    /// none runs: the earlier node may have sent a prompt that the agent has not said `working` to yet. So it counts as a turn that ends
+    /// once [`IDLE_ONLY_GRACE`] has passed, unless `working` comes. An adapter that does not report its turns (`turns`) has none here
+    /// either: nothing would ever end one.
+    fn taken_up(&mut self, state: Option<AgentState>, turns: bool, now: Instant) {
+        if !turns {
+            return;
+        }
+        if matches!(state, Some(AgentState::Working | AgentState::Blocked)) {
+            self.busy(now, true);
+        } else {
+            self.generation += 1;
+            self.turn = Turn::Busy {
+                since: now,
+                seen_working: false,
+                idle_seen: true,
+                cancel_by: None,
+            };
+        }
+    }
+
     /// The turn is over: the next waiting prompt, if any, becomes the turn.
     fn finish(&mut self, now: Instant) -> Option<Next> {
         self.turn = Turn::Idle;

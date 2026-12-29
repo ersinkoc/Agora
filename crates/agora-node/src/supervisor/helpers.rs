@@ -144,6 +144,9 @@ pub(super) fn newest_reported(reattach: &mut Reattach, seen: &[Vec<u8>]) -> Vec<
     if let Some(commands) = replay.commands {
         reattach.commands = commands;
     }
+    if let Some(state) = replay.state {
+        reattach.state = Some(state);
+    }
     replay.approvals
 }
 

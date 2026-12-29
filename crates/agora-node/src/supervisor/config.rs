@@ -565,7 +565,6 @@ impl Supervisor {
         confined: bool,
         now: Instant,
     ) -> Result<(), SupervisorError> {
-        let _ = now;
         if reattach.session_id.is_empty() {
             return Err(SupervisorError::Spawn("no session".into()));
         }
@@ -634,6 +633,8 @@ impl Supervisor {
             e.agent.observe(state, StateSource::Reported);
             e.state_reported = held_state_reported(state);
         }
+        let turns = e.capabilities.iter().any(|c| c == "turns");
+        e.rich.taken_up(reattach.state, turns, now);
         Ok(())
     }
 

@@ -1981,10 +1981,13 @@ pub struct Replay {
     pub approvals: Vec<AdapterEvent>,
     /// ADR-0104 decision 1: the newest `session/options`, `session/config` and `session/commands` of the session, as the adapter wrote
     /// them (not yet bounded or judged). `None` when the lines hold no report of that kind. Each report replaces the last, so the newest
-    /// one is the agent's whatever the earlier node made of it; chat, usage and state append and are not taken.
+    /// one is the agent's whatever the earlier node made of it; chat and usage append and are not taken.
     pub options: Option<SessionOptions>,
     pub config: Option<Vec<ConfigOption>>,
     pub commands: Option<Vec<AdapterCommand>>,
+    /// t-17018: the state the session last reported (one not known is `Unknown`, as it is read live), `None` when the lines hold none.
+    /// Whether its turn is open rests on it: a node that was killed may not have written the last one down.
+    pub state: Option<AgentState>,
 }
 
 /// Reads `lines` once for [`Replay`]. A report is the session's when it names `session_id` or no session (as an update without one is
@@ -2005,8 +2008,15 @@ pub fn replay(lines: &[Vec<u8>], session_id: &str) -> Replay {
                     out.approvals.push(e);
                 }
             }
-            "state/update" if agent_state(params.get("state")) != AgentState::Blocked => {
-                out.approvals.clear();
+            "state/update" => {
+                let state = agent_state(params.get("state"));
+                if state != AgentState::Blocked {
+                    out.approvals.clear();
+                }
+                let sid = params.get("sessionId").and_then(Value::as_str);
+                if ours(sid.unwrap_or_default()) {
+                    out.state = Some(state);
+                }
             }
             "session/options" | "session/config" | "session/commands" => {
                 match to_event(&method, &params) {
@@ -3045,6 +3055,43 @@ mod tests {
         json!({"jsonrpc": "2.0", "method": method, "params": params})
             .to_string()
             .into_bytes()
+    }
+
+    /// t-17018: the newest state of the session among the lines an earlier node had, never another session's. One that is not known
+    /// counts as it does live, where it ends a turn.
+    #[test]
+    fn the_newest_state_of_the_session_is_read_from_the_lines_an_earlier_node_had() {
+        let state = |sid: &str, state: &str| {
+            line("state/update", json!({"sessionId": sid, "state": state}))
+        };
+        let (working, idle) = (
+            state("s", "AGENT_STATE_WORKING"),
+            state("s", "AGENT_STATE_IDLE"),
+        );
+        let of = |lines: &[Vec<u8>]| replay(lines, "s").state;
+        assert_eq!(of(&[]), None);
+        assert_eq!(
+            of(&[idle.clone(), working.clone()]),
+            Some(AgentState::Working)
+        );
+        assert_eq!(of(&[working.clone(), idle]), Some(AgentState::Idle));
+        assert_eq!(
+            of(&[working.clone(), state("other", "AGENT_STATE_IDLE")]),
+            Some(AgentState::Working)
+        );
+        assert_eq!(
+            of(&[working, state("s", "no such state")]),
+            Some(AgentState::Unknown)
+        );
+        assert_eq!(of(&[state("other", "AGENT_STATE_IDLE")]), None);
+        // An update that names no session is the session's, as it is read live.
+        assert_eq!(
+            of(&[line(
+                "state/update",
+                json!({"state": "AGENT_STATE_BLOCKED"})
+            )]),
+            Some(AgentState::Blocked)
+        );
     }
 
     /// ADR-0093 decision 3: of the lines an earlier node had, only a request with no sign after it that the agent went on is asked

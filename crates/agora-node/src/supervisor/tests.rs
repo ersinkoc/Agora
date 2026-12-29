@@ -1954,6 +1954,66 @@ mod adapter_option_tests {
         assert!(r.observe(AgentState::Idle, now).is_none());
     }
 
+    /// t-17018: an agent taken up from the holder is in the turn it was in. One that last said `idle` may have been sent a prompt it has
+    /// not said `working` to: a prompt typed now waits until it does, or until the grace has passed.
+    #[test]
+    fn a_prompt_after_a_take_up_never_goes_into_a_turn_the_earlier_node_began() {
+        let t0 = Instant::now();
+        let taken = |state: Option<AgentState>, turns: bool| {
+            let mut r = AdapterRich::default();
+            r.taken_up(state, turns, t0);
+            r
+        };
+        for state in [AgentState::Working, AgentState::Blocked] {
+            let mut r = taken(Some(state), true);
+            assert!(r.turned);
+            assert_eq!(
+                queued(&mut r, "a", 0).ok(),
+                Some(Route::Queued(1)),
+                "{state:?}"
+            );
+            assert!(r.expire(t0 + Duration::from_secs(3600)).is_none());
+            assert_eq!(tag(r.observe(AgentState::Idle, t0)), Some(0), "{state:?}");
+            // Should its end never be said (the state read was an old one), the person's Stop ends the wait.
+            let mut r = taken(Some(state), true);
+            assert!(queued(&mut r, "a", 0).is_ok());
+            assert!(r.cancelled(r.generation, t0, false).is_empty());
+            assert_eq!(tag(r.expire(t0 + CANCEL_GRACE)), Some(0), "{state:?}");
+            // An adapter that does not report its turns is never waited for, whatever it said last.
+            let r = taken(Some(state), false);
+            assert_eq!((r.turn, r.turned), (Turn::Idle, false), "{state:?}");
+        }
+        for state in [None, Some(AgentState::Unknown), Some(AgentState::Idle)] {
+            // The turn had begun: its `working` comes, and the prompt waits for its end, however long that takes.
+            let mut r = taken(state, true);
+            assert!(!r.turned, "no turn is known to have begun");
+            assert_eq!(
+                queued(&mut r, "a", 0).ok(),
+                Some(Route::Queued(1)),
+                "{state:?}"
+            );
+            assert!(r.observe(AgentState::Working, t0).is_none());
+            assert!(r.expire(t0 + Duration::from_secs(3600)).is_none());
+            assert_eq!(tag(r.observe(AgentState::Idle, t0)), Some(0), "{state:?}");
+            // It was at rest: the prompt goes once the grace has passed, and with none the agent is free.
+            let mut r = taken(state, true);
+            assert_eq!(
+                queued(&mut r, "a", 0).ok(),
+                Some(Route::Queued(1)),
+                "{state:?}"
+            );
+            assert!(r
+                .expire(t0 + IDLE_ONLY_GRACE - Duration::from_millis(1))
+                .is_none());
+            assert_eq!(tag(r.expire(t0 + IDLE_ONLY_GRACE)), Some(0), "{state:?}");
+            let mut r = taken(state, true);
+            assert!(r.expire(t0 + IDLE_ONLY_GRACE).is_none());
+            assert_eq!(r.turn, Turn::Idle);
+            // An adapter that does not report its turns is never waited for.
+            assert_eq!(taken(state, false).turn, Turn::Idle);
+        }
+    }
+
     /// An adapter that only ever says `idle` (never `working`) does not hold the agent for good: its `idle` ends the turn once the
     /// grace has passed since the prompt, whether it comes late or came early and the clock catches up.
     #[test]
