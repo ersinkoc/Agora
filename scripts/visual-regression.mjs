@@ -198,6 +198,17 @@ async function checkCorners(page) {
   assert.deepEqual(bubble, [large[0], large[0], extraSmall[0], large[0]]);
 }
 
+// A phone's own page is a fixed frame whose main part scrolls, so a full-page capture would end at the first screen. The window is made as
+// tall as the content: the whole page is in the picture, in the layout the phone draws.
+async function growToContent(page, viewport) {
+  const more = await page.evaluate(() => {
+    const main = document.querySelector('.page-frame--phone > main, .page-frame--phone > .contents > main');
+    return main ? main.scrollHeight - main.clientHeight : 0;
+  });
+  if (more > 0) await page.setViewportSize({ ...viewport, height: viewport.height + more });
+  return more > 0;
+}
+
 // A full-page capture lays the page out beyond the viewport, which resizes the window under it (innerHeight goes 900 → 1 → 900). Two
 // things then move, and whether the frame shows them depends on how busy the machine is:
 // - page script reacts: the attention dialog unmounts and remounts with its dwell restarted, and each chat log, seeing a scroll away from
@@ -254,6 +265,7 @@ for (const p of pages) {
       if (p.act) await p.act(page);
       await settle(page);
       if (p.name === 'gallery') await checkCorners(page);
+      if (vname === 'phone' && await growToContent(page, viewport)) await settle(page);
       // The page as it was drawn, for a difference that comes and goes: compared with the last matching run's, it says what moved.
       const html = await page.content();
       const shot = await capture(page, cdp);
