@@ -45,6 +45,9 @@ export function nextByLetter(labels: readonly string[], from: number, letter: st
   return -1;
 }
 
+// A row's key: its label, and which of its namesakes it is; never its place, or a row that comes above would build every row anew.
+const keyOf = (items: readonly MenuItem[], i: number) => `${items[i]?.label}\n${items.slice(0, i).filter((x) => x.label === items[i]?.label).length}`;
+
 const underOf = (item: MenuItem) => (item.disabled && item.why) || item.under;
 
 const TILE_COLUMNS = 3;
@@ -132,6 +135,12 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     const stopFonts = onFontsLoaded(again);
     return () => { stopFonts(); window.removeEventListener('resize', again); document.removeEventListener('scroll', again, true); vv?.removeEventListener('resize', again); vv?.removeEventListener('scroll', again); };
   }, [place, sheet]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A list can change while it is open (a row comes or goes). A row is known by its label, so the focus stays on it. When the row with the
+  // focus itself goes, the list takes the focus: the arrows go on, and an Enter meant for that row never runs the one now in its place.
+  const held = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (held.current && !held.current.isConnected && document.activeElement === document.body) list.current?.focus({ preventScroll: true });
+  });
   // The first item takes focus whenever a list opens.
   useEffect(() => { list.current?.querySelector<HTMLElement>('[role^=menuitem]:not([disabled])')?.focus({ preventScroll: true }); }, [trail]);
 
@@ -159,7 +168,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
       }
     }
     if (e.key === 'ArrowDown') { e.preventDefault(); all[(at + 1) % all.length]?.focus(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); all[(at - 1 + all.length) % all.length]?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); all[at < 0 ? all.length - 1 : (at - 1 + all.length) % all.length]?.focus(); }
     else if (e.key === 'Home') { e.preventDefault(); all[0]?.focus(); }
     else if (e.key === 'End') { e.preventDefault(); all[all.length - 1]?.focus(); }
     else if (e.key === back && trail.length) { e.preventDefault(); setTrail((cur) => cur.slice(0, -1)); }
@@ -186,9 +195,9 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
     <DismissableLayer style={{ display: 'contents' }} onPointerDownOutside={keep} onFocusOutside={keep}>
     {/* A sheet's dimmed screen: a press on it is outside the list, so it closes the menu as any press outside does. */}
     {sheet && <div data-menu-scrim aria-hidden className="menu-scrim" />}
-    <div ref={list} role="menu" aria-label={title} onKeyDown={onKey} data-menu-sheet={sheet || undefined}
+    <div ref={list} role="menu" aria-label={title} onKeyDown={onKey} onFocus={(e) => { held.current = e.target; }} tabIndex={-1} data-menu-sheet={sheet || undefined}
       style={sheet ? undefined : { position: 'fixed', left: 0, top: 0 }}
-      className={sheet ? 'menu-sheet' : 'z-50 grid min-w-56 max-w-[min(20rem,calc(100vw-1rem))] gap-px overflow-y-auto overscroll-contain rounded-s border border-line bg-surface-1 p-1 text-[0.8125rem] text-ink shadow-card'}>
+      className={sheet ? 'menu-sheet outline-none' : 'z-50 grid outline-none min-w-56 max-w-[min(20rem,calc(100vw-1rem))] gap-px overflow-y-auto overscroll-contain rounded-s border border-line bg-surface-1 p-1 text-[0.8125rem] text-ink shadow-card'}>
       {sheet && <><span aria-hidden className="menu-sheet__grab" /><p data-menu-sheet-title aria-hidden className="menu-sheet__title">{title}</p></>}
       {trail.length > 0 && (
         <button type="button" role="menuitem" className="ide-row gap-1.5 text-muted" onClick={() => setTrail((cur) => cur.slice(0, -1))}>
@@ -198,7 +207,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
       {page.map((item, i) => item.tile ? (
         // Tiles of one run sit in a three-column grid: the first of a run draws all of them, the rest draw nothing.
         page[i - 1]?.tile ? null : (
-          <div key={`${i}-${item.label}`} className="grid gap-1">
+          <div key={keyOf(page, i)} className="grid gap-1">
             <div className="grid grid-cols-3 gap-1" data-tiles>
               {run(page, i).map((x, j) => (
                 <button key={x.label} type="button" role="menuitemradio" aria-checked={!!x.checked} aria-label={visible(x.label)} title={visible(x.label)} data-index={i + j} data-tile disabled={x.disabled}
@@ -216,7 +225,7 @@ export function MenuList({ label, root, anchor, align = 'end', inside, onClose }
         // Keep the label within the list whether it wraps or truncates.
         // t-11872: the label, reason, hint and heading are each in a <bdi>, so a name written right to left takes its own direction and
         // cannot reorder the words around it.
-        <div key={`${i}-${item.label}`} className={item.divider ? 'mt-1 min-w-0 border-t border-line pt-1' : 'min-w-0'}>
+        <div key={keyOf(page, i)} className={item.divider ? 'mt-1 min-w-0 border-t border-line pt-1' : 'min-w-0'}>
           {item.heading && <div data-menu-heading role="presentation" className="flex min-w-0 items-center gap-1.5 px-2 pb-0.5 pt-1.5 text-xs font-semibold text-muted">{item.headingLead}<span className="min-w-0 truncate"><bdi>{visible(item.heading)}</bdi></span></div>}
           <button type="button" role={item.checked === undefined ? 'menuitem' : item.toggle ? 'menuitemcheckbox' : 'menuitemradio'} aria-checked={item.checked} aria-haspopup={item.items ? 'menu' : undefined}
             aria-keyshortcuts={item.command ? ariaKey(keymap, item.command) : undefined} aria-describedby={underOf(item) ? `${ids}-${i}-why` : undefined}

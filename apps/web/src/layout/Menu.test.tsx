@@ -255,3 +255,34 @@ it('lets a target name wrap while ordinary labels keep their ellipsis', () => {
   expect(rows[0]?.querySelector('.wrap-anywhere')?.textContent).toBe(targets[0]!.label);
   expect(rows[1]?.querySelector('.truncate')?.textContent).toBe('Other');
 });
+
+describe('a list that changes while it is open', () => {
+  const draw = (labels: string[], run = (_: string) => {}) => act(() => root.render(
+    <Menu label="Mode" items={labels.map((label) => ({ label, run: () => run(label) }))} align="start"><span>Mode</span></Menu>));
+  const press = (key: string) => act(() => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+  const at = () => (document.activeElement as HTMLElement).dataset.label;
+
+  it('keeps the focus on its row when another row comes above it', () => {
+    draw(['Layout', 'Tools', 'Theme']);
+    act(() => { host.querySelector('button')?.click(); });
+    press('ArrowDown');
+    expect(at()).toBe('Tools');
+    draw(['Preview', 'Layout', 'Tools', 'Theme']);
+    expect(at()).toBe('Tools');
+    press('ArrowDown');
+    expect(at()).toBe('Theme');
+  });
+
+  it('takes the focus itself when the focused row goes, so the arrows go on and Enter runs no other row', () => {
+    const run = vi.fn();
+    draw(['Layout', 'Tools', 'Theme'], run);
+    act(() => { host.querySelector('button')?.click(); });
+    press('ArrowDown');
+    draw(['Layout', 'Theme'], run);
+    expect(document.activeElement?.getAttribute('role')).toBe('menu');
+    press('Enter');
+    expect(run).not.toHaveBeenCalled();
+    press('ArrowUp');
+    expect(at()).toBe('Theme');
+  });
+});

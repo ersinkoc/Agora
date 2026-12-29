@@ -1,0 +1,1 @@
+- An open menu keeps its place for the keyboard when a row comes or goes, for example when an agent asks to open an address.
