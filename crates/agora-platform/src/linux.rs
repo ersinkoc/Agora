@@ -1156,7 +1156,9 @@ pub(crate) fn start_time(pid: u32) -> Option<u64> {
 /// and no zombie waits on it). It keeps none of the child's descriptors, and waits on a pidfd of this process and one of the child
 /// (`pidfd_open`, Linux 5.3; a pidfd becomes readable when its process has ended). When this process ends first, the watcher sends
 /// `SIGTERM` to the child's process group when the child leads one, and to the child alone otherwise; when the child ends first, the
-/// watcher just ends. Without pidfds (an older kernel) or when the watcher cannot be made, the child alone is bound, as before.
+/// watcher stays up to 2 s while the group still has a member (exiting at once if the group empties) so a multi-threaded parent's
+/// teardown still ends the group. Without pidfds (an older kernel) or when the watcher cannot be made, the child alone is bound, as
+/// before.
 pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     let Ok(parent) = libc::pid_t::try_from(std::process::id()) else {
@@ -1174,8 +1176,8 @@ pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
 ///
 /// # Safety
 /// Only in a process about to `exec`, single-threaded there: it and the watcher call only async-signal-safe system calls (`prctl`,
-/// `getppid`, `getpid`, `raise`, `fork`, `waitpid`, `_exit` and, in the watcher, `syscall` for `close_range` and `pidfd_open`,
-/// `close`, `poll`, `getpgid`, `kill`) and touch no memory but copied integers and stack values.
+/// `getppid`, `getpid`, `raise`, `fork`, `waitpid`, `_exit`, `close`, `syscall` for `close_range` and `pidfd_open`, `poll`, `kill`)
+/// and touch no memory but copied integers and stack values.
 pub(crate) unsafe fn bind_to_parent(parent: libc::pid_t) -> io::Result<()> {
     // SAFETY: the caller's contract.
     unsafe {
@@ -1185,10 +1187,42 @@ pub(crate) unsafe fn bind_to_parent(parent: libc::pid_t) -> io::Result<()> {
             return Ok(());
         }
         let child = libc::getpid();
+        // t-17072 (Bug A): open both pidfds BEFORE the double fork (O_CLOEXEC by default, so `exec` never leaks them into the job,
+        // and the watcher inherits live descriptors instead of racing `pidfd_open(child)` after `child` may already be reaped).
+        let child_fd = libc::syscall(libc::SYS_pidfd_open, child, 0u32) as libc::c_int;
+        let (parent_fd, child_fd) = if child_fd >= 0 {
+            let parent_fd = libc::syscall(libc::SYS_pidfd_open, parent, 0u32) as libc::c_int;
+            if parent_fd < 0 {
+                let err = *libc::__errno_location();
+                if err == libc::ESRCH {
+                    libc::kill(-child, libc::SIGTERM);
+                    libc::kill(child, libc::SIGTERM);
+                    libc::close(child_fd);
+                    return Ok(());
+                }
+                if err == libc::EMFILE || err == libc::ENFILE {
+                    libc::close(child_fd);
+                    (-1, -1)
+                } else {
+                    libc::close(child_fd);
+                    return Ok(());
+                }
+            } else {
+                (parent_fd, child_fd)
+            }
+        } else {
+            let err = *libc::__errno_location();
+            if err == libc::EMFILE || err == libc::ENFILE {
+                // At the open-file limit: let the watcher close inherited descriptors first, then open both pidfds itself.
+                (-1, -1)
+            } else {
+                return Ok(());
+            }
+        };
         let middle = libc::fork();
         if middle == 0 {
             if libc::fork() == 0 {
-                watch_parent_for(parent, child);
+                watch_parent_for(parent, child, parent_fd, child_fd);
             }
             libc::_exit(0);
         }
@@ -1197,6 +1231,13 @@ pub(crate) unsafe fn bind_to_parent(parent: libc::pid_t) -> io::Result<()> {
             while libc::waitpid(middle, &mut status, 0) < 0
                 && *libc::__errno_location() == libc::EINTR
             {}
+        }
+        // Closed here too (O_CLOEXEC also closes them on `exec`), so `child` itself does not hold them while running.
+        if parent_fd >= 0 {
+            libc::close(parent_fd);
+        }
+        if child_fd >= 0 {
+            libc::close(child_fd);
         }
     }
     Ok(())
@@ -1256,20 +1297,40 @@ pub(crate) fn io_priority_idle(pid: u32) -> Option<bool> {
     (got >= 0).then_some(got >> 13 == 3)
 }
 
-/// How long the watcher of [`end_with_parent`] waits, after the child ended, to learn whether this process is ending too.
-const PARENT_GRACE_MS: libc::c_int = 200;
+/// How long the watcher of [`end_with_parent`] waits, after the child ended, to learn whether this process is ending too
+/// (t-17072: checked in `PARENT_GRACE_STEP_MS` steps while the group still has a member; exits at once if the group empties).
+const PARENT_GRACE_MS: libc::c_int = 2000;
+const PARENT_GRACE_STEP_MS: libc::c_int = 25;
 
-/// The watcher of [`end_with_parent`], in a process of its own forked before `exec`: it never returns.
+/// Close every file descriptor except `keep_a` and `keep_b` (async-signal-safe).
 ///
 /// # Safety
-/// Only in a freshly forked process: it closes every descriptor and calls only async-signal-safe system calls.
-unsafe fn watch_parent_for(parent: libc::pid_t, child: libc::pid_t) -> ! {
-    // SAFETY: the caller's contract (a freshly forked process); every call below is a plain system call on integers or on stack
-    // values.
+/// Only in a freshly forked watcher process.
+unsafe fn close_all_except(keep_a: libc::c_int, keep_b: libc::c_int) {
+    let (lo, hi) = if keep_a < keep_b {
+        (keep_a, keep_b)
+    } else {
+        (keep_b, keep_a)
+    };
+    let mut ranged = true;
     unsafe {
-        // Every inherited descriptor goes (a pipe the watcher held would keep a reader of the child's output waiting): all at once
-        // where the kernel has `close_range` (5.9), one by one up to the descriptor limit otherwise.
-        if libc::syscall(libc::SYS_close_range, 0u32, u32::MAX, 0u32) != 0 {
+        if lo > 0 && libc::syscall(libc::SYS_close_range, 0u32, (lo - 1) as u32, 0u32) != 0 {
+            ranged = false;
+        }
+        if hi > lo + 1
+            && libc::syscall(
+                libc::SYS_close_range,
+                (lo + 1) as u32,
+                (hi - 1) as u32,
+                0u32,
+            ) != 0
+        {
+            ranged = false;
+        }
+        if libc::syscall(libc::SYS_close_range, (hi + 1) as u32, u32::MAX, 0u32) != 0 {
+            ranged = false;
+        }
+        if !ranged {
             let mut limit: libc::rlimit = std::mem::zeroed();
             let top = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
                 limit.rlim_cur.min(65_536)
@@ -1277,9 +1338,63 @@ unsafe fn watch_parent_for(parent: libc::pid_t, child: libc::pid_t) -> ! {
                 1024
             };
             for fd in 0..top {
-                libc::close(fd as libc::c_int);
+                let fd = fd as libc::c_int;
+                if fd != lo && fd != hi {
+                    libc::close(fd);
+                }
             }
         }
+    }
+}
+
+/// The watcher of [`end_with_parent`], in a process of its own forked before `exec`: it never returns.
+/// `parent_fd` and `child_fd` were opened by `bind_to_parent` before the double fork (t-17072, Bug A).
+///
+/// # Safety
+/// Only in a freshly forked process: it closes every descriptor except `parent_fd` and `child_fd` and calls only
+/// async-signal-safe system calls.
+unsafe fn watch_parent_for(
+    parent: libc::pid_t,
+    child: libc::pid_t,
+    parent_fd: libc::c_int,
+    child_fd: libc::c_int,
+) -> ! {
+    // SAFETY: the caller's contract (a freshly forked process); every call below is a plain system call on integers or on stack
+    // values.
+    unsafe {
+        // Every inherited descriptor goes except `parent_fd` and `child_fd` (when opened before the fork).
+        let (parent_fd, child_fd) = if parent_fd >= 0 && child_fd >= 0 {
+            close_all_except(parent_fd, child_fd);
+            (parent_fd, child_fd)
+        } else {
+            // EMFILE/ENFILE fallback: close everything first so `pidfd_open` has room.
+            if libc::syscall(libc::SYS_close_range, 0u32, u32::MAX, 0u32) != 0 {
+                let mut limit: libc::rlimit = std::mem::zeroed();
+                let top = if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+                    limit.rlim_cur.min(65_536)
+                } else {
+                    1024
+                };
+                for fd in 0..top {
+                    libc::close(fd as libc::c_int);
+                }
+            }
+            let pidfd =
+                |pid: libc::pid_t| libc::syscall(libc::SYS_pidfd_open, pid, 0u32) as libc::c_int;
+            let cfd = pidfd(child);
+            if cfd < 0 {
+                libc::_exit(0);
+            }
+            let pfd = pidfd(parent);
+            if pfd < 0 {
+                if *libc::__errno_location() == libc::ESRCH {
+                    libc::kill(-child, libc::SIGTERM);
+                    libc::kill(child, libc::SIGTERM);
+                }
+                libc::_exit(0);
+            }
+            (pfd, cfd)
+        };
         // The child's group, then the child. Whether the child leads a group cannot be asked when it matters: the kernel ends the
         // child as soon as this process ends (`PR_SET_PDEATHSIG`), and a group outlives its leader while any member runs; nor in
         // `pre_exec`, which runs before the group is made. So `-child` is signalled as it is: a group of that id exists only when the
@@ -1289,20 +1404,6 @@ unsafe fn watch_parent_for(parent: libc::pid_t, child: libc::pid_t) -> ! {
             libc::kill(-child, libc::SIGTERM);
             libc::kill(child, libc::SIGTERM);
         };
-        let pidfd =
-            |pid: libc::pid_t| libc::syscall(libc::SYS_pidfd_open, pid, 0u32) as libc::c_int;
-        let child_fd = pidfd(child);
-        if child_fd < 0 {
-            libc::_exit(0);
-        }
-        let parent_fd = pidfd(parent);
-        if parent_fd < 0 {
-            // The parent is gone already (or pidfds are not there: then nothing can be watched, and the child is left as before).
-            if *libc::__errno_location() == libc::ESRCH {
-                end_child();
-            }
-            libc::_exit(0);
-        }
         let mut fds = [
             libc::pollfd {
                 fd: parent_fd,
@@ -1328,16 +1429,31 @@ unsafe fn watch_parent_for(parent: libc::pid_t, child: libc::pid_t) -> ! {
                 libc::_exit(0);
             }
             if fds[1].revents != 0 {
-                // The child ended. When this process is what is ending, the kernel sends the child its `SIGTERM` before this process's
-                // own pidfd says so, so the child is seen to end first: a short wait on this process tells the two apart, and what the
-                // child started is ended in that case too. A child that ended by itself leaves the watcher to end.
-                let mut last = [libc::pollfd {
-                    fd: parent_fd,
-                    events: libc::POLLIN,
-                    revents: 0,
-                }];
-                if libc::poll(last.as_mut_ptr(), 1, PARENT_GRACE_MS) > 0 && last[0].revents != 0 {
-                    end_child();
+                // t-17072 (Bug B): `PR_SET_PDEATHSIG` fires when the spawning thread exits, which in a multi-threaded node can
+                // precede the process's own pidfd by more than 200 ms. Check every `PARENT_GRACE_STEP_MS` (up to `PARENT_GRACE_MS`)
+                // whether the group still has a member (`kill(-child, 0)`): if the group is empty once, exit at once and signal
+                // nothing; if the parent exits while the group has stayed non-empty, signal `-child`.
+                let mut waited = 0;
+                while waited < PARENT_GRACE_MS {
+                    if libc::kill(-child, 0) != 0 && *libc::__errno_location() == libc::ESRCH {
+                        libc::_exit(0);
+                    }
+                    let step = (PARENT_GRACE_MS - waited).min(PARENT_GRACE_STEP_MS);
+                    let mut last = [libc::pollfd {
+                        fd: parent_fd,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    }];
+                    let r = libc::poll(last.as_mut_ptr(), 1, step);
+                    if r > 0 && last[0].revents != 0 {
+                        // Only `-child`: `child` already exited, so signalling `child` directly could hit a reused pid.
+                        libc::kill(-child, libc::SIGTERM);
+                        libc::_exit(0);
+                    }
+                    if r < 0 && *libc::__errno_location() == libc::EINTR {
+                        continue;
+                    }
+                    waited += step;
                 }
                 libc::_exit(0);
             }
@@ -5489,6 +5605,131 @@ mod end_with_parent_tests {
             started.elapsed()
         );
         child.wait().unwrap();
+    }
+
+    /// t-17072 (Bug B, forced without load): when the spawning thread exits and the process finishes exiting 500 ms later (past the
+    /// old 200 ms grace window), the child dies to `PR_SET_PDEATHSIG` first, and the watcher must still end the grandchild in its
+    /// group once the parent exits.
+    #[test]
+    fn a_group_member_ends_when_the_spawning_thread_exits_500ms_before_the_parent() {
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args([
+                "--exact",
+                "linux::end_with_parent_tests::spawns_bound_group_on_worker_thread_then_parent_sleeps",
+                "--ignored",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let grand: i32 = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("grandchild "))
+            .expect("grandchild pid")
+            .trim()
+            .parse()
+            .unwrap();
+        let end = Instant::now() + Duration::from_secs(3);
+        // SAFETY: signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(grand, 0) } == 0 {
+            if Instant::now() >= end {
+                // SAFETY: clean up the leaked sleep so the test leaves nothing behind.
+                unsafe { libc::kill(grand, libc::SIGKILL) };
+                panic!("grandchild {grand} survived after parent exited");
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    #[ignore = "helper for a_group_member_ends_when_the_spawning_thread_exits_500ms_before_the_parent"]
+    // Deliberately does not wait on `child`: the worker thread exits immediately so `PR_SET_PDEATHSIG` fires before the parent exits.
+    #[allow(clippy::zombie_processes)]
+    fn spawns_bound_group_on_worker_thread_then_parent_sleeps() {
+        let grand = std::thread::spawn(|| {
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args(["-c", "sleep 60 </dev/null >/dev/null 2>&1 & echo $!; wait"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            crate::own_process_group(&mut cmd);
+            crate::end_with_parent(&mut cmd);
+            let mut child = cmd.spawn().unwrap();
+            let mut first = String::new();
+            std::io::BufReader::new(child.stdout.take().unwrap())
+                .read_line(&mut first)
+                .unwrap();
+            first.trim().to_string()
+        })
+        .join()
+        .unwrap();
+        println!("\ngrandchild {grand}");
+        // Wait past the old 200 ms grace window while the spawning thread is already gone.
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    /// t-17072 (Bug A): checks the kernel property that the order in `bind_to_parent` rests on — a pidfd opened before the child exits
+    /// still reports `POLLIN` after the child is reaped (where opening `pidfd_open(child)` after the fork would fail with `ESRCH`).
+    /// This test passes without the patch as well; Bug A itself is closed by opening both pidfds before the double fork.
+    #[test]
+    fn an_early_child_pidfd_still_ends_a_group_member_after_the_child_was_reaped() {
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "sleep 60 </dev/null >/dev/null 2>&1 & echo $!; exit 0",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+        crate::own_process_group(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        let child_pid = i32::try_from(child.id()).unwrap();
+        // Open both pidfds BEFORE `child` exits (same contract as `bind_to_parent`).
+        // SAFETY: plain pidfd_open syscalls on live pids.
+        let child_fd =
+            unsafe { libc::syscall(libc::SYS_pidfd_open, child_pid, 0u32) } as libc::c_int;
+        assert!(child_fd >= 0);
+        let parent_fd =
+            unsafe { libc::syscall(libc::SYS_pidfd_open, libc::getpid(), 0u32) } as libc::c_int;
+        assert!(parent_fd >= 0);
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let grand: i32 = line.trim().parse().unwrap();
+        // Wait and reap `child`: `child_pid` is now gone, only `grand` remains in group `-child_pid`.
+        child.wait().unwrap();
+        // Opening a fresh `pidfd_open(child_pid)` would fail with ESRCH here; polling our early `child_fd` still sees POLLIN.
+        let mut pfd = libc::pollfd {
+            fd: child_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: valid pollfd for our open `child_fd`.
+        let ready = unsafe { libc::poll(&mut pfd, 1, 100) };
+        assert!(
+            ready > 0 && pfd.revents != 0,
+            "early child_fd must report exit"
+        );
+        // SAFETY: signal 0 checks the group is still held by `grand`.
+        assert_eq!(
+            unsafe { libc::kill(-child_pid, 0) },
+            0,
+            "group held by grand"
+        );
+        // SAFETY: clean up `grand` and close our test pidfds.
+        unsafe {
+            libc::kill(-child_pid, libc::SIGTERM);
+            libc::close(child_fd);
+            libc::close(parent_fd);
+        }
+        let end = Instant::now() + Duration::from_secs(3);
+        while unsafe { libc::kill(grand, 0) } == 0 {
+            assert!(Instant::now() < end, "grandchild {grand} survived");
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 
     /// A child started with `end_with_parent` ends when its parent is killed outright (it never ran its own clean-up), as a shared
