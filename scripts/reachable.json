@@ -481,6 +481,7 @@
     {"id": "last-output.phone", "steps": [{"hash": "#/agent/{ended}"}, {"click": "[data-last-output]"}], "expect": "[data-last-screen]:has-text('Done.')"},
     {"id": "settings.corners", "steps": [{"hash": "#/settings/appearance"}, {"click": "[data-settings-corners] [role=radio]:nth-child(2)"}, {"click": "[data-settings-corners] [role=radio]:nth-child(1)"}], "expect": "[data-settings-corners] [role=radio]:nth-child(1)[aria-checked=true]"},
     {"id": "settings.room", "steps": [{"hash": "#/settings/appearance"}, {"click": "[data-settings-room] [role=radio]:nth-child(2)"}, {"click": "[data-settings-room] [role=radio]:nth-child(1)"}], "expect": "[data-settings-room] [role=radio]:nth-child(1)[aria-checked=true]"},
+    {"id": "settings.agent-look.characters", "steps": [{"hash": "#/settings/appearance"}, {"click": "[data-settings-agent-look] [role=radio]:nth-child(2)"}, {"hash": "#/agents"}], "expect": ".phone-agents [data-agent-look=character]"},
     {"id": "settings.agent-look", "steps": [{"hash": "#/settings/appearance"}, {"click": "[data-settings-agent-look] [role=radio]:nth-child(2)"}, {"click": "[data-settings-agent-look] [role=radio]:nth-child(1)"}], "expect": "[data-settings-agent-look] [role=radio]:nth-child(1)[aria-checked=true]"},
     {"id": "phone.machine-fleet.jobs", "steps": [{"hash": "#/machines?view=jobs"}], "expect": "[data-fleet-jobs]"},
     {"id": "phone.machine-fleet.updates", "steps": [{"hash": "#/machines?view=updates"}], "expect": "[data-fleet-updates]"},

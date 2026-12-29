@@ -20,6 +20,7 @@ by-hand e2e-chat-start-cards.mjs waits for its CI step: changes of the workflow 
 by-hand e2e-chat-search.mjs waits for its CI step: changes of the workflow files are on hold (t-16198); run it with a change of a conversation's log, its search or its marks
 by-hand e2e-chat-questions.mjs waits for its CI step: changes of the workflow files are on hold (t-16198); run it with a change of a conversation's log or of the way to its questions
 by-hand e2e-request-focus.mjs waits for its CI step: changes of the workflow files are on hold (t-16991); run it in Chromium and WebKit with a change of a request's card or of a list that draws them
+by-hand e2e-agent-character-size.mjs waits for its CI step: changes of the workflow files are on hold (t-16920); run it with a change of an agent's avatar or of its look
 by-hand e2e-phone-part.mjs waits for its CI step: changes of the workflow files are on hold (t-15604); run it with a change of the phone's screens or of a part loaded on its own
 by-hand e2e-conversation-permissions.mjs waits for its CI step: changes of the workflow files are on hold (t-16176); run it with every change of the conversation
 helper e2e-conversation-shared.mjs opens the conversation route or a narrow desktop pane for the permissions and accessibility checks

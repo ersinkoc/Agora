@@ -36,7 +36,7 @@ application chunk graph, app sizing, visual states and reachability before the f
 
 ## Reviewed registry identities
 
-The artwork uses original generic object silhouettes, separate from provider logos and mascots. All masks are checked at actual 11, 17, 22 and 40 px in both themes. Every known registry family now has a dedicated drawing in the Character look. The same static mask is used in every state; the consumer owns status and motion.
+The artwork uses original generic object silhouettes, separate from provider logos and mascots. The artwork is checked at 11, 17, 22 and 40 px in both themes during design. Every known registry family now has a dedicated drawing in the Character look. The same static mask is used in every state; the consumer owns status and motion.
 
 Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://www.unicode.org/Public/13.0.0/ucd/DerivedAge.txt), not a promise that every older OS has a colour glyph. All added emoji use a single code point assigned in Unicode 13 or earlier, without ZWJ or variation-selector sequences. The three dedicated registry aliases are omitted below: registry-codex-acp / Visor 🤖; registry-claude-acp / Pilot 🦊; registry-opencode / Console 🧩.
 
@@ -85,3 +85,9 @@ Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://w
 Devin uses a long, flat skateboard with gently raised ends and no face, so it remains recognisable at 11 px. Kimchi uses a long cabbage leaf with broad waves, one lower central vein and an upper smiling face; its tapered silhouette is distinct from Junie's broad sunflower and separate leafy stem. Bob has a cap with a visor extending to one side. Sigit's face is on a note, with a plain paperclip attached to it.
 
 The final nineteen SVG sources total 8944 B and gzip together to 1907 B. These are artwork figures, not minified application bundle measurements. All family emoji stay as reviewed in the earlier batches. The neutral Spark drawing is now reserved for unknown or custom kinds.
+
+## Character fit in the window
+
+Character marks fill eight ninths of the inner avatar: 16 px in an 18 px avatar, about 24.9 px in a 28 px avatar and 32 px in a 36 px avatar. The surrounding 24 / 34 / 44 px state rings, row height and assigned colours stay the same. Logo marks keep their 62% fit, including a logo shown while the catalog loads or after a loading failure. Emoji keep their existing 14 / 20 / 28 px font sizes.
+
+`scripts/e2e-agent-character-size.mjs` measures the rendered sizes in both themes, using real list, tab, conversation and phone views with fake agents. The Settings choices remain in `scripts/reachable.json`.

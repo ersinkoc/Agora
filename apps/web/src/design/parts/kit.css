@@ -145,6 +145,8 @@
   .kit-avatar--s { @apply rounded-xs; width: 1.125rem; height: 1.125rem; font-size: 0.625rem; }
   .kit-avatar--l { width: 2.25rem; height: 2.25rem; font-size: var(--text-strong); }
   .kit-avatar__icon { width: 62%; height: 62%; background-color: currentColor; mask: var(--icon) center / contain no-repeat; -webkit-mask: var(--icon) center / contain no-repeat; }
+  /* Character fills 16 of the small avatar's 18 px; larger avatars use the same ratio. */
+  .kit-avatar__icon[data-agent-look='character'] { width: calc(100% * 8 / 9); height: calc(100% * 8 / 9); }
   .kit-avatar__emoji { font-size: 1.25rem; line-height: 1; }
   .kit-avatar--s .kit-avatar__emoji { font-size: 0.875rem; }
   .kit-avatar--l .kit-avatar__emoji { font-size: 1.75rem; }
