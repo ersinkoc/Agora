@@ -208,8 +208,8 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
     person's decision, as for a decision made early, and says `sent_to_review` for the steps it left out. There an Accept takes `next`; a
     Return takes the `returned` way or, without one, ends the run with the card in the Backlog. With no such step ahead the run ends
     (`task_gone`) and the card stays in Review. A check already on its way sends the card back to nobody, whatever it answers. The agent
-    that held the card hears it as it does a Take back: on a machine's own board by a notice, on a shared board only when its report is
-    refused.
+    that held the card hears it as it does a Take back: by a fixed notice on both boards (best effort on a shared board: a machine that is
+    not connected gets none, and a flow's own take-back sends nothing).
   - *Mark done* ends the run, and so does deleting the card. The leader is told nothing.
   - A card the person opens again from Done while its check or its reviewer is out is read as one they returned.
   - A change of the title, the text or the labels moves no run: a give not made yet carries the new text, and labels are read only by `take`.

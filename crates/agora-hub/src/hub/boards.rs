@@ -429,7 +429,10 @@ impl Hub {
                 return Err(e);
             }
         };
-        let (mut prior, dispatch_ref) = released.unzip();
+        let (mut prior, dispatch_ref, released_holder) = match released {
+            Some((prior, dispatch_ref, holder)) => (Some(prior), Some(dispatch_ref), Some(holder)),
+            None => (None, None, None),
+        };
         let result = self
             .boards
             .edit_board(&g.view, &project, actor, edit, now_ms)
@@ -489,6 +492,9 @@ impl Hub {
         if result.is_err() {
             self.boards.restore(&project, before);
         }
+        if let (Ok(task_id), Some(holder)) = (&result, &released_holder) {
+            super::task_transfer::tell_holder_taken_back(self.router(), holder, task_id);
+        }
         drop(g);
         if made_at.is_some() && result.is_ok() {
             self.forget_old_board_keys(now_ms);
@@ -498,13 +504,14 @@ impl Hub {
 
     /// ADR-0163 Amendment A: what a Mark done or Send to review ends before it moves the task. The window names the claim revision it
     /// read (0 for a task no agent held); a task claimed, taken back or reported since is refused as stale. A claimed task's claim
-    /// ends as on Take back: its events (the holder learns it the same way) and the dispatch reference to drop. `None`: it was open.
+    /// ends as on Take back: its events (the holder learns it the same way), the dispatch reference to drop, and the holder to tell.
+    /// `None`: it was open.
     fn finish_releases(
         &self,
         g: &Inner,
         project: &str,
         finish: &agora_protocol::v1::BoardTaskFinish,
-    ) -> Result<Option<(Vec<Body>, String)>, agora_protocol::Error> {
+    ) -> Result<Option<(Vec<Body>, String, String)>, agora_protocol::Error> {
         use agora_protocol::{Error, ErrorCode};
         let stale =
             || Error::new(ErrorCode::TaskFinishStale).with("task_id", finish.task_id.as_str());
@@ -541,7 +548,7 @@ impl Hub {
         // ADR-0189: the row as it is kept, under a moved project's former id when that is where it is.
         let kept = crate::dispatch_ref::kept_key(self.store(), project, &finish.task_id)
             .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"))?;
-        Ok(Some((events, kept)))
+        Ok(Some((events, kept, row.owner.clone())))
     }
 
     /// ADR-0039 amendment B: the `(node, project)` pairs that must hand over their local work now (see `Boards::membership`).

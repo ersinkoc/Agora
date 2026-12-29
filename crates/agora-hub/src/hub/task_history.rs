@@ -219,7 +219,7 @@ impl Hub {
             &owner,
             "",
         );
-        self.release_shared_claim(
+        let result = self.release_shared_claim(
             &mut g,
             &project,
             &key,
@@ -229,7 +229,12 @@ impl Hub {
             entry,
             &[],
             now_ms,
-        )
+        );
+        if result.is_ok() {
+            super::task_transfer::tell_holder_taken_back(self.router(), &owner, &request.task_id);
+        }
+        drop(g);
+        result
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1124,5 +1129,183 @@ mod tests {
             crate::server::snapshot_of(&rebuilt, pos).tasks,
             crate::server::snapshot_of(&view, now).tasks
         );
+    }
+
+    /// t-17159: on a shared board, a person's Take back, Mark done, or Send to review on a claimed card sends one fixed `board`
+    /// notice (`task_taken_back_text`) to the holder's node — never twice on a retry, never on an open card, never on `DispatchFailed`.
+    #[test]
+    fn person_take_back_mark_done_and_send_to_review_tell_the_holder_once() {
+        use agora_protocol::v1::{
+            command_request::Command as Cmd, BoardTaskFinish, TaskFinishTarget,
+        };
+        let hub = board();
+        hub.task_review_set(
+            &v1::TaskReviewSet {
+                project_id: "p".into(),
+                enabled: true,
+            },
+            20,
+        )
+        .unwrap();
+        let (_link, mut rx) = hub.router().register_with_capabilities("alpha", Vec::new());
+        let drain_posts = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            let mut posts = Vec::new();
+            while let Ok(crate::router::ToNode::Command { request, .. }) = rx.try_recv() {
+                if let Some(Cmd::MeshPost(post)) = request.command {
+                    posts.push(post);
+                }
+            }
+            posts
+        };
+        let create = |title: &str| {
+            hub.board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(Edit::Create(BoardTaskCreate {
+                        title: title.into(),
+                        ..Default::default()
+                    })),
+                },
+                21,
+            )
+            .unwrap()
+        };
+        let claim = |task_id: &str| {
+            assert!(matches!(
+                call(
+                    &hub,
+                    "alpha",
+                    "task_claim",
+                    json!({"task_id": task_id}),
+                    vec![]
+                )
+                .verdict,
+                Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ));
+            hub.task_read(
+                &v1::TaskRead {
+                    project_id: "p".into(),
+                    task_id: task_id.into(),
+                },
+                None,
+                22,
+            )
+            .unwrap()
+            .claim_revision
+        };
+        let assert_one_notice = |posts: &[v1::MeshPost], task_id: &str| {
+            assert_eq!(
+                posts.len(),
+                1,
+                "expected 1 notice for {task_id}, got {posts:?}"
+            );
+            let post = &posts[0];
+            assert_eq!(post.origin, crate::ca::RESERVED_HUB_ID);
+            assert_eq!(post.from_agent, "board");
+            assert_eq!(post.to, "a");
+            assert_eq!(post.refs, vec![task_id.to_owned()]);
+            assert_eq!(post.body, agora_mesh::broker::task_taken_back_body(task_id));
+        };
+
+        // 1. Take back (and retry sends nothing more).
+        let t1 = create("Take back");
+        let rev1 = claim(&t1);
+        drain_posts(&mut rx);
+        let take = TaskTakeBack {
+            project_id: "p".into(),
+            task_id: t1.clone(),
+            claim_revision: rev1,
+            local_board_node_id: String::new(),
+        };
+        hub.task_take_back("owner", &take, 23).unwrap();
+        assert_one_notice(&drain_posts(&mut rx), &t1);
+        assert!(hub.task_take_back("owner", &take, 24).is_err());
+        assert!(drain_posts(&mut rx).is_empty());
+
+        // 2. Mark done on claimed card (and retry sends nothing more).
+        let t2 = create("Mark done");
+        let rev2 = claim(&t2);
+        drain_posts(&mut rx);
+        let finish_done = BoardEdit {
+            project_id: "p".into(),
+            edit: Some(Edit::Finish(BoardTaskFinish {
+                task_id: t2.clone(),
+                claim_revision: rev2,
+                target: TaskFinishTarget::Done as i32,
+                ..Default::default()
+            })),
+        };
+        hub.board_edit("owner", finish_done.clone(), 25).unwrap();
+        assert_one_notice(&drain_posts(&mut rx), &t2);
+        assert!(hub.board_edit("owner", finish_done, 26).is_err());
+        assert!(drain_posts(&mut rx).is_empty());
+
+        // 3. Send to review on claimed card (and retry sends nothing more).
+        let t3 = create("Send to review");
+        let rev3 = claim(&t3);
+        drain_posts(&mut rx);
+        let finish_review = BoardEdit {
+            project_id: "p".into(),
+            edit: Some(Edit::Finish(BoardTaskFinish {
+                task_id: t3.clone(),
+                claim_revision: rev3,
+                target: TaskFinishTarget::Review as i32,
+                ..Default::default()
+            })),
+        };
+        hub.board_edit("owner", finish_review.clone(), 27).unwrap();
+        assert_one_notice(&drain_posts(&mut rx), &t3);
+        assert!(hub.board_edit("owner", finish_review, 28).is_err());
+        assert!(drain_posts(&mut rx).is_empty());
+
+        // 4. Mark done on an open card sends nothing.
+        let t4 = create("Open finish");
+        drain_posts(&mut rx);
+        hub.board_edit(
+            "owner",
+            BoardEdit {
+                project_id: "p".into(),
+                edit: Some(Edit::Finish(BoardTaskFinish {
+                    task_id: t4,
+                    claim_revision: 0,
+                    target: TaskFinishTarget::Done as i32,
+                    ..Default::default()
+                })),
+            },
+            29,
+        )
+        .unwrap();
+        assert!(drain_posts(&mut rx).is_empty());
+
+        // 5. DispatchFailed release sends nothing.
+        let t5 = create("Dispatch failed");
+        let rev5 = claim(&t5);
+        drain_posts(&mut rx);
+        assert!(matches!(
+            hub.board_call(
+                "alpha",
+                &BoardCall {
+                    project_id: "p".into(),
+                    from_agent: "a".into(),
+                    tool: "task_dispatch_release".into(),
+                    arguments_json: json!({"task_id": t5, "claim_revision": rev5.to_string()})
+                        .to_string(),
+                    dispatch_failure_reason:
+                        agora_protocol::v1::DispatchFailureReason::LeaderChanged as i32,
+                    ..Default::default()
+                },
+                30,
+            )
+            .verdict,
+            Verdict::Done {
+                is_error: false,
+                ..
+            }
+        ));
+        assert!(drain_posts(&mut rx).is_empty());
     }
 }

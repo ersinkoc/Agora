@@ -1,0 +1,1 @@
+- On a shared board, an agent is told at once when you take back its task, mark it done or send it to Review.

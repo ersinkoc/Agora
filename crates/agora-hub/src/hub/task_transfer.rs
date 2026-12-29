@@ -724,13 +724,32 @@ impl Hub {
 /// The old holder's fixed notice that `task` was handed on, sent from the move's commit: its claim ended there. Best effort, like the
 /// board's notices: a node that is gone does not get its copy.
 pub(super) fn tell_holder(router: &crate::router::Router, holder: &str, task: &str) {
+    tell_holder_with(
+        router,
+        holder,
+        task,
+        agora_mesh::broker::task_moved_body(task),
+    );
+}
+
+/// t-17159: the old holder's fixed notice that the project's owner took `task` back (Take back, Mark done, or Send to review).
+pub(super) fn tell_holder_taken_back(router: &crate::router::Router, holder: &str, task: &str) {
+    tell_holder_with(
+        router,
+        holder,
+        task,
+        agora_mesh::broker::task_taken_back_body(task),
+    );
+}
+
+fn tell_holder_with(router: &crate::router::Router, holder: &str, task: &str, body: String) {
     let Some((node, agent)) = crate::projection::split_key(holder) else {
         return;
     };
     let post = v1::CommandRequest {
         command: Some(v1::command_request::Command::MeshPost(v1::MeshPost {
             to: agent.to_owned(),
-            body: agora_mesh::broker::task_moved_body(task),
+            body,
             origin: crate::ca::RESERVED_HUB_ID.to_string(),
             from_agent: "board".to_string(),
             refs: vec![task.to_owned()],

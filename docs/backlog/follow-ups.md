@@ -49,10 +49,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-28). The machine's clock is ahead of the hub's, or it still keeps an earlier end. The hub asks it again less and less often, up to each
   minute, and after ten minutes the leader hears that no agent takes the card, which is not the cause. The reason on the card needs a word in
   the schema, so an ADR first.
-- **On a shared board an agent is not told that a person took its card** (t-17137, from reading, 2026-12-29). Take back, Mark done and Send to
-  review of a card an agent holds send that agent nothing there (`Route::TaskTakeBack` and `Route::BoardEdit` in
-  `crates/agora-hub/src/server/commands.rs`), so it works on until its report is refused. A machine's own board sends a fixed notice
-  (`notify_task_taken_back`, `crates/agora-node/src/mesh_server/server.rs`). The hub could send the same words with its board notices.
+- **On a shared board a take-back notice is not kept for a machine that is not connected** (t-17159, 2026-12-29). When a person takes back,
+  marks done or sends a claimed card to Review, the hub sends the fixed notice best effort (`tell_holder_taken_back`,
+  `crates/agora-hub/src/hub/task_transfer.rs`); if the holder's machine is disconnected at that moment, it does not get a copy later.
 - **A machine keeps its record of a flow's give after the person took the card back** (t-17137, from reading, 2026-12-29). A shared flow's check
   runs for the agent in that record (`flow_given_to`, `crates/agora-node/src/mesh_server/hub_team.rs`), which only a refused or failed give
   removes. The hub asks for no such check any more, so nothing runs today; the machine itself would not refuse one.
