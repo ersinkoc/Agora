@@ -39,7 +39,8 @@ A card in a run has a line under its chips: the step as a short phrase with its 
 after it went back, a small "↶ n" tag. Phrases: **Next for the flow** (in To do, the one its Take picks next), **Waiting for the developer** (a Give the flow has not made yet: no agent of that part is free;
 the slot's name), **Plan limit, resets in 1 h 20 min** (the same Give when every agent of the part is at a plan limit), **With the developer** (given, and the Wait after it), **Checking: cargo test** (a check running, in the working colour), **Waiting for your review** / **Waiting for you**
 (an Ask, and a Wait for the review's decision once the report is handed in, in the needs-you colour), and **Went back 3 times; the flow stopped for it** (a loop's limit spent). A paused run says
-**The flow is paused**. When the machine or the hub gives a known reason, the tooltip and the card’s Flow section explain why and
+**The flow is paused** unless its reason is an explicit stop. Then the card and Flow page say **The flow was stopped**, and
+the details show **Stopped**. When the machine or the hub gives a known reason, the tooltip and the card’s Flow section explain why and
 what the owner can do. On a phone, the Flow page also shows that explanation below the task’s run line.
 Missing or unknown reasons keep the short wording. On a machine’s board without Details, the card shows the
 explanation below the run line even when there is no note, with **Last note** and the check’s output folded below it when available.
@@ -61,7 +62,9 @@ n times across all back edges and **Last note**. This total is not an individual
 folded note put it in a monospace box headed **Check output**, apart from the note. An older board writer sends both as one text; there
 everything after the first blank line stands in the box, headed **Note continued or check output**. Both blocks show untrusted plain text. **Stop for
 this task** (the owner) asks once. The task's history shows each step as "**Flow** *name*, for *the person who set it up*: what and why"
-(ADR-0169 decision 7, audit).
+(ADR-0169 decision 7, audit). History names each check beside its result. Other steps keep their recorded name in the action's
+tooltip. It has no graph version from which to recover the old step's
+sentence. A task set aside by the flow shows its current column when known. A release entry alone does not say where it went.
 
 ## The Flow page (frames 3, 3b)
 
@@ -170,8 +173,14 @@ Owner only, with this device's key; a wide dialog.
 ## Stop (frame 5)
 
 **Stop flow** asks once: "No new step starts. Tasks already given stay with their agents, and a check that is running is ended."
-**Stop for this task** says the task stays with its holder and the flow goes on with the others. Only the owner's windows show Stop
-(the writer refuses it from anyone else).
+**Stop for this task** says the task stays with its holder and the flow goes on with the others. The card of a stopped flow
+says **The flow was stopped** until the run resumes. Only the owner's windows show Stop (the writer refuses it from anyone else).
+
+When the owner takes back a task during a wait for a report with an explicit return edge, the confirmation names the next action and its step number
+and warns of possible reassignment. Without that edge the usual destination question stays.
+
+While the hub is unreachable the side panel says so and keeps the last known review count without a decision link.
+Once connected it uses the current reports again.
 
 ## When its time runs out (t-15686)
 

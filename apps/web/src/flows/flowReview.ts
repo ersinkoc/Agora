@@ -21,8 +21,10 @@ export function flowReviewNotice(current: ProjectFlow | undefined, run: TaskFlow
   const step = steps?.steps[index];
   if (flowAwaitsPerson(current, run)) return t('flow-review-ready');
   const words: string[] = [];
-  if (run.state === 'paused') words.push(t('flow-run-paused') + '.');
-  else if (step) words.push(t('flow-review-not-ready'));
+  if (run.state === 'paused') {
+    // The full stop explanation below already names the stop.
+    if (run.pausedWhy !== 'stopped') words.push(t('flow-run-paused') + '.');
+  } else if (step) words.push(t('flow-review-not-ready'));
   if (steps && step) {
     const sentence = stepSentence(steps, index, current?.bindings);
     words.push(t('flow-review-step', { n: index + 1, step: [sentence.text, sentence.code].filter(Boolean).join(' ') }));

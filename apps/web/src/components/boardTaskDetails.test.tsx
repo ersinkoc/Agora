@@ -11,6 +11,8 @@ import { clearReloadDrafts } from '../net/reloadDrafts';
 import { giveAsk, giveRequest } from '../net/give';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
+import { FlowContext } from '../flows/flowSource';
+import { fixedFlowSource, LEAD_DEV_REVIEW } from '../flows/flowDemo';
 import { BoardColumns } from './BoardBody';
 import { saveLanePrefs } from './boardColumnPrefs';
 import { ALL_TASKS, choreTasks } from './boardChores';
@@ -106,6 +108,32 @@ it('offers Mark done and Send to review only to the owner on a hub that takes th
   } } });
 });
 
+it.each(['en', 'tr'])('distinguishes two checks by their saved step names in %s', async (lang) => {
+  setLanguage(lang);
+  const read = async () => ({ detail: '', history: ['tests · failed', 'lint · passed'].map(line => ({
+    kind: agora.v1.TaskHistoryKind.TASK_HISTORY_KIND_FLOW_STEP, actorAgentId: 'flow:release', text: line + ' · went back 0',
+  })) });
+  render(board([task('flow')]), { read });
+  await click(t('board-task-details-for', { title: 'Task flow' }));
+  const rows = document.querySelectorAll('[data-board-task-dialog] [data-flow-history-step]');
+  expect(rows[0]?.textContent).toBe(lang === 'tr' ? 'Denetim başarısız: tests' : 'Check failed: tests');
+  expect(rows[1]?.textContent).toBe(lang === 'tr' ? 'Denetim başarılı: lint' : 'Check passed: lint');
+});
+
+it('names the current column after a release without turning a raw step into a description', async () => {
+  const K = agora.v1.TaskHistoryKind;
+  const read = async () => ({ detail: '', history: [
+    { kind: K.TASK_HISTORY_KIND_RELEASED, actorAgentId: 'n/a' },
+    { kind: K.TASK_HISTORY_KIND_FLOW_STEP, actorAgentId: 'flow:release', text: 'wait-developer · blocked · went back 0' },
+  ] });
+  render(board([task('t-1', { fields: { stage: 1, releasedBy: 'flow', releaseReason: 'blocked' } })]), { read, stage: true });
+  await click('Details for Task t-1');
+  const dialog = document.querySelector('[data-board-task-dialog]')!;
+  expect(dialog.textContent).not.toMatch(/Returned to Backlog|wait-developer|does not know at which step/);
+  expect(dialog.querySelector('[data-flow-blocked]')?.textContent).toContain('To do');
+  expect(dialog.textContent).toContain(t('flow-word-blocked'));
+});
+
 it('shows plain-text detail and history to a member, with no writes or local board reads', async () => {
   const read = vi.fn(async () => ({
     detail: '<b>literal</b>\nCheck\u202e', dependsOn: ['t-2'],
@@ -120,7 +148,7 @@ it('shows plain-text detail and history to a member, with no writes or local boa
   expect(read).toHaveBeenCalledWith('p', 't-1');
   const dialog = document.querySelector('[data-board-task-dialog]');
   expect(dialog?.textContent).toContain('<b>literal</b>\nCheck\\u{202e}');
-  expect(dialog?.textContent).toContain('Returned to Backlog');
+  expect(dialog?.textContent).toContain('Task given back');
   expect(dialog?.textContent).toContain('<img>');
   expect(dialog?.querySelector('b, img')).toBeNull();
   expect(button('Edit task')).toBeUndefined();
@@ -432,6 +460,27 @@ it('takes back the confirmed claim revision and carries it to a replacement disp
   expect(takeBack).not.toHaveBeenCalled();
   await click('Take back');
   expect(takeBack).toHaveBeenCalledWith('p', 't-1', 72);
+});
+
+it.each(['routed', 'ordinary', 'other-version'])('explains an explicit return route only on its own run (%s)', async (mode) => {
+  const flow = { ...LEAD_DEV_REVIEW, steps: LEAD_DEV_REVIEW.steps.map(s => s.kind === 'wait' && mode !== 'ordinary' ? { ...s, givenBack: { to: 5 } } : s) };
+  const source = fixedFlowSource('p', Date.now(), { flow });
+  const held = task('t-1', { status: 'claimed', owner: 'A', ownerId: 'n/a', flowRun: {
+    name: flow.name, sha: mode === 'other-version' ? 'ff'.repeat(32) : source.flow('p')!.sha,
+    state: 'waiting', stepId: 'wait-developer', loopCount: 0,
+  } });
+  const api = { read: async () => ({ detail: '', claimRevision: 42 }), takeBack: vi.fn(async () => {}) };
+  act(() => root.render(<FlowContext.Provider value={source}><BoardEditContext.Provider value={api}>
+    <BoardColumns board={board([held])} />
+  </BoardEditContext.Provider></FlowContext.Provider>));
+  await click('Details for Task t-1');
+  await click('Take back');
+  const dialog = document.querySelector('[data-board-task-dialog]')!;
+  if (mode === 'routed') {
+    expect(dialog.textContent).toContain('Give it to Reviewer (6)');
+    expect(dialog.textContent).not.toContain('return it to Backlog');
+  } else expect(dialog.textContent).toContain(t('board-task-take-back-confirm'));
+  expect(api.takeBack).not.toHaveBeenCalled();
 });
 
 it('hides confirmation when a newer claim arrives while the panel is open', async () => {
@@ -1013,8 +1062,9 @@ it.each(['en', 'tr'] as const)('shows saved flow sentences, safe step captions a
   };
   expect(rowAt(0).querySelector('strong')?.textContent).toContain(t('flow-word-given'));
   expect(rowAt(0).querySelector('strong')?.textContent).toContain(t('flow-word-went-back', { n: 2 }));
-  expect(rowAt(0).querySelector('[data-flow-history-step]')?.textContent).toContain(step);
-  expect(rowAt(0).querySelector('[data-flow-history-step]')?.classList.contains('wrap-anywhere')).toBe(true);
+  expect(rowAt(0).querySelector('[data-flow-history-step]')?.textContent).toContain(t('flow-word-given'));
+  expect(rowAt(0).textContent).not.toContain(step);
+  expect(rowAt(0).querySelector('[data-flow-history-step]')?.getAttribute('title')).toBe(step);
   expect(rowAt(0).querySelector('.truncate')).toBeNull();
   expect(rowAt(0).textContent).not.toContain('flow:release');
   expect(rowAt(1).querySelector('[data-flow-history-step]')).toBeNull();
@@ -1050,7 +1100,8 @@ it.each(['en', 'tr'] as const)('shows a flow give once, preserving the recipient
   const rows = document.querySelectorAll('[data-board-task-dialog] section ol > li');
   expect(rows).toHaveLength(7);
   expect(rows[0]?.textContent).toContain('release');
-  expect(rows[0]?.textContent).toContain('assign');
+  expect(rows[0]?.textContent).not.toContain('assign');
+  expect(rows[0]?.textContent).toContain(t('flow-word-given'));
   expect(rows[0]?.textContent).toContain('build/a');
   expect(rows[1]?.textContent).toContain(lang === 'tr' ? 'Sahip' : 'Owner');
   expect(rows[3]?.textContent).toContain('Ada');

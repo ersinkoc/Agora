@@ -233,9 +233,9 @@ describe('a flow on the board (t-6005)', () => {
     expect(card('p/t5').querySelector('[data-flow-blocked]')).toBeNull();
     expect(card('p/t5').textContent).toContain('Returned · blocked');
     host.remove();
-    // No run this window knows: it says which step it does not know.
+    // A missing run does not imply the step is still coming.
     mount(fixedFlowSource('p', AT), <TaskFlowSection flowKey="p" task={setAside.tasks[0]!} />);
-    expect(host.querySelector('[data-flow-section="blocked"]')?.textContent).toContain('This window does not know at which step yet.');
+    expect(host.querySelector('[data-flow-section="blocked"]')?.textContent).not.toContain('does not know at which step yet');
     host.remove();
     // A run the flow blocked ended on the step that blocked it.
     const ended = { ...setAside.tasks[0]!, flowRun: { ...runs.get(1)!, state: 'ended' as const } };
@@ -607,6 +607,20 @@ describe('several flows on a board (ADR-0169 Amendment D, t-11088 c2)', () => {
     expect(host.querySelector('[data-flow-list]')).toBeNull();
     expect(host.querySelector('[data-flow-chosen]')).not.toBeNull();
   });
+});
+
+it.each(['en', 'tr'])('distinguishes a stopped flow from a budget pause on the card and in its details (%s)', (lang) => {
+  setLanguage(lang);
+  const run = { ...runs.get(1)!, state: 'paused' as const, pausedWhy: 'stopped' as const };
+  mount(fixedFlowSource('p', AT, { state: 'stopped' }), <>
+    <FlowRunLine flowKey="p" run={run} />
+    <TaskFlowSection flowKey="p" task={{ ...board.tasks[0]!, flowRun: run, review: { state: 'pending' } }} />
+  </>);
+  expect(host.querySelector('[data-review-flow]')?.textContent).not.toContain(t('flow-run-paused'));
+  expect(host.querySelector('[data-flow-run]')?.textContent).toContain(lang === 'tr' ? 'Akış durduruldu' : 'The flow was stopped');
+  expect(host.querySelector('[data-flow-section]')?.textContent).toContain(t('flow-state-stopped'));
+  expect(host.textContent).not.toContain(t('flow-pause-label'));
+  expect(host.querySelector('[data-flow-pause-reason]')?.textContent).toBe(t('flow-pause-stopped'));
 });
 
 it('keeps the short label and step title, and explains the pause in both the title and open card', () => {

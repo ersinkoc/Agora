@@ -283,7 +283,7 @@ try {
     // never as the writer's raw words (t-15751).
     const historyText = await until(async () => {
       const text = flat(await page.getByRole('dialog').first().innerText().catch(() => ''));
-      return /The check failed\./.test(text) && /Step: tests/.test(text) && !/ · went back \d/.test(text) ? text : '';
+      return /Check failed: tests\b/.test(text) && !/Step: tests\b/.test(text) && !/ · went back \d/.test(text) ? text : '';
     }, 15000);
     check(!!historyText, `task 2's details list the flow's steps in its History (${historyText ? 'as sentences, the failed check among them' : flat(await page.getByRole('dialog').first().innerText().catch(() => '')).slice(-300)})`);
     await page.keyboard.press('Escape');

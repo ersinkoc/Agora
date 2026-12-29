@@ -10,7 +10,8 @@ import { newRequestKey } from '../net/requestKey';
 import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
-import { flowKey } from '../flows/flowSource';
+import { loopPhrase, stepSentence } from '../flows/flow';
+import { flowKey, flowOfRun, useProjectFlow } from '../flows/flowSource';
 import { duplicateFlowStop, flowHistoryLine } from '../flows/flowHistory';
 import { TaskFlowSection } from '../flows/FlowBoard';
 import { hubNow } from '../net/hubClock';
@@ -324,6 +325,7 @@ function History({ entries, nameOf, former, projectId }: {
       {entries.map((entry, i) => {
         if (duplicateFlowStop(entries[i - 1], entry) || flowGive(entry, entries[i + 1])) return null;
         const flow = flowHistoryLine(entry);
+        const check = flow?.key === 'flow-word-passed' || flow?.key === 'flow-word-failed';
         const actor = flow && entry.actorAgentId?.startsWith('flow:') ? entry.actorAgentId.slice(5)
           : entry.actorAgentId ? nameOf(entry.actorAgentId) : entry.actorUserId === 'owner' ? t('board-task-history-owner') : entry.actorUserId;
         const recipient = flowGive(entries[i - 1], entry) ? entries[i - 1]?.assigneeAgentId : entry.assigneeAgentId;
@@ -334,13 +336,16 @@ function History({ entries, nameOf, former, projectId }: {
         const at = Number(entry.atMs ?? 0);
         return <li key={i} className="grid min-w-0 gap-0.5 text-sm wrap-anywhere">
           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <strong>{flow ? <>{t(flow.key)}{flow.wentBack > 0 && <> {t('flow-word-went-back', { n: flow.wentBack })}</>}</>
+            <strong>{flow ? <><span className="wrap-anywhere" data-flow-history-step={flow.stepId ? '' : undefined} title={check ? undefined : flow.stepId}>
+              {check && flow.stepId ? t(flow.key === 'flow-word-passed' ? 'flow-history-passed' : 'flow-history-failed', { step: flow.stepId }) : t(flow.key)}
+            </span>{flow.wentBack > 0 && <> {t('flow-word-went-back', { n: flow.wentBack })}</>}</>
               : historyLabel(entry.kind ?? 0, entry.reason ?? 0)}</strong>
             {actor && <bdi className="text-muted">{visible(actor)}</bdi>}
             {assignee && assignee !== actor && <bdi className="text-muted">{t('board-task-history-assignee', { agent: visible(assignee) })}</bdi>}
             {at > 0 && at < 8.64e15 && <time className="text-caption text-muted" dateTime={new Date(at).toISOString()}>{when(at, now)}</time>}
           </div>
-          {flow ? flow.stepId && <p dir="auto" className="m-0 text-caption text-muted wrap-anywhere" data-flow-history-step="">{t('flow-word-step', { step: flow.stepId })}</p>
+          {/* History has no graph version. Its recorded action is safe to show, a step inferred from today's graph is not. */}
+          {flow ? null
             : leader ? <p className="m-0 text-muted">{t('board-task-history-by-leader', { leader: visible(nameOf(leader)), former: former(leader) ? 'yes' : 'no' })}</p>
             : entry.text && <p dir="auto" className="m-0 whitespace-pre-wrap text-muted"><TaskRefText text={entry.text} project={projectId} /></p>}
         </li>;
@@ -375,6 +380,25 @@ function Dependency({ id, task, onOpen }: { id: string; task?: BoardTaskModel; o
   const label = t('palette-open-task', { id: visible(number ?? id), title });
   return <button type="button" data-task-dependency={id} aria-label={label} title={label} onClick={() => onOpen(task.id)}
     className="ide-chip max-w-full cursor-pointer text-start text-ink hover:border-accent hover:text-strong">{words}</button>;
+}
+
+function TakeBackQuestion({ task, board, todo }: { task: BoardTaskModel; board: BoardModel; todo?: boolean }) {
+  const { flows, flow } = useProjectFlow(flowKey(board));
+  const run = task.flowRun;
+  const active = run && flowOfRun(flows, flow, run);
+  if (run && run.state !== 'ended' && active?.state === 'enabled' && active.flow) {
+    const index = active.flow.steps.findIndex((s) => s.id === run.stepId);
+    const step = active.flow.steps[index];
+    if (step?.kind === 'wait' && step.on === 'reported' && step.givenBack) {
+      const edge = step.givenBack;
+      const next = stepSentence(active.flow, edge.to, active.bindings);
+      const action = [next.text, next.code].filter(Boolean).join(' ');
+      const then = t('board-task-return-step', { step: action, n: edge.to + 1 });
+      const loop = loopPhrase(active.flow, index, step.givenBack);
+      return <>{t('board-task-take-back-flow', { then })}{loop && <> {loop}</>}</>;
+    }
+  }
+  return <>{t(todo ? 'board-task-take-back-confirm-todo' : 'board-task-take-back-confirm')}</>;
 }
 
 function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpenTask, onGiveBack, gone }: {
@@ -535,10 +559,11 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
     || (confirm?.kind === 'finish' && !!state && (task.status !== confirm.status
       || (confirm.status === 'claimed' && revision?.toString() !== confirm.revision.toString())));
   const holder = task.owner || ownerId || '';
+  const column = listed ? columnOf(task, !!(board.shared || board.writer) && !!api.stage) : undefined;
   const reasonTooLong = byteLength(reason) > 512;
   const confirmLine = (c: Confirmation) => {
     if (c.kind === 'archive') return t('board-task-archive-confirm');
-    if (c.kind === 'take-back') return t(c.todo ? 'board-task-take-back-confirm-todo' : 'board-task-take-back-confirm');
+    if (c.kind === 'take-back') return <TakeBackQuestion task={task} board={board} todo={c.todo} />;
     const held = c.status === 'claimed';
     if (c.target === 'done') return held ? t('board-task-mark-done-confirm-held', { agent: visible(holder) }) : t('board-task-mark-done-confirm');
     return held ? t('board-task-send-to-review-confirm-held', { agent: visible(holder) }) : t('board-task-send-to-review-confirm');
@@ -552,12 +577,13 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
       <p role="status" className="m-0 text-sm text-muted">{t('board-draft-edit')}</p>}
     <Holder task={task} onOpened={onOpened} />
     <TaskFlowSection flowKey={flowKey(board)} task={task} pending={pending}
+      column={column && t(`board-col-${column}`)}
       todoLabels={listed && !task.fields?.archived && !task.fields?.releaseReason &&
-        columnOf(task, !!(board.shared || board.writer) && !!api.stage) === 'todo' ? task.fields?.labels ?? [] : undefined}
+        column === 'todo' ? task.fields?.labels ?? [] : undefined}
       onGiveBack={onGiveBack && !confirm ? () => void run(onGiveBack) : undefined} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
     {state && 'error' in state && <div className="flex flex-wrap items-center gap-2">
-      {listed && <Tag>{t(`board-col-${columnOf(task, !!(board.shared || board.writer) && !!api.stage)}`)}</Tag>}
+      {column && <Tag>{t(`board-col-${column}`)}</Tag>}
       {listed && task.status === 'done' && (task.owner || task.ownerHidden) &&
         <bdi className="text-sm wrap-anywhere">{task.owner ? visible(task.owner) : t('board-owner-elsewhere')}</bdi>}
       {keptOnMachine ? <p role="status" className="m-0 text-sm text-muted" data-task-kept="">{t('board-task-kept-on-machine')}</p> : <>

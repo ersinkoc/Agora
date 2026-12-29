@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { BoardReviewContext } from './BoardReview';
 import { Details } from './Inspector';
@@ -21,6 +21,27 @@ const show = (boards: BoardModel[], o: { mayDecide?: boolean; calm?: string } = 
 };
 
 describe('a review that waits, in the side panel', () => {
+  it('keeps the last actionable count without a decision link while disconnected, then clears it on a fresh board', () => {
+    host = document.createElement('div'); document.body.append(host);
+    const root = createRoot(host);
+    const draw = (stale: boolean, boards: BoardModel[]) => act(() => root.render(
+      <BoardReviewContext.Provider value={stale ? undefined : { read: async () => ({}), decide: async () => {} }}>
+        <Details sayReviews stale={stale} tab="needs" attention={[]} approvals={[]} changed={[]} boards={boards} messages={[]} onOpen={() => {}} />
+      </BoardReviewContext.Provider>));
+    draw(false, [board()]);
+    draw(true, [board({ frozen: true })]);
+    expect(host.textContent).toContain(t('fleet-offline-title'));
+    expect(host.textContent).toContain('2');
+    expect(host.textContent).not.toContain(t('attention-empty'));
+    expect(host.querySelector('a[data-reviews-wait]')).toBeNull();
+    draw(false, []);
+    expect(host.textContent).toBe(t('attention-empty'));
+    draw(true, []);
+    expect(host.textContent).toContain(t('fleet-offline-title'));
+    expect(host.textContent).not.toContain('2');
+    act(() => root.unmount());
+  });
+
   it('is one line that leads to the first, instead of the calm words', () => {
     expect(show([board()])).toBe('2 reviews wait for you');
     expect(host.querySelector('[data-reviews-wait]')?.getAttribute('href')).toBe('#/home/review/p%2Ft-1');

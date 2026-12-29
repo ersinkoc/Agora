@@ -268,7 +268,8 @@ export function FlowCardStep({ flowKey, run }: { flowKey: string | undefined; ru
 }
 
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
-export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels }: {
+export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels, column }: {
+  column?: string;
   todoLabels?: readonly string[];
   onGiveBack?: () => void;
   pending?: boolean;
@@ -290,12 +291,13 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
     }
     return blocked ? <section className="flow-section" data-flow-section="blocked" aria-label={t('flow-section-title')}>
       <h3 className="m-0 flex items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
-      <dl className="flow-kv"><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-unknown')}</dd></dl>
+      <dl className="flow-kv"><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-unknown')}</dd></dl>
       {giveBack}
     </section> : null;
   }
   const sameFlow = flowOfRun(flows, flow, run);
   const step = stepLine(sameFlow, run);
+  const stopped = run.state === 'paused' && run.pausedWhy === 'stopped';
   const why = pauseExplanation(run);
   const reviewNotice = task.review?.state === 'pending' ? flowReviewNotice(sameFlow, run) : undefined;
   const [note, output, head] = noteOf(run);
@@ -307,11 +309,11 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
       </div>
       {reviewNotice && <p className="m-0 text-caption text-muted" data-review-flow="">{reviewNotice}</p>}
       <dl className="flow-kv">
-        <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{t(`flow-run-state-${run.state}`)}</Pill></dd>
-        {why && <><dt>{t('flow-pause-label')}</dt><dd data-flow-pause-reason="" className="wrap-anywhere">{why}</dd></>}
-        {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
+        <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{stopped ? t('flow-state-stopped') : t(`flow-run-state-${run.state}`)}</Pill></dd>
+        {why && <><dt>{t(stopped ? 'flow-stop-label' : 'flow-pause-label')}</dt><dd data-flow-pause-reason="" className="wrap-anywhere">{why}</dd></>}
+        {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
-        <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ?? run.stepId}</dd>
+        <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ?? t('flow-review-unknown')}</dd>
         {limit && <><dt>{t('flow-section-waits')}</dt><dd data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</dd></>}
         {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{t('flow-run-went-back', { count: run.loopCount })}</dd></>}
         {(note || output) && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{note && visibleText(note)}

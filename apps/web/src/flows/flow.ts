@@ -197,7 +197,7 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
   const title = step && flow ? t('flow-run-title', { flow: run.name, n: index + 1, step: stepSentence(flow, index, bindings).text }) : t('flow-run-title-unknown', { flow: run.name });
   if (run.state === 'paused') {
     const why = pauseExplanation(run);
-    return { text: t('flow-run-paused'), tone: 'plain', icon: 'paused', title: why ? `${title}\n${why}` : title };
+    return { text: t(run.pausedWhy === 'stopped' ? 'flow-run-stopped' : 'flow-run-paused'), tone: 'plain', icon: 'paused', title: why ? `${title}\n${why}` : title };
   }
   if (run.state === 'ended') return { text: run.loopCount > 0 ? t('flow-run-ended-back', { count: run.loopCount }) : t('flow-run-ended'), tone: 'plain', icon: 'ended', title };
   if (!step || !flow) return { text: t('flow-run-in', { flow: run.name }), tone: 'plain', icon: 'take', title };

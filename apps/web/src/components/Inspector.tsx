@@ -246,7 +246,8 @@ export function Details({ sayReviews, tab, fleet = [], machines, now = Date.now(
   if (initial && tab !== 'clipboard' && !(showingNeeds && needs > 0)) return null;
   return <>
     {showingNeeds && <div className="grid gap-2" data-plugin-notice-needs="">
-        {needs === 0 && reviews.length === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
+        {stale ? <p className="muted">{t('fleet-offline-title')}</p>
+          : needs === 0 && reviews.length === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
         {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="min-w-0 font-medium"><MiddleEllipsis name={a.name} /></span><StateBadge state={a.state} /></button>)}
         {notice && <p role="alert" className="text-danger">{notice}</p>}
         {pairing && <PairCards ui={pairing} guard={guard} />}
@@ -254,7 +255,7 @@ export function Details({ sayReviews, tab, fleet = [], machines, now = Date.now(
           onReview={onRequest ? () => onRequest(a.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} twoLines />; })}
         <GiveRefusedCards />
         <FlowEndCards />
-        <ReviewsWait reviews={reviews} />
+        <ReviewsWait reviews={reviews} stale={stale} />
       </div>}
     {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0" data-changes-list="">
         {changed.map(a => <li key={a.id} className="min-w-0">
