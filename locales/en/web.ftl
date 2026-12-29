@@ -6249,6 +6249,7 @@ flow-draft-coverage-failed = The tests failed or cover less than 80% of the line
 flow-draft-covered = A task passed its coverage check and its review.
 flow-draft-late = A task has been in progress for two hours without a report.
 flow-draft-unblocked = A task that was given back is done and passed your review.
+flow-draft-returned = The person returned this work. Read the task again: it may have been changed. Say in your report what is different now.
 flow-template-lead-dev-review = Develop, test, review
 flow-template-lead-dev-review-about = A developer does the task, the tests must pass, a reviewer looks at it, then you decide.
 flow-template-dev-review = Develop and review

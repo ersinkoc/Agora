@@ -501,7 +501,7 @@ describe('Set up a flow (t-6005)', () => {
     mount({ ...fixedFlowSource('p', AT), team: () => team, review: () => false });
     act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
     const text = q<HTMLTextAreaElement>('[data-flow-text]')!;
-    const waits = text.value.replace(/kind = "ask"\nfor = "review"/, 'kind = "wait"\nfor = "review_decided"');
+    const waits = text.value.replace(/kind = "ask"\nfor = "review"\nreturned = [^\n]*/, 'kind = "wait"\nfor = "review_decided"');
     expect(waits).not.toBe(text.value);
     setText(text, waits);
     expect(q('[data-flow-setup-reason]')?.textContent).toContain('Review is off for this project');

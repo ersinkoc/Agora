@@ -37,6 +37,7 @@ next = "review"
 id = "review"
 kind = "ask"
 for = "review"
+returned = { to = "give-developer", max = 2, note = "The person returned this work. Read the task again: it may have been changed. Say in your report what is different now." }
 next = "tell-leader"
 
 [[steps]]

@@ -2155,10 +2155,28 @@ next = "tests-passed"
         late: usize,
         reviewer: TaskFact,
         person: TaskFact,
+        /// How many times the person returns the work before deciding as `person` (t-17355).
+        returns: usize,
     }
+
+    /// The note every shipped flow's Review step sends with returned work (t-17355); the window puts its own words in a new draft.
+    const RETURNED_NOTE: &str =
+        "The person returned this work. Read the task again: it may have been changed. Say in your report what is different now.";
+    /// The `returned` way of every shipped flow's Review step, as written in its file.
+    const RETURNED_WAY: &str = "returned = { to = \"give-developer\", max = 2, note = \"The person returned this work. Read the task again: it may have been changed. Say in your report what is different now.\" }\n";
 
     /// Walks a whole flow with a card as a board keeps it, and says how it ended: the last action, with every give on the way.
     fn walk(flow: &Flow, review_on: bool, way: Way) -> (Action, Vec<GiveTarget>) {
+        let (end, gives) = walk_noted(flow, review_on, way);
+        (end, gives.into_iter().map(|(target, _)| target).collect())
+    }
+
+    /// [`walk`], with the note each give carried (t-17355).
+    fn walk_noted(
+        flow: &Flow,
+        review_on: bool,
+        way: Way,
+    ) -> (Action, Vec<(GiveTarget, Option<String>)>) {
         let r = Runner {
             sends_reported_back: !review_on,
             ..runner(flow)
@@ -2166,12 +2184,12 @@ next = "tests-passed"
         let mut used = FlowUse::default();
         let mut run = r.start(&mut used);
         let (mut facts, mut gives) = (task(TaskFact::Open), Vec::new());
-        let (mut now, mut red, mut late) = (NOW, way.red, way.late);
+        let (mut now, mut red, mut late, mut returns) = (NOW, way.red, way.late, way.returns);
         for _ in 0..200 {
             let action = r.advance(&mut run, facts, &mut used, now);
             match &action {
-                Action::Give { target, .. } => {
-                    gives.push(*target);
+                Action::Give { target, note, .. } => {
+                    gives.push((*target, note.as_ref().and_then(|n| n.text.clone())));
                     let to = if *target == GiveTarget::Review {
                         facts.review = Some(TaskFact::Held);
                         Holder::Review
@@ -2182,6 +2200,10 @@ next = "tests-passed"
                     r.complete(&mut run, done_given(to), &mut used, now);
                 }
                 Action::Wait { until_ms } => match (&flow.steps[run.step].kind, run.given_to) {
+                    (Kind::Ask { .. }, _) if returns > 0 => {
+                        returns -= 1;
+                        facts.task = TaskFact::ReviewReturned;
+                    }
                     (Kind::Ask { .. }, _) => facts.task = way.person,
                     (_, Holder::Review) => facts.review = Some(way.reviewer),
                     (_, Holder::Task) => match until_ms {
@@ -2215,7 +2237,9 @@ next = "tests-passed"
     /// t-17069: a run goes on with returned work only where its flow draws a way that gives or moves the card before the next `take`.
     #[test]
     fn returned_work_goes_on_only_where_the_flow_draws_a_way_for_it() {
-        let dev = include_str!("../../../manifests/flows/dev-review.toml");
+        let shipped = include_str!("../../../manifests/flows/dev-review.toml");
+        assert_eq!(shipped.matches(RETURNED_WAY).count(), 1, "{shipped}");
+        let dev = &shipped.replace(RETURNED_WAY, "");
         let ask = "for = \"review\"\n";
         let ways = [
             (dev.to_owned(), false),
@@ -2234,9 +2258,10 @@ next = "tests-passed"
                 dev.replace(ask, &format!("{ask}returned = \"tell-leader\"\n")),
                 false,
             ),
+            (shipped.to_owned(), true),
             (
                 include_str!("../../../manifests/flows/lead-dev-review.toml").to_owned(),
-                false,
+                true,
             ),
         ];
         for (text, goes_on) in ways {
@@ -2295,6 +2320,7 @@ next = "tests-passed"
             late: 0,
             reviewer: TaskFact::Reported,
             person: TaskFact::ReviewAccepted,
+            returns: 0,
         };
         for text in shipped {
             let flow = parse(text.as_bytes()).unwrap();
@@ -2355,12 +2381,50 @@ next = "tests-passed"
                     "{name:?}: late for good: {end:?}"
                 );
                 if review_on {
-                    let returned = Way {
-                        person: TaskFact::ReviewReturned,
-                        ..accepted
-                    };
-                    let (end, _) = walk(flow, review_on, returned);
-                    assert_eq!(end, Action::End(EndWhy::Returned), "{name:?}: returned");
+                    // t-17355 (ADR-0125 Amendment E): returned work goes to the developer again with the flow's note, at most twice; each
+                    // time the work comes back through the whole flow (its check and its reviewer too); the third Return blocks it.
+                    let note = Some(RETURNED_NOTE.to_owned());
+                    for returns in 1..=2 {
+                        let (end, noted) = walk_noted(
+                            flow,
+                            review_on,
+                            Way {
+                                returns,
+                                ..accepted
+                            },
+                        );
+                        assert_eq!(
+                            end,
+                            Action::End(EndWhy::Next),
+                            "{name:?}: returned {returns}"
+                        );
+                        assert_eq!(
+                            noted.len(),
+                            gives * (returns + 1),
+                            "{name:?}: returned {returns}: {noted:?}"
+                        );
+                        let again: Vec<_> = noted
+                            .iter()
+                            .skip(gives)
+                            .step_by(gives)
+                            .map(|(_, n)| n.clone())
+                            .collect();
+                        assert_eq!(
+                            again,
+                            vec![note.clone(); returns],
+                            "{name:?}: returned {returns}"
+                        );
+                    }
+                    let (end, noted) = walk_noted(
+                        flow,
+                        review_on,
+                        Way {
+                            returns: 3,
+                            ..accepted
+                        },
+                    );
+                    assert_eq!(end, Action::BlockAndTell, "{name:?}: returned three times");
+                    assert_eq!(noted.len(), gives * 3, "{name:?}: returned three times");
                 }
                 if gives > 1 {
                     let no = Way {

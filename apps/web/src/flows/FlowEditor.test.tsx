@@ -107,7 +107,7 @@ describe('the flow editor (t-6175)', () => {
     mount();
     expect(qa('[data-flow-step]')).toHaveLength(9);
     // The failed tests' loop is drawn in the left gutter.
-    expect(qa('[data-flow-arc]').map((g) => g.dataset.flowArc)).toEqual(['4:if_false:1']);
+    expect(qa('[data-flow-arc]').map((g) => g.dataset.flowArc)).toEqual(['4:if_false:1', '7:returned:1']);
     click(q('[data-flow-edit-step="4"]'));
     expect(q('[data-flow-edit-step="4"]')!.getAttribute('aria-expanded')).toBe('true');
     const failed = q('[data-flow-edit-way="if_false"]')!;
@@ -206,7 +206,7 @@ describe('the flow editor (t-6175)', () => {
     choose(q('[data-flow-edit-way="timeout"] [data-flow-edit-goes]'), '8');
     expect(latest).toContain('seconds = 600\nnext = "tests"\ntimeout = "tell-leader"');
     // A skip forward is drawn on the right.
-    expect(qa('[data-flow-arc]').map((g) => g.dataset.flowArc)).toEqual(['2:timeout:8', '4:if_false:1']);
+    expect(qa('[data-flow-arc]').map((g) => g.dataset.flowArc)).toEqual(['2:timeout:8', '4:if_false:1', '7:returned:1']);
     type(q('[data-flow-edit-way="timeout"] [data-flow-edit-field="seconds"]'), '90');
     expect(latest).toContain('seconds = 90');
     choose(q('[data-flow-edit-way="timeout"] [data-flow-edit-goes]'), '');

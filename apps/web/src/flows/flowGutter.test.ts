@@ -10,7 +10,8 @@ const ok = (e: Edited | ReturnType<typeof readFlow>): Flow => {
   return e.flow;
 };
 // 0 take, 1 give-developer, 2 wait-developer, 3 tests, 4 tests-passed, 5 give-reviewer, 6 wait-reviewer, 7 review, 8 tell-leader
-const TEMPLATE = ok(readFlow(new TextEncoder().encode(LEAD_DEV_REVIEW_TOML)));
+// The shipped file without its `returned` way (t-17355), so that the drawings below add their own.
+const TEMPLATE = ok(readFlow(new TextEncoder().encode(LEAD_DEV_REVIEW_TOML.replace(/returned = [^\n]*\n/, ''))));
 
 describe('flowGutter (t-6175)', () => {
   it('draws only what the list does not say: a loop on the left with its cap, a skip on the right', () => {

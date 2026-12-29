@@ -90,7 +90,7 @@ describe('a card’s run line (t-6005)', () => {
     expect(run.text).toBe('Checking: ' + code);
   });
   it('says that a report handed in waits for the person where the flow waits for the decision (t-15886)', () => {
-    const read = readFlow(new TextEncoder().encode(LEAD_DEV_REVIEW_TOML.replace('kind = "ask"\nfor = "review"', 'kind = "wait"\nfor = "review_decided"')));
+    const read = readFlow(new TextEncoder().encode(LEAD_DEV_REVIEW_TOML.replace(/kind = "ask"\nfor = "review"\nreturned = [^\n]*/, 'kind = "wait"\nfor = "review_decided"')));
     if (!read.ok) throw new Error(read.error.code);
     const at = (inReview: boolean) => runPhrase(read.flow, { name: 'f', sha: 'ab', stepId: 'review', loopCount: 0, state: 'waiting' }, B, { inReview });
     expect(at(true)).toMatchObject({ text: 'Waiting for your review', tone: 'needs', icon: 'ask' });

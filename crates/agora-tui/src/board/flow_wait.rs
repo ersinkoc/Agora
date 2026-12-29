@@ -646,8 +646,10 @@ mod tests {
 
     #[test]
     fn a_report_handed_in_waits_for_the_person_where_the_flow_waits_for_the_decision() {
+        // A `wait` has no `returned` way (t-17355): the ready flow's line goes with the question.
+        let returned = TOML.lines().find(|l| l.starts_with("returned = ")).unwrap();
         let decided = TOML.replace(
-            "kind = \"ask\"\nfor = \"review\"",
+            &format!("kind = \"ask\"\nfor = \"review\"\n{returned}"),
             "kind = \"wait\"\nfor = \"review_decided\"",
         );
         assert_ne!(decided, TOML);

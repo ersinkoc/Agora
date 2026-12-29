@@ -38,6 +38,7 @@ if_false = { to = "give-developer", note = "The tests failed. Their output is be
 id = "review"
 kind = "ask"
 for = "review"
+returned = { to = "give-developer", max = 2, note = "The person returned this work. Read the task again: it may have been changed. Say in your report what is different now." }
 next = "tell-leader"
 
 [[steps]]

@@ -36,13 +36,14 @@ export const templateOf = (text: string, templates: readonly FlowTemplate[] = FL
 export function templateWords(): Record<string, string[]> {
   const tests = t('flow-draft-failed');
   const passed = t('flow-draft-reviewed');
+  const returned = t('flow-draft-returned');
   return {
-    'lead-dev-review': [tests, passed],
-    'dev-review': [passed],
-    'dev-tests': [tests, t('flow-draft-tested')],
-    'coverage-review': [t('flow-draft-coverage-failed'), t('flow-draft-covered')],
-    'timed-dev-review': [passed, t('flow-draft-late')],
-    unblock: [t('flow-draft-unblocked')],
+    'lead-dev-review': [tests, returned, passed],
+    'dev-review': [returned, passed],
+    'dev-tests': [tests, returned, t('flow-draft-tested')],
+    'coverage-review': [t('flow-draft-coverage-failed'), returned, t('flow-draft-covered')],
+    'timed-dev-review': [returned, passed, t('flow-draft-late')],
+    unblock: [returned, t('flow-draft-unblocked')],
   };
 }
 

@@ -638,10 +638,16 @@ On a To do card, the details explain a missing label when all known flows taking
 
 | File | Slots | Steps |
 |---|---|---|
-| `lead-dev-review` | developer, reviewer | The template above, with `label = "flow"`. |
+| `lead-dev-review` | developer, reviewer | The template above, with `label = "flow"` and the `returned` way below. |
 | `dev-review` | developer, reviewer | Take → give the developer → wait for the report → give the reviewer → wait → Review → tell the leader. No check. |
 | `dev-tests` | developer | Take → give the developer → wait → check `cargo test` → passed: Review → tell the leader; failed: back to the developer with the output, at most 3 times. |
 | `coverage-review` | developer, reviewer | As `lead-dev-review`, with the check `npx vitest run --coverage --coverage.reporter=text-summary` (900 s) and the metric `{ after = "Lines        :", at_least = 80 }`: the line coverage of Vitest's text summary, which pads each label to 12 characters. |
 | `timed-dev-review` | developer, reviewer | As `dev-review`, but the first wait has `seconds = 7200`: when it runs out the leader is told and the run waits again, at most 3 times; then the card is blocked and the leader told. |
 | `unblock` | developer | Take from `blocked` (the cards an agent gave back) → give the developer → wait → Review → tell the leader. |
+
+t-17355 (ADR-0125 Amendment E): the Review step of every one of these files draws a way for returned work, back to its own give to the
+developer, `returned = { to = "give-developer", max = 2, note = "…" }`. The note tells the developer that the person returned the work, to
+read the task again and to say in the report what is different now; the window puts it in its own language in a new draft. The work then
+comes back through the whole flow (its check and its reviewer too). At a third Return of one run the card is set aside and the leader is
+told once. A flow in force stays as it was signed until its owner sets it up again, and the owner can take the way out in Set up a flow.
 

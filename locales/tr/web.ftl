@@ -5826,6 +5826,7 @@ flow-draft-coverage-failed = Testler başarısız oldu veya satırların %80’i
 flow-draft-covered = Bir görev kapsama denetiminden ve incelemeden geçti.
 flow-draft-late = Bir görev iki saattir sürüyor ve henüz rapor gelmedi.
 flow-draft-unblocked = Geri verilen bir görev tamamlandı ve incelemenizden geçti.
+flow-draft-returned = Kişi bu işi geri gönderdi. Görevi yeniden okuyun: değişmiş olabilir. Raporunuzda şimdi neyin farklı olduğunu söyleyin.
 flow-template-lead-dev-review = Geliştir, test et, incele
 flow-template-lead-dev-review-about = Bir geliştirici görevi yapar, testler geçmelidir, bir inceleyen bakar, sonra siz karar verirsiniz.
 flow-template-dev-review = Geliştir ve incele

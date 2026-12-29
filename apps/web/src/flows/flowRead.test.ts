@@ -14,17 +14,22 @@ const give = '[[steps]]\nid = "give"\nkind = "give"\nslot = "dev"\nnext = "take"
 describe('reading a flow in the window (t-6005)', () => {
   it('reads the shipped template into the steps the window draws', () => {
     const r = read(LEAD_DEV_REVIEW_TOML);
-    expect(r).toEqual({ ok: true, flow: LEAD_DEV_REVIEW });
+    // t-17355 (ADR-0125 Amendment E): the shipped file also sends returned work back to the developer; the demo's flow does not.
+    const returned = { to: 1, note: 'The person returned this work. Read the task again: it may have been changed. Say in your report what is different now.', max: 2 };
+    const steps = LEAD_DEV_REVIEW.steps.map((s) => (s.kind === 'ask' ? { ...s, returned } : s));
+    expect(r).toEqual({ ok: true, flow: { ...LEAD_DEV_REVIEW, steps } });
   });
 
   it('is the same text as docs/specs/flows.md’s template', () => {
     const doc = readFileSync('../../docs/specs/flows.md', 'utf8');
     const block = /`lead-dev-review`:\n\n```toml\n([\s\S]*?)```/.exec(doc)?.[1];
     // The spec's block is the signed fixture's bytes; the window's copy adds the `label = "flow"` line to the take step (t-6990) and
-    // is otherwise the same text.
+    // the `returned` way to its Review step (t-17355), and is otherwise the same text.
     const labelled = 'column = "todo"\nlabel = "flow"\nnext = "give-developer"\n';
+    const returned = 'returned = { to = "give-developer", max = 2, note = "The person returned this work. Read the task again: it may have been changed. Say in your report what is different now." }\n';
     expect(LEAD_DEV_REVIEW_TOML.split(labelled)).toHaveLength(2);
-    expect(block).toBe(LEAD_DEV_REVIEW_TOML.replace(labelled, 'column = "todo"\nnext = "give-developer"\n'));
+    expect(LEAD_DEV_REVIEW_TOML.split(returned)).toHaveLength(2);
+    expect(block).toBe(LEAD_DEV_REVIEW_TOML.replace(labelled, 'column = "todo"\nnext = "give-developer"\n').replace(returned, ''));
   });
 
   it('refuses with the Rust reading’s codes, in its order', () => {
