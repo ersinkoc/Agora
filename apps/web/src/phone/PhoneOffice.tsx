@@ -15,6 +15,8 @@ import type { OfficeState } from '../office/Office';
 import type { PanelSources } from '../layout/panels';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import { PhoneShell } from './PhoneScreen';
+import { MachinesTabs } from '../shell/MachinesTabs';
+import { machinesTabHash } from '../shell/machineItem';
 
 const Office = lazyPart(() => import('../office/Office'));
 
@@ -25,11 +27,12 @@ export function PhoneOffice({ state, onBack, loadHistory, flat = false }: { stat
   const go = useContext(DemoNavigation);
   const [view, chooseView, showView] = useOfficeView('phone', flat);
   const title = t(view === 'map' ? 'map-panel' : 'shell-place-office');
+  const back = t(flat ? 'preview-back' : 'phone-back-more');
   const toAgent = (id: string) => { go(agentHash(id)); };
   return (
-    <PhoneShell label={title} waitForView
+    <PhoneShell label={title} waitForView navigation={flat ? <MachinesTabs current="map" href={machinesTabHash} onSelect={tab => go(machinesTabHash(tab))} /> : undefined}
       top={<>
-        <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back-more')} title={t('phone-back-more')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
+        <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={back} title={back}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <h1 className="phone-title">{title}</h1>
       </>}>
       <div className="phone-office">

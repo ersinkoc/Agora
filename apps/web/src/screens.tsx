@@ -5,9 +5,10 @@ import type { SelfUpdateActions, SelfUpdates } from './components/AgentSelfUpdat
 import { actionBytes as selfUpdateActionBytes, addLine, SELF_UPDATE_CAPABILITY, type SelfUpdateAction, type SelfUpdateFinished, type SelfUpdateLine } from './net/agentSelfUpdate';
 import { type HelperGrant } from './components/HelperGrants';
 import { NetworkView } from './components/NetworkView';
+import { usePhone } from './phone/PhoneFrame';
 import type { PauseActions } from './components/PauseAgents';
 import { machinePartHash, machinesHash } from './net/paletteExtras';
-import { MACHINE_PARTS, MACHINE_PART_KEYS, machineItem, machinesFleetHash, type AllMachinesTab, type MachinePart, type MachinesFleetPage } from './shell/machineItem';
+import { MACHINE_PARTS, MACHINE_PART_KEYS, machineItem, machinesTabHash, type MachinePart, type MachinesFleetPage } from './shell/machineItem';
 import { MachinesTabs } from './shell/MachinesTabs';
 import { FleetJobs } from './components/DeferredMachineJobs';
 import { MachinePlansPage } from './components/DeferredMachinePlans';
@@ -111,17 +112,17 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
   owner?: boolean; confirmAddressFirst?: boolean; restart?: (node: string) => Promise<void>; hubCanPlainRestart?: boolean; focus?: string;
   /** S7c (t-11055): with `focus`, the machine's part the address names (`#/machines/<id>/<part>`), Overview when none. */
   part?: MachinePart; fleetPage?: MachinesFleetPage; onNavigate?: (hash: string) => void; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; backLabel?: string; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; live?: boolean; workspaces?: WorkspaceActions; updates?: UpdateActions }) {
+  const phone = usePhone();
   const selected = machines.find((machine) => machine.id === focus);
   const all = !selected ? machineItem(focus, machines.map(m => m.id)) : undefined;
   const tab = fleetPage ?? (all?.all === 'plans' ? 'plans' : 'health');
   const fleetView = !selected && (fleetPage !== undefined || all?.all === 'plans');
   const visit = (hash: string) => { if (onNavigate) onNavigate(hash); else window.location.hash = hash; };
-  const pageHash = (page: AllMachinesTab) => page === 'health' ? machinesHash() : page === 'jobs' || page === 'updates' ? machinesFleetHash(page) : `#/machines/${page}`;
-  const tabs = !selected && (fleetView || all?.all !== undefined) ? <MachinesTabs current={tab} href={pageHash} onSelect={page => visit(pageHash(page))} /> : null;
+  const tabs = !selected && (fleetView || all?.all !== undefined) ? <MachinesTabs current={tab} href={machinesTabHash} onSelect={page => visit(machinesTabHash(page))} /> : null;
   // An empty list during reconnect is not evidence that the machine has gone. Plans and Map are list addresses too.
   const missing = live && !selected && machineItem(focus).id !== undefined;
   return (
-    <PageFrame wide title={selected ? visible(selected.name) : t('machines-title')}
+    <PageFrame wide title={selected ? visible(selected.name) : t('machines-title')} navigation={phone ? tabs : undefined}
       onBack={selected ? () => { window.location.hash = machinesHash(); } : onBack}
       backLabel={selected ? t('shell-all-machines') : backLabel}>
       {/* S7c (t-11055, ADR-0024 Amendment C): a chosen machine has the window's tabs (Overview, Updates, Permissions, Settings last),
@@ -139,11 +140,11 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
       {selected && <DetailTabs label={t('machine-tabs', { name: visible(selected.name) })} current={part}
         tabs={MACHINE_PARTS.map((p) => ({ id: p, label: t(MACHINE_PART_KEYS[p]), settings: p === 'settings', href: machinePartHash(selected.id, p) }))}
         attrs={(p) => ({ 'data-machine-part': p })} />}
-      {!fleetView && tabs}
+      {!phone && !fleetView && tabs}
       <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} part={selected ? part : undefined} pairing={pairing} owner={owner} confirmAddressFirst={confirmAddressFirst} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} hubCanPlainRestart={hubCanPlainRestart} agentUpdates={agentUpdates} pauses={pauses}
         fleetLines={fleetView} list={fleetView ? { updates: tab === 'updates', openMachine: (id, page) => visit(machinePartHash(id, page)),
           head: (fleetAction, addAction) => <div className="machine-fleet-page__actions">{tab !== 'updates' && fleetAction}{addAction}</div>,
-          body: (_, updatesBody, now = 0) => <>{tabs}<div className="machine-fleet-page__body" data-machines-tab={tab}>
+          body: (_, updatesBody, now = 0) => <>{!phone && tabs}<div className="machine-fleet-page__body" data-machines-tab={tab}>
             {tab === 'jobs' ? <FleetJobs machines={machines} agents={agents} now={now} live={live !== false} onOpenMachine={id => visit(machinesHash(id))} />
               : tab === 'updates' ? updatesBody : <MachinePlansPage fleet={agents} machines={machines} />}
           </div></>,

@@ -18,7 +18,7 @@ import { activityText } from '../net/activityText';
 
 export type Resolve = (approval: ApprovalModel, approved: boolean, choice?: StartChoice, always?: boolean) => unknown;
 
-export function PhoneShell({ focusScroll = false, top, bottom, dock, children, label, waitForView }: { focusScroll?: boolean; waitForView?: boolean; top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string }) {
+export function PhoneShell({ focusScroll = false, top, bottom, dock, children, label, waitForView, navigation }: { focusScroll?: boolean; waitForView?: boolean; top: ReactNode; bottom?: ReactNode; dock?: ReactNode; children: ReactNode; label: string; navigation?: ReactNode }) {
   const focus = useScrollFocus<HTMLElement>(focusScroll);
   const initial = useContext(InitialConnection);
   const inPlaces = useContext(InPhonePlaces);
@@ -26,7 +26,8 @@ export function PhoneShell({ focusScroll = false, top, bottom, dock, children, l
   // Only an agent screen has a dock. It has no place bar and keeps its own footer.
   return (
     <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset } : undefined}>
-      <WindowHeader className="phone__top" data-tip-below="" {...topDrag()}>{top}</WindowHeader>
+      <WindowHeader className={navigation ? 'ide-bar page-frame__phonebar sticky top-0 z-10 border-b' : 'phone__top'} data-tip-below="" {...topDrag()}>{top}</WindowHeader>
+      {navigation && <div className="phone-machine-tabs mx-auto w-full max-w-5xl">{navigation}</div>}
       <div data-phone-update-slot="" />
       <main {...focus} className="phone__main" aria-label={label}>{useContext(PhoneLinkRow)}<PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}

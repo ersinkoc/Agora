@@ -14,6 +14,8 @@ const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPh
 import { meshRelay } from './mesh-relay.mjs';
 import { checkPluginTerminalLink } from './plugin-terminal-link.mjs';
 import { goPlace } from './e2e-frame.mjs';
+import { machineTabsStay } from './machine-tabs-stay.mjs';
+import { machineTabsNotch } from './machine-tabs-notch.mjs';
 
 const list = JSON.parse(readFileSync(join(root, 'scripts/reachable.json'), 'utf8'));
 const only = process.env.REACH_ONLY ?? '';
@@ -133,6 +135,10 @@ try {
         if (viewport) await page.setViewportSize(viewport);
         if (reopen) await sidebar.click();
       }
+    }
+    else if (s.machineTabsStay) {
+      await machineTabsStay({ page, origin, collectPageErrors, errors });
+      await machineTabsNotch({ page, origin, collectPageErrors, errors });
     }
     else if (s.machineFleetNarrow) {
       // Separate signed-in contexts preserve the caller's language, width and screen. The same guard runs under both engines.

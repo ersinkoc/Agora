@@ -487,6 +487,7 @@
     {"id": "phone.machine-fleet.updates", "steps": [{"hash": "#/machines?view=updates"}], "expect": "[data-fleet-updates]"},
     {"id": "phone.machine-fleet.plans", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-fleet-tab=plans]"}], "expect": "[data-usage-all=tab]"},
     {"id": "phone.machine-fleet.all", "steps": [{"hash": "#/machines?view=jobs"}, {"click": "[data-machine-fleet-tab=health]"}], "expect": ".machine-card"},
+    {"id": "phone.machine-fleet.tabs-stay", "steps": [{"hash": "#/machines"}, {"machineTabsStay": true}], "expect": "[data-machine-fleet-tab=health][aria-current=page]", "when": "Both engines: TR320/390, both themes, all five actual tab taps and addresses keep the same top; Map retains all three views and Back"},
     {"id": "phone.machine-fleet.narrow-reload", "steps": [{"hash": "#/machines"}, {"machineFleetNarrow": true}], "expect": "[data-machine-fleet-tab=health][aria-current=page]", "when": "Both browser engines; TR320/390, both themes, direct addresses then reload, long unbroken note, selected tab and real Ended touch"}
   ],
   "machineDemo": [

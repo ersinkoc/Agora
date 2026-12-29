@@ -18,6 +18,8 @@ const ITEM_TABS: readonly string[] = ['health', 'plans', 'map'];
 export type MachinesFleetPage = 'jobs' | 'updates';
 export const machinesFleetPage = (section: string | undefined): MachinesFleetPage | undefined => section === 'jobs' || section === 'updates' ? section : undefined;
 export const machinesFleetHash = (page: MachinesFleetPage) => `#/machines?view=${page}`;
+/** All five fleet destinations, shared by the phone's list pages and its existing flat-map frame. */
+export const machinesTabHash = (page: AllMachinesTab): string => page === 'health' ? '#/machines' : page === 'jobs' || page === 'updates' ? machinesFleetHash(page) : `#/machines/${page}`;
 export const machinesFleetPageOfHash = (hash: string): MachinesFleetPage | undefined => machinesFleetPage(/^#\/machines\?view=(jobs|updates)$/.exec(hash)?.[1]);
 
 export interface MachineAt { id?: string; part: MachinePart; all?: AllMachinesTab }

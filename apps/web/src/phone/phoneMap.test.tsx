@@ -8,6 +8,7 @@ import { setLanguage } from '../i18n';
 import type { OfficeState } from '../office/Office';
 import { OfficeViews, useOfficeView } from '../office/OfficeViews';
 import { PhoneOffice } from './Phone';
+import { DemoNavigation } from '../demoNavigation';
 import { PHONE_FLAT_MAP, PHONE_OFFICE, followHash, phoneScreen, type Trail } from './nav';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,6 +27,21 @@ const state = { fleet: [], machines: [], approvals: [], boards: [], messages: []
 const halves = () => [...host.querySelectorAll('.phone-office [role=radio]')].map((b) => [b.textContent, b.getAttribute('aria-checked')]);
 
 describe("the phone's Map", () => {
+  it('keeps the Machines navigation on its flat address, including the direct fleet pages and existing Office choices', () => {
+    setLanguage('en');
+    const visit = vi.fn();
+    act(() => root.render(<DemoNavigation.Provider value={visit}><PhoneOffice state={state} onBack={() => {}} flat /></DemoNavigation.Provider>));
+    const tabs = [...host.querySelectorAll<HTMLAnchorElement>('[data-machine-fleet-tab]')];
+    expect(tabs.map(tab => tab.dataset.machineFleetTab)).toEqual(['health', 'plans', 'jobs', 'updates', 'map']);
+    expect(tabs.map(tab => tab.getAttribute('href'))).toEqual(['#/machines', '#/machines/plans', '#/machines?view=jobs', '#/machines?view=updates', '#/machines/map']);
+    expect(tabs.find(tab => tab.getAttribute('aria-current') === 'page')?.dataset.machineFleetTab).toBe('map');
+    expect(halves().map(([, on]) => on)).toEqual(['false', 'false', 'true']);
+    expect(host.querySelector('[data-test-flat]')).not.toBeNull();
+    act(() => tabs[2]!.click());
+    expect(visit).toHaveBeenLastCalledWith('#/machines?view=jobs');
+    act(() => root.render(<PhoneOffice state={state} onBack={() => {}} />));
+    expect(host.querySelector('[data-machine-fleet-tab]')).toBeNull();
+  });
   it.each([['en', '3D', 'Map'], ['tr', '3B', 'Harita']])('opens Plan and names the three views (%s)', (lang, office, flat) => {
     setLanguage(lang);
     act(() => root.render(<PhoneOffice state={state} onBack={() => {}} />));

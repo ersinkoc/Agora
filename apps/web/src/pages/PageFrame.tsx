@@ -12,7 +12,7 @@ import { WindowHeader } from '../shell/WindowButtons';
 // `backLabel`: where Back leads when it is not Home (a Settings section on the phone leads back to Settings' list).
 // On a phone the bar is the phone's own (phone.md): Back is an icon a finger can press, named where it leads, and the title has the
 // phone's title size, as on every other phone screen. The window's page links are left out there: More reaches each page.
-export function PageFrame({ title, onBack, backLabel, children, wide, plainTitle }: { title: string; onBack: () => void; backLabel?: string; children: ReactNode; wide?: boolean; plainTitle?: boolean }) {
+export function PageFrame({ title, onBack, backLabel, children, wide, plainTitle, navigation }: { title: string; onBack: () => void; backLabel?: string; children: ReactNode; wide?: boolean; plainTitle?: boolean; navigation?: ReactNode }) {
   const phone = usePhone();
   const placeBar = useContext(InPhonePlaces) && phone;
   const warning = useContext(PhoneLinkRow);
@@ -37,9 +37,10 @@ export function PageFrame({ title, onBack, backLabel, children, wide, plainTitle
           <HeaderLinks />
         </WindowHeader>
       )}
+      {phone && navigation && <div className="phone-machine-tabs mx-auto w-full max-w-5xl">{navigation}</div>}
       {phone && <div data-phone-update-slot="" />}
       {phone && warning}
-      <main className={`mx-auto grid gap-4 px-4 py-6 ${wide ? 'max-w-5xl' : 'max-w-3xl'}`}>{children}</main>
+      <main className={`mx-auto grid gap-4 px-4 ${phone && navigation ? 'pb-6' : 'py-6'} ${wide ? 'max-w-5xl' : 'max-w-3xl'}`}>{children}</main>
     </div>
   );
 }

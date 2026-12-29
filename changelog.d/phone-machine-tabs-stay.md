@@ -1,0 +1,2 @@
+- Keep the five Machines tabs at the same height on a phone, including Map, while retaining the map's view choices and Back.
+- Keep phone page headers below the notch, including standalone Machines, Usage and Settings pages.

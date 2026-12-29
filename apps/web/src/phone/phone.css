@@ -11,6 +11,8 @@ body {
 html:has(.phone) { overflow: hidden; overscroll-behavior: none; }
 html:has(.phone) body { overscroll-behavior: none; }
 .phone__top, .phone__bottom { touch-action: pan-x pinch-zoom; }
+/* Machines' five destinations stand below either phone frame's header, before notices or page actions. */
+.phone-machine-tabs { flex-shrink: 0; min-width: 0; padding: var(--space-6) var(--space-4) var(--space-4); }
 
 .phone {
   position: fixed;
@@ -44,6 +46,8 @@ html:has(.phone) body { overscroll-behavior: none; }
 
 /* Let the notice take its own row below the header. The page and terminal keep the remaining height. */
 .phone:has([data-phone-update-slot]) { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+/* Machines adds one fixed navigation row, leaving the page's scrolling area and bottom bar their original roles. */
+.phone:has(.phone-machine-tabs) { grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
 [data-phone-update-slot] { max-height: 35dvh; overflow-y: auto; }
 [data-phone-update-slot] > .updated-notice { max-width: 100%; }
 
@@ -504,6 +508,8 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   .start-window[data-keyboard] .start-col[data-open] > .start-col__head { min-height: calc(var(--tap) + 1px); }
   [role='menu'] .ide-row { min-height: var(--tap); }
   header.ide-bar { height: auto; min-height: calc(var(--tap) + var(--space-1)); }
+  /* Full-screen phone pages keep every control below the notch, without shortening their original content height. */
+  header.page-frame__phonebar { padding-top: env(safe-area-inset-top); min-height: calc(var(--tap) + var(--space-1) + env(safe-area-inset-top)); }
   header.ide-bar .ide-row { min-height: var(--tap); }
   header.ide-bar .ide-iconbtn { min-width: var(--tap); min-height: var(--tap); }
   .phone button.ide-chip, .phone a.ide-chip,

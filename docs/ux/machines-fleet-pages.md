@@ -3,6 +3,11 @@
 All, Plans, Jobs, Updates and Map share the Machines header. Plans keeps its existing body. A machine's Overview, Updates,
 Permissions and Settings remain available under its own name, with the same actions.
 
+On a phone, all five fleet tabs sit directly under the window header, before notices and the scrolling body. Their top edge stays
+in the same place across All, Plans, Jobs, Updates and Map. The flat map retains its Map/3D/plan choices and Back. Office opened
+from More keeps its existing frame. Desktop placement and each machine's own detail tabs stay as before. Phone page headers include
+the top safe-area inset in both their padding and minimum height, keeping their controls below the notch on short screens too.
+
 Jobs and Updates use the fleet root addresses `#/machines?view=jobs` and `#/machines?view=updates`. They round-trip through the
 window's section field, with no machine item. Valid machine IDs such as `jobs` and `updates` keep their published machine paths;
 legacy Plans and Map addresses retain their existing handling. Enrolled node IDs contain only letters, digits, dot, underscore and
@@ -46,7 +51,7 @@ described as up to date.
 | All machines: update agents | Same header action on All; the existing action is placed in Updates' agent-program section there |
 | Machine Overview: jobs, Cancel and Output | Still there; the fleet Jobs page reuses the same row and handlers |
 | Machine Updates: version, updater, pause, restart and cleanup | Still on the machine's own page; the fleet page links to it |
-| Release and setup notices above All tabs | Remain under the header and retain their existing commands and actions |
+| Release and setup notices above All tabs | Retain their existing commands and actions; on phone the fleet tabs precede these notices |
 | Plans second and Map third in All's tab strip | Plans stays second; Jobs and Updates precede Map, now fifth; existing bodies and routes remain |
 | Machine Settings: colour dot | Same choice and visible dot, at least 24 × 24 press area with a fine pointer; existing 44 × 44 coarse target |
 | Phone Machines: cards and each machine's own tabs | Remain; the fleet tabs add Jobs, Updates and the existing Plans body; Map keeps its flat-map route |
