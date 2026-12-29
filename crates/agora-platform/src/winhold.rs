@@ -285,10 +285,20 @@ impl Drop for JobHandle {
 
 /// A kill-on-close job with nothing else set, with `process` in it.
 pub(crate) fn kill_on_close_job(process: HANDLE) -> io::Result<JobHandle> {
+    use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+    let job = new_kill_on_close_job()?;
+    // SAFETY: both handles are live.
+    if unsafe { AssignProcessToJobObject(job.0, process) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(job)
+}
+
+/// Empty so a process can join at creation through the job-list attribute.
+pub(crate) fn new_kill_on_close_job() -> io::Result<JobHandle> {
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     // SAFETY: plain call.
     let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -307,7 +317,6 @@ pub(crate) fn kill_on_close_job(process: HANDLE) -> io::Result<JobHandle> {
             (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
             std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
         ) != 0
-            && AssignProcessToJobObject(job.0, process) != 0
     };
     if !ok {
         return Err(io::Error::last_os_error());

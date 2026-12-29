@@ -44,6 +44,9 @@ use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED
 
 pub(crate) const NULL_DEVICE: &str = "NUL";
 
+#[cfg(test)]
+pub(crate) use tests::after_create;
+
 /// Keep std's command-line, environment and pipe handling while placing the helper in its job before it can create children.
 /// ADR-0197 (t-11956): `limits` (a job's priority and memory cap) are set on the job while the child is still suspended.
 pub(crate) fn spawn_bounded_child(
@@ -3546,6 +3549,92 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
     use std::io::{Read, Write};
+
+    // Only the helper's test thread pauses here. A broken handshake lets normal
+    // startup and cleanup finish rather than abandoning a suspended child.
+    thread_local! {
+        static EXIT_AT_CREATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(crate) fn after_create(pid: u32) {
+        if EXIT_AT_CREATE.get() {
+            println!("\ncreated:{pid}");
+            let mut answer = [0];
+            if std::io::stdout().flush().is_ok()
+                && std::io::stdin().read_exact(&mut answer).is_ok()
+                && answer == [1]
+            {
+                std::process::exit(73);
+            }
+        }
+    }
+
+    /// t-17218: stop the launcher immediately after creation, before it can
+    /// assign or resume the process. A deadline in that launcher cannot help.
+    #[test]
+    fn a_git_reader_dies_if_its_launcher_exits_at_creation() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        };
+
+        const HELPER: &str = "AGORA_TEST_GIT_READER_AT_CREATE";
+        if std::env::var_os(HELPER).is_some() {
+            EXIT_AT_CREATE.set(true);
+            let mut git = crate::git_command();
+            git.arg("--version")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            let (mut child, _tree) = crate::spawn_git_reader(&mut git, true).unwrap();
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("launcher never received the exit signal");
+        }
+
+        let mut launcher = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "windows::tests::a_git_reader_dies_if_its_launcher_exits_at_creation",
+                "--nocapture",
+            ])
+            .env(HELPER, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut output = std::io::BufReader::new(launcher.stdout.take().unwrap());
+        let pid = loop {
+            let mut line = String::new();
+            assert_ne!(output.read_line(&mut line).unwrap(), 0, "missing child");
+            if let Some(pid) = line.trim().strip_prefix("created:") {
+                break pid.parse::<u32>().unwrap();
+            }
+        };
+        // SAFETY: the launcher still owns this exact child and is waiting for us.
+        // Keep the handle across its exit. Never look up or kill a reused PID.
+        let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
+        assert!(!handle.is_null(), "{}", std::io::Error::last_os_error());
+        let git = Handle(handle);
+        let sent = launcher.stdin.take().unwrap().write_all(&[1]);
+        let status = launcher.wait();
+        // SAFETY: the owned process handle has wait and terminate rights. Clean
+        // up even on the failing version before reporting any assertion.
+        let ended = unsafe {
+            let result = WaitForSingleObject(git.0, 5000);
+            if result != WAIT_OBJECT_0 {
+                assert_ne!(TerminateProcess(git.0, 1), 0);
+                assert_eq!(WaitForSingleObject(git.0, 5000), WAIT_OBJECT_0);
+            }
+            result
+        };
+        sent.unwrap();
+        assert_eq!(status.unwrap().code(), Some(73));
+        assert_eq!(
+            ended, WAIT_OBJECT_0,
+            "Git survived the launcher at creation"
+        );
+    }
 
     #[test]
     fn hook_settings_handles_pin_the_leaf_and_ancestors() {

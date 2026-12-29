@@ -554,22 +554,16 @@ pub(crate) fn spawn_detached_strict(
     spawn_detached_with(cmd, log, false)
 }
 
-/// The body of [`spawn_detached`] and [`spawn_detached_strict`]: `fallback` says whether a refused breakaway starts the process inside
-/// the job instead.
-///
-/// A known limit (t-582 W5): the two files stay inheritable for the one `CreateProcessW` call, and a child the standard library starts on
-/// another thread in that moment inherits the log too (with detached starts back to back about 90 % did, `w5_inheritable_window`). Only
-/// one lock around every start, or a broker parent, would close it: worth it only if Agora starts processes from many threads at once.
-fn spawn_detached_with(
-    cmd: &std::process::Command,
-    log: &std::fs::File,
-    fallback: bool,
-) -> io::Result<crate::Detached> {
-    use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::AsRawHandle;
-    use std::ptr::{null, null_mut};
+pub(crate) struct CommandParts {
+    pub(crate) cmdline: Vec<u16>,
+    pub(crate) program: Vec<u16>,
+    pub(crate) env: Vec<u16>,
+    pub(crate) cwd: Option<Vec<u16>>,
+}
 
+/// The detached launcher and the timed Git reader both inherit the environment with explicit changes.
+pub(crate) fn command_parts(cmd: &std::process::Command) -> io::Result<CommandParts> {
+    use std::os::windows::ffi::OsStrExt;
     let text = |s: &std::ffi::OsStr| {
         s.to_str()
             .map(crate::conpty::quote_arg)
@@ -579,7 +573,7 @@ fn spawn_detached_with(
     for a in cmd.get_args() {
         line.push(text(a)?);
     }
-    let mut cmdline: Vec<u16> = line
+    let cmdline: Vec<u16> = line
         .join(" ")
         .encode_utf16()
         .chain(std::iter::once(0))
@@ -615,6 +609,36 @@ fn spawn_detached_with(
             .chain(std::iter::once(0))
             .collect()
     });
+
+    Ok(CommandParts {
+        cmdline,
+        program,
+        env,
+        cwd,
+    })
+}
+
+/// The body of [`spawn_detached`] and [`spawn_detached_strict`]: `fallback` says whether a refused breakaway starts the process inside
+/// the job instead.
+///
+/// A known limit (t-582 W5): the two files stay inheritable for the one `CreateProcessW` call, and a child the standard library starts on
+/// another thread in that moment inherits the log too (with detached starts back to back about 90 % did, `w5_inheritable_window`). Only
+/// one lock around every start, or a broker parent, would close it: worth it only if Agora starts processes from many threads at once.
+fn spawn_detached_with(
+    cmd: &std::process::Command,
+    log: &std::fs::File,
+    fallback: bool,
+) -> io::Result<crate::Detached> {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::{null, null_mut};
+
+    let CommandParts {
+        mut cmdline,
+        program,
+        env,
+        cwd,
+    } = command_parts(cmd)?;
 
     // The two handles the child gets, made inheritable (only they are listed, so nothing else of ours goes with them).
     let nul = std::fs::OpenOptions::new().read(true).open("NUL")?;

@@ -1158,14 +1158,14 @@ impl GitCommand {
         Ok(output)
     }
 
-    fn spawn_piped(&mut self) -> Result<std::process::Child, GitError> {
+    fn spawn_piped(&mut self) -> Result<agora_platform::GitReader, GitError> {
         self.spawn_reader(None).map(|(child, _)| child)
     }
 
     fn spawn_reader(
         &mut self,
         until: Option<std::time::Instant>,
-    ) -> Result<(std::process::Child, Option<agora_platform::ChildTree>), GitError> {
+    ) -> Result<(agora_platform::GitReader, Option<agora_platform::ChildTree>), GitError> {
         self.verify()?;
         #[cfg(test)]
         GIT_STARTS.with(|n| n.set(n.get() + 1));
@@ -2559,7 +2559,7 @@ pub(crate) const WINDOW_GIT_TIME: std::time::Duration = std::time::Duration::fro
 /// Git for Windows can start the real Git with the same output pipe even with all those helpers
 /// disabled. At the deadline end its job before joining the reader.
 fn read_capped(
-    child: &mut std::process::Child,
+    child: &mut agora_platform::GitReader,
     tree: Option<&agora_platform::ChildTree>,
     cap: u64,
     until: Option<std::time::Instant>,
@@ -2605,7 +2605,7 @@ fn read_capped(
 /// Reads at most `cap` bytes of `child`'s output (stopped at `until` when one is given), stops it if the cap or the time cut that
 /// output, and waits for it: the output, whether the time cut it, and how the process ended.
 fn finish_capped(
-    child: &mut std::process::Child,
+    child: &mut agora_platform::GitReader,
     tree: Option<&agora_platform::ChildTree>,
     cap: u64,
     until: Option<std::time::Instant>,

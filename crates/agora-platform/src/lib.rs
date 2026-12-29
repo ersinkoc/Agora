@@ -49,6 +49,8 @@ mod winconfine;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
+mod wingit;
+#[cfg(windows)]
 mod winhold;
 #[cfg(windows)]
 mod winjob;
@@ -5569,16 +5571,30 @@ pub fn git_command() -> std::process::Command {
     cmd
 }
 
+/// A Git process whose stdout is read separately from its exit status.
+#[cfg(windows)]
+pub use wingit::GitReader;
+#[cfg(not(windows))]
+pub type GitReader = std::process::Child;
+
 /// Git for Windows can forward a command to another executable that inherits the output pipe.
-/// Keep the returned job through the wait: on timeout end it before joining the reader, and on
-/// a byte cap dropping it ends any remaining writers. Keep Unix terminal process groups unchanged.
+/// Timed Windows reads require the bare `git` from [`git_command`]. They replace stdio with
+/// NUL stdin (never prompt), piped stdout and NUL stderr. Keep the
+/// job through the wait. Unix and untimed readers use the standard library as before.
 pub fn spawn_git_reader(
     cmd: &mut std::process::Command,
     timed: bool,
-) -> io::Result<(std::process::Child, Option<ChildTree>)> {
-    if cfg!(windows) && timed {
-        spawn_bounded_child(cmd).map(|(child, tree)| (child, Some(tree)))
-    } else {
+) -> io::Result<(GitReader, Option<ChildTree>)> {
+    #[cfg(windows)]
+    {
+        if timed {
+            return wingit::spawn(cmd);
+        }
+        cmd.spawn().map(|child| (GitReader::from(child), None))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = timed;
         cmd.spawn().map(|child| (child, None))
     }
 }

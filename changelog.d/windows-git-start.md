@@ -1,0 +1,1 @@
+- On Windows, a check for changes could leave Git suspended in the background if the process starting it closed at just the wrong moment. Git now closes with that process.

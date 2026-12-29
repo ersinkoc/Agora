@@ -168,6 +168,31 @@ pub(crate) fn start_suspended(
     cwd: Option<&[u16]>,
     stdio: KeptStdio,
 ) -> io::Result<Suspended> {
+    start_in_job(
+        StartAs::Token(token),
+        job.handle.0,
+        command_line,
+        environment,
+        cwd,
+        stdio,
+    )
+}
+
+pub(crate) enum StartAs<'a> {
+    Token(HANDLE),
+    Caller(&'a [u16]),
+}
+
+/// Both starts use the same job list, explicit handle list and suspended launch.
+/// The caller keeps the job alive until the returned process is resumed or dropped.
+pub(crate) fn start_in_job(
+    identity: StartAs<'_>,
+    job: HANDLE,
+    command_line: &mut [u16],
+    environment: &[u16],
+    cwd: Option<&[u16]>,
+    stdio: KeptStdio,
+) -> io::Result<Suspended> {
     let inherited: Vec<HANDLE> = match stdio {
         KeptStdio::Console(_) => Vec::new(),
         KeptStdio::Pipes {
@@ -205,7 +230,7 @@ pub(crate) fn start_suspended(
     if unsafe { InitializeProcThreadAttributeList(list, attributes as u32, 0, &mut size) } == 0 {
         return Err(last_error());
     }
-    let jobs = [job.handle.0];
+    let jobs = [job];
     let created = (|| {
         // SAFETY: the attribute values live until the process is created below.
         let mut ok = unsafe {
@@ -276,29 +301,46 @@ pub(crate) fn start_suspended(
         };
         // SAFETY: an all-zero PROCESS_INFORMATION is a valid out-buffer.
         let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: every pointer is valid for the call; `command_line` is mutable as the API requires.
+        let flags = EXTENDED_STARTUPINFO_PRESENT
+            | CREATE_UNICODE_ENVIRONMENT
+            | CREATE_SUSPENDED
+            | if matches!(stdio, KeptStdio::Pipes { .. }) {
+                windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
+            } else {
+                0
+            };
+        let inherit = i32::from(!inherited.is_empty());
+        let cwd = cwd.map_or(null(), <[u16]>::as_ptr);
+        // SAFETY: the buffers and attribute list live through either call. The kept
+        // agent always uses its supplied token. Git uses a resolved executable.
         let made = unsafe {
-            CreateProcessAsUserW(
-                token,
-                null(),
-                command_line.as_mut_ptr(),
-                null(),
-                null(),
-                i32::from(!inherited.is_empty()),
-                EXTENDED_STARTUPINFO_PRESENT
-                    | CREATE_UNICODE_ENVIRONMENT
-                    | CREATE_SUSPENDED
-                    // A console program on pipes never opens a window, as the holder's other programs on pipes.
-                    | if matches!(stdio, KeptStdio::Pipes { .. }) {
-                        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW
-                    } else {
-                        0
-                    },
-                environment.as_ptr().cast(),
-                cwd.map_or(null(), <[u16]>::as_ptr),
-                &si.StartupInfo,
-                &mut pi,
-            )
+            match identity {
+                StartAs::Token(token) => CreateProcessAsUserW(
+                    token,
+                    null(),
+                    command_line.as_mut_ptr(),
+                    null(),
+                    null(),
+                    inherit,
+                    flags,
+                    environment.as_ptr().cast(),
+                    cwd,
+                    &si.StartupInfo,
+                    &mut pi,
+                ),
+                StartAs::Caller(exe) => windows_sys::Win32::System::Threading::CreateProcessW(
+                    exe.as_ptr(),
+                    command_line.as_mut_ptr(),
+                    null(),
+                    null(),
+                    inherit,
+                    flags,
+                    environment.as_ptr().cast(),
+                    cwd,
+                    &si.StartupInfo,
+                    &mut pi,
+                ),
+            }
         };
         if made == 0 {
             return Err(last_error());
@@ -307,7 +349,7 @@ pub(crate) fn start_suspended(
             process: Handle(pi.hProcess),
             thread: Handle(pi.hThread),
             pid: pi.dwProcessId,
-            job: job.handle.0,
+            job,
             resumed: false,
         })
     })();
