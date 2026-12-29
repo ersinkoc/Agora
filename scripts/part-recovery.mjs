@@ -76,7 +76,9 @@ export async function partRecovery({ page, origin, collectPageErrors, errors }) 
       if (mode === 'online') await context.setOffline(true);
       await press(probe.locator('[data-machine-fleet-tab=jobs]'), width, mode, 'open Jobs');
       const unavailable = probe.locator('[data-part-unavailable]'); await unavailable.waitFor({ timeout: 15000 });
-      if (!(await unavailable.innerText()).includes('Cannot reach your Agora. Retrying…')) throw Error(`${width} ${mode}: wrong connection words`);
+      // The part first says it could not load; the connection's own words follow once the window has asked the server.
+      await unavailable.filter({ hasText: 'Cannot reach your Agora. Retrying…' }).waitFor({ timeout: 15000 })
+        .catch(async () => { throw Error(`${width} ${mode}: wrong connection words: ${await unavailable.innerText().catch(() => 'the part is gone')}`); });
       if (await probe.locator('[data-part-updated], [data-updated-notice]').count()) throw Error(`${width} ${mode}: network failure claimed an update`);
       if (mode === 'online') await context.setOffline(false);
       else { blocked = false; await press(unavailable.getByRole('button', { name: 'Retry now', exact: true }), width, mode, 'Retry now'); }
