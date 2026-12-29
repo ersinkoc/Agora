@@ -3332,8 +3332,16 @@ fn work_a_check_sent_back_is_given_again_when_its_prompt_never_arrived() {
         "{HOLD}tests\"\n\n[[steps]]\nid = \"fix\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"fixed\"\n\n\
          [[steps]]\nid = \"fixed\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tests\"\n\n{checked}"
     );
-    for why in [Refused, Expired, FlowStopped] {
-        let (mut s, card, check) = checking_with(&format!("sent-back-{why:?}"), &rest);
+    // t-16992: also when the hub starts again after the give, and so no longer holds what it gave.
+    for (why, restart) in [
+        (Refused, false),
+        (Expired, false),
+        (FlowStopped, false),
+        (Expired, true),
+        (FlowStopped, true),
+    ] {
+        let tag = format!("sent-back-{why:?}-{restart}");
+        let (mut s, card, check) = checking_with(&tag, &rest);
         s.hub.check_came_back(&check);
         let failed = Checked::Ran {
             outcome: false,
@@ -3353,14 +3361,19 @@ fn work_a_check_sent_back_is_given_again_when_its_prompt_never_arrived() {
             (d.dispatch_ref.clone(), before)
         };
         let (reference, before) = claim_it(&mut s);
+        if restart {
+            again(&mut s, None);
+        }
         let claim = claim_of(&s, &card);
         assert!(done(&given_back_untyped(&s, &card, claim, why)));
         let answer = match why {
             Refused => GiveAnswer::Wait,
             _ => GiveAnswer::Done,
         };
-        s.hub
-            .flow_give_answered("p", &reference, &before, answer, s.now + 5_000);
+        if !restart {
+            s.hub
+                .flow_give_answered("p", &reference, &before, answer, s.now + 5_000);
+        }
         s.now += 20_000;
         if why == FlowStopped {
             s.enable().unwrap();

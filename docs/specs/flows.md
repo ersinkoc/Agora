@@ -266,7 +266,9 @@ note.
   back at the first wait the give is made again with the run's counts kept, and at a later wait the card is read as given back.
 - Work that was sent back to a give stays sent back when that give is made again (F519188): the open card is not read as the person's Return,
   and the loop it came back along is not counted a second time.
-- A shared give made again carries the note of the one that never reached its agent, unless the hub started again in between.
+- A give made again carries the note of the one that never reached its agent, also when the flow was enabled again or the hub started again
+  in between (t-16992): it is read from the last edge that led to the give. When the work had also come back there along an edge without a
+  note, nothing is said, since the run does not keep which of the two was the last.
 - **On a machine's own board** a give taken back because its agent began to act without asking (t-16050) puts the run at that give again, in
   one commit with the open card: the flow gives it to another agent of the slot, or with none pauses there (refused) until the owner enables
   the flow again. When that happens right at the claim it is counted as a give lost to a restart is, and after the last one the card is

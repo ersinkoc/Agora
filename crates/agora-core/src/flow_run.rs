@@ -360,6 +360,62 @@ impl RunState {
         }
     }
 
+    /// Whether the run took the back edge `key` ([`Kind::edges`]) of step `from`.
+    fn took(&self, from: usize, key: &str) -> bool {
+        let key = match key {
+            "next" => EdgeKey::Next,
+            "given_back" => EdgeKey::GivenBack,
+            "timeout" => EdgeKey::Timeout,
+            "if_true" => EdgeKey::IfTrue,
+            "if_false" => EdgeKey::IfFalse,
+            "returned" => EdgeKey::Returned,
+            _ => return false,
+        };
+        self.loops.contains_key(&(from, key))
+    }
+
+    /// The run stands at a give made before, whose note [`Runner::complete`] took: the note goes back, so that the agent reads why it has
+    /// the work again (t-16992). It is the last one an edge left, read from the flow: that edge leads to this give. Nothing is carried
+    /// when work was also sent back here along an edge that says nothing, since the run does not keep which of them was the last.
+    fn carry_again(&mut self, flow: &Flow) {
+        if self.carried.is_some() {
+            return;
+        }
+        // Not through a check: its branch leads on along an edge of its own.
+        let here = |to: usize| {
+            reach(flow, [to], |_, kind, _, _| {
+                matches!(
+                    kind,
+                    Kind::Branch { .. } | Kind::Move { .. } | Kind::Message { .. }
+                )
+            })
+            .get(self.step)
+            .is_some_and(|seen| *seen)
+        };
+        let mut tail = None;
+        for (from, step) in flow.steps.iter().enumerate() {
+            for (key, edge) in step.kind.edges() {
+                let back = edge.to <= from;
+                if (back && !self.took(from, &key)) || !here(edge.to) {
+                    continue;
+                }
+                let says = edge.note.is_some() || edge.tail;
+                if says && edge.note == self.last_note {
+                    tail = Some(tail.unwrap_or(false) || edge.tail);
+                } else if back && !says && !matches!(step.kind, Kind::Check(_)) {
+                    return;
+                }
+            }
+        }
+        if let Some(tail) = tail {
+            let note = Note {
+                text: self.last_note.clone(),
+                tail: self.tail.clone().filter(|_| tail),
+            };
+            self.carried = (note.text.is_some() || note.tail.is_some()).then_some(note);
+        }
+    }
+
     /// [`Runner::lost`], for a writer that reads its runs back before it has the flow at hand.
     pub fn lose_check(&mut self) {
         self.end_check(Pause::CheckLost);
@@ -565,6 +621,7 @@ pub fn give_again(flow: &Flow, run: &mut RunState) -> bool {
     if matches!(run.phase, Phase::Given { .. }) && run.given_to == Holder::Task {
         run.phase = Phase::At;
         run.stand_before_task_give();
+        run.carry_again(flow);
         return true;
     }
     if !matches!(run.phase, Phase::Waiting { .. })
@@ -580,6 +637,7 @@ pub fn give_again(flow: &Flow, run: &mut RunState) -> bool {
     run.step = give;
     run.phase = Phase::At;
     run.stand_before_task_give();
+    run.carry_again(flow);
     true
 }
 
@@ -3426,7 +3484,7 @@ next = "tests-passed"
 id = "tests-passed"
 kind = "branch"
 if_true = "take"
-if_false = { to = "give-fix", max = 3 }
+if_false = { to = "give-fix", max = 3, note = "The check failed.", tail = true }
 "#,
         )
         .unwrap();
@@ -3442,15 +3500,23 @@ if_false = { to = "give-fix", max = 3 }
             Action::Check { .. }
         ));
         r.complete(&mut run, Done::CheckSent { run_id: [7; 16] }, &mut used, 3);
-        assert!(r.check_result(&mut run, [7; 16], false, None, &mut used));
+        assert!(r.check_result(&mut run, [7; 16], false, Some("2 failed".into()), &mut used));
+        let note = Note {
+            text: Some("The check failed.".into()),
+            tail: Some("2 failed".into()),
+        };
         assert_eq!(
             r.advance(&mut run, task(TaskFact::Reported), &mut used, 4),
-            give("developer", GiveTarget::Task { reopen: true }, None)
+            give(
+                "developer",
+                GiveTarget::Task { reopen: true },
+                Some(note.clone())
+            )
         );
         r.complete(&mut run, done_given(Holder::Task), &mut used, 4);
         let undelivered = {
             let mut run = run.clone();
-            assert!(run.undelivered(&flow, fix, false, false));
+            assert!(run.undelivered(&flow, fix, true, true));
             run
         };
         let enabled_at_give = {
@@ -3474,7 +3540,12 @@ if_false = { to = "give-fix", max = 3 }
             for fact in [TaskFact::Open, TaskFact::GivenBack] {
                 let mut run = run.clone();
                 let action = r.advance(&mut run, task(fact), &mut used.clone(), 6);
-                if action != give("developer", GiveTarget::Task { reopen: false }, None)
+                if action
+                    != give(
+                        "developer",
+                        GiveTarget::Task { reopen: false },
+                        Some(note.clone()),
+                    )
                     || run.step != fix
                 {
                     wrong.push(format!("{way}, {fact:?}: {action:?}"));
@@ -3482,5 +3553,74 @@ if_false = { to = "give-fix", max = 3 }
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// t-16992: a give made again says only what its own last edge said: nothing at the first give, and nothing when the work also came back
+    /// along an edge without a note, which may have been the last one.
+    #[test]
+    fn a_give_made_again_never_says_what_another_edge_said() {
+        let flow = parse(
+            br#"format = 1
+name = "two-ways"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+next = "give"
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "developer"
+next = "wait"
+
+[[steps]]
+id = "wait"
+kind = "wait"
+for = "reported"
+next = "tests"
+given_back = { to = "give", max = 2 }
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["true"]
+next = "passed"
+
+[[steps]]
+id = "passed"
+kind = "branch"
+if_true = "take"
+if_false = { to = "give", max = 3, note = "The check failed." }
+"#,
+        )
+        .unwrap();
+        let r = runner(&flow);
+        let mut used = FlowUse::default();
+        let mut run = r.start(&mut used);
+        let given = |run: &mut RunState, used: &mut FlowUse, fact| {
+            r.advance(run, task(fact), used, 1);
+            r.complete(run, done_given(Holder::Task), used, 1);
+            r.advance(run, task(TaskFact::Held), used, 1);
+            let mut again = run.clone();
+            assert!(give_again(&flow, &mut again));
+            again.carried.and_then(|n| n.text)
+        };
+        assert_eq!(given(&mut run, &mut used, TaskFact::Open), None, "first");
+        r.advance(&mut run, task(TaskFact::Reported), &mut used, 2);
+        r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, 2);
+        assert!(r.check_result(&mut run, ID, false, None, &mut used));
+        assert_eq!(
+            given(&mut run, &mut used, TaskFact::Reported).as_deref(),
+            Some("The check failed.")
+        );
+        r.advance(&mut run, task(TaskFact::GivenBack), &mut used, 3);
+        assert_eq!(
+            given(&mut run, &mut used, TaskFact::GivenBack),
+            None,
+            "given back since"
+        );
     }
 }

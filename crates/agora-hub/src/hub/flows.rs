@@ -3312,9 +3312,10 @@ impl Hub {
                 if !agora_core::flow_run::give_again(&read.flow, run) {
                     return None;
                 }
-                run.carried = gave
-                    .filter(|gave| gave.after.step == run.step)
-                    .and_then(|gave| gave.note);
+                // After a restart the hub no longer holds what it gave: `give_again` read the note from the run.
+                if let Some(gave) = gave.filter(|gave| gave.after.step == run.step) {
+                    run.carried = gave.note;
+                }
             }
         }
         let paused = why == FlowStopped && now_ms < kept.expires_at_ms;
