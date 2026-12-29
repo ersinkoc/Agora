@@ -59,7 +59,7 @@ export async function machineTabsStay({ page, origin, collectPageErrors, errors,
       await probe.route(atRoot, changedResponse);
       try {
         await probe.evaluate(() => window.dispatchEvent(Object.assign(new Event('vite:preloadError', { cancelable: true }), { payload: new Error('Unable to preload CSS for /assets/reachable-window.css') })));
-        await probe.locator('[data-phone-update-slot] [data-updated-reload]').waitFor();
+        await probe.locator('.window-notices--phone [data-updated-reload]').waitFor();
       } finally { await probe.unroute(atRoot, changedResponse); }
       await measure('map', 'notice');
       const main = await probe.locator('.phone__main').boundingBox();

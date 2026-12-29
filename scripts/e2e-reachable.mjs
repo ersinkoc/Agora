@@ -18,6 +18,7 @@ import { partRecovery } from './part-recovery.mjs';
 import { showUpdatedNotice } from './update-notice-fixture.mjs';
 import { machineTabsStay } from './machine-tabs-stay.mjs';
 import { machineTabsNotch } from './machine-tabs-notch.mjs';
+import { phoneShortNotices } from './phone-short-notices.mjs';
 
 const list = JSON.parse(readFileSync(join(root, 'scripts/reachable.json'), 'utf8'));
 const only = process.env.REACH_ONLY ?? '';
@@ -138,6 +139,7 @@ try {
         if (reopen) await sidebar.click();
       }
     }
+    else if (s.phoneShortNotices) await phoneShortNotices({ page, origin, collectPageErrors, errors });
     else if (s.machineTabsStay) {
       await machineTabsStay({ page, origin, collectPageErrors, errors });
       await machineTabsNotch({ page, origin, collectPageErrors, errors });

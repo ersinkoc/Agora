@@ -13,6 +13,16 @@ The page itself never moves: only lists scroll, so a finger on the top or the bo
 back. Text fields are 16 px or more on a touch screen, because iOS zooms the page in on a smaller one and leaves it there; the page's own
 pinch zoom stays on.
 
+Short window notices (copy or paste refused, saved files, an update and release news) share one scrollable area at the bottom of the
+visible frame, above its bar or dock. A conversation reserves it above its composer. The area uses at most 35% of the visible frame;
+it reduces the content's space at its bottom and leaves the title, tabs and first actions in place. The notice stays above a touch
+keyboard and clear of the bottom safe area even on a page without a bar. Its DOM stays at the window root, so selected copy text and
+the keyboard focus survive page and frame changes. A screen whose lazy part has not provided a frame keeps the visible window notice
+until a frame attaches. Notice arrival, removal, resizing and dock changes restart the request buttons' 600 ms dwell before the reserved
+space changes; answers already going keep their holds. A chat at its newest message keeps following it through these changes; a reader
+who scrolled up stays there. Standalone phone pages use the same fixed frame and scroll their main content, keeping their header on screen.
+Their last 32 page positions stay in this window's phone-frame UI state, so Back returns to the previous reading position; nothing is written to storage.
+
 Each phone page shows the initial connection state below its title. Like the desktop window, it waits for the
 first snapshot before reporting counts, missing agents, clean folders or empty lists of requests, projects,
 machines and messages. Local clipboard history and settings stay available. After the first snapshot, a lost connection

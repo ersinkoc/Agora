@@ -1,7 +1,7 @@
 // The phone's frame: what the window needs of the phone at any width (whether it is as narrow as one, the frame around its places, the
 // bar and the way to More). The phone's screens themselves (Phone.tsx) are a part of their own (DeferredPhone.tsx, t-15604): nothing here
 // may import them.
-import { createContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { Icon, type IconName } from '../components/Icon';
 import { Button } from '../components/kit';
@@ -10,6 +10,7 @@ import { IS_MAC } from '../keys/strokes';
 import { useMoreNews } from './moreNews';
 import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_QUERY, openedMoreFrom } from './nav';
 import './phone.css';
+import { PhoneNoticeSpace } from '../components/phoneNoticeContext';
 
 const subscribePhone = (cb: () => void) => { const m = typeof window !== 'undefined' ? window.matchMedia?.(PHONE_QUERY) : undefined; m?.addEventListener?.('change', cb); return () => m?.removeEventListener?.('change', cb); };
 const isPhone = () => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_QUERY).matches;
@@ -44,13 +45,20 @@ export const InPhonePlaces = createContext(false);
 // Both phone frames put the same connection row immediately below their title bar.
 export const PhoneLinkRow = createContext<ReactNode>(null);
 
+/** Fixed phone pages keep the browser's Back behavior when their main content, rather than the document, scrolls. UI state only. */
+export const PhonePageScroll = createContext<Map<string, number> | undefined>(undefined);
+
 export function PhonePlaces({ current, needs, children, link = 'live', cached, onRetry }: {
   current?: PhoneTab | 'more'; needs: number; children: ReactNode;
   link?: 'live' | 'connecting' | 'offline'; cached?: boolean; onRetry?: () => void;
 }) {
   // Keep the frame even without a bar. A chat room and its list share state, as do the phone and wide Machines pages.
   const machines = current === 'machines';
-  const { height, top } = useVisibleHeight(!!current && !machines);
+  const [pageScroll] = useState(() => new Map<string, number>());
+  const clickedPage = useRef<string | undefined>(undefined);
+  const stopNativePage = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => stopNativePage.current?.(), []);
+  const { height, top } = useVisibleHeight(!!current);
   // Keep the first connection visible. Once a snapshot exists, a brief reconnect (often on unlock)
   // should not move the page. A retry stays within the same interruption.
   const interrupted = !!cached && link !== 'live';
@@ -64,17 +72,45 @@ export function PhonePlaces({ current, needs, children, link = 'live', cached, o
     <span className="min-w-0 flex-1">{t(link === 'connecting' ? 'link-connecting' : cached ? 'fleet-offline-stale' : 'link-offline')}</span>
     {link === 'offline' && onRetry && <Button size="sm" onClick={onRetry}>{t('link-retry')}</Button>}
   </div>;
-  return <InPhonePlaces.Provider value={!!current}><PhoneLinkRow.Provider value={warning}>
+  return <PhonePageScroll.Provider value={pageScroll}><InPhonePlaces.Provider value={!!current}><PhoneLinkRow.Provider value={warning}>
     <div className={!current ? 'contents' : machines ? 'page-frame min-h-screen bg-surface-0 page-frame--phone' : 'phone'}
-      style={current && !machines && height ? { height, top } : undefined}>
+      onClickCapture={(e) => {
+        stopNativePage.current?.();
+        clickedPage.current = undefined;
+        if (!pageScroll.size || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || !(e.target instanceof Element)) return;
+        const link = e.target.closest('a[href]'), href = link?.getAttribute('href');
+        if (link?.hasAttribute('download') || (link?.getAttribute('target') && link.getAttribute('target') !== '_self')) return;
+        if (href?.startsWith('#/') && href !== window.location.hash) clickedPage.current = href;
+      }}
+      onClick={(e) => {
+        const href = clickedPage.current; clickedPage.current = undefined;
+        if (!href) return;
+        // Forget only after this window actually goes there. A canceled draft question or a new tab keeps the saved position.
+        if (window.location.hash === href) pageScroll.delete(href);
+        else if (!e.defaultPrevented) {
+          const event = e.nativeEvent;
+          const stop = () => {
+            for (const type of ['popstate', 'hashchange']) window.removeEventListener(type, arrived, true);
+            window.clearTimeout(timer);
+            if (stopNativePage.current === stop) stopNativePage.current = undefined;
+          };
+          const arrived = () => { if (!event.defaultPrevented && window.location.hash === href) pageScroll.delete(href); stop(); };
+          // A native fragment can render after popstate, before hashchange. Clear on the first actual move, before restoring its view.
+          const timer = window.setTimeout(stop, 1000);
+          for (const type of ['popstate', 'hashchange']) window.addEventListener(type, arrived, { capture: true, once: true });
+          stopNativePage.current = stop;
+        }
+      }}
+      style={current && height ? { height, top } : undefined}>
       {children}
+      {current && <PhoneNoticeSpace legacy />}
       {current && <div className={machines ? 'page-frame__phonenav' : 'phone__foot'}>
         <nav className="phone__bottom" aria-label={t('phone-nav')}>
           <PhoneBar current={current === 'more' ? undefined : current} needs={needs} />
         </nav>
       </div>}
     </div>
-  </PhoneLinkRow.Provider></InPhonePlaces.Provider>;
+  </PhoneLinkRow.Provider></InPhonePlaces.Provider></PhonePageScroll.Provider>;
 }
 
 // ADR-0024 Amendment C, S7a (t-11055): the phone's bottom bar is the six places' five: Home with the Needs you count (the one attention

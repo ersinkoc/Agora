@@ -29,6 +29,88 @@ afterEach(() => {
 });
 
 describe('a page frame', () => {
+  it('returns to the reading position after a phone page unmounts and Back opens it again', () => {
+    const previous = window.location.hash;
+    const show = (hash: string) => {
+      window.history.replaceState(null, '', hash);
+      act(() => root.render(<PhonePlaces needs={0}><PageFrame key={hash} title="Settings" onBack={() => undefined}>body</PageFrame></PhonePlaces>));
+    };
+    try {
+      show('#/settings/appearance');
+      const main = host.querySelector('main')!; main.scrollTop = 480;
+      act(() => main.dispatchEvent(new Event('scroll', { bubbles: true })));
+      show('#/settings'); expect(host.querySelector('main')!.scrollTop).toBe(0);
+      show('#/settings/appearance'); expect(host.querySelector('main')!.scrollTop).toBe(480);
+    } finally { window.history.replaceState(null, '', previous || '#/'); }
+  });
+
+  it('waits for late content before restoring a phone reading position and yields to the reader', () => {
+    const previous = window.location.hash;
+    const resizes = new Set<() => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      private readonly run: () => void;
+      constructor(callback: ResizeObserverCallback) { this.run = () => callback([], this as unknown as ResizeObserver); resizes.add(this.run); }
+      observe() {} unobserve() {} disconnect() { resizes.delete(this.run); }
+    });
+    const show = (hash: string) => {
+      window.history.replaceState(null, '', hash);
+      act(() => root.render(<PhonePlaces needs={0}><PageFrame key={hash} title="Settings" onBack={() => undefined}>body</PageFrame></PhonePlaces>));
+    };
+    let height = 100, top = 0;
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (value: number) { top = Math.min(value, Math.max(0, height - 100)); });
+    const read = vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(() => top);
+    try {
+      show('#/settings/late'); height = 1000;
+      host.querySelector('main')!.scrollTop = 480;
+      act(() => host.querySelector('main')!.dispatchEvent(new Event('scroll', { bubbles: true })));
+      show('#/settings'); height = 100;
+      show('#/settings/late'); expect(host.querySelector('main')!.scrollTop).toBe(0);
+      act(() => host.querySelector('main')!.dispatchEvent(new Event('scroll', { bubbles: true })));
+      height = 1000; act(() => { for (const resize of [...resizes]) resize(); });
+      expect(host.querySelector('main')!.scrollTop).toBe(480);
+      show('#/settings'); height = 100; show('#/settings/late');
+      act(() => host.querySelector('main')!.dispatchEvent(new Event('wheel', { bubbles: true })));
+      height = 1000; act(() => { for (const resize of [...resizes]) resize(); });
+      expect(host.querySelector('main')!.scrollTop).toBe(0);
+    } finally {
+      scroll.mockRestore(); read.mockRestore(); vi.unstubAllGlobals(); window.history.replaceState(null, '', previous || '#/');
+    }
+  });
+
+  it('opens a fresh phone link at the top while keeping Back positions for pages not opened afresh', () => {
+    const previous = window.location.hash;
+    const show = (hash: string) => {
+      window.history.replaceState(null, '', hash);
+      act(() => root.render(<PhonePlaces needs={0}><PageFrame key={hash} title="Settings" onBack={() => undefined}>
+        <a href="#/settings/appearance" onClick={(e) => { e.preventDefault(); window.history.replaceState(null, '', '#/settings/appearance'); }}>Appearance</a>
+      </PageFrame></PhonePlaces>));
+    };
+    try {
+      show('#/settings/appearance'); host.querySelector('main')!.scrollTop = 480;
+      act(() => host.querySelector('main')!.dispatchEvent(new Event('scroll', { bubbles: true })));
+      show('#/settings');
+      act(() => host.querySelector('main a')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      show('#/settings/appearance'); expect(host.querySelector('main')!.scrollTop).toBe(0);
+    } finally { window.history.replaceState(null, '', previous || '#/'); }
+  });
+
+  it.each(['canceled', 'new-tab'])('keeps the previous reading position when a link is %s', (mode) => {
+    const previous = window.location.hash;
+    const show = (hash: string) => {
+      window.history.replaceState(null, '', hash);
+      act(() => root.render(<PhonePlaces needs={0}><PageFrame key={hash} title="Settings" onBack={() => undefined}>
+        <a href="#/settings/appearance" target={mode === 'new-tab' ? '_blank' : undefined} onClick={(e) => e.preventDefault()}>Appearance</a>
+      </PageFrame></PhonePlaces>));
+    };
+    try {
+      show('#/settings/appearance'); host.querySelector('main')!.scrollTop = 480;
+      act(() => host.querySelector('main')!.dispatchEvent(new Event('scroll', { bubbles: true })));
+      show('#/settings');
+      act(() => host.querySelector('main a')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+      show('#/settings/appearance'); expect(host.querySelector('main')!.scrollTop).toBe(480);
+    } finally { window.history.replaceState(null, '', previous || '#/'); }
+  });
+
   it("on a phone is the phone's bar: an icon Back named where it leads, the phone's title, no page links", () => {
     const onBack = vi.fn();
     act(() => root.render(<PageFrame title="Settings" onBack={onBack} backLabel="Back to More"><p>body</p></PageFrame>));

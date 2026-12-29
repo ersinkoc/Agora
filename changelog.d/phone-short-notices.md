@@ -1,0 +1,1 @@
+- Short notices on a phone reserve room above the bottom bar or composer, keeping page controls, drafts and selected copy text reachable. Requests wait again after a notice moves their controls.

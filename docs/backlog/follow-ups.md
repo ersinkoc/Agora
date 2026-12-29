@@ -896,3 +896,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a card moved or the person came back to the window (`useAnswerGuard`), so the first click into a window that was not in front only brings
   it back. The buttons are drawn as off meanwhile, but nothing says "press again". A few quiet words would change what an approval says, so
   they wait for the maintainer.
+- **The phone notice browser helper has an unexplained full-walk timeout** (t-17078, Windows Chromium 159, 2026-12-29).
+  `phone.short-notices` timed out at a locator twice in a complete reachable walk, although its narrow run passed and a later full
+  walk reached all 506 checks. The production section-row collapse was measured and fixed separately; it does not explain the remaining
+  timeout. The helper now keeps width, theme, stage and child-page state in one error line. Keep that evidence on the next occurrence;
+  the cause is not established, and no retry or skipped assertion was added.

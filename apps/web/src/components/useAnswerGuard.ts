@@ -1,6 +1,7 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import type { ApprovalModel } from '../net/view';
+import { PhoneNoticeMoves } from './phoneNoticeContext';
 
 // T44 for every list of requests that can be answered in place: Home's queue, the side panel's cards, and the cards above a terminal and
 // above a chat's composer (#1045). One mechanism, moved here from Home's queue (PR 2, after Codex's reviews of #1028) so each surface keeps
@@ -122,6 +123,7 @@ export const Arrangement = createContext('');
 export function useAnswerGuard(listed: readonly string[], layoutOf: (status: (id: string) => AnswerStatus) => string, stale = false): AnswerGuard {
   const holds = useAnswerHolds(listed);
   const arrangement = useContext(Arrangement);
+  const noticeMoves = useContext(PhoneNoticeMoves);
   const shown = useRef<ReadonlySet<string>>(new Set());
   shown.current = new Set(listed);
   const { status } = holds;
@@ -137,6 +139,9 @@ export function useAnswerGuard(listed: readonly string[], layoutOf: (status: (id
   if (seenLayout.current !== layout) { seenLayout.current = layout; ready.current = undefined; generation.current += 1; }
   const [epoch, setEpoch] = useState(0);
   const restart = useCallback(() => { ready.current = undefined; generation.current += 1; setEpoch((n) => n + 1); }, []);
+  // Bottom-anchored cards can move when a phone notice arrives or leaves, while their request layout key stays the same.
+  // Clear readiness synchronously through restart, before a press can reach their newly placed answers.
+  useEffect(() => noticeMoves?.subscribe(restart), [noticeMoves, restart]);
   useEffect(() => {
     const seen = () => { if (document.visibilityState === 'visible') restart(); };
     window.addEventListener('focus', restart);

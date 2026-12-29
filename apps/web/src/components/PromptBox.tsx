@@ -1,4 +1,5 @@
 import { NoticeWords } from './NoticeWords';
+import { PhoneNoticeSpace } from './phoneNoticeContext';
 import { registerClipboardTarget } from '../net/clipboardTarget';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent as ReactDragEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
@@ -1043,6 +1044,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           </button>
         )}
       </div>
+      <PhoneNoticeSpace priority={1} />
       <div className="flex flex-none flex-col gap-(--chat-stack-gap) px-4 pt-2 pb-3.5">
       {approvals && <div ref={pinned} tabIndex={-1} className="mx-auto max-h-[40vh] w-full max-w-(--chat-column) overflow-y-auto outline-none" data-pinned-approvals><PinnedShort.Provider value={short}>{approvals}</PinnedShort.Provider></div>}
       {queue.waiting.length > 0 && !agent.closed && (

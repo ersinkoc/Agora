@@ -482,11 +482,11 @@
     {"id": "gallery.idle-ring", "steps": [{"hash": "#/gallery"}], "expect": "[data-ring-samples] [data-ring=idle] circle[stroke-dasharray][transform='rotate(0 16 16)']", "wait": 60000},
     {"id": "gallery.kit-brandmark", "steps": [{"hash": "#/gallery"}], "expect": ".kit-brandmark--xl svg path"},
     {"id": "phone.update-notice", "steps": [{"hash": "#/board"}, {"updateNotice": true},
-      {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) [data-phone-tab=agents]"},
-      {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) [data-agent-row='laptop/agent-2']"},
-      {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) button[aria-label='Back to the list']"},
-      {"click": ".phone:has([data-phone-update-slot] [data-updated-reload]) [data-phone-tab=home]"}],
-      "expect": ".phone:has([data-phone-tab=home][aria-current=page]) [data-phone-update-slot] [data-updated-reload]"},
+      {"click": ".phone:has([data-phone-notice-space]) [data-phone-tab=agents]"},
+      {"click": ".phone:has([data-phone-notice-space]) [data-agent-row='laptop/agent-2']"},
+      {"click": ".phone:has([data-phone-notice-space]) button[aria-label='Back to the list']"},
+      {"click": ".phone:has([data-phone-notice-space]) [data-phone-tab=home]"}],
+      "expect": "body:has(.phone [data-phone-tab=home][aria-current=page]) .window-notices--phone [data-updated-reload]"},
     {"id": "last-output.phone", "steps": [{"hash": "#/agent/{ended}"}, {"click": "[data-last-output]"}], "expect": "[data-last-screen]:has-text('Done.')"},
     {"id": "settings.corners", "steps": [{"hash": "#/settings/appearance"}, {"click": "[data-settings-corners] [role=radio]:nth-child(2)"}, {"click": "[data-settings-corners] [role=radio]:nth-child(1)"}], "expect": "[data-settings-corners] [role=radio]:nth-child(1)[aria-checked=true]"},
     {"id": "settings.room", "steps": [{"hash": "#/settings/appearance"}, {"click": "[data-settings-room] [role=radio]:nth-child(2)"}, {"click": "[data-settings-room] [role=radio]:nth-child(1)"}], "expect": "[data-settings-room] [role=radio]:nth-child(1)[aria-checked=true]"},
@@ -498,7 +498,8 @@
     {"id": "phone.machine-fleet.all", "steps": [{"hash": "#/machines?view=jobs"}, {"click": "[data-machine-fleet-tab=health]"}], "expect": ".machine-card"},
     {"id": "phone.machine-fleet.offline-recovery", "steps": [{"hash": "#/machines"}, {"partRecovery": true}], "expect": "[data-machine-fleet-tab=health][aria-current=page]", "when": "Both engines: first real Jobs chunk offline, automatic online and manual part retry, same document and real unsent project retained; confirmed changed build still guards Reload"},
     {"id": "phone.machine-fleet.tabs-stay", "steps": [{"hash": "#/machines"}, {"machineTabsStay": true}], "expect": "[data-machine-fleet-tab=health][aria-current=page]", "when": "Both engines: TR320/390, both themes, all five actual tab taps and addresses keep the same top; Map retains all three views and Back"},
-    {"id": "phone.machine-fleet.narrow-reload", "steps": [{"hash": "#/machines"}, {"machineFleetNarrow": true}], "expect": "[data-machine-fleet-tab=health][aria-current=page]", "when": "Both browser engines; TR320/390, both themes, direct addresses then reload, long unbroken note, selected tab and real Ended touch"}
+    {"id": "phone.machine-fleet.narrow-reload", "steps": [{"hash": "#/machines"}, {"machineFleetNarrow": true}], "expect": "[data-machine-fleet-tab=health][aria-current=page]", "when": "Both browser engines; TR320/390, both themes, direct addresses then reload, long unbroken note, selected tab and real Ended touch"},
+    {"id": "phone.short-notices", "steps": [{"hash": "#/machines"}, {"phoneShortNotices": true}], "expect": "[data-machine-fleet-tab=health][aria-current=page]", "when": "TR320/390, both themes: actual refused-copy notice reserves one row; all five destinations remain tappable, selection survives, Close remains 44px"}
   ],
   "machineDemo": [
     {"id": "machine.list.select-text", "steps": [{"key": "Escape"}, {"demoPage": "window", "resetDemo": true}, {"place": "Machines"}, {"click": ".shell-list button:has-text(\"All machines\")"}, {"dragText": "[data-machine-health-row=laptop] .machine-list__brief-item code"}], "expect": "[data-machine-health-row=laptop] .machine-list__toggle[aria-expanded=false]", "when": "Signed-out samples; real selection and narrow project access, no machine action"},

@@ -7,6 +7,7 @@ import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, MachineModel } from '../net/view';
 import { WindowHeader } from '../shell/WindowButtons';
+import { PhoneNoticeSpace } from '../components/phoneNoticeContext';
 import { foldProjectId } from '../terminal/typingGrant';
 import type { StartChoice } from '../components/StartApproval';
 import { InPhonePlaces, PhoneLinkRow, topDrag, useVisibleHeight } from './PhoneFrame';
@@ -28,11 +29,11 @@ export function PhoneShell({ focusScroll = false, top, bottom, dock, children, l
     <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset } : undefined}>
       <WindowHeader className={navigation ? 'ide-bar page-frame__phonebar sticky top-0 z-10 border-b' : 'phone__top'} data-tip-below="" {...topDrag()}>{top}</WindowHeader>
       {navigation && <div className="phone-machine-tabs mx-auto w-full max-w-5xl">{navigation}</div>}
-      <div data-phone-update-slot="" />
       <main {...focus} className="phone__main" aria-label={label}>{useContext(PhoneLinkRow)}<PublicReach variant="row" />
         {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
         {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}
         {!(waitForView && initial) && children}</main>
+      {!inPlaces && <PhoneNoticeSpace legacy />}
       {!inPlaces && (dock || bottom) && <div className="phone__foot">
         {dock}
         {bottom && <nav className="phone__bottom" aria-label={t('phone-nav')}>{bottom}</nav>}

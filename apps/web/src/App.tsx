@@ -192,6 +192,7 @@ import { canPlaySounds, unlockSounds } from './components/chime';
 import { soundPrefs } from './net/sounds';
 import { useOnScreen } from './net/onScreen';
 import { AnswerHoldsProvider } from './components/useAnswerGuard';
+import { PhoneNoticesProvider, WindowNotices } from './components/PhoneNotices';
 import { attentionList, type NoticeItem } from './net/fleet';
 import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
 import { homeNeedsItem } from './net/homeItem';
@@ -2112,6 +2113,7 @@ export function App() {
     <TypingGrantsContext.Provider value={typingGrants}>
     <MachineTypingContext.Provider value={machineTyping}>
     <AnswerHoldsProvider listed={heldIds}>
+    <PhoneNoticesProvider phone={phone}>
     <DefaultLoginAccess.Provider value={readDefaultLogin ? { read: readDefaultLogin, inventory: loginInventory } : undefined}>
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
     <CloseAgentContext.Provider value={hub && api && changes ? closeAgent : undefined}>
@@ -2210,7 +2212,7 @@ export function App() {
     </DemoNavigation.Provider>
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
-      <div className="window-notices">
+      <WindowNotices>
         <UpdatedNotice live={!hub || link === 'live'} agents={agents} onOpen={open} />
         <CopyRefusedNotice />
         <PasteRefusedNotice />
@@ -2226,7 +2228,7 @@ export function App() {
           <button type="button" className="ide-iconbtn" aria-label={t('app-updated-close')} onClick={closeShareFailure}><Icon name="close" /></button>
         </div>}
         {(hub ? link === 'live' : !!demoRelease()) && !releaseShownInline(hash) && <ReleaseToast />}
-      </div>
+      </WindowNotices>
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
       <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} quiet={shellDrawn && showsHome} onResolve={answerRequest} onReview={reviewAttention}
         before={floatingPairs.map((request) => ({ key: `pair:${request.id}`, render: (more, done) => <PairRequest request={request} offline={pairing.ui?.offline} trust={pairing.ui?.canTrust} moreWaiting={more} onLater={() => done()}
@@ -2309,6 +2311,7 @@ export function App() {
     </CloseAgentContext.Provider>
     </QuotaProvider>
     </DefaultLoginAccess.Provider>
+    </PhoneNoticesProvider>
     </AnswerHoldsProvider>
     </MachineTypingContext.Provider>
     </TypingGrantsContext.Provider>

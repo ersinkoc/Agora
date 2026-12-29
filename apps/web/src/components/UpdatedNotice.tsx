@@ -8,6 +8,7 @@ import { hasUnsavedForm, leftImagesNotKept, onDraftMoved, saveReloadDrafts } fro
 import { Icon } from './Icon';
 import { useCommands } from '../keys/registry';
 import { Button, Callout } from './kit';
+import { usePhoneNoticeDocked } from './phoneNoticeContext';
 
 // t-5444: a window left open while its hub was updated asks for parts of itself (a terminal, the Office) under file names the hub no
 // longer has. Without a boundary the rejected import unmounted the whole window. Now the part that failed says, in its place, that
@@ -113,6 +114,7 @@ export function UpdatedNotice({ live = true, agents, onOpen }: { live?: boolean 
 
 /** The toast itself; `inline` draws it in the page's flow (the gallery), not over the window. */
 export function UpdatedToast({ onClose, inline, agents, onOpen, notKept }: { onClose: () => void; inline?: boolean } & LeftImages) {
+  const phoneDocked = usePhoneNoticeDocked();
   const { reload, problem, question } = useReload();
   const left = useLeftImages({ agents, notKept });
   // t-6414: it is drawn after the panes, so Tab cannot reach it past a terminal (which keeps Tab for its program). "Go to the notice"
@@ -125,7 +127,7 @@ export function UpdatedToast({ onClose, inline, agents, onOpen, notKept }: { onC
   // new header. A phone has room for the full notice, including a draft warning.
   const [target, setTarget] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const next = inline ? null : document.querySelector<HTMLElement>('[data-phone-update-slot]')
+    const next = inline || phoneDocked ? null : document.querySelector<HTMLElement>('[data-phone-update-slot]')
       ?? (left || problem ? null : document.querySelector<HTMLElement>('.shell > [data-region="status-line"]'));
     if (next !== target) setTarget(next);
   });
