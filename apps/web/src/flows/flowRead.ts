@@ -198,8 +198,10 @@ export function takeBackRoute(flow: Flow, stepId: string): { index: number; edge
   for (let left = flow.steps.length; left > 0; left--) {
     const step = flow.steps[index];
     if (!step) return;
-    if (step.kind === 'wait' && step.on === 'reported' && step.givenBack) {
-      return { index, edge: step.givenBack, keepsCard: actsOnCard(flow, step.givenBack.to) };
+    if (step.kind === 'wait') {
+      // A wait for the return itself follows next. A report wait can have a separate return edge.
+      const edge = step.on === 'given_back' ? step.next : step.on === 'reported' ? step.givenBack : undefined;
+      return edge && { index, edge, keepsCard: actsOnCard(flow, edge.to) };
     }
     if (step.kind !== 'give' && step.kind !== 'message' && step.kind !== 'move') return;
     index = step.next.to;

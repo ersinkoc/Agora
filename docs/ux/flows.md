@@ -178,10 +178,11 @@ Owner only, with this device's key; a wide dialog.
 **Stop for this task** says the task stays with its holder and the flow goes on with the others. The card of a stopped flow
 says **The flow was stopped** until the run resumes. Only the owner's windows show Stop (the writer refuses it from anyone else).
 
-When the owner takes back a task, the window follows Give, Message and Move steps to the wait for a report, even just after a give.
-If the wait has an explicit return edge, the confirmation names its next action and step number. It warns of possible reassignment
-when the route can give or move this card before the next take. Otherwise it also names the destination column. Without an explicit
-return edge the usual destination question stays.
+When the owner takes back a task, the window follows Give, Message and Move to the first Wait, even just after a give.
+A wait for a give-back follows its next step. A wait for a report follows its explicit return edge, if any. In either case
+the confirmation names the next action and step number. It warns of possible reassignment when the route can give or move
+this card before the next take. A message alone leaves the task in its destination column, so the question names both the
+column and the message. Without a return route the usual destination question stays.
 
 While the hub is unreachable the side panel says so and keeps the last known review count without a decision link.
 Once connected it uses the current reports again.
