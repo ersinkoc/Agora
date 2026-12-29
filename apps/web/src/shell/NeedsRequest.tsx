@@ -15,6 +15,7 @@
 // t-4478 (R6-4, the round 5 close audit's gap 3): the change is that card's own body, not a framed box inside it: the file and its counts
 // head the card, the lines are one box, and with lines drawn the input as it came ("Full request") sits in the card's foot, under the
 // answers. Display only: the answers, their guards and their order are unchanged.
+import { useRequestFocus } from '../components/conversationFocus';
 import { useId, useMemo, type ReactNode } from 'react';
 import { AskChoices, AskFiles, AskWords, CutNote, FullRequest, LeftOut, SaysNothing, type RequestAgent } from '../components/ApprovalCard';
 import { AlwaysNote, AlwaysOnly, alwaysNoteId } from '../components/AllowAlways';
@@ -53,6 +54,7 @@ export function NeedsRequest({ approval: x, agent, project, stale, onResolve, on
 
 function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Parameters<typeof NeedsRequest>[0]) {
   const guard = useAnswerGuard([x.id], (status) => JSON.stringify([requestShown(x, agent), status(x.id)]), stale);
+  const box = useRequestFocus<HTMLElement>();
   const times = useAskTimes(x);
   const titleId = useId();
   const why = `approval-stale-${useId()}`;
@@ -65,7 +67,7 @@ function NeedsPage({ approval: x, agent, project, stale, onResolve, onOpen }: Pa
   const where = [x.machineName?.trim(), project?.trim()].filter((f): f is string => !!f).map(visible).join(' · ');
   const facts = [where, times.waited && t('needs-asked-ago', { time: times.waited })].filter(Boolean).join(' · ');
   return (
-    <section className="needs-page" aria-labelledby={titleId} data-needs-page="">
+    <section ref={box} className="needs-page" aria-labelledby={titleId} data-needs-page="">
       <header className="needs-page__head">
         <div className="needs-page__ask">
           <h2 id={titleId} className="needs-page__title">{askTitle(x, name)}</h2>

@@ -1,3 +1,4 @@
+import { useRequestFocus } from './conversationFocus';
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { t } from '../i18n';
 import { approvalName } from '../net/approvalText';
@@ -71,13 +72,14 @@ export function ApprovalRequest({ density, icon, avatar, title, where, titleEnd,
   attrs?: Record<`data-${string}`, string>;
 }) {
   const id = useId();
+  const box = useRequestFocus<HTMLElement>();
   // Only the stable title may interrupt. The clock and answer controls change while the request waits.
   const announceHere = !useContext(ShellAnnouncesRequests) && alert;
   // Under `titleWrap` the wrapper gives the title its id (an `id` key here, even undefined, would replace it).
   const head = <p {...(titleWrap ? {} : { id })} className="kit-callout__title approval-req__title">{avatar}<span className="approval-req__text"><span className="approval-req__ask" role={announceHere ? 'alert' : undefined}>{title}</span>{where ? <span className="approval-req__where">{where}</span> : null}</span>{titleEnd}</p>;
   const cls = ['kit-callout kit-tone-needs approval-req', `approval-req--${density}`, stacked && 'approval-req--stacked', className].filter(Boolean).join(' ');
   return (
-    <section {...attrs} className={cls} data-density={stacked ? 'row' : density} aria-labelledby={titleWrap ? undefined : id}>
+    <section ref={box} {...attrs} className={cls} data-density={stacked ? 'row' : density} aria-labelledby={titleWrap ? undefined : id}>
       <span aria-hidden className="kit-chip"><Icon name={icon} /></span>
       {titleWrap ? titleWrap(head) : head}
       {children ? <div className="kit-callout__body">{children}</div> : null}

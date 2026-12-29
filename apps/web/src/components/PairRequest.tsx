@@ -1,3 +1,4 @@
+import { useRequestFocus } from './conversationFocus';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { useAnswerGuard, type AnswerGuard } from './useAnswerGuard';
 import { t } from '../i18n';
@@ -116,9 +117,11 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
   trust?: { on: boolean; set: (on: boolean) => void };
 }) {
   const { step, failed, replace, trustFailed } = state;
+  const box = useRequestFocus<HTMLElement>();
   // A join may expire or gain a Replace choice above an answer (T44). Watch the box itself:
   // a countdown tick at the same height must not keep the answers below it locked.
   const watchHeight = useCallback((card: HTMLElement | null) => {
+    box.current = card;
     if (!card || !onHeightChange || typeof ResizeObserver === 'undefined') return;
     let height: number | undefined;
     const observer = new ResizeObserver(([entry]) => {
@@ -129,7 +132,7 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
     });
     observer.observe(card, { box: 'border-box' });
     return () => observer.disconnect();
-  }, [onHeightChange]);
+  }, [box, onHeightChange]);
   const name = peerText(request.name);
   const left = request.expiresMs === undefined ? undefined : Math.max(0, Math.ceil((request.expiresMs - now) / 1000));
   const expired = left === 0;
