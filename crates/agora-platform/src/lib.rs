@@ -2414,6 +2414,31 @@ pub fn write_private_quick(path: &std::path::Path, contents: &[u8]) -> io::Resul
     })
 }
 
+/// Retries `rename(temporary, path)` every 50 ms until `until` while [`file_held`] reports another program holding `path`.
+fn retry_rename_if_held(
+    temporary: &std::path::Path,
+    path: &std::path::Path,
+    until: std::time::Instant,
+    mut rename: impl FnMut(&std::path::Path, &std::path::Path) -> io::Result<()>,
+) -> io::Result<()> {
+    loop {
+        match rename(temporary, path) {
+            Err(e) if file_held(&e) => {
+                let left = until.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Err(e);
+                }
+                std::thread::sleep(left.min(std::time::Duration::from_millis(50)));
+            }
+            r => return r,
+        }
+    }
+}
+
+/// t-17026: how long [`write_private_durable`] waits on Windows when another program (scanner, indexer) holds the target for a moment.
+#[cfg(windows)]
+const DURABLE_HELD_PATIENCE: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// t-15520: [`write_private`] for a file another program may hold open for a moment (on Windows a reader that does not share delete,
 /// a virus scanner or an indexer: [`file_held`]). The private temporary is written once; only renaming it over `path` is tried again,
 /// 50 ms apart, until `until`. When that time is gone the temporary is removed, `path` is left as it was (whole, its old content) and
@@ -2426,21 +2451,7 @@ pub fn write_private_patient(
     until: std::time::Instant,
 ) -> io::Result<()> {
     write_private_with(path, contents, true, |temporary, path| {
-        loop {
-            match std::fs::rename(temporary, path) {
-                Err(e) if file_held(&e) => {
-                    let left = until.saturating_duration_since(std::time::Instant::now());
-                    if left.is_zero() {
-                        return Err(e);
-                    }
-                    std::thread::sleep(left.min(std::time::Duration::from_millis(50)));
-                }
-                r => {
-                    r?;
-                    break;
-                }
-            }
-        }
+        retry_rename_if_held(temporary, path, until, |from, to| std::fs::rename(from, to))?;
         sync_parent_dir(path);
         Ok(())
     })
@@ -2448,6 +2459,9 @@ pub fn write_private_patient(
 
 /// Atomically replaces a private file and reports failure to make the name durable.
 /// Use before an external effect that must never outlive its local intent record.
+///
+/// On Windows, retries the rename every 50 ms for up to `DURABLE_HELD_PATIENCE` (500 ms) when [`file_held`] reports a transient holder
+/// (virus scanner, indexer). Note that a permanently read-only target also returns error 5 and waits up to 500 ms before failing.
 pub fn write_private_durable(path: &std::path::Path, contents: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -2455,7 +2469,14 @@ pub fn write_private_durable(path: &std::path::Path, contents: &[u8]) -> io::Res
     }
     #[cfg(windows)]
     {
-        write_private_with(path, contents, true, windows::rename_replace_durable)
+        write_private_with(path, contents, true, |temporary, path| {
+            retry_rename_if_held(
+                temporary,
+                path,
+                std::time::Instant::now() + DURABLE_HELD_PATIENCE,
+                windows::rename_replace_durable,
+            )
+        })
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -10771,6 +10792,25 @@ mod patient_write_tests {
             patient.unwrap();
             assert_eq!(std::fs::read_to_string(&f).unwrap(), "newer");
         }
+        assert_eq!(names(&d), ["answer"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-17026: on Windows, a durable file held open for a moment (100 ms) is replaced once let go instead of failing at once.
+    /// Red before on Windows only (elsewhere `file_held` is false and the rename succeeds without waiting).
+    #[test]
+    fn a_durable_file_held_for_a_moment_is_replaced_once_let_go() {
+        let d = dir("durable-moment");
+        let f = d.join("answer");
+        super::write_private_durable(&f, b"old").unwrap();
+        let held = hold(&f);
+        let letting_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        super::write_private_durable(&f, b"new").unwrap();
+        letting_go.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
         assert_eq!(names(&d), ["answer"]);
         let _ = std::fs::remove_dir_all(&d);
     }
