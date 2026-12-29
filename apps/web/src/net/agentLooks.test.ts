@@ -24,6 +24,15 @@ describe('browser-only personal agent looks', () => {
     expect(JSON.parse(store.getItem(AGENT_LOOKS_KEY)!)).toMatchObject({ extra: 'kept', looks: { 'n/future': { id: 'character:future-drawing', at: 20, extra: 7 } } });
   });
 
+  it.each(['snail', 'mushroom', 'balloon', 'sailboat', 'crab', 'whale', 'cat', 'acorn', 'cloud', 'sock', 'cactus', 'lantern'] as const)('reads a saved %s character without expanding the emoji choices', id => {
+    const store = kv();
+    store.setItem(AGENT_LOOKS_KEY, JSON.stringify({ v: 1, looks: { 'n/kept': { id: `character:${id}`, at: 100 } } }));
+    expect(setAgentChoice('n/other', 'character:visor', store, 110)).toBe(true);
+    expect(agentChoiceOf('n/kept')).toBe(`character:${id}`);
+    expect(setAgentChoice('n/emoji', `emoji:${id}` as AgentChoice, store, 120)).toBe(false);
+    expect(agentChoiceOf('n/kept')).toBe(`character:${id}`);
+  });
+
   it('separates two agents of the same kind and keeps a timestamped reset', () => {
     const store = kv();
     setAgentChoice('n/a', 'character:visor', store, 100);

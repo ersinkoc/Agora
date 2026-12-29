@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { CHARACTER_IDS, CHARACTERS, characterForId, characterForKind } from './catalog';
 import { loadCharacters } from './load';
+import { PICKER_CHARACTERS } from './choiceIds';
 
 const PREFIX = 'data:image/svg+xml;charset=utf-8,';
 const source = (svg: string) => {
@@ -12,7 +13,7 @@ const source = (svg: string) => {
 describe('agent character data', () => {
   it('resolves the approved picker-only drawings without changing family aliases or exposing inherited object keys', () => {
     expect(CHARACTER_IDS).toHaveLength(41);
-    for (const id of ['watering-can', 'boomerang']) {
+    for (const id of PICKER_CHARACTERS) {
       const entry = characterForId(id);
       expect(entry?.id).toBe(id);
       expect(Object.isFrozen(entry)).toBe(true);
@@ -106,8 +107,8 @@ describe('agent character data', () => {
     expect(characterForKind('codex')).toBe(characterForKind('codex-acp'));
   });
 
-  it.each(CHARACTER_IDS)('%s is a small self-contained SVG with no executable or external content', (id) => {
-    const svg = source(CHARACTERS[id].svg);
+  it.each([...new Set<string>([...CHARACTER_IDS, ...PICKER_CHARACTERS])])('%s is a small self-contained SVG with no executable or external content', (id) => {
+    const svg = source(characterForId(id)!.svg);
     expect(new TextEncoder().encode(svg).length).toBeLessThan(1024);
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
     expect(doc.querySelector('parsererror')).toBeNull();

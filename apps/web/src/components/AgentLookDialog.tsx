@@ -14,6 +14,9 @@ import * as Dialog from './kit/Dialog';
 import { restoreDialogFocus } from './kit/dialogFocus';
 
 const art = (svg: string): CSSProperties => ({ '--icon': `url(${JSON.stringify(svg)})` } as CSSProperties);
+function showChosen(palette: HTMLDivElement | null): void {
+  palette?.querySelector<HTMLElement>('[aria-checked=true]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
 /** Radio-group arrow keys are local to the draft; the actual agent changes only on Save. */
 function move(event: KeyboardEvent<HTMLDivElement>) {
   const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role=radio]')];
@@ -69,7 +72,7 @@ export default function AgentLookDialog({ target, close }: { target: AgentLookTa
           <SegmentedControl<'character' | 'emoji'> items={[{ value: 'character', label: t('look-choice-character') }, { value: 'emoji', label: t('look-choice-emoji') }]}
             value={mode} label={t('look-choice-mode')} describedBy={keyboard ? `${id}-keys` : undefined}
             onChange={next => { if (next === mode) return; setSaveIssue(undefined); setDirty(true); setMode(next); setGeneral(false); }} />
-          {mode === 'character' ? <div role="radiogroup" aria-label={t('look-choice-character')} aria-describedby={keyboard ? `${id}-keys` : undefined} className="agent-choice-palette" data-agent-choice-characters="" onKeyDown={move}>
+          {mode === 'character' ? <div key="character" ref={showChosen} role="radiogroup" aria-label={t('look-choice-character')} aria-describedby={keyboard ? `${id}-keys` : undefined} className="agent-choice-palette" data-agent-choice-characters="" onKeyDown={move}>
             <button type="button" className="agent-choice-kind" role="radio" aria-checked={!general && character === 'character:kind'} tabIndex={characterAt === 0 ? 0 : -1}
               onClick={() => choose('character:kind')}>
               <span className="agent-choice-art agent-choice-art--small" aria-hidden style={art(ownKind.svg)} />{t('look-choice-own')}
@@ -84,7 +87,7 @@ export default function AgentLookDialog({ target, close }: { target: AgentLookTa
                 </button>;
               })}
             </div>
-          </div> : <div role="radiogroup" aria-label={t('look-choice-emoji')} aria-describedby={keyboard ? `${id}-keys` : undefined} className="agent-choice-palette agent-choice-emojis" data-agent-choice-emojis="" onKeyDown={move}>
+          </div> : <div key="emoji" ref={showChosen} role="radiogroup" aria-label={t('look-choice-emoji')} aria-describedby={keyboard ? `${id}-keys` : undefined} className="agent-choice-palette agent-choice-emojis" data-agent-choice-emojis="" onKeyDown={move}>
             {CHARACTER_IDS.map((value, index) => <button type="button" role="radio" className="agent-choice-emoji" key={value} aria-checked={!general && emoji === `emoji:${value}`}
               tabIndex={emojiAt === index ? 0 : -1} onClick={() => choose(`emoji:${value}`)}>{characterForId(value)?.emoji}</button>)}
           </div>}

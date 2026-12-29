@@ -156,10 +156,41 @@ describe('personal appearance draft', () => {
     expect(document.querySelector('[data-agent-choice-keys]')).not.toBeNull();
     expect(agentChoiceOf(target.id)).toBeUndefined();
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })));
-    expect(button(t('look-choice-boomerang')).getAttribute('aria-checked')).toBe('true');
+    expect(button(t('look-choice-lantern')).getAttribute('aria-checked')).toBe('true');
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
     expect(document.querySelector('[role=dialog]')).toBeNull();
     expect(agentChoiceOf(target.id)).toBeUndefined();
+  });
+
+  it('saves a new character, reopens it after other drafts and keeps the existing agent choice separate', async () => {
+    setAgentChoice('n/other', 'character:boomerang');
+    await open(); click(button(t('look-choice-balloon'))); submit();
+    expect(agentChoiceOf(target.id)).toBe('character:balloon');
+    expect(agentChoiceOf('n/other')).toBe('character:boomerang');
+    await act(async () => host.querySelector<HTMLButtonElement>('#opener')!.click());
+    expect(button(t('look-choice-balloon')).getAttribute('aria-checked')).toBe('true');
+    click(button(t('look-choice-lantern')));
+    await act(async () => button(t('layout-cancel')).click());
+    expect(agentChoiceOf(target.id)).toBe('character:balloon');
+    await act(async () => host.querySelector<HTMLButtonElement>('#opener')!.click());
+    expect(button(t('look-choice-balloon')).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('brings the saved last character into view on open and when returning from Emoji', async () => {
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    const scroll = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+    try {
+      setAgentChoice(target.id, 'character:lantern');
+      await open();
+      expect(scroll.mock.contexts).toContain(button(t('look-choice-lantern')));
+      scroll.mockClear();
+      click(button(t('look-choice-emoji'))); click(button(t('look-choice-character')));
+      expect(scroll.mock.contexts).toContain(button(t('look-choice-lantern')));
+    } finally {
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    }
   });
 
   it('does not overwrite choices saved by a newer window', async () => {

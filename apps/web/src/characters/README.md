@@ -1,6 +1,6 @@
 # Agent identity artwork (t-16383 and t-16920)
 
-This module contains data only: forty-one original family SVG masks, two picker-only masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
+This module contains data only: forty-one original family SVG masks, fourteen picker-only masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
 DOM, timer or fetch dependency. Use `loadCharacters()` from `load.ts` after the person selects Character or Emoji; use type-only
 imports for its types. The default Logo path must not import `catalog.ts` eagerly. If loading fails, keep the existing logo/initial.
 
@@ -92,4 +92,4 @@ Character marks fill eight ninths of the inner avatar: 16 px in an 18 px avatar,
 
 `scripts/e2e-agent-character-size.mjs` measures the rendered sizes in both themes, using real list, tab, conversation and phone views with fake agents. The Settings choices remain in `scripts/reachable.json`.
 
-The picker offers the twelve drawings from the approved proposal, including Watering can and Boomerang. These two extra drawings do not change any kind alias. `characterForId()` returns only a frozen built-in record, with an own-key guard; unknown IDs return nothing. `ids.ts` and `choiceIds.ts` contain identifiers only and may be read before the artwork loads. Personal choices are browser data (`net/agentLooks.ts`); the picker and its words load only when opened.
+The picker offers twenty-four named drawings: ten family drawings and fourteen picker-only drawings, including Watering can, Boomerang and the twelve additions reviewed together at 18, 28 and 36 px in both themes. Picker-only drawings do not change any kind alias or the forty-one emoji choices. A shipped choice ID keeps the same drawing and meaning. The palette scrolls within the dialog, brings the saved choice into view on open or mode return, and uses three columns with wrapping names below 360 CSS px. `characterForId()` returns only a frozen built-in record, with an own-key guard; unknown IDs return nothing. `ids.ts` and `choiceIds.ts` contain identifiers only and may be read before the artwork loads. Personal choices are browser data (`net/agentLooks.ts`); the picker and its words load only when opened.
