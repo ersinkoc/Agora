@@ -1185,6 +1185,13 @@ impl<'a> Row<'a> {
 
     /// The look every row ends with, once the flow has nothing left to do; taken again when all rows are through.
     fn closing_look(&mut self) {
+        // The leader hears the end from the board's machine, the hub a moment later: its copy of the runs is looked at once it has them.
+        let running = v1::TaskFlowRunState::Running;
+        self.hub_knows(|| {
+            self.tasks()
+                .iter()
+                .all(|t| t.flow_run.as_ref().is_none_or(|r| r.state() != running))
+        });
         let heard = self.hand("lead").flow_notices();
         if let Some(before) = self.heard.replace(heard.clone()) {
             assert_eq!(before, heard, "{}: a word after the end", self.name);
@@ -1229,7 +1236,6 @@ impl<'a> Row<'a> {
             assert_eq!(said, claims.len(), "{what}: said given, claimed; {steps:?}");
         }
         for t in self.tasks() {
-            let running = v1::TaskFlowRunState::Running;
             let said = t.flow_run.as_ref().map(|r| r.state());
             assert_ne!(said, Some(running), "{}: {t:?}", self.name);
         }
