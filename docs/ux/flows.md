@@ -191,7 +191,7 @@ no card opens over the window for it. A window opened after the end, for a flow 
 
 A flow works on one task at a time. While that task's run is paused (a refused step, a check whose result was lost), its writer still says
 the flow is enabled, but it takes nothing else. So the line of the board, the list of several flows and the Flow page say **Paused**, not
-**Running**: "It stopped at “*task*” and takes no other task.", then why, with **Set up again…** as the main button; the Flow page adds
+**Running**: "It stopped at “*task*” and takes no other task.", then why (on the board's line whole, on lines of their own), with **Set up again…** as the main button; the Flow page adds
 "To go on, set the flow up again." for the owner. Needs you lists it as well, in full amber, "The flow *name* is paused", with **Open flow**
 and **Later**. The window does not know when it paused, so no sound plays for it.
 

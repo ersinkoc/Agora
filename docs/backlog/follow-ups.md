@@ -33,16 +33,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A card cannot show that the agent has yet to confirm receipt** (t-15886). The board needs a delivery acknowledgement in the snapshot to distinguish a pending handoff from work in progress.
 - **A waiting check does not say whether its machine is offline** (t-15886). The snapshot needs the reason for the wait; elapsed time alone cannot tell the window what happened.
 - **The terminal shows a flow step’s ID but not its kind** (t-15886). The task snapshot needs the step kind so the terminal can distinguish a check from a wait without guessing from the ID.
-- **Send back to Backlog puts a flow's card in To do** (walk t-17045, 2026-12-29). Steps: a flow runs, its card waits in Review, the owner reads
-  the report and presses it. The card lands in To do with the flow's label, the flow takes it again at once, and it counts a second time
-  against the flow's tasks ("2 of 3" with one task on the board). The button must do what it says: the card in the Backlog, untaken.
 - **A card says "Flow: Blocked" while it stands in To do** (walk t-17045, 2026-12-29). Steps: a flow's agent ends while it holds the card (its
   machine restarted). The card carries the chip in To do, the Blocked count says 0, and the flow's steps say "Move to Blocked".
 - **One review shows as two** (walk t-17045, 2026-12-29). Steps: the reviewer accepts and the flow waits for the owner. The work's card and the
   flow's review card, both of the same title, say that they wait for the owner, and Home counts two; one Accept on the work's card ends both.
-- **Tasks taken falls when a flow is stopped** (walk t-17045, 2026-12-29). Steps: a flow took its one task, the task is done, **Stop**. The Flow
-  page goes from 1 of 1 to 0 of 1: the writer's count is kept only while the flow is in force (`fromChange`,
-  `apps/web/src/net/flowLive.ts`), after that the window counts cards.
 - **A flow that ended with no card in hand is not shown to a window opened later** (t-15686, from reading, 2026-12-27). An ended flow leaves
   the snapshot, and only a card paused as `expired` still says it. A window that was open at the end does show it. Keeping the last ended
   flow in the snapshot needs a field in `schema/`.

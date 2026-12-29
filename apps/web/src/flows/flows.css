@@ -46,6 +46,13 @@
   .flow-line__facts--waits .flow-line__dot { display: none; }
 }
 
+/* t-17060: a flow that stands still at a task: where and why are read whole, under the name, however narrow the line is. */
+.flow-line--still .flow-line__main { flex-wrap: wrap; row-gap: 0.125rem; }
+.flow-line--still .flow-line__facts { flex-basis: 100%; display: block; height: auto; max-height: none; color: var(--text); }
+.flow-line--still .flow-line__fact { white-space: normal; overflow-wrap: anywhere; }
+.flow-line--still .flow-line__fact + .flow-line__fact::before { content: " "; }
+.flow-line--still .flow-line__dot { display: none; }
+@container (max-width: 40rem) { .flow-line--still .flow-line__main { flex-basis: calc(100% - 2rem); } }
 .phone .flow-line__main { flex-basis: 16rem; }
 .phone .flow-line__name, .phone [data-flow-line-flow] > .truncate { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .phone .flow-line__dismiss, .phone [data-flow-open] { min-width: var(--tap); }

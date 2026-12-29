@@ -191,7 +191,7 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   return <>
     {running && flow.specialists && source.specialistsOffered?.(flow.key) &&
       <Suspense fallback={null}><SpecialistNotice source={source} flow={flow} /></Suspense>}
-    <div className={`flow-line ${paused ? 'flow-line--paused' : ''}`} data-flow-line={flow.state} data-flow-paused={still ? '' : undefined}>
+    <div className={`flow-line ${paused ? 'flow-line--paused' : ''} ${still ? 'flow-line--still' : ''}`} data-flow-line={flow.state} data-flow-paused={still ? '' : undefined}>
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main">
         <b className="flow-line__name">{t('flow-line-name', { name: flow.name })}</b>
