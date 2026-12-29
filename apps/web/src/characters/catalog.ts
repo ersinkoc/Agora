@@ -1,5 +1,5 @@
 /** Original identity artwork only. Import through load.ts; never from the sign-in entry. */
-export const CHARACTER_IDS = Object.freeze(['visor', 'pilot', 'scout', 'orb', 'console', 'spark', 'goggles', 'compass', 'parachute', 'toolbox', 'planter', 'crescent', 'spool', 'skater', 'sunflower', 'factory', 'megaphone', 'robot-palm', 'bell', 'drum', 'key', 'pie-slice'] as const);
+export const CHARACTER_IDS = Object.freeze(['visor', 'pilot', 'scout', 'orb', 'console', 'spark', 'goggles', 'compass', 'parachute', 'toolbox', 'planter', 'crescent', 'spool', 'skater', 'sunflower', 'factory', 'megaphone', 'robot-palm', 'bell', 'drum', 'key', 'pie-slice', 'buddies', 'brain', 'set-square', 'yoyo', 'nest-doll', 'telescope', 'mitten', 'bulb', 'keyboard', 'palette', 'backpack', 'cap', 'bolt', 'kite', 'rope-knot', 'amphora', 'swimmer', 'clipped-note', 'cabbage-leaf'] as const);
 export type CharacterId = typeof CHARACTER_IDS[number];
 
 export interface AgentCharacter {
@@ -86,11 +86,11 @@ export const CHARACTERS: Readonly<Record<CharacterId, AgentCharacter>> = Object.
     '<path d="M27 29v4m10-4v4"/>',
     '<path d="M29 38q3 3 6 0" stroke-width="2.5"/>'),
   'skater': character('skater', '🛹',
-    'M3 21q3 6 10 6h38q7 0 10-6l2 2q0 25-13 25H14Q1 48 1 23Z',
-    'M25 31h14a4 4 0 0 1 4 4v3a4 4 0 0 1-4 4H25a4 4 0 0 1-4-4v-3a4 4 0 0 1 4-4Z',
-    '<path d="M15 46h4v8h-4ZM45 46h4v8h-4ZM22 54a5 5 0 1 1-10 0a5 5 0 1 1 10 0ZM52 54a5 5 0 1 1-10 0a5 5 0 1 1 10 0Z"/>',
-    '<path d="M27 33v3m10-3v3"/>',
-    '<path d="M29 39q3 2 6 0" stroke-width="2.5"/>'),
+    'M3 27q3 7 12 7h34q9 0 12-7l2 3q-2 12-14 12H15Q3 42 1 30Z',
+    '',
+    '<path d="M15 40h4v7h-4ZM45 40h4v7h-4ZM22 48a5 5 0 1 1-10 0a5 5 0 1 1 10 0ZM52 48a5 5 0 1 1-10 0a5 5 0 1 1 10 0Z"/>',
+    '<path d=""/>',
+    '<path d="" stroke-width="2.5"/>'),
   'sunflower': character('sunflower', '🌻',
     'M32 7C38 0 46 5 43 12C53 10 57 19 49 24C58 29 53 38 44 36C47 46 37 49 32 41C26 49 17 45 20 37C10 40 6 31 14 26C5 20 10 11 20 13C16 3 26 0 32 7Z',
     'M43 25a11 11 0 1 1-22 0a11 11 0 1 1 22 0Z',
@@ -139,6 +139,120 @@ export const CHARACTERS: Readonly<Record<CharacterId, AgentCharacter>> = Object.
     '',
     '<path d="M24 37v3m16-3v3"/>',
     '<path d="M29 41q4 2 8 0" stroke-width="2.5"/>'),
+  'buddies': character('buddies', '🤝',
+    'M7 18a11 11 0 1 1 22 0c0 5-3 9-7 11l5 8v22H6V37l5-8c-3-2-4-6-4-11ZM37 18a11 11 0 1 1 22 0c0 5-3 9-7 11l5 8v22H36V37l5-8c-3-2-4-6-4-11Z',
+    'M25 19a7 7 0 1 1-14 0a7 7 0 1 1 14 0ZM55 19a7 7 0 1 1-14 0a7 7 0 1 1 14 0Z',
+    '<path d="m24 37 8 6 8-6 4 5-12 9-12-9Z"/>',
+    '<path d="M15 17v3m6-3v3m24-3v3m6-3v3"/>',
+    '<path d="M15 23q3 2 6 0m24 0q3 2 6 0" stroke-width="2.5"/>'),
+  'brain': character('brain', '🧠',
+    'M32 6C23 1 11 7 11 17C2 18 2 28 8 33C2 43 12 54 22 51C27 58 38 58 43 51C55 54 63 44 57 34C65 26 61 16 53 15C53 5 41 1 32 6Z',
+    'M22 33q10-6 20 0v9q-10 5-20 0ZM30 10q5 5 0 12l3 1q5-8 0-14ZM19 12q-10 2-7 12l3-1q-2-6 5-8ZM45 12q10 2 7 12l-3-1q2-6-5-8ZM10 30q5 4 4 11l-3-1q0-5-3-7ZM54 30q-5 4-4 11l3-1q0-5 3-7Z',
+    '',
+    '<path d="M27 34v4m10-4v4"/>',
+    '<path d="M28 41q4 2 8 0" stroke-width="2.5"/>'),
+  'set-square': character('set-square', '📐',
+    'M8 8l50 50H8Z',
+    'M18 30l24 22H18ZM20 55h2v3h-2ZM30 55h2v3h-2ZM40 55h2v3h-2Z',
+    '',
+    '<path d="M23 43v3m7-3v3"/>',
+    '<path d="M23 49q4 2 8 0" stroke-width="2.5"/>'),
+  'yoyo': character('yoyo', '🪀',
+    'M52 40a20 20 0 1 1-40 0a20 20 0 1 1 40 0Z',
+    'M45 40a13 13 0 1 1-26 0a13 13 0 1 1 26 0Z',
+    '<path d="M32 20V7m-12-2h24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>',
+    '<path d="M26 35v5m12-5v5"/>',
+    '<path d="M28 46q4 3 8 0" stroke-width="2.5"/>'),
+  'nest-doll': character('nest-doll', '🪆',
+    'M32 3C20 3 14 12 16 24C7 33 3 48 8 58h48c5-10 1-25-8-34C50 12 44 3 32 3Z',
+    'M41 19a9 9 0 1 1-18 0a9 9 0 1 1 18 0ZM32 34c-8 0-14 9-12 19q12 5 24 0c2-10-4-19-12-19Z',
+    '<path d="M36 41a4 4 0 1 1-8 0a4 4 0 1 1 8 0ZM27 47q5-4 10 0l2 7H25Z"/>',
+    '<path d="M27 16v4m10-4v4"/>',
+    '<path d="M29 24q3 2 6 0" stroke-width="2.5"/>'),
+  'telescope': character('telescope', '🔭',
+    'M10 31 36 5 54 23 28 49Z',
+    'M24 28 35 17 43 25 32 36Z',
+    '<path fill-rule="evenodd" d="M53 7a14 7 45 1 1-18 18a14 7 45 1 1 18-18ZM48 12a7 3 45 1 1-8 8a7 3 45 1 1 8-8Z"/><path d="M30 43v6m0 0L13 61m17-12 18 12M30 49v12" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>',
+    '<path d="M28 26v3m8-11v3"/>',
+    '<path d="M30 32q3 0 5-4" stroke-width="2.5"/>'),
+  'mitten': character('mitten', '🧤',
+    'M17 47V18C17 0 47 0 47 18v12l5-8c5-7 12-1 8 6L47 50v10H17Z',
+    'M28 25h12v18H28Z',
+    '<path d="M17 53h30v7H17Z"/>',
+    '<path d="M31 29v4m6-4v4"/>',
+    '<path d="M31 38q3 2 6 0" stroke-width="2.5"/>'),
+  'bulb': character('bulb', '💡',
+    'M32 9C10 9 5 31 19 43l3 5h20l3-5C59 31 54 9 32 9Z',
+    'M43 28a11 11 0 1 1-22 0a11 11 0 1 1 22 0Z',
+    '<path d="M22 51h20v4H22ZM25 58h14v4H25Z"/><path d="M32 2v3M5 15l4 2m46 0 4-2" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>',
+    '<path d="M27 25v4m10-4v4"/>',
+    '<path d="M28 34q4 3 8 0" stroke-width="2.5"/>'),
+  'keyboard': character('keyboard', '🎹',
+    'M9 17h46a6 6 0 0 1 6 6v27H3V23a6 6 0 0 1 6-6Z',
+    'M18 22h28v12H18ZM8 39h5v7H8ZM17 39h5v7h-5ZM26 39h5v7h-5ZM35 39h5v7h-5ZM44 39h5v7h-5ZM53 39h4v7h-4Z',
+    '',
+    '<path d="M25 25v3m14-3v3"/>',
+    '<path d="M28 31q4 2 8 0" stroke-width="2.5"/>'),
+  'palette': character('palette', '🎨',
+    'M31 5C10 5-1 24 6 43c5 14 24 21 32 12 4-5-5-7-2-12 4-6 16 6 22-4C69 23 51 3 31 5Z',
+    'M40 28a10 10 0 1 1-20 0a10 10 0 1 1 20 0ZM19 15a3 3 0 1 1-6 0a3 3 0 1 1 6 0ZM34 12a3 3 0 1 1-6 0a3 3 0 1 1 6 0ZM50 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0ZM53 32a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z',
+    '',
+    '<path d="M25 25v4m10-4v4"/>',
+    '<path d="M27 34q3 2 6 0" stroke-width="2.5"/>'),
+  'backpack': character('backpack', '🎒',
+    'M14 23C14 3 50 3 50 23v37H14Z',
+    'M24 37h16a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H24a4 4 0 0 1-4-4V41a4 4 0 0 1 4-4ZM23 22h18v6H23Z',
+    '<path d="M24 8V3h16v5h-4V7h-8v1ZM7 31h5v24H7ZM52 31h5v24h-5Z"/>',
+    '<path d="M26 42v4m12-4v4"/>',
+    '<path d="M28 51q4 2 8 0" stroke-width="2.5"/>'),
+  'cap': character('cap', '🧢',
+    'M7 39V28C7 0 46 0 46 28v11Z',
+    'M16 24h21v15H16Z',
+    '<path d="M8 37h37q17 0 17 7C48 50 24 48 8 44Z"/>',
+    '<path d="M21 27v4m11-4v4"/>',
+    '<path d="M24 35q3 2 6 0" stroke-width="2.5"/>'),
+  'bolt': character('bolt', '🔩',
+    'M19 4h26l13 17-13 17H19L6 21ZM25 36h14v22H25Z',
+    'M22 13h20v16H22Z',
+    '<path d="m22 40 20-4v5l-20 4Zm0 10 20-4v5l-20 4Zm0 9 20-4v5l-20 3Z"/>',
+    '<path d="M27 17v4m10-4v4"/>',
+    '<path d="M29 25q3 2 6 0" stroke-width="2.5"/>'),
+  'kite': character('kite', '🪁',
+    'M32 2 57 23 32 45 7 23Z',
+    'M32 11 46 23 32 35 18 23Z',
+    '<path d="M32 44q13 6 3 12t7 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="m33 48-6-2 1 7 6-4 5 4 2-6Z"/>',
+    '<path d="M27 20v4m10-4v4"/>',
+    '<path d="M29 29q3 2 6 0" stroke-width="2.5"/>'),
+  'rope-knot': character('rope-knot', '🪢',
+    'M18 5C2 4 1 26 15 33l13-8C47 46 65 27 52 14 46 7 38 10 31 16 28 9 24 6 18 5Z',
+    'M18 14c-7-1-8 9-1 12l8-5q-3-7-7-7ZM42 20l-7 6c10 6 18-3 11-7Z',
+    '<path d="M21 31q-12 12-3 25m22-27q12 13 2 28" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/><path d="m21 33 8-7 14 9-4 8Z"/>',
+    '<path d=""/>',
+    '<path d="" stroke-width="2.5"/>'),
+  'amphora': character('amphora', '🏺',
+    'M22 4h20v10l-6 7c2 6 13 12 13 24q0 12-9 13H24q-9-1-9-13c0-12 11-18 13-24l-6-7Z',
+    'M23 36h18v15H23Z',
+    '<path fill-rule="evenodd" d="M24 19C0 6-1 40 18 43l3-7C10 33 10 21 22 26ZM40 19c24-13 25 21 6 24l-3-7c11-3 11-15-1-10Z"/>',
+    '<path d="M27 40v4m10-4v4"/>',
+    '<path d="M29 48q3 2 6 0" stroke-width="2.5"/>'),
+  'swimmer': character('swimmer', '🏊',
+    'M30 17a10 10 0 1 1-20 0a10 10 0 1 1 20 0ZM23 35l13-14q6-5 12 0l14 12-5 6-13-10-12 14Z',
+    'M25 17a5 5 0 1 1-10 0a5 5 0 1 1 10 0Z',
+    '<path d="M4 47q7-6 14 0t14 0 14 0 14 0M4 58q7-6 14 0t14 0 14 0 14 0" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>',
+    '<path d="M18 16v2m4-2v2"/>',
+    '<path d="M19 20h2" stroke-width="2.5"/>'),
+  'clipped-note': character('clipped-note', '📎',
+    'M20 5h22l14 14v41H12V18h8Z',
+    'M24 29h20v20H24ZM43 9v12h10ZM22 53h24v3H22Z',
+    '<path d="M17 29V11c0-11-14-11-14 0v19c0 14 21 14 21 0V13c0-5-7-5-7 0v13" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>',
+    '<path d="M29 34v5m10-5v5"/>',
+    '<path d="M30 44q4 3 8 0" stroke-width="2.5"/>'),
+  'cabbage-leaf': character('cabbage-leaf', '🥬',
+    'M32 2c13-1 18 9 14 18 10 7 4 16-4 19 1 8-5 13-10 20-6-7-12-12-10-20-11-4-14-13-4-19C13 10 18 1 32 2Z',
+    'M43 22a11 11 0 1 1-22 0a11 11 0 1 1 22 0ZM30 38h4v13h-4Z',
+    '',
+    '<path d="M27 18v5m10-5v5"/>',
+    '<path d="M28 28q4 4 8 0" stroke-width="2.5"/>'),
 });
 
 const kinds: Readonly<Record<string, CharacterId>> = Object.freeze({
@@ -163,37 +277,30 @@ const kinds: Readonly<Record<string, CharacterId>> = Object.freeze({
   'registry-mistral-vibe': 'drum',
   'registry-qoder': 'key',
   'registry-pi-acp': 'pie-slice',
+  'registry-autohand': 'mitten',
+  'registry-bob': 'cap',
+  'registry-codebuddy-code': 'buddies',
+  'registry-cortex-code': 'brain',
+  'registry-corust-agent': 'bolt',
+  'registry-crow-cli': 'kite',
+  'registry-dimcode': 'bulb',
+  'registry-dirac': 'keyboard',
+  'registry-glm-acp-agent': 'set-square',
+  'registry-grok-build': 'yoyo',
+  'registry-harn': 'rope-knot',
+  'registry-kilo': 'amphora',
+  'registry-kimchi': 'cabbage-leaf',
+  'registry-minimax-code': 'nest-doll',
+  'registry-muse-code': 'palette',
+  'registry-nova': 'telescope',
+  'registry-poolside': 'swimmer',
+  'registry-sigit': 'clipped-note',
+  'registry-stakpak': 'backpack',
 });
 
-
-// Other reviewed registry families have distinct emoji on the neutral Spark mask.
-// Unicode age verified against Unicode 13 DerivedAge.txt; all entries are <= 13.
-const sparkEmoji = (emoji: string): AgentCharacter => Object.freeze({ ...CHARACTERS.spark, emoji });
-const emojiKinds: Readonly<Record<string, AgentCharacter>> = Object.freeze({
-  'registry-autohand': sparkEmoji('🧤'), // Unicode 10.0
-  'registry-bob': sparkEmoji('🧢'), // Unicode 10.0
-  'registry-codebuddy-code': sparkEmoji('🤝'), // Unicode 9.0
-  'registry-cortex-code': sparkEmoji('🧠'), // Unicode 10.0
-  'registry-corust-agent': sparkEmoji('🔩'), // Unicode 6.0
-  'registry-crow-cli': sparkEmoji('🪁'), // Unicode 12.0
-  'registry-dimcode': sparkEmoji('💡'), // Unicode 6.0
-  'registry-dirac': sparkEmoji('🎹'), // Unicode 6.0
-  'registry-glm-acp-agent': sparkEmoji('📐'), // Unicode 6.0
-  'registry-grok-build': sparkEmoji('🪀'), // Unicode 12.0
-  'registry-harn': sparkEmoji('🪢'), // Unicode 13.0
-  'registry-kilo': sparkEmoji('🏺'), // Unicode 8.0
-  'registry-kimchi': sparkEmoji('🥬'), // Unicode 11.0
-  'registry-minimax-code': sparkEmoji('🪆'), // Unicode 13.0
-  'registry-muse-code': sparkEmoji('🎨'), // Unicode 6.0
-  'registry-nova': sparkEmoji('🔭'), // Unicode 6.0
-  'registry-poolside': sparkEmoji('🏊'), // Unicode 6.0
-  'registry-sigit': sparkEmoji('📎'), // Unicode 6.0
-  'registry-stakpak': sparkEmoji('🎒'), // Unicode 6.0
-});
 
 /** Exact known aliases only. Unknown/custom kinds get the same harmless fallback. */
 export function characterForKind(kind?: string | null): AgentCharacter {
   const id = kind != null && Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
-  if (id !== undefined) return CHARACTERS[id];
-  return (kind != null && Object.hasOwn(emojiKinds, kind) ? emojiKinds[kind] : undefined) ?? CHARACTERS.spark;
+  return id !== undefined ? CHARACTERS[id] : CHARACTERS.spark;
 }

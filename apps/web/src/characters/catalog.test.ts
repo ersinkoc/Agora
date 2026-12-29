@@ -11,6 +11,25 @@ const source = (svg: string) => {
 
 describe('agent character data', () => {
   it.each([
+    ['registry-autohand', 'mitten', '🧤'],
+    ['registry-bob', 'cap', '🧢'],
+    ['registry-codebuddy-code', 'buddies', '🤝'],
+    ['registry-cortex-code', 'brain', '🧠'],
+    ['registry-corust-agent', 'bolt', '🔩'],
+    ['registry-crow-cli', 'kite', '🪁'],
+    ['registry-dimcode', 'bulb', '💡'],
+    ['registry-dirac', 'keyboard', '🎹'],
+    ['registry-glm-acp-agent', 'set-square', '📐'],
+    ['registry-grok-build', 'yoyo', '🪀'],
+    ['registry-harn', 'rope-knot', '🪢'],
+    ['registry-kilo', 'amphora', '🏺'],
+    ['registry-kimchi', 'cabbage-leaf', '🥬'],
+    ['registry-minimax-code', 'nest-doll', '🪆'],
+    ['registry-muse-code', 'palette', '🎨'],
+    ['registry-nova', 'telescope', '🔭'],
+    ['registry-poolside', 'swimmer', '🏊'],
+    ['registry-sigit', 'clipped-note', '📎'],
+    ['registry-stakpak', 'backpack', '🎒'],
     ['registry-amp-acp', 'megaphone', '📣'],
     ['registry-auggie', 'robot-palm', '🦾'],
     ['registry-kiro', 'bell', '🔔'],
@@ -44,43 +63,13 @@ describe('agent character data', () => {
   });
 
 
-  it.each([
-    ['registry-autohand', '🧤'],
-    ['registry-bob', '🧢'],
-    ['registry-codebuddy-code', '🤝'],
-    ['registry-cortex-code', '🧠'],
-    ['registry-corust-agent', '🔩'],
-    ['registry-crow-cli', '🪁'],
-    ['registry-dimcode', '💡'],
-    ['registry-dirac', '🎹'],
-    ['registry-glm-acp-agent', '📐'],
-    ['registry-grok-build', '🪀'],
-    ['registry-harn', '🪢'],
-    ['registry-kilo', '🏺'],
-    ['registry-kimchi', '🥬'],
-    ['registry-minimax-code', '🪆'],
-    ['registry-muse-code', '🎨'],
-    ['registry-nova', '🔭'],
-    ['registry-poolside', '🏊'],
-    ['registry-sigit', '📎'],
-    ['registry-stakpak', '🎒'],
-  ])('gives reviewed registry kind %s a distinct emoji on the shared Spark drawing', (kind, emoji) => {
-    const result = characterForKind(kind);
-    expect(result.id).toBe('spark');
-    expect(result.svg).toBe(CHARACTERS.spark.svg);
-    expect(result.emoji).toBe(emoji);
-    expect(Object.isFrozen(result)).toBe(true);
-    expect(result).toBe(characterForKind(kind));
-  });
-
   it('shares reviewed product variants, keeps unknowns generic and has unique family emoji', () => {
     expect(characterForKind('registry-github-copilot')).toBe(characterForKind('registry-github-copilot-cli'));
     expect(characterForKind('registry-kimi')).toBe(characterForKind('registry-kimi-code'));
     expect(characterForKind('registry-gemini')).toBe(characterForKind('gemini-cli'));
     expect(characterForKind('registry-goose')).toBe(characterForKind('goose'));
     expect(characterForKind('registry-new-agent')).toBe(CHARACTERS.spark);
-    const emojiOnly = ['registry-autohand', 'registry-bob', 'registry-codebuddy-code', 'registry-cortex-code', 'registry-corust-agent', 'registry-crow-cli', 'registry-dimcode', 'registry-dirac', 'registry-glm-acp-agent', 'registry-grok-build', 'registry-harn', 'registry-kilo', 'registry-kimchi', 'registry-minimax-code', 'registry-muse-code', 'registry-nova', 'registry-poolside', 'registry-sigit', 'registry-stakpak'];
-    const emojis = [...CHARACTER_IDS.map(id => CHARACTERS[id].emoji), ...emojiOnly.map(kind => characterForKind(kind).emoji)];
+    const emojis = [...CHARACTER_IDS.map(id => CHARACTERS[id].emoji)];
     expect(new Set(emojis).size).toBe(emojis.length);
   });
 
@@ -94,8 +83,8 @@ describe('agent character data', () => {
     expect(Object.isFrozen(CHARACTER_IDS)).toBe(true);
     expect(Object.isFrozen(CHARACTERS)).toBe(true);
     expect(Object.keys(CHARACTERS)).toEqual([...CHARACTER_IDS]);
-    expect(new Set(CHARACTER_IDS).size).toBe(22);
-    expect(new Set(CHARACTER_IDS.map((id) => CHARACTERS[id].svg)).size).toBe(22);
+    expect(new Set(CHARACTER_IDS).size).toBe(41);
+    expect(new Set(CHARACTER_IDS.map((id) => CHARACTERS[id].svg)).size).toBe(41);
     for (const id of CHARACTER_IDS) {
       expect(Object.isFrozen(CHARACTERS[id])).toBe(true);
       expect(CHARACTERS[id].id).toBe(id);

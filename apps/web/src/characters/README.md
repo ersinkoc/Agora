@@ -1,6 +1,6 @@
-# Agent identity artwork (t-16383, part of t-16284)
+# Agent identity artwork (t-16383 and t-16920)
 
-This module contains data only: twenty-two original SVG masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
+This module contains data only: forty-one original SVG masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
 DOM, timer or fetch dependency. Use `loadCharacters()` from `load.ts` after the person selects Character or Emoji; use type-only
 imports for its types. The default Logo path must not import `catalog.ts` eagerly. If loading fails, keep the existing logo/initial.
 
@@ -22,7 +22,7 @@ The containing AgentAvatar still owns accessible names, needs-you dots and leade
 The data has no state or motion: any working animation belongs to the consumer, follows its live/quiet/away state and stops for
 reduced motion. Do not mount a permanently animated image for an idle or disconnected agent.
 
-Unknown, missing and custom kind IDs use Spark with 🔷. Registry Codex, Claude and OpenCode reuse their dedicated families. Six additional product families have original object characters: Gemini / Goggles, Cursor / Compass, GitHub Copilot / Parachute, Goose / Toolbox, Qwen Code / Planter and Kimi / Crescent. Other reviewed registry kinds share the Spark drawing in Character mode; their distinct emoji appears only in the Emoji look. Logo mode keeps their existing provider marks. Copilot and Kimi launch variants intentionally share their respective product identity. Aliases are exact; prototype property names cannot select an unrelated record.
+Unknown, missing and custom kind IDs use Spark with 🔷. Every kind in the 47 current agent manifests has its own reviewed family drawing and emoji. Registry Codex, Claude and OpenCode reuse their dedicated families; Copilot and Kimi launch variants intentionally share their respective product identity. Logo mode keeps the existing provider marks. Aliases are exact; prototype property names cannot select an unrelated record.
 Returned records, the catalog and its ID list are frozen and reused, so lookup creates no SVG string or object for each avatar.
 
 These reviewed family aliases stay separate from the provider-logo lookup. `net/kindIcons.ts` imports registry metadata and eager
@@ -36,7 +36,7 @@ application chunk graph, app sizing, visual states and reachability before the f
 
 ## Reviewed registry identities
 
-The added artwork uses generic object silhouettes, not provider logos or mascots. The masks are checked at actual 11, 17, 22 and 40 px, including a round needle Compass, matching Planter and a smiling Crescent. Goggles keeps its thicker eye stroke; Qwen uses 🪴 (Unicode 13). The same static mask is used in every state; the consumer owns status and motion. The six v2 SVG sources total 2852 B and gzip together to 740 B; individual gzip files are 255–316 B. These are artwork figures, not a minified application bundle measurement.
+The artwork uses original generic object silhouettes, separate from provider logos and mascots. All masks are checked at actual 11, 17, 22 and 40 px in both themes. Every known registry family now has a dedicated drawing in the Character look. The same static mask is used in every state; the consumer owns status and motion.
 
 Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://www.unicode.org/Public/13.0.0/ucd/DerivedAge.txt), not a promise that every older OS has a colour glyph. All added emoji use a single code point assigned in Unicode 13 or earlier, without ZWJ or variation-selector sequences. The three dedicated registry aliases are omitted below: registry-codex-acp / Visor 🤖; registry-claude-acp / Pilot 🦊; registry-opencode / Console 🧩.
 
@@ -44,50 +44,44 @@ Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://w
 |---|---|---|---|
 | registry-amp-acp | megaphone | 📣 | 6.0 |
 | registry-auggie | robot-palm | 🦾 | 12.0 |
-| registry-autohand | spark | 🧤 | 10.0 |
-| registry-bob | spark | 🧢 | 10.0 |
+| registry-autohand | mitten | 🧤 | 10.0 |
+| registry-bob | cap | 🧢 | 10.0 |
 | registry-cline | spool | 🧵 | 11.0 |
-| registry-codebuddy-code | spark | 🤝 | 9.0 |
-| registry-cortex-code | spark | 🧠 | 10.0 |
-| registry-corust-agent | spark | 🔩 | 6.0 |
-| registry-crow-cli | spark | 🪁 | 12.0 |
+| registry-codebuddy-code | buddies | 🤝 | 9.0 |
+| registry-cortex-code | brain | 🧠 | 10.0 |
+| registry-corust-agent | bolt | 🔩 | 6.0 |
+| registry-crow-cli | kite | 🪁 | 12.0 |
 | registry-cursor | compass | 🧭 | 11.0 |
 | registry-devin | skater | 🛹 | 11.0 |
-| registry-dimcode | spark | 💡 | 6.0 |
-| registry-dirac | spark | 🎹 | 6.0 |
+| registry-dimcode | bulb | 💡 | 6.0 |
+| registry-dirac | keyboard | 🎹 | 6.0 |
 | registry-factory-droid | factory | 🏭 | 6.0 |
 | registry-gemini | goggles | 🥽 | 11.0 |
 | registry-github-copilot | parachute | 🪂 | 12.0 |
 | registry-github-copilot-cli | parachute | 🪂 | 12.0 |
-| registry-glm-acp-agent | spark | 📐 | 6.0 |
+| registry-glm-acp-agent | set-square | 📐 | 6.0 |
 | registry-goose | toolbox | 🧰 | 11.0 |
-| registry-grok-build | spark | 🪀 | 12.0 |
-| registry-harn | spark | 🪢 | 13.0 |
+| registry-grok-build | yoyo | 🪀 | 12.0 |
+| registry-harn | rope-knot | 🪢 | 13.0 |
 | registry-junie | sunflower | 🌻 | 6.0 |
-| registry-kilo | spark | 🏺 | 8.0 |
-| registry-kimchi | spark | 🥬 | 11.0 |
+| registry-kilo | amphora | 🏺 | 8.0 |
+| registry-kimchi | cabbage-leaf | 🥬 | 11.0 |
 | registry-kimi | crescent | 🌙 | 6.0 |
 | registry-kimi-code | crescent | 🌙 | 6.0 |
 | registry-kiro | bell | 🔔 | 6.0 |
-| registry-minimax-code | spark | 🪆 | 13.0 |
+| registry-minimax-code | nest-doll | 🪆 | 13.0 |
 | registry-mistral-vibe | drum | 🥁 | 9.0 |
-| registry-muse-code | spark | 🎨 | 6.0 |
-| registry-nova | spark | 🔭 | 6.0 |
+| registry-muse-code | palette | 🎨 | 6.0 |
+| registry-nova | telescope | 🔭 | 6.0 |
 | registry-pi-acp | pie-slice | 🥧 | 10.0 |
-| registry-poolside | spark | 🏊 | 6.0 |
+| registry-poolside | swimmer | 🏊 | 6.0 |
 | registry-qoder | key | 🔑 | 6.0 |
 | registry-qwen-code | planter | 🪴 | 13.0 |
-| registry-sigit | spark | 📎 | 6.0 |
-| registry-stakpak | spark | 🎒 | 6.0 |
+| registry-sigit | clipped-note | 📎 | 6.0 |
+| registry-stakpak | backpack | 🎒 | 6.0 |
 
-## Four more original companions
+## Small-size refinements
 
-Cline uses Spool / 🧵, Devin uses Skater / 🛹, Junie uses Sunflower / 🌻 and Factory Droid uses Factory / 🏭. Their existing emoji are unchanged. These four kinds now have distinct drawings in the Character look. The 19 remaining emoji-only registry families still share Spark there and differ only in the Emoji look. Exact aliases and the unknown-kind fallback remain unchanged.
+Devin uses a long, flat skateboard with gently raised ends and no face, so it remains recognisable at 11 px. Kimchi uses a long cabbage leaf with broad waves, one lower central vein and an upper smiling face; its tapered silhouette is distinct from Junie's broad sunflower and separate leafy stem. Bob has a cap with a visor extending to one side. Sigit's face is on a note, with a plain paperclip attached to it.
 
-The four new SVG sources total 1820 B and gzip together to 578 B. They are checked at actual mask sizes 11 / 17 / 22 / 40 px in both themes. Skater gains six source units of body thickness (about one pixel at an 11 px mask). State, name, accent, crown and motion remain the consumer's.
-
-## Six more original companions
-
-Amp uses Megaphone / 📣, Auggie uses Robot palm / 🦾, Kiro uses Bell / 🔔, Mistral Vibe uses Drum / 🥁, Qoder uses Key / 🔑 and Pi uses Pie slice / 🥧. Mistral's emoji changes from saxophone to drum (Unicode 9.0), matching its reviewed drawing. The other five emoji stay the same. Their silhouettes were reviewed at actual 11 / 17 / 22 / 40 px in both themes; the megaphone has a separate mouth ring and sound lines, and the pie has a flat base and a visible filling layer.
-
-These six SVG sources total 2944 B and gzip together to 773 B, independently of the application bundle. Nineteen emoji-only families still share Spark in the Character look. The default Logo look, aliases, names, accents, state/motion ownership and unknown-kind fallback remain unchanged.
+The final nineteen SVG sources total 8944 B and gzip together to 1907 B. These are artwork figures, not minified application bundle measurements. All family emoji stay as reviewed in the earlier batches. The neutral Spark drawing is now reserved for unknown or custom kinds.
