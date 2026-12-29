@@ -336,7 +336,14 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       if (!cur.touched) {
         const shown = new Set(panesOf(next.layout.root).map(bindOf).filter((x): x is string => !!x));
         const room = fleet.filter((a) => !a.closed && a.state !== 'finished' && a.state !== 'unknown' && !shown.has(a.id)).slice(0, Math.max(0, MAX_AUTO_PINNED - shown.size));
-        for (const a of room) next = reduce(next, { type: 'open', agent: a.id, background: true });
+        for (const a of room) {
+          // The pane drawn in front stays there: behind the hidden Overview, the newest one would be drawn in its place.
+          const drawn = withoutHomePanes(next);
+          const front = panesOf(drawn.layout.root).find((p) => p.id === drawn.focus && p.panel !== 'empty');
+          next = reduce(next, { type: 'open', agent: a.id, background: true });
+          const pane = front ?? panesOf(next.layout.root).find((p) => bindOf(p) === a.id);
+          if (pane) next = reduce(next, { type: 'activate', pane: pane.id });
+        }
       }
       return next === cur.ws ? cur : { ...cur, ws: next };
     });
