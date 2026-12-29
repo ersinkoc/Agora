@@ -31,10 +31,6 @@ this page's history at 3284eebb2).
   turn, and starting it again opens the old conversation. We recommend yes to following it, as for Claude Code. Two things are asked: the
   amendment, and first a capture with a Codex login (event names and yes or no only). The price: Codex asks the person once more on each
   machine to review Agora's hooks. No schema.
-- [ADR-0199 Amendment C](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md) (t-16000). A picture sent to an agent shows
-  only in the browser that sent it, and one the agent gives shows nowhere. We recommend that a window may ask the agent's machine for the
-  pictures of a conversation it may read, kept there up to 30 days. Three questions: may viewers see them too, may the machine keep them,
-  and the schema (one request, one answer, one capability, a wider meaning of one field). It blocks t-16000's second part.
 - [ADR-0206](../adr/0206-which-board-can-read-a-task.md) (t-13517, t-16645). For a project that is on one machine, the window lists its
   agents' tasks but cannot show their descriptions: only that machine has them. May the window read, and only read, a task's description
   from the machine that keeps it? We recommend yes (option C alone, revised 2026-12-28). No schema change; one new capability name. Only
@@ -63,6 +59,25 @@ The plugin tier (t-6695) remains deferred, node-side plugin automations (t-6686)
 The earlier list associated t-6685 with Amendment E. ADR-0114 now uses that letter for hub link grants (t-6676).
 
 ## Decided, waiting on the build
+
+### 2026-12-29 · What goes into 0.3.112
+
+The maintainer chose these in the project leader's dialog about 21:13, each as recommended (relayed by agent-305), and 0.3.112 goes out
+when all of them are done. "bence daha çok şey eklemek lazım" began it. The maintainer was then told that some of them add
+to the shared message format, that viewers see the pictures and how long they are kept, that returned work goes back twice at most and that
+a flow carries up to 16 cards, and made no objection.
+
+- [ADR-0125 Amendment E](../adr/0125-review-a-task-before-accepting-it.md), both halves: a person may write why they return work, and the
+  ready flows send returned work to its developer again, at most twice. Schema.
+- [ADR-0140 Amendment A](../adr/0140-agent-names-are-kept-the-same-on-a-persons-devices.md): an agent's character follows the person to their
+  other devices. A second settings key and a schema comment.
+- [ADR-0155 Amendment C](../adr/0155-project-leaders-roles-and-presets.md): an open window learns which task a card reviews. Schema: one field.
+- [ADR-0163 Amendment C](../adr/0163-board-cards-move-by-dragging-and-the-board-has-six-columns.md) in the form C2: "Set aside by the flow",
+  the cards stay where they are; and one piece of work asks once in Review.
+- [ADR-0169](../adr/0169-flows-how-a-projects-work-moves.md) Amendments F, G, H, I and K.
+- [ADR-0199 Amendment C](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md): the pictures of a conversation in every
+  window that may read it. Schema.
+- Drawings: the pane's head in one row (t-16001), the Office's floor, and the short list of machines on a phone (t-16340).
 
 ### 2026-12-28 · The new look, the shape and the agent list as a tree (ADR-0024 Amendment E, t-15602, t-15766, t-15767)
 

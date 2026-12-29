@@ -383,6 +383,40 @@ verified on the node. The threat model records it as a residual until this is bu
 4. **The hub** forwards a finish to a node that offers the capability only with a signature, and an unsigned one to a node that offers
    `board.finish.v1` alone.
 
+## Amendment C (Accepted 2026-12-29). A flow sets a card aside, and one piece of work waits once in Review
+
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305), in the form C2:
+the words change and the cards stay; part 3 with its field. From the walk t-17045 (t-17069). Not built yet.
+
+**Problem.** Two places where the Board and the words beside it say different things.
+
+- ADR-0169 says a flow moves a card to Blocked. By option B1 above, Blocked holds only cards that wait on another task, so such a card
+  stands in To do (or Backlog) with the chip "Blocked by the flow", while the Blocked column shows 0.
+- On a board with Review, a flow's review of a piece of work is a card of its own with the same title. Once the reviewer reports it, the
+  work and its review both stand in Review, both say they wait for the person, and Home counts two. One decision, on the work, ends both
+  (t-6675).
+
+**Decision.**
+
+1. **The words change.** The step "Move it to Blocked" is called "Set it aside" in the editor, in the flow's sentences and in the history.
+   The chip on the card says "Set aside by the flow" (Turkish: "Akış kenara ayırdı"). The flow's file keeps `blocked`, so a signed flow
+   stays as it is.
+2. **The cards stay.** The card stays in Backlog or To do, as today, with **Give back to the flow**. No card moves on anyone's screen, and
+   Blocked holds only cards that wait on another task (option B1).
+3. **A flow's review card does not ask while its work asks.** While the work it reviews waits in Review for the person, the review card
+   says which task it reviews instead of "waits for your review", and Home and the counts of waiting reviews leave it out. It stays in the
+   Review column and its report can be read. Work that no longer waits (archived, given out again) hides nothing: its review card then
+   asks for itself.
+4. **The same on both boards**, a shared one and a machine's own, and in the terminal client.
+
+**Schema.** Parts 1 and 2 need none. Part 3 needs the window to know which task a card reviews at all times. `TaskSnapshot.reviews` says it
+when a window connects; `TaskChanged` does not, so a review card made while the window is open is not known as one. ADR-0155 Amendment C
+adds that one field. A window that does not get it shows both cards, as today.
+
+**Not chosen.** The first form of parts 1 and 2: Blocked also shows an open card a flow set aside. It would have widened option B1 by this
+case, and a move to Backlog would have had to clear the flow's mark, which it keeps today and which would otherwise hold the card in
+Blocked. For it: the person who set the flow up chose Blocked, and it would gather these cards in one place.
+
 ## Status of the build (2026-12-13, t-6792)
 
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.

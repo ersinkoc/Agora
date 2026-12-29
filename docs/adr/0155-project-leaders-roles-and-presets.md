@@ -383,3 +383,38 @@ hides the refusal dismissed and every replay of it for the window's life, but no
 again after the hub's ten minutes; agent-249's review), which point 5's "a key dismissed stays dismissed" read narrowly. Besides
 dismissal, a listed covering grant and a reload, a notice also goes after an hour (a grant lasts an hour, and a backlog the window is
 sent after a night away is not raised again).
+
+## Amendment C (Accepted 2026-12-29, t-17060) — An open window learns which task a card reviews
+
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305), with its one
+field. Not built yet.
+
+**Problem.** A review card names the task it reviews in `reviews` (decision 5). A window gets that link in `TaskSnapshot.reviews` (14) only,
+so when it opens or reloads (`docs/specs/protocol.md`: "The window learns the link on its next snapshot"). In a window that was open when a
+flow made the review card, nothing joins the two. When the reviewer then gives the card back with a reason, the reason stands on the review
+card in the Backlog, and the card of the work, where the person reads the report and presses Accept, does not mention it (walk t-17045,
+find 3).
+
+**Decision.**
+
+1. **One field.** `TaskChanged` gets `optional string reviews = 8`, with the meaning of `TaskSnapshot.reviews`: a task of the same board.
+   ADR-0163 Amendment C, part 3, uses the same field so that a flow's review card does not ask the person while its work asks.
+2. **Who states it.** The board's writer: the hub for a shared board, the node for its own. It states the link on every change of a card
+   that has one, first on the change that makes the card. The link never changes after that, and the hub takes none from a node for a shared
+   card. A window drops a link that names the card itself or no task of that project it holds.
+3. **What the window says.** On the card of the work, in its review block above **Read report**: "The reviewer gave it back" with the
+   reason of its newest review card, while that card is open and carries one. The text is the agent's, so it is shown as untrusted text.
+   "Gave it back" is what happened; the window does not say "refused", since a reviewer that could not do the review gives it back too.
+   Accept, its place and its presses stay as they are. When the review is given again, or the person decides, the words go with the reason.
+4. **What it does not do.** The link shows, and grants nothing: who may review stays the writer's own check. The work does not go back to
+   its developer by itself; that is ADR-0169 Amendment F.
+
+**Older sides.** An older window ignores the field. An older hub or node does not send it: absent means "not said", never "no link", so a
+window keeps a link it has from a snapshot, and without one shows what it shows today. Stored events of before stay readable. No capability
+is needed, since nobody waits for the field.
+
+**Not chosen.** Joining the cards in the window by their title and their maker: two tasks of one title would put the wrong reason beside
+Accept. Putting the reason into the run's `last_note` (ADR-0169): that is the flow's own text, and would get a second meaning.
+
+**When built.** Fixtures are added for a `TaskChanged` with and without the link, none is edited; the protocol spec's sentence above changes
+in the same commit.

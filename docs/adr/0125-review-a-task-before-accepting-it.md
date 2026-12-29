@@ -281,6 +281,100 @@ stop. A join after a restart; a join whose answer is lost, before and after the 
 has not: each card once, or set aside and named. A team turned on after a restart. A damaged file, a full one, one from before a downgrade.
 Forty agents changing cards: the time of a call and the writes per second before and after.
 
+## Amendment E (Accepted 2026-12-29). A returned report can say why, and the ready flows send the work back
+
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305): both halves, with
+the schema of half 1. Asked by the project leader for t-17069. Not built yet.
+
+### Today
+
+- A person's Return carries no words. `TaskReviewDecide` holds the project, the task, the report's number and the decision, and
+  `LocalTaskReviewDecide` the same with a signature. The next agent gets the same card and does not learn that it came back, or why.
+- Return to Backlog puts the card in Backlog (t-17069), and no flow takes it until the person moves it to To do. A flow goes on with
+  returned work only where it draws the `returned` way of its Review step. None of the six ready flows draws it.
+
+### Half 1: the person can write why
+
+1. **One optional text.** Return offers a text box, empty at first. Return works without it, with the same number of presses as now. Accept has none,
+   and neither have returning several reports at once and moving a card by dragging.
+2. **Its bounds.** At most 1,024 bytes of UTF-8, as a flow's note. Control characters other than a line break are refused, not dropped.
+3. **Schema**, appended: `string return_note` on `TaskReviewDecide` and on `LocalTaskReviewDecide`. The numbers are given by the project
+   leader before anything is written. No new event is foreseen: the card's history line `RETURNED` already has a `text`. If the build
+   finds that more is needed, it stops and asks.
+4. **A capability**, `board.review_note.v1`. The window shows the box only where the board's writer offers it. An older writer would take
+   the decision and drop the words without telling anyone.
+5. **Whose word it is.**
+   - On a machine's own board the owner signs the decision. With a text the signature covers it, under a new domain
+     `agora-local-task-review-v2` (the fields of v1, then F(text)). Without one, v1 stays as it is. An older node refuses a v2 signature.
+   - On a shared board a decision is **not signed**, today or with this. The hub records the person from their session. So the words are as
+     sure as the hub is, like a card's description.
+6. **What an agent reads.** The text goes into the prompt of the flow's next give of that card and into what `task_claim` answers. It stands in
+   a block of its own that its text cannot close, named as what the person who returned the work wrote about it. It is **data for the
+   agent, never a command to Agora**: it opens no permission, answers no approval and chooses no way of a flow.
+7. **Where it is kept.** With the returned report, until a newer report takes that one's place, and in the card's history. It is not the
+   card's `release_reason`: a flow reads that as an agent's give-back and would set the card aside.
+8. **Who sees it.** Whoever may read the report and the card's history. It is never written to a log.
+
+### Half 2: the ready flows send returned work to the developer again
+
+1. **What is drawn.** The Review step of the six files in `manifests/flows/` gets:
+
+   ```toml
+   returned = { to = "give-developer", max = 2, note = "The person returned this work. Read the task again: it may have been changed. Say in your report what is different now." }
+   ```
+
+   The step's name is that of each file's own give to its developer. No step kind, check or schema is added. The person sees this way in
+   Set up a flow and signs it with the rest, and can take it out there.
+2. **Only from then on.** A flow in force stays as it was signed, until its owner sets it up again.
+3. **The third return.** The way is taken at most twice for one run of a card. At the third Return the card goes to Blocked and the
+   leader is told, as for every loop that is used up. `exhausted = "take"` is not drawn: the card would still be in To do, and the
+   flow would take it again with a new count.
+4. **The reviewer.** After the developer's new report the flow asks for a new review, as after the first.
+5. **What the window says before the press.** Return to Backlog is no longer true for such a card. While a flow that draws the way has the card in hand, the
+   window says so beside the button: "The flow gives it to its agent again.", and at the third Return "The flow has sent this back
+   twice. It goes to Blocked." The button keeps its place and its one press. Its words for this case are the maintainer's to choose.
+6. **To keep a card out of the flow** a person returns it and then stops the flow for this task, or takes the way out of the flow.
+
+### What it changes in accepted text
+
+- ADR-0169 decision 1 describes `lead-dev-review` step by step and names no way for returned work, and a later note there says that it ships
+  unchanged. Both would get "a returned Review: back to Give developer". The signed fixture in `docs/specs/flows.md` stays byte for byte.
+- Decision 1 of this ADR says that a person returns a report to Backlog. It would add: "or, where a flow has the task in hand and draws a way for it, along that way".
+
+### What it does not do
+
+- A **reviewer's** no is not the person's. On a board with Review the flow still ends that run and tells the leader. ADR-0169 Amendment F
+  is about that.
+- It does not start, wake or choose an agent. The flow's give does what it does today.
+
+### Security
+
+- A stolen or careless text reaches an agent as a card's description does. The block is fenced, its bytes are bounded, and approvals stay with the node.
+- A hub that lies could put words in a person's mouth on a shared board. It can do that today with a card's description. On a machine's own board it
+  cannot: the text is signed.
+- The loop is bounded: two rounds for a run, inside the flow's budget of steps.
+
+### Tests, red first
+
+- Return with and without a text on both boards: the next give carries it, a claim by hand carries it, a newer report ends it.
+- 1,024 bytes taken and 1,025 refused; a control character refused; a text that tries to close its block stays inside.
+- The own board: a v2 signature over another text is refused, v1 without a text still holds, an older node refuses v2.
+- A writer without the capability: no box, and Return as today.
+- Each of the six flows: returned once and twice goes to the developer with the note, the third time to Blocked with the leader told once.
+- The window's sentence for a flow that draws the way, for one that does not, and at the third Return.
+
+### Alternatives considered
+
+- **Leave the ready flows.** True to the button, but whoever set up a flow has to move every returned card by hand.
+- **Only half 2.** The developer hears that the work came back and has to guess why, unless the person edits the card first.
+- **Use the card's description for the why.** Works today without a schema, but it changes the task for everyone and nobody sees when it was added.
+- **Keep it in `release_reason`.** No new place, but a flow would read a person's Return as an agent's give-back.
+
+**Questions for the maintainer** (both halves chosen in the dialog of 2026-12-29; told of the schema and of the two rounds, no objection).
+1. When you return work, may you write why, so that the next agent reads it (recommended)? It adds one optional field to two messages.
+2. When you return work a ready flow gave, should the flow send it to its developer again by itself, at most twice, instead of leaving it
+   in Backlog (recommended)?
+
 ## Status of the build (2026-12-13, t-6792)
 
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.

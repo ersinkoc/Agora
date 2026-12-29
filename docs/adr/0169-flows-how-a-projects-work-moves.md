@@ -678,9 +678,10 @@ says today. So no capability is needed.
 1. May a flow's check read the level from the session ledger, as a job does (recommended)?
 2. May `TaskFlowRun` get `paused_why`, so that the window says why a run is paused (recommended)?
 
-## Amendment F (Proposed): a failed check or a reviewer's no takes the flow's own report back
+## Amendment F (Accepted 2026-12-29): a failed check or a reviewer's no takes the flow's own report back
 
-Status: Proposed 2026-12-26 by agent-36 for board task t-15674, at the project leader's request. Nothing of it is built. It widens the
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Proposed
+2026-12-26 by agent-36 for board task t-15674, at the project leader's request. Not built yet. It widens the
 maintainer's decision of 2026-12-13 for t-6674 (1 (c): "reopen and give again only work the flow gave in this run. Review stays with the
 person") by two cases, so it needs the maintainer's own word.
 
@@ -789,9 +790,10 @@ Review.
 may the flow take back the report of the work it gave itself and send it to the developer again, as long as no person has accepted or
 returned it (recommended)?
 
-## Amendment G (Proposed): one flow carries several cards at once
+## Amendment G (Accepted 2026-12-29): one flow carries several cards at once
 
-Status: Proposed (2026-12-26, t-15679). No code before the maintainer's yes.
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Proposed
+2026-12-26 (t-15679). Not built yet.
 
 **Why.** A flow has one card in hand (decision 2, phase a). A card that waits an hour for its reviewer stops every card behind it, whatever
 hands are free. Our own team has ten to fourteen cards in work; Amendment D's eight flows with eight labels are at most eight, and need a
@@ -899,9 +901,10 @@ work. What hurts is not the signing but the silence after it: the flow stops at 
 the end, to the owner, with the button that signs the same file again; runs go on where they stood. A longer life can be asked for once
 that is not enough.
 
-## Amendment H (Proposed 2026-12-26): the Stop of one card reaches the machine that still holds its prompt
+## Amendment H (Accepted 2026-12-29): the Stop of one card reaches the machine that still holds its prompt
 
-Proposed by aero/agent-5 for the project leader (agent-305), for the maintainer's decision. Nothing is built on it before that.
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Proposed
+2026-12-26 by aero/agent-5 for the project leader. Not built yet.
 
 ### What happens today
 
@@ -967,9 +970,10 @@ whole flow, or take the card back from that agent, to be sure.
 
 **Question for the maintainer.** May the hub relay the Stop of one card under the new capability `flow.stop_task.v1` (recommended)?
 
-## Amendment I (Proposed): the hub gives a card again whose prompt a restart lost
+## Amendment I (Accepted 2026-12-29): the hub gives a card again whose prompt a restart lost
 
-Asked in t-15701 (2026-12-27).
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Asked in
+t-15701 (2026-12-27). Not built yet.
 
 ### Today
 
@@ -1003,9 +1007,10 @@ or the machine refused it, and nothing else.
 
 **Question for the maintainer.** May the protocol get this one word?
 
-## Amendment K (Proposed): a machine knows a card handed on to its agent by that agent's own report
+## Amendment K (Accepted 2026-12-29): a machine knows a card handed on to its agent by that agent's own report
 
-Asked in t-15843 (2026-12-27).
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Asked in
+t-15843 (2026-12-27). Not built yet.
 
 ### Today
 

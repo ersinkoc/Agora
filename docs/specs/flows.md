@@ -175,7 +175,7 @@ out) so its `take` passes over them, also after the same flow is enabled again, 
 that names To do, also where it stands there, or a Done card reopened to it; a return from Review is not one; it clears the card in every flow of the board, in
 the same write). An agent's call, a flow's own move and an edit of the title, the labels or the priority do not. Then the gives of that task not typed yet are taken back and a check out for it is ended.
 On a shared project the Stop of one card does not reach a prompt that still waits for a busy agent on its machine: to be sure, stop the
-whole flow, or take the card back from that agent (ADR-0169 Amendment H, proposed, would change that).
+whole flow, or take the card back from that agent (ADR-0169 Amendment H, accepted and not built yet, changes that).
 A card already given stays with its agent, and the flow goes on with its next task. It checks no caller, because only the node's own control socket brings it. The Stop of a shared project's flow goes to the hub, and a
 machine takes one of those only over its hub's link.
 

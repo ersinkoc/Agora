@@ -306,9 +306,11 @@ an image alone for an agent whose machine offers both capabilities (`ComposerIma
 no Copy, waiting or not; a saved conversation says "2 images sent with this message"; the TUI says "You: 2 images (PNG · 240 KB, …)"
 (`tui-chat-images`).
 
-## Amendment C: a window asks the agent's machine for a picture of the conversation (proposed, 2026-12-27)
+## Amendment C: a window asks the agent's machine for a picture of the conversation (accepted, 2026-12-29)
 
-Status: Proposed. Nothing here is built, in code or in the schema, before the maintainer's decision. Designed by aero/agent-5 (t-16000).
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305), with its
+schema. The maintainer was told the recommended answers to the three questions below about 21:17 (viewers see the pictures;
+up to 30 days with the two limits; the schema) and made no objection. Designed by aero/agent-5 (t-16000), proposed 2026-12-27. Not built yet.
 
 **The gap.** Only the browser that sent an image can show it. The same person's phone, another browser and another member who follows the
 conversation see a tile with a size. A picture the agent itself gives (a screenshot from a tool step) is shown nowhere.

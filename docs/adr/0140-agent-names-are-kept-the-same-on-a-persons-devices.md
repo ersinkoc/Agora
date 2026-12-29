@@ -39,3 +39,34 @@ with a closed set of keys that is `themes` today. The locally kept names already
 - Clearing a name, or forgetting an agent, leaves a mark in the value; marks count toward the 500 entries.
 - No schema shape changes; the `settings.proto` comment and `docs/specs/protocol.md` name the second key, and a golden fixture adds a
   write under it.
+
+## Amendment A (Accepted 2026-12-29): an agent's own character or emoji
+
+Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305), with its hub key
+and the `settings.proto` comment. Not built yet: the picker keeps its choices in this browser and says so. It changes no accepted name
+format.
+
+1. **A separate `agent_looks` key beside `agent_names`.** Use the existing per-person `UserSettings` route, with ADR-0113's byte limit,
+   version, stale-write retry, tag isolation, shared write budget and key-only audit. The hub keeps opaque bytes. Do not put choices
+   inside a name entry: existing name readers rewrite only `name` and `at`, so they would erase them. No message shape or field changes.
+2. **A separately versioned value:**
+   `{ "agora-agent-looks": 1, "looks": { "<node>/<agent>": { "id": "character:visor", "at": <ms> } } }`.
+   An ID is an exact member of the window's closed choice table: a built-in character or curated emoji, including `character:kind`
+   for the agent kind's own character. It never contains supplied SVG, markup, a URL, arbitrary emoji text, colour or size. The
+   selected ID includes its display mode, so an explicit choice takes precedence over that device's general Logo/Character/Emoji
+   preference. `character:kind` follows the kind when it changes. An empty `id` is a timestamped removal mark: **Use general look**,
+   or forgetting an agent, returns to the device's general preference. That general preference remains a device choice.
+3. **The same merge rules as names.** At most 500 entries, removal marks included; discard the oldest first. Merge independently by
+   agent and `at`, with the hub winning ties and times bounded by its now plus five minutes. Preserve unknown top-level fields. As
+   with `frame_colours` (ADR-0113), an unknown choice is not drawn and its entry is written back unchanged; an old window must not
+   replace a newer choice with a default. A newer format is neither read nor overwritten. A different person's tag replaces local
+   data without merging the previous person's choices.
+4. **Browser first; synchronization follows with the build of this amendment.** The first picker writes only the separately versioned
+   browser cache, `agora.agentLooks.v1`; it changes neither the hub nor `schema/` and tells the person the choice stays on this device.
+   The build adds its own person-tag key; reuse the existing keyed-settings sync engine. An older hub that refuses the key or command leaves the choice
+   in this browser without a warning. Safe mode does not synchronize it. Choices affect only this person's windows, across the
+   list, tabs, conversation, board and Office; they do not change the agent's kind, name, state, colour, terminal or mesh identity.
+5. **The build.** Extend the hub's accepted-key list and its tests, the `settings.proto` key-list comment and
+   protocol documentation, and add a new golden write fixture without changing old fixtures. Test simultaneous edits, removals, unknown IDs, newer formats, person changes and older hubs.
+   The picker uses the approved UI with two-line long names, space below the emoji grid, keyboard help after keyboard use, and a
+   preview without developer sizes. Its Cancel action writes nothing; Save writes one choice.

@@ -21,7 +21,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Show all on a large diff can still pass 100 ms under load** (t-15908, t-16092, 2026-12-28; AERO, 20,000 rows, 12 CPU workers, five runs
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
-- **A check still pauses after a handoff to another machine** (t-15843, **decision**: ADR-0169 Amendment K, proposed).
+- **A check still pauses after a handoff to another machine** (t-15843; ADR-0169 Amendment K, accepted 2026-12-29, waits on its build).
   The hub asks the new holder’s machine even if the agent has already reported. That machine has no record of assigning the card,
   so it refuses the check (`checkout`). No check runs in the previous holder’s folder. The open question is whether the new
   holder’s report should let the machine run the check.
