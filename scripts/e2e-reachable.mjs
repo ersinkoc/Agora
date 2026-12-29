@@ -2,7 +2,7 @@
 // section, right sidebar subject, key, menu and phone screen listed in scripts/reachable.json is opened in a real window, at desktop
 // width, as a phone and on a touch tablet, and must show what its entry expects with no page error. A UI slice runs this before its push and adds
 // what it adds to the list; an entry leaves the list only with the maintainer's OK.
-// See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs only the matching entries.
+// See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs matching entries and their desktop project lookup if needed.
 // E2E_ENGINE=webkit runs the same list headlessly in WebKit. See docs/fordevs/for_macos_dev.md for the release check.
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -22,6 +22,11 @@ import { phoneShortNotices } from './phone-short-notices.mjs';
 
 const list = JSON.parse(readFileSync(join(root, 'scripts/reachable.json'), 'utf8'));
 const only = process.env.REACH_ONLY ?? '';
+// t-17180: only the desktop shell exposes the scratch project id. Resolve it before switching to a phone,
+// even when a prefix skips the desktop rows that normally fill projectId.
+const needsProject = only && [...list.phone, ...list.phoneRestart].some(row =>
+  row.id.startsWith(only) && row.steps.some(step => step.hash?.includes('{project}')));
+const projectLookup = needsProject ? list.desktop.find(row => row.id === 'project.address.overview') : undefined;
 let failed = 0;
 let passed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (ok) passed++; else failed++; };
@@ -411,7 +416,7 @@ try {
 
   const walk = async (entries, label, pageErrors = errors) => {
     for (const e of entries) {
-      if (only && !e.id.startsWith(only)) continue;
+      if (only && e !== projectLookup && !e.id.startsWith(only)) continue;
       const before = pageErrors.length;
       let ok = true;
       let why = '';
@@ -516,6 +521,7 @@ try {
   await page.goto(`${origin}/#/`);
   await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
   await walk(list.desktop, 'desktop');
+  if (needsProject && !projectId) throw new Error(`REACH_ONLY=${only} needs project.address.overview to read the scratch project id`);
   // A desktop row may end on a standalone page whose phone frame is not the window's .phone. The preview walk needs the main
   // window on this same trusted device; put it in a known place before changing its size (and before copying its storage below).
   await page.goto(`${origin}/#/agents`);
