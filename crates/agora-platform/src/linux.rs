@@ -1156,8 +1156,8 @@ pub(crate) fn start_time(pid: u32) -> Option<u64> {
 /// and no zombie waits on it). It keeps none of the child's descriptors, and waits on a pidfd of this process and one of the child
 /// (`pidfd_open`, Linux 5.3; a pidfd becomes readable when its process has ended). When this process ends first, the watcher sends
 /// `SIGTERM` to the child's process group when the child leads one, and to the child alone otherwise; when the child ends first, the
-/// watcher stays up to 2 s while the group still has a member (exiting at once if the group empties) so a multi-threaded parent's
-/// teardown still ends the group. Without pidfds (an older kernel) or when the watcher cannot be made, the child alone is bound, as
+/// watcher stays up to 2 s while the group still has a member (exiting at once if the group empties), and longer while this process is
+/// on its way out ([`is_ending`]), so a multi-threaded parent's teardown still ends the group, however long it takes. Without pidfds (an older kernel) or when the watcher cannot be made, the child alone is bound, as
 /// before.
 pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
@@ -1176,7 +1176,8 @@ pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
 ///
 /// # Safety
 /// Only in a process about to `exec`, single-threaded there: it and the watcher call only async-signal-safe system calls (`prctl`,
-/// `getppid`, `getpid`, `raise`, `fork`, `waitpid`, `_exit`, `close`, `syscall` for `close_range` and `pidfd_open`, `poll`, `kill`)
+/// `getppid`, `getpid`, `raise`, `fork`, `waitpid`, `_exit`, `open`, `read`, `close`, `syscall` for `close_range` and `pidfd_open`,
+/// `poll`, `kill`)
 /// and touch no memory but copied integers and stack values.
 pub(crate) unsafe fn bind_to_parent(parent: libc::pid_t) -> io::Result<()> {
     // SAFETY: the caller's contract.
@@ -1347,6 +1348,62 @@ unsafe fn close_all_except(keep_a: libc::c_int, keep_b: libc::c_int) {
     }
 }
 
+/// Whether `/proc/<pid>/stat`'s text says that its process is on its way out: its first thread has begun its exit (`PF_EXITING` in the
+/// `flags`), or was sent a `SIGKILL` it has not taken yet (in the pending `signal`s, while it waits on a disk). A process has ended only
+/// when its last thread is out.
+fn stat_says_ending(stat: &[u8]) -> bool {
+    const PF_EXITING: u64 = 0x4;
+    // The program's name may hold anything, a `)` too: the fields begin after the last one, with the state.
+    let Some(name_end) = stat.iter().rposition(|b| *b == b')') else {
+        return false;
+    };
+    let field = |n: usize| -> u64 {
+        let text = stat.get(name_end + 2..).unwrap_or_default();
+        let digits = text.split(|b| *b == b' ').nth(n).unwrap_or_default();
+        digits.iter().fold(0, |v: u64, b| {
+            v.wrapping_mul(10)
+                .wrapping_add(u64::from(b.wrapping_sub(b'0')))
+        })
+    };
+    field(6) & PF_EXITING != 0 || field(28) & (1 << (libc::SIGKILL - 1)) != 0
+}
+
+/// Whether the process `pid` is on its way out ([`stat_says_ending`]); `false` when that cannot be read.
+///
+/// # Safety
+/// None of its own; it calls only async-signal-safe system calls and touches only stack values, as a freshly forked process must.
+unsafe fn is_ending(pid: libc::pid_t) -> bool {
+    // "/proc/<pid>/stat", ended by a zero, written from the back.
+    let mut path = [0_u8; 32];
+    let mut at = path.len() - 1;
+    let mut put = |b: u8| {
+        at -= 1;
+        path[at] = b;
+    };
+    b"/stat".iter().rev().for_each(|b| put(*b));
+    let mut left = pid.unsigned_abs();
+    loop {
+        put(b'0' + (left % 10) as u8);
+        left /= 10;
+        if left == 0 {
+            break;
+        }
+    }
+    b"/proc/".iter().rev().for_each(|b| put(*b));
+    let mut stat = [0_u8; 1024];
+    // SAFETY: a path on the stack that ends in a zero, and a buffer on the stack of the length given.
+    let read = unsafe {
+        let fd = libc::open(path[at..].as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC);
+        if fd < 0 {
+            return false;
+        }
+        let read = libc::read(fd, stat.as_mut_ptr().cast(), stat.len());
+        libc::close(fd);
+        read
+    };
+    usize::try_from(read).is_ok_and(|n| stat_says_ending(stat.get(..n).unwrap_or_default()))
+}
+
 /// The watcher of [`end_with_parent`], in a process of its own forked before `exec`: it never returns.
 /// `parent_fd` and `child_fd` were opened by `bind_to_parent` before the double fork (t-17072, Bug A).
 ///
@@ -1454,6 +1511,11 @@ unsafe fn watch_parent_for(
                         continue;
                     }
                     waited += step;
+                    // t-17318: a killed process whose last thread still waits on a slow disk is told by its pidfd only then, however
+                    // long that takes. The child ended with the thread that started it, so this one waits on for the end that comes.
+                    if waited >= PARENT_GRACE_MS && is_ending(parent) {
+                        waited = 0;
+                    }
                 }
                 libc::_exit(0);
             }
@@ -5668,6 +5730,123 @@ mod end_with_parent_tests {
         println!("\ngrandchild {grand}");
         // Wait past the old 200 ms grace window while the spawning thread is already gone.
         std::thread::sleep(Duration::from_millis(500));
+    }
+
+    /// t-17318: what `/proc/<pid>/stat` says of a process that runs, that is on its way out, and that waits on a disk with its end sent.
+    #[test]
+    fn a_process_on_its_way_out_is_known_by_its_stat() {
+        let of = |name: &str, flags: u64, signals: u64| {
+            let line = format!(
+                "7 ({name}) D 1 7 7 0 -1 {flags} 9 9 9 9 9 9 9 9 20 0 3 0 99 99 99 99 1 1 0 0 0 {signals} 0 0 0 0\n"
+            );
+            super::stat_says_ending(line.as_bytes())
+        };
+        assert!(!of("agora", 0x40_0040, 0));
+        assert!(of("agora", 0x40_0044, 0), "exiting");
+        assert!(of("a) Z 4 (b", 0x40_0040, 256), "SIGKILL waits");
+        assert!(!of("a) Z 4 (b", 0x40_0040, 1 << 14), "SIGTERM waits");
+        for cut in ["", "7 (agora", "7 (agora)", "7 (agora) D 1"] {
+            assert!(!super::stat_says_ending(cut.as_bytes()), "{cut:?}");
+        }
+        // SAFETY: reads this process's own file.
+        assert!(!unsafe { super::is_ending(libc::getpid()) }, "it runs");
+        let mut ended = std::process::Command::new("/bin/true").spawn().unwrap();
+        let pid = i32::try_from(ended.id()).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        // SAFETY: as above, of a child not waited for yet.
+        while !unsafe { super::is_ending(pid) } {
+            assert!(Instant::now() < until, "an ended child is not seen as such");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ended.wait().unwrap();
+        // SAFETY: as above; there is no such process any more.
+        assert!(!unsafe { super::is_ending(pid) });
+    }
+
+    /// t-17318: a killed process has ended only when its last thread is out, and a thread that waits on a slow disk can take longer than
+    /// [`PARENT_GRACE_MS`]. The child ends with the thread that started it, so the watcher has to wait on for a process that is on its way
+    /// out: what the child started ends too. The slow thread is held at its exit by this test, its process's parent.
+    #[test]
+    fn a_group_member_ends_when_the_killed_parent_takes_longer_than_the_grace() {
+        const PTRACE_SEIZE: libc::c_uint = 0x4206;
+        const PTRACE_O_TRACEEXIT: usize = 0x40;
+        let mut middle = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "linux::end_with_parent_tests::starts_a_bound_group_beside_a_slow_thread",
+                "--ignored",
+                "--nocapture",
+            ])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(middle.stdout.take().unwrap()).lines();
+        let mut pid_after = |prefix: &str| -> u32 {
+            lines
+                .by_ref()
+                .map_while(Result::ok)
+                .find_map(|l| {
+                    crate::child_output::after_prefix(&l, prefix)
+                        .and_then(|p| p.trim().parse().ok())
+                })
+                .expect("the middle process names its thread, child and grandchild")
+        };
+        let slow = i32::try_from(pid_after("slow ")).unwrap();
+        let child = pid_after("child ");
+        let grandchild = pid_after("grandchild ");
+        // SAFETY: plain calls on a thread and a process this test started; the options are an integer.
+        unsafe {
+            let held = libc::ptrace(PTRACE_SEIZE, slow, 0usize, PTRACE_O_TRACEEXIT);
+            assert_eq!(held, 0, "{}", std::io::Error::last_os_error());
+            assert_eq!(
+                libc::kill(i32::try_from(middle.id()).unwrap(), libc::SIGKILL),
+                0
+            );
+        }
+        // Ended, though not read by its parent, which has not ended itself.
+        let ended = || {
+            std::fs::read_to_string(format!("/proc/{child}/stat"))
+                .map_or(true, |s| s.contains(") Z "))
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        while !ended() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let child_ended = ended();
+        std::thread::sleep(Duration::from_millis(super::PARENT_GRACE_MS as u64 + 1000));
+        let still_ending = middle.try_wait().unwrap().is_none();
+        // SAFETY: waits for the stop of the held thread, lets it go on and waits for its end.
+        unsafe {
+            let mut status = 0;
+            libc::waitpid(slow, &mut status, libc::__WALL);
+            libc::ptrace(libc::PTRACE_CONT, slow, 0usize, 0usize);
+            // Its end is this test's to read too, before the process can be waited for.
+            libc::waitpid(slow, &mut status, libc::__WALL);
+        }
+        let _ = middle.wait();
+        let gone = gone_within(grandchild, Duration::from_secs(5));
+        if !gone {
+            // SAFETY: a signal to what this test's own process started.
+            unsafe { libc::kill(i32::try_from(grandchild).unwrap(), libc::SIGKILL) };
+        }
+        assert!(child_ended, "the bound child outlived its parent's thread");
+        assert!(still_ending, "the parent was not slow to end");
+        assert!(gone, "the child's own child outlived the parent");
+    }
+
+    /// Not a test: the middle process of the test above, [`starts_a_bound_group_and_waits`] beside one more thread, which it names.
+    #[test]
+    #[ignore = "a helper process, started by a_group_member_ends_when_the_killed_parent_takes_longer_than_the_grace"]
+    fn starts_a_bound_group_beside_a_slow_thread() {
+        let (say, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // SAFETY: a plain system call: this thread's id.
+            say.send(unsafe { libc::syscall(libc::SYS_gettid) })
+                .unwrap();
+            std::thread::sleep(Duration::from_secs(600));
+        });
+        println!("slow {}", said.recv().unwrap());
+        starts_a_bound_group_and_waits();
     }
 
     /// t-17072 (Bug A): checks the kernel property that the order in `bind_to_parent` rests on — a pidfd opened before the child exits
