@@ -1,0 +1,1 @@
+- The window opens sooner: the code for its connection is about half the size and loads in half the time.

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { localeModule, runtimeLocale } from './localeBuild';
 import { pruneCodecs } from './pruneEncode';
+import { tableCodecs } from './codecTable';
 
 // The release this window is part of (the workspace's version), so a plugin package can say the oldest Agora it runs in (ADR-0114).
 const version = /^version = "([^"]+)"/m.exec(readFileSync(new URL('../../Cargo.toml', import.meta.url), 'utf8'))?.[1] ?? '0.0.0';
@@ -46,7 +47,7 @@ const themeFirst = () => {
 // code, which imports nothing of ours and seldom changes, and the rest. In one file it is as small but slower to a first drawing, as a
 // browser prepares the files of a page side by side and each of them on one thread (docs/design/performance.md).
 const windowModules = new Set<string>();
-const isProtocol = /[\\/]src[\\/]gen[\\/]|[\\/]node_modules[\\/](?:protobufjs|@protobufjs|long)[\\/]/;
+const isProtocol = /[\\/]src[\\/]gen[\\/]|[\\/]src[\\/]net[\\/]messageTable\.ts$|[\\/]node_modules[\\/](?:protobufjs|@protobufjs|long)[\\/]/;
 const windowChunks = [
   { name: 'protocol', priority: 1, test: (id: string) => windowModules.has(id) && isProtocol.test(id), includeDependenciesRecursively: false },
   { name: 'windowMain', test: (id: string) => windowModules.has(id), includeDependenciesRecursively: false },
@@ -76,7 +77,9 @@ export default defineConfig({
     enforce: 'pre',
     transform(code, id) {
       if (!/[\\/]src[\\/]gen[\\/]agora\.js$/.test(id)) return null;
-      return { code: pruneCodecs(code, fileURLToPath(new URL('./src', import.meta.url))), map: null };
+      const pruned = pruneCodecs(code, fileURLToPath(new URL('./src', import.meta.url)));
+      // AGORA_WRITTEN_CODECS=1 leaves every message written out, as protobufjs does: to settle whether a fault is the table's (t-16954).
+      return { code: process.env.AGORA_WRITTEN_CODECS === '1' ? pruned : tableCodecs(pruned).code, map: null };
     },
   }, {
     name: 'runtime-locales',

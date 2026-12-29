@@ -1802,6 +1802,35 @@ and the first reload after a release, on which V8 writes its code cache (~40 ms 
   CatalogGallery 13, PackDialogs 12, the settings pages and the install and update dialogs. Estimated at about 12 ms of the first
   reload and 5 to 10 ms of a cached load; about a day, with a visual check of each one's loading moment. Polish, one screen at a time.
 
+### The protocol's messages as a table (t-16954, 2026-12-29)
+
+protobufjs writes a reader and a writer out for each message, field by field. In the window's build `codecTable.ts` makes one row of names,
+numbers and types from each class, and `src/net/messageTable.ts` makes the class from its row when the page loads. The protocol's code
+went from 82,616 to 44,565 bytes as embedded, and the whole window from 1,918,024 to 1,879,990 (AERO, one source, both forms). The generated file, the schema and every caller stay as they are, and tests and `npm run
+dev` run the generated file itself.
+
+- **What stays written out** is in one list, `WRITTEN_OUT` in `codecTable.ts`: every event, the frequent ones' content, conversations, an
+  agent's activity, and the long lists of the first snapshot. By the table these took 1.1 to 1.8 times as long. A new message goes to the
+  table by itself; add it to the list when it comes many times a minute or by the hundred. Terminal output is no protobuf message.
+- **It cannot differ silently.** The build writes each class again from its row and stops when that is not the generated code, so also at a
+  field of a new kind or a new protobufjs. `codecTable.test.ts` compares every message of the schema, whole, cut off, damaged and sent twice.
+- **To rule it out** when a fault is looked for: `AGORA_WRITTEN_CODECS=1 npm run build` leaves everything written out.
+
+Chrome 159 on AERO, alone, `scripts/perf-codecs.mjs`, made-up content; the median of 14 fresh pages for the first two, of 16 rounds for the
+rest:
+
+| | Written out | With the table |
+|---|---|---|
+| Loading the protocol's code in a fresh page | 50.4 ms | 25.5 ms |
+| The first snapshot after it, 428 kB | 22.2 ms | 18.5 ms |
+| The same snapshot once warm | 3.54 ms | 3.61 ms |
+| A frequent event | 4.27 µs | 4.27 µs |
+| A chat of 500 entries | 753 µs | 778 µs |
+| An answer to a command (by the table) | 3.03 µs | 3.02 µs |
+| A command sent (by the table) | 9.06 µs | 10.16 µs |
+
+The chat runs the same code on both sides and still moved between ×0.91 and ×1.08, so a smaller difference than that is not seen here.
+
 ### Web timing through the browser harness (2026-12-23)
 
 **Web timing through the browser harness is not the product's** (2026-12-23). `scripts/browser-harness.mjs` gives the hub `--web DIR`,
