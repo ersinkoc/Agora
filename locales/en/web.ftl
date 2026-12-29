@@ -25,7 +25,6 @@ home-asks-flows = { $count ->
    *[other] { $count } flows ending soon or already ended
 }
 home-asks-open = Open
-gallery-title = Component gallery
 attention-title = Needs you
 attention-empty = All calm. Nothing needs you.
 fleet-empty = No agents yet. Start one to see it here.
@@ -2823,7 +2822,6 @@ machines-add-step-allow = Allow a new machine to join. It stays open for 10 minu
 machines-add-step-run = On the new machine, run this command:
 machines-add-command = agora join
 machines-add-step-compare = Both screens then show a number. Approve here only if the two are the same.
-machines-add-hint = Allow new machines, run agora join on it, then compare the number here.
 machines-stat-of = of { $total }
 machines-stat-online = { $total ->
     [one] machine online

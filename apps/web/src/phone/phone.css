@@ -83,7 +83,6 @@ html:has(.phone) body { overscroll-behavior: none; }
 .phone__nav > span.truncate { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phone__nav:hover, .phone__nav:active { background: var(--surface-2); color: var(--text); }
 .phone__nav:disabled { opacity: 0.4; }
-.phone__nav--primary { color: var(--accent); }
 /* t-4269: the screen shown, and Needs you's count on its bell (its words are the link's name). */
 .phone__nav[aria-current='page'] { color: var(--accent); background: var(--tint-accent); }
 @media (forced-colors: active), (prefers-contrast: more) {

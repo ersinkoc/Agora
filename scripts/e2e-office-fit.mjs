@@ -7,6 +7,8 @@
 //   3. (t-4340) No two tags of the floor (buildings, desks, the "+N", the needs-you chip) lie over each other or touch (4 px clear).
 //   4. (t-4362, round 3 close audit gap 8) In every "Just now" route each name's colour word ("· amber") is shown whole: the kind
 //      before it is what gives way (at 1280 px with both sidebars it read "c… · a… → wr… · ro…").
+//   5. (t-16954) The 3D view draws without a shader error of three.js: with one the page still works, its tags and rows too, on a scene
+//      without its light or colours, and no other check sees it.
 //
 //   cd apps/web && npm ci && npm run gen
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-office-fit.mjs
@@ -34,6 +36,12 @@ const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] }
 const failures = [];
 const fail = (msg) => { failures.push(msg); console.log(`FAIL ${msg}`); };
 const net = watchNetwork(browser);
+// What three.js says on the console when a shader does not compile or a program does not link; its first line names the material.
+const shaderErrors = (page) => {
+  const said = [];
+  page.on('console', (m) => { if (m.type() === 'error' && /THREE\.WebGL|Shader Error|INVALID_OPERATION/.test(m.text())) said.push(m.text().replace(/\s+/g, ' ').slice(0, 240)); });
+  return said;
+};
 const tally = { count: () => failures.length, reset: (n) => { failures.length = n; } };
 
 // Rectangles in CSS pixels; "inside" allows half a pixel for rounding.
@@ -108,6 +116,7 @@ try {
     for (const width of [1000, 1200, 1280, 1440, 1920]) await net.part(`${scheme} ${width}`, async () => {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme });
       const page = await ctx.newPage();
+      const said = shaderErrors(page);
       await page.goto(`http://127.0.0.1:${port}/#/demo`);
       await page.evaluate(() => {
         localStorage.setItem('agora.shell', 'on');
@@ -126,6 +135,8 @@ try {
       console.log(`${scheme} ${width}: ${m.tags} building tags (${m.all} in all), ${m.chips} chips, ${m.routes} routes, ${m.problems.length} problems`);
       if (!m.tags || !m.chips || !m.routes) fail(`${scheme} ${width}: nothing to measure (${JSON.stringify(m)})`);
       for (const p of m.problems) fail(`${scheme} ${width}: ${p}`);
+      if (!await page.locator('.office-stage canvas').first().isVisible()) fail(`${scheme} ${width}: no 3D view to look at`);
+      for (const line of new Set(said)) fail(`${scheme} ${width}: ${line}`);
       if (shots && (width === 1200 || width === 1280 || width === 1440)) await page.screenshot({ path: join(shots, `office-fit-${width}-${scheme}.png`) });
       // Measure with a long machine name after the ordinary pictures. Both the tally and the floor count must stay visible.
       if (width === 1440) {

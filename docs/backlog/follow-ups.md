@@ -804,6 +804,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `net` 169, the Office 81, message types 72, themes 45, the rest about 290), libraries about 395 (three 132, xterm with its parts 128,
   react 69, highlight.js 44), words 184 (English 102, Turkish 82), fonts 123, styles 69, the Office's floor picture 57, icons 31. One thing
   decided on 2026-12-28: the component gallery and the demo's data, about 36 of it, stay, because the browser scripts test the files we ship.
+  On the shelf since 2026-12-29 (t-16954): leaving out the shader texts of three.js that no material uses saves 3,389 bytes. It reads three's
+  source by patterns, so each update of three can stop the build; the patch is 5-t16954a (sha256 3b5413ea51fd, tree b04d6ad24ba9), if the room is needed.
 - **Report a stalled Linux updater to the window** (F519250). On gmktec on 2026-12-23 the watcher stopped with
   "Too many open files" while installing 0.3.97. After 90 seconds online on an older version following a restart report,
   the window now suggests checking `agora status`. Only the machine can confirm that an administrator must act.

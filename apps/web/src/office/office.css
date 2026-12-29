@@ -193,7 +193,6 @@
 /* Move the camera controls together when the fields leave too little room for them. */
 .office-camera-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: inherit; }
 .office-button { min-height: 2rem; font-size: var(--text-12); }
-.office-fallback { display: grid; height: 100%; margin: 0; padding: var(--space-8); place-content: center; color: var(--text-muted); }
 
 /* t-5498: the panel folds away (saved per device); with no choice it starts folded where the Office is narrow beside it. The stage's
    top bar then offers it back. */

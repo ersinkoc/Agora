@@ -25,7 +25,6 @@ home-asks-flows = { $count ->
    *[other] { $count } akış bitiyor veya bitti
 }
 home-asks-open = Aç
-gallery-title = Bileşen galerisi
 attention-title = Sizi bekleyenler
 attention-empty = Her şey sakin. Sizi bekleyen yok.
 fleet-empty = Henüz ajan yok. Bir ajan başlatın, burada görünsün.
@@ -2700,7 +2699,6 @@ machines-add-step-allow = Yeni bir makinenin katılmasına izin verin. 10 dakika
 machines-add-step-run = Yeni makinede şu komutu çalıştırın:
 machines-add-command = agora join
 machines-add-step-compare = Ardından iki ekranda da bir numara görünür. Yalnızca ikisi aynıysa burada onaylayın.
-machines-add-hint = Yeni makinelere izin verin, o makinede agora join çalıştırın, sonra numarayı burada karşılaştırın.
 machines-stat-of = / { $total }
 machines-stat-online = { $total ->
     [one] makine çevrimiçi
