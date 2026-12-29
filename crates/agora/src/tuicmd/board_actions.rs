@@ -335,6 +335,7 @@ pub(super) fn details(
         )
     });
     let give_back = matches!(action, Some(WireCommand::BoardEdit(_)));
+    let in_flow = card.and_then(board::stoppable_run).is_some();
     let team = ask.c.snapshot.as_ref().and_then(|snapshot| {
         snapshot.team.iter().find(|team| {
             team.local_board_node_id.is_empty()
@@ -373,6 +374,8 @@ pub(super) fn details(
     let prompt = say.text(
         if give_back {
             key!("tui-task-flow-return-confirm")
+        } else if in_flow {
+            key!("tui-task-take-back-confirm-flow")
         } else {
             key!("tui-task-take-back-confirm")
         },
@@ -386,6 +389,8 @@ pub(super) fn details(
         command,
         if give_back {
             key!("tui-task-flow-returned")
+        } else if in_flow {
+            key!("tui-task-taken-back-flow")
         } else {
             key!("tui-task-taken-back")
         },

@@ -2111,11 +2111,11 @@ pub const REPORT_LINES: usize = 40;
 pub const REPORT_REFS: usize = 20;
 
 /// ADR-0125: the report as the reader shows it, in a box: the task, the agent's summary as plain lines (each cut short, at most
-/// [`REPORT_LINES`]), its references, and the keys (`decide`: the person may accept or return it).
+/// [`REPORT_LINES`]), its references, and the keys (`decide`: the card the person may accept or return).
 pub fn review_lines(
     title: &str,
     report: &agora_protocol::v1::TaskReviewReport,
-    decide: bool,
+    decide: Option<&Card>,
     waits: bool,
     t: Text<'_>,
 ) -> Vec<String> {
@@ -2162,11 +2162,13 @@ pub fn review_lines(
     }
     out.push(String::new());
     // ADR-0195: the task builds on one not accepted yet, so `a` is refused until that one is (the refusal names it).
-    if decide && waits {
+    if decide.is_some() && waits {
         out.push(t(key!("tui-report-waits"), &[]));
     }
     out.push(t(
-        if decide {
+        if decide.and_then(stoppable_run).is_some() {
+            key!("tui-report-keys-flow")
+        } else if decide.is_some() {
             key!("tui-report-keys")
         } else {
             key!("tui-report-keys-read")
@@ -3201,7 +3203,7 @@ mod tests {
                 .map(|i| format!("src/f{i}.rs"))
                 .collect(),
         };
-        let lines = review_lines(&card.title, &report, true, false, &text);
+        let lines = review_lines(&card.title, &report, Some(card), false, &text);
         assert_eq!(lines[0], "tui-report-title task=Report ready");
         assert_eq!(lines[2], "Done.]0;owned", "no escape reaches the terminal");
         assert!(
@@ -3215,7 +3217,17 @@ mod tests {
         assert_eq!(lines.last().map(String::as_str), Some("tui-report-keys"));
         assert!(!lines.contains(&"tui-report-waits".to_string()));
         // ADR-0195: a task that builds on one not accepted yet says so above the keys; one only read says nothing of it.
-        let waiting = review_lines(&card.title, &report, true, true, &text);
+        let mut assigned = card.clone();
+        assigned.flow_run = Some(agora_protocol::v1::TaskFlowRun {
+            state: agora_protocol::v1::TaskFlowRunState::Waiting.into(),
+            ..Default::default()
+        });
+        let active = review_lines(&assigned.title, &report, Some(&assigned), false, &text);
+        assert_eq!(
+            active.last().map(String::as_str),
+            Some("tui-report-keys-flow")
+        );
+        let waiting = review_lines(&card.title, &report, Some(card), true, &text);
         assert_eq!(
             waiting[waiting.len() - 2..],
             [
@@ -3223,12 +3235,12 @@ mod tests {
                 "tui-report-keys".to_string()
             ]
         );
-        assert!(!review_lines(&card.title, &report, false, true, &text)
+        assert!(!review_lines(&card.title, &report, None, true, &text)
             .contains(&"tui-report-waits".to_string()));
         let read_only = review_lines(
             &card.title,
             &TaskReviewReport::default(),
-            false,
+            None,
             false,
             &text,
         );

@@ -418,11 +418,16 @@ pub(super) fn flow_lines(run: Option<&TaskFlowRun>, t: Text<'_>) -> Vec<String> 
     let Some(run) = run else {
         return Vec::new();
     };
+    let state = if run.state() == TaskFlowRunState::Paused && run.paused_why == "stopped" {
+        key!("tui-board-flow-stopped")
+    } else {
+        flow_state_key(run.state())
+    };
     let mut out = vec![t(
         key!("tui-task-flow"),
         &[
             ("name", Arg::Str(one_line(&run.name, NAME_MAX))),
-            ("state", Arg::Str(t(flow_state_key(run.state()), &[]))),
+            ("state", Arg::Str(t(state, &[]))),
         ],
     )];
     if run.state() == TaskFlowRunState::Paused {
@@ -824,6 +829,76 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::unwrap_used)]
+    fn terminal_flow_words_describe_the_action_without_guessing_an_actor_or_destination() {
+        for (catalog, tr) in [
+            (agora_i18n::Catalog::english(), false),
+            (agora_i18n::Catalog::turkish(), true),
+        ] {
+            let args = [
+                ("name", Arg::Str("triage".into())),
+                ("title", Arg::Str("demo".into())),
+            ];
+            for (id, en, turkish) in [
+                ("tui-flow-word-given_back", "Given back.", "Geri verildi."),
+                (
+                    "tui-flow-word-gone",
+                    "The task left the flow.",
+                    "Kart akıştan çıktı.",
+                ),
+                (
+                    "tui-task-flow-pause-stopped",
+                    "The owner can start",
+                    "Devam etmek için",
+                ),
+                (
+                    "tui-task-detail-flow-keys",
+                    "t Move to To do",
+                    "t Sıradaki’ye taşı",
+                ),
+                (
+                    "tui-task-flow-return-confirm",
+                    "” to To do?",
+                    "” Sıradaki’ye taşınsın mı?",
+                ),
+                (
+                    "tui-board-flow-stop-run-body",
+                    "Work already given stays with its agent.",
+                    "Verilmiş iş ajanda kalır.",
+                ),
+                (
+                    "tui-report-keys-flow",
+                    "x return for changes",
+                    "x düzeltme için geri gönder",
+                ),
+                (
+                    "tui-report-returned-flow",
+                    "Returned for changes.",
+                    "Düzeltme için geri gönderildi.",
+                ),
+                (
+                    "tui-task-take-back-confirm-flow",
+                    "Take back “",
+                    "” geri alınsın mı?",
+                ),
+                (
+                    "tui-task-taken-back-flow",
+                    "Task taken back.",
+                    "Görev geri alındı.",
+                ),
+            ] {
+                let shown = catalog.render(id, &args).unwrap();
+                let expected = if tr { turkish } else { en };
+                if id == "tui-task-flow-pause-stopped" {
+                    assert!(shown.starts_with(expected), "{id}: {shown}");
+                } else {
+                    assert!(shown.contains(expected), "{id}: {shown}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_paused_flow_explains_only_known_reasons_in_the_readers_language() {
         for catalog in [
             agora_i18n::Catalog::english(),
@@ -842,6 +917,9 @@ mod tests {
             };
             let paused = TaskFlowRunState::Paused;
             let plain = lines(paused, "");
+            let stopped = lines(paused, "stopped");
+            assert!(stopped[0].contains(&text(key!("tui-board-flow-stopped"), &[])));
+            assert_ne!(stopped[0], plain[0]);
             assert_eq!(plain.len(), 1);
             assert_eq!(lines(paused, "tui-task-flow-state-running"), plain);
             assert_eq!(lines(paused, "future\nreason"), plain);

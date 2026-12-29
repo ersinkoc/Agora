@@ -1,0 +1,1 @@
+- The terminal distinguishes stopped flows from paused ones and avoids promising a particular column when a flow can reassign returned work.

@@ -552,6 +552,7 @@ mod tests {
         "tui-note-copy",
         "tui-reader-keys-short",
         "tui-report-keys",
+        "tui-report-keys-flow",
         "tui-report-keys-read",
         "tui-request-",
         "tui-split-answer",

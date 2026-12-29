@@ -1327,7 +1327,7 @@ pub(super) fn board_settings(
 }
 
 /// ADR-0125: the report waiting on a Review card, read from the hub and shown in a box; the owner accepts it into Done with `a` or
-/// returns the task to Backlog with `x`, each a key pressed after the report is on the screen (keys typed before are set aside). The
+/// returns it for changes with `x`, each a key pressed after the report is on the screen (keys typed before are set aside). The
 /// hub answers both to the owner only; anyone else reads the refusal. Answers what happened, or nothing when the user went back.
 pub(super) fn review_task(
     say: &Say,
@@ -1362,7 +1362,7 @@ pub(super) fn review_task(
         .fields
         .as_ref()
         .is_some_and(|f| f.waits_on_review || f.waits);
-    let lines = board::review_lines(&card.title, &report, decide, waits, &text);
+    let lines = board::review_lines(&card.title, &report, decide.then_some(card), waits, &text);
     let accept = loop {
         match ask.answer(&lines, Duration::from_secs(600)) {
             Some(b'a') if decide => break true,
@@ -1396,6 +1396,8 @@ pub(super) fn review_task(
             say.text(
                 if accept {
                     key!("tui-report-accepted")
+                } else if board::stoppable_run(card).is_some() {
+                    key!("tui-report-returned-flow")
                 } else {
                     key!("tui-report-returned")
                 },
@@ -1615,7 +1617,7 @@ fn read_chosen(
         };
         let mut lines = match read_report(say, session, b, card, choice.revision) {
             Ok(report) => {
-                agora_tui::board::review_lines(&choice.title, &report, false, false, &text)
+                agora_tui::board::review_lines(&choice.title, &report, None, false, &text)
             }
             Err(line) => vec![line, String::new()],
         };
