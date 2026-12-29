@@ -39,6 +39,8 @@ export interface FlowChangedV {
   seenVersion?: string;
   /** ADR-0176: its writer's count, kept only for this flow while it is in force (`applyFlowUse`). */
   use?: { tasks: number; checksThisHour: number };
+  /** Last total this window saw before Stop. Hourly checks are no longer current. */
+  stoppedTasks?: number;
   pins?: SpecialistPin[];
   /** ADR-0169 Amendment D (t-11088 c1): the board's other flows in force beside this one, the flow enabled last, in the order enabled.
    *  Kept on the last one only, as the hub keeps them (`flows_beside`): when it ends, the newest of them takes its place. */
@@ -178,8 +180,10 @@ function changed(same: FlowChangedV | undefined, c: agora.v1.FlowChanged.$Proper
   return { ...(pins ? { pins } : {}), projectId: c.projectId ?? '', writer, name: c.name ?? '', sha, state, teamVersion: version.toString(), atMs,
     // A stop or end of the same flow keeps what its enable said.
     ...(statement ? { statement } : same?.sha === sha && same.statement ? { statement: same.statement } : {}),
-    // ADR-0176: an enable gives a fresh budget, its count unknown until told; a pause of the same flow (still in force) keeps it, and
-    // its end drops it.
+    // A fresh enable starts over. Only the same activation's Stop can retain its last reported task total.
+    ...(state === 'stopped' && same?.sha === sha && same.teamVersion === version.toString() && same.use
+      ? { stoppedTasks: same.use.tasks } : {}),
+    // ADR-0176: a budget pause is still in force.
     ...(state === 'budget_spent' && same?.sha === sha && same.use ? { use: same.use } : {}) };
 }
 

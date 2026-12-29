@@ -479,6 +479,20 @@ describe('a flow at its limits (t-6579)', () => {
     expect(host.querySelectorAll('[data-flow-use]')).toHaveLength(3);
   });
 
+  it('shows only the task limit after Stop if the writer never reported a count', () => {
+    const source = fixedFlowSource('p', AT, { state: 'stopped' });
+    mount(source, <FlowPage board={{ ...board, tasks: [] }} />);
+    const row = host.querySelector('[data-flow-use]')!;
+    expect(row.textContent).toContain(t('flow-use-up-to', { limit: source.flow('p')!.limits.tasks }));
+    expect(row.querySelector('progress')).toBeNull();
+  });
+
+  it('keeps the reported total after Stop even with no cards left', () => {
+    const source = fixedFlowSource('p', AT, { state: 'stopped', used: { tasks: 1 } });
+    mount(source, <FlowPage board={{ ...board, tasks: [] }} />);
+    expect(host.querySelector<HTMLProgressElement>('[data-flow-use] progress')?.value).toBe(1);
+  });
+
   it('drops this hour\'s checks from the page once the flow stopped or ended', () => {
     for (const state of ['stopped', 'expired'] as const) {
       mount(fixedFlowSource('p', AT, { state }), <FlowPage board={board} />);

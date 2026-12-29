@@ -43,7 +43,8 @@ function fromChange(key: string, projectId: string, c: FlowChangedV, me?: { id: 
       ...(s && c.pins ? { specialists: { text: s.text, pins: c.pins } } : {}),
       bindings: s?.bindings ?? [], limits: s?.limits ?? DEFAULT_LIMITS, issuedAtMs: s?.issuedAtMs ?? 0, expiresAtMs: s?.expiresAtMs ?? 0,
       changedAtMs: c.atMs, includeSkipPermissions: !!s?.includeSkipPermissions,
-      // ADR-0176: its writer's count, while the flow is in force; with none the window counts the cards and says no checks number.
+      // A stopped flow has no more live counts. Its released cards cannot tell how many tasks it took.
+      ...(c.state === 'stopped' && c.stoppedTasks !== undefined ? { used: { tasks: c.stoppedTasks } } : {}),
       ...(c.use && (c.state === 'enabled' || c.state === 'budget_spent') ? { used: { tasks: c.use.tasks, checksThisHour: c.use.checksThisHour } } : {}),
       // Set up from this device: named as Settings names it. Another device's name the window does not know, so it says nothing.
       ...(s && me && s.signerDeviceId === me.id ? { setBy: { you: true, device: me.name } } : {}),

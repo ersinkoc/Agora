@@ -28,8 +28,9 @@ export function FlowStatePill({ state }: { state: FlowState }) {
   return <Pill tone={STATE_TONE[state]}>{t(`flow-state-${state.replace('_', '-')}`)}</Pill>;
 }
 
-/** The tasks this flow version took, counted from the board's cards (agent-224, Q2): the writer does not send its count. */
-export function tasksTaken(tasks: readonly { flowRun?: TaskFlowRun }[], flow: ProjectFlow): number {
+/** Older writers omit usage. Count their cards only while in force, before the writer releases them. */
+export function tasksTaken(tasks: readonly { flowRun?: TaskFlowRun }[], flow: ProjectFlow): number | undefined {
+  if (!flowInForce(flow)) return undefined;
   return tasks.filter((task) => task.flowRun?.sha === flow.sha).length;
 }
 

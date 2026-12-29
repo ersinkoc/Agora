@@ -354,6 +354,15 @@ describe('a flow\'s use from its writer (ADR-0176)', () => {
     expect(flowOf(P, v.flows, [])?.used).toBeUndefined();
   });
 
+  it('keeps even a reported zero through a budget pause and stop on the shared board', () => {
+    const v = fromSnapshot({ pos: 9, flows: [{ change: changed(S.FLOW_STATE_ENABLED, 3, { statement: statement() }), use: use(0, 1) }] });
+    let pos = 9;
+    for (const state of [S.FLOW_STATE_BUDGET_SPENT, S.FLOW_STATE_STOPPED]) {
+      applyEvent(v, ++pos, { producerId: 'hub', atMs: 900, body: 'flowChanged' as const, flowChanged: changed(state, 3) });
+    }
+    expect(flowOf(P, v.flows, [])?.used).toEqual({ tasks: 0 });
+  });
+
   it('drops a count for no flow, another version, another writer\'s board, an ended flow, or a malformed one', () => {
     const v = fromSnapshot({ pos: 9 });
     applyEvent(v, 10, useEvent('hub'));
@@ -369,9 +378,12 @@ describe('a flow\'s use from its writer (ADR-0176)', () => {
     applyEvent(v, 17, useEvent('alpha'));
     expect(flowOf(key, v.flows, [])?.used).toEqual({ tasks: 2, checksThisHour: 1 });
     applyEvent(v, 18, { producerId: 'alpha', atMs: 900, body: 'flowChanged' as const, flowChanged: changed(S.FLOW_STATE_STOPPED, 3) });
-    expect(flowOf(key, v.flows, [])?.used).toBeUndefined();
+    expect(flowOf(key, v.flows, [])?.used).toEqual({ tasks: 2 });
     applyEvent(v, 19, useEvent('alpha', { use: use(3, 3) }));
     expect(v.flows?.get(key)?.use).toBeUndefined();
+    expect(flowOf(key, v.flows, [])?.used).toEqual({ tasks: 2 });
+    applyEvent(v, 20, { producerId: 'alpha', atMs: 950, body: 'flowChanged' as const, flowChanged: changed(S.FLOW_STATE_ENABLED, 4) });
+    expect(flowOf(key, v.flows, [])?.used).toBeUndefined();
   });
 });
 
