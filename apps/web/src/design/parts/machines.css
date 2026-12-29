@@ -21,7 +21,13 @@
   /* S3: the Machines place's lines about every machine: a head with no button left is not drawn. */
   .machines--lines .machines__head:empty { display: none; }
   /* t-15613: on All machines the tabs follow; whatever this shows above them (no release kept, a newer Agora) keeps the page's gap. */
-  .machines--lines:has(> :not(.machines__head:empty)) { margin-block-end: var(--space-4); }
+  .machines--lines:has(> :not(.machines__head:empty):not(.machines-list-head:empty):not(.machines-before-pairs)),
+  .machines--lines:has(> .machines-before-pairs > :not(.machines__head:empty)) { margin-block-end: var(--space-4); }
+  /* Real boxes for the join guard, retaining the old grid gaps and the empty header's lack of space. */
+  .machines-list-head { display: flow-root; }
+  .machines-before-pairs { display: grid; gap: inherit; }
+  .machines-list-head:empty,
+  .machines-before-pairs:not(:has(> :not(.machines__head:empty))) { display: none; }
   .machines-add { @apply gap-3 outline-none; }
   .machines-add__title { @apply m-0 font-semibold text-ink normal-case tracking-normal; font-size: var(--text-strong); }
   .machines-add__steps { @apply m-0 grid gap-3 ps-5; list-style: decimal; }
@@ -73,7 +79,7 @@
   .forget-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-edge px-3 py-2.5; background: var(--field); }
   /* ADR-0113 amendment: a machine's frame colour, a row of swatches; the chosen one is ringed in the ink colour. */
   .machine-colour { @apply flex flex-wrap items-center gap-1.5; }
-  .machine-colour__swatch { @apply grid place-items-center rounded-full; }
+  .machine-colour__swatch { @apply grid place-items-center rounded-full; min-width: calc(var(--space-1) * 6); min-height: calc(var(--space-1) * 6); }
   .machine-colour__swatch > span { @apply size-4 rounded-full border border-line; }
   .machine-colour__swatch[aria-checked='true'] > span { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--text); }
   .forget-row--check { @apply cursor-pointer items-start; }

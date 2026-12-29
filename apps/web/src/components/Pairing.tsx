@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useAnswerGuard, type AnswerGuard } from './useAnswerGuard';
 import { t } from '../i18n';
 import { span } from '../net/fleet';
@@ -27,7 +27,7 @@ export interface PairingUi {
 }
 
 // The full cards, one after the other. Used where there is no queue to put them in (the phone list, a page that is not Home).
-type PairList = { above?: readonly unknown[]; ui: PairingUi; inline?: boolean; wide?: boolean; now?: number; guard?: AnswerGuard };
+type PairList = { aboveBoxes?: readonly RefObject<HTMLElement | null>[]; ui: PairingUi; inline?: boolean; wide?: boolean; now?: number; guard?: AnswerGuard };
 
 export function PairCards(props: PairList) {
   if (!props.ui.cards.length) return null;
@@ -35,7 +35,26 @@ export function PairCards(props: PairList) {
 }
 
 function JoinList(props: PairList) {
-  const guard = useAnswerGuard([], () => JSON.stringify([props.above, props.ui.cards.map(c => [c.id, c.nameTaken])]), props.ui.offline);
+  const guard = useAnswerGuard([], () => JSON.stringify(props.ui.cards.map(c => [c.id, c.nameTaken])), props.ui.offline);
+  useLayoutEffect(() => {
+    const boxes = props.aboveBoxes?.flatMap(ref => ref.current ? [ref.current] : []) ?? [];
+    if (!boxes.length || typeof ResizeObserver === 'undefined') return;
+    const heights = new Map<Element, number>(boxes.map(box => [box, box.getBoundingClientRect().height]));
+    const observer = new ResizeObserver(entries => {
+      let moved = false;
+      for (const entry of entries) {
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
+        if (heights.get(entry.target) !== height) {
+          heights.set(entry.target, height);
+          moved = true;
+        }
+      }
+      // restart clears the readiness ref before React draws: both Allow and Deny reject an already queued press.
+      if (moved) guard.restart();
+    });
+    for (const box of boxes) observer.observe(box, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [props.aboveBoxes, guard.restart]);
   return pairRows(props, guard);
 }
 

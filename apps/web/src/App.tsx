@@ -92,6 +92,7 @@ import { loadReach, openAddress } from './net/hubReach';
 import { Console, type ConsoleProject } from './components/Console';
 import type { SettingsHost, ShellHost } from './shell/place';
 import { NetworkView } from './components/NetworkView';
+import { machinesFleetPageOfHash } from './shell/machineItem';
 import { shownBoard } from './shell/BoardPlace';
 import { settingsTarget } from './shell/places/settings/sections';
 import { chatLine, type ChatSource } from './net/chat';
@@ -1839,7 +1840,7 @@ export function App() {
         item = selected?.row ? `${selected.section}/${selected.row}` : selected?.section;
       }
     }
-    if (place === 'board') {
+    if (place === 'board' || place === 'machines') {
       requestPlace(place, item, { section: address.section, replace: true });
       return;
     }
@@ -2182,7 +2183,7 @@ export function App() {
     <DemoNavigation.Provider value={go}>
     <PhonePlaces current={phonePlace} needs={phoneNeeds} link={phone && hub ? initialConnection ?? link : 'live'} cached={live?.snapshotAtMs !== undefined} onRetry={api?.retry}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
-      {hash === '#/gallery' || settingsDemo ? <GalleryRoute hash={hash} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
+      {hash === '#/gallery' || settingsDemo ? <GalleryRoute hash={hash} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} fleetPage={machinesFleetPageOfHash(hash)} onNavigate={go} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
         : phone ? phonePages({
           screenNow, phonePlace, phoneDetails, phoneOffice, phoneFlatMap, phonePreview, current, hash, hub, api, live, demo, link, initialConnection,
           changes, agents, selectedAgent, shownDemoMachines, boardList, approvalsNow, locations, noticeShown, untrustedOn, terminal, fullChat,

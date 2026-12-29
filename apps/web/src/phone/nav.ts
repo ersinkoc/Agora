@@ -3,6 +3,7 @@ import { type AgentTileModel, machineKey, sortFleet } from '../model';
 import { attentionList, decidableInline } from '../net/fleet';
 import type { ApprovalModel, MachineModel } from '../net/view';
 import { boardPageOf, projectPageSegment, type BoardPage } from '../shell/projectPage';
+import { machinesFleetPageOfHash } from '../shell/machineItem';
 
 export { PHONE_QUERY } from './width';
 
@@ -56,6 +57,7 @@ export function phoneProjectHash(projectId: string, page: BoardPage): string {
 }
 
 export function phoneScreen(hash: string): PhoneScreen {
+  if (machinesFleetPageOfHash(hash)) return { kind: 'page' };
   if (hash === '' || hash === '#' || hash === '#/') return { kind: 'home' };
   if (hash.startsWith('#/agent/')) { const id = decode(hash.slice('#/agent/'.length)); return id ? { kind: 'agent', id } : { kind: 'home' }; }
   // ADR-0046: a notice about an approval links to `#/approvals/<node>%2F<id>`.

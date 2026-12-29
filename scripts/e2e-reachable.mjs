@@ -165,6 +165,8 @@ try {
     else if (s.pick) await page.locator(s.pick).locator('visible=true').first().selectOption(s.value);
     // A small icon may have a larger target. Count only the part a finger can actually reach, after clipping.
     else if (s.tapTarget) {
+      const minimum = s.minTarget ?? 44;
+      if (minimum !== 24 && minimum !== 44) throw new Error('target minimum must be 24 (fine pointer) or 44 (coarse pointer)');
       const button = page.locator(s.tapTarget).first();
       await button.scrollIntoViewIfNeeded();
       const [width, height] = await button.evaluate((el) => {
@@ -177,7 +179,7 @@ try {
         };
         return hit(0, 0) ? [1 + reach(-1, 0) + reach(1, 0), 1 + reach(0, -1) + reach(0, 1)] : [0, 0];
       });
-      if (width < 44 || height < 44) throw new Error(`${s.tapTarget} takes ${width}×${height} px, expected at least 44×44`);
+      if (width < minimum || height < minimum) throw new Error(`${s.tapTarget} takes ${width}×${height} px, expected at least ${minimum}×${minimum}`);
       // What the button lies on keeps two thirds of itself for its own tap.
       if (s.spares) {
         const taken = await page.locator(s.spares).first().evaluate((el, target) => {
@@ -423,6 +425,10 @@ try {
   await page.goto(`${origin}/#/`);
   await page.locator('nav.shell-bar').waitFor({ timeout: 30000 });
   await walk(list.desktop, 'desktop');
+  // A desktop row may end on a standalone page whose phone frame is not the window's .phone. The preview walk needs the main
+  // window on this same trusted device; put it in a known place before changing its size (and before copying its storage below).
+  await page.goto(`${origin}/#/agents`);
+  await page.locator('main[data-place=agents]').waitFor({ timeout: 30000 });
   // Opening a preview needs the original trusted test device. The separate touch context below has only its sign-in.
   if (stack.hubPid && list.preview.some(row => !only || row.id.startsWith(only))) {
     await page.setViewportSize({ width: 390, height: 844 });

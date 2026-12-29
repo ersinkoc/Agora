@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { MachineGauges } from '../components/MachineGauges';
 import { MachineAgentUse } from '../components/MachineAgentUse';
-import { MachineJobs } from '../components/DeferredMachineJobs';
+import { FleetJobs, MachineJobs } from '../components/DeferredMachineJobs';
 import { MachineTypingLine } from '../components/MachineTyping';
 import { MachineKeptTeams } from '../components/KeptTeam';
 import { projectNames } from '../net/chatRooms';
@@ -22,12 +22,13 @@ import { machineKey, type AgentTileModel } from '../model';
 import type { Place, PlaceProps } from './place';
 import { SideHead } from './sideHead';
 import { machineRowMenu } from '../components/NetworkView';
-import { ALL_MACHINES_TABS as ALL_TABS, MACHINE_PARTS, MACHINE_PART_KEYS, machineItem, machineItemOf as itemOf, type AllMachinesTab, type MachinePart } from './machineItem';
+import { ALL_MACHINES_TAB_KEYS, MACHINE_PARTS, MACHINE_PART_KEYS, machineItem, machineItemOf as itemOf, type AllMachinesTab, type MachinePart } from './machineItem';
 import { machinesHash } from '../net/paletteExtras';
 import { MainHead } from './mainHead';
 import { HealthSide, useMachineHealth } from './MachineHealth';
 import { MachinesPlans } from './places/usage';
 import { MachinesList } from './MachinesList';
+import { MachinesTabs } from './MachinesTabs';
 
 export type MachineRole = 'hub' | 'standby' | 'machine';
 export const machineRole = (m: Pick<MachineModel, 'hubLocal' | 'following'>): MachineRole => (m.hubLocal ? 'hub' : m.following ? 'standby' : 'machine');
@@ -94,7 +95,7 @@ const agentsOn = (m: MachineModel, fleet: readonly AgentTileModel[]) => fleet.fi
 // machine in the main area's order with its state; a row shows that machine alone, and the crumb names it.
 function MachinesSecond({ state, nav, actions }: PlaceProps) {
   const list = machineOrder(state.machines);
-  const at = machineItem(nav.item, list.map((m) => m.id));
+  const at = machineItem(nav.item, list.map((m) => m.id), nav.section);
   const chosen = list.some((m) => m.id === at.id);
   const online = list.filter((m) => m.online).length;
   return <>
@@ -124,7 +125,7 @@ function useAddMachine({ state, actions }: Pick<PlaceProps, 'state' | 'actions'>
 }
 
 // All machines' tabs (ADR-0024 Amendment C, S3) and a machine's item: shell/machineItem.ts, which the address reads too.
-const ALL_KEYS: Record<AllMachinesTab, string> = { health: 'machine-list-all', plans: 'shell-usage-plans', map: 'map-panel' };
+const ALL_KEYS = ALL_MACHINES_TAB_KEYS;
 
 const PART_KEYS = MACHINE_PART_KEYS;
 
@@ -149,20 +150,22 @@ function MachineDetail({ m, part, state, nav, host }: { m: MachineModel; part: M
 // tabs under one head; a machine's own figures are its Overview.
 function AllMachines({ tab, state, nav, host, head }: { tab: AllMachinesTab; head: (fleetAction: ReactNode) => ReactNode } & Pick<PlaceProps, 'state' | 'nav' | 'host'>) {
   const health = useMachineHealth(state.machines);
-  const tabs = <DetailTabs label={t('shell-all-machines')} current={tab} onSelect={(x) => nav.go('machines', x === 'health' ? undefined : x)}
-    tabs={ALL_TABS.map((x) => ({ id: x, label: t(x === 'health' && !host.machineList ? 'machine-tab-health' : ALL_KEYS[x]) }))} />;
+  const tabs = <MachinesTabs current={tab} includeFleet={!!host.machineList} healthKey={!host.machineList ? 'machine-tab-health' : undefined}
+    onSelect={x => x === 'jobs' || x === 'updates' ? nav.go('machines', undefined, false, x) : nav.go('machines', x === 'health' ? undefined : x)} />;
   return (
     <div className={tab === 'map' ? 'shell-machines-mapped' : 'shell-scroll shell-machines-all'}>
       <div className={tab === 'map' ? 'shell-scroll' : 'contents'}>
-        {host.machineList ? host.machineList({ head, body: tab === 'health' ? controls => <>{tabs}<div className="shell-machines-tab" data-machines-tab="health">
-          <MachinesList machines={state.machines} fleet={state.fleet} health={health} now={state.now} live={state.link === 'live'} controls={controls} onOpenMachine={id => nav.go('machines', id)} />
-        </div></> : undefined }) : <>{head(undefined)}{host.machine?.(undefined, 'overview')}</>}
-        {(tab !== 'health' || !host.machineList) && tabs}
+        {host.machineList ? host.machineList({ head, updates: tab === 'updates', agentsAction: host.updateAllAgents, openMachine: (id, part) => nav.go('machines', itemOf(id, part)),
+          body: tab === 'health' || tab === 'jobs' || tab === 'updates' ? (controls, updates) => <>{tabs}<div className="shell-machines-tab" data-machines-tab={tab}>
+            {tab === 'health' ? <MachinesList machines={state.machines} fleet={state.fleet} health={health} now={state.now} live={state.link === 'live'} controls={controls} onOpenMachine={id => nav.go('machines', id)} />
+              : tab === 'jobs' ? <FleetJobs machines={state.machines} agents={state.fleet} now={state.now} live={state.link === 'live'} onOpenMachine={id => nav.go('machines', id)} /> : updates}
+          </div></> : undefined }) : <>{head(undefined)}{host.machine?.(undefined, 'overview')}</>}
+        {(!host.machineList || tab === 'plans' || tab === 'map') && tabs}
       </div>
       {tab === 'health' && !host.machineList && <div className="shell-machines-tab" data-machines-tab="health">
         <HealthSide health={health} machines={state.machines} now={state.now} live={state.link === 'live'} inMain onOpenMachine={id => nav.go('machines', id)} />
       </div>}
-      {tab !== 'health' && <div className="shell-machines-tab" data-machines-tab={tab}>
+      {(tab === 'plans' || tab === 'map') && <div className="shell-machines-tab" data-machines-tab={tab}>
         {tab === 'plans' ? <MachinesPlans fleet={state.fleet} machines={state.machines} /> : host.panel('map')}
       </div>}
     </div>
@@ -172,16 +175,16 @@ function AllMachines({ tab, state, nav, host, head }: { tab: AllMachinesTab; hea
 function MachinesMain({ state, actions, nav, host }: PlaceProps) {
   const all = machineOrder(state.machines);
   const keptNames = all.some((m) => m.keptTeams) ? projectNames(state.fleet) : undefined;
-  const at = machineItem(nav.item, all.map((m) => m.id));
+  const at = machineItem(nav.item, all.map((m) => m.id), nav.section);
   // A chosen machine alone; All machines, or one that is gone, every one.
   const one = all.filter((m) => m.id === at.id);
   const list = one.length ? one : all;
   const add = useAddMachine({ state, actions });
   if (one[0] && host?.machine) return <MachineDetail m={one[0]} part={at.part} state={state} nav={nav} host={host} />;
   // With the machines' own parts at hand, All machines is its tabs; a window without them keeps the rows.
-  if (host?.machine && all.length > 0) {
+  if (host?.machine && (all.length > 0 || at.all === 'jobs' || at.all === 'updates')) {
     return <AllMachines tab={at.all ?? 'health'} state={state} nav={nav} host={host}
-      head={(fleetAction) => <><MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={<span className="shell-machine-actions">{fleetAction}{host.updateAllAgents}{add.button}</span>} />{add.steps}</>} />;
+      head={(fleetAction) => <><MainHead title={t('shell-place-machines')} facts={t('shell-machines-online', { online: all.filter((m) => m.online).length, count: all.length })} action={<span className="shell-machine-actions">{at.all !== 'updates' && <>{fleetAction}{host.updateAllAgents}</>}{add.button}</span>} />{add.steps}</>} />;
   }
   if (list.length === 0) return <div className="shell-scroll"><EmptyState icon="machine" title={t('shell-machines-empty')} line={t('shell-machines-empty-hint')} action={add.button} />{add.steps}</div>;
   // t-4422: "Machines · 2 of 3 online", or the chosen machine with its state (how many agents run there, or offline).

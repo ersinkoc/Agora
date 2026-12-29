@@ -1,4 +1,3 @@
-import { useHubRelease } from '../net/hubRelease';
 import { InitialConnection } from '../net/agentLife';
 import { StateAvatar } from './StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
@@ -26,7 +25,7 @@ import { contextMenu, openContextMenu } from '../layout/ContextMenu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { bytesLabel, diskAlerts, isOld, type MachineModel } from '../net/view';
-import { JoinAgain } from './JoinAgain';
+import { JoinAgain, offlineWord } from './JoinAgain';
 import { RenameMachine } from './RenameMachine';
 import { AGENTS_PAUSE_CAPABILITY } from '../net/agentsPause';
 import { PauseAgentsDialog, PausePanel, type PauseActions } from './PauseAgents';
@@ -50,9 +49,11 @@ import { MachineJobs } from './DeferredMachineJobs';
 import { isolated } from './pairChoice';
 import { MachineKeptTeams } from './KeptTeam';
 import { projectNames } from '../net/chatRooms';
-import { machinesHash } from '../net/paletteExtras';
+import { machinePartHash, machinesHash } from '../net/paletteExtras';
+import { openPlaceLink } from '../net/placeLink';
 import { MachineFlow } from './MachineFlow';
 import { MachineTypingLine } from './MachineTyping';
+import { MachinesUpdates } from '../shell/MachinesUpdates';
 
 // My machines (redesign PR 9): every machine your Agora knows, as a card. What is connected now, what runs there, when it was last
 // heard, and the two things to do on it. A machine that asks to join is a request card at the top, with the same two presses as
@@ -211,8 +212,11 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
     entries: all.flatMap((m) => { const offer = offers.byMachine.get(m.id); return offer ? [{ machine: m, offer }] : []; }),
     hubVersion: offers.hubVersion,
   })}><Icon name="download" />{t('fleet-update-open')}</Button>;
-  const release = useHubRelease();
+  const joinHead = useRef<HTMLDivElement>(null);
+  const joinLines = useRef<HTMLDivElement>(null);
+  const aboveJoin = useMemo(() => [joinHead, joinLines], []);
   const lines = !selected && <>
+      <div className="machines-before-pairs" ref={joinLines}>
       <div className="machines__head">
         {/* t-11071: the intro keeps a readable width (16rem); the buttons wrap under it rather than squeezing it to a word a line. */}
         {!fleetLines && <p className="muted m-0 min-w-0 flex-[1_1_16rem]">{t('machines-intro')}</p>}
@@ -240,15 +244,10 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
         </ol>
       </section>}
 
-      {/* A request to join, in full: who asks (name, system and address on rows of their own), the number, then its two presses. */}
-      {/* Keep the join dwell in step with the rows above, including the reply to the release list.
-          Neither the running clock nor a machine's changing load moves these controls. */}
-      {!!pairing?.cards.length && <PairCards ui={pairing} wide now={clock} above={[
-        linkLive, canAdd, adding, !!agentUpdates, !!fleetButton, !!offers?.noneKept, !!everythingFrom,
-        release?.ready, release?.available, release?.phase, release?.failure,
-        all.filter(m => m.rootStep).map(m => [m.id, m.name, m.rootStep?.build]),
-        adding && [pairing.window?.open, pairing.loopbackOnly],
-      ]} />}
+      </div>
+      {/* Watch the actual blocks above the cards, including the page's header slot. A new line, wrapped text or a new tab's
+          actions needs no entry in a manually kept list; clocks and load replies at the same height leave readiness alone. */}
+      {!!pairing?.cards.length && <PairCards ui={pairing} wide now={clock} aboveBoxes={aboveJoin} />}
 
       {!fleetLines && <section aria-label={t('network-hub')} className="kit-card hub-strip">
         <BrandMark size="l" />
@@ -267,14 +266,38 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
 
     </>;
   return <div ref={view} tabIndex={-1} className={list ? 'machines machines--list' : fleetLines ? 'machines machines--lines' : 'machines'}>
-    {list?.head(fleetButton)}
+    <div className="machines-list-head" ref={joinHead}>{list?.head(fleetButton, canAdd ? <Button aria-expanded={adding} aria-controls={adding ? 'machines-add' : undefined} onClick={() => adding ? setAdding(false) : add()}><Icon name="plus" />{t('machines-add')}</Button> : undefined)}</div>
     {list ? <div className="machines machines--lines">{lines}</div> : lines}
     {list?.body?.((id, where) => {
       const m = all.find((machine) => machine.id === id);
       return m && <MachineListActions m={m} where={where} acts={{ ...cardActions(m), onStart, onNewTerminal }}
         takeOverMenu={takeOverItems(m, takeOver, setTakingOver)}
         onForget={onForget ? (opener) => setForgetting({ list: [m], cleanup: false, opener }) : undefined} />;
-    })}
+    }, list?.updates ? <MachinesUpdates fleetAction={fleetButton} stale={!linkLive}
+      agentsAction={list.agentsAction ?? (agentUpdates && linkLive && <UpdateAllAgentsButton machines={all.filter(m => m.online)} updates={agentUpdates} />)}
+      machineRows={all.map(m => {
+        const acts = cardActions(m);
+        return <section className="machine-updates-page__row machine-updates-page__row--machine" key={m.id} data-fleet-machine-update={m.id}>
+          <div className="machine-updates-page__identity"><OsTile os={m.os} /><a href={machinePartHash(m.id, 'updates')} onClick={event => openPlaceLink(event, list?.openMachine ? () => list.openMachine?.(m.id, 'updates') : undefined)}>{visible(m.name)}</a>
+          </div>
+          <div className="machine-updates-page__facts"><b>{visible(m.build || '') || t('machine-updates-page-version-unknown')}</b>
+            {acts.updateTo && <><span aria-hidden>→</span><b>{visible(acts.updateTo)}</b></>}
+            {m.updateChannel && <span>{m.updateChannel === 'stable' ? t('machine-updates-page-stable') : m.updateChannel === 'preview' ? t('machine-updates-page-preview') : visible(m.updateChannel)}</span>}
+            <span>{m.hubLocal && <>{t('shell-machine-hub')} · </>}{m.online ? t('machine-online') : offlineWord(m)}</span>
+          </div>
+          {m.update?.byPolicy && <div className="machine-updates-page__progress"><SelfUpdate m={m} /></div>}
+          <div className="machine-updates-page__actions">
+            {acts.onUpdate && acts.updateTo && <Button size="sm" aria-label={t('machine-updates-page-update-label', { name: visible(m.name), version: acts.updateTo })} disabled={!m.online || !linkLive} onClick={event => acts.onUpdate?.(event.currentTarget)}>{t('machine-updates-page-update')}</Button>}
+            <a className="kit-btn kit-btn--sm machine-updates-page__details" href={machinePartHash(m.id, 'updates')} aria-label={t('machine-updates-page-details-label', { name: visible(m.name) })} onClick={event => openPlaceLink(event, list?.openMachine ? () => list.openMachine?.(m.id, 'updates') : undefined)}><span>{t('machine-updates-page-machine-details')}</span><Icon name="chevron" /></a>
+          </div>
+        </section>;
+      })}
+      agentRows={agentUpdates ? all.map(m => <section className="machine-updates-page__row" key={m.id} data-fleet-agent-update={m.id}>
+        <div className="machine-updates-page__identity"><OsTile os={m.os} /><a href={machinePartHash(m.id, 'updates')} onClick={event => openPlaceLink(event, list?.openMachine ? () => list.openMachine?.(m.id, 'updates') : undefined)}>{visible(m.name)}</a>
+          <span className="machine-updates-page__status">{m.online ? t('ide-status-agents', { count: agents.filter(a => machineKey(a) === m.id && !a.closed).length }) : offlineWord(m)}</span></div>
+        {m.online && linkLive ? <div className="machine-updates-page__programs"><MachineAgentUpdates machine={m} updates={agentUpdates} /></div>
+          : <p className="machine-pages__note">{t('machine-updates-page-held')}</p>}
+      </section>) : <p className="machine-pages__empty">{t('machine-updates-page-unavailable')}</p>} /> : null, now)}
     {!fleetLines && <ul className={selected ? 'm-0 grid list-none p-0' : 'machines__grid'}>
       {(selected ? [selected] : machines).map((m) => <li key={m.id}>
         <MachineCard m={m} now={now} focused={focus === m.id} part={focus === m.id ? part : undefined} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={canAdd} confirmAddressFirst={confirmAddressFirst} linkLive={linkLive} hubMachineName={all.find((x) => x.id === hubHome)?.name}

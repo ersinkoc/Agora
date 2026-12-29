@@ -1,4 +1,4 @@
-import { Fragment, useContext, useEffect, useRef, useState } from 'react';
+import { Fragment, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { sharedRefusal } from '../net/errorText';
 import { visible } from '../net/hidden';
@@ -10,6 +10,7 @@ import { Icon } from './Icon';
 import { Button, ListRow, Popover, StatusMark, Tag } from './kit';
 import { elapsedShort } from './sessionChoice';
 import { JobActionsContext, type JobActions, type JobAgent } from './jobActions';
+import './machineJobs.css';
 
 export { JobActionsContext, type JobActions, type JobAgent };
 
@@ -107,7 +108,7 @@ export function MachineJobs({ m, now, agent, empty = false }: { m: Pick<MachineM
   );
 }
 
-function JobRow({ node, job: j, now, agent }: { node: string; job: JobV; now: number; agent: JobAgent }) {
+export function JobRow({ node, job: j, now, agent, context, readOnly = false }: { node: string; job: JobV; now: number; agent: JobAgent; context?: ReactNode; readOnly?: boolean }) {
   const actions = useContext(JobActionsContext);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -128,7 +129,7 @@ function JobRow({ node, job: j, now, agent }: { node: string; job: JobV; now: nu
   const facts = j.state === 'running' ? runningFacts(j, now) : j.state === 'waiting' ? [] : endedFacts(j, now);
   const active = j.state === 'running' || j.state === 'waiting';
   const cancel = async () => {
-    if (!actions.cancel) return;
+    if (!actions.cancel || readOnly) return;
     setBusy(true); setRefused(undefined);
     try { await actions.cancel(node, j.id); setAsking(false); }
     catch (e) {
@@ -141,15 +142,15 @@ function JobRow({ node, job: j, now, agent }: { node: string; job: JobV; now: nu
     : <span className="machine-jobs__agent">{name}</span>;
   // Its button ends the state line, so on a phone a job takes three lines, not four (agent-272's N2); the question replaces it.
   const buttons = !asking && ((!active && actions.tail) || (active && actions.cancel)) ? <span className="machine-jobs__actions">
-    {!active && actions.tail && <JobOutput node={node} job={j} name={name} now={now} />}
-    {active && actions.cancel && <Button ref={again} size="sm" className="pointer-coarse:min-h-11" data-job-cancel="" aria-label={t('machine-jobs-cancel-label', { kind, name })}
+    {!active && actions.tail && <JobOutput node={node} job={j} name={name} now={now} readOnly={readOnly} />}
+    {active && actions.cancel && <Button ref={again} size="sm" className="pointer-coarse:min-h-11" disabled={readOnly} data-job-cancel="" aria-label={t('machine-jobs-cancel-label', { kind, name })}
       onClick={() => { setRefused(undefined); setAsking(true); }}>{t('machine-jobs-cancel')}</Button>}
   </span> : null;
   return (
     <li className="machine-jobs__row" data-job={j.id} data-job-state={j.state} title={j.cpuMs > 0 ? t('machine-jobs-cpu-time', { time: duration(j.cpuMs) }) : undefined}>
       <ListRow leading={<StatusMark state={markOf(j)} failed={failedOf(j)} label={state.words} />}
         label={<>{agentName}<span className="text-muted">{' · '}</span><span className="machine-jobs__kind">{kind}</span></>}
-        sub={j.note ? <bdi className="machine-jobs__note" title={j.note}>{j.note}</bdi> : undefined}
+        sub={context || j.note ? <>{context}{j.note && <bdi className="machine-jobs__note" title={j.note}>{j.note}</bdi>}</> : undefined}
         meta={<><span className="machine-jobs__state" title={state.title}>{state.words}
         {/* A line that is full ends between two facts, never inside a figure ("2.4 GB of 8.0 GB"). */}
         {facts.map((fact, i) => <Fragment key={i}>{' · '}<span className="whitespace-nowrap">{fact}</span></Fragment>)}</span>{j.exclusive && <Tag>{t('machine-jobs-alone')}</Tag>}{buttons}</>} />
@@ -158,7 +159,7 @@ function JobRow({ node, job: j, now, agent }: { node: string; job: JobV; now: nu
           onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); stopAsking(); } }}>
           <strong className="min-w-0 flex-1 text-xs">{t('machine-jobs-cancel-ask')}</strong>
           <Button ref={keep} size="sm" className="pointer-coarse:min-h-11" onClick={stopAsking}>{t('machine-jobs-cancel-keep')}</Button>
-          <Button variant="danger" size="sm" className="pointer-coarse:min-h-11" disabled={busy} aria-busy={busy || undefined} data-job-cancel-go="" onClick={() => void cancel()}>{t('machine-jobs-cancel-go')}</Button>
+          <Button variant="danger" size="sm" className="pointer-coarse:min-h-11" disabled={busy || readOnly} aria-busy={busy || undefined} data-job-cancel-go="" onClick={() => void cancel()}>{t('machine-jobs-cancel-go')}</Button>
         </div>
         : null}
       {refused && <p role="alert" className="machine-jobs__refused">{refused}</p>}
@@ -166,7 +167,7 @@ function JobRow({ node, job: j, now, agent }: { node: string; job: JobV; now: nu
   );
 }
 
-function JobOutput({ node, job: j, name, now }: { node: string; job: JobV; name: string; now: number }) {
+function JobOutput({ node, job: j, name, now, readOnly = false }: { node: string; job: JobV; name: string; now: number; readOnly?: boolean }) {
   const { tail } = useContext(JobActionsContext);
   const button = useRef<HTMLButtonElement>(null);
   const loadGen = useRef(0);
@@ -174,7 +175,7 @@ function JobOutput({ node, job: j, name, now }: { node: string; job: JobV; name:
   const [read, setRead] = useState<{ text: string; cut: boolean; at: number } | { refused: string }>();
   useEffect(() => () => { loadGen.current += 1; }, []);
   const load = async () => {
-    if (!tail) return;
+    if (!tail || readOnly) return;
     const mine = ++loadGen.current;
     try {
       const r = await tail(node, j.id);
@@ -188,7 +189,7 @@ function JobOutput({ node, job: j, name, now }: { node: string; job: JobV; name:
   };
   const label = t(`machine-jobs-output-${j.jobClass}`, { name });
   return <>
-    <Button ref={button} size="sm" className="pointer-coarse:min-h-11" aria-expanded={open} aria-haspopup="dialog" data-job-output=""
+    <Button ref={button} size="sm" className="pointer-coarse:min-h-11" disabled={readOnly} aria-expanded={open} aria-haspopup="dialog" data-job-output=""
       onClick={() => { if (!open) { setRead(undefined); void load(); } else { loadGen.current += 1; } setOpen((o) => !o); }}>{t('machine-jobs-output')}</Button>
     {open && <Popover anchor={button} label={label} className="machine-jobs__output" data-job-output-panel=""
       onClose={(refocus) => { loadGen.current += 1; setOpen(false); if (refocus) button.current?.focus(); }}>

@@ -4,7 +4,7 @@
 // item writes its address, so Back, a reload and a copied link come back to it. S3 to S6 move places into others (Needs you into Home, Changes into
 // Projects, Usage and Office into Machines); only this table changes then, never an address. Pure, so the table and its tests are one list.
 import { ALL_BOARDS, type PlaceId } from '../shell/place';
-import { machineAddressParts } from '../shell/machineItem';
+import { machineAddressParts, machinesFleetHash, machinesFleetPage, machinesFleetPageOfHash } from '../shell/machineItem';
 import { boardPageOf, projectPageSegment } from '../shell/projectPage';
 import { HOME_NEEDS_ALL, HOME_OVERVIEW, homeNeedsItem, homeReviewItem, parseHomeItem } from './homeItem';
 
@@ -22,6 +22,8 @@ export const NEW_ADDRESS: Readonly<Record<string, string>> = {
 /** The place an address names (old or new), with the item and section chosen in it; none for an address that is not a place's: the window,
  *  `#/demo`, and the pages that have their own handling (an agent). */
 export function placeOfAddress(hash: string): PlaceTarget | undefined {
+  const fleetPage = machinesFleetPageOfHash(hash);
+  if (fleetPage) return target('machines', undefined, fleetPage);
   const [head = '', ...rest] = hash.replace(/^#\//, '').split('/');
   const [first, second] = rest;
   switch (head) {
@@ -94,7 +96,10 @@ export function addressOfPlace(place: PlaceId, item?: string, section?: string):
     case 'chat': return withItem('#/chat', item);
     case 'usage': return '#/usage';
     case 'office': return '#/office';
-    case 'machines': return withSegments('#/machines', machineAddressParts(item));
+    case 'machines': {
+      const fleetPage = item === undefined ? machinesFleetPage(section) : undefined;
+      return fleetPage ? machinesFleetHash(fleetPage) : withSegments('#/machines', machineAddressParts(item));
+    }
     default: return '#/';
   }
 }

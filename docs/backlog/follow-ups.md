@@ -8,6 +8,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Machines list navigation still needs a performance fix** (t-16340, 2026-12-29, AERO). The unlanded fast-v4 guard restricts row
+  containment to lists over ten machines, but does not fix the regression. Both sources use landed look `89b1d19159ef`; control
+  `adf39508f2e9` reverses only M7-a, candidate `53ebafbd7d7e` includes the held prototype. Two alternating runs of twenty warm
+  Home → Machines navigations each, installed Chrome 159, production builds: 5 machines / 30 agents p95 control 47.9 / 48.1 ms,
+  candidate 79.0 / 63.6 ms; 50 / 500 p95 control 112.2 / 94.6 ms, candidate 191.8 / 213.7 ms. The CSS guard was observed active.
+  Resource-object replacement commit p95 was control 1.2 / 2.5 ms versus candidate 2.8 / 8.8 ms (5 / 50 machines); two-frame p95
+  31.7 / 33.3 versus 31.4 / 44.8 ms, with no long task or page error in that resource run. Navigation includes frame waits and the
+  round-trip long-task counts include Home; neither endpoint proves the isolated render budget. These are held fixtures, not a
+  live fleet or backend measurement. Both builds and 48 focused tests passed; the existing size budgets remain unchanged. The
+  prototype is held, excluded from Jobs/Updates, and must not be presented as a performance fix. This experiment is stopped.
+
 - **A machine's All row does not yet say that it is updating** (t-16340, 2026-12-28). The status bar reports the update while the row
   still shows the last contact and offline state. Bring the held update status into the row without claiming that the machine stopped.
 - **An expanded All row closes after visiting the machine's page** (t-16340, 2026-12-28). Keep the expanded machine for this visit so

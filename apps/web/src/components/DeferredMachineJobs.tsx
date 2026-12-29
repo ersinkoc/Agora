@@ -5,12 +5,19 @@ import { Suspense, type ComponentProps, type ComponentType } from 'react';
 import { t } from '../i18n';
 import { JOB_CAPABILITY, jobsInOrder } from '../net/jobs';
 import { lazyPart, PartBoundary } from './UpdatedNotice';
+import './machineJobs.css';
 
 type Props = ComponentProps<typeof import('./MachineJobs').MachineJobs>;
 const load = () => import('./MachineJobs');
 let ready: ComponentType<Props> | undefined;
 let loading: Promise<unknown> | undefined;
 const LazyMachineJobs = lazyPart(() => load().then((m) => { ready = m.MachineJobs; return { default: m.MachineJobs }; }));
+const LazyFleetJobs = lazyPart(() => import('./FleetJobs').then(module => ({ default: module.FleetJobs })));
+
+/** The global Jobs page shares the existing row/actions chunk, loaded only when this page is opened. */
+export function FleetJobs(props: ComponentProps<typeof import('./FleetJobs').FleetJobs>) {
+  return <PartBoundary><Suspense fallback={<p role="status" className="text-muted">{t('machine-jobs-page-loading')}</p>}><LazyFleetJobs {...props} /></Suspense></PartBoundary>;
+}
 
 /** Loads the Jobs view once, ahead of its first draw; a failed load is left to the draw, which says the window was updated. */
 export function preloadMachineJobs(): void {

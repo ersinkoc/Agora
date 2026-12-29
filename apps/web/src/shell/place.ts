@@ -27,8 +27,12 @@ export interface ShellNav {
 
 /** What only the window can draw for a place: the panes (Agents' main area), a built-in panel by id, the Agents list. */
 export interface MachineListLayout {
-  readonly head: (fleetAction: ReactNode) => ReactNode;
-  readonly body?: (controls: (id: string, where: 'row' | 'expanded') => ReactNode) => ReactNode;
+  readonly head: (fleetAction: ReactNode, addAction?: ReactNode) => ReactNode;
+  /** Read the existing per-machine agent program views only while the Updates page is open. */
+  readonly updates?: boolean;
+  readonly agentsAction?: ReactNode;
+  readonly openMachine?: (id: string, part: MachinePart) => void;
+  readonly body?: (controls: (id: string, where: 'row' | 'expanded') => ReactNode, updates?: ReactNode, now?: number) => ReactNode;
 }
 
 export interface ShellHost {

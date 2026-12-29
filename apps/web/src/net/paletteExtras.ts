@@ -3,11 +3,11 @@ import type { PaletteItem } from '../components/CommandPalette';
 import type { AgentTileModel } from '../model';
 import { visible } from './hidden';
 import { foldProjectId } from '../terminal/typingGrant';
-import { MACHINE_PARTS, type MachinePart } from '../shell/machineItem';
+import { MACHINE_PARTS, machinesFleetPageOfHash, type MachinePart } from '../shell/machineItem';
 
 // The route of the machines page, and of one machine on it.
 export const machinesHash = (id?: string) => (id ? `#/machines/${encodeURIComponent(id)}` : '#/machines');
-export const isMachinesHash = (hash: string) => hash === '#/machines' || hash.startsWith('#/machines/');
+export const isMachinesHash = (hash: string) => hash === '#/machines' || hash.startsWith('#/machines/') || machinesFleetPageOfHash(hash) !== undefined;
 // Settings keeps its old address (#/device); #/settings is the same page. A section is one more segment: #/device/passkeys.
 export const isSettingsHash = (hash: string) => ['#/device', '#/settings'].some((r) => hash === r || hash.startsWith(`${r}/`));
 export const settingsSectionOf = (hash: string): string | undefined => (isSettingsHash(hash) ? hash.split('/')[2] || undefined : undefined);

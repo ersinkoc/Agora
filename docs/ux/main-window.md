@@ -1295,3 +1295,6 @@ the shared items.
 After enabling Clipboard on this device, use **Copy to your devices** on a Last Reply preview or a terminal's Copy offer.
 Review the offered text in Clipboard and confirm with **Add to clipboard**. The selected agent's name travels encrypted with
 the preview. **Copy** in the original offer still copies to this device.
+
+Machines' fleet Jobs and Updates pages, their addresses and the retained action owners are described in
+[Machines: Jobs and Updates](machines-fleet-pages.md).

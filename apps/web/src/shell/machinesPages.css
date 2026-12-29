@@ -1,0 +1,61 @@
+.machine-fleet-tabs { min-width: 0; }
+.machine-pages { display: grid; min-width: 0; gap: var(--space-6); }
+.machine-pages__heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-3); font-size: var(--text-14); font-weight: 650; }
+.machine-pages__note, .machine-pages__empty { margin: 0; color: var(--text-muted); font-size: var(--text-13); }
+.machine-pages.machine-jobs-page { gap: var(--space-6); }
+.machine-jobs-page .machine-jobs__row { padding-block: var(--space-2); border-top: 0; border-bottom: 1px solid var(--edge); }
+.machine-jobs-page .machine-jobs__row > .kit-row { flex-basis: 100%; flex-wrap: wrap; align-items: flex-start; row-gap: var(--space-1); padding-block: 0; }
+.machine-jobs-page .kit-row > .kit-mark { margin-block-start: var(--space-1); }
+.machine-jobs-page .kit-row__sub { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); overflow: visible; text-overflow: clip; white-space: normal; }
+.machine-jobs-page .machine-jobs__note { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.machine-jobs-page .machine-jobs__row .kit-row__meta { flex-basis: 100%; flex-shrink: 1; min-width: 0; padding-inline-start: calc(var(--space-1) * 5); align-items: flex-start; }
+.machine-jobs-page .machine-jobs__state { white-space: normal; }
+.machine-jobs-page .machine-jobs__confirm { flex-basis: 100%; margin-inline-start: calc(var(--space-1) * 5); }
+.machine-jobs-page .machine-jobs__row:last-child { border-bottom: 0; }
+.machine-jobs-page .machine-jobs__list { border-radius: var(--radius-m); background: var(--surface-1); padding-inline: var(--space-3); }
+.machine-jobs-page__context { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-width: 0; }
+.machine-jobs-page__context a { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; color: var(--text-muted); overflow-wrap: anywhere; }
+.machine-jobs-page__context a:hover { color: var(--text); text-decoration: underline; }
+.machine-jobs-page__context svg { width: .875rem; height: .875rem; flex: none; }
+.machine-jobs-page__held { flex-basis: 100%; }
+.machine-jobs-page .machine-jobs__row:has([data-job-stale]) .kit-mark { color: var(--text-muted); }
+.machine-jobs-page .machine-jobs__row:has([data-job-stale]) .state__mark { animation: none; }
+.machine-jobs-page__fold { width: 100%; min-height: calc(var(--space-1) * 8); padding-inline: var(--space-3); cursor: pointer; }
+.machine-updates-page { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.shell-machines-tab[data-machines-tab=updates], .machine-fleet-page__body[data-machines-tab=updates] { container-type: inline-size; }
+.machine-updates-page > section { min-width: 0; }
+.machine-updates-page__stale { grid-column: 1 / -1; }
+.machine-updates-page__intro { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--text-13); }
+.machine-updates-page__rows { display: grid; gap: var(--space-3); min-width: 0; }
+.machine-updates-page__row { display: grid; gap: var(--space-2); padding: var(--space-2); border-radius: var(--radius-m); background: var(--surface-1); }
+.machine-updates-page__row--machine { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-3); }
+.machine-updates-page__row--machine .machine-updates-page__identity { grid-column: 1; grid-row: 1; }
+.machine-updates-page__row--machine .machine-updates-page__facts { grid-column: 1; grid-row: 2; padding-inline-start: calc(var(--space-1) * 10); }
+.machine-updates-page__row--machine .machine-updates-page__actions { grid-column: 2; grid-row: 1 / span 2; align-items: center; }
+.machine-updates-page__progress { grid-column: 1 / -1; }
+.machine-updates-page__identity { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.machine-updates-page__identity a { display: inline-flex; align-items: center; min-width: 0; color: var(--accent); overflow-wrap: anywhere; font-size: var(--text-13); font-weight: 600; }
+.machine-updates-page__identity .os-tile { flex: none; width: calc(var(--space-1) * 8); height: calc(var(--space-1) * 8); }
+.machine-updates-page__status { margin-inline-start: auto; font-size: var(--text-caption); color: var(--text-muted); }
+.machine-updates-page__facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-caption); color: var(--text-muted); }
+.machine-updates-page__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.machine-updates-page__details svg { width: .875rem; height: .875rem; }
+.machine-updates-page__programs .kit-card, .machine-updates-page__programs .set-kinds-add { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.machine-updates-page__programs .kit-card > ul, .machine-updates-page__programs .set-kinds-add > ul { gap: 0; }
+.machine-updates-page__programs .install-row { padding: var(--space-2) 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.machine-updates-page__programs .install-row + .install-row { border-top: 1px solid var(--edge); }
+/* The fleet introduction says this once. A machine's own page and every approval dialog retain their explanation. */
+.machine-updates-page__programs .set-kinds-add__head > p { display: none; }
+.machine-fleet-page__actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block-end: var(--space-3); }
+.machine-fleet-page__body { margin-block-start: var(--space-4); }
+@media (max-width: 1100px) { .machine-updates-page { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 760px) { .machine-updates-page { grid-template-columns: minmax(0, 1fr); } }
+@container (max-width: 380px) {
+  .machine-updates-page__details > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .machine-updates-page__details { min-width: var(--tap); }
+}
+@media (pointer: coarse) {
+  [data-machine-fleet-tab] { min-width: var(--tap); min-height: var(--tap); }
+  .machine-jobs-page__fold, .machine-jobs-page__context a, .machine-updates-page__identity a { min-height: var(--tap); }
+  .machine-jobs-page__context a, .machine-updates-page__identity a { align-items: center; }
+}

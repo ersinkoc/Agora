@@ -90,7 +90,7 @@ describe('All machines in the Machines place', () => {
     const machine = vi.fn(() => null);
     const machineList: ShellHost['machineList'] = layout => <>{layout.head(<button data-test-fleet>Update machines</button>)}{layout.body?.(() => null)}</>;
     draw(undefined, machine, vi.fn(), undefined, machineList);
-    expect(tabs().map(t => t.textContent)).toEqual(['All', 'Plans', 'Map']);
+    expect(tabs().map(t => t.textContent)).toEqual(['All', 'Plans', 'Jobs', 'Updates', 'Map']);
     expect(host.querySelectorAll('main .shell-main-head [data-test-fleet]')).toHaveLength(1);
     expect(host.querySelector('main [data-machine-list] [data-machine-page]')).not.toBeNull();
     expect(machine).not.toHaveBeenCalled();

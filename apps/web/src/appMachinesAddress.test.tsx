@@ -1,0 +1,96 @@
+// @vitest-environment jsdom
+// External Machines links must keep their section when App hands them to the window, including after the phone widens.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from './App';
+import { agora } from './gen/agora.js';
+import { CONTROL_KIND, encodeFrame, EVENT_KIND, STREAM_CONTROL, STREAM_EVENTS } from './net/frame';
+import { requestPlace, takePlaceRequest } from './layout/requests';
+import { forgetLoaded } from './layout/store';
+import { ownAddress } from './shell/nav';
+import { setLanguage } from './i18n';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const v1 = agora.v1;
+
+class HubSocket {
+  static last: HubSocket | undefined;
+  binaryType = '';
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  constructor(readonly url: string, readonly protocols: string[]) { HubSocket.last = this; }
+  send() {}
+  close() {}
+  deliver(streamId: number, kind: number, payload: Uint8Array) {
+    const b = encodeFrame({ streamId, kind, payload });
+    this.onmessage?.({ data: b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) });
+  }
+}
+
+describe('Machines external addresses at the whole-window boundary', () => {
+  let host: HTMLDivElement, root: Root;
+  beforeEach(async () => {
+    setLanguage('en');
+    localStorage.clear();
+    forgetLoaded();
+    takePlaceRequest();
+    ownAddress('');
+    history.replaceState(null, '', '#/agents');
+    vi.stubEnv('DEV', false);
+    vi.stubGlobal('WebSocket', HubSocket);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })));
+    localStorage.setItem('agora.hubToken', 'tok');
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root.render(<App />));
+    const socket = HubSocket.last as HubSocket;
+    await act(async () => {
+      socket.onopen?.();
+      socket.deliver(STREAM_CONTROL, CONTROL_KIND.WELCOME, v1.Welcome.encode({ chosenGeneration: 1, personRole: v1.PersonRole.PERSON_ROLE_OWNER }).finish());
+      socket.deliver(STREAM_EVENTS, EVENT_KIND.SNAPSHOT, v1.Snapshot.encode({ pos: 1, nodes: [{ nodeId: 'node-1', hostname: 'Box', online: true }] }).finish());
+    });
+    await vi.waitFor(() => expect(host.querySelector('main[data-place=agents]')).not.toBeNull(), { timeout: 5000 });
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    takePlaceRequest();
+    ownAddress('');
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    localStorage.clear();
+    forgetLoaded();
+    history.replaceState(null, '', '/');
+  });
+
+  it.each([
+    ['#/machines', 'main[data-place=machines] [data-machines-tab=health]'],
+    ['#/machines/node-1', '#machine-node-1[data-part=overview]'],
+    ['#/machines?view=jobs', '[data-fleet-jobs]'],
+    ['#/machines?view=updates', '[data-fleet-updates]'],
+  ])('opens %s and keeps that address', async (hash, selector) => {
+    await act(async () => {
+      history.replaceState(null, '', hash);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    await vi.waitFor(() => expect(host.querySelector(selector)).not.toBeNull(), { timeout: 5000 });
+    expect(location.hash).toBe(hash);
+  });
+
+  it('leaves an unrecognised query address alone instead of turning it into a machine or a fleet page', async () => {
+    await act(async () => {
+      history.replaceState(null, '', '#/machines?view=unrecognised');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(location.hash).toBe('#/machines?view=unrecognised');
+    expect(host.querySelector('[data-fleet-jobs], [data-fleet-updates]')).toBeNull();
+  });
+
+  it('uses the ordinary Machines address for a section the window does not know', async () => {
+    await act(async () => { requestPlace('machines', undefined, { section: 'unrecognised', replace: true }); });
+    await vi.waitFor(() => expect(host.querySelector('main[data-place=machines] [data-machines-tab=health]')).not.toBeNull(), { timeout: 5000 });
+    expect(location.hash).toBe('#/machines');
+  });
+});
