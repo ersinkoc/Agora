@@ -552,6 +552,8 @@ function TaskDetails({ api, board, listed, task, close, intent, onOpened, onOpen
       <p role="status" className="m-0 text-sm text-muted">{t('board-draft-edit')}</p>}
     <Holder task={task} onOpened={onOpened} />
     <TaskFlowSection flowKey={flowKey(board)} task={task} pending={pending}
+      todoLabels={listed && !task.fields?.archived && !task.fields?.releaseReason &&
+        columnOf(task, !!(board.shared || board.writer) && !!api.stage) === 'todo' ? task.fields?.labels ?? [] : undefined}
       onGiveBack={onGiveBack && !confirm ? () => void run(onGiveBack) : undefined} />
     {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
     {state && 'error' in state && <div className="flex flex-wrap items-center gap-2">

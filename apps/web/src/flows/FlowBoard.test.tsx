@@ -31,6 +31,29 @@ const mount = (source: FlowSource, node: React.ReactNode) => {
 afterEach(() => { host?.remove(); document.body.innerHTML = ''; setLanguage('en'); });
 
 describe('a flow on the board (t-6005)', () => {
+  it('explains a missing label only in To do details and only when no flow can take the card by label', () => {
+    const source = fixedFlowSource('p', AT);
+    const task = { id: 'p/t1', title: 'Fix login', status: 'open' };
+    const f = source.flow('p')!;
+    const any = { ...f, sha: 'cd'.repeat(32), flow: { ...f.flow!, steps: f.flow!.steps.map((s) => s.kind === 'take' ? { ...s, label: undefined } : s) } };
+    const hint = (flows: ProjectFlow[], labels?: string[]) => {
+      mount({ ...source, flows: () => flows }, <TaskFlowSection flowKey="p" task={task} todoLabels={labels} />);
+      const result = host.querySelector('[data-flow-missing-label]')?.textContent;
+      host.remove();
+      return result;
+    };
+    expect(hint([f], [])).toContain('“flow”');
+    expect(hint([f], ['bug'])).toContain('“flow”');
+    expect(hint([f], [' FLOW '])).toBeUndefined();
+    expect(hint([f])).toBeUndefined();
+    expect(hint([f, any], [])).toBeUndefined();
+    const other = { ...any, flow: { ...any.flow, steps: any.flow.steps.map((s) => s.kind === 'take' ? { ...s, label: 'docs' } : s) } };
+    expect(hint([f, other], [])).toContain('flow, docs');
+    expect(hint([f, other], ['docs'])).toBeUndefined();
+    expect(hint([{ ...f, state: 'stopped' }], [])).toBeUndefined();
+    expect(hint([{ ...f, flow: undefined }], [])).toBeUndefined();
+  });
+
   it('explains an exhausted task budget and the way to continue on its flow-list row', () => {
     const base = fixedFlowSource('p', AT), first = base.flow('p')!;
     const spent = { ...first, name: 'spent', sha: 'cd'.repeat(32), state: 'budget_spent' as const };

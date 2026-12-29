@@ -268,7 +268,8 @@ export function FlowCardStep({ flowKey, run }: { flowKey: string | undefined; ru
 }
 
 /** A card's Flow section in its details: the flow, the step as a sentence, Went back, the last note and Stop for this task. */
-export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
+export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels }: {
+  todoLabels?: readonly string[];
   onGiveBack?: () => void;
   pending?: boolean;
   flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; flowRun?: TaskFlowRun;
@@ -283,6 +284,10 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending }: {
   const giveBack = blocked && onGiveBack && <GiveBackToFlow onClick={onGiveBack} disabled={pending} />;
   // Set aside by the flow, with no run this window knows (an ended run is no longer on its card): it says so.
   if (!run) {
+    if (!blocked && todoLabels) {
+      const hint = missingLabel(flows, todoLabels);
+      if (hint) return <p className="m-0 text-caption text-muted wrap-anywhere" data-flow-missing-label="">{hint}</p>;
+    }
     return blocked ? <section className="flow-section" data-flow-section="blocked" aria-label={t('flow-section-title')}>
       <h3 className="m-0 flex items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
       <dl className="flow-kv"><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{t('flow-section-blocked-unknown')}</dd></dl>
@@ -351,4 +356,22 @@ export function splitNote(note: string | undefined): [string | undefined, string
   if (!note) return [undefined, undefined];
   const at = note.indexOf('\n\n');
   return at < 0 ? [note, undefined] : [note.slice(0, at), note.slice(at + 2)];
+}
+
+/** Only explain a label mismatch if every possible To do entry is known and none matches. */
+function missingLabel(flows: readonly ProjectFlow[], labels: readonly string[]): string | undefined {
+  const wanted = new Map<string, string>();
+  for (const flow of flows) {
+    if (!flowInForce(flow)) continue;
+    if (!flow.flow) return;
+    for (const step of flow.flow.steps) {
+      if (step.kind !== 'take' || step.column !== 'todo') continue;
+      const label = step.label?.trim();
+      if (!label || labels.some((value) => value.trim().toLowerCase() === label.toLowerCase())) return;
+      wanted.set(label.toLowerCase(), visible(label));
+    }
+  }
+  const names = [...wanted.values()];
+  if (names.length === 1) return t('flow-missing-label', { label: names[0]! });
+  if (names.length > 1) return t('flow-missing-labels', { labels: names.join(', ') });
 }

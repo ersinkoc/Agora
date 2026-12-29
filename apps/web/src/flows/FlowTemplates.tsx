@@ -21,17 +21,18 @@ function shape(template: FlowTemplate) {
   return shapes.get(template.name) ?? null;
 }
 
-export function FlowTemplates({ chosen, onChoose, disabled }: {
+export function FlowTemplates({ templates = FLOW_TEMPLATES, chosen, onChoose, disabled }: {
+  templates?: readonly FlowTemplate[];
   /** The template the dialog started from, or none (pasted or a flow already set up). */
   chosen?: string;
   onChoose: (template: FlowTemplate) => void;
   disabled?: boolean;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
-  const at = FLOW_TEMPLATES.findIndex((x) => x.name === chosen);
+  const at = templates.findIndex((x) => x.name === chosen);
   const move = (to: number) => {
-    const n = (to + FLOW_TEMPLATES.length) % FLOW_TEMPLATES.length;
-    const template = FLOW_TEMPLATES[n];
+    const n = (to + templates.length) % templates.length;
+    const template = templates[n];
     if (!template) return;
     onChoose(template);
     refs.current[n]?.focus();
@@ -43,14 +44,14 @@ export function FlowTemplates({ chosen, onChoose, disabled }: {
     const from = Math.max(0, at);
     if (step !== undefined) move(from + step);
     else if (e.key === 'Home') move(0);
-    else if (e.key === 'End') move(FLOW_TEMPLATES.length - 1);
+    else if (e.key === 'End') move(templates.length - 1);
     else return;
     e.preventDefault();
   };
   return (
     <div role="radiogroup" aria-label={t('flow-templates-title')} aria-disabled={disabled || undefined} className="flow-templates"
       data-flow-templates="" onKeyDown={onKey}>
-      {FLOW_TEMPLATES.map((template, i) => {
+      {templates.map((template, i) => {
         const s = shape(template);
         const on = i === at;
         return (

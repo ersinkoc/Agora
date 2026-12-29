@@ -28,7 +28,7 @@ import { needsTextEdit } from './flowEdit';
 import { confirmedSpecialist } from './SpecialistFlow';
 import { MAX_FLOWS, type SpecialistPin } from '../net/flowEnable';
 import { PartRoleStart, PartRunAgain, useAssignmentLabels } from './PartRoleStart';
-import { FLOW_TEMPLATES, LEAD_DEV_REVIEW_TOML, templateOf, type FlowTemplate } from './flowTemplate';
+import { templateDrafts, templateOf, type FlowTemplate } from './flowTemplate';
 import { FlowTemplates } from './FlowTemplates';
 import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowMachine, type FlowSource, type FlowState, type FlowTeam, type ProjectFlow } from './flowSource';
 import './flows.css';
@@ -281,9 +281,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const [pinned, setPinned] = useState(() => new Map(existing?.pins.map(p => [p.slot, p])));
   // F518992: Change… and Set up again… start from the flow's own signed text (a specialist flow's, else the statement's), so signing
   // it unchanged enables the same flow again; the template only where the window holds no text.
+  const [drafts] = useState(templateDrafts);
   const startText = existing?.text ?? current?.text;
   const [from, setFrom] = useState<'template' | 'paste'>(startText ? 'paste' : 'template');
-  const [text, setText] = useState(() => startText ? new TextDecoder().decode(startText) : LEAD_DEV_REVIEW_TOML);
+  const [text, setText] = useState(() => startText ? new TextDecoder().decode(startText) : drafts[0]!.text);
   const [openedText, setOpenedText] = useState(text);
   const [editing, setEditing] = useState(false);
   // t-13563: the version of the flow in force this dialog opened on (or started again from); another window's change of it is said,
@@ -293,7 +294,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   // in force). It is never sent again by itself; when a flow in force comes back as this very statement, it was done, and the dialog ends
   // as on its answer. Set only on a lost answer, cleared by a real refusal and by the next signing.
   const sentLost = useRef<{ sha: string; issuedAtMs: number; draft: string; edited?: true } | undefined>(undefined);
-  const [template, setTemplate] = useState<string | undefined>(() => startText ? templateOf(new TextDecoder().decode(startText))?.name : 'lead-dev-review');
+  const [template, setTemplate] = useState<string | undefined>(() => templateOf(text, drafts)?.name);
   /** The template the person chose while the text holds their own edits: it replaces them only after they confirm. */
   const [confirmReset, setConfirmReset] = useState<FlowTemplate>();
   const applyTemplate = (next: FlowTemplate) => {
@@ -301,7 +302,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   };
   const chooseTemplate = (next: FlowTemplate) => {
     clearPending();
-    if (templateOf(text) || text.trim() === '') applyTemplate(next);
+    if (templateOf(text, drafts) || text.trim() === '') applyTemplate(next);
     else setConfirmReset(next);
   };
   const reading = useMemo(() => readFlow(enc.encode(text)), [text]);
@@ -438,7 +439,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     openedChoices.current = undefined;
     const s = new TextDecoder().decode(currentText);
     setOpenedText(s);
-    setConfirmReset(undefined); setFrom('paste'); setText(s); setTemplate(templateOf(s)?.name); setEditing(false);
+    setConfirmReset(undefined); setFrom('paste'); setText(s); setTemplate(templateOf(s, drafts)?.name); setEditing(false);
     setPinned(new Map(current.specialists?.pins.map((p) => [p.slot, p])));
     // Everything the other window signed: its parts, limits and skip choice too, so nothing it took back is signed again unseen.
     setChosen(new Map()); setLimits(current.limits); setSkip(current.includeSkipPermissions);
@@ -572,7 +573,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   });
   const openedChoices = useRef<string | undefined>(undefined);
   openedChoices.current ??= choices;
-  const unsaved = (text !== openedText && !(templateOf(openedText) && templateOf(text))) || choices !== openedChoices.current;
+  const unsaved = (text !== openedText && !(templateOf(openedText, drafts) && templateOf(text, drafts))) || choices !== openedChoices.current;
   const { requestClose, question } = useDiscardChanges(unsaved, onClose, () => cancelButton.current);
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) requestClose(); }}>
     <Dialog.Portal>
@@ -614,9 +615,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
                   setEditing(true);
                   return;
                 }
-                chooseTemplate(FLOW_TEMPLATES.find((x) => x.name === template) ?? FLOW_TEMPLATES[0]!);
+                chooseTemplate(drafts.find((x) => x.name === template) ?? drafts[0]!);
               }} items={[{ value: 'template' as const, label: t('flow-setup-from-template') }, { value: 'paste' as const, label: t('flow-setup-from-paste') }]} />
-              {from === 'template' && <FlowTemplates chosen={template} disabled={locked} onChoose={chooseTemplate} />}
+              {from === 'template' && <FlowTemplates templates={drafts} chosen={template} disabled={locked} onChoose={chooseTemplate} />}
               {confirmReset && (
                 <div role="alert" className="flow-replace flex flex-wrap items-center gap-2" data-flow-reset-confirm="">
                   <Icon name="warn" className="size-4 flex-none text-danger" />

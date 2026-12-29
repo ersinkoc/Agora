@@ -1,6 +1,8 @@
 // t-6005, t-11010: the flows Set up a flow starts from (docs/specs/flows.md "The templates Set up a flow offers"), byte for byte as `manifests/flows/` holds
-// them: the text the dialog shows, and the bytes the owner signs unless they change it. The node's tests read the same files
+// them. New drafts start with localized messages. The node's tests read the same files
 // (crates/agora-node/tests/flow_templates.rs), so a template the window offers is one the writer and every node take.
+import { t } from '../i18n';
+import { tomlString } from './flowWrite';
 import leadDevReview from '../../../../manifests/flows/lead-dev-review.toml?raw';
 import devReview from '../../../../manifests/flows/dev-review.toml?raw';
 import devTests from '../../../../manifests/flows/dev-tests.toml?raw';
@@ -28,4 +30,31 @@ export const FLOW_TEMPLATES: readonly FlowTemplate[] = [
 ];
 
 /** The template whose text this is, byte for byte. */
-export const templateOf = (text: string): FlowTemplate | undefined => FLOW_TEMPLATES.find((t) => t.text === text);
+export const templateOf = (text: string, templates: readonly FlowTemplate[] = FLOW_TEMPLATES): FlowTemplate | undefined => templates.find((t) => t.text === text);
+
+/** The note and message values in each file, in file order. */
+export function templateWords(): Record<string, string[]> {
+  const tests = t('flow-draft-failed');
+  const passed = t('flow-draft-reviewed');
+  return {
+    'lead-dev-review': [tests, passed],
+    'dev-review': [passed],
+    'dev-tests': [tests, t('flow-draft-tested')],
+    'coverage-review': [t('flow-draft-coverage-failed'), t('flow-draft-covered')],
+    'timed-dev-review': [passed, t('flow-draft-late')],
+    unblock: [t('flow-draft-unblocked')],
+  };
+}
+
+/** Only the six bundled files enter here. A pasted or previously enabled flow is already the person's own text. */
+export function templateDrafts(): FlowTemplate[] {
+  const words = templateWords();
+  return FLOW_TEMPLATES.map(({ name, text }) => {
+    let i = 0;
+    const draft = text.replace(/(\b(?:note|text) = )"(?:[^"\\]|\\.)*"/g, (original, key: string) => {
+      const value = words[name]?.[i++];
+      return value === undefined ? original : key + tomlString(value);
+    });
+    return { name, text: draft };
+  });
+}

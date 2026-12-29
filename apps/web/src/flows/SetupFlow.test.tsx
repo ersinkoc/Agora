@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { languageReady, setLanguage } from '../i18n';
 import { resetShortText } from '../net/quota';
 import { SetupFlowButton } from './SetupFlowButton';
 import { SetupFlowDialog } from './SetupFlow';
@@ -236,6 +236,42 @@ describe('Set up a flow (t-6005)', () => {
     await act(async () => q<HTMLButtonElement>('[data-flow-sign-go]')!.click());
     expect(enable).not.toHaveBeenCalled();
     expect(q('[data-flow-sign-confirm]')).toBeNull();
+  });
+
+  it('starts a new flow with editable Turkish messages and sends exactly the edited text', async () => {
+    setLanguage('tr');
+    await languageReady();
+    const enable = vi.fn(async (_p: string, _r: FlowEnableRequest) => {});
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => r.agent ? { ...r, agent: { ...r.agent, running: true } } : r) };
+    mount({ ...fixedFlowSource('p', AT), flow: () => undefined, team: () => team, enable });
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    const input = q<HTMLTextAreaElement>('[data-flow-text]')!;
+    expect(input.value).toContain('Testler başarısız oldu. Çıktı aşağıda.');
+    expect(input.value).toContain('Bir görev incelemeden geçti.');
+    const edited = input.value.replace('Bir görev incelemeden geçti.', 'İnceleme tamam.');
+    setText(input, edited);
+    await openConfirm();
+    await act(async () => q<HTMLButtonElement>('[data-flow-sign-go]')!.click());
+    expect(new TextDecoder().decode(enable.mock.calls[0]![1].text)).toBe(edited);
+  });
+
+  it('offers the other templates in Turkish without treating the first draft as an edit', async () => {
+    setLanguage('tr');
+    await languageReady();
+    mount(fixedFlowSource('p', AT));
+    act(() => q<HTMLButtonElement>('[data-flow-template="timed-dev-review"]')!.click());
+    expect(q('[data-flow-reset-confirm]')).toBeNull();
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    expect(q<HTMLTextAreaElement>('[data-flow-text]')!.value).toContain('Bir görev iki saattir sürüyor');
+  });
+
+  it('keeps an existing English flow byte for byte in a Turkish window', async () => {
+    setLanguage('tr');
+    await languageReady();
+    const source = fixedFlowSource('p', AT);
+    mount(source, { ...source.flow('p')!, text: new TextEncoder().encode(LEAD_DEV_REVIEW_TOML) });
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    expect(q<HTMLTextAreaElement>('[data-flow-text]')!.value).toBe(LEAD_DEV_REVIEW_TOML);
   });
 
   // F518992: Change… starts from the flow in force, its own signed text, not from a template.

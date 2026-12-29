@@ -580,7 +580,9 @@ t-11010: Set up a flow starts from one of these files in `manifests/flows/`, sho
 dialog opens with the first. The window imports each file byte for byte (`apps/web/src/flows/flowTemplate.ts`), and
 `crates/agora-node/tests/flow_templates.rs` reads the same files: each must parse with the shared reading, be runnable on a board with
 Review (the hub's and a machine's own), be named as its file, and take only cards labelled `flow`. A template is a starting point: the
-person changes its checks for the project before enabling it, and the owner signs whatever text the dialog then holds.
+window fills in a new draft's notes and messages in the window's language. Pasted and existing flows keep their own text.
+The person can edit the messages and checks before enabling the flow. The owner signs the text the dialog then holds.
+On a To do card, the details explain a missing label when all known flows taking from To do require labels and none match.
 
 | File | Slots | Steps |
 |---|---|---|
