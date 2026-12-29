@@ -1,5 +1,5 @@
 /** Original identity artwork only. Import through load.ts; never from the sign-in entry. */
-export const CHARACTER_IDS = Object.freeze(['visor', 'pilot', 'scout', 'orb', 'console', 'spark', 'goggles', 'compass', 'parachute', 'toolbox', 'planter', 'crescent', 'spool', 'skater', 'sunflower', 'factory'] as const);
+export const CHARACTER_IDS = Object.freeze(['visor', 'pilot', 'scout', 'orb', 'console', 'spark', 'goggles', 'compass', 'parachute', 'toolbox', 'planter', 'crescent', 'spool', 'skater', 'sunflower', 'factory', 'megaphone', 'robot-palm', 'bell', 'drum', 'key', 'pie-slice'] as const);
 export type CharacterId = typeof CHARACTER_IDS[number];
 
 export interface AgentCharacter {
@@ -103,6 +103,42 @@ export const CHARACTERS: Readonly<Record<CharacterId, AgentCharacter>> = Object.
     '<path d="M45 6h8v23h-8Z"/>',
     '<path d="M23 41v3m12-3v3"/>',
     '<path d="M25 48q4 3 8 0" stroke-width="2.5"/>'),
+  'megaphone': character('megaphone', '📣',
+    'M4 23h12L38 10v44L16 41H4Z',
+    'M24 24h7a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5h-7a5 5 0 0 1-5-5v-8a5 5 0 0 1 5-5Z',
+    '<path fill-rule="evenodd" d="M54 32a8 29 0 1 1-16 0a8 29 0 1 1 16 0ZM50 32a4 22 0 1 1-8 0a4 22 0 1 1 8 0Z"/><path d="m58 18 4-3m-4 31 4 3" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>',
+    '<path d="M24 29v4m7-4v4"/>',
+    '<path d="M25 37q3 2 6 0" stroke-width="2.5"/>'),
+  'robot-palm': character('robot-palm', '🦾',
+    'M18 24V10q0-4 4-4t4 4v13h2V5q0-4 4-4t4 4v18h2V9q0-4 4-4t4 4v19l4-9q2-4 5-2t1 6l-7 22q-2 8-8 9v8H22v-8q-8-4-10-12L5 27q-2-5 3-6t6 4l4 6Z',
+    'M25 30h12a6 6 0 0 1 6 6v8a6 6 0 0 1-6 6H25a6 6 0 0 1-6-6v-8a6 6 0 0 1 6-6Z',
+    '',
+    '<path d="M26 35v4m10-4v4"/>',
+    '<path d="M28 44q3 3 6 0" stroke-width="2.5"/>'),
+  'bell': character('bell', '🔔',
+    'M32 9C20 9 15 20 15 34v9l-7 8v5h48v-5l-7-8v-9C49 20 44 9 32 9Z',
+    'M27 25h10a6 6 0 0 1 6 6v8a6 6 0 0 1-6 6H27a6 6 0 0 1-6-6v-8a6 6 0 0 1 6-6Z',
+    '<path d="M28 4h8v8h-8ZM36 59a4 4 0 1 1-8 0a4 4 0 1 1 8 0Z"/>',
+    '<path d="M27 30v4m10-4v4"/>',
+    '<path d="M28 40q4 3 8 0" stroke-width="2.5"/>'),
+  'drum': character('drum', '🥁',
+    'M6 22C6 13 58 13 58 22v28C58 62 6 62 6 50Z',
+    'M53 22a21 5 0 1 1-42 0a21 5 0 1 1 42 0ZM46 40a14 9 0 1 1-28 0a14 9 0 1 1 28 0ZM10 32h2v17h-2ZM52 32h2v17h-2Z',
+    '<path d="m12 6 25 18M45 6 26 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M15 5a3 3 0 1 1-6 0a3 3 0 1 1 6 0ZM48 5a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z"/>',
+    '<path d="M25 36v4m14-4v4"/>',
+    '<path d="M28 44q4 4 8 0" stroke-width="2.5"/>'),
+  'key': character('key', '🔑',
+    'M38 20a17 17 0 1 1-34 0a17 17 0 1 1 34 0Z',
+    'M31 20a10 10 0 1 1-20 0a10 10 0 1 1 20 0Z',
+    '<path d="m31 31 24 24-5 5-5-5-5 5-6-6 5-5-16-16Z"/>',
+    '<path d="M17 16v4m8-4v4"/>',
+    '<path d="M18 25q3 3 6 0" stroke-width="2.5"/>'),
+  'pie-slice': character('pie-slice', '🥧',
+    'M8 24C3 17 10 8 17 12C21 5 31 8 33 16l24 13q3 2 1 7v18H8Z',
+    'M14 34h38a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Z',
+    '',
+    '<path d="M24 37v3m16-3v3"/>',
+    '<path d="M29 41q4 2 8 0" stroke-width="2.5"/>'),
 });
 
 const kinds: Readonly<Record<string, CharacterId>> = Object.freeze({
@@ -121,6 +157,12 @@ const kinds: Readonly<Record<string, CharacterId>> = Object.freeze({
   'registry-devin': 'skater',
   'registry-junie': 'sunflower',
   'registry-factory-droid': 'factory',
+  'registry-amp-acp': 'megaphone',
+  'registry-auggie': 'robot-palm',
+  'registry-kiro': 'bell',
+  'registry-mistral-vibe': 'drum',
+  'registry-qoder': 'key',
+  'registry-pi-acp': 'pie-slice',
 });
 
 
@@ -128,8 +170,6 @@ const kinds: Readonly<Record<string, CharacterId>> = Object.freeze({
 // Unicode age verified against Unicode 13 DerivedAge.txt; all entries are <= 13.
 const sparkEmoji = (emoji: string): AgentCharacter => Object.freeze({ ...CHARACTERS.spark, emoji });
 const emojiKinds: Readonly<Record<string, AgentCharacter>> = Object.freeze({
-  'registry-amp-acp': sparkEmoji('📣'), // Unicode 6.0
-  'registry-auggie': sparkEmoji('🦾'), // Unicode 12.0
   'registry-autohand': sparkEmoji('🧤'), // Unicode 10.0
   'registry-bob': sparkEmoji('🧢'), // Unicode 10.0
   'registry-codebuddy-code': sparkEmoji('🤝'), // Unicode 9.0
@@ -143,14 +183,10 @@ const emojiKinds: Readonly<Record<string, AgentCharacter>> = Object.freeze({
   'registry-harn': sparkEmoji('🪢'), // Unicode 13.0
   'registry-kilo': sparkEmoji('🏺'), // Unicode 8.0
   'registry-kimchi': sparkEmoji('🥬'), // Unicode 11.0
-  'registry-kiro': sparkEmoji('🔔'), // Unicode 6.0
   'registry-minimax-code': sparkEmoji('🪆'), // Unicode 13.0
-  'registry-mistral-vibe': sparkEmoji('🎷'), // Unicode 6.0
   'registry-muse-code': sparkEmoji('🎨'), // Unicode 6.0
   'registry-nova': sparkEmoji('🔭'), // Unicode 6.0
-  'registry-pi-acp': sparkEmoji('🥧'), // Unicode 10.0
   'registry-poolside': sparkEmoji('🏊'), // Unicode 6.0
-  'registry-qoder': sparkEmoji('🔑'), // Unicode 6.0
   'registry-sigit': sparkEmoji('📎'), // Unicode 6.0
   'registry-stakpak': sparkEmoji('🎒'), // Unicode 6.0
 });

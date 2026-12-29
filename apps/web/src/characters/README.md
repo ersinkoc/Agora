@@ -1,6 +1,6 @@
 # Agent identity artwork (t-16383, part of t-16284)
 
-This module contains data only: sixteen original SVG masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
+This module contains data only: twenty-two original SVG masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
 DOM, timer or fetch dependency. Use `loadCharacters()` from `load.ts` after the person selects Character or Emoji; use type-only
 imports for its types. The default Logo path must not import `catalog.ts` eagerly. If loading fails, keep the existing logo/initial.
 
@@ -42,8 +42,8 @@ Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://w
 
 | Kind | Character | Emoji | Unicode |
 |---|---|---|---|
-| registry-amp-acp | spark | 📣 | 6.0 |
-| registry-auggie | spark | 🦾 | 12.0 |
+| registry-amp-acp | megaphone | 📣 | 6.0 |
+| registry-auggie | robot-palm | 🦾 | 12.0 |
 | registry-autohand | spark | 🧤 | 10.0 |
 | registry-bob | spark | 🧢 | 10.0 |
 | registry-cline | spool | 🧵 | 11.0 |
@@ -68,20 +68,26 @@ Unicode age is the assignment version from [Unicode 13 DerivedAge.txt](https://w
 | registry-kimchi | spark | 🥬 | 11.0 |
 | registry-kimi | crescent | 🌙 | 6.0 |
 | registry-kimi-code | crescent | 🌙 | 6.0 |
-| registry-kiro | spark | 🔔 | 6.0 |
+| registry-kiro | bell | 🔔 | 6.0 |
 | registry-minimax-code | spark | 🪆 | 13.0 |
-| registry-mistral-vibe | spark | 🎷 | 6.0 |
+| registry-mistral-vibe | drum | 🥁 | 9.0 |
 | registry-muse-code | spark | 🎨 | 6.0 |
 | registry-nova | spark | 🔭 | 6.0 |
-| registry-pi-acp | spark | 🥧 | 10.0 |
+| registry-pi-acp | pie-slice | 🥧 | 10.0 |
 | registry-poolside | spark | 🏊 | 6.0 |
-| registry-qoder | spark | 🔑 | 6.0 |
+| registry-qoder | key | 🔑 | 6.0 |
 | registry-qwen-code | planter | 🪴 | 13.0 |
 | registry-sigit | spark | 📎 | 6.0 |
 | registry-stakpak | spark | 🎒 | 6.0 |
 
 ## Four more original companions
 
-Cline uses Spool / 🧵, Devin uses Skater / 🛹, Junie uses Sunflower / 🌻 and Factory Droid uses Factory / 🏭. Their existing emoji are unchanged. These four kinds now have distinct drawings in the Character look. The 25 remaining emoji-only registry families still share Spark there and differ only in the Emoji look. Exact aliases and the unknown-kind fallback remain unchanged.
+Cline uses Spool / 🧵, Devin uses Skater / 🛹, Junie uses Sunflower / 🌻 and Factory Droid uses Factory / 🏭. Their existing emoji are unchanged. These four kinds now have distinct drawings in the Character look. The 19 remaining emoji-only registry families still share Spark there and differ only in the Emoji look. Exact aliases and the unknown-kind fallback remain unchanged.
 
 The four new SVG sources total 1820 B and gzip together to 578 B. They are checked at actual mask sizes 11 / 17 / 22 / 40 px in both themes. Skater gains six source units of body thickness (about one pixel at an 11 px mask). State, name, accent, crown and motion remain the consumer's.
+
+## Six more original companions
+
+Amp uses Megaphone / 📣, Auggie uses Robot palm / 🦾, Kiro uses Bell / 🔔, Mistral Vibe uses Drum / 🥁, Qoder uses Key / 🔑 and Pi uses Pie slice / 🥧. Mistral's emoji changes from saxophone to drum (Unicode 9.0), matching its reviewed drawing. The other five emoji stay the same. Their silhouettes were reviewed at actual 11 / 17 / 22 / 40 px in both themes; the megaphone has a separate mouth ring and sound lines, and the pie has a flat base and a visible filling layer.
+
+These six SVG sources total 2944 B and gzip together to 773 B, independently of the application bundle. Nineteen emoji-only families still share Spark in the Character look. The default Logo look, aliases, names, accents, state/motion ownership and unknown-kind fallback remain unchanged.

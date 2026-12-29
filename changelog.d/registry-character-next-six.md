@@ -1,0 +1,1 @@
+- Give Amp, Auggie, Kiro, Mistral Vibe, Qoder and Pi their own original characters; Mistral Vibe now uses a drum and 🥁 in the Emoji look.
