@@ -33,6 +33,8 @@ import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { GuideSection, ProjectTeam } from './ProjectTeam';
 import { PartRunAgain } from '../flows/PartRoleStart';
+import { reviewQueue } from '../net/homeQueue';
+import { ReviewsWait } from './ReviewsWait';
 import { MachineKeptTeams } from './KeptTeam';
 import { ClipboardPanel, type SharedView } from './ClipboardPanel';
 import type { SharedState } from '../net/sharedClipboard';
@@ -442,6 +444,8 @@ export function PolishGallery() {
       <div data-polish-give-refused className="grid max-w-md gap-2">
         <GiveNotices.Provider value={giveRefusedSample}><GiveRefusedCards /></GiveNotices.Provider>
       </div>
+      {/* t-17060: a report that waits for the person, in the side panel's Needs you. */}
+      <div data-polish-reviews-wait className="max-w-md"><ReviewsWait reviews={reviewQueue([reviewDepsBoard])} /></div>
       {/* t-15686: a flow of the owner's that ends soon, one that has ended, and one that stands still at a task, in Needs you. */}
       <div data-polish-flow-end className="grid max-w-md gap-2">
         <FlowEnds.Provider value={flowEndSample}><FlowEndCards /></FlowEnds.Provider>

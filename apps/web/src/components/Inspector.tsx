@@ -23,6 +23,7 @@ import { Icon } from './Icon';
 import { MiddleEllipsis } from './MiddleEllipsis';
 import { SharedBoards } from './SharedBoards';
 import { isProjectRemoved, useProjectList } from '../net/projectList';
+import { ReviewsWait, useReviews } from './ReviewsWait';
 import { StateBadge } from './StateBadge';
 import { ChannelNotices, TeamChat } from './TeamChat';
 import { TeamChatComposer } from './TeamChatComposer';
@@ -167,7 +168,7 @@ export function Inspector({ figuresOf, fleet = [], machines, now = Date.now(), a
         {items.map(tabButton)}
       </nav>}
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={heldMessages ?? messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onRequest={onRequest} onPane={onPane} calm={calm} />
+        <Details sayReviews tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={heldMessages ?? messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onRequest={onRequest} onPane={onPane} calm={calm} />
         {active === 'needs' && figuresOf && <AgentFigures agent={figuresOf} now={now} />}
       </div>
     </section>}
@@ -187,8 +188,10 @@ export function Inspector({ figuresOf, fleet = [], machines, now = Date.now(), a
 
 // One subject of the details, on its own: the Inspector's tabs and the layout's panels (ADR-0068) draw the same thing.
 export type DetailsTab = Tab;
-export function Details({ tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, loadChanges, pairing, calm }: {
+export function Details({ sayReviews, tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onRequest, onPane, loadChanges, pairing, calm }: {
   calm?: string;
+  /** t-17060: one line for the reports that wait in Review (the side panel). */
+  sayReviews?: boolean;
   tab: Tab;
   fleet?: readonly AgentTileModel[];
   machines?: readonly MachineModel[];
@@ -215,6 +218,9 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
 }) {
   const gives = useGiveNoticeCount() + useFlowEndCount();
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0) + gives;
+  // Home lists the reviews itself, so only the side panel asks for the line; with `calm` set the main area shows Needs you already.
+  const waiting = useReviews(boards);
+  const reviews = sayReviews && calm === undefined ? waiting : [];
   // While this list is on screen the attention toast is hidden: it would be a third copy of what is here.
   useEffect(() => (tab === 'needs' ? needsPanel.show() : undefined), [tab]);
   const initial = useContext(InitialConnection);
@@ -240,7 +246,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   if (initial && tab !== 'clipboard' && !(showingNeeds && needs > 0)) return null;
   return <>
     {showingNeeds && <div className="grid gap-2" data-plugin-notice-needs="">
-        {needs === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
+        {needs === 0 && reviews.length === 0 && <p className="muted">{calm ?? t('attention-empty')}</p>}
         {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="min-w-0 font-medium"><MiddleEllipsis name={a.name} /></span><StateBadge state={a.state} /></button>)}
         {notice && <p role="alert" className="text-danger">{notice}</p>}
         {pairing && <PairCards ui={pairing} guard={guard} />}
@@ -248,6 +254,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
           onReview={onRequest ? () => onRequest(a.id) : undefined} onResolve={onResolve ? (ok, choice, always) => onResolve(a, ok, choice, always) : undefined} twoLines />; })}
         <GiveRefusedCards />
         <FlowEndCards />
+        <ReviewsWait reviews={reviews} />
       </div>}
     {tab === 'changes' && (changed.length === 0 ? <EmptyState icon="check" title={t('empty-changes-title')} hint={t('empty-changes-hint')} /> : <ul className="m-0 grid grid-cols-1 list-none gap-1 p-0" data-changes-list="">
         {changed.map(a => <li key={a.id} className="min-w-0">

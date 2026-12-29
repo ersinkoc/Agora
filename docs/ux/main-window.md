@@ -93,7 +93,8 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
     Needs you tab; it starts open there again (the maintainer's Q5, t-11691; t-11053 had folded it) and the person's own choice wins:
     it opens on the next subject, without changing the one this browser saved (t-5470). On Home it opens as a quiet "Changes ·
     Finished" column, its subjects one click away behind the top bar's panel icon (ADR-0024 Amendment D, move 2;
-    [shell-chrome.md](shell-chrome.md#right-sidebar)).
+    [shell-chrome.md](shell-chrome.md#right-sidebar)). A report that waits in Review is not a request, so it is no card there and does not
+    count, but the tab does not say "All calm" over it: one line, "One review waits for you", leads to it on Home (t-17060).
     Its cards follow Home's rule (t-4475): Allow only beside a request read whole there, else **Review**, which opens that request on
     Home, and **Deny** ([approvals.md](approvals.md)).
   The panes keep at least 480 px (t-4132): while they would not, the sidebar folds to its rail by itself, and the rail's open button

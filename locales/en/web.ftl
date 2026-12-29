@@ -27,6 +27,10 @@ home-asks-flows = { $count ->
 home-asks-open = Open
 attention-title = Needs you
 attention-empty = All calm. Nothing needs you.
+attention-reviews = { $count ->
+    [one] One review waits for you
+   *[other] { $count } reviews wait for you
+}
 fleet-empty = No agents yet. Start one to see it here.
 fleet-watch-empty = No agents running yet.
 

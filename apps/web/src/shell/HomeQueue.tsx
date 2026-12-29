@@ -10,7 +10,8 @@ import { AskTimes } from '../components/AskTimes';
 import { askKind, askTitle } from '../components/ApprovalRequest';
 import { BoardEditContext } from '../components/boardContexts';
 import { waitsForReview } from '../net/boardEdit';
-import { BoardReview, BoardReviewContext, reviewMayDecide } from '../components/BoardReview';
+import { BoardReview } from '../components/BoardReview';
+import { useReviews } from '../components/ReviewsWait';
 import { Details } from '../components/Inspector';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { Button } from '../components/kit';
@@ -54,12 +55,6 @@ export function homeItemLabel(s: PanelState, item: string): string | undefined {
 }
 
 const held = (p: Pick<PlaceProps, 'state' | 'host'>) => p.host.heldMessages ?? p.state.messages;
-
-/** The reports the person may decide here (a frozen board, or one this window cannot read or sign for, is left to its Board). */
-function useReviews(boards: PlaceProps['state']['boards']): ReviewEntry[] {
-  const api = useContext(BoardReviewContext);
-  return useMemo(() => reviewQueue(boards).filter((r) => reviewMayDecide(api, r.board.writer?.id, r.board.frozen)), [boards, api]);
-}
 
 function useHomeLists(p: PlaceProps) {
   const { state, actions } = p;

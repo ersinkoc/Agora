@@ -27,6 +27,10 @@ home-asks-flows = { $count ->
 home-asks-open = Aç
 attention-title = Sizi bekleyenler
 attention-empty = Her şey sakin. Sizi bekleyen yok.
+attention-reviews = { $count ->
+    [one] Bir inceleme sizi bekliyor
+   *[other] { $count } inceleme sizi bekliyor
+}
 fleet-empty = Henüz ajan yok. Bir ajan başlatın, burada görünsün.
 fleet-watch-empty = Henüz çalışan ajan yok.
 
