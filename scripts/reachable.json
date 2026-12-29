@@ -41,6 +41,8 @@
   ],
   "pausedFlow": [
     {"id": "gallery.flow-untrusted", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-untrusted] [data-flow-page] a[href='#/device']", "wait": 60000, "when": "A flow in force that was signed on a device a machine of its parts says it does not trust: the board's line and the Flow page name the machine. Set up says it of this device in its list of machines."},
+    {"id": "gallery.flow-untrusted-task", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-untrusted] [data-flow-section] [data-flow-run-untrusted]", "wait": 60000, "when": "A task whose next part has agents only on machines that do not trust the device its flow was signed on: the card and its details name the machines."},
+    {"id": "gallery.flows-untrusted", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flows-untrusted] [data-flow-line=many] [data-flow-line-untrusted]", "wait": 60000, "when": "The same with several flows in force: the board's one line says which of them do nothing on which machines."},
     {"id": "gallery.flow-phone-pause", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-phone-flow] .flow-task [data-flow-pause-reason]:has-text('could not use')", "wait": 60000},
     {"id": "gallery.flow-stop-card", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-flow-local] [data-task-id]:has([data-flow-card-step]) [data-flow-stop='task']"}], "expect": "[role='dialog'] button:text-is('Stop for this task')", "wait": 60000},
     {"id": "gallery.flow-return-card", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-board] [data-task-id='t1'] [data-flow-return]", "wait": 60000},

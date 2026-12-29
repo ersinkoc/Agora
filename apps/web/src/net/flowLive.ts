@@ -263,11 +263,13 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
           name: r.agent?.name ?? r.member.identity.agent, machine: r.agent?.machine ?? r.member.identity.node, running: r.state === 'live', ...(runsAgain(r) ? { again: true } : {}), ...(r.agent && actsFreelyNow(r.agent) ? { actsFreely: true } : {}) })),
       };
     },
-    untrusted: (flow) => {
+    untrusted: (flow, slot) => {
       if (flow.state !== 'enabled' || !flow.signer) return [];
-      const ids = new Set(teamRows(team(flow.key), o.agents, online).flatMap(({ state, member: { role, identity } }) =>
-        state === 'live' && flow.bindings.some((b) => ('role' in b ? b.role === role : b.agent.node === identity.node && b.agent.agent === identity.agent))
-          && refuses(identity.node, flow.signer) ? [identity.node] : []));
+      const nodes = teamRows(team(flow.key), o.agents, online).flatMap(({ state, member: { role, identity } }) =>
+        state === 'live' && flow.bindings.some((b) => (slot === undefined || b.slot === slot)
+          && ('role' in b ? b.role === role : b.agent.node === identity.node && b.agent.agent === identity.agent)) ? [identity.node] : []);
+      const ids = new Set(nodes.filter((node) => refuses(node, flow.signer)));
+      if (slot !== undefined && nodes.some((node) => !ids.has(node))) return [];
       return o.machines.filter((m) => ids.has(m.id)).map((m) => m.name);
     },
     // t-15884: the agents the flow may give the part to are those running now; with none of them there is no limit to wait for.

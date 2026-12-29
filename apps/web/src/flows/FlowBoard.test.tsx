@@ -5,14 +5,14 @@ import { BoardEditContext } from '../components/boardContexts';
 import { STAGE_TODO } from '../components/boardColumns';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardModel } from '../net/view';
-import { BoardFlowLine, FlowNoteFold, FlowRunLine, TaskFlowSection, splitNote } from './FlowBoard';
+import { BoardFlowLine, FlowCardStep, FlowNoteFold, FlowRunLine, TaskFlowSection, splitNote } from './FlowBoard';
 import { FlowPage } from './FlowPage';
 import { DEMO_FLOW_SHA, demoFlowRuns, fixedFlowSource } from './flowDemo';
 import { FlowContext, flowKey, type FlowSource, type ProjectFlow } from './flowSource';
 import { FlowEnds } from '../components/FlowEndCard';
 import { pauseReason } from './flowPause';
 import { setLanguage, t } from '../i18n';
-import { blockedByFlow, pauseExplanation } from './flow';
+import { blockedByFlow, pauseExplanation, type TaskFlowRun } from './flow';
 import { BoardColumns } from '../components/BoardBody';
 import { BoardView } from '../components/BoardView';
 
@@ -176,6 +176,28 @@ describe('a flow on the board (t-6005)', () => {
       expect(host.querySelector('[data-flow-line]')!.textContent).toContain(said);
       expect(host.querySelector('[data-flow-page]')!.textContent).toContain(said);
       expect(host.querySelector('[data-flow-untrusted] a, a[href="#/device"]')).not.toBeNull();
+    } finally { setLanguage('en'); }
+  });
+
+  it.each(['en', 'tr'])('names the machine that refuses a waiting give on the card and in its details, in %s (t-17060)', (language) => {
+    setLanguage(language);
+    try {
+      const run = { name: 'x', sha: DEMO_FLOW_SHA, stepId: 'give-developer', loopCount: 0, state: 'waiting' as const };
+      const untrusted = vi.fn((_: unknown, slot?: string) => (slot === 'developer' ? ['Laptop'] : ['Laptop', 'Server']));
+      const source = { ...fixedFlowSource('p', AT), untrusted } as FlowSource;
+      const draw = (flowRun: TaskFlowRun) => mount(source, <><FlowRunLine flowKey="p" run={flowRun} /><FlowCardStep flowKey="p" run={flowRun} /><TaskFlowSection flowKey="p" task={{ id: 'a', title: 'a', flowRun }} /></>);
+      draw(run);
+      const whole = language === 'en' ? 'Laptop doesn’t trust the device this flow was signed on, so the flow does nothing there.' : 'Laptop bu akışın imzalandığı cihaza güvenmiyor; akış orada iş yapmaz.';
+      const line = host.querySelector('[data-flow-run]')!;
+      expect(line.textContent).toBe(language === 'en' ? 'Laptop doesn’t trust the signing device' : 'Laptop imzalayan cihaza güvenmiyor');
+      expect(line.getAttribute('title')).toContain(whole);
+      expect([...host.querySelectorAll('[data-flow-run-untrusted]')].map((e) => e.textContent!.startsWith(whole))).toEqual([true, true]);
+      // A task that is with its part already, or past it, waits for something else.
+      for (const other of [{ ...run, state: 'running' as const }, { ...run, stepId: 'review' }]) {
+        draw(other);
+        expect(host.querySelector('[data-flow-run-untrusted]')).toBeNull();
+        expect(host.querySelector('[data-flow-run]')!.textContent).not.toContain('Laptop');
+      }
     } finally { setLanguage('en'); }
   });
 
@@ -580,6 +602,23 @@ describe('several flows on a board (ADR-0169 Amendment D, t-11088 c2)', () => {
     expect(line.classList.contains('flow-line--paused')).toBe(true);
     expect(line.querySelector('[data-flow-open]')).not.toBeNull();
     expect(line.querySelector('[data-flow-stop]')).toBeNull();
+  });
+
+  it('the board\'s line says which of them do nothing on a machine, once for flows it is alike for (t-17060)', () => {
+    const { source, bugs, features, review } = three();
+    const lines = (untrusted: (flow: ProjectFlow) => readonly string[], signer: (f: ProjectFlow) => string = () => 'web-me') => {
+      const flows = [bugs, { ...features, state: 'enabled' as const }, review].map((f) => ({ ...f, signer: signer(f) }));
+      mount({ ...source, flows: () => flows, untrusted }, <BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} />);
+      return [...host.querySelectorAll('[data-flow-line-untrusted]')].map((e) => e.textContent);
+    };
+    expect(lines(() => [])).toEqual([]);
+    expect(host.querySelector('[data-flow-untrusted]')).toBeNull();
+    expect(lines((f) => (f.name === 'features' ? ['Laptop'] : []))).toEqual(['“features”: Laptop doesn’t trust the device this flow was signed on, so the flow does nothing there.']);
+    expect(host.querySelector('[data-flow-line=many][data-flow-untrusted]')).not.toBeNull();
+    const all = () => ['Laptop', 'Server'];
+    expect(lines(all)).toEqual(['3 flows (lead-dev-review, features, and review-only) were signed on a device that isn’t trusted by Laptop and Server, so they do nothing there.']);
+    // Signed on two devices: a sentence for each.
+    expect(lines(all, (f) => (f.name === 'features' ? 'web-other' : 'web-me')).map((l) => l!.slice(0, 12))).toEqual(['2 flows (lea', '“features”: ']);
   });
 
   it('puts the hourly limit first on narrow rows and never invents usage for an earlier flow', () => {

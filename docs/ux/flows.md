@@ -214,7 +214,10 @@ and **Later**. The window does not know when it paused, so no sound plays for it
 A machine acts on a flow only when it trusts the device that signed it (ADR-0169, ADR-0020). The board's writer takes the owner's signature from
 any of their devices, so a flow signed on a new phone or browser is in force and does nothing on such a machine. Set up says it before the
 signature, under that machine in the list, with the way to this device's page (unsaved changes are asked about first). Afterwards the
-board's line and the Flow page name the machines where a part of the flow runs. The window says it only of a machine that reported whom it
+board's line and the Flow page name the machines where a part of the flow runs. With several flows in force the line says which of them do
+nothing where, one sentence for flows signed on one device and refused by the same machines. A card that waits to be given to a part names
+the machines instead of "Waiting for", when every running agent of the part is on one of them; its details add how to go on. A plan limit
+is not named then: the machine still refuses after it resets. The window says it only of a machine that reported whom it
 trusts, and only the owner's window knows the signing device. Start flow is not held back: the machine decides.
 
 ## Editing a flow

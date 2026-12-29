@@ -13,7 +13,7 @@ import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
 import { useMinute } from '../net/minute';
 import type { PlanWait } from '../net/flowPlan';
-import { blockedByFlow, firstSentence, pausedAt, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type TaskFlowRun } from './flow';
+import { blockedByFlow, firstSentence, pausedAt, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type Distrust, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
@@ -54,11 +54,33 @@ export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): s
   return parts;
 }
 
-/** t-17060: the machines that do not trust the device that signed a flow in force, as one sentence. */
+const listed = (names: readonly string[]): string =>
+  new Intl.ListFormat(document.documentElement.lang || undefined, { type: 'conjunction' }).format(names.map(visible));
+
+/** t-17060: the machines that do not trust the device that signed a flow in force; with a `slot`, those that keep that part from starting. */
+function distrustOf(source: FlowSource | undefined, flow: ProjectFlow, slot?: string): Distrust | undefined {
+  const names = source?.untrusted?.(flow, slot) ?? [];
+  return names.length > 0 ? { count: names.length, machines: listed(names) } : undefined;
+}
+
+/** The same as one sentence. */
 export function untrustedLine(source: FlowSource | undefined, flow: ProjectFlow): string | undefined {
-  const names = source?.untrusted?.(flow) ?? [];
-  return names.length > 0 ? t('flow-untrusted-machines', { count: names.length,
-    machines: new Intl.ListFormat(document.documentElement.lang || undefined, { type: 'conjunction' }).format(names.map(visible)) }) : undefined;
+  const d = distrustOf(source, flow);
+  return d && t('flow-untrusted-machines', d);
+}
+
+/** For the line of several flows: a sentence for each device and set of machines, with the flows it is true of. */
+function untrustedLines(source: FlowSource, flows: readonly ProjectFlow[]): string[] {
+  const groups = new Map<string, { flows: ProjectFlow[]; distrust: Distrust }>();
+  for (const flow of flows) {
+    const distrust = distrustOf(source, flow);
+    if (!distrust) continue;
+    const key = `${flow.signer ?? ''} ${distrust.machines}`;
+    groups.set(key, { distrust, flows: [...groups.get(key)?.flows ?? [], flow] });
+  }
+  return [...groups.values()].map(({ flows: of, distrust }) => of.length > 1
+    ? t('flow-line-many-untrusted', { count: of.length, name: listed([...new Set(of.map((f) => f.name))]), machines: distrust.machines })
+    : t('flow-line-task-why', { title: visible(of[0]!.name), reason: t('flow-untrusted-machines', distrust) }));
 }
 
 /** t-15884: the parts of a running flow with every agent at a plan limit, and the limit each waits for. */
@@ -81,6 +103,12 @@ function limitOfRun(source: FlowSource | undefined, flow: ProjectFlow | undefine
   if (!source || !flow || step?.kind !== 'give') return undefined;
   const wait = source.planLimit?.(flow, step.slot, now);
   return wait && { wait, now, slot: step.slot };
+}
+
+/** The machines that keep a waiting give of `run` from its part (t-17060). */
+function distrustOfRun(source: FlowSource | undefined, flow: ProjectFlow | undefined, run: TaskFlowRun): Distrust | undefined {
+  const step = run.state === 'waiting' ? flow?.flow?.steps.find((s) => s.id === run.stepId) : undefined;
+  return flow && step?.kind === 'give' ? distrustOf(source, flow, step.slot) : undefined;
 }
 
 /** t-6579: which limits a running flow has reached: all its tasks taken, or all of this hour's checks used. */
@@ -176,12 +204,14 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   useMinute(waits.some((w) => w.length > 0));
   if (source && many.length > 1) {
     const paused = many.some((f) => f.state === 'budget_spent' || pausedAt(tasks, f));
-    return <div className={`flow-line ${paused ? 'flow-line--paused' : ''}`} data-flow-line="many">
+    const distrust = untrustedLines(source, many.filter((f) => !pausedAt(tasks, f)));
+    return <div className={`flow-line ${paused ? 'flow-line--paused' : ''}`} data-flow-line="many" data-flow-untrusted={distrust.length > 0 ? '' : undefined}>
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main flow-line__main--many">
         <b className="flow-line__name">{t('flow-line-many', { count: many.length })}</b>
         {many.map((f, i) => <span key={f.sha} className="flow-line__fact inline-flex min-w-0 items-center gap-1" data-flow-line-flow={f.sha} title={waits[i]?.join(' · ') || undefined}>
           <span className="truncate">{f.name}</span><FlowStatePill state={f.state} paused={!!pausedAt(tasks, f)} /></span>)}
+        {distrust.map((line) => <span key={line} className="flow-line__whole" data-flow-line-untrusted="">{line}</span>)}
       </span>
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
     </div>;
@@ -223,7 +253,7 @@ export function FlowRunLine({ flowKey, run, inReview }: { flowKey: string | unde
   const sameFlow = flowOfRun(flows, flow, run);
   const limit = limitOfRun(source, sameFlow, run, source?.now ?? hubNow());
   useMinute(!!limit);
-  const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings, { limit, inReview });
+  const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings, { limit, inReview, distrust: distrustOfRun(source, sameFlow, run) });
   return (
     <span className={`flow-run flow-run--${p.tone}`} title={p.title} data-flow-run={run.stepId}>
       <Icon name={RUN_ICON[p.icon] ?? 'flow'} className="size-3.5 flex-none" />
@@ -269,9 +299,11 @@ export function FlowCardStep({ flowKey, run }: { flowKey: string | undefined; ru
   useMinute(!!limit);
   const checking = run.state === 'running' && sameFlow?.flow?.steps.find((s) => s.id === run.stepId)?.kind === 'check';
   const step = run.state === 'ended' || checking ? undefined : stepLine(sameFlow, run);
+  const distrust = distrustOfRun(source, sameFlow, run);
   return step ? <>
     <p className="flow-note m-0 wrap-anywhere" data-flow-card-step="" dir="auto">{t('flow-section-step')} {step}</p>
-    {limit && <p className="flow-note m-0 wrap-anywhere" data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</p>}
+    {distrust ? <p className="flow-note m-0 wrap-anywhere" data-flow-run-untrusted="">{t('flow-untrusted-machines', distrust)}</p>
+      : limit && <p className="flow-note m-0 wrap-anywhere" data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</p>}
   </> : null;
 }
 
@@ -306,6 +338,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
   const sameFlow = flowOfRun(flows, flow, run);
   const step = stepLine(sameFlow, run);
   const stopped = run.state === 'paused' && run.pausedWhy === 'stopped';
+  const distrust = distrustOfRun(source, sameFlow, run);
   const why = pauseExplanation(run);
   const reviewNotice = task.review?.state === 'pending' ? flowReviewNotice(sameFlow, run) : undefined;
   const [note, output, head] = noteOf(run);
@@ -322,7 +355,8 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
         {blocked && <><dt>{t('board-col-blocked')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-line', { column: t('board-col-blocked') })}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}
         <dt>{t(blocked && run.state === 'ended' ? 'flow-section-blocked-at' : 'flow-section-step')}</dt><dd>{step ?? t('flow-review-unknown')}</dd>
-        {limit && <><dt>{t('flow-section-waits')}</dt><dd data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</dd></>}
+        {distrust ? <><dt>{t('flow-section-waits')}</dt><dd data-flow-run-untrusted="">{t('flow-untrusted-machines', distrust)} {t('flow-untrusted-next')}</dd></>
+          : limit && <><dt>{t('flow-section-waits')}</dt><dd data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</dd></>}
         {run.loopCount > 0 && <><dt>{t('flow-section-went-back')}</dt><dd>{t('flow-run-went-back', { count: run.loopCount })}</dd></>}
         {(note || output) && <><dt>{t('flow-section-note')}</dt><dd dir="auto" className="whitespace-pre-wrap wrap-anywhere">{note && visibleText(note)}
           {output && <div className="flow-output">

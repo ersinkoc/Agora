@@ -49,6 +49,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-28). The machine's clock is ahead of the hub's, or it still keeps an earlier end. The hub asks it again less and less often, up to each
   minute, and after ten minutes the leader hears that no agent takes the card, which is not the cause. The reason on the card needs a word in
   the schema, so an ADR first.
+- **Two machines the window cannot tell refuse a flow's signature** (t-17060, from reading, 2026-12-29). Neither is named in Set up, on the
+  board, on a card or on the Flow page, and the task waits as if its agent were busy. (1) A machine that trusts no device at all, after the
+  window is loaded again: the machine says its empty list and the hub keeps it, but `NodeSnapshot.trusted_device_ids` is a list, and an
+  empty one reads like none said. (2) A machine that limits the signing device to other projects (`device.<id>.projects`):
+  `NodeTrustedDevices` carries ids only, so the window sees the device as trusted. That one needs a schema change.
 - **A flow paused because a machine never took it says only "refused" on the card** (t-15829, **decision**, 2026-12-27). The leader is told the reason. A
   word of its own on the card (`TaskFlowRun.paused_why`) needs the maintainer's yes, as the word for a check that ran past its time does.
 - **A shared flow that was stopped, or reached its end date, while an agent works on a card pauses at that card's check when it is started

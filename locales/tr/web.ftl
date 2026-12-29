@@ -5668,6 +5668,10 @@ flow-untrusted-machines = { $count ->
    *[other] { $machines } bu akışın imzalandığı cihaza güvenmiyor; akış o makinelerde iş yapmaz.
 }
 flow-untrusted-next = O cihaza makinede güven verin ya da akışı makinenin güvendiği bir cihazdan yeniden kurun.
+# Verilecek makine akışı kabul etmiyor: kartta, adımın simgesi yanında kısa söz. Tam cümle flow-untrusted-machines.
+flow-run-untrusted = { $machines } imzalayan cihaza güvenmiyor
+# Birden çok akışın satırı; $name akışların, $machines makinelerin adları.
+flow-line-many-untrusted = { $count } akış ({ $name }) şu makinelerin güvenmediği bir cihazda imzalandı: { $machines }. Bu akışlar orada iş yapmaz.
 flow-paused-next = Sürdürmek için akışı yeniden kurun.
 flow-line-dismiss = Bu satırı gizle
 # t-15686: Needs you, a flow of the owner's that ends soon or has ended.

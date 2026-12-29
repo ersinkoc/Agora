@@ -187,11 +187,14 @@ export function pausedAt<T extends { flowRun?: TaskFlowRun }>(tasks: readonly T[
 export const planLimitSentence = (slot: string, bindings: readonly FlowBinding[], wait: PlanWait, now: number, zone = false): string =>
   t('flow-plan-limit-line', { who: slotWord(slot, bindings), kind: wait.window, window: windowLabel(wait.window), time: untilText(wait.resetsAtMs - now), when: (zone ? resetAtText : resetShortText)(wait.resetsAtMs, now) });
 
+/** The machines that do not trust the device a flow was signed on, as the words take them. */
+export type Distrust = { count: number; machines: string };
+
 export type RunTone = 'plain' | 'working' | 'needs';
 
 /** A card's run line: a short phrase and its tone, and the full sentence for the tooltip. `seen`: what the window knows beside the run, the
- *  plan limit its give waits for and whether the task is in Review. */
-export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: readonly FlowBinding[] = [], seen: { limit?: { wait: PlanWait; now: number }; inReview?: boolean } = {}): { text: string; tone: RunTone; icon: FlowStepKind | 'paused' | 'ended'; title: string } {
+ *  plan limit its give waits for, whether the task is in Review, and the machines that refuse the give (t-17060). */
+export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: readonly FlowBinding[] = [], seen: { limit?: { wait: PlanWait; now: number }; inReview?: boolean; distrust?: Distrust } = {}): { text: string; tone: RunTone; icon: FlowStepKind | 'paused' | 'ended'; title: string } {
   const index = flow ? flow.steps.findIndex((s) => s.id === run.stepId) : -1;
   const step = index >= 0 && flow ? flow.steps[index] : undefined;
   const title = step && flow ? t('flow-run-title', { flow: run.name, n: index + 1, step: stepSentence(flow, index, bindings).text }) : t('flow-run-title-unknown', { flow: run.name });
@@ -206,7 +209,9 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
     // Nobody has the task while the give waits (t-15884); with the plan limit it waits for, where the window can tell.
     case 'give': {
       if (run.state === 'running') return { text: t('flow-run-with', { who: slotWord(step.slot, bindings) }), tone: 'plain', icon: 'give', title };
-      const { limit } = seen;
+      const { limit, distrust } = seen;
+      // Before the plan limit: when that resets, the machine still refuses.
+      if (distrust) return { text: t('flow-run-untrusted', distrust), tone: 'plain', icon: 'wait', title: `${title}\n${t('flow-untrusted-machines', distrust)}` };
       if (limit) return { text: t('flow-run-plan-limit', { time: untilText(limit.wait.resetsAtMs - limit.now) }), tone: 'plain', icon: 'wait', title: `${title}\n${planLimitSentence(step.slot, bindings, limit.wait, limit.now, true)}` };
       return { text: t('flow-run-waiting-for', { who: slotWord(step.slot, bindings) }), tone: 'plain', icon: 'wait', title };
     }

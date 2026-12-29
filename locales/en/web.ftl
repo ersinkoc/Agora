@@ -6087,6 +6087,13 @@ flow-untrusted-machines = { $count ->
    *[other] { $machines } don’t trust the device this flow was signed on, so the flow does nothing there.
 }
 flow-untrusted-next = Trust that device on the machine, or set the flow up again from a device it trusts.
+# A card whose give no machine takes: short, beside the step's icon. The whole sentence is flow-untrusted-machines.
+flow-run-untrusted = { $count ->
+    [one] { $machines } doesn’t trust the signing device
+   *[other] { $machines } don’t trust the signing device
+}
+# The board's line with several flows; $name is the flows' names, $machines the machines'.
+flow-line-many-untrusted = { $count } flows ({ $name }) were signed on a device that isn’t trusted by { $machines }, so they do nothing there.
 flow-paused-next = To go on, set the flow up again.
 flow-line-dismiss = Hide this line
 # t-15686: Needs you, a flow of the owner's that ends soon or has ended.

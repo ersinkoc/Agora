@@ -32,6 +32,8 @@
 /* ADR-0169 Amendment D (t-11088 c2): the line that names several flows wraps them under its count where they do not fit. */
 .flow-line__main--many { flex-wrap: wrap; row-gap: 0.25rem; column-gap: 0.75rem; }
 .flow-line__main--many > .flow-line__fact { max-width: 100%; }
+/* t-17060: why some of them do nothing, whole and on lines of its own. */
+.flow-line__whole { flex: 1 0 100%; max-width: 100%; overflow-wrap: anywhere; font-size: var(--text-caption); line-height: 1.25rem; }
 /* t-6579: a running flow at a limit: the facts, its bar and its words take the warning tone, as a plan near its limit does. */
 .flow-line__facts--full { color: var(--state-needs-you); }
 @container (max-width: 40rem) {

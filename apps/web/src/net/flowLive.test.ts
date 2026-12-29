@@ -154,6 +154,25 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(names(src(new Map([['alpha', ['web-desk']]]), 'reviewer'))).toEqual([]);
   });
 
+  it('names the machines of one part only when every agent the part could go to is on one that refuses (t-17060)', () => {
+    const hex = '07'.repeat(16);
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'alpha', changed(S.FLOW_STATE_ENABLED, 3, { statement: statement() }), 500);
+    const member = (node: string) => ({ identity: { node, agent: 'dev', firstRun: hex }, role: 'developer' as const, boundRun: hex });
+    const tile = (node: string, machine: string) => ({ id: `${node}/dev`, name: 'dev', machine, runId: new Uint8Array(16).fill(7), firstRunId: hex });
+    const src = (trusted: ReadonlyMap<string, readonly string[]>) => liveFlowSource(inputs({ changes: flows, trusted, device: { id: 'web-me', name: 'Chrome' },
+      teams: new Map([[alpha, { projectId: P, writer: 'alpha', version: '3', members: [member('alpha'), member('beta')] }]]),
+      agents: [tile('alpha', 'Laptop'), tile('beta', 'Server')] as never }));
+    const at = (trusted: ReadonlyMap<string, readonly string[]>, slot?: string) => { const s = src(trusted); return s.untrusted!(s.flow(alpha)!, slot); };
+    const slot = src(new Map()).flow(alpha)!.bindings.find((b) => 'role' in b && b.role === 'developer')!.slot;
+    const one = new Map([['alpha', ['web-desk']]]), both = new Map([['alpha', ['web-desk']], ['beta', ['web-desk']]]);
+    // The other machine said nothing, or trusts it: an agent there may take the task.
+    expect(at(one)).toEqual(['Laptop']);
+    expect(at(one, slot)).toEqual([]);
+    expect(at(both, slot)).toEqual(['Laptop', 'Server']);
+    expect(at(both, 'no-such-part')).toEqual([]);
+  });
+
   it('offers flows where the board\'s writer offers flow.v1, and says each machine\'s own choice', () => {
     const src = liveFlowSource(inputs());
     expect(src.offered(alpha)).toBe(true);

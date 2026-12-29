@@ -131,8 +131,9 @@ export interface FlowSource {
   /** t-15884: the plan limit that keeps a part of the flow without a free agent at `now`, when the window can tell. */
   planLimit?: (flow: ProjectFlow, slot: string, now: number) => PlanWait | undefined;
   /** t-17060: the machines the flow's parts run on that said whom they trust, the device that signed it not among them: they refuse to
-   *  give or check for it, so it does nothing there while its writer says it runs. */
-  untrusted?: (flow: ProjectFlow) => readonly string[];
+   *  give or check for it, so it does nothing there while its writer says it runs. With a `slot`: the machines of that part, and only
+   *  when every agent it could go to now is on one, so nobody can take the task. */
+  untrusted?: (flow: ProjectFlow, slot?: string) => readonly string[];
   /** Re-renders on a change. */
   version: number;
   /** F518993: the window's link is away: this is the last live source with nothing it may send (no enable, stop, dismiss, Review switch

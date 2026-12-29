@@ -89,6 +89,14 @@ describe('a card’s run line (t-6005)', () => {
     expect(at('waiting')).toMatchObject({ text: 'Plan limit, resets in 1 h 20 min', tone: 'plain' });
     expect(at('waiting').title).toMatch(/Developer: five-hour plan limit reached\. It resets in 1 h 20 min \(.+\); the flow goes on then\./);
   });
+  it('says that the machines of the part refuse a give, before the plan limit it also waits for (t-17060)', () => {
+    const now = 1_800_000_000_000;
+    const seen = { limit: { wait: { window: 'five_hour', resetsAtMs: now + 60_000 }, now }, distrust: { count: 1, machines: 'Laptop' } };
+    const at = (state: 'running' | 'waiting', stepId = 'give-developer') => runPhrase(F, { name: F.name, sha: 'ab', stepId, loopCount: 0, state }, B, seen);
+    expect(at('waiting')).toMatchObject({ text: 'Laptop doesn’t trust the signing device', tone: 'plain', icon: 'wait' });
+    expect(at('waiting').title).toContain('step 2: Give it to Developer\nLaptop doesn’t trust the device this flow was signed on');
+    expect(at('running').text).toBe('With Developer');
+  });
   it('names the part that has the task, a running check and a wait for the person', () => {
     expect(run('give-developer')).toMatchObject({ text: 'Waiting for Developer', tone: 'plain' });
     expect(run('wait-reviewer')).toMatchObject({ text: 'With Reviewer', icon: 'wait' });
