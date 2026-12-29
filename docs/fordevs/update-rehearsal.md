@@ -22,6 +22,7 @@ then keeps its folder (logs and pictures) and prints where.
 | `--events N` | A hub with much data: before the update, `N` resource reports of a third machine, which is then away, are written into the stopped scratch hub. 1,000,000 of them make a database of 93 MB |
 | `--copied-program` | The second machine's service runs a copy of the program beside the one `agora update` replaces |
 | `--mixed HUB,NODE` | Nothing is updated: `desk` runs the hub and a node on the first version or program, `lin` a node on the second, and both keep working together, over a restart of `lin`'s node too. It may be given several times and without `--from`. Give release builds or stripped programs: a debug build of 300 MB is refused by `agora update` ([what a mixed run showed](../reviews/2026-12-24-mixed-versions.md)) |
+| `--flow` | Instead of the usual checks, flows a person signed stand across the update ([below](#with-flows-under-way)). It works with one `--from` or several |
 | `--keep` | Keeps the folder after a good run too |
 
 `--events` and `--copied-program` are for Linux. `AGORA_FAKE_AGENT` names another fake agent. On Linux `TMPDIR` says where the folder
@@ -66,6 +67,14 @@ setting of the hub, each node's ledger of agents, the conversations and the inbo
 compared by its number of rows and one hash over them. `desk` is stopped and started as a person without a
 login service does it (`agora down`, then `agora`). Last, both machines go back with `agora update --version` and the old number: the
 agents live on, the same things are looked for once more, and the old version starts a new agent.
+
+### With flows under way
+
+`--flow` signs eight flows in the window, four on the board both machines share and four on one `desk` keeps alone, each with one card. When
+the update comes, one card is in an agent's hand, one at its reviewer, one waits for the person's Accept, and one was given back by its agent
+and is blocked by the flow. After `desk`, after `lin` and after the way back: the same agent processes, every card as before, and no card
+given once more. Then each card goes to its end in the window (the blocked one with "Give back to the flow"), a new card is given, a message
+left unread is there once, and the leader was told each thing once. It is a run of its own, beside the usual one.
 
 The times the
 window, the hub's port and each node were away are printed; they are measurements, not checks. On blackview, 0.3.97 to 0.3.98
