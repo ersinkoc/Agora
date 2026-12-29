@@ -810,14 +810,32 @@ pub fn fact_of(
             (Some(owner), Some(given)) if owner.as_str() == given => TaskFact::Held,
             _ => TaskFact::Gone,
         },
+        TaskStatus::Review if entry.owner.is_none() => TaskFact::SentToReview,
         TaskStatus::Review => TaskFact::Reported,
-        // Done by a person's own move (no agent) left the run; otherwise its Review was accepted, or there is none on this board.
+        // Done by a person's own move (no agent) left the run; otherwise its Review was accepted, or there is none on this board. A card
+        // the person sent to Review themselves has no agent either: the Review they asked for says that they accepted it (t-17137).
         TaskStatus::Done => match (&entry.owner, review_on) {
+            (None, true) if accepted_by_hand(&entry) => TaskFact::ReviewAccepted,
             (None, _) => TaskFact::Gone,
             (Some(_), true) => TaskFact::ReviewAccepted,
             (Some(_), false) => TaskFact::Reported,
         },
     }
+}
+
+/// t-17137: whether the person accepted a Review they sent the card to themselves.
+fn accepted_by_hand(entry: &crate::broker::TaskEntry) -> bool {
+    entry.review.as_ref().is_some_and(|r| {
+        !r.metadata.reported_by_user_id.is_empty()
+            && r.metadata.state() == v1::TaskReviewState::Accepted
+    })
+}
+
+/// t-17137: whether a person put the card `task` in Review or Done: no agent reported it, so no folder has its work.
+fn sent_by_hand(mesh: &Mesh, project: &str, task: &str) -> bool {
+    mesh.board_task(project, task).is_ok_and(|e| {
+        matches!(e.status, TaskStatus::Review | TaskStatus::Done) && e.owner.is_none()
+    })
 }
 
 /// Whether `review` is a review task of `task` the flow may give now: open, given back by no one, not archived, and still reviewing it.
@@ -1153,6 +1171,7 @@ fn decide_step(
             };
             let held_by = card.and_then(|c| worker_of(mesh, project, c));
             let reported = card.is_some_and(|c| holder_of(mesh, project, c).is_none());
+            let by_hand = card.is_some_and(|c| sent_by_hand(mesh, project, c));
             if let (Phase::Waiting { .. } | Phase::Given { .. }, Some(given), Some(holder)) =
                 (&run.phase, rt.given_agent.as_deref(), &held_by)
             {
@@ -1237,6 +1256,8 @@ fn decide_step(
                             TaskFact::GivenBack if left_without_a_word(mesh, project, r) => {
                                 TaskFact::Left
                             }
+                            // What the person does to the review card itself is read as before.
+                            TaskFact::SentToReview => TaskFact::Reported,
                             fact => fact,
                         }
                     }),
@@ -1284,12 +1305,18 @@ fn decide_step(
                     went_back: run.loop_count,
                 });
             }
-            // A give or a check the person's decision came before: said as not done, never as passed (t-15675).
-            if let Some(Early::Undone(step)) = early {
+            // A give or a check the person's decision came before: said as not done, never as passed (t-15675). One left out for a card the
+            // person sent to Review was named above when the run stood at it.
+            let named = facts.task == TaskFact::SentToReview;
+            if let Some(Early::Undone(step)) = early.filter(|e| !(named && *e == Early::Undone(at)))
+            {
                 taken.push(Taken {
                     task: task.clone(),
                     step_id: id_of(step),
-                    why: StepWord::DecidedBefore,
+                    why: match facts.task {
+                        TaskFact::SentToReview => StepWord::SentToReview,
+                        _ => StepWord::DecidedBefore,
+                    },
                     went_back: run.loop_count,
                 });
             }
@@ -1298,6 +1325,12 @@ fn decide_step(
                 step_id: id_of(run.step),
                 why,
                 went_back: run.loop_count,
+            };
+            // t-17137: a check runs in the folder of the agent that reported the card, and nobody reported one a person sent to Review:
+            // the runner asks for none of the work; this holds for a review card, and for a check the flow draws past the Accept.
+            let action = match action {
+                Action::Check { .. } if by_hand => Action::End(EndWhy::TaskGone),
+                action => action,
             };
             match action {
                 // The task itself: given outside the lock, the run that records it with its claim.
@@ -1485,8 +1518,10 @@ fn decide_step(
                 }
                 Action::BlockAndTell => {
                     // A reported card is the person's (ADR-0163): it stays in Review or Done, and the leader is told all the same.
-                    let reported =
-                        matches!(facts.task, TaskFact::Reported | TaskFact::ReviewAccepted);
+                    let reported = matches!(
+                        facts.task,
+                        TaskFact::Reported | TaskFact::SentToReview | TaskFact::ReviewAccepted
+                    );
                     let told = if !reported {
                         set_aside = Some((task.clone(), Some(BLOCKED_REASON)));
                         BLOCKED_NOTICE
@@ -2274,3 +2309,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod person_table;

@@ -7082,6 +7082,7 @@ flow-word-open = The task was open.
 flow-word-held = An agent has the task.
 flow-word-reported = Reported complete.
 flow-word-given_back = Given back by its agent.
+flow-word-sent_to_review = A person sent this task to Review, so the flow asks no agent about it.
 flow-word-left = The review was left without an answer.
 flow-word-review_accepted = Accepted.
 flow-word-review_returned = Returned for changes.

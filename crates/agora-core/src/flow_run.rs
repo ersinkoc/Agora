@@ -498,6 +498,8 @@ pub enum TaskFact {
     Held,
     /// Its holder reported it (Review, or Done on a board without Review), and no person decided it.
     Reported,
+    /// The person put it in Review themselves, and nobody decided it yet: no agent reported it (t-17137).
+    SentToReview,
     /// Its holder gave it back (blocked) after the run's last give.
     GivenBack,
     /// A review task that is open again with no word: its agent's session ended, or the give never reached it.
@@ -900,12 +902,14 @@ impl Runner<'_> {
     }
 
     /// t-15675: what the person decided about the work before the run asked, seen at a give or a check (`task`, the task's fact):
-    /// `ReviewAccepted` or `ReviewReturned`. `None` when nothing was, or the flow goes on with the work here anyway.
+    /// `ReviewAccepted` or `ReviewReturned`. `None` when nothing was, or the flow goes on with the work here anyway. t-17137: also
+    /// `SentToReview`: the person asked for their own look at the work, so no agent is asked to check or review it first.
     fn decided_early(&self, run: &RunState, task: TaskFact) -> Option<TaskFact> {
         match task {
             TaskFact::ReviewAccepted if !self.past_accept(run.step) => {
                 Some(TaskFact::ReviewAccepted)
             }
+            TaskFact::SentToReview if !self.past_accept(run.step) => Some(TaskFact::SentToReview),
             // Read as returned at a wait: a decision not acted on yet, wherever the flow stands. The step that asks for it takes it.
             TaskFact::ReviewReturned if !self.sent_back_here(run) => Some(TaskFact::ReviewReturned),
             // Only open: whether that is the person's return is told by where the flow stands.
@@ -928,10 +932,11 @@ impl Runner<'_> {
                 run.steps_used = run.steps_used.saturating_add(1);
             }
             None => {
-                run.phase = Phase::Ended(if fact == TaskFact::ReviewAccepted {
-                    EndWhy::Next
-                } else {
-                    EndWhy::Returned
+                run.phase = Phase::Ended(match fact {
+                    TaskFact::ReviewAccepted => EndWhy::Next,
+                    // Nobody decided anything: the card is the person's, in Review.
+                    TaskFact::SentToReview => EndWhy::TaskGone,
+                    _ => EndWhy::Returned,
                 });
             }
         }
@@ -1124,6 +1129,7 @@ impl Runner<'_> {
                             WaitFor::Reported,
                             Some(
                                 TaskFact::Reported
+                                | TaskFact::SentToReview
                                 | TaskFact::ReviewAccepted
                                 | TaskFact::ReviewReturned,
                             ),
@@ -1139,6 +1145,7 @@ impl Runner<'_> {
                             WaitFor::GivenBack,
                             Some(
                                 TaskFact::Reported
+                                | TaskFact::SentToReview
                                 | TaskFact::ReviewAccepted
                                 | TaskFact::ReviewReturned,
                             ),

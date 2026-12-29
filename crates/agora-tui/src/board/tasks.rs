@@ -251,6 +251,7 @@ fn flow_word(word: &str) -> (&'static str, bool) {
         "held" => (key!("tui-flow-word-held"), true),
         "reported" => (key!("tui-flow-word-reported"), true),
         "given_back" => (key!("tui-flow-word-given_back"), true),
+        "sent_to_review" => (key!("tui-flow-word-sent_to_review"), true),
         "left" => (key!("tui-flow-word-left"), true),
         "review_accepted" => (key!("tui-flow-word-review_accepted"), true),
         "review_returned" => (key!("tui-flow-word-review_returned"), true),

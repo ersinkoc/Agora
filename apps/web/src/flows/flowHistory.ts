@@ -5,7 +5,7 @@ import { agora } from '../gen/agora.js';
 export const FLOW_HISTORY_WORDS = {
   taken: false, given: true, reopened: false, messaged: true, moved: true, passed: true, failed: true,
   decided_before: true, handed_on: false, agent_not_confirmed: false, not_delivered: true,
-  open: true, held: true, reported: true, given_back: true, left: true, review_accepted: true, review_returned: true, gone: true,
+  open: true, held: true, reported: true, given_back: true, sent_to_review: true, left: true, review_accepted: true, review_returned: true, gone: true,
   next: false, returned: false, blocked: true, task_gone: false, stopped: false,
 } as const;
 type Word = keyof typeof FLOW_HISTORY_WORDS;

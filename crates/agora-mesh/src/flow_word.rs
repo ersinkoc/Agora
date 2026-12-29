@@ -56,6 +56,8 @@ words! {
     Reported = "reported",
     /// Its agent gave the task back.
     GivenBack = "given_back",
+    /// A person sent the task to Review themselves: no agent reported it, and none is asked to check or review it.
+    SentToReview = "sent_to_review",
     /// The reviewer let the review go without a word.
     Left = "left",
     /// The person accepted the work.
@@ -84,6 +86,7 @@ impl From<TaskFact> for StepWord {
             TaskFact::Open => Self::Open,
             TaskFact::Held => Self::Held,
             TaskFact::Reported => Self::Reported,
+            TaskFact::SentToReview => Self::SentToReview,
             TaskFact::GivenBack => Self::GivenBack,
             TaskFact::Left => Self::Left,
             TaskFact::ReviewAccepted => Self::ReviewAccepted,

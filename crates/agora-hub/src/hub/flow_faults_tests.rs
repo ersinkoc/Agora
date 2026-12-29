@@ -3673,3 +3673,31 @@ fn a_card_nobody_took_out_of_to_do_goes_on_when_the_flow_is_enabled_again() {
         s.end();
     }
 }
+
+/// t-17137: the person sends the card to Review while its agent still holds it, and a check comes next. That agent reported nothing, so
+/// no check runs in its folder: the run ends and the card stays in Review for the person.
+#[test]
+fn a_card_the_person_sent_to_review_is_never_checked_in_an_agents_folder() {
+    let mut s = Stand::new("sent-by-hand", &format!("{HOLD}{CHECK}"), D2, true);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    s.claimed();
+    s.drive(1_000);
+    let claim_revision = claim_of(&s, &task);
+    let finish = v::BoardTaskFinish {
+        task_id: task.clone(),
+        target: v::TaskFinishTarget::Review as i32,
+        claim_revision,
+        ..Default::default()
+    };
+    board_edit(&s, v::board_edit::Edit::Finish(finish));
+    s.drive(2_000);
+    s.drive(3_000);
+    let (_, checks) = s.sent();
+    assert!(checks.is_empty(), "asked of {}", checks[0].agent_id);
+    assert_eq!((s.run().task, s.run().run), (None, None));
+    assert_eq!(s.run().state, FlowState::Enabled);
+    assert_eq!(s.status(&task), TaskStatus::Review);
+    s.end();
+}

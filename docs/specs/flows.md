@@ -202,6 +202,18 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
   is refused (`checkout`, ADR-0169 Amendment A decision 4) and the run pauses. Starting the flow again alone gives the same answer: the person accepts or returns the
   card and starts the flow again, or stops the flow for that card and moves it to To do.
 
+- **What a person does to the card themselves** (t-17137), on both boards:
+  - *Send to review*: no agent reported the work, and the person wants to look at it. So the flow asks nobody about it, no check and no
+    reviewer: a check would run in the folder of an agent that reported nothing. The run goes to the next step ahead that waits for the
+    person's decision, as for a decision made early, and says `sent_to_review` for the steps it left out. There an Accept takes `next`; a
+    Return takes the `returned` way or, without one, ends the run with the card in the Backlog. With no such step ahead the run ends
+    (`task_gone`) and the card stays in Review. A check already on its way sends the card back to nobody, whatever it answers. The agent
+    that held the card hears it as it does a Take back: on a machine's own board by a notice, on a shared board only when its report is
+    refused.
+  - *Mark done* ends the run, and so does deleting the card. The leader is told nothing.
+  - A card the person opens again from Done while its check or its reviewer is out is read as one they returned.
+  - A change of the title, the text or the labels moves no run: a give not made yet carries the new text, and labels are read only by `take`.
+
 **A flow that stands still says so** (t-15681, both boards, `crates/agora-mesh/src/flow_stand.rs`). A run paused for anything but the
 owner's own Stop, a flow that has done all the tasks allowed, and a card the flow could give to nobody for ten minutes are told to the
 project's leader, once for each cause. What was told is kept in memory: after a restart what still stands still is told once more. A notice

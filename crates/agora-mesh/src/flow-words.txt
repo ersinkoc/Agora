@@ -12,6 +12,7 @@ open
 held
 reported
 given_back
+sent_to_review
 left
 review_accepted
 review_returned

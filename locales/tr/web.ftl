@@ -6585,6 +6585,7 @@ flow-word-open = Kart açıktı.
 flow-word-held = Kart bir ajandaydı.
 flow-word-reported = Ajan işi tamamladığını bildirdi.
 flow-word-given_back = Ajan kartı geri verdi.
+flow-word-sent_to_review = Görevi bir kişi İnceleme’ye gönderdi; akış bu iş için hiçbir ajana sormaz.
 flow-word-left = İnceleme yanıtsız kaldı.
 flow-word-review_accepted = İş kabul edildi.
 flow-word-review_returned = İş düzeltme için geri gönderildi.
