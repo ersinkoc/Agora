@@ -15,6 +15,7 @@ import type { UpdateActions } from '../net/nodeUpdate';
 import type { MachineModel } from '../net/view';
 import { NetworkView } from '../components/NetworkView';
 import { MachinesList } from './MachinesList';
+import { MachineDisclosureProvider } from './machineDisclosure';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const now = 1_700_000_000_000;
@@ -31,6 +32,80 @@ const list = (machines: readonly MachineModel[], fleet: readonly AgentTileModel[
 const agent = (n: number): AgentTileModel => ({
   id: `agent-${n}`, name: `Agent ${n}`, accent: 'var(--agent-slate)', machineId: machine.id, machine: machine.name,
   workspace: `folder-${n}`, project: `Project ${n}`, projectId: `p/${n}`, state: 'idle', preview: '',
+});
+
+it('restores disclosure across a visit elsewhere and keeps closing or choosing another row explicit', () => {
+  const machines = [machine, { ...machine, id: 'other', name: 'Other' }];
+  const show = (away = false) => act(() => root.render(<MachineDisclosureProvider>{away ? <p>Machine page</p> : list(machines)}</MachineDisclosureProvider>));
+  const toggles = () => [...host.querySelectorAll<HTMLButtonElement>('.machine-list__toggle')];
+  show();
+  act(() => toggles()[0]!.click());
+  expect(toggles()[0]!.getAttribute('aria-expanded')).toBe('true');
+  show(true); show();
+  expect(toggles()[0]!.getAttribute('aria-expanded')).toBe('true');
+  act(() => toggles()[1]!.click());
+  show(true); show();
+  expect(toggles().map(toggle => toggle.getAttribute('aria-expanded'))).toEqual(['false', 'true']);
+  act(() => toggles()[1]!.click());
+  show(true); show();
+  expect(host.querySelector('[data-machine-inline]')).toBeNull();
+  act(() => toggles()[0]!.click());
+  act(() => root.render(<p>Window closed</p>));
+  show();
+  expect(host.querySelector('[data-machine-inline]')).toBeNull();
+});
+
+it('keeps the existing controls and machine page link while its held update changes to the running release', () => {
+  const m = { ...machine, build: '0.3.109', update: { version: '0.3.110', stage: 'downloading', code: '', atMs: now } };
+  act(() => root.render(list([m])));
+  expect(host.querySelector('[data-machine-update]')?.getAttribute('role')).toBe('status');
+  expect(host.querySelector('[data-machine-update=working]')?.textContent).toContain('0.3.110');
+  const toggle = host.querySelector('.machine-list__toggle');
+  const link = host.querySelector('[data-machine-page]');
+  const buttons = [...host.querySelectorAll('button')];
+  act(() => root.render(list([{ ...m, build: '0.3.110' }])));
+  expect(host.querySelector('[data-machine-update=done] [data-machine-update-words]')?.textContent).toBe(t('machine-update-done', { version: '0.3.110' }));
+  expect(host.querySelector('[data-machine-update=done] .sr-only')?.textContent).toContain(machine.name);
+  expect(host.querySelector('.machine-list__toggle')).toBe(toggle);
+  expect(host.querySelector('[data-machine-page]')).toBe(link);
+  expect([...host.querySelectorAll('button')]).toEqual(buttons);
+});
+
+it('keeps an opened offline row visible after the list returns, without reopening a group the person folded', () => {
+  const m = { ...machine, online: false };
+  const show = (away = false) => act(() => root.render(<MachineDisclosureProvider>{away ? <p>Machine page</p> : list([m])}</MachineDisclosureProvider>));
+  show();
+  const group = () => host.querySelector<HTMLButtonElement>('[data-health-group=offline] .ide-group__head button')!;
+  expect(group().getAttribute('aria-expanded')).toBe('false');
+  act(() => group().click());
+  act(() => host.querySelector<HTMLButtonElement>('.machine-list__toggle')!.click());
+  show(true); show();
+  expect(group().getAttribute('aria-expanded')).toBe('true');
+  expect(host.querySelector('[data-machine-inline]')).not.toBeNull();
+  act(() => group().click());
+  show(true); show();
+  expect(group().getAttribute('aria-expanded')).toBe('false');
+  expect(host.querySelector('[data-machine-page]')).toBeNull();
+});
+
+it('keeps simultaneous machines\' progress, completion and refusal separate', () => {
+  const update = { version: '0.3.110', stage: 'downloading', code: '', atMs: now };
+  const machines = [
+    { ...machine, id: 'one', name: 'One', build: '0.3.109', update },
+    { ...machine, id: 'two', name: 'Two', build: '0.3.109', update: { ...update, stage: 'verifying' } },
+    { ...machine, id: 'three', name: 'Three', build: '0.3.110', update },
+    { ...machine, id: 'four', name: 'Four', build: '0.3.110', update: { ...update, stage: 'refused', code: 'update.signature' } },
+  ];
+  const status = (id: string) => host.querySelector(`[data-machine-health-row=${id}] [data-machine-update]`)!;
+  act(() => root.render(list(machines)));
+  expect(machines.map(m => status(m.id).getAttribute('data-machine-update'))).toEqual(['working', 'working', 'done', 'failed']);
+  for (const m of machines) expect(status(m.id).querySelector('.sr-only')?.textContent).toContain(m.name);
+  const checking = status('two');
+  act(() => root.render(list(machines.map(m => m.id === 'one' ? { ...m, build: '0.3.110' } : m))));
+  expect(machines.map(m => status(m.id).getAttribute('data-machine-update'))).toEqual(['done', 'working', 'done', 'failed']);
+  expect(status('two')).toBe(checking);
+  expect(status('two').textContent).toContain('Checking');
+  expect(status('four').textContent).toContain(t('machine-update-err-signature'));
 });
 
 it('keeps the name as a full-page link and disclosure as a separate keyboard control', () => {

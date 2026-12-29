@@ -7160,6 +7160,14 @@ machine-list-version = Version
 machine-list-link = Connection
 machine-list-permissions = Permissions and settings
 machine-list-away = Agents on this machine may still be running. The figures shown are from its last update.
+machine-list-update-downloading = Downloading { $version }…
+machine-list-update-verifying = Checking { $version }…
+machine-list-update-restarting = Restarting with { $version }…
+machine-list-update-refused = Update to { $version }: { $reason }
+machine-list-update-unconfirmed = The current version after the update to { $version } is not confirmed yet.
+machine-list-update-last = Last report: { $text }
+machine-list-update-machine = { $machine }:
+machine-list-update-forbidden = The request was not allowed to update this machine.
 
 # Machines fleet pages reuse the machine's existing job and update actions.
 machine-jobs-page-loading = Loading jobs…

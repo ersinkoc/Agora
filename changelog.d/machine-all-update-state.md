@@ -1,0 +1,1 @@
+- Machines shows each machine's reported update progress and result in All, including on phone cards, and keeps an opened row and group choices when you return during the same window visit.

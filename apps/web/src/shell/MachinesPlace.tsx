@@ -156,8 +156,8 @@ function AllMachines({ tab, state, nav, host, head }: { tab: AllMachinesTab; hea
     <div className={tab === 'map' ? 'shell-machines-mapped' : 'shell-scroll shell-machines-all'}>
       <div className={tab === 'map' ? 'shell-scroll' : 'contents'}>
         {host.machineList ? host.machineList({ head, updates: tab === 'updates', agentsAction: host.updateAllAgents, openMachine: (id, part) => nav.go('machines', itemOf(id, part)),
-          body: tab === 'health' || tab === 'jobs' || tab === 'updates' ? (controls, updates) => <>{tabs}<div className="shell-machines-tab" data-machines-tab={tab}>
-            {tab === 'health' ? <MachinesList machines={state.machines} fleet={state.fleet} health={health} now={state.now} live={state.link === 'live'} controls={controls} onOpenMachine={id => nav.go('machines', id)} />
+          body: tab === 'health' || tab === 'jobs' || tab === 'updates' ? (controls, updates, clock) => <>{tabs}<div className="shell-machines-tab" data-machines-tab={tab}>
+            {tab === 'health' ? <MachinesList machines={state.machines} fleet={state.fleet} health={health} now={clock ?? state.now} live={state.link === 'live'} controls={controls} onOpenMachine={id => nav.go('machines', id)} />
               : tab === 'jobs' ? <FleetJobs machines={state.machines} agents={state.fleet} now={state.now} live={state.link === 'live'} onOpenMachine={id => nav.go('machines', id)} /> : updates}
           </div></> : undefined }) : <>{head(undefined)}{host.machine?.(undefined, 'overview')}</>}
         {(!host.machineList || tab === 'plans' || tab === 'map') && tabs}

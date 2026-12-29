@@ -19,11 +19,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   live fleet or backend measurement. Both builds and 48 focused tests passed; the existing size budgets remain unchanged. The
   prototype is held, excluded from Jobs/Updates, and must not be presented as a performance fix. This experiment is stopped.
 
-- **A machine's All row does not yet say that it is updating** (t-16340, 2026-12-28). The status bar reports the update while the row
-  still shows the last contact and offline state. Bring the held update status into the row without claiming that the machine stopped.
-- **An expanded All row closes after visiting the machine's page** (t-16340, 2026-12-28). Keep the expanded machine for this visit so
-  returning to All machines restores it; the former Health list kept no expansion state either.
-
 - **Show all on a large diff can still pass 100 ms under load** (t-15908, t-16092, 2026-12-28; AERO, 20,000 rows, 12 CPU workers, five runs
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
 - **A check still pauses after a handoff to another machine** (t-15843, **decision**: ADR-0169 Amendment K, proposed).

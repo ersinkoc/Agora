@@ -19,6 +19,7 @@ import { showUpdatedNotice } from './update-notice-fixture.mjs';
 import { machineTabsStay } from './machine-tabs-stay.mjs';
 import { machineTabsNotch } from './machine-tabs-notch.mjs';
 import { phoneShortNotices } from './phone-short-notices.mjs';
+import { machineAllState } from './machine-all-state.mjs';
 
 const list = JSON.parse(readFileSync(join(root, 'scripts/reachable.json'), 'utf8'));
 const only = process.env.REACH_ONLY ?? '';
@@ -150,6 +151,7 @@ try {
         if (reopen) await sidebar.click();
       }
     }
+    else if (s.machineAllState) await machineAllState({ page, origin, collectPageErrors, errors, mode: s.machineAllState });
     else if (s.phoneShortNotices) await phoneShortNotices({ page, origin, collectPageErrors, errors });
     else if (s.machineTabsStay) {
       await machineTabsStay({ page, origin, collectPageErrors, errors });

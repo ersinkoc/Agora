@@ -111,7 +111,7 @@ function Group({ id, label, count, open, onFold, children, headless = false }: {
 /** The second area while the ring is chosen. Machines in four groups so many of them stay readable: those that need a look (worst
  *  first, each with its reasons in words), those that are fine, those without figures, and those offline (folded at first, when last seen). A
  *  row opens its machine in Machines. */
-export function HealthSide({ health, machines, now, live, onOpenMachine, inMain = false, renderRow }: {
+export function HealthSide({ health, machines, now, live, onOpenMachine, inMain = false, renderRow, groups }: {
   health: MachineHealth; machines: readonly MachineModel[]; now: number;
   /** Machines' Health tab (ADR-0024 Amendment C, S3): the same groups in the main area, under the place's head, without the side's head and foot. */
   inMain?: boolean;
@@ -119,9 +119,12 @@ export function HealthSide({ health, machines, now, live, onOpenMachine, inMain 
   live: boolean;
   onOpenMachine: (id?: string) => void;
   renderRow?: (machine: MachineModel, reasons: readonly HealthReason[]) => ReactNode;
+  /** All keeps its group choices with its row disclosure for this window; other Health views keep their local folds. */
+  groups?: { folded: ReadonlySet<string>; onFold: (id: string) => void };
 }) {
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['offline']));
-  const fold = (id: string) => setFolded((f) => { const n = new Set(f); if (!n.delete(id)) n.add(id); return n; });
+  const [localFolded, setFolded] = useState<ReadonlySet<string>>(() => new Set(['offline']));
+  const folded = groups?.folded ?? localFolded;
+  const fold = (id: string) => groups ? groups.onFold(id) : setFolded((f) => { const n = new Set(f); if (!n.delete(id)) n.add(id); return n; });
   const byMachine = new Map<string, HealthReason[]>();
   for (const r of health.reasons) byMachine.set(r.machineId, [...(byMachine.get(r.machineId) ?? []), r]);
   const worst = (id: string) => (levelOf(byMachine.get(id) ?? []) === 'critical' ? 0 : 1);

@@ -50,6 +50,7 @@ a.machine-list__project:hover { text-decoration: underline; }
 .machine-list__start-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .machine-list__reason, .machine-list__away { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: 0 var(--space-4) var(--space-2); font-size: var(--text-caption); color: var(--text-muted); }
 .machine-list__away { margin-block-start: var(--space-2); padding-inline-start: var(--machine-name-inset); }
+.machine-list__update { padding-block: 0 var(--space-3); padding-inline: var(--machine-name-inset) var(--space-4); }
 .machine-list__expanded { display: grid; grid-template-columns: minmax(12rem, 1.1fr) minmax(10rem, .8fr) minmax(15rem, 1.3fr); gap: var(--space-4); padding: var(--space-4); border-top: 1px solid var(--edge); }
 .machine-list__expanded > section { min-width: 0; }
 .machine-list__expanded h3 { margin: 0 0 var(--space-3); color: var(--text-muted); font-size: var(--text-caption); font-weight: 600; }

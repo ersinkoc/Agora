@@ -6654,6 +6654,14 @@ machine-list-version = Sürüm
 machine-list-link = Bağlantı
 machine-list-permissions = İzinler ve ayarlar
 machine-list-away = Bu makinedeki ajanlar hâlâ çalışıyor olabilir. Son alınan bilgiler gösteriliyor.
+machine-list-update-downloading = { $version } indiriliyor…
+machine-list-update-verifying = { $version } denetleniyor…
+machine-list-update-restarting = { $version } ile yeniden başlatılıyor…
+machine-list-update-refused = { $version } güncellemesi: { $reason }
+machine-list-update-unconfirmed = { $version } güncellemesinden sonra çalışan sürüm henüz doğrulanmadı.
+machine-list-update-last = Son bildirim: { $text }
+machine-list-update-machine = { $machine }:
+machine-list-update-forbidden = İsteğin bu makineyi güncelleme yetkisi yoktu.
 
 # Machines fleet pages reuse the machine's existing job and update actions.
 machine-jobs-page-loading = İşler yükleniyor…

@@ -93,4 +93,18 @@ describe('Machines external addresses at the whole-window boundary', () => {
     await vi.waitFor(() => expect(host.querySelector('main[data-place=machines] [data-machines-tab=health]')).not.toBeNull(), { timeout: 5000 });
     expect(location.hash).toBe('#/machines');
   });
+
+  it('keeps the opened All row through its real machine page and the fleet Jobs page', async () => {
+    await act(async () => { requestPlace('machines'); });
+    await vi.waitFor(() => expect(host.querySelector('[data-machine-health-row=node-1] .machine-list__toggle')).not.toBeNull(), { timeout: 5000 });
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-machine-health-row=node-1] .machine-list__toggle')!.click());
+    await act(async () => host.querySelector<HTMLAnchorElement>('[data-machine-health-row=node-1] [data-machine-page]')!.click());
+    await vi.waitFor(() => expect(host.querySelector('#machine-node-1[data-part=overview]')).not.toBeNull());
+    await act(async () => { requestPlace('machines'); });
+    await vi.waitFor(() => expect(host.querySelector('[data-machine-health-row=node-1] [aria-expanded=true]')).not.toBeNull());
+    await act(async () => { requestPlace('machines', undefined, { section: 'jobs' }); });
+    await vi.waitFor(() => expect(host.querySelector('[data-fleet-jobs]')).not.toBeNull());
+    await act(async () => { requestPlace('machines'); });
+    await vi.waitFor(() => expect(host.querySelector('[data-machine-health-row=node-1] [data-machine-inline]')).not.toBeNull());
+  });
 });

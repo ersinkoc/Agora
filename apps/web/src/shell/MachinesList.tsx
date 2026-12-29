@@ -1,4 +1,4 @@
-import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { useMemo, type MouseEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { machineKey, type AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
@@ -15,6 +15,8 @@ import { systemName } from '../components/pairChoice';
 import { Pill, Tooltip } from '../components/kit';
 import { HealthSide, MachineHealthMeters, reasonText } from './MachineHealth';
 import { useTouch } from '../terminal/KeyBar';
+import { useMachineDisclosure } from './machineDisclosure';
+import { MachineUpdateStatus } from '../components/MachineUpdateStatus';
 import './machinesList.css';
 
 type Controls = (id: string, where: 'row' | 'expanded') => ReactNode;
@@ -30,7 +32,7 @@ function openMachinePage(event: MouseEvent<HTMLAnchorElement>, id: string, open?
 export function MachinesList({ machines, fleet, health, now, live, controls, onOpenMachine }: {
   machines: readonly MachineModel[]; fleet: readonly AgentTileModel[]; health: MachineHealth; now: number; live: boolean; controls?: Controls; onOpenMachine?: (id: string) => void;
 }) {
-  const [expanded, setExpanded] = useState<string>();
+  const { expanded, setExpanded, folded, setFolded } = useMachineDisclosure();
   const coarse = useTouch();
   const groups = useMemo(() => {
     const ids = new Map<string, AgentTileModel[]>();
@@ -49,6 +51,7 @@ export function MachinesList({ machines, fleet, health, now, live, controls, onO
       <span>{t('machine-list-machine')}</span><span>{t('shell-machine-agents')}</span><span>{t('shell-machine-projects')}</span><span>{t('machine-list-now')}</span><span />
     </div>
     <HealthSide inMain health={health} machines={machines} now={now} live={live} onOpenMachine={() => {}}
+      groups={{ folded, onFold: id => setFolded(previous => { const next = new Set(previous); if (!next.delete(id)) next.add(id); return next; }) }}
       renderRow={(m, reasons) => <MachineListRow m={m} agents={[...(groups.ids.get(m.id) ?? []), ...(groups.names.get(m.name) ?? [])]}
         reasons={reasons} now={now} live={live} expanded={expanded === m.id}
         toggle={() => setExpanded((id) => id === m.id ? undefined : m.id)} reveal={() => setExpanded(m.id)} controls={controls} onOpenMachine={onOpenMachine} coarse={coarse} />} />
@@ -112,6 +115,7 @@ function MachineListRow({ m, agents, reasons, now, live, expanded, toggle, revea
       </div>
       {controls?.(m.id, 'row')}
     </div>
+    <MachineUpdateStatus machine={m} now={now} live={live} className="machine-list__update" />
     {reasons.length > 0 && <div className="machine-list__reason"><Icon name="warn" /><span>{reasons.map((r, i) => <span key={i} className={r.kind.endsWith('critical') ? 'text-danger' : r.kind === 'disk-low' ? 'text-needs-you' : 'text-muted'}>{i > 0 && ' · '}{reasonText(r)}</span>)}</span></div>}
     {!m.online && <p className="machine-list__away">{t('machine-list-away')}</p>}
     {expanded && <div className="machine-list__expanded" id={region} data-machine-inline>

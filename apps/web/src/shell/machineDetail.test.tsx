@@ -41,6 +41,26 @@ const draw = (item: string | undefined, machine?: ShellHost['machine'], go = vi.
 };
 const tabs = () => [...host.querySelectorAll<HTMLElement>('main nav a, main nav button')];
 
+it('uses the existing host clock to expire success while the ordinary version and actions remain', () => {
+  const at = Date.now();
+  const m: MachineModel = { id: 'clocked', name: 'Clocked', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: at,
+    build: '0.3.110', update: { version: '0.3.110', stage: 'done', code: '', atMs: at } };
+  let clock = at + 9 * 60_000;
+  const main = PLACES.find(place => place.id === 'machines')!.Main;
+  const Main = main;
+  const props: PlaceProps = { state: { ...state, machines: [m], now: at }, sources: {}, actions: { openAgent: () => {} } as unknown as HostActions,
+    nav: { place: 'machines', go: vi.fn() }, host: { workspace: () => null, panel: () => null, agentList: () => null, machine: () => null,
+      machineList: layout => layout.body?.(() => null, undefined, clock) } };
+  act(() => root.render(<Main {...props} />));
+  expect(host.querySelector('[data-machine-update=done]')).not.toBeNull();
+  const link = host.querySelector('[data-machine-page]');
+  clock = at + 10 * 60_000;
+  act(() => root.render(<Main {...props} />));
+  expect(host.querySelector('[data-machine-update]')).toBeNull();
+  expect(host.querySelector('.machine-list__brief code')?.textContent).toBe('0.3.110');
+  expect(host.querySelector('[data-machine-page]')).toBe(link);
+});
+
 describe('a machine’s item', () => {
   it('names the machine, then the part of its details (Overview when none)', () => {
     expect(machineItem(undefined)).toEqual({ part: 'overview', all: 'health' });

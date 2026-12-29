@@ -193,6 +193,7 @@ import { soundPrefs } from './net/sounds';
 import { useOnScreen } from './net/onScreen';
 import { AnswerHoldsProvider } from './components/useAnswerGuard';
 import { PhoneNoticesProvider, WindowNotices } from './components/PhoneNotices';
+import { MachineDisclosureProvider } from './shell/machineDisclosure';
 import { attentionList, type NoticeItem } from './net/fleet';
 import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
 import { homeNeedsItem } from './net/homeItem';
@@ -2183,7 +2184,7 @@ export function App() {
     <TeamContext.Provider value={teamOverLink}><LeaderMenu boards={boardList}><FlowContext.Provider value={flowSource}>
     <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
     <DemoNavigation.Provider value={go}>
-    <PhonePlaces current={phonePlace} needs={phoneNeeds} link={phone && hub ? initialConnection ?? link : 'live'} cached={live?.snapshotAtMs !== undefined} onRetry={api?.retry}>
+    <MachineDisclosureProvider><PhonePlaces current={phonePlace} needs={phoneNeeds} link={phone && hub ? initialConnection ?? link : 'live'} cached={live?.snapshotAtMs !== undefined} onRetry={api?.retry}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' || settingsDemo ? <GalleryRoute hash={hash} onBack={() => go('#/gallery')} /> : machinesPage ? <MachinesPage {...machinesProps} focus={machineOfHash(hash)} part={machinePartOfHash(hash)} fleetPage={machinesFleetPageOfHash(hash)} onNavigate={go} onBack={() => go('#/')} /> : settingsPage ? <SettingsScreens path={settingsPath} host={settingsHost} go={go} base="#/settings" />
         : phone ? phonePages({
@@ -2208,7 +2209,7 @@ export function App() {
           projectScope={{ selected: consoleProject, select: selectConsoleProject }} settings={settingsHost} machine={machineHost} machineList={machineListHost}
           updateAllAgents={agentUpdates && machinesProps.live && <UpdateAllAgentsButton machines={machinesProps.machines.filter((m) => m.online)} updates={agentUpdates} />}
           initialProjectAddress={address?.place === 'board' ? address : undefined} />}
-    </PhonePlaces>
+    </PhonePlaces></MachineDisclosureProvider>
     </DemoNavigation.Provider>
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}

@@ -17,6 +17,7 @@ import { FleetUpdate } from './FleetUpdate';
 import { UpdateEverything } from './UpdateEverything';
 import { everythingHome } from '../net/updateEverything';
 import { MachineUpdate } from './MachineUpdate';
+import { MachineUpdateStatus } from './MachineUpdateStatus';
 import { localNetworkHint, offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
 import { countedAgents } from '../net/counts';
@@ -483,6 +484,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
       {linkLive && <Pill tone={m.online ? 'finished' : 'plain'} icon={<span aria-hidden className={`size-1.5 rounded-full ${m.online ? 'bg-finished' : 'bg-unknown'}`} />}>{t(m.online ? 'machine-online' : 'machine-offline')}</Pill>}
     </div>}
     {show('overview') && <TunnelLine m={m} />}
+    {!focused && <MachineUpdateStatus machine={m} now={now} live={linkLive} />}
     {!focused && <div className="machine-card__actions">
       <a className="kit-btn kit-btn--sm" href={machinesHash(m.id)} aria-label={t('machine-manage-name', { name: visible(m.name) })}>{t('shell-machine-manage')}</a>
       {start}

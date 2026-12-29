@@ -14,6 +14,23 @@ legacy Plans and Map addresses retain their existing handling. Enrolled node IDs
 hyphen. Slash/percent fixtures exercise parser robustness, not new accepted identifiers. Query parsing is restricted to the two
 root page values; it never splits a machine ID.
 
+## All: updates and opened rows
+
+Each machine's All row names the update stage the window already holds, including an automatic update. Downloading, checking and
+restarting name the target release. A machine that reports that release names its reported running version.
+A reported build strictly newer than the target makes the stored update record obsolete, so its line becomes quiet, including an old
+refusal or put-back. When the reported build equals the target or is older, a refusal or put-back keeps its priority and reason when known. A lost link labels the words as the last report;
+it never marks an update stopped because the machine is away. After fifteen minutes without a new word, or after an old program comes
+back without confirming the update, the row says the result is unconfirmed. These lines perform no update, retry or additional read.
+Confirmed success becomes quiet ten minutes after its report's timestamp; the ordinary version stays in the row. Refusals, put-backs
+and unconfirmed results have no display timeout. This uses the existing view/NetworkView clock, including the host clock passed to
+the All body; no per-row timer is created.
+The phone's existing cards show the same words; this does not introduce the separate compact phone list.
+
+The opened All row and the groups the person opened or folded live in window UI memory. A visit to a machine, another fleet tab or
+another place, or a switch between phone and desktop width, keeps them. Closing a row or folding its group remains the person's choice.
+Closing or reloading the window clears these choices; there is no disk storage. Existing links, action buttons and confirmations retain their order.
+
 ## Jobs
 
 The page groups the held jobs of every machine into Running, Waiting and Ended. Ended is folded initially. The identity of a row
