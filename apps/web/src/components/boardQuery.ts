@@ -4,6 +4,9 @@
 import { useSyncExternalStore } from 'react';
 import { ALL_TASKS, type BoardQuery } from './boardChores';
 
+/** The query a phone's board of a project keeps, and the key its + asks on (t-16326). */
+export const phoneBoardKey = (board: { projectId: string }) => `phone:${board.projectId}`;
+
 let held: { key: string; query: BoardQuery } | undefined;
 const listeners = new Set<() => void>();
 const subscribe = (cb: () => void) => { listeners.add(cb); return () => listeners.delete(cb); };

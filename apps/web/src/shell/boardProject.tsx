@@ -16,7 +16,7 @@ import { PhoneBoardShow } from '../phone/PhoneBoardShow';
 import { AppliesTo } from '../components/kit';
 import { Menu } from '../layout/Menu';
 import { BOARD_SORTS, boardLabels, filterChoices, roleChoices, type BoardQuery } from '../components/boardChores';
-import { useSharedBoardQuery } from '../components/boardQuery';
+import { phoneBoardKey, useSharedBoardQuery } from '../components/boardQuery';
 import { PRIORITIES, priorityKey } from '../net/boardEdit';
 import type { IconName } from '../components/Icon';
 import { visible } from '../net/hidden';
@@ -146,6 +146,6 @@ export function BoardTasks({ board, onNavigate, onOpenFlow }: { board: BoardMode
 
 /** The same on a phone: the filters are in a sheet beside the search. */
 export function PhoneBoardTasks({ board, onOpenFlow }: { board: BoardModel; onOpenFlow?: () => void }) {
-  const queryKey = `phone:${board.projectId}`;
-  return <BoardColumns board={board} queryKey={queryKey} ownAdd tools={<PhoneBoardShow board={board} queryKey={queryKey} />} onOpenFlow={onOpenFlow} />;
+  const queryKey = phoneBoardKey(board);
+  return <BoardColumns board={board} queryKey={queryKey} tools={<PhoneBoardShow board={board} queryKey={queryKey} />} onOpenFlow={onOpenFlow} />;
 }

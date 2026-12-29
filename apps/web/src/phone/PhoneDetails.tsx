@@ -1,5 +1,5 @@
 import { BoardTaskNavigation, currentTaskTarget, type TaskContextActions } from '../components/boardTaskNavigation';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, MachineModel } from '../net/view';
@@ -15,7 +15,8 @@ import { PhoneUsage } from '../shell/places/usage';
 import type { BoardModel, MessageModel } from '../net/view';
 import type { BoardPage } from '../shell/projectPage';
 import { PhoneShell } from './PhoneScreen';
-import { PhoneBoard } from './PhoneProjects';
+import { PhoneBoard, PhoneProjectList } from './PhoneProjects';
+import { ALL_BOARDS } from '../shell/place';
 
 // The side panel's deep subjects as screens: Projects and Team chat from the bottom bar; Changes and Usage from More; the Clipboard from an
 // agent's screen (S7a).
@@ -55,6 +56,9 @@ export function PhoneDetails({ tab, item, message, project, page, approvals = []
   const title = tab === 'messages' ? chatTitle.title : t(tab === 'board' ? 'shell-place-board' : DETAILS_LABEL[tab]);
   // S7a: Projects and Team chat's folders are places of the bottom bar (no Back); a folder and a message go back in Team chat, the
   // Clipboard to the agent it was opened from, Changes and Usage to More.
+  // A project's head (t-16326): its board draws the list's arrow, its name and + into the bar.
+  const [head, setHead] = useState<HTMLElement | null>(null);
+  const projectPage = tab === 'board' && boards.length > 0 && project !== ALL_BOARDS;
   const place = (tab === 'board' || (tab === 'messages' && item === undefined)) && !!bottom;
   const backLabel = t(tab === 'changes' || tab === 'usage' ? 'phone-back-more' : tab !== 'messages' || item === undefined ? 'phone-back'
     : message !== undefined ? 'team-chat-back-list' : 'phone-back-chat');
@@ -73,14 +77,17 @@ export function PhoneDetails({ tab, item, message, project, page, approvals = []
         {!place && <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>}
         {tab === 'messages' && chatTitle.under !== undefined
           ? <div className="min-w-0 flex-1"><h1 className="phone-title" dir="auto">{title}</h1><span className="block truncate text-caption text-muted" data-phone-chat-folder>{chatTitle.under}</span></div>
+          : projectPage ? <div ref={setHead} className="phone-project" data-phone-board-top="" />
           : <h1 className="phone-title">{title}</h1>}
         {place && onCommand && <button type="button" className="phone-iconbtn" onClick={onCommand} aria-label={t('phone-search')} title={t('phone-search')}><Icon name="search" className="size-5" /></button>}
-        {place && <ThemePicker />}
+        {/* A project's page leaves the room to its name: the theme is one press on, in ⋯. */}
+        {place && !projectPage && <ThemePicker />}
         {place && <PhoneMoreLink />}
       </>}>
       <BoardTaskNavigation.Provider value={taskNavigation}>
       {tab === 'messages' && onChat ? <PhoneChat item={item} {...(message !== undefined ? { message } : {})} fleet={agents} messages={chatMessages} onFolder={onChat} onBack={onBack} onOpen={onOpen} />
-        : tab === 'board' && boards.length > 0 ? <PhoneBoard key={item} boards={boards} machines={machines ?? []} agents={agents} approvals={approvals} project={project} asked={page} onOpen={onOpen} openFlow={item === 'flow'} />
+        : tab === 'board' && boards.length > 0 && project === ALL_BOARDS ? <PhoneProjectList boards={boards} agents={agents} approvals={approvals} />
+        : tab === 'board' && boards.length > 0 ? <PhoneBoard key={item} head={head} boards={boards} machines={machines ?? []} agents={agents} approvals={approvals} project={project} asked={page} onOpen={onOpen} openFlow={item === 'flow'} />
         : tab === 'usage' ? <div className="phone-details"><PhoneUsage fleet={agents} machines={machines ?? []} /></div>
         : <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={tab === 'changes' ? changedFolders(agents) : []} boards={boards} messages={messages} onOpen={onOpen} /></div>}
       </BoardTaskNavigation.Provider>

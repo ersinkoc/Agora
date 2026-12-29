@@ -102,22 +102,27 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    The same five links stay mounted when the page changes, so keyboard focus stays on the link you chose.
    - **Home** (`#/`), with the Needs you count. This is the bar's one count, its attention badge; the other places carry none, so the
      amber number is the only one there (ADR-0024 Amendment C principle 4, agent-272's read). Needs you is Home's own list. More,
-     opened from any place's ⋯, marks no place of the bar and goes **Back to Home**.
+     opened from any place's ⋯, marks no place of the bar and goes **Back to Home**, or from a project's page **Back to the project** (t-16326).
    - **Agents** (`#/agents`).
-   - **Projects** (`#/board`, which keeps the bar and the other tabs' top bar: its title, Search and the theme, t-4501; screens
+   - **Projects** (`#/board`, which keeps the bar and the other tabs' Search and ⋯ at the top, t-4501; screens
      `screens/phone-frame-board-{dark,light}.png`). It shows a project's
      tasks as the window's Board draws them (t-4361).
+     - The top bar is the project's own head (t-16326): an arrow to the list of projects, the project's name, which opens the choice of
+       another in one press, and **+** (Add task) where the board can be written, from any of its tabs: it goes to Tasks, address and all. The theme
+       button is not in this bar, so that the name has room: it is one press on, in ⋯.
+     - The arrow's list (`#/projects/*`) has every project with its tasks and how many wait for you; a press opens its Tasks. The ones
+       taken off the list stand last, each with **Put back**.
      - The project is a choice: the last one chosen on this device, else the first. A project the person took off their list, on any
        device, is not opened on while another is left; it stands last in the choice under Removed. Opened by a link, or as the only
        one, it says that it was taken off the list and has **Put back** (F518664).
-     - Under its name are the window's project tabs (ADR-0024 Amendment C, S7b): Overview, Tasks, Flow, Team, Workspaces, Changes,
+     - Under the bar are the window's project tabs (ADR-0024 Amendment C, S7b): Overview, Tasks, Flow, Team, Workspaces, Changes,
        GitHub and Project settings last, each where the project has it. They are one row that scrolls sideways with a fade at the edge
        that has more; no tab is in a menu, each takes a finger, and the current one is scrolled into view. The screen opens on
        Tasks (the window opens on Overview: on a phone a project is opened to act on it). Changes lists this project's folders only.
      - Each tab is the window's address (`#/projects/<id>/<tab>`, `#/projects/<id>` for Overview), so a link from the window opens
        the same tab on the phone, and Back steps through the tabs chosen. `#/projects` is this place, as `#/board` is.
      - The columns are tabs with their counts, drawn as chips (the chosen one filled) so they read apart from the project's tab row
-       above them (t-11858), and Add task is there where the board can be written.
+       above them (t-11858). A card opens the agent that holds it, and **Review** opens the request it waits on, as in the window (t-16326).
      - **Show**, beside the search, opens a sheet with what the window has above its columns: the order, the grouping, and the agent,
        machine, role, label and priority filters, each named and where the board has it. The button says how many filters are on, and
        **Clear the filter** in the sheet takes them off; the words in the search stay. Tap outside, swipe down or go Back to close it.

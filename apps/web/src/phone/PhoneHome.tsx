@@ -21,7 +21,7 @@ import { ThemePicker } from '../components/ThemePicker';
 import { BrandMark, Callout, RoleBadge, StatusPill, Tag } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { PhoneBar, PhoneMoreLink } from './PhoneFrame';
-import { byMachine, needsYou } from './nav';
+import { byMachine, moreBack, needsYou } from './nav';
 import { needsCount } from '../net/homeQueue';
 import { decidableInline, emptyKind } from '../net/fleet';
 import { FleetEmpty } from '../components/FleetConsole';
@@ -170,7 +170,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
       top={<>
         {view === 'home' && <BrandMark size="m" />}
         {/* S7a: More and Needs you are reached from Home, so they lead back to it. */}
-        {view === 'more' && <a className="phone-iconbtn" href="#/" aria-label={t('phone-back-home')} title={t('phone-back-home')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></a>}
+        {view === 'more' && <a className="phone-iconbtn" href={moreBack() ?? '#/'} aria-label={t(moreBack() ? 'phone-back-project' : 'phone-back-home')} title={t(moreBack() ? 'phone-back-project' : 'phone-back-home')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></a>}
         <h1 className="phone-title">{title}</h1>
         {view === 'agents' && onStart && <button type="button" className="phone-iconbtn" onClick={onStart} aria-label={t('phone-start')} title={t('phone-start')}><Icon name="plus" className="size-5" /></button>}
         {/* t-4361: Search in the top bar as the frame has it. */}

@@ -11,7 +11,8 @@
 //      finger tall and none cut, with no Search; Changes opens from it and its Back returns to More, and More's to Home; More marks no place of the bar. Needs you
 //      (#/needs) is Home with every request as a card, Home marked, no Back. Agents lists the agents and no request. Team chat and
 //      Machines are places of the bar, marked and with no Back. An agent's screen has the Clipboard, whose Back returns to the agent.
-//   4. Board's top bar is the other tabs' bar (t-4501): its title, Search and the theme button, no Back, as tall as Agents'.
+//   4. Projects' top bar is the project's own (t-16326): the arrow to the list of projects, its name, + where it can be written, and
+//      Search, as tall as Agents'. The list, one step back, has the other tabs' bar (t-4501): its title, Search and the theme button.
 //      Agents' has one button more, the + that starts an agent.
 //   5. Agents' grouping tabs and Board's column tabs each take a finger, 44 px both ways (t-5395).
 //   6. Team chat's All messages lists a flow's message to the person and an accepted task's notice among the messages, newest first,
@@ -228,8 +229,13 @@ try {
           check(await board.locator('[data-phone-board] [data-project-view="team"]').count() === 0, `${tag}: the demo without a team source offers no Team view`);
           const b = await topOf(board);
           check(await board.locator('.phone__top [data-phone-more-link]').count() === 1, `${tag}: projects has More in its header`);
-          check(agentsTop.buttons[0] === 'Start an agent' && b.buttons.join(',') === agentsTop.buttons.slice(1).join(',') && b.buttons.includes('Search') && b.h === agentsTop.h,
-            `${tag}: Board's top bar is the other tabs' bar (${b.buttons.join(' | ')}, ${b.h} px; Agents ${agentsTop.buttons.join(' | ')}, ${agentsTop.h} px)`);
+          check(agentsTop.buttons[0] === 'Start an agent' && b.buttons.length === 2 && b.buttons[1] === 'Search' && b.h === agentsTop.h,
+            `${tag}: a project's top bar has the arrow to the list and Search (${b.buttons.join(' | ')}, ${b.h} px; Agents ${agentsTop.buttons.join(' | ')}, ${agentsTop.h} px)`);
+          const list = await open(ctx, '#/projects/*');
+          const l = await topOf(list);
+          check(l.buttons.join(',') === agentsTop.buttons.slice(1).join(',') && l.h === agentsTop.h && await list.locator('[data-phone-project-list] button').count() > 0,
+            `${tag}: the list of projects has the other tabs' bar (${l.buttons.join(' | ')}, ${l.h} px)`);
+          await list.close();
           const laneTabs = await tapsOf(board, '.board-lane-tabs [role="tab"]');
           check(laneTabs.length > 0 && laneTabs.every(([w, h]) => w >= 44 && h >= 44), `${tag}: Board's column tabs take a finger (${laneTabs.map(([w, h]) => `${w}×${h}`).join(' ')})`);
           if (shots) await board.screenshot({ path: join(shots, `phone-frame-board-${scheme}.png`) });

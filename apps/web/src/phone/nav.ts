@@ -30,6 +30,20 @@ export const PHONE_OFFICE = '#/office';
 export const PHONE_FLAT_MAP = '#/machines/map';
 // t-4421 (the frame `phoneMore`): More is a page of its own; S7a (t-11055) reaches it from Home's header until S7d removes it.
 export const PHONE_MORE = '#/more';
+// t-16326: More's Back leads to the project's page its ⋯ was pressed on; from anywhere else, and by a link, to Home. The page is kept in
+// More's own history entry, so a later More reached another way knows nothing of it.
+const PROJECT_PAGE = /^#\/(board|projects)(\/|$)/;
+export function openedMoreFrom(hash: string): void {
+  if (!PROJECT_PAGE.test(hash)) return;
+  // Before the page's own listener, which draws More at once.
+  window.addEventListener('hashchange', () => {
+    if (window.location.hash === PHONE_MORE) window.history.replaceState({ ...window.history.state, moreFrom: hash }, '');
+  }, { capture: true, once: true });
+}
+export function moreBack(): string | undefined {
+  const from: unknown = window.history.state?.moreFrom;
+  return typeof from === 'string' && PROJECT_PAGE.test(from) ? from : undefined;
+}
 
 function decode(s: string): string | undefined {
   try { return decodeURIComponent(s); } catch { return undefined; }

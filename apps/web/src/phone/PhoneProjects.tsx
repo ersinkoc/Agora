@@ -2,16 +2,22 @@ import { DemoNavigation } from '../demoNavigation';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { boardKey, visible, type ApprovalModel, type MachineModel } from '../net/view';
+import { boardKey, projectBoard, visible, type ApprovalModel, type MachineModel } from '../net/view';
 import { sameProject } from '../terminal/typingGrant';
-import { Button, DetailTabs } from '../components/kit';
+import { Button, DetailTabs, ListGroup, ListRow, Tile } from '../components/kit';
+import { phoneBoardKey } from '../components/boardQuery';
+import { AgentMenuContext } from '../components/agentMenu';
+import { Icon } from '../components/Icon';
+import { createPortal } from 'react-dom';
+import { ALL_BOARDS } from '../shell/place';
+import { BoardAddTask } from '../shell/BoardAddTask';
 import { phoneProjectHash } from './nav';
 import { Details } from '../components/Inspector';
 import { changedFolders } from '../net/paneTools';
 import type { BoardModel } from '../net/view';
 import { BoardProjectPage, PhoneBoardTasks } from '../shell/DeferredBoard';
 import { projectTabWord, useProjectTabs } from '../shell/projectViews';
-import { ProjectOverview } from '../shell/projectOverview';
+import { ProjectOverview, agentsOfProject, projectNeeds, reviewOf } from '../shell/projectOverview';
 import { changesForProject } from '../shell/BoardPlace';
 import type { BoardPage } from '../shell/projectPage';
 import { isProjectRemoved, putBackProject, useProjectList } from '../net/projectList';
@@ -29,7 +35,8 @@ function phoneBoardId(board: BoardModel) {
 // (`#/projects/<id>/<tab>`, as the window writes it), and a tab chosen here writes that address, so Back and a link work as in the window.
 // F518664: a project the person took off their list (on any device) is not the one the place opens on, and stands last in the choice under
 // Removed, as in the window's list; opened, it says so and can be put back.
-export function PhoneBoard({ boards: every, machines, agents, approvals, project, asked, onOpen, openFlow }: {
+export function PhoneBoard({ boards: every, machines, agents, approvals, project, asked, onOpen, openFlow, head }: {
+  /** The bar's place for the project's head. */ head: HTMLElement | null;
   openFlow: boolean; boards: readonly BoardModel[]; machines: readonly MachineModel[]; agents: readonly AgentTileModel[];
   approvals: readonly ApprovalModel[]; project?: string; asked?: BoardPage; onOpen: (id: string) => void;
 }) {
@@ -65,7 +72,10 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
     else if (detail && selected && detail.project !== selected) setDetail({ project: selected, page });
   }, [detail, page, selected]);
   const changed = useMemo(() => (board ? changesForProject(changedFolders(agents), board.projectId) : []), [agents, board]);
+  // A card opens the agent that holds it, and Review the request it waits on, on the agent's own screen (t-16326), as in the window.
+  const cardActions = useMemo(() => ({ open: onOpen }), [onOpen]);
   if (!board) return null;
+  const counts: Partial<Record<BoardPage, number>> = { columns: board.tasks.length, changes: changed.length, team: agentsOfProject(agents, board.projectId).length };
   const open = (next: BoardPage) => setDetail(next === 'columns' ? undefined : { project: phoneBoardId(board), page: next });
   const choose = (next: BoardModel | undefined) => {
     if (!next) return;
@@ -76,22 +86,27 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
     {visible(b.project)}{b.writer && ` · ${visible(b.writer.name)}`}
   </option>;
   return <div className="phone-board" data-phone-board>
-    <div className="phone-board__head">
-      {boards.length > 1 && <label className="phone-board__pick"><span className="sr-only">{t('shell-board-project')}</span>
-        <select value={phoneBoardId(board)} onChange={(e) => choose(boards[e.target.selectedIndex])} data-phone-board-project>
+    {head && createPortal(<>
+      <button type="button" className="phone-iconbtn" data-phone-projects="" onClick={() => go(phoneProjectHash(ALL_BOARDS, 'overview'))} aria-label={t('phone-back-projects')} title={t('phone-back-projects')}>
+        <Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
+      <h1 className={boards.length > 1 ? 'sr-only' : 'phone-title'} title={visible(board.project)}>{visible(board.project)}</h1>
+      {boards.length > 1 && <label className="phone-project__pick"><span className="sr-only">{t('shell-board-project')}</span>
+        <select className="appearance-none" title={visible(board.project)} value={phoneBoardId(board)} onChange={(e) => choose(boards[e.target.selectedIndex])} data-phone-board-project>
           {kept.map(option)}
           {removed.length > 0 && <optgroup label={t('shell-board-removed')}>{removed.map(option)}</optgroup>}
         </select>
+        <Icon name="chevron" className="size-4 rotate-90 text-muted" />
       </label>}
-      {boards.length === 1 && <h2 className="phone-section__title"><span className="truncate">{visible(board.project)}</span></h2>}
-    </div>
+      {boards.length === 1 && <span className="flex-1" />}
+      <BoardAddTask board={board} askKey={phoneBoardKey(board)} onTasks={() => { open('columns'); go(phoneProjectHash(board.projectId, 'columns')); }} />
+    </>, head)}
     {removed.includes(board) && <div className="flex flex-wrap items-center gap-2 pb-2" data-phone-board-removed>
       <span className="min-w-0 flex-1 text-body text-muted">{t('phone-board-removed')}</span>
       <Button onClick={() => putBackProject(board.projectId, board.project)} aria-label={t('project-put-back-named', { name: visible(board.project) })}>{t('project-put-back')}</Button>
     </div>}
-    <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', href: phoneProjectHash(board.projectId, id), ...(id === 'changes' ? { count: changed.length } : {}) }))}
+    <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', href: phoneProjectHash(board.projectId, id), count: counts[id] }))}
       current={page} label={t('projects-tabs')} onSelect={open} attrs={(id) => ({ 'data-project-view': id })} />
-    {page === 'columns' ? <PhoneBoardTasks key={board.projectId} board={board} onOpenFlow={() => open('flow')} />
+    {page === 'columns' ? <AgentMenuContext.Provider value={cardActions}><PhoneBoardTasks key={board.projectId} board={board} onOpenFlow={() => open('flow')} /></AgentMenuContext.Provider>
       : <div className="phone-board__page" data-phone-flow={page === 'flow' ? '' : undefined} data-phone-team={page === 'team' ? '' : undefined}
         data-phone-page={page}>
         {page === 'overview' ? <ProjectOverview board={board} state={{ fleet: agents, approvals, changed: changedFolders(agents), now: Date.now() }}
@@ -99,6 +114,27 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
           : page === 'changes' ? <Details tab="changes" fleet={agents} machines={machines} attention={[]} approvals={[]} changed={changed} boards={[board]} messages={[]} onOpen={onOpen} />
           : <BoardProjectPage board={board} page={page} machines={machines} phone onTasks={() => open('columns')} />}
       </div>}
+  </div>;
+}
+/** The phone's list of projects (t-16326), a step back from a project's page: each with its tasks and how many wait for the person; the ones
+ *  taken off the list last, with Put back. */
+export function PhoneProjectList({ boards, agents, approvals }: { boards: readonly BoardModel[]; agents: readonly AgentTileModel[]; approvals: readonly ApprovalModel[] }) {
+  const go = useContext(DemoNavigation);
+  const list = useProjectList();
+  const own = boards.filter((b) => projectBoard(boards, b.projectId) === b);
+  const removed = own.filter((b) => isProjectRemoved(list, b.projectId));
+  return <div className="phone-details" data-phone-project-list="">
+    <div className="shell-list">
+      {own.filter((b) => !removed.includes(b)).map((b) => {
+        const waiting = projectNeeds({ fleet: agents, approvals }, b.projectId) + reviewOf(b);
+        return <ListRow key={b.projectId} onClick={() => go(phoneProjectHash(b.projectId, 'columns'))} leading={<Tile icon="folder" colour="violet" />} label={<b>{visible(b.project)}</b>}
+          sub={t('shell-board-project-line', { count: b.tasks.length, doing: b.tasks.filter((x) => x.status === 'claimed').length })}
+          meta={waiting > 0 ? <span className="kit-count kit-count--needs" title={t('project-row-waiting', { count: waiting })} aria-label={t('project-row-waiting', { count: waiting })}>{waiting}</span> : undefined} />;
+      })}
+      {removed.length > 0 && <ListGroup label={t('shell-board-removed')} count={removed.length} />}
+      {removed.map((b) => <ListRow key={b.projectId} leading={<Icon name="folder" className="size-4 text-muted" />} label={<span className="truncate text-muted">{visible(b.project)}</span>}
+        meta={<Button className="min-h-11" onClick={() => putBackProject(b.projectId, b.project)} aria-label={t('project-put-back-named', { name: visible(b.project) })}>{t('project-put-back')}</Button>} />)}
+    </div>
   </div>;
 }
 const PHONE_NO_BOARD: BoardModel = { projectId: '', project: '', folders: [], tasks: [], leases: [] };

@@ -2744,6 +2744,8 @@ phone-bar-home = Home, { $count } { $count ->
 phone-needs-show-more = Show { $count } more
 # t-6063: from a Team chat folder on a phone back to its folders.
 phone-back-chat = Back to Team chat
+phone-back-projects = Back to the list of projects
+phone-back-project = Back to the project
 phone-offline = offline
 phone-no-agents = No agents on this machine.
 phone-needs = Needs you · { $count }

@@ -27,7 +27,7 @@ try {
   stack = await startStack({ hostname: 'desk', meshRelay: true, viewport: { width: 390, height: 844 },
     projects: [proj], nodePolicy: `board.local_review = id:${id}\n` });
   const { page, run, bin, home } = stack;
-  const sizes = [[360, 740], [390, 844]];
+  const sizes = [[320, 640], [360, 740], [390, 844]];
   // At landscape width the phone layout also requires a coarse pointer.
   if (page.context().browser().browserType().name() === 'chromium') {
     const cdp = await page.context().newCDPSession(page);
@@ -64,11 +64,12 @@ try {
         const tag = `phone-team-${language}-${width}-${colorScheme}`;
         await team.waitFor();
         await page.getByText('Review the release notes', { exact: true }).first().waitFor();
-        assert.equal((await team.innerText()).trim(), language === 'en' ? 'Team' : 'Ekip', tag);
+        assert.deepEqual((await team.innerText()).trim().split(/\s+/), [language === 'en' ? 'Team' : 'Ekip', '1'], tag); // its name and how many agents
         const fits = el => {
           const r = el.getBoundingClientRect();
           return r.width >= 44 && r.height >= 44 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
         };
+        if (width === 320) await team.evaluate((el) => el.scrollIntoView({ inline: 'nearest', block: 'nearest' })); // the narrowest: a swipe away at most
         assert(await team.evaluate(fits), tag);
         if (shots) await page.screenshot({ path: join(shots, tag + '-board.png'), animations: 'disabled' });
         await team.focus();
@@ -77,6 +78,7 @@ try {
         await page.locator('[data-phone-team]').getByRole('button', {
           name: language === 'en' ? 'New specialist' : 'Yeni uzmanlık', exact: true,
         }).click({ trial: true });
+        if (width === 320) await back.evaluate((el) => el.scrollIntoView({ inline: 'nearest', block: 'nearest' }));
         assert(await back.evaluate(fits), tag);
         assert.equal(await team.getAttribute('aria-current'), 'page', tag);
         assert(await team.evaluate(el => el === document.activeElement), tag);

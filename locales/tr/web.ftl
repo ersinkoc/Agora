@@ -2622,6 +2622,8 @@ phone-bar-home = Ana sayfa, { $count } bekleyen var
 # t-11613: Home folds its request cards after the first three; this unfolds the rest in place.
 phone-needs-show-more = { $count } öğe daha göster
 phone-back-chat = Ekip sohbetine dön
+phone-back-projects = Projeler listesine dön
+phone-back-project = Projeye dön
 phone-offline = çevrimdışı
 phone-no-agents = Bu makinede ajan yok.
 phone-needs = Sizi bekleyenler · { $count }

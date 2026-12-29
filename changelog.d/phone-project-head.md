@@ -1,0 +1,1 @@
+- On a phone, a project's page has its own top bar: the project's name, which opens the choice of another project, an arrow to the list of all projects, and **+** to add a task from any of its tabs. The board starts higher on the screen, and a card opens the agent that holds it, or the request that agent waits on.

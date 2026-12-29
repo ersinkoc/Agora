@@ -4,6 +4,7 @@
 // first request once, as a card with its wide Allow, then "N more in Needs you" and the agents, with a low disk as one quiet line under
 // them; no stat tiles and no second copy of the request in a bar at the bottom. Needs you lists every request as a card; Agents lists
 // the machines and their agents. The bar at the bottom for a request stays on an agent's own screen.
+import { BoardEditContext } from '../components/boardContexts';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +17,7 @@ import { demoBoards } from '../fixtures';
 import { TeamContext } from '../components/teamSource';
 import { FlowContext } from '../flows/flowSource';
 import { fixedFlowSource } from '../flows/flowDemo';
-import { phoneScreen } from './nav';
+import { openedMoreFrom, phoneProjectHash, phoneScreen } from './nav';
 import { removeProject, resetProjectList } from '../net/projectList';
 import { preloadBoard } from '../shell/DeferredBoard';
 
@@ -41,7 +42,7 @@ const asks = [ask('r1', 'n1/a'), ask('r2', 'n1/b'), ask('r3', 'n1/c')];
 const lowDisk = { cpuCount: 4, cpuBusy: 0, memTotal: 8 * GB, memAvailable: 4 * GB, workspaces: 0, atMs: 1, disks: [{ mount: '/home', total: 100 * GB, free: 2 * GB, data: true, workspaces: true }] };
 const machines = [{ id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 4, lastSeenMs: 0, machine: lowDisk }] as MachineModel[];
 const dwell = () => act(async () => { await vi.advanceTimersByTimeAsync(DOCK_DWELL_MS + 50); });
-const draw = (view: 'home' | 'needs' | 'agents', approvals = asks, onResolve = vi.fn(async () => undefined)) => {
+const draw = (view: 'home' | 'needs' | 'agents' | 'more', approvals = asks, onResolve = vi.fn(async () => undefined)) => {
   act(() => root.render(<PhoneHome view={view} agents={fleet} machines={machines} approvals={approvals} onResolve={onResolve} link="live" onOpen={() => undefined}
     onCommand={() => undefined} onStart={() => undefined} onLock={() => undefined} />));
   return onResolve;
@@ -71,8 +72,10 @@ describe("the phone's top bar on every tab", () => {
     }
     act(() => root.render(<PhoneDetails tab="board" agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined}
       onCommand={onCommand} bottom={<a href="#/board">Board</a>} />));
-    expect(top().querySelector('h1')?.textContent).toBe('Projects');
-    expect(controls()).toEqual(['Search', 'Choose theme']);
+    // t-16326: a project's page has the arrow to the list of projects and the project's name there, and Search after them.
+    expect(top().querySelector('h1')?.textContent).toBe('login-fix');
+    expect(top().querySelector('select')?.title).toBe('login-fix');
+    expect(controls()).toEqual(['Back to the list of projects', 'Search']); // the theme is in ⋯, as More above
     act(() => { (top().querySelector('button[aria-label="Search"]') as HTMLButtonElement).click(); });
     expect(onCommand).toHaveBeenCalledTimes(1);
   });
@@ -223,10 +226,14 @@ describe('phone Needs you and Agents', () => {
 
 // t-4361 (UI round 4, R4-5; the round 3 close audit, gaps 5 and 6).
 describe("the phone's Board", () => {
-  it("opens a project's tasks under the bottom bar's word, with a choice of project, not the side panel's list", () => {
+  it("opens a project's tasks under its own name, which chooses another project, with an arrow to the list of them", () => {
     act(() => root.render(<PhoneDetails tab="board" agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined}
       bottom={<span data-bar />} />));
-    expect(host.querySelector('h1')?.textContent).toBe('Projects');
+    // t-16326: the name, its choice and the arrow are in the bar itself, not in a row of their own under "Projects".
+    expect(host.querySelector('.phone__top h1')?.textContent).toBe('login-fix');
+    expect(host.querySelector('.phone__top select[data-phone-board-project]')).not.toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('.phone__top [data-phone-projects]')?.click());
+    expect(window.location.hash).toBe('#/projects/*');
     expect(host.textContent).not.toContain('No projects yet');
     const board = host.querySelector('[data-phone-board]') as HTMLElement;
     expect(board.textContent).toContain('Keep the session cookie across a restart');
@@ -236,6 +243,79 @@ describe("the phone's Board", () => {
     expect(board.textContent).toContain('Run the API suite against the new schema');
     // A place of the bottom bar: no Back.
     expect(host.querySelector('button[aria-label="Back to the list"]')).toBeNull();
+  });
+
+  it('lists every project with its tasks one step back, opens one, and puts a removed one back (t-16326)', () => {
+    localStorage.clear(); resetProjectList(); window.location.hash = '';
+    act(() => root.render(<PhoneDetails tab="board" project="*" agents={fleet} machines={machines} boards={demoBoards} messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<span data-bar />} />));
+    expect(host.querySelector('h1')?.textContent).toBe('Projects');
+    const rows = () => [...host.querySelectorAll<HTMLElement>('[data-phone-project-list] .kit-row')];
+    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['login-fix', 'api-tests']);
+    expect(rows()[0]?.textContent).toMatch(/\d+ tasks · \d+ doing/);
+    act(() => rows()[1]?.click());
+    expect(window.location.hash).toBe('#/projects/demo-api-tests/tasks');
+    act(() => removeProject('demo-login'));
+    act(() => host.querySelector<HTMLButtonElement>('[data-phone-project-list] button[aria-label*="login-fix"]')?.click());
+    expect(rows().map((r) => r.querySelector('b')?.textContent)).toEqual(['login-fix', 'api-tests']);
+    localStorage.clear(); resetProjectList(); window.location.hash = '';
+  });
+
+  it("opens a card's agent from the card, and Review while that agent waits for the person (t-16326)", () => {
+    localStorage.clear(); window.location.hash = '';
+    const opened = vi.fn();
+    const held = { ...demoBoards[0]!.tasks[0]!, status: 'claimed' as const, owner: 'claude · amber', ownerId: 'a1', context: { agentId: 'a1', path: '', branch: '', online: true, conversation: false } };
+    for (const ownerState of ['working', 'needs-you'] as const) {
+      act(() => root.render(<PhoneDetails tab="board" agents={fleet} machines={machines} boards={[{ ...demoBoards[0]!, tasks: [{ ...held, ownerState }] }]} messages={[]} onOpen={opened} onBack={() => undefined} bottom={<span data-bar />} />));
+      act(() => host.querySelector<HTMLButtonElement>('[data-lane-tab="doing"]')?.click());
+      expect(!!host.querySelector('[data-board-answer]')).toBe(ownerState === 'needs-you');
+      act(() => host.querySelector<HTMLButtonElement>('[data-board-holder] button')?.click());
+    }
+    expect(opened.mock.calls).toEqual([['a1'], ['a1']]);
+  });
+
+  it('adds a task from the + beside the name, from any tab of the project (t-16326)', () => {
+    localStorage.clear(); window.location.hash = '';
+    const board = { ...demoBoards[0]!, shared: true };
+    act(() => root.render(<BoardEditContext.Provider value={{ edit: async () => undefined, read: async () => ({}) } as never}>
+      <PhoneDetails tab="board" project={board.projectId} page="overview" agents={fleet} machines={machines} boards={[board]} messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<span data-bar />} />
+    </BoardEditContext.Provider>));
+    act(() => host.querySelector<HTMLButtonElement>('.phone__top [data-board-add-task]')?.click());
+    expect(document.querySelector('[data-board-task-dialog] form')).not.toBeNull();
+    // The address goes along: a reload or Back is not on the tab the + was pressed on.
+    expect(window.location.hash).toBe(phoneProjectHash(board.projectId, 'columns'));
+  });
+
+  it("shows the + on a machine's own board only when the machine takes the edit, as its columns do (t-16326)", () => {
+    localStorage.clear(); window.location.hash = '';
+    const edit = async () => undefined;
+    const board = { ...demoBoards[0]!, shared: false, writer: { id: 'desk', name: 'desk' } };
+    const plus = (editing: object) => {
+      act(() => root.render(<BoardEditContext.Provider value={editing as never}>
+        <PhoneDetails tab="board" agents={fleet} machines={machines} boards={[board]} messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<span data-bar />} />
+      </BoardEditContext.Provider>));
+      return host.querySelector('.phone__top [data-board-add-task]');
+    };
+    expect(plus({ edit })).toBeNull();
+    expect(plus({ edit, machine: () => ({}) })).toBeNull();
+    expect(plus({ edit, machine: () => ({ edit }) })).not.toBeNull();
+  });
+
+  it("goes back from More to the project its ⋯ was pressed on, and Home when More is reached any other way (t-16326)", () => {
+    const go = (hash: string) => { window.history.pushState(null, '', hash); window.dispatchEvent(new Event('hashchange')); };
+    const back = () => { draw('more'); const a = host.querySelector<HTMLAnchorElement>('.phone__top a.phone-iconbtn'); return [a?.getAttribute('href'), a?.getAttribute('aria-label')]; };
+    for (const from of ['#/projects/p/team', '#/board/flow']) {
+      openedMoreFrom(from);
+      go('#/more');
+      expect(back()).toEqual([from, 'Back to the project']);
+    }
+    // A link to More later in the same visit, and the ⋯ of a place that is no project.
+    go('#/agents');
+    go('#/more');
+    expect(back()).toEqual(['#/', 'Back to Home']);
+    openedMoreFrom('#/agents');
+    go('#/more');
+    expect(back()).toEqual(['#/', 'Back to Home']);
+    window.history.replaceState(null, '', '#/');
   });
 
   // F518664 (t-13484): taken off the list in another window, a project stayed the one the phone opened on.

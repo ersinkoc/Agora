@@ -100,7 +100,7 @@ const PLACES = () => {
   const frame = document.querySelector('[data-board-frame]');
   const y = (e) => (e ? Math.round(e.getBoundingClientRect().top) : null);
   return {
-    title: y(document.querySelector('main[data-place] .shell-main__title') ?? document.querySelector('.phone-title')),
+    title: y(document.querySelector('main[data-place] .shell-main__title') ?? document.querySelector('[data-phone-board-top]')),
     tools: y(frame?.querySelector('[data-board-tools]')),
     heads: [...(frame?.querySelectorAll('[data-board-lanes] > section > h3, [role=tablist]') ?? [])].map(y),
   };

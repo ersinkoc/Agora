@@ -177,7 +177,7 @@ try {
   mesh.close();
   if (made.error || made.rpcError) throw new Error('seed task: ' + JSON.stringify(made));
   await phone.evaluate(() => { window.location.hash = '#/board'; });
-  const add = phone.locator('.phone-board').getByRole('button', { name: 'Add task', exact: true }).first();
+  const add = phone.locator('[data-phone-board-top]').getByRole('button', { name: 'Add task', exact: true }).first();
   await add.waitFor();
   const board = await phone.evaluate(() => window.location.hash);
   const form = phone.locator('[data-board-task-dialog] form');

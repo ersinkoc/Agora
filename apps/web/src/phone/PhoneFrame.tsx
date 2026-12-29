@@ -8,7 +8,7 @@ import { Button } from '../components/kit';
 import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
 import { useMoreNews } from './moreNews';
-import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_QUERY } from './nav';
+import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_QUERY, openedMoreFrom } from './nav';
 import './phone.css';
 
 const subscribePhone = (cb: () => void) => { const m = typeof window !== 'undefined' ? window.matchMedia?.(PHONE_QUERY) : undefined; m?.addEventListener?.('change', cb); return () => m?.removeEventListener?.('change', cb); };
@@ -109,7 +109,7 @@ export function PhoneMoreLink() {
   const { newOffer, previewUnseen } = useMoreNews();
   const label = previewUnseen && newOffer ? t('shell-top-more-new-both') : previewUnseen ? t('shell-top-more-new-preview')
     : newOffer ? t('shell-top-more-new-open') : t('layout-more');
-  return <a className="phone-iconbtn" href={PHONE_MORE} data-phone-more-link aria-label={label} title={label}>
+  return <a className="phone-iconbtn" href={PHONE_MORE} onClick={(e) => { if (!e.ctrlKey && !e.metaKey && !e.shiftKey) openedMoreFrom(window.location.hash); }} data-phone-more-link aria-label={label} title={label}>
     <Icon name="more" className="size-5" />
     {(previewUnseen || newOffer) && <span className="ide-iconbtn__dot" {...(previewUnseen ? { 'data-preview-unseen': '' } : {})} {...(newOffer ? { 'data-open-new': '' } : {})} aria-hidden />}
   </a>;

@@ -92,7 +92,7 @@ it('offers Add task where the board can be written, which no second area offers 
   const draw = (board: Partial<BoardModel>) => act(() => root.render(<BoardEditContext.Provider value={{ edit: async () => {} }}>
     <PhoneDetails tab="board" agents={[]} boards={[{ ...boards[0]!, ...board }]} messages={[]} onBack={() => {}} onOpen={() => {}} />
   </BoardEditContext.Provider>));
-  const add = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Add task');
+  const add = () => host.querySelector<HTMLButtonElement>('.phone__top button[aria-label="Add task"]') ?? undefined;
   draw({ shared: true });
   act(() => add()!.click());
   expect(document.querySelector('[data-board-task-dialog] form')).not.toBeNull();

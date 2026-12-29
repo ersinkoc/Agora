@@ -149,15 +149,20 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-board { display: flex; flex: 1; flex-direction: column; gap: var(--space-2); min-height: 0; overflow: hidden; padding: var(--space-3); }
 /* t-5499: the phone's Board fills the screen between its bars: the picker, filter and column tabs stay, the chosen column scrolls. */
 .phone-board > * { flex: none; }
+/* A finger scrolls here: the bar only says where the list is, so it is thin. */
+.phone-board { --scrollbar-size: 4px; }
 /* When the controls leave too little height for a card, let them scroll out of view.
    Keep the lane headers with their own scrolling task lists (ADR-0163). */
 .phone-board:has(> [data-board-frame]) { overflow-y: auto; }
 .phone-board > [data-board-frame] { flex: 1 0 auto; }
 .phone-board :is([data-board-lanes], [data-board-none]) { flex-basis: 0px; min-height: max(calc(5 * var(--tap)), calc(6 * var(--space-8))); }
 .phone-board [data-lane-scroll] { overscroll-behavior-y: auto; }
-.phone-board__head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.phone-board__head > .phone-section__title, .phone-board__head > .phone-board__pick { flex: 1; min-width: 0; }
-.phone-board__pick select { width: 100%; }
+/* A project's head on a phone (t-16326): the arrow to the list, its name, which opens the choice of project, and +, in the bar itself. */
+.phone-project { display: flex; flex: 1 1 auto; align-items: center; gap: var(--space-1); min-width: 0; }
+.phone-project__pick { position: relative; display: flex; flex: 1 1 auto; align-items: center; min-width: 0; }
+.phone-project__pick select { width: 100%; min-height: var(--tap); padding: 0 var(--space-6) 0 var(--space-1); border: 0; background: transparent; color: var(--text); font-size: var(--text-title); font-weight: 600; text-overflow: ellipsis; }
+.phone-project__pick select option, .phone-project__pick select optgroup { background: var(--surface-1); font-size: var(--text-14); }
+.phone-project__pick > svg { position: absolute; inset-inline-end: var(--space-1); pointer-events: none; }
 .phone-board > .phone-board__page { flex: 1; min-height: 0; overflow-y: auto; }
 /* S7b, S7c (t-11055): a detail's tab row on the phone (a project's in the phone's frame, a machine's on the Machines page: DetailTabs)
    takes a finger (44 px), as the board's column tabs do. */

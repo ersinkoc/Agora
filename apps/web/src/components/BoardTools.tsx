@@ -59,7 +59,7 @@ export function BoardTools({ query, onChange, shown, tasks, groups, colours, add
     <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-2 overflow-auto border-b border-edge bg-surface-0 px-3 py-2">
       <FilterField inputRef={input} value={query.text} maxLength={FILTER_MAX} label={t('board-filter-label')}
         placeholder={order ? t('board-filter-tasks', { count: tasks.length }) : compact ? undefined : hint} aria-description={hint} title={hint}
-        className={order ? 'max-w-60 flex-[1_1_8rem]' : 'flex-[1_1_14rem]'} onChange={(text) => onChange({ ...query, text })} />
+        className={order ? 'max-w-60 flex-[1_1_8rem]' : compact ? 'flex-[1_1_8rem]' : 'flex-[1_1_14rem]'} onChange={(text) => onChange({ ...query, text })} />
       {add}
       {!side && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <SegmentedControl label={t('board-sort-label')} value={query.sort} onChange={(sort) => onChange({ ...query, sort })}

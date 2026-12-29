@@ -70,4 +70,10 @@ button.project-faces { cursor: pointer; border-radius: var(--pill-in); }
 .board-who b { font-weight: 600; }
 .kit-card.board-card--needs { border-color: var(--state-needs-you); }
 /* A finger's 44 px targets reach into the card's own padding, so the head stays one line tall. */
-@media (pointer: coarse) { .board-card__title { min-height: 2.75rem; } .board-card__head > button { margin-block: -0.75rem; } .board-card__head { min-height: 1.5rem; } }
+@media (pointer: coarse) { .board-card__title { min-height: 2.75rem; } }
+/* On a touch screen the head's buttons are a finger tall from the card's own edge down to the title, and take only the text's room in it. */
+@media (pointer: coarse) {
+  .board-card__head { min-height: 1.75rem; margin-block: calc(-1 * var(--space-1)) 0; }
+  .board-card__head > * { margin-block: calc(-1 * var(--space-2)); }
+  .board-card__head > [data-task-number] { justify-content: flex-start; }
+}
