@@ -134,6 +134,8 @@ export interface FlowSource {
    *  give or check for it, so it does nothing there while its writer says it runs. With a `slot`: the machines of that part, and only
    *  when every agent it could go to now is on one, so nobody can take the task. */
   untrusted?: (flow: ProjectFlow, slot?: string) => readonly string[];
+  /** True when every running agent of the flow's parts is on such a machine: nothing of the flow can go on. */
+  standsStill?: (flow: ProjectFlow) => boolean;
   /** Re-renders on a change. */
   version: number;
   /** F518993: the window's link is away: this is the last live source with nothing it may send (no enable, stop, dismiss, Review switch

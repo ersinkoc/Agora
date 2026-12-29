@@ -394,11 +394,11 @@ export function PolishGallery() {
             <FlowPage phone board={{ ...flowBoard, tasks: flowBoard.tasks.map((task) => task.taskId === 't3'
               ? { ...task, flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'checkout' } } : task) }} />
           </div>
-          <FlowContext.Provider value={{ ...galleryFlows, untrusted: () => ['Laptop', 'Build server'] }}>
+          <FlowContext.Provider value={{ ...galleryFlows, untrusted: () => ['Laptop', 'Build server'], standsStill: () => true }}>
             <div data-polish-flow-untrusted className="mt-3 max-w-sm"><BoardFlowLine flowKey="polish-flow" tasks={flowBoard.tasks} onOpen={() => {}} /><FlowPage phone board={flowBoard} />
               <TaskFlowSection flowKey="polish-flow" task={{ id: 'refused', title: '', flowRun: { ...flowRuns.get(2)!, stepId: 'give-developer', state: 'waiting' } }} /></div>
           </FlowContext.Provider>
-          <FlowContext.Provider value={{ ...manyFlows, untrusted: () => ['Laptop', 'Build server'] }}>
+          <FlowContext.Provider value={{ ...manyFlows, untrusted: () => ['Laptop', 'Build server'], standsStill: () => true }}>
             <div data-polish-flows-untrusted className="mt-3 max-w-sm"><BoardFlowLine flowKey="polish-flow" tasks={flowBoard.tasks} onOpen={() => {}} /></div>
           </FlowContext.Provider>
           <TaskFlowSection flowKey="polish-flow" task={{ id: 'paused', title: '', flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'lost', lastNote: flowRuns.get(1)!.lastNote } }} />

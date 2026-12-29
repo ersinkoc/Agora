@@ -5638,6 +5638,8 @@ flow-run-ended-back = { $count } kez geri döndü. Bu görev için akış durdu.
 flow-run-in = { $flow } akışında
 flow-run-went-back = { $count } kez geri döndü
 flow-state-enabled = Çalışıyor
+# Yürürlükte ama hiçbir makine işini almıyor.
+flow-state-still = İlerlemiyor
 flow-state-stopped = Durduruldu
 flow-state-budget-spent = Duraklatıldı
 flow-state-expired = Bitti

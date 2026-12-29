@@ -6035,6 +6035,8 @@ flow-run-went-back = Went back { $count } { $count ->
    *[other] times
 }
 flow-state-enabled = Running
+# In force, but no machine of its parts takes its work.
+flow-state-still = Standing still
 flow-state-stopped = Stopped
 flow-state-budget-spent = Paused
 flow-state-expired = Ended

@@ -621,6 +621,37 @@ describe('several flows on a board (ADR-0169 Amendment D, t-11088 c2)', () => {
     expect(lines(all, (f) => (f.name === 'features' ? 'web-other' : 'web-me')).map((l) => l!.slice(0, 12))).toEqual(['2 flows (lea', '“features”: ']);
   });
 
+  it('says that a flow no machine works for stands still, on the line and the page, and a paused one is paused (t-17129)', () => {
+    const { source, bugs, features } = three();
+    const still = (one: boolean, stands: (f: ProjectFlow) => boolean) => {
+      const flows = one ? [bugs] : [bugs, features];
+      mount({ ...source, flow: () => bugs, flows: () => flows, standsStill: stands }, <><BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} /><FlowPage board={{ ...board, tasks: [] }} /></>);
+      return [...host.querySelectorAll('.kit-pill')].map((e) => [e.textContent, e.classList.contains('kit-tone-working')]);
+    };
+    expect(still(true, () => true).slice(0, 2)).toEqual([['Standing still', false], ['Standing still', false]]);
+    expect(still(true, () => false).slice(0, 2)).toEqual([['Running', true], ['Running', true]]);
+    // The one at its limits is paused, whatever its machines say.
+    expect(still(false, () => true).map(([word]) => word)).toEqual(['Standing still', 'Paused', 'Standing still', 'Paused', 'Standing still']);
+  });
+
+  it('tells flows of one name apart by what they take, and only those (t-17129)', () => {
+    const { source, bugs, review } = three();
+    const taking = (sha: string, label?: string): ProjectFlow => ({ ...bugs, sha: sha.repeat(32), flow: { ...bugs.flow!, steps: bugs.flow!.steps.map((s) => (s.kind === 'take' ? { ...s, label } : s)) } });
+    const told = (flows: ProjectFlow[], untrusted?: (f: ProjectFlow) => readonly string[]) => {
+      mount({ ...source, flow: () => flows[0], flows: () => flows, untrusted }, <><BoardFlowLine flowKey="p" tasks={[]} onOpen={() => {}} /><FlowPage board={board} /></>);
+      return [...host.querySelectorAll('[data-flow-line] [data-flow-told]')].map((e) => e.textContent);
+    };
+    const a = taking('01', 'bug'), b = taking('02'), none = { ...taking('03'), flow: undefined };
+    expect(told([a, review])).toEqual([]);
+    expect(told([a, b, review])).toEqual(['· bug', '· To do']);
+    expect(host.querySelectorAll('[data-flow-list] [data-flow-told]')).toHaveLength(2);
+    // Its steps are not known here: nothing is made up.
+    expect(told([a, none])).toEqual(['· bug']);
+    // True of one of two: the sentence says of which.
+    told([a, b], (f) => (f === a ? ['Laptop'] : []));
+    expect(host.querySelector('[data-flow-line-untrusted]')!.textContent).toMatch(/^“lead-dev-review · bug”: Laptop doesn’t trust/);
+  });
+
   it('puts the hourly limit first on narrow rows and never invents usage for an earlier flow', () => {
     const { source, bugs, features, review } = three();
     const flows = () => [bugs, { ...features, used: { tasks: 2, checksThisHour: 7 } }, { ...review, known: 'runs' as const }];

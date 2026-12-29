@@ -15,7 +15,7 @@ import { machinesHash } from '../net/paletteExtras';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { useMinute } from '../net/minute';
 import { pausedAt, pauseExplanation, planLimitSentence, slotWord, type FlowBinding } from './flow';
-import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, planFacts, planWaits, tasksTaken, untrustedLine } from './FlowBoard';
+import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, FlowTold, planFacts, planWaits, tasksTaken, untrustedLine } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlowButton';
 import { flowKey, useProjectFlow, type ProjectFlow } from './flowSource';
@@ -62,7 +62,7 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
       const checks = f.used?.checksThisHour;
       return <li key={f.sha} className="flow-row flow-list__row" data-flow-list-row={f.sha} data-chosen={f.sha === chosen ? '' : undefined}>
         <button type="button" className="flow-list__choose grid min-w-0 flex-1 text-start" aria-pressed={f.sha === chosen} onClick={() => onChoose(f.sha)}>
-          <span className="flex min-w-0 items-center gap-2"><b className={phone ? 'min-w-0 wrap-anywhere' : 'truncate'}>{f.name}</b><FlowStatePill state={f.state} paused={!!pausedAt(board.tasks, f)} /></span>
+          <span className={`flex min-w-0 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere' : 'truncate'}>{f.name}</b><FlowTold flow={f} among={flows} /><FlowStatePill state={f.state} paused={!!pausedAt(board.tasks, f)} still={source.standsStill?.(f)} /></span>
           <span className="min-w-0 text-caption text-muted" title={facts.join(' · ')}>
             <span className="flow-list__facts block truncate">{facts.join(' · ')}</span>
             {/* A touch window cannot rely on the title. Give the hourly limit the first of two lines. */}
@@ -144,7 +144,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
       <section className="kit-card grid gap-3" aria-label={flow.name} data-flow-chosen={flow.sha}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
-          <span className="flex min-w-0 flex-1 basis-56 items-center gap-2"><b className={phone ? 'min-w-0 wrap-anywhere text-title' : 'truncate text-title'}>{flow.name}</b><FlowStatePill state={flow.state} paused={!!still} /></span>
+          <span className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere text-title' : 'truncate text-title'}>{flow.name}</b><FlowTold flow={flow} among={inForce} /><FlowStatePill state={flow.state} paused={!!still} still={source.standsStill?.(flow)} /></span>
           {source.enable && <span className="contents" data-flow-change=""><SetupFlowButton source={source} flowKey={key} current={flow} fallbackFocus={fallbackFocus} label={t(flow.state === 'enabled' && !still ? 'flow-setup-change-open' : 'flow-setup-again')} /></span>}
           {/* ADR-0169 Amendment D (t-11088 c3): another flow beside the ones in force, where the board takes several. */}
           {source.enable && inForce.length > 0 && inForce.length < MAX_FLOWS && source.manyOffered?.(key) &&

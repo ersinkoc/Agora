@@ -24,8 +24,10 @@ const SpecialistNotice = lazy(() => import('./SpecialistFlow').then(m => ({ defa
 
 const STATE_TONE: Record<FlowState, Tone> = { enabled: 'working', budget_spent: 'needs', stopped: 'plain', expired: 'plain', replaced: 'plain' };
 
-/** `paused`: the flow is in force but stands still at a paused task (`pausedAt`), which is paused for the person, not running. */
-export function FlowStatePill({ state: said, paused }: { state: FlowState; paused?: boolean }) {
+/** `paused`: the flow is in force but stands still at a paused task (`pausedAt`), which is paused for the person, not running. `still`: no
+ *  machine of its parts takes its work (`FlowSource.standsStill`), so it does not run either (t-17060). */
+export function FlowStatePill({ state: said, paused, still }: { state: FlowState; paused?: boolean; still?: boolean }) {
+  if (still && !paused && said === 'enabled') return <Pill>{t('flow-state-still')}</Pill>;
   const state = paused ? 'budget_spent' : said;
   return <Pill tone={STATE_TONE[state]}>{t(`flow-state-${state.replace('_', '-')}`)}</Pill>;
 }
@@ -69,6 +71,20 @@ export function untrustedLine(source: FlowSource | undefined, flow: ProjectFlow)
   return d && t('flow-untrusted-machines', d);
 }
 
+/** What tells flows of one name apart: the label a flow takes, or its column where it takes any. Nothing for a name that stands alone, or a
+ *  flow whose steps this window does not know. */
+function flowTold(flow: ProjectFlow, among: readonly ProjectFlow[]): string | undefined {
+  if (!among.some((f) => f.sha !== flow.sha && f.name === flow.name)) return undefined;
+  const takes = flow.flow?.steps.flatMap((s) => (s.kind === 'take' ? [s.label ? visible(s.label) : t(s.column === 'todo' ? 'board-col-todo' : 'board-col-blocked')] : [])) ?? [];
+  return takes.length > 0 ? [...new Set(takes)].join(', ') : undefined;
+}
+
+/** The same beside the flow's name; a long one is cut, never the state after it. */
+export function FlowTold({ flow, among }: { flow: ProjectFlow; among: readonly ProjectFlow[] }) {
+  const told = flowTold(flow, among);
+  return told ? <span className="min-w-0 max-w-full truncate text-caption text-muted" title={told} data-flow-told="">· {told}</span> : null;
+}
+
 /** For the line of several flows: a sentence for each device and set of machines, with the flows it is true of. */
 function untrustedLines(source: FlowSource, flows: readonly ProjectFlow[]): string[] {
   const groups = new Map<string, { flows: ProjectFlow[]; distrust: Distrust }>();
@@ -78,9 +94,11 @@ function untrustedLines(source: FlowSource, flows: readonly ProjectFlow[]): stri
     const key = `${flow.signer ?? ''} ${distrust.machines}`;
     groups.set(key, { distrust, flows: [...groups.get(key)?.flows ?? [], flow] });
   }
+  // True of all of them, the names alone will do: the line names each above.
+  const named = (f: ProjectFlow, all: boolean) => { const told = all ? undefined : flowTold(f, flows); return told ? `${f.name} · ${told}` : f.name; };
   return [...groups.values()].map(({ flows: of, distrust }) => of.length > 1
-    ? t('flow-line-many-untrusted', { count: of.length, name: listed([...new Set(of.map((f) => f.name))]), machines: distrust.machines })
-    : t('flow-line-task-why', { title: visible(of[0]!.name), reason: t('flow-untrusted-machines', distrust) }));
+    ? t('flow-line-many-untrusted', { count: of.length, name: listed([...new Set(of.map((f) => named(f, of.length === flows.length)))]), machines: distrust.machines })
+    : t('flow-line-task-why', { title: visible(named(of[0]!, false)), reason: t('flow-untrusted-machines', distrust) }));
 }
 
 /** t-15884: the parts of a running flow with every agent at a plan limit, and the limit each waits for. */
@@ -205,15 +223,16 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   if (source && many.length > 1) {
     const paused = many.some((f) => f.state === 'budget_spent' || pausedAt(tasks, f));
     const distrust = untrustedLines(source, many.filter((f) => !pausedAt(tasks, f)));
-    return <div className={`flow-line ${paused ? 'flow-line--paused' : ''}`} data-flow-line="many" data-flow-untrusted={distrust.length > 0 ? '' : undefined}>
+    return <div className={`flow-line flow-line--many ${paused ? 'flow-line--paused' : ''}`} data-flow-line="many" data-flow-untrusted={distrust.length > 0 ? '' : undefined}>
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main flow-line__main--many">
         <b className="flow-line__name">{t('flow-line-many', { count: many.length })}</b>
-        {many.map((f, i) => <span key={f.sha} className="flow-line__fact inline-flex min-w-0 items-center gap-1" data-flow-line-flow={f.sha} title={waits[i]?.join(' · ') || undefined}>
-          <span className="truncate">{f.name}</span><FlowStatePill state={f.state} paused={!!pausedAt(tasks, f)} /></span>)}
-        {distrust.map((line) => <span key={line} className="flow-line__whole" data-flow-line-untrusted="">{line}</span>)}
+        {many.map((f, i) => <span key={f.sha} className="flow-line__fact inline-flex min-w-0 flex-wrap items-center gap-x-1" data-flow-line-flow={f.sha} title={waits[i]?.join(' · ') || undefined}>
+          <span className="truncate">{f.name}</span><FlowTold flow={f} among={many} />
+          <FlowStatePill state={f.state} paused={!!pausedAt(tasks, f)} still={source.standsStill?.(f)} /></span>)}
       </span>
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
+      {distrust.map((line) => <span key={line} className="flow-line__whole" data-flow-line-untrusted="">{line}</span>)}
     </div>;
   }
   if (!source || !flow || flow.state === 'replaced') return null;
@@ -233,7 +252,7 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main">
         <b className="flow-line__name">{t('flow-line-name', { name: flow.name })}</b>
-        <FlowStatePill state={flow.state} paused={!!still} />
+        <FlowStatePill state={flow.state} paused={!!still} still={source.standsStill?.(flow)} />
         <span className={`flow-line__facts${full.tasks || full.checks ? ' flow-line__facts--full' : ''}${running && waits.flat().length ? ' flow-line__facts--waits' : ''}`} title={facts}>{parts.map((p, i) => <span key={i} className="flow-line__fact" data-flow-fact={i}>{i > 0 && <span className="flow-line__dot"> · </span>}{p}</span>)}</span>
       </span>
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>

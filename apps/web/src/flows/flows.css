@@ -32,8 +32,21 @@
 /* ADR-0169 Amendment D (t-11088 c2): the line that names several flows wraps them under its count where they do not fit. */
 .flow-line__main--many { flex-wrap: wrap; row-gap: 0.25rem; column-gap: 0.75rem; }
 .flow-line__main--many > .flow-line__fact { max-width: 100%; }
-/* t-17060: why some of them do nothing, whole and on lines of its own. */
-.flow-line__whole { flex: 1 0 100%; max-width: 100%; overflow-wrap: anywhere; font-size: var(--text-caption); line-height: 1.25rem; }
+/* t-17060: why some of them do nothing, whole and on lines of its own under the names and Open, which stay in one row. */
+.flow-line--many { flex-wrap: wrap; align-items: flex-start; row-gap: 0.125rem; }
+.flow-line--many > svg { margin-top: 0.25rem; }
+.flow-line--many > .kit-btn { margin-block: -0.125rem; }
+@media (pointer: coarse) { .flow-line--many > .kit-btn { margin-block: -0.5rem; } }
+.flow-line--many .kit-pill { flex: none; }
+/* Narrow: Open stands beside the count, and each flow has the whole width under them. */
+@container (max-width: 30rem) {
+  .flow-line--many .flow-line__main { display: contents; }
+  .flow-line--many .flow-line__name { flex: 1 1 0; }
+  .flow-line--many .flow-line__fact { flex: 1 0 100%; order: 1; padding-inline-start: 1.75rem; }
+  .flow-line--many .flow-line__whole { order: 2; }
+}
+.flow-line--many .flow-line__main, .phone .flow-line--many .flow-line__main { flex: 1 1 0; }
+.flow-line__whole { flex: 1 0 100%; padding-inline: 1.75rem 0.25rem; max-width: 100%; overflow-wrap: anywhere; font-size: var(--text-caption); line-height: 1.25rem; }
 /* t-6579: a running flow at a limit: the facts, its bar and its words take the warning tone, as a plan near its limit does. */
 .flow-line__facts--full { color: var(--state-needs-you); }
 @container (max-width: 40rem) {
@@ -54,7 +67,7 @@
 .flow-line--still .flow-line__fact { white-space: normal; overflow-wrap: anywhere; }
 @container (max-width: 40rem) { .flow-line--still .flow-line__main, .phone .flow-line--still .flow-line__main { flex-basis: calc(100% - 2rem); } }
 .phone .flow-line__main { flex-basis: 16rem; }
-.phone .flow-line__name, .phone [data-flow-line-flow] > .truncate { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.phone .flow-line__name, .phone [data-flow-line-flow] > .truncate:first-child { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .phone .flow-line__dismiss, .phone [data-flow-open] { min-width: var(--tap); }
 
 /* A card's run line: the phrase wraps to two lines (agent-224's review); its whole sentence is the title. */

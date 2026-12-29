@@ -215,7 +215,9 @@ A machine acts on a flow only when it trusts the device that signed it (ADR-0169
 any of their devices, so a flow signed on a new phone or browser is in force and does nothing on such a machine. Set up says it before the
 signature, under that machine in the list, with the way to this device's page (unsaved changes are asked about first). Afterwards the
 board's line and the Flow page name the machines where a part of the flow runs. With several flows in force the line says which of them do
-nothing where, one sentence for flows signed on one device and refused by the same machines. A card that waits to be given to a part names
+nothing where, one sentence for flows signed on one device and refused by the same machines. A flow with every running agent of its parts on
+such a machine says **Standing still** instead of **Running**, on the line and on the Flow page; with one agent elsewhere it stays Running.
+Flows of one name are told apart by the label they take, or the column where they take any card (t-17129). A card that waits to be given to a part names
 the machines instead of "Waiting for", when every running agent of the part is on one of them; its details add how to go on. A plan limit
 is not named then: the machine still refuses after it resets. The window says it only of a machine that reported whom it
 trusts, and only the owner's window knows the signing device. Start flow is not held back: the machine decides.

@@ -194,6 +194,10 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
     const ids = o.trusted?.get(node);
     return !!ids && !!device && !ids.includes(device);
   };
+  // The machines of the running agents a flow, or one part of it, may give to: one entry an agent.
+  const partNodes = (flow: ProjectFlow, slot?: string): string[] => teamRows(team(flow.key), o.agents, online).flatMap(({ state, member: { role, identity } }) =>
+    state === 'live' && flow.bindings.some((b) => (slot === undefined || b.slot === slot)
+      && ('role' in b ? b.role === role : b.agent.node === identity.node && b.agent.agent === identity.agent)) ? [identity.node] : []);
   const { send, sign, signSpecialist } = o;
   const specialistsOffered = (key: string) => {
     const writer = writerOf(key);
@@ -263,11 +267,13 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
           name: r.agent?.name ?? r.member.identity.agent, machine: r.agent?.machine ?? r.member.identity.node, running: r.state === 'live', ...(runsAgain(r) ? { again: true } : {}), ...(r.agent && actsFreelyNow(r.agent) ? { actsFreely: true } : {}) })),
       };
     },
+    standsStill: (flow) => {
+      const nodes = flow.state === 'enabled' && flow.signer ? partNodes(flow) : [];
+      return nodes.length > 0 && nodes.every((node) => refuses(node, flow.signer));
+    },
     untrusted: (flow, slot) => {
       if (flow.state !== 'enabled' || !flow.signer) return [];
-      const nodes = teamRows(team(flow.key), o.agents, online).flatMap(({ state, member: { role, identity } }) =>
-        state === 'live' && flow.bindings.some((b) => (slot === undefined || b.slot === slot)
-          && ('role' in b ? b.role === role : b.agent.node === identity.node && b.agent.agent === identity.agent)) ? [identity.node] : []);
+      const nodes = partNodes(flow, slot);
       const ids = new Set(nodes.filter((node) => refuses(node, flow.signer)));
       if (slot !== undefined && nodes.some((node) => !ids.has(node))) return [];
       return o.machines.filter((m) => ids.has(m.id)).map((m) => m.name);

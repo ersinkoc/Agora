@@ -171,6 +171,9 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(at(one, slot)).toEqual([]);
     expect(at(both, slot)).toEqual(['Laptop', 'Server']);
     expect(at(both, 'no-such-part')).toEqual([]);
+    // t-17129: it stands still only when no running agent of it is left to go on.
+    const stands = (trusted: ReadonlyMap<string, readonly string[]>) => { const s = src(trusted); return s.standsStill!(s.flow(alpha)!); };
+    expect([stands(new Map()), stands(one), stands(both)]).toEqual([false, false, true]);
   });
 
   it('offers flows where the board\'s writer offers flow.v1, and says each machine\'s own choice', () => {
