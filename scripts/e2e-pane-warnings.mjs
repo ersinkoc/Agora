@@ -2,6 +2,7 @@
 // always in sight, "+N" keeps its room and lists what is not, and nothing in the row lies over them. The demo window is served with one
 // agent changed in memory only. With apps/web's dependencies installed:
 //   PW_DIR=<dir containing node_modules/playwright-core> [E2E_ENGINE=webkit] node scripts/e2e-pane-warnings.mjs
+import { launchWebKit } from './webkit-home.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -22,8 +23,9 @@ const everything = `
 `;
 const server = await serveBuild({ demoRoutes: true, extendDemo: everything });
 const base = `http://127.0.0.1:${server.port}/`;
-const browser = await pw[engine].launch(engine === 'chromium'
-  ? { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] } : {});
+const browser = engine === 'webkit' ? await launchWebKit(pw) : await pw.chromium.launch({
+  executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'],
+});
 const failures = [];
 try {
   for (const lang of ['en', 'tr']) for (const theme of ['dark', 'light']) for (const kind of ['free', 'less']) {

@@ -21,6 +21,7 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-plugin-actions.mjs [--engine chromium|webkit]
 //
 // Starts one local server on 127.0.0.1; changes nothing else.
+import { launchWebKit } from './webkit-home.mjs';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -37,9 +38,7 @@ const engineArg = process.argv.indexOf('--engine');
 const engine = engineArg > 0 ? process.argv[engineArg + 1] : 'chromium';
 if (!['chromium', 'webkit'].includes(engine)) throw new Error(`--engine chromium|webkit, not ${engine}`);
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
-const launchOptions = engine === 'webkit'
-  ? (process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
-  : { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
+const chromiumOptions = { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 if (!existsSync(join(dist, 'index.html'))) throw new Error('build apps/web first (npm run gen && npm run build)');
 
@@ -96,7 +95,7 @@ const storage = {
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
-const browser = await pw[engine].launch(launchOptions);
+const browser = engine === 'webkit' ? await launchWebKit(pw) : await pw.chromium.launch(chromiumOptions);
 console.log(`browser: ${engine} ${browser.version()}`);
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', locale: 'en-US' });

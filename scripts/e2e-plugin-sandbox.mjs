@@ -20,6 +20,7 @@
 // flood budgets hold for the window's pause after the frame's own send loop has ended, and the whole pause is printed beside it.
 // Starts two local servers on 127.0.0.1; changes nothing else. Run inside an Agora agent's tree, the node probes the WebRTC listeners as
 // new ports (a bare connect and a TLS handshake, ADR-0088 Amendment B): that is not STUN, so it is reported as "other", never counted.
+import { launchWebKit } from './webkit-home.mjs';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -40,9 +41,7 @@ const engineArg = process.argv.indexOf('--engine');
 const engine = engineArg > 0 ? process.argv[engineArg + 1] : 'chromium';
 if (!['chromium', 'webkit'].includes(engine)) throw new Error(`--engine chromium|webkit, not ${engine}`);
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
-const launchOptions = engine === 'webkit'
-  ? (process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
-  : { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
+const chromiumOptions = { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 console.log(`engine: ${engine}`);
@@ -86,7 +85,7 @@ const seeded = (id, text, caps, granted = caps, layout = workspace(`plugin.${id}
   'agora.workspace.v1': layout,
 });
 
-const browser = await pw[engine].launch(launchOptions);
+const browser = engine === 'webkit' ? await launchWebKit(pw) : await pw.chromium.launch(chromiumOptions);
 console.log(`browser: ${engine} ${browser.version()}`);
 // Both hosts are reachable from this engine outside a plugin frame, so a refusal inside one is the frame's limits, not the host.
 {

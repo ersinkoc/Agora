@@ -2,6 +2,7 @@
 // cd apps/web && npm ci && npm run gen
 // PW_DIR=<dir containing playwright-core in node_modules> node scripts/e2e-board-drag.mjs
 // Optional: CHROME=<executable>, E2E_ENGINE=webkit, AGORA_SCREENSHOTS=<dir>.
+import { launchWebKit } from './webkit-home.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -59,7 +60,8 @@ let browser;
 try {
   const port = server.port;
   // WEBKIT names WebKit's executable, as in browser-harness.mjs and e2e-engine.mjs (t-12166: it was read for Chromium only).
-  browser = await playwright[engine].launch({ ...(process.env.CHROME && engine === 'chromium' ? { executablePath: process.env.CHROME } : {}), ...(process.env.WEBKIT && engine === 'webkit' ? { executablePath: process.env.WEBKIT } : {}) });
+  browser = engine === 'webkit' ? await launchWebKit(playwright)
+    : await playwright.chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
   const page = await browser.newPage();
   page.setDefaultTimeout(6000);
   const commands = () => page.evaluate(() => window.boardDragCommands);

@@ -16,6 +16,7 @@
 //     window, to try a candidate or turn its animations off: '*,*::before,*::after{animation:none!important;transition:none!important}')
 //
 // Starts one local server on 127.0.0.1; changes nothing else. Exits 1 when any trial lost its click.
+import { launchWebKit } from './webkit-home.mjs';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
@@ -35,9 +36,7 @@ const cpu = Number(arg('cpu', '1'));
 const css = arg('css', '');
 if (!['chromium', 'webkit'].includes(engine)) throw new Error(`--engine chromium|webkit, not ${engine}`);
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
-const launchOptions = engine === 'webkit'
-  ? (process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
-  : { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
+const chromiumOptions = { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 if (!existsSync(join(dist, 'index.html'))) throw new Error('build apps/web first (npm run gen && npm run build)');
 
@@ -69,7 +68,7 @@ const storage = {
   'agora.workspace.v1': JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'p1', panel: 'plugin.clicks.main' } }, focus: 'p1', touched: true }),
 };
 
-const browser = await pw[engine].launch(launchOptions);
+const browser = engine === 'webkit' ? await launchWebKit(pw) : await pw.chromium.launch(chromiumOptions);
 console.log(`browser: ${engine} ${browser.version()}, ${trials} trials, second click ${gap} ms after the first${cpu > 1 ? `, CPU ${cpu}x slower` : ''}${css ? `, style ${css}` : ''}`);
 let lost = 0;
 let invalid = 0;

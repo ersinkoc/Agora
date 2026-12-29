@@ -24,6 +24,7 @@
 //
 // Needs a Chromium (CHROME=<path>, default: Playwright's cache) or Playwright's WebKit (WEBKIT=<path>, default: Playwright's cache).
 // Starts one local server on 127.0.0.1; changes nothing else.
+import { launchWebKit } from './webkit-home.mjs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -36,9 +37,7 @@ const cdpArg = process.argv.indexOf('--cdp');
 const cdp = cdpArg > 0 ? process.argv[cdpArg + 1] : undefined;
 if (cdp && engine !== 'chromium') throw new Error('--cdp needs the chromium engine');
 const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
-const launchOptions = engine === 'webkit'
-  ? (process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
-  : { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
+const chromiumOptions = { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] };
 
 console.log(`engine: ${engine}`);
 
@@ -101,7 +100,8 @@ console.log(`frame page policy: ${hubHeaders(PLUGIN_FRAME_PATH, true, new URL(ba
 const failures = [];
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failures.push(what); };
 
-const browser = cdp ? await pw.chromium.connectOverCDP(cdp) : await pw[engine].launch(launchOptions);
+const browser = cdp ? await pw.chromium.connectOverCDP(cdp)
+  : engine === 'webkit' ? await launchWebKit(pw) : await pw.chromium.launch(chromiumOptions);
 console.log(`browser: ${browser.version()}${cdp ? ` (attached over CDP at ${cdp})` : ''}`);
 try {
   // Attached, the webview's own page (its size is the window's); launched, a page of the test's own.

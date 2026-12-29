@@ -7,9 +7,10 @@
 //
 //   node scripts/check-scratch-home.mjs
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assertScratchHome, childHome, scratchHomeEnv } from './scratch-home.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'agt-home-'));
@@ -18,7 +19,20 @@ const check = (ok, what) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`);
   if (!ok) failed = true;
 };
+// WebKit needs a scratch home on macOS even in scripts that start no node. A computed engine
+// (pw[engine]) can be WebKit too. Keep this check runnable before the web dependencies are installed.
+const scripts = fileURLToPath(new URL('.', import.meta.url));
+const direct = /(?:\bwebkit|\])\s*\??\.\s*launch(?:PersistentContext|Server)?\s*\(/;
+function checkLaunches(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory() && entry.name !== 'node_modules') checkLaunches(path);
+    if (!entry.isFile() || !/\.[cm]?js$/.test(entry.name) || path === join(scripts, 'webkit-home.mjs')) continue;
+    if (direct.test(readFileSync(path, 'utf8'))) check(false, `use launchWebKit from webkit-home.mjs in ${path}`);
+  }
+}
 try {
+  checkLaunches(scripts);
   const scratch = join(work, 'u');
   const env = { ...process.env, ...scratchHomeEnv(scratch) };
   let error;
