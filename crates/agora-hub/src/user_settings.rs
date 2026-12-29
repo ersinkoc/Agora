@@ -29,7 +29,8 @@ pub(crate) const READ_MARKS: &str = "read_marks";
 /// `ready_presets` (ADR-0096): the Helper presets they made, as the window writes them; the hub never reads them. `frame_colours`
 /// (ADR-0113, "frame colours are kept the same"): the frame colour they chose for a machine or a project, with a time per choice; the
 /// merge (the later `at` wins, an empty colour is a removal mark) is the window's, the hub keeps the bytes. `read_marks` (t-13484): what
-/// they have read, so their other windows show it as read; the window bounds how many it keeps.
+/// they have read, so their other windows show it as read; the window bounds how many it keeps. `agent_looks` (ADR-0140 Amendment A): the
+/// character or emoji they chose for an agent, with a time per choice; the merge is the window's.
 pub const KEYS: &[&str] = &[
     "themes",
     "agent_names",
@@ -38,6 +39,7 @@ pub const KEYS: &[&str] = &[
     "frame_colours",
     "usage_accounts",
     READ_MARKS,
+    "agent_looks",
 ];
 
 fn to_i64(v: u64) -> i64 {
@@ -331,6 +333,35 @@ mod tests {
         );
         assert!(users.remove(&eda.id).unwrap());
         assert_eq!(u.get(&eda.id, "agent_names").unwrap().version, 0);
+    }
+
+    /// ADR-0140 Amendment A: the characters a person chose are a value of their own beside the names, for a viewer too: its own version, the
+    /// same person's tag, refused at a stale version, and forgotten with the person; a key that only looks like it is refused.
+    #[test]
+    fn the_agent_looks_are_a_value_of_their_own() {
+        use crate::users::{Role, Users};
+        let s = store();
+        let users = Users::new(&s);
+        let eda = users.add("Eda", Role::Viewer, 1).unwrap();
+        let u = UserSettings::new(&s);
+        u.set(&eda.id, &set("agent_names", b"n", 0), 2).unwrap();
+        let looks = u.set(&eda.id, &set("agent_looks", b"l", 0), 3).unwrap();
+        assert_eq!((looks.key.as_str(), looks.version), ("agent_looks", 1));
+        assert_eq!(looks.tag, u.get(&eda.id, "agent_names").unwrap().tag);
+        assert_eq!(u.get(&eda.id, "agent_names").unwrap().value, b"n");
+        assert_eq!(u.get(&eda.id, "agent_looks").unwrap().value, b"l");
+        assert_eq!(
+            u.set(&eda.id, &set("agent_looks", b"lost", 0), 4)
+                .unwrap_err()
+                .code,
+            ErrorCode::SettingsStale
+        );
+        assert_eq!(
+            u.get(&eda.id, "agent_look").unwrap_err().code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+        assert!(users.remove(&eda.id).unwrap());
+        assert_eq!(u.get(&eda.id, "agent_looks").unwrap().version, 0);
     }
 
     /// ADR-0157: the project list is a third key, a value of its own beside the others, for any person, a viewer too: its own

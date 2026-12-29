@@ -2799,7 +2799,7 @@ never receives them (refused as unsupported).
   changes; only the first refusal in a minute is an audit row.
 - **Opaque and per person.** `value` is bytes the hub never parses, checks or shows; every client checks what it reads. The value is
   keyed by the session's person (`owner` on a hub with one person) and the key, never by anything the request names, so nobody reads or
-  writes another person's. `key` is a closed set (`themes`, `agent_names` from ADR-0140, `projects` from ADR-0157, and `ready_presets` from ADR-0096, a person's Helper presets, `frame_colours` from ADR-0113, the colours they chose for machines and projects, and `usage_accounts` from ADR-0156 Amendment A, the machines they called one account in Usage, and `read_marks` (t-13484), what they have read, so their other windows show it as read; display only); any other is `protocol.invalid_message` (`key`). Removing a person forgets
+  writes another person's. `key` is a closed set (`themes`, `agent_names` from ADR-0140, `projects` from ADR-0157, and `ready_presets` from ADR-0096, a person's Helper presets, `frame_colours` from ADR-0113, the colours they chose for machines and projects, and `usage_accounts` from ADR-0156 Amendment A, the machines they called one account in Usage, and `read_marks` (t-13484), what they have read, so their other windows show it as read; and `agent_looks` from ADR-0140 Amendment A, the character or emoji they chose for an agent; display only); any other is `protocol.invalid_message` (`key`). Removing a person forgets
   their values. The hub keeps them in its database (schema 17, table `user_settings`).
 - **Audit.** A write is a row of the person (`settings.set`, its `node` the key, `themes`) with the outcome (`ok`, `settings.stale`,
   `settings.too_large`, ...) and nothing of the value; a read writes no row, nor does a stale write (it changed nothing, and the client
@@ -3449,7 +3449,7 @@ writes and reads each part and what an older version does: [the supplement](../r
   reads it there, and the hub relays such a Stop to no other node.
 - **A prompt that never reached the agent** (ADR-0169 Amendment I): `DISPATCH_FAILURE_REASON_NOT_DELIVERED` (5), said by a node only to a hub
   that states `task.not_delivered.v1`. A reader that does not know it shows the general line.
-- **A character or emoji for an agent** (ADR-0140 Amendment A): the key `agent_looks` of a person's own settings, once the hub takes it.
+- **A character or emoji for an agent** (ADR-0140 Amendment A): the key `agent_looks` of a person's own settings. Built in the hub (t-17358).
 
 Fixtures: `schema/fixtures/decisions-1229/`, `schema/fixtures/user-settings/`.
 

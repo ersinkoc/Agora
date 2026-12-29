@@ -1165,6 +1165,7 @@ audit-action-plugin-catalog-upgrade = Katalogdan bir eklentiyi yükseltti
 audit-action-settings-set = Tüm cihazları için bir ayarı kaydetti
 audit-setting-themes = Temalar
 audit-setting-agent-names = Ajan adları
+audit-setting-agent-looks = Ajan karakterleri
 audit-setting-projects = Proje listesi
 audit-setting-ready-presets = Yardımcı ayarları
 audit-setting-frame-colours = Çerçeve renkleri

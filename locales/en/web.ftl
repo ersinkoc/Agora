@@ -1232,6 +1232,7 @@ audit-action-plugin-catalog-upgrade = Upgraded a plugin from the catalog
 audit-action-settings-set = Saved a setting for all their devices
 audit-setting-themes = Themes
 audit-setting-agent-names = Agent names
+audit-setting-agent-looks = Agent characters
 audit-setting-projects = Project list
 audit-setting-ready-presets = Helper presets
 audit-setting-frame-colours = Frame colours
