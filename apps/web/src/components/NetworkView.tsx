@@ -55,6 +55,7 @@ import { openPlaceLink } from '../net/placeLink';
 import { MachineFlow } from './MachineFlow';
 import { MachineTypingLine } from './MachineTyping';
 import { MachinesUpdates } from '../shell/MachinesUpdates';
+import { useMachineDisclosure } from '../shell/machineDisclosure';
 
 // My machines (redesign PR 9): every machine your Agora knows, as a card. What is connected now, what runs there, when it was last
 // heard, and the two things to do on it. A machine that asks to join is a request card at the top, with the same two presses as
@@ -541,10 +542,7 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
     </div>}
 
     {m.online ? !focused && <>
-      {agents.length > 0 && <details className="grid gap-1">
-        <summary className="cursor-pointer text-xs font-medium text-muted pointer-coarse:min-h-11 pointer-coarse:content-center">{t('machine-on-card-agents', { count: agents.length })}</summary>
-        <MachineAgents agents={agents} />
-      </details>}
+      {agents.length > 0 && <MachineAgentGroup machine={m.id} agents={agents} />}
       {grants}
       <MachineGauges figures={m.machine} online now={now} />
       {maintenance}
@@ -581,6 +579,22 @@ function MachineSection({ title, children }: { title: string; children: ReactNod
     <h3 className="machine-section-title">{title}</h3>
     {children}
   </section>;
+}
+
+function MachineAgentGroup({ machine, agents }: { machine: string; agents: readonly AgentTileModel[] }) {
+  const { agentGroups, setAgentGroups } = useMachineDisclosure();
+  return <details className="grid gap-1" open={agentGroups.has(machine)} onToggle={event => {
+    const open = event.currentTarget.open;
+    setAgentGroups(before => {
+      if (before.has(machine) === open) return before;
+      const after = new Set(before);
+      if (open) after.add(machine); else after.delete(machine);
+      return after;
+    });
+  }}>
+    <summary className="cursor-pointer text-xs font-medium text-muted pointer-coarse:min-h-11 pointer-coarse:content-center">{t('machine-on-card-agents', { count: agents.length })}</summary>
+    <MachineAgents agents={agents} />
+  </details>;
 }
 
 function MachineAgents({ agents }: { agents: readonly AgentTileModel[] }) {

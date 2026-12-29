@@ -3,9 +3,9 @@ import { goPlace } from './e2e-frame.mjs';
 // Real compiled window, existing signed-out demo data only. No machine is asked to update or restart.
 // Each check has its own contexts, so the caller's disclosure, language and live connection stay untouched.
 export async function machineAllState({ page: caller, origin, collectPageErrors, errors, mode, onView }) {
-  if (!['update', 'disclosure'].includes(mode)) throw Error('Unknown All state check');
+  if (!['update', 'disclosure', 'agents'].includes(mode)) throw Error('Unknown All state check');
   const browser = caller.context().browser(), cases = [];
-  for (const width of mode === 'update' ? [1440, 390] : [1440]) for (const theme of ['dark', 'light']) for (const language of ['en', 'tr']) {
+  for (const width of mode === 'update' ? [1440, 390] : mode === 'agents' ? [390] : [1440]) for (const theme of ['dark', 'light']) for (const language of ['en', 'tr']) {
     const height = width === 390 ? 844 : 1080;
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width, height }, hasTouch: width === 390, isMobile: width === 390, colorScheme: theme });
     let page, phase = 'open All';
@@ -31,7 +31,40 @@ export async function machineAllState({ page: caller, origin, collectPageErrors,
         await page.locator('[data-machine-list]').waitFor();
       };
       await page.evaluate(() => document.fonts.ready);
-      if (mode === 'update') {
+      if (mode === 'agents') {
+        phase = 'open phone agent group';
+        const first = page.locator('article.machine-card').filter({ has: page.locator('details > summary') }).first();
+        await first.waitFor();
+        const id = await first.getAttribute('id');
+        if (!id) throw Error('Machine card has no identity');
+        const card = page.locator('article.machine-card[id=' + JSON.stringify(id) + ']');
+        const group = card.locator('details').first();
+        const openIs = async open => page.waitForFunction(({ id, open }) =>
+          document.getElementById(id)?.querySelector('details')?.open === open, { id, open });
+        const tabsVisit = async () => {
+          await page.locator('[data-machine-fleet-tab=plans]').tap();
+          await page.locator('[data-machine-fleet-tab=health]').tap();
+        };
+        await group.locator('summary').tap(); await openIs(true);
+        phase = 'return from Plans';
+        await tabsVisit(); await openIs(true);
+        phase = 'return from machine';
+        await card.getByRole('link', { name: new RegExp('^' + (language === 'tr' ? '.* makinesini yönet$' : 'Manage ')) }).tap();
+        await page.locator('[data-part=overview]').waitFor();
+        await page.locator('[data-phone-tab=machines]').tap(); await openIs(true);
+        phase = 'phone and desktop width';
+        await page.setViewportSize({ width: 1440, height: 1080 });
+        await page.locator('[data-machine-list]').waitFor();
+        await page.setViewportSize({ width: 390, height: 844 }); await openIs(true);
+        await onView?.({ page, mode, width, theme, language, machine: id, returnedOpen: true });
+        phase = 'explicit close';
+        await group.locator('summary').tap(); await openIs(false);
+        await tabsVisit(); await openIs(false);
+        phase = 'new window visit';
+        await group.locator('summary').tap(); await openIs(true);
+        await page.reload(); await openIs(false);
+        cases.push({ mode, width, theme, language, machine: id, returnedOpen: true, explicitClose: true, widthSwitch: true, reloadClosed: true });
+      } else if (mode === 'update') {
         phase = 'read held update';
         const row = page.locator(width === 390 ? '#machine-studio.machine-card' : '[data-machine-health-row=studio]');
         const line = row.locator('[data-machine-update=working]');

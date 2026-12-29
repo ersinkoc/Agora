@@ -147,6 +147,8 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
      that scrolls sideways, each a finger and the window's address (`#/machines/<id>/<part>`), so a link from the window opens the
      same part. Over the tabs it says its system, Hub or Standby, and online or not; its name is the page's title, and Back is All
      machines. If a link names a machine that is no longer listed, the page says so once connected and offers **All machines**.
+     On All, each machine's agent group keeps the person's open or closed choice through tab and page visits and changes of width.
+     The choice belongs to this window visit only: a reload starts the groups closed.
    - No count shows at 0.
 
    **More** (`#/more`, t-4421, the frame `phoneMore`) is no longer a tab. It is the ⋯ in the header of every place of the bar (Home,
