@@ -1405,6 +1405,22 @@ fn decide_step(
             // the runner asks for none of the work; this holds for a review card, and for a check the flow draws past the Accept.
             let action = match action {
                 Action::Check { .. } if by_hand => Action::End(EndWhy::TaskGone),
+                // t-17210: an open card that a flow took from To do and that stands there no more is the person's, with an agent's reason on it
+                // or without, and wherever the run is: no step does anything with it. Where a way is drawn for their Return or take-back, the
+                // card stayed in To do.
+                Action::Give { .. }
+                | Action::Check { .. }
+                | Action::Move { .. }
+                | Action::BlockAndTell
+                    if took_from_to_do(flow, &rt.used) && put_back(mesh, project, &task) =>
+                {
+                    let returned = returned_since(mesh, project, &task, 0);
+                    Action::End(if returned {
+                        EndWhy::Returned
+                    } else {
+                        EndWhy::TaskGone
+                    })
+                }
                 action => action,
             };
             match action {

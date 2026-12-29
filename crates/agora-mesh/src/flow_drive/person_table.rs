@@ -1012,3 +1012,92 @@ fn a_review_taken_over_right_after_its_give_is_said_too() {
         );
     }
 }
+
+impl Table {
+    /// The person puts the open card in the Backlog.
+    fn put_aside(&mut self) {
+        let edit = Edit::Change(BoardTaskChange {
+            task_id: "t-1".into(),
+            stage: Some(0),
+            ..Default::default()
+        });
+        self.mesh.edit_board("p", "owner", edit, self.now).unwrap();
+    }
+
+    /// The owner starts the stopped or paused flow again, as both boards do it.
+    fn start_again(&mut self) {
+        let mut rt = FlowRuntime::enabled_again([1; 32], Some(&self.rt));
+        rt.give_again(&self.flow, &self.mesh, "p");
+        self.rt = rt;
+    }
+
+    fn says_no(&mut self, by: &str, id: &str) {
+        self.mesh
+            .give_back(&AgentId::new(by), id, "cannot")
+            .unwrap();
+    }
+}
+
+/// t-17210 (A): "An open card that a flow took from To do and that stands there no more is the person's", also with an agent's reason on it.
+#[test]
+fn a_card_an_agent_gave_back_and_the_person_put_in_the_backlog_is_theirs() {
+    for way in ["next = \"take\"", "next = \"take\"\ngiven_back = \"give\""] {
+        let mut t = Table::new(true, &(give("give", "d", "wait") + &wait("wait", way)));
+        t.drive();
+        t.rt.move_to(FlowState::Stopped);
+        t.says_no("a", "t-1");
+        t.put_aside();
+        t.since();
+        t.start_again();
+        t.drive();
+        let theirs = (TaskStatus::Open, 0, "cannot".to_string());
+        assert_eq!((t.card("t-1"), t.at()), (theirs, "-".into()), "{:?}", t.did);
+        assert!(
+            t.did.iter().any(|d| d.ends_with("task_gone")),
+            "{:?}",
+            t.did
+        );
+    }
+}
+
+/// The same with no Stop: the agent says no while its check is out, and the person moves the card before the check fails.
+#[test]
+fn a_card_put_in_the_backlog_while_a_check_is_out_is_theirs() {
+    let steps = give("give", "d", "tests")
+        + &step("tests", "check", "argv = [\"true\"]\nnext = \"result\"")
+        + &step(
+            "result",
+            "branch",
+            "if_true = \"take\"\nif_false = \"give\"",
+        );
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.says_no("a", "t-1");
+    t.put_aside();
+    t.answer(false);
+    t.drive();
+    assert_eq!((t.holder("t-1"), t.card("t-1").1), (None, 0), "{:?}", t.did);
+    assert_eq!(t.at(), "-");
+}
+
+/// t-17210 (D): a move the board refused, as the card is in Review, moves nothing once the person returned the card and started the flow.
+#[test]
+fn a_refused_move_leaves_a_returned_card_in_the_backlog() {
+    let steps = give("give", "d", "wait")
+        + &wait("wait", "next = \"move\"")
+        + &step("move", "move", "column = \"todo\"\nnext = \"take\"");
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    // Reported and returned while the flow stood, so that the run is still before its move.
+    t.rt.move_to(FlowState::Stopped);
+    t.report("a", "t-1");
+    t.decide("t-1", false);
+    t.since();
+    t.start_again();
+    t.drive();
+    let theirs = (TaskStatus::Open, 0, String::new());
+    assert_eq!((t.card("t-1"), t.at()), (theirs, "-".into()), "{:?}", t.did);
+    assert!(t.did.iter().any(|d| d.ends_with("returned")), "{:?}", t.did);
+}
+
+mod all_flows;

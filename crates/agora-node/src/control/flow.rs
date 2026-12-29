@@ -5392,6 +5392,54 @@ next = "take"
         assert_eq!(gives.prompts.lock().unwrap().len(), 2);
     }
 
+    /// t-17210: the agent gave the card back with a reason while the flow stood, and the person put it in the Backlog: enabled again, the
+    /// flow gives it to nobody, also along a way drawn for a card given back, and does not block it.
+    #[test]
+    fn a_card_given_back_with_a_reason_is_the_persons_in_the_backlog() {
+        let drawn = REVIEWED.replacen(
+            "for = \"reported\"\nnext = \"give-reviewer\"\n",
+            "for = \"reported\"\nnext = \"give-reviewer\"\ngiven_back = \"give-developer\"\n",
+            1,
+        );
+        for flow in [REVIEWED, &drawn] {
+            let (n, gives) = reviewing_on(led("flow-reason-backlog"), reviewer_a(), flow);
+            let now = crate::grants::now_ms();
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            n.mesh.drive_flows(now, &mut cache);
+            assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+            let on = n.mesh.flow_info(P).unwrap();
+            info(&n, stop(&on.flow_sha256)).unwrap();
+            n.mesh
+                .board_change_for_test(P, |m| m.give_back(&AgentId::new("b"), &task, "cannot"))
+                .unwrap();
+            let aside = v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                task_id: task.clone(),
+                stage: Some(0),
+                ..Default::default()
+            });
+            n.mesh.edit_own_board(P, aside, now + 500).unwrap();
+            let again = signed(
+                &n.owner,
+                "dev-1",
+                flow.into(),
+                vec![role("developer", v1::TeamRole::Developer), reviewer_a()],
+                3,
+                |s| s.name = "reviewed".into(),
+            );
+            info(&n, again).unwrap();
+            for at in 1..4 {
+                n.mesh.drive_flows(now + at * 1000, &mut cache);
+            }
+            let row = task_of(&n, &task);
+            let fields = row.fields.unwrap();
+            assert_eq!((row.owner, fields.stage), (None, 0));
+            assert_eq!(fields.release_reason, "cannot", "not blocked by the flow");
+            assert!(stored_flow(&n)["task"].is_null(), "no flow has it");
+            assert_eq!(gives.prompts.lock().unwrap().len(), 1);
+        }
+    }
+
     /// t-15675 (E17): the person returns the work while the flow waits for a free reviewer. The work never goes to the reviewer as a
     /// task to do; its run ends and the card, in the Backlog (t-17069), goes to the developer once the person puts it in To do.
     #[test]

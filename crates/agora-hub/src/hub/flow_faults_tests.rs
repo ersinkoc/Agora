@@ -3537,6 +3537,46 @@ fn a_card_the_person_returns_or_takes_back_waits_in_the_backlog() {
     }
 }
 
+/// t-17210: the agent gave the card back with a reason while the flow stood, and the person put it in the Backlog: started again, the flow
+/// gives it to nobody, also along a way drawn for a card given back, and does not block it.
+#[test]
+fn a_card_given_back_with_a_reason_is_the_persons_in_the_backlog() {
+    for back in ["", "given_back = \"give\"\n"] {
+        let rest = format!("{HOLD}take\"\n{back}");
+        let mut s = Stand::new(&format!("reason-{}", back.len()), &rest, D2, true);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), card);
+        s.drive(1_000);
+        let sha256 = s.run().sha256;
+        stop(&s, &sha256);
+        let no = format!(r#"{{"task_id":"{card}","reason":"cannot"}}"#);
+        assert!(done(&s.call("n2", "d2", "task_release", &no)));
+        let aside = v::board_edit::Edit::Change(v::BoardTaskChange {
+            task_id: card.clone(),
+            stage: Some(0),
+            ..Default::default()
+        });
+        board_edit(&s, aside);
+        s.now += 100_000;
+        s.enable().unwrap();
+        for at in 0..4 {
+            s.drive(at * 1_000);
+        }
+        assert!(s.sent().0.is_empty(), "{back}: nobody is given it");
+        assert!(s.run().task.is_none(), "{back}");
+        let row = s.hub.boards.board_task("p", &card).unwrap();
+        let fields = row.fields.unwrap();
+        assert_eq!(
+            (row.status, fields.stage, fields.release_reason.as_str()),
+            (TaskStatus::Open, 0, "cannot"),
+            "{back}"
+        );
+        s.end();
+    }
+}
+
 /// t-17069: the agent's report came first, so the person's take-back of that moment is refused and the flow goes on with the report.
 #[test]
 fn a_take_back_after_the_report_is_refused() {
