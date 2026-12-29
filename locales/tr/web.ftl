@@ -4255,7 +4255,7 @@ board-batch-confirm-title = { $count } görev kabul edilsin mi?
 board-batch-confirm-body = Her rapor, seçtiğiniz andaki haliyle kabul edilir. O zamandan beri değişen bir rapor kabul edilmez, atlanır.
 board-batch-note-done = Bu { $count } görev Bitti'ye geçer.
 board-batch-note-waits = Bunlara dayanan görevler de ardından kabul edilebilir.
-board-batch-note-quiet = Ajanlara istem gitmez.
+board-batch-note-quiet = Akış yoksa ajanlara yeni görev mesajı gitmez. Bir akış işi yeniden verebilir; karar vermeden önce notlarını okuyun.
 board-batch-keep = Seçmeye devam et
 board-batch-go = { $count } görevi kabul et
 board-batch-running = Kabul ediliyor… { $done } / { $total }
@@ -4277,9 +4277,13 @@ board-batch-why-unsent = Gönderilmedi: siz önce durdurdunuz.
 board-batch-close = Kapat
 # t-11729: seçilen raporlar birlikte geri gönderilir, her biri Bekleyenlere; kartın kendi "Bekleyenlere geri gönder" düğmesi gibi.
 board-batch-return = { $count } görevi geri gönder…
-board-batch-return-confirm-title = { $count } görev Bekleyenlere geri gönderilsin mi?
+board-batch-return-confirm-title = { $count } görev düzeltilmek üzere geri gönderilsin mi?
 board-batch-return-confirm-body = Her rapor, seçtiğiniz andaki haliyle geri gönderilir. O zamandan beri değişen bir rapor geri gönderilmez, atlanır.
-board-batch-return-note-done = Bu { $count } görev Bekleyenlere döner.
+board-batch-return-note-done =
+    { $count ->
+        [one] Bu görev normalde Bekleyenler’e döner. Bir akışın dönüş kuralı onu taşıyabilir ya da yeniden verebilir.
+       *[other] Bu { $count } görev normalde Bekleyenler’e döner. Bir akışın dönüş kuralı onları taşıyabilir ya da yeniden verebilir.
+    }
 board-batch-return-go = { $count } görevi geri gönder
 board-batch-return-running = Geri gönderiliyor… { $done } / { $total }
 board-batch-return-running-body = Bunu kapatabilirsiniz; kalanlar sürer. Durdur, geri gönderilmiş olanları korur.
@@ -4287,7 +4291,7 @@ board-batch-return-row-done = Geri gönderildi
 board-batch-return-row-not = Geri gönderilmedi
 board-batch-return-result-title = { $total } görevin { $done } tanesi geri gönderildi
 board-batch-return-result-body = { $count } tanesi geri gönderilmedi ve seçili kaldı.
-board-batch-return-result-all = Hepsi Bekleyenlere döndü.
+board-batch-return-result-all = Hepsi düzeltilmek üzere geri gönderildi.
 
 # Canlı 3B ofis
 office-view = 3B

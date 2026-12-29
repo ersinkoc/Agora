@@ -216,7 +216,8 @@ given again. A task that depends on one in Review can start (its card says "Wait
 its Accept stays readable and says "Accept t-N first" (ADR-0195). The terminal client's board has the same Review
 column on a Review-enabled board (without it a pending report stays in Doing): `r` (or Enter) on a Review card reads the report in a
 box (the agent's summary as plain lines, at most 40, and up to 20 references), where the owner presses `a` to accept it into Done or
-`x` to return it to Backlog, each a key pressed after the report is on screen. Its cards also show a child's parent task and a
+`x` to return it for changes, each a key pressed after the report is on screen. For work in a flow the key line says **return for changes**;
+otherwise it says **return to Backlog**. A flow may follow its own return rule. Its cards also show a child's parent task and a
 parent's accepted subtasks, and under the columns the files the project's agents hold (M8.9). The owner's settings are there too:
 `m` on a Backlog card offers it to idle agents or stops offering it (ADR-0131), and `S` opens the board's settings in a box (where
 accepted tasks are posted, whether whoever gave a task hears it was accepted, whether idle agents take marked tasks and from which
@@ -231,8 +232,9 @@ added. Once one is selected, a bar under the columns says how many, with **Accep
 head's **Choose several** turned the boxes on, a click on the card chose it, **Choose all** took every waiting report whatever the filter,
 and Return was one card at a time.) Accept lists the selected reports, each readable in
 place, and says what follows (they move to Done, tasks that build on them can be accepted after them, agents get no prompt) before
-**Accept N tasks**. **Return N…** asks the same way (they go back to Backlog, agents get no prompt) and sends a card's own Return to
-Backlog for each. The window then sends the same decision a card's own Accept sends, one card at a time, each at the report the card had
+**Accept N tasks**. **Return N…** asks the same way and sends each card's own Return decision. Returned work normally waits in Backlog,
+but a flow's return rule may give it to an agent again. Read the flow notes on each report before confirming. The window sends each
+decision one card at a time, each at the report the card had
 when it was chosen:
 a report that changed since then is not accepted unread (it is skipped, or its board refuses it as stale). The dialog counts the run,
 and **Stop** keeps what is already accepted; closing it leaves the run going, with its count in the bar. The result says how many were

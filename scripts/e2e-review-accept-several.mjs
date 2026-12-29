@@ -192,12 +192,12 @@ try {
   await bar.locator('[data-review-batch="return"]').click();
   const back = page.locator('[data-review-batch-dialog="confirm"]');
   await back.waitFor();
-  check(/Return 1 task to Backlog\?/.test(await back.innerText()), 'Return 1 asks first');
+  check(/Return 1 task for changes\?/.test(await back.innerText()), 'Return 1 asks first');
   await checkA11y(page, { include: '[data-review-batch-dialog="confirm"]', label: 'Return several: the confirm', themes: ['dark', 'light'] });
   await back.locator('[data-review-batch="go"]').click();
   const returned = page.locator('[data-review-batch-dialog="result"]');
   await returned.waitFor({ timeout: 30000 });
-  check(/All of them are back in Backlog/.test(flat(await returned.innerText())), `the result says it is back in Backlog (${flat(await returned.innerText())})`);
+  check(/All of them were returned for changes/.test(flat(await returned.innerText())), `the result says what happened (${flat(await returned.innerText())})`);
   check(!!await until(async () => (await task(ids[1]))?.status === 'open'), 'the middle task is open again, in Backlog');
   await returned.locator('[data-review-batch="close"]').click();
   await returned.waitFor({ state: 'detached' });

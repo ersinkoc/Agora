@@ -4502,7 +4502,7 @@ board-batch-note-done =
        *[other] These { $count } tasks move to Done.
     }
 board-batch-note-waits = Tasks that build on them can be accepted after them.
-board-batch-note-quiet = Agents get no prompt.
+board-batch-note-quiet = Without a flow, agents get no new task prompt. A flow may still assign work again; read its notes before deciding.
 board-batch-keep = Keep selecting
 board-batch-go =
     { $count ->
@@ -4530,7 +4530,7 @@ board-batch-why-blocked = It builds on a task that is not accepted yet.
 board-batch-why-failed = It could not be saved. Try again.
 board-batch-why-unsent = Not sent: you stopped before it.
 board-batch-close = Close
-# t-11729: the selected reports returned together, each to Backlog, as a card's own Return to Backlog does.
+# t-11729: selected reports returned together using each card's Return decision; a flow's return rule still applies.
 board-batch-return =
     { $count ->
         [one] Return 1…
@@ -4538,14 +4538,14 @@ board-batch-return =
     }
 board-batch-return-confirm-title =
     { $count ->
-        [one] Return 1 task to Backlog?
-       *[other] Return { $count } tasks to Backlog?
+        [one] Return 1 task for changes?
+       *[other] Return { $count } tasks for changes?
     }
 board-batch-return-confirm-body = Each report is returned as it was when you selected it. A report that changed since then is skipped, not returned.
 board-batch-return-note-done =
     { $count ->
-        [one] This task goes back to Backlog.
-       *[other] These { $count } tasks go back to Backlog.
+        [one] This task normally returns to Backlog. A flow’s return rule may move or reassign it.
+       *[other] These { $count } tasks normally return to Backlog. A flow’s return rule may move or reassign them.
     }
 board-batch-return-go =
     { $count ->
@@ -4562,7 +4562,7 @@ board-batch-return-result-body =
         [one] 1 was not returned and stays selected.
        *[other] { $count } were not returned and stay selected.
     }
-board-batch-return-result-all = All of them are back in Backlog.
+board-batch-return-result-all = All of them were returned for changes.
 
 # Live 3D office
 office-view = 3D

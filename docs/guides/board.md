@@ -9,7 +9,7 @@ Choose **Projects** in the window's navigation, choose your project in the list 
 If the project is missing, [start an agent](add-an-agent.md) in its folder, then check **Projects** again.
 
 - **Backlog** holds open tasks. Use **To do** to mark what should come next.
-- **Doing** shows work an agent has taken. **Blocked** shows tasks waiting for another task to finish.
+- **Doing** shows work an agent has taken. **Blocked** shows work that cannot continue yet, including tasks waiting for another task.
 - **Review**, when enabled, holds reports waiting for a decision. **Done** holds finished tasks.
 
 Filter and order tasks in the line above the columns. The first choice of **Order** is **Added**

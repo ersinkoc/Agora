@@ -8,6 +8,10 @@ In **Agents**, open **View** to choose **Line**, **Card**, **Detailed**, **Tiles
 In **Line** or **Card**, turn on **Working agents in detail** to show more information for agents at work.
 In **Table**, select a column heading to sort by it. Select it again to reverse the order.
 
+For a list with groups, the same **View** menu has **Group titles**: **Off**, **Tint**, **Card**, **Solid** and **Line**.
+**Colours and more…** opens the choices for each grouping and the colours of agent kinds and states. These controls are in **View**,
+rather than in **Card designs**.
+
 For the Agents list, open **Settings → Appearance** and select **Choose a design** under **Agent card designs**, or search for **Agent card designs** in the command palette.
 Search by a field such as **Git branch** or **Session title**, or filter by line count. Pin frequent designs to the top.
 **Compare** shows two designs with the same sample or live agent. Pick a width and check which fields only one design includes.
