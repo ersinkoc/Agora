@@ -55,7 +55,7 @@ export const laneLook = (lane: Lane): { tone: Tone; icon: IconName } => lane.by 
   : lane.by === 'machine' ? { tone: 'plain', icon: 'monitor' }
   : lane.agent || lane.unseen ? { tone: lane.unseen ? 'plain' : 'working', icon: 'terminal' } : { tone: 'plain', icon: 'stack' };
 export const laneName = (lane: Lane): string => lane.by === 'column' ? t(`board-col-${lane.column}`)
-  : lane.by === 'machine' ? lane.machine.name || t('board-lane-no-machine') : lane.agent || t(lane.unseen ? 'board-lane-unseen' : 'board-lane-nobody');
+  : lane.by === 'machine' ? lane.machine.name || t(lane.unseen ? 'board-lane-unseen-machine' : 'board-lane-no-machine') : lane.agent || t(lane.unseen ? 'board-lane-unseen' : 'board-lane-nobody');
 
 export function LaneHead({ lane, id, colours, onAdd, action, onFold }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour>; onAdd?: (trigger: HTMLElement) => void; /** t-10701: the Review column's Choose several. */ action?: ReactNode; /** t-11729: folds the lane to a strip. */ onFold?: () => void }) {
   const look = laneLook(lane);

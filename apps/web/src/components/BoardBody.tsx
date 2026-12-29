@@ -325,7 +325,7 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, order
             const look = laneLook(lane);
             return <section key={lane.id} aria-label={visible(laneName(lane))} data-lane-frame="" data-folded=""
               data-column={lane.by === 'column' ? lane.column : undefined}
-              data-lane={lane.by === 'agent' ? lane.agent || (lane.unseen ? '?' : '-') : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
+              data-lane={lane.by === 'agent' ? lane.agent || (lane.unseen ? '?' : '-') : lane.by === 'machine' ? lane.machine.id || (lane.unseen ? '?' : '-') : undefined}
               style={laneStyle(true, undefined)} className={`kit-tone-${look.tone} flex min-h-0 flex-col rounded-m border border-edge ${dropping}`}>
               <FoldedLane name={visible(laneName(lane))} count={lane.total} icon={look.icon} tone={look.tone} onUnfold={() => setLanePref(lane.id, { ...pref, fold: false })} />
             </section>;
@@ -334,7 +334,7 @@ export function BoardColumns({ board, onNavigate, queryKey, ownAdd, tools, order
             <section key={lane.id} aria-labelledby={tabLane ? tabId(lane) : headId} role={tabLane ? 'tabpanel' : undefined} id={tabLane ? panelId : undefined}
               onKeyDown={lane === reviewLane ? batch.onKeyDown : undefined}
               data-column={lane.by === 'column' ? lane.column : undefined} data-lane-frame={tabLane || !framed ? undefined : ''}
-              data-lane={lane.by === 'agent' ? lane.agent || (lane.unseen ? '?' : '-') : lane.by === 'machine' ? lane.machine.id || '-' : undefined}
+              data-lane={lane.by === 'agent' ? lane.agent || (lane.unseen ? '?' : '-') : lane.by === 'machine' ? lane.machine.id || (lane.unseen ? '?' : '-') : undefined}
               style={tabLane || !framed ? undefined : laneStyle(false, pref?.width)}
               className={`kit-tone-${laneLook(lane).tone} flex min-h-0 ${tabLane ? 'min-w-0' : 'relative min-w-[var(--board-column-min)]'} flex-col gap-2 rounded-m border border-edge p-2 ${!tabLane && !framed ? 'flex-[1_0_16rem]' : ''} ${dropping}`}>
               {!tabLane && <LaneHead lane={lane} id={headId} colours={colours} onAdd={lane.by === 'column' && lane.column === 'todo' ? addTodo : undefined}

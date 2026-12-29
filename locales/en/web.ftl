@@ -4763,7 +4763,6 @@ ready-problem-setting = A model or effort can hold letters, digits and . _ : / @
 ready-save = Save
 ready-cancel = Cancel
 board-lane-nobody = Unassigned
-board-lane-unseen = An agent you cannot see
 board-filter-label = Filter tasks
 board-filter-placeholder = Filter by number, title, agent or machine
 board-filter-agent = Agents
@@ -4809,6 +4808,8 @@ board-group-column = Stage
 board-group-agent = Agent
 board-group-machine = Machine
 board-lane-no-machine = No machine yet
+board-lane-unseen = An agent you cannot see
+board-lane-unseen-machine = A machine you cannot see
 # t-11729: a column's width and its fold, remembered on this device.
 board-lane-width = Width of { $name }
 board-lane-width-hint = Drag to widen or narrow. Double-click for the usual width.

@@ -4487,7 +4487,6 @@ ready-problem-setting = Model ya da efor yalnızca harf, rakam ve . _ : / @ + - 
 ready-save = Kaydet
 ready-cancel = Vazgeç
 board-lane-nobody = Atanmamış
-board-lane-unseen = Göremediğiniz bir ajan
 board-filter-label = Görevleri süz
 board-filter-placeholder = Numaraya, başlığa, ajana veya makineye göre süzün
 board-filter-agent = Ajanlar
@@ -4518,6 +4517,8 @@ board-group-column = Aşama
 board-group-agent = Ajan
 board-group-machine = Makine
 board-lane-no-machine = Henüz makine yok
+board-lane-unseen = Göremediğiniz bir ajan
+board-lane-unseen-machine = Göremediğiniz bir makine
 # t-11729: bir sütunun genişliği ve katlanması, bu cihazda hatırlanır.
 board-lane-width = { $name } genişliği
 board-lane-width-hint = Genişletmek ya da daraltmak için sürükleyin. Olağan genişlik için çift tıklayın.

@@ -142,7 +142,7 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   task count. **Clear the filter** restores the whole board from the no-matches state. Sort by **Added**, **Newest** or **A–Z**.
   Group by **Column**, **Agent**, or **Machine** on a project with more than one machine. Cards in agent and machine lanes also
   show their status. By agent, cards nobody holds are under **Unassigned**, and cards held by an agent this person is not shown
-  (ADR-0049 Amendment B) are under **An agent you cannot see**, never with its name. These choices apply to the current project in this window. **Newest** uses the order the window learnt of the tasks.
+  (ADR-0049 Amendment B) are under **An agent you cannot see**, by machine under **A machine you cannot see** unless the machine is shown, never with a name. These choices apply to the current project in this window. **Newest** uses the order the window learnt of the tasks.
   In the window shell (t-4304, t-4357) the order, the grouping and the agent, machine, role, label and priority filters are the Board's
   second area's **Show** group (folded at first, its head counting the filters in force; open or folded is kept in this browser),
   **Add task** is the second area's head, and the main bar keeps only the search. They hold for the shown board while it stays shown,

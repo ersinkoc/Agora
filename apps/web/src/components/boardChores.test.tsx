@@ -169,8 +169,9 @@ describe('the board\'s tools', () => {
     const lanes = lanesOf(tasks, { ...ALL_TASKS, group: 'agent' });
     expect(lanes.map((l) => [l.id, laneName(l), l.cards.map((c) => c.id)])).toEqual([
       ['agent:', 'Unassigned', ['a', 'd']], ['agent-unseen', 'An agent you cannot see', ['b', 'c']]]);
+    expect(lanesOf(tasks, { ...ALL_TASKS, group: 'machine' }).map((l) => [l.id, laneName(l), l.cards.map((c) => c.id)])).toEqual([
+      ['machine:', 'No machine yet', ['a', 'd']], ['machine-unseen', 'A machine you cannot see', ['b', 'c']]]);
     expect(filterChoices(tasks, ALL_TASKS, 'agent')).toEqual([]);
-    expect(lanesOf(tasks, { ...ALL_TASKS, group: 'machine' })).toHaveLength(1);
   });
 
   it('groups by agent with a lane per agent, each card saying its column', () => {

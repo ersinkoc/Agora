@@ -120,7 +120,9 @@ export function filterChoices(tasks: readonly BoardCard[], q: BoardQuery, by: Gr
 
 /** A lane has its own count and page, whether it groups by status, agent or machine. */
 export type Lane = { id: string; total: number; cards: BoardCard[] } & (
-  { by: 'column'; column: ColumnId } | { by: 'agent'; agent: string; /** Held by an agent this person is not shown (ADR-0049 Amendment B): never its name. */ unseen?: boolean } | { by: 'machine'; machine: BoardIdentity }
+  { by: 'column'; column: ColumnId } | (
+    { by: 'agent'; agent: string } | { by: 'machine'; machine: BoardIdentity }
+  ) & { /** Held by an agent this person is not shown (ADR-0049 Amendment B): neither its name nor its machine's. */ unseen?: boolean }
 );
 
 export function lanesOf(tasks: readonly BoardCard[], q: BoardQuery, shown: Readonly<Record<string, number>> = {}, review = false, revealId?: string, todo = false): Lane[] {
@@ -134,13 +136,13 @@ export function lanesOf(tasks: readonly BoardCard[], q: BoardQuery, shown: Reado
   const by = new Map<string, { group: BoardIdentity; unseen: boolean; tasks: BoardCard[] }>();
   for (const task of list) {
     const group = identity(task, q.group);
-    const unseen = q.group === 'agent' && !group.id && !!task.ownerHidden;
-    const id = unseen ? 'agent-unseen' : `${q.group}:${group.id}`;
+    const unseen = !group.id && !!task.ownerHidden;
+    const id = unseen ? `${q.group}-unseen` : `${q.group}:${group.id}`;
     const lane = by.get(id);
     if (lane) lane.tasks.push(task); else by.set(id, { group, unseen, tasks: [task] });
   }
   return [...by].sort(([, a], [, b]) => compareNames(a.group, b.group) || Number(a.unseen) - Number(b.unseen)).map(([id, { group, unseen, tasks }]) => {
-    const common = { id, total: tasks.length, cards: pageOf(tasks, shown[id], revealId) };
-    return q.group === 'agent' ? { ...common, by: 'agent', agent: group.name, ...(unseen ? { unseen } : {}) } : { ...common, by: 'machine', machine: group };
+    const common = { id, total: tasks.length, cards: pageOf(tasks, shown[id], revealId), ...(unseen ? { unseen } : {}) };
+    return q.group === 'agent' ? { ...common, by: 'agent', agent: group.name } : { ...common, by: 'machine', machine: group };
   });
 }
