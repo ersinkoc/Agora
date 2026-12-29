@@ -321,6 +321,7 @@ pub(super) fn begin_send(
     id: &AgentId,
     next: Next,
     sent: &SentResults,
+    wake: Option<Arc<crate::wake::SuperviseWake>>,
     events: &mut Vec<SupervisorEvent>,
 ) {
     let (next, generation) = next;
@@ -334,16 +335,23 @@ pub(super) fn begin_send(
         .as_ref()
         .filter(|_| e.running)
         .map(Adapter::caller);
-    let push = |results: &SentResults, outcome: SendOutcome| {
-        results.lock().unwrap_or_else(|e| e.into_inner()).push((
-            id.clone(),
-            next.tag,
-            outcome,
-            generation,
-        ));
+    let push = |results: &SentResults,
+                wake: Option<&Arc<crate::wake::SuperviseWake>>,
+                outcome: SendOutcome| {
+        {
+            results.lock().unwrap_or_else(|e| e.into_inner()).push((
+                id.clone(),
+                next.tag,
+                outcome,
+                generation,
+            ));
+        }
+        if let Some(w) = wake {
+            w.notify();
+        }
     };
     let Some(caller) = caller else {
-        return push(sent, SendOutcome::NotSent);
+        return push(sent, wake.as_ref(), SendOutcome::NotSent);
     };
     let call = AdapterCall {
         caller,
@@ -358,7 +366,7 @@ pub(super) fn begin_send(
         epoch: e.rich.epoch,
         refusal: Arc::clone(&e.refusal),
     };
-    let (results, agent, tag) = (Arc::clone(sent), id.clone(), next.tag);
+    let (results, wake_bg, agent, tag) = (Arc::clone(sent), wake.clone(), id.clone(), next.tag);
     let spawned = std::thread::Builder::new()
         .name("agora-queued-prompt".into())
         .spawn(move || {
@@ -378,13 +386,18 @@ pub(super) fn begin_send(
                     }
                 }
             };
-            results
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push((agent, tag, outcome, generation));
+            {
+                results
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push((agent, tag, outcome, generation));
+            }
+            if let Some(w) = wake_bg {
+                w.notify();
+            }
         });
     if spawned.is_err() {
-        push(sent, SendOutcome::NotSent);
+        push(sent, wake.as_ref(), SendOutcome::NotSent);
     }
 }
 

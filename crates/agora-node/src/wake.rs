@@ -3,7 +3,7 @@
 //! `notify` never blocks, never locks, and never panics: it sets one atomic flag and unparks the registered supervision thread.
 //! A burst of wakes (for example many processes exiting at once) coalesces into at most one extra pass, spaced by at least
 //! [`MIN_WAKE_GAP`] after a pass started by a previous wake, so a burst cannot turn into a spin loop.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -14,6 +14,8 @@ pub const MIN_WAKE_GAP: Duration = Duration::from_millis(10);
 #[derive(Default)]
 pub(crate) struct SuperviseWake {
     pending: AtomicBool,
+    pending_paced: AtomicBool,
+    passes: AtomicU64,
     thread: OnceLock<Thread>,
 }
 
@@ -27,7 +29,8 @@ impl SuperviseWake {
         let _ = self.thread.set(thread);
     }
 
-    /// Request another supervision pass. Wait-free: never blocks, never locks, never panics.
+    /// Request another supervision pass (urgent: exits, starts, hooks, dispatches, approvals).
+    /// Wait-free: never blocks, never locks, never panics. Coalesced with [`MIN_WAKE_GAP`].
     pub(crate) fn notify(&self) {
         self.pending.store(true, Ordering::Release);
         if let Some(t) = self.thread.get() {
@@ -35,36 +38,80 @@ impl SuperviseWake {
         }
     }
 
-    /// Wait up to `timeout` for a [`Self::notify`].
+    /// Request a paced supervision pass (for streaming adapter events, t-16620 M4).
+    /// Wakes at once when the last pass began `tick` or longer ago; otherwise waits for the rest of `tick`,
+    /// so an idle agent answers immediately while a streaming agent never drives the loop past 1/tick.
+    pub(crate) fn notify_paced(&self) {
+        if !self.pending_paced.swap(true, Ordering::AcqRel) {
+            if let Some(t) = self.thread.get() {
+                t.unpark();
+            }
+        }
+    }
+
+    /// Number of waits that returned (either woken or timed out), for measuring wakeup counts.
+    pub(crate) fn passes(&self) -> u64 {
+        self.passes.load(Ordering::Relaxed)
+    }
+
+    /// Wait up to `timeout` for a [`Self::notify`] or [`Self::notify_paced`].
     ///
     /// Returns `true` when woken by a signal (and updates `last_wake_pass`), or `false` when `timeout` elapsed.
-    /// After a pass started by a wake, the next wake-begun pass starts at least `min_gap` later so bursts coalesce.
+    /// Urgent wakes ([`Self::notify`]) respect `min_gap` (`MIN_WAKE_GAP`).
+    /// Paced wakes ([`Self::notify_paced`]) respect `pace_gap` (100 ms `TICK`), so idle agents respond at once
+    /// while streaming adapters never drive the loop faster than `1 / pace_gap`.
     pub(crate) fn wait_timeout_gap(
         &self,
         timeout: Duration,
         min_gap: Duration,
         last_wake_pass: &mut Option<Instant>,
     ) -> bool {
+        self.wait_timeout_paced(timeout, min_gap, Duration::from_millis(100), last_wake_pass)
+    }
+
+    pub(crate) fn wait_timeout_paced(
+        &self,
+        timeout: Duration,
+        min_gap: Duration,
+        pace_gap: Duration,
+        last_wake_pass: &mut Option<Instant>,
+    ) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
-            if self.pending.load(Ordering::Acquire) {
+            let urgent = self.pending.load(Ordering::Acquire);
+            let paced = !urgent && self.pending_paced.load(Ordering::Acquire);
+            if urgent || paced {
+                let gap = if urgent { min_gap } else { pace_gap };
                 if let Some(last) = *last_wake_pass {
-                    let wait = min_gap.saturating_sub(last.elapsed());
+                    let wait = gap.saturating_sub(last.elapsed());
                     if !wait.is_zero() {
-                        let stop = Instant::now()
-                            + wait.min(deadline.saturating_duration_since(Instant::now()));
+                        let now = Instant::now();
+                        if now >= deadline {
+                            self.passes.fetch_add(1, Ordering::Relaxed);
+                            return false;
+                        }
+                        let stop = now + wait.min(deadline.saturating_duration_since(now));
+                        // Wake early if an urgent notify arrives while sleeping for a paced gap.
                         while Instant::now() < stop {
+                            if !urgent && self.pending.load(Ordering::Acquire) {
+                                break;
+                            }
                             thread::park_timeout(stop.saturating_duration_since(Instant::now()));
                         }
+                        continue;
                     }
                 }
-                if self.pending.swap(false, Ordering::AcqRel) {
+                let took_urgent = self.pending.swap(false, Ordering::AcqRel);
+                let took_paced = self.pending_paced.swap(false, Ordering::AcqRel);
+                if took_urgent || took_paced {
                     *last_wake_pass = Some(Instant::now());
+                    self.passes.fetch_add(1, Ordering::Relaxed);
                     return true;
                 }
             }
             let now = Instant::now();
             if now >= deadline {
+                self.passes.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
             thread::park_timeout(deadline.saturating_duration_since(now));
@@ -81,6 +128,7 @@ impl SuperviseWake {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use std::sync::Arc;

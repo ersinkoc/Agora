@@ -959,7 +959,8 @@ impl ChatBoard {
 
     /// ADR-0090: sends the changes of entries that were held back to keep to one version per [`COALESCE_MS`], once that time is
     /// over. Called by the node's tick; an entry whose last change is final was never held back.
-    pub fn flush_due(&self, now_ms: u64) {
+    /// Returns whether any entry is still held back (under the same lock, t-16620 v3).
+    pub fn flush_due(&self, now_ms: u64) -> bool {
         // Audit of #1157: the values are read again at most once a second here too (the node's tick, before the board's lock), so the
         // live path follows a change even without the writer thread.
         if let Some(store) = &self.store {
@@ -997,6 +998,8 @@ impl ChatBoard {
                 }
             }
         }
+        g.values()
+            .any(|t| !t.dirty.is_empty() || !t.live.unsent.is_empty())
     }
 
     /// ADR-0090, #908: the queued prompt of this entry became the turn and is being sent at `sent_ms` (wall clock). An entry's

@@ -1023,6 +1023,9 @@ impl Node {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .set_exit_wake(Arc::clone(&supervise_wake));
+        mesh.dispatches().set_wake(Arc::clone(&supervise_wake));
+        approvals.set_wake(Arc::clone(&supervise_wake));
+        events.set_wake(Arc::clone(&supervise_wake));
         // ADR-0170 (t-5861): this machine's start grants, read back and checked again (fail-closed: a file that does not read drops
         // them all), and the plan readings a granted start is held to.
         let start_grants = {
@@ -2355,7 +2358,7 @@ impl Node {
                         shared_tick.tick(Instant::now());
                         ev.record_bodies(shared_tick.take_events());
                         // ADR-0090: versions of chat entries held back to keep to one per 150 ms go out once they are due.
-                        chat.flush_due(now_ms());
+                        let chat_held = chat.flush_due(now_ms());
                         if let Some(s) = &sign_ins_tick {
                             s.expire_due(now_ms());
                         }
@@ -2775,10 +2778,39 @@ impl Node {
                         // at all while jobs are off.
                         jobs_runner.tick();
                         ledger_tick.tick(now_ms());
-                        ev.write_waiting();
+                        let events_waiting = ev.write_waiting();
                         ev.flush_usage();
                         ev.flush_host_values();
-                        wake_tick.wait_timeout(TICK, &mut last_wake_pass);
+                        let has_working = views
+                            .iter()
+                            .any(|v| v.running && v.state == agora_core::AgentState::Working);
+                        let busy = has_working
+                            || chat_held
+                            || !mesh.dispatches().is_empty()
+                            || approvals.pending_count() > 0
+                            || hook_asks_tick.open_count() > 0
+                            || host_asks_tick.open_count() > 0
+                            || events_waiting
+                            || restarting.has_pending();
+                        let now_w = Instant::now();
+                        let mut max_wait = if busy {
+                            TICK
+                        } else {
+                            Duration::from_millis(250)
+                        };
+                        max_wait = max_wait
+                            .min(NOTICE_LOOK_EVERY.saturating_sub(notices_looked.elapsed()))
+                            .min(TEAM_SWEEP_EVERY.saturating_sub(teams_swept.elapsed()))
+                            .min(OVERDUE_LOOK_EVERY.saturating_sub(overdue_looked.elapsed()));
+                        if let Some(last_grant) = start_grants_looked {
+                            max_wait = max_wait
+                                .min(Duration::from_secs(10).saturating_sub(last_grant.elapsed()));
+                        }
+                        let wait = sup
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .next_wait(now_w, max_wait);
+                        wake_tick.wait_timeout(wait, &mut last_wake_pass);
                     }
                     // F519060: a clean stop keeps what was read with everything gathered logged, so its next start counts nothing again.
                     let _ = crate::usage_files::keep(&ev, &usage, &kept_path, &|a| {
@@ -3149,6 +3181,7 @@ impl Node {
     /// while it stops the node, so the loop cannot take what is waiting before the stop does.
     pub fn begin_stop(&self) {
         self.stop.store(true, Ordering::Release);
+        self.supervise_wake.notify();
     }
 
     /// t-9709, for a test only: while `on`, the supervision loop takes nothing from the agents and writes nothing for them (no tick),
@@ -3167,6 +3200,7 @@ impl Node {
     #[doc(hidden)]
     pub fn hold_after_list(&self, on: bool) {
         self.list_held.store(u8::from(on), Ordering::Release);
+        self.supervise_wake.notify();
         while on && self.list_held.load(Ordering::Acquire) != 2 {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -3177,6 +3211,11 @@ impl Node {
     #[doc(hidden)]
     pub fn hold_spawn_writes(&self, on: bool) {
         self.spawn_record.hold_writes(on);
+    }
+
+    #[doc(hidden)]
+    pub fn supervise_passes(&self) -> u64 {
+        self.supervise_wake.passes()
     }
 
     pub fn socket(&self) -> Option<&Path> {

@@ -2316,6 +2316,7 @@ pub enum StartupGate {
 }
 
 pub struct Supervisor {
+    supervise_wake: Option<Arc<crate::wake::SuperviseWake>>,
     cfg: SupervisorConfig,
     kinds: BTreeMap<String, KindEntry>,
     agents: BTreeMap<AgentId, Entry>,
@@ -2484,15 +2485,84 @@ pub struct QuotaReport {
 }
 
 impl Supervisor {
-    /// t-16620: register the node's supervision wakeup signal on `Terminals` so every entered terminal wakes the loop on exit.
+    /// t-16620: register the node's supervision wakeup signal on `Terminals` and the supervisor so exits and adapter queues wake the loop.
     pub(crate) fn set_exit_wake(&mut self, wake: Arc<crate::wake::SuperviseWake>) {
-        self.terminals.set_exit_wake(wake);
+        self.terminals.set_exit_wake(Arc::clone(&wake));
+        for e in self.adapters.values() {
+            if let Some(a) = &e.adapter {
+                let w = Arc::clone(&wake);
+                a.set_on_event(Arc::new(move || w.notify_paced()));
+            }
+        }
+        self.supervise_wake = Some(wake);
+    }
+
+    /// t-16620 M2: attach the supervision wakeup callback to an adapter's event queue.
+    pub(super) fn attach_adapter_wake(&self, adapter: &Adapter) {
+        if let Some(wake) = &self.supervise_wake {
+            let w = Arc::clone(wake);
+            adapter.set_on_event(Arc::new(move || w.notify_paced()));
+        }
+    }
+
+    /// t-16620 step 2: earliest time the supervision loop must wake again (capped at `max_wait`).
+    /// Takes `entry.next_check`, `entry.restart_at`, `entry.nudge`, `front_next` (if any shell runs),
+    /// and adapter `restart_at` / `settling` / queued prompts into account.
+    /// Any deadline already due (still waiting on a late holder, scopes, folder check, fork look, or missing kind)
+    /// waits `TICK` (100 ms), and the result has a `MIN_WAKE_GAP` floor so no field can ever spin the loop.
+    pub(crate) fn next_wait(&self, now: Instant, max_wait: Duration) -> Duration {
+        let busy_cap = Duration::from_millis(100);
+        let due_wait = |at: Instant| {
+            let d = at.saturating_duration_since(now);
+            if d.is_zero() {
+                busy_cap
+            } else {
+                d
+            }
+        };
+        let mut wait = max_wait;
+        let mut any_shell = false;
+        for entry in self.agents.values() {
+            if let Some(at) = entry.restart_at {
+                wait = wait.min(due_wait(at));
+            }
+            if entry.nudge.is_some() {
+                wait = wait.min(busy_cap);
+            }
+            if entry.terminal.is_some() {
+                if entry.agent.kind == crate::manifests::SHELL_KIND {
+                    any_shell = true;
+                }
+                wait = wait.min(due_wait(entry.next_check));
+            }
+        }
+        if any_shell {
+            wait = wait.min(due_wait(self.front_next));
+        }
+        for e in self.adapters.values() {
+            if let Some(at) = e.restart_at {
+                wait = wait.min(due_wait(at));
+            }
+            if e.settling.is_some() || e.rich.due.is_some() || !e.rich.queue.is_empty() {
+                wait = wait.min(busy_cap);
+            }
+        }
+        if !self
+            .sent
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_empty()
+        {
+            wait = wait.min(busy_cap);
+        }
+        wait.max(crate::wake::MIN_WAKE_GAP.min(max_wait))
     }
     pub fn new(cfg: SupervisorConfig) -> Self {
         // Whether agents can have scopes of their own is learned off the start path, before the first start.
         agora_platform::prepare_own_scopes();
         let places = Places::new(cfg.node.as_str(), None);
         Self {
+            supervise_wake: None,
             shared_hook: None,
             skills_probe: None,
             cfg,

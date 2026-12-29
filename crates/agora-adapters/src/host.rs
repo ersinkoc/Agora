@@ -457,10 +457,21 @@ pub const START_BYTES: usize = 64 * 1024 * 1024;
 /// What the reader of an adapter's output hands the supervisor (t-570): at most [`EVENT_QUEUE`] events and [`EVENT_QUEUE_BYTES`]. Past
 /// either the reader waits, so it reads no more of the adapter's output: the pipe fills and the adapter blocks on its own writes, as
 /// the bridge does towards an agent. Nothing is dropped. The supervisor's [`Adapter::poll`] empties it.
-#[derive(Default)]
 struct EventQueue {
     inner: Mutex<Queued>,
     changed: std::sync::Condvar,
+    /// Optional wake callback invoked after unlocking when an event is queued (t-16620 M2).
+    on_event: std::sync::OnceLock<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Default for EventQueue {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            changed: std::sync::Condvar::new(),
+            on_event: std::sync::OnceLock::new(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -512,6 +523,10 @@ impl EventQueue {
         q.bytes = q.bytes.saturating_add(size);
         q.items.push_back((event, size));
         self.changed.notify_all();
+        drop(q);
+        if let Some(f) = self.on_event.get() {
+            f();
+        }
         true
     }
 
@@ -520,6 +535,10 @@ impl EventQueue {
         let mut q = self.lock();
         q.items.push_back((event, 0));
         self.changed.notify_all();
+        drop(q);
+        if let Some(f) = self.on_event.get() {
+            f();
+        }
     }
 
     fn pop(q: &mut Queued) -> Option<AdapterEvent> {
@@ -1854,6 +1873,17 @@ impl Adapter {
             timeout,
         )
         .map(drop)
+    }
+
+    /// Registers a callback invoked (outside the queue lock) whenever an event is queued.
+    /// If events are already waiting when registered, invokes `f` immediately once.
+    pub fn set_on_event(&self, f: Arc<dyn Fn() + Send + Sync>) {
+        if self.events.on_event.set(Arc::clone(&f)).is_ok() {
+            let has_items = !self.events.lock().items.is_empty();
+            if has_items {
+                f();
+            }
+        }
     }
 
     /// Everything the adapter said since the last call, oldest first. Never blocks. After [`Self::detach`] or [`Self::let_go`], the end

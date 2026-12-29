@@ -495,6 +495,7 @@ impl Supervisor {
                                 first_awaited(&capabilities, self.skip_permissions, confinement);
                             let mut agent = agent;
                             agent.session = Some(session_id.clone());
+                            self.attach_adapter_wake(&adapter);
                             self.adapters.insert(
                                 id.clone(),
                                 AdapterEntry {

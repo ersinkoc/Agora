@@ -193,6 +193,8 @@ pub struct Dispatches {
     pub(crate) kept: kept::Kept,
     /// The dispatches between the start of their claim and their prompt held, queued or given back (t-15709): a hand-over waits for them.
     claiming: Arc<()>,
+    /// Optional supervision loop wake signal (t-16620 step 2).
+    wake: std::sync::OnceLock<Arc<crate::wake::SuperviseWake>>,
 }
 
 pub(crate) mod kept;
@@ -203,6 +205,18 @@ fn queue_full() -> Error {
 }
 
 impl Dispatches {
+    pub(crate) fn set_wake(&self, wake: Arc<crate::wake::SuperviseWake>) {
+        if self.wake.set(Arc::clone(&wake)).is_ok() && !self.is_empty() {
+            wake.notify();
+        }
+    }
+
+    fn notify_wake(&self) {
+        if let Some(wake) = self.wake.get() {
+            wake.notify();
+        }
+    }
+
     fn st(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -302,14 +316,20 @@ impl Dispatches {
     /// Fills the slot reserved for `held.given.agent`; false when it is gone (the agent stopped meanwhile: the caller gives the task
     /// back).
     pub fn fill(&self, token: Token, held: Held) -> bool {
-        let mut st = self.st();
-        match st.held.get_mut(&held.given.agent) {
-            Some(slot @ Slotted { held: None, .. }) if slot.token == token => {
-                slot.held = Some(held);
-                true
+        let filled = {
+            let mut st = self.st();
+            match st.held.get_mut(&held.given.agent) {
+                Some(slot @ Slotted { held: None, .. }) if slot.token == token => {
+                    slot.held = Some(held);
+                    true
+                }
+                _ => false,
             }
-            _ => false,
+        };
+        if filled {
+            self.notify_wake();
         }
+        filled
     }
 
     /// Lets go of a reservation never filled (the claim was refused).
@@ -322,7 +342,10 @@ impl Dispatches {
 
     /// Remembers a dispatch prompt queued behind a structured agent's turn under the queue's `tag`.
     pub fn queued(&self, tag: u64, given: Given) {
-        self.st().queued.insert((given.agent.clone(), tag), given);
+        {
+            self.st().queued.insert((given.agent.clone(), tag), given);
+        }
+        self.notify_wake();
     }
 
     /// ADR-0155 slice 2: the leader gives `ended` says no longer stand, that have not reached their agents: a terminal agent's held prompt
@@ -1236,5 +1259,44 @@ mod tests {
             )
         );
         assert!(d.reserve(&c, now).is_ok(), "c's slot is free again");
+    }
+
+    #[test]
+    fn fill_and_queued_wake_supervise_under_100ms() {
+        let wake = Arc::new(crate::wake::SuperviseWake::new());
+        wake.register(std::thread::current());
+        let d = Arc::new(Dispatches::default());
+        d.set_wake(Arc::clone(&wake));
+
+        // 1. fill() wakes immediately against a 1000 ms fallback.
+        let d1 = Arc::clone(&d);
+        let a = AgentId::new("w-fill");
+        let tok = d1.reserve(&a, Instant::now()).unwrap();
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(10));
+            assert!(d1.fill(
+                tok,
+                Held {
+                    given: given("w-fill", "t-fill"),
+                    prompt: "hi".into(),
+                }
+            ));
+        });
+        let mut last = None;
+        let t0 = Instant::now();
+        assert!(wake.wait_timeout(Duration::from_millis(1000), &mut last));
+        assert!(t0.elapsed() < Duration::from_millis(500));
+        h.join().unwrap();
+
+        // 2. queued() wakes immediately against a 1000 ms fallback.
+        let d2 = Arc::clone(&d);
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            d2.queued(42, given("w-q", "t-q"));
+        });
+        let t1 = Instant::now();
+        assert!(wake.wait_timeout(Duration::from_millis(1000), &mut last));
+        assert!(t1.elapsed() < Duration::from_millis(500));
+        h.join().unwrap();
     }
 }

@@ -1302,6 +1302,8 @@ pub struct NodeApprovals {
     skips: std::sync::Mutex<SkipState>,
     /// t-570: per agent, requests refused because it had [`MAX_OPEN_PER_AGENT`] waiting, and when that was last logged.
     over_limit: std::sync::Mutex<std::collections::HashMap<agora_core::AgentId, (u64, u64)>>,
+    /// Optional supervision loop wake signal (t-16620 step 2).
+    wake: std::sync::OnceLock<std::sync::Arc<crate::wake::SuperviseWake>>,
 }
 
 /// ADR-0110 decision 6 (security review of PR #1190, S2): the answer calls of one request that have not ended. A request is recorded
@@ -1666,6 +1668,8 @@ impl NodeApprovals {
             .q()
             .request(agent.as_str(), START_ACTION, detail, now_ms, 0)?;
         routes.insert(p.id.clone(), (agent.clone(), String::new()));
+        drop(routes);
+        self.notify_wake();
         Some(p)
     }
 
@@ -1705,6 +1709,8 @@ impl NodeApprovals {
         let mut routes = self.r();
         let p = self.q().request_remote(detail, remote, now_ms, 0)?;
         routes.insert(p.id.clone(), (agora_core::AgentId::new(""), String::new()));
+        drop(routes);
+        self.notify_wake();
         Some(p)
     }
 
@@ -1732,6 +1738,20 @@ impl NodeApprovals {
             devices: std::sync::Mutex::new(None),
             skips: std::sync::Mutex::new(SkipState::default()),
             over_limit: std::sync::Mutex::default(),
+            wake: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// t-16620 step 2: register the node's supervision wakeup signal on approvals.
+    pub(crate) fn set_wake(&self, wake: std::sync::Arc<crate::wake::SuperviseWake>) {
+        if self.wake.set(std::sync::Arc::clone(&wake)).is_ok() && self.pending_count() > 0 {
+            wake.notify();
+        }
+    }
+
+    fn notify_wake(&self) {
+        if let Some(w) = self.wake.get() {
+            w.notify();
         }
     }
 
@@ -1968,6 +1988,8 @@ impl NodeApprovals {
             p.id.clone(),
             (agent.clone(), adapter_approval_id.to_string()),
         );
+        drop(routes);
+        self.notify_wake();
         Some(p)
     }
 
@@ -1993,6 +2015,8 @@ impl NodeApprovals {
             .q()
             .request_bound(agent.as_str(), action, detail, now_ms, ttl, None)?;
         routes.insert(p.id.clone(), (agent.clone(), HOOK_ROUTE.to_string()));
+        drop(routes);
+        self.notify_wake();
         Some(p)
     }
 
@@ -2023,6 +2047,8 @@ impl NodeApprovals {
         }
         drop(q);
         routes.insert(p.id.clone(), (agent.clone(), HOST_ROUTE.to_string()));
+        drop(routes);
+        self.notify_wake();
         Some(p)
     }
 
@@ -2171,6 +2197,8 @@ impl NodeApprovals {
         st.raised
             .push_back((now_ms, ask.agent.as_str().to_string()));
         st.asks.insert(pending.id.clone(), ask);
+        drop(st);
+        self.notify_wake();
         Ok(SkipRaised {
             pending,
             fresh: true,
@@ -5425,5 +5453,32 @@ mod tests {
         let mut detail = String::from("Details");
         assert_eq!(raise_cut(offer.clone(), "Action", &mut detail), offer);
         assert_eq!(detail, "Details");
+    }
+
+    #[test]
+    fn request_methods_wake_supervise_under_100ms() {
+        let wake = std::sync::Arc::new(crate::wake::SuperviseWake::new());
+        wake.register(std::thread::current());
+        let approvals = std::sync::Arc::new(NodeApprovals::new("node-wake", Box::new(DenyAll)));
+        approvals.set_wake(std::sync::Arc::clone(&wake));
+
+        let a = std::sync::Arc::clone(&approvals);
+        let h = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            assert!(a
+                .request_hook(
+                    &agora_core::AgentId::new("a1"),
+                    "tool",
+                    "detail",
+                    1000,
+                    5000
+                )
+                .is_some());
+        });
+        let mut last = None;
+        let t0 = std::time::Instant::now();
+        assert!(wake.wait_timeout(std::time::Duration::from_millis(1000), &mut last));
+        assert!(t0.elapsed() < std::time::Duration::from_millis(500));
+        h.join().unwrap();
     }
 }

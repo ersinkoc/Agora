@@ -1362,6 +1362,7 @@ impl Node {
     pub(super) fn join_threads(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.wake_resting();
+        self.supervise_wake.notify();
         for t in [
             self.ticker.take(),
             self.resume_wait.take(),

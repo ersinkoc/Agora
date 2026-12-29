@@ -469,7 +469,7 @@ impl Supervisor {
                     e.settling = Some((next, now));
                 }
                 Some(e) if e.running && e.adapter.is_some() => {
-                    begin_send(e, &id, next, &sent, events);
+                    begin_send(e, &id, next, &sent, self.supervise_wake.clone(), events);
                 }
                 _ => events.push(SupervisorEvent::PromptsDropped {
                     agent: id,
@@ -648,6 +648,10 @@ impl Supervisor {
                 e.verdict = None;
                 e.refusal = Arc::default();
                 e.run_id = process_run_id(adapter.pid(), adapter.is_held());
+                if let Some(wake) = &self.supervise_wake {
+                    let w = Arc::clone(wake);
+                    adapter.set_on_event(Arc::new(move || w.notify_paced()));
+                }
                 e.adapter = Some(adapter);
                 // Review of #1103 (B1): what a resumed session replayed before it answered, read before anything newer.
                 e.replayed = replayed;
@@ -834,7 +838,12 @@ impl Supervisor {
             text
         };
         match e.rich.route(turns, text, &images, Instant::now(), tag)? {
-            Route::Queued(queue_len) => Ok(Submit::Queued { queue_len }),
+            Route::Queued(queue_len) => {
+                if let Some(w) = &self.supervise_wake {
+                    w.notify();
+                }
+                Ok(Submit::Queued { queue_len })
+            }
             Route::Send(generation) => match self.call_of(
                 id,
                 CallOp::Prompt {
@@ -909,6 +918,9 @@ impl Supervisor {
             e.rich.wake = e.rich.wake.filter(|(turn, _)| *turn != generation);
             if let (_, Some(next)) = e.rich.send_result(false, generation, Instant::now()) {
                 e.rich.due = Some(next);
+                if let Some(w) = &self.supervise_wake {
+                    w.notify();
+                }
             }
         }
     }

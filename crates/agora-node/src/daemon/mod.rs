@@ -286,6 +286,8 @@ pub struct EventSink {
     set_aside: Option<SetAside>,
     /// ADR-0212: whose log this is. Taken before every other lock of the sink.
     hub: Mutex<LogHub>,
+    /// Optional supervision loop wake signal (t-16620 step 2).
+    wake: std::sync::OnceLock<Arc<crate::wake::SuperviseWake>>,
     /// ADR-0212: the ids of the finished cards of the boards kept on this machine. Set once.
     finished_cards: std::sync::OnceLock<FinishedCards>,
     /// ADR-0212: the agents of this process that had ended before the log began: not said by a later announcement either. `None`: the

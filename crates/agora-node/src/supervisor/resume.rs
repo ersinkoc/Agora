@@ -432,6 +432,10 @@ impl Supervisor {
             return Vec::new();
         };
         entry.run_id = process_run_id(adapter.pid(), adapter.is_held());
+        if let Some(wake) = &self.supervise_wake {
+            let w = Arc::clone(wake);
+            adapter.set_on_event(Arc::new(move || w.notify_paced()));
+        }
         entry.adapter = Some(adapter);
         entry.replayed = replayed;
         entry.options = SessionOptions::default();

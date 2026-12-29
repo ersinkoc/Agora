@@ -100,6 +100,10 @@ impl Restarts {
         }
     }
 
+    pub(crate) fn has_pending(&self) -> bool {
+        self.begun > 0 || !self.waiting.is_empty()
+    }
+
     /// The restarts whose process started or failed to, to put back. Waits up to `wait` for all that are begun.
     pub(crate) fn take(&mut self, wait: Duration) -> Vec<Begun> {
         if self.begun == 0 {

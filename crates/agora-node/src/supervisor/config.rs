@@ -596,6 +596,10 @@ impl Supervisor {
             return Err(SupervisorError::NotFound(id));
         };
         e.run_id = run_id;
+        if let Some(wake) = &self.supervise_wake {
+            let w = Arc::clone(wake);
+            adapter.set_on_event(Arc::new(move || w.notify_paced()));
+        }
         e.adapter = Some(adapter);
         // ADR-0101 (Codex review of PR #1007): the holder runs an adapter unconfined only without a sandbox (`launch_held_adapter`),
         // whatever this node's confinement policy says now. t-6584 step 6: one it started confined through the start step is

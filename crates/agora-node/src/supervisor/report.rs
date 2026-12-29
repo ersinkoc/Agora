@@ -32,6 +32,11 @@ impl Supervisor {
             .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
         let mut events = Vec::new();
         set_state(entry, state, Origin::Agent, &mut events);
+        if !events.is_empty() {
+            if let Some(w) = &self.supervise_wake {
+                w.notify();
+            }
+        }
         Ok(events)
     }
 
@@ -613,6 +618,11 @@ impl Supervisor {
         // t-13437: the agent just spoke, so a screen that was blank before starts its minute anew.
         entry.blank_since = None;
         set_state(entry, state, Origin::Hook, &mut events);
+        if !events.is_empty() {
+            if let Some(w) = &self.supervise_wake {
+                w.notify();
+            }
+        }
         Ok(events)
     }
 

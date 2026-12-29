@@ -135,6 +135,7 @@ impl EventSink {
             process_run_id: Self::new_process_run_id(),
             set_aside,
             hub: Mutex::new(LogHub::open(dir)),
+            wake: std::sync::OnceLock::new(),
             finished_cards: std::sync::OnceLock::new(),
             ended_before: Mutex::new(Some(Default::default())),
             life: AtomicU64::new(0),
@@ -483,9 +484,28 @@ impl EventSink {
             .collect()
     }
 
+    /// t-16620 step 2: register the node's supervision wakeup signal on the event sink.
+    pub(crate) fn set_wake(&self, wake: Arc<crate::wake::SuperviseWake>) {
+        if self.wake.set(Arc::clone(&wake)).is_ok()
+            && self
+                .log
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .unwritten()
+                > 0
+        {
+            wake.notify();
+        }
+    }
+
     /// ADR-0200 layer 1 (D1): the uplink loop says where its link is ([`HubLinkState`]). Called by that loop only.
     pub fn set_hub_link(&self, state: HubLinkState) {
-        self.hub_link.store(state.byte(), Ordering::Release);
+        let prev = self.hub_link.swap(state.byte(), Ordering::AcqRel);
+        if prev != state.byte() {
+            if let Some(w) = self.wake.get() {
+                w.notify();
+            }
+        }
     }
 
     /// ADR-0200 layer 1 (D1): the hub link as the uplink loop last said it.
@@ -1266,15 +1286,16 @@ impl EventSink {
     }
 
     /// t-13332: writes what waits for room on the disk, when there is some (called on every supervision tick). When some had to go for
-    /// the bound, says afresh what is true now once the rest is written.
-    pub fn write_waiting(&self) {
+    /// the bound, says afresh what is true now once the rest is written. Returns whether events still wait (under the same lock).
+    pub fn write_waiting(&self) -> bool {
         let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
         if log.unwritten() == 0 {
-            return;
+            return false;
         }
         let written = log.write_waiting();
         let started = self.note_written(&written);
         let afresh = log.take_lost();
+        let still_waiting = log.unwritten() > 0;
         drop(log);
         if !started.is_empty() {
             self.started
@@ -1285,6 +1306,7 @@ impl EventSink {
         if afresh {
             self.announce();
         }
+        still_waiting
     }
 
     /// t-10646: the agents whose `AgentStarted` was logged since the last call, for [`forget_started`](super::workers::forget_started).
@@ -1359,6 +1381,11 @@ impl EventSink {
             parent_node_agent_id: remote.map(|r| r.agent.clone()).unwrap_or_default(),
             kept: crate::launch_options::kept_word(launch.kept),
         }));
+        // t-16620 v3: wake supervision immediately (outside Supervisor lock) so the new process
+        // is recorded in the ledger without waiting for the idle cap.
+        if let Some(w) = self.wake.get() {
+            w.notify();
+        }
     }
 
     /// Publish lifecycle and reported events using the supervisor's current process/session facts.
