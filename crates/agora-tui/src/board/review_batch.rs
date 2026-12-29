@@ -194,6 +194,7 @@ pub fn accept(project_id: &str, choice: &Choice) -> Command {
         task_id: choice.task_id.clone(),
         report_revision: choice.revision,
         decision: TaskReviewDecision::Accept as i32,
+        return_note: String::new(),
     })
 }
 
@@ -205,6 +206,7 @@ pub fn local_accept(project_id: &str, choice: &Choice) -> LocalTaskReviewDecide 
         report_revision: choice.revision,
         decision: TaskReviewDecision::Accept as i32,
         authorization: None,
+        return_note: String::new(),
     }
 }
 

@@ -349,6 +349,9 @@ message CommandRequest {
     // ADR-0067 Amendment B, capability `remote.proxy.v1` (the node on the hub's machine): the owner turns on or off the public name a proxy in
     // front of the hub answers for. Signed.
     RemoteProxy remote_proxy = 244;
+    // ADR-0199 Amendment C (attach.proto), capability `chat.image_read.v1` (a node that offers it): one piece of a picture of an agent's
+    // conversation, for whoever may read that conversation; routed to the agent's node. Answered by `CommandOk.agent_image_read`.
+    AgentImageRead agent_image_read = 245;
   }
 }
 
@@ -496,6 +499,7 @@ message CommandOk {
     AgentsPauseChanged agents_pause = 117; // ADR-0210: the pause as it is now.
     DeviceRevokeResult device_revoke = 118; // ADR-0203: how many sign-ins the removal ended, 0 included.
     RemoteProxyResult remote_proxy = 119; // ADR-0067 Amendment B. 115 is held for ADR-0206.
+    AgentImageReadResult agent_image_read = 120; // ADR-0199 Amendment C: one piece of a conversation's picture.
     ProjectGitHubConnected project_github_connected = 105; // ADR-0172: the read-only binding the connect wrote.
   }
 }
@@ -1323,7 +1327,9 @@ message ChatEntry {
   // order, at most 6 (`AgentPrompt.attachment_ids`), set only once the prompt was given (the node replaces the entry in place, ADR-0090), never
   // for a prompt taken back. Empty from an older node, and on any other entry. An older client ignores the field. ADR-0199 Amendment B: from a
   // node that offers `chat.images_only.v1`, such an entry's `text` may be empty when this field is set (a message of images with no words),
-  // and only then; from any other node the text is never empty because of it.
+  // and only then; from any other node the text is never empty because of it. ADR-0199 Amendment C: from a node that offers
+  // `chat.image_read.v1`, an entry of the agent (its words, or a tool call) may name pictures here too, at most 6, that the agent's adapter
+  // handed over in the protocol; the words of such an entry may be empty. Each id is one `AgentImageRead` takes.
   repeated ChatAttachment attachments = 22;
 }
 
@@ -2166,6 +2172,11 @@ message TaskReviewDecide {
   string task_id = 2;
   uint64 report_revision = 3;
   TaskReviewDecision decision = 4;
+  // ADR-0125 Amendment E: what the person writes with a Return, for the next agent; optional, at most 1,024 bytes of UTF-8, no control
+  // character other than a line break, and empty on an Accept (`protocol.invalid_message`, `field: return_note`). Untrusted text: data for
+  // an agent, never a command to Agora, and never written to a log. A window sends it only to a hub that states `board.review_note.v1`; an
+  // older one would take the decision and drop the words. Not signed: the hub records the person from their session, as for the decision.
+  string return_note = 5;
 }
 
 message TaskReviewReport {
@@ -2189,6 +2200,9 @@ message LocalTaskReviewDecide {
   // Same authorization envelope as other routed owner actions. The signed message binds
   // the writer, project, task, report revision and decision under a distinct domain.
   DirectoryAuthorization authorization = 5;
+  // ADR-0125 Amendment E: as `TaskReviewDecide.return_note`, sent only to a node that offers `board.review_note.v1`. With a text the
+  // signature covers it, under `agora-local-task-review-v2`; without one, `agora-local-task-review-v1` stays as it is.
+  string return_note = 6;
 }
 
 // ADR-0128, board.task_acceptance_notice.v1: hub to node, no report text is carried.

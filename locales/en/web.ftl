@@ -1463,6 +1463,7 @@ audit-action-projectgithubconnect = Connected a project's GitHub through a machi
 audit-action-projectgithubdisconnect = Disconnected a project's GitHub from a machine's login
 audit-action-knownfolderforget = Forgot a known folder of a machine
 audit-action-chathistory = Read a conversation
+audit-action-agentimageread = Opened a picture of a conversation
 audit-action-agentaccounts = Looked at agent accounts
 audit-action-chatearlierhistory = Read earlier in a conversation
 audit-action-hubrecorddraft = Drafted your Agora's address

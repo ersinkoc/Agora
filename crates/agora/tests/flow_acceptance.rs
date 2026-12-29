@@ -915,6 +915,7 @@ impl<'a> Row<'a> {
                 task_id,
                 report_revision,
                 decision,
+                return_note: String::new(),
             }));
             return;
         }
@@ -930,6 +931,7 @@ impl<'a> Row<'a> {
                 expires_at_ms: server::now_ms() + 60_000,
                 signature: Vec::new(),
             }),
+            return_note: String::new(),
         };
         let message = agora_protocol::local_review::signed_message(self.writer, &decide).unwrap();
         decide.authorization.as_mut().unwrap().signature = self.world.ground.owner.sign(&message);

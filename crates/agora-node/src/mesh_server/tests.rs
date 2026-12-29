@@ -3648,6 +3648,7 @@ mod server_tests {
             report_revision: 1,
             decision: agora_protocol::v1::TaskReviewDecision::Accept as i32,
             authorization: None,
+            return_note: String::new(),
         };
         assert_eq!(
             server
@@ -3915,6 +3916,7 @@ mod server_tests {
                     report_revision: 1,
                     decision: TaskReviewDecision::Return as i32,
                     authorization: None,
+                    return_note: String::new(),
                 },
                 "owner",
                 20,

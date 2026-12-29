@@ -595,6 +595,7 @@ next = "take"
             task_id: work.clone(),
             report_revision: 1,
             decision: v1::TaskReviewDecision::Accept as i32,
+            return_note: String::new(),
         }),
     ));
     let work = served.card(work_title).unwrap();

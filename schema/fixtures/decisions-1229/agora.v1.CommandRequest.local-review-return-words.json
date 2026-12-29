@@ -1,0 +1,17 @@
+{
+  "requestId": "r-53",
+  "targetNode": "laptop",
+  "localTaskReviewDecide": {
+    "projectId": "p-a",
+    "taskId": "t-25",
+    "reportRevision": "1",
+    "decision": "TASK_REVIEW_DECISION_RETURN",
+    "authorization": {
+      "deviceId": "web-1",
+      "nonce": "00112233445566778899aabbccddeeff",
+      "expiresAtMs": "1796327000000",
+      "signature": "AQIDBA=="
+    },
+    "returnNote": "The test for an empty list is missing."
+  }
+}

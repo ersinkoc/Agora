@@ -1311,6 +1311,7 @@ fn a_review_on_its_way_when_the_person_accepts_the_work_is_not_taken() {
                         task_id: task.clone(),
                         report_revision: 1,
                         decision: v::TaskReviewDecision::Accept as i32,
+                        return_note: String::new(),
                     },
                     s.now + at * 1_000,
                 )
@@ -2182,6 +2183,7 @@ fn review(s: &Stand, task: &str, decision: v::TaskReviewDecision) {
         task_id: task.into(),
         report_revision: 1,
         decision: decision as i32,
+        return_note: String::new(),
     };
     s.hub.task_review_decide("owner", &decide, s.now).unwrap();
 }

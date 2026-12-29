@@ -426,6 +426,7 @@ impl<'a> Target<'a> {
             C::AgentStop(c) => Agent(&c.agent_id),
             C::AgentPrompt(c) => Agent(&c.agent_id),
             C::AgentAttach(c) => Agent(&c.agent_id),
+            C::AgentImageRead(c) => Agent(&c.agent_id),
             C::AgentsPausePreview(c) => Project(&c.project_id),
             C::AgentsPause(c) => Project(&c.project_id),
             C::AgentsResume(c) => Project(&c.project_id),

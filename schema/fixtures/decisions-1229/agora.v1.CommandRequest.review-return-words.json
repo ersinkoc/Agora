@@ -1,0 +1,10 @@
+{
+  "requestId": "r-52",
+  "taskReviewDecide": {
+    "projectId": "github.com/example/shop",
+    "taskId": "t-25",
+    "reportRevision": "3",
+    "decision": "TASK_REVIEW_DECISION_RETURN",
+    "returnNote": "The test for an empty list is missing."
+  }
+}

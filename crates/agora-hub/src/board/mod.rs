@@ -1417,6 +1417,7 @@ impl Boards {
                 done: t.status == TaskStatus::Done,
                 owner_redacted: false,
                 flow_run: None,
+                reviews: None,
             })
         });
         let links = tasks

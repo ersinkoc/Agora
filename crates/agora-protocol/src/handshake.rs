@@ -412,6 +412,16 @@ pub const BROWSER_SEEN_KEPT_V1: &str = "browser.seen.kept.v1";
 pub const REMOTE_PROXY_V1: &str = "remote.proxy.v1";
 /// t-3558: the hub tells a standby the other machines of the group (`ReplicaMembers`), on a replication connection only.
 pub const HUB_REPLICA_MEMBERS_V1: &str = "hub.replica.members.v1";
+// The schema step of 2026-12-29 names the four below; offered by nobody until each one's own build step.
+/// ADR-0125 Amendment E: the board's writer takes `TaskReviewDecide.return_note` (the hub) or `LocalTaskReviewDecide.return_note` (a node with
+/// a board of its own, signed under `agora-local-task-review-v2`) and gives the words to the next agent.
+pub const BOARD_REVIEW_NOTE_V1: &str = "board.review_note.v1";
+/// ADR-0199 Amendment C: the node answers `AgentImageRead` and may name an agent's own pictures in `ChatEntry.attachments`.
+pub const CHAT_IMAGE_READ_V1: &str = "chat.image_read.v1";
+/// ADR-0169 Amendment H: the node reads `FlowStop.task_id` of a shared project as that one card's Stop. The hub relays it to no other node.
+pub const FLOW_STOP_TASK_V1: &str = "flow.stop_task.v1";
+/// ADR-0169 Amendment I: the hub reads `DISPATCH_FAILURE_REASON_NOT_DELIVERED`. Offered by the hub.
+pub const TASK_NOT_DELIVERED_V1: &str = "task.not_delivered.v1";
 
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
@@ -527,6 +537,10 @@ pub const NAMED: &[&str] = &[
     BROWSER_SEEN_KEPT_V1,
     REMOTE_PROXY_V1,
     HUB_REPLICA_MEMBERS_V1,
+    BOARD_REVIEW_NOTE_V1,
+    CHAT_IMAGE_READ_V1,
+    FLOW_STOP_TASK_V1,
+    TASK_NOT_DELIVERED_V1,
 ];
 
 /// What one side supports.

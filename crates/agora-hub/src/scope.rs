@@ -2669,6 +2669,7 @@ mod tests {
                 done: false,
                 owner_redacted: false,
                 flow_run: None,
+                reviews: None,
             }),
         )
     }
@@ -2712,6 +2713,7 @@ mod tests {
                     done: false,
                     owner_redacted: false,
                     flow_run: None,
+                    reviews: None,
                 }),
             ),
         ] {

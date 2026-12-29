@@ -3430,6 +3430,29 @@ writes and reads each part and what an older version does: [the supplement](../r
 
 Errors: `mesh.inbox_full`, `board.not_saved`. Fixtures: `schema/fixtures/decisions-1225/`.
 
+### The schema step of 2026-12-29
+
+Schema step built; nobody states one of its capabilities yet, and each part's own section says more once it is built. The table, with who
+writes and reads each part and what an older version does: [the supplement](../reviews/2026-12-29-schema-step-supplement.md).
+- **A Return with words** (ADR-0125 Amendment E): `TaskReviewDecide.return_note` (5) and `LocalTaskReviewDecide.return_note` (6), at most 1,024 bytes
+  of UTF-8, no control character but a line break, only with a Return (`protocol.invalid_message`, `field: return_note`), under
+  `board.review_note.v1`, which the board's writer states. A writer that does not state it takes no decision with words
+  (`protocol.capability_missing`): they are never dropped in silence. For a node's own board the signature covers them, see "Node-local Review".
+- **The agent's own pictures** (ADR-0199 Amendment C): `AgentImageRead` (CommandRequest 245: `agent_id`, the 16-byte `attachment_id`, the piece's
+  `index` from 0), under `chat.image_read.v1`, answered by `CommandOk.agent_image_read` (120, `AgentImageReadResult`: `mime`, `size`, `total`,
+  `data` of at most 512 KiB). The hub sends it only to a node that offers the capability. An id that is not held, no longer held or of
+  another agent's conversation is `attach.unknown`, the three told apart nowhere. From such a node `ChatEntry.attachments` may stand on an
+  agent's entry too.
+- **What a card reviews, in the change** (ADR-0155 Amendment C): `TaskChanged.reviews` (8), as `TaskSnapshot.reviews`, and for a machine's
+  own board `LocalTaskBoardRow.reviews` (13), an id of that board. No capability.
+- **One card of a shared project's flow stopped** (ADR-0169 Amendment H): no field, `FlowStop.task_id` exists; `flow.stop_task.v1` says that a node
+  reads it there, and the hub relays such a Stop to no other node.
+- **A prompt that never reached the agent** (ADR-0169 Amendment I): `DISPATCH_FAILURE_REASON_NOT_DELIVERED` (5), said by a node only to a hub
+  that states `task.not_delivered.v1`. A reader that does not know it shows the general line.
+- **A character or emoji for an agent** (ADR-0140 Amendment A): the key `agent_looks` of a person's own settings, once the hub takes it.
+
+Fixtures: `schema/fixtures/decisions-1229/`, `schema/fixtures/user-settings/`.
+
 ### What each agent uses, and the jobs Agora runs (ADR-0197, t-11275)
 
 Schema step built (t-11275); a node offers `agent.resources.v1` from the measurement step on (it reads its agents every 10 s, says what moved (and each agent at least once a minute) only to a hub that agreed, and says every agent again when a link starts agreeing; its `machine_load` mesh tool answers from the same readings; an agent in a scope of its own is read from its cgroup, whose memory counts its page cache too, any other from its process tree's resident memory), and the hub agrees from its hub step on: it keeps a running agent's last reading in `AgentSnapshot.resources` (a CPU share over all the machine's CPUs is refused whole; more than 3 children, a child's name over 64 bytes or not plain, or a child's share over 1000 drop the children and keep the figures), clears it with the agent's process, and scopes it as the agent (a window that does not see the agent gets none of it); the hub accepts `job.v1` (t-11805) and publishes it only for machines that negotiate it. The node runner step follows. The messages are in `schema/agora/v1/jobs.proto`; both event arms are gated (`gated_events.rs`).
@@ -3654,6 +3677,10 @@ length and a colon. Revision and expiry are unsigned canonical decimal integers 
 `accept` or `return`. The node verifies the signature, current owner trust and nonce, applies its routed
 command policy, and checks the same project and report revision against the stored board before
 committing. An older or conflicting revision is refused. Report contents stay outside snapshots.
+
+A Return with words (Amendment E, `return_note`) is signed under a domain of its own, `agora-local-task-review-v2`, one NUL byte, the
+eight fields above, then F(return note). One without words is signed as before; neither signature stands for the other. Vectors:
+`schema/fixtures/signing/local-task-review-v1.json` and `local-task-review-v2.json`.
 
 `LocalTaskBoardChanged` (117) carries public task metadata and a writer revision. The writer is the event's
 certificate-authenticated producer. The hub checks project membership and bounds the task IDs, title and

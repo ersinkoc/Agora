@@ -78,7 +78,9 @@ message FlowEnable {
 message FlowStop {
   string project_id = 1;
   bytes flow_sha256 = 2; // Exactly 32 bytes: the flow in force.
-  string task_id = 3; // One task's run only; empty stops the whole flow.
+  // One task's run only; empty stops the whole flow. ADR-0169 Amendment H: the hub relays a shared project's one-task Stop only to a node that
+  // offers `flow.stop_task.v1`; an older node does not look at this field there and would end the whole flow.
+  string task_id = 3;
 }
 
 // A flow's state, as the writer keeps it.

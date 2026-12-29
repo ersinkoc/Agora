@@ -713,6 +713,7 @@ fn restates(t: &agora_protocol::v1::TaskChanged, row: &TaskView) -> bool {
         // Never set in the hub's own view (a scoped window's cut only).
         owner_redacted: false,
         flow_run: None,
+        reviews: None,
     };
     let said = agora_protocol::v1::TaskChanged {
         flow_run: None,
@@ -3447,6 +3448,7 @@ pub(crate) mod tests {
                 done,
                 owner_redacted: false,
                 flow_run: None,
+                reviews: None,
             })
         };
         let line = |kind: TaskHistoryKind, from: &str, to: &str, at_ms: u64| {
@@ -4427,6 +4429,7 @@ pub(crate) mod tests {
                 done: false,
                 owner_redacted: false,
                 flow_run,
+                reviews: None,
             })
         };
         let mut v = View::default();
@@ -7390,6 +7393,7 @@ pub(crate) mod tests {
                 done,
                 owner_redacted: false,
                 flow_run: None,
+                reviews: None,
             })
         };
         // The hub's events carry `<node>/<agent>`; a node's own carry its local ids.

@@ -1049,6 +1049,7 @@ mod tests {
                     expires_at_ms: field("expires_at_ms").parse().unwrap(),
                     signature: Vec::new(),
                 }),
+                return_note: String::new(),
             };
             let writer = field("writer");
             let message = agora_protocol::local_review::signed_message(writer, &request).unwrap();

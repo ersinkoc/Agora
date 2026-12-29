@@ -43,3 +43,28 @@ message AgentAttachResult {
   // Set with `complete`: the image's size in bytes.
   uint64 size = 5;
 }
+
+// ADR-0199 Amendment C: a window asks the agent's machine for one piece of a picture that an entry of the agent's conversation names
+// (`ChatEntry.attachments`). `CommandRequest` 245, answered by `CommandOk.agent_image_read` (120), sent only to a node that offers
+// `chat.image_read.v1`. Whoever may read the conversation may ask; the hub and the node each check that at every request, and the hub keeps
+// nothing. An id the machine does not hold, or no longer holds, or that belongs to another agent's conversation, is `attach.unknown`: the
+// three are told apart nowhere. An id that is not 16 bytes, or an index past the last piece, is `protocol.invalid_message` (`field`).
+message AgentImageRead {
+  // The node's own agent id (`agent-7`).
+  string agent_id = 1;
+  // `ChatAttachment`'s id, exactly 16 bytes.
+  bytes attachment_id = 2;
+  // The piece asked for, from 0.
+  uint32 index = 3;
+}
+
+// One piece. Never a path or a file name.
+message AgentImageReadResult {
+  // By the picture's leading bytes, as the node read them: `image/png`, `image/jpeg`, `image/gif` or `image/webp`, never another.
+  string mime = 1;
+  // The whole picture's size in bytes (at most 8 MiB), and how many pieces it has (at most 16); the same with every piece.
+  uint64 size = 2;
+  uint32 total = 3;
+  // At most 512 KiB; every piece but the last is exactly that.
+  bytes data = 4;
+}

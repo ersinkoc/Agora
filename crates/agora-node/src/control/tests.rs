@@ -704,6 +704,10 @@ mod idempotency_tests {
         let proxy = Cmd::RemoteProxy(v1::RemoteProxy::default());
         let e = execute(&n.ctx, &proxy).unwrap_err();
         assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+        // ADR-0199 Amendment C: and for a picture of a conversation.
+        let picture = Cmd::AgentImageRead(v1::AgentImageRead::default());
+        let e = execute(&n.ctx, &picture).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
     }
 
     /// ADR-0196 (B): a take answers an offer's full address for its own agent alone, while the machine's policy sends opens to the
@@ -2924,6 +2928,7 @@ fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
                 expires_at_ms: crate::grants::now_ms().saturating_add(60_000),
                 signature: Vec::new(),
             }),
+            return_note: String::new(),
         };
         let message = agora_protocol::local_review::signed_message(node, &request).unwrap();
         request.authorization.as_mut().unwrap().signature =
@@ -2938,6 +2943,18 @@ fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
         ErrorCode::ApprovalGrantRequired
     );
     let ctx = context(Vec::new());
+    // Amendment E: words this node cannot keep yet are refused with their decision, before its nonce is spent (the next call uses it).
+    let Cmd::LocalTaskReviewDecide(mut words) = decide("q", 1, 2) else {
+        unreachable!()
+    };
+    words.decision = v1::TaskReviewDecision::Return as i32;
+    words.return_note = "The test for an empty list is missing.".into();
+    assert_eq!(
+        execute::execute(&ctx, &Cmd::LocalTaskReviewDecide(words))
+            .unwrap_err()
+            .code,
+        ErrorCode::ProtocolCapabilityMissing
+    );
     assert_eq!(
         execute::execute(&ctx, &decide("q", 1, 2)).unwrap_err().code,
         ErrorCode::TaskNotFound

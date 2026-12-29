@@ -11422,6 +11422,7 @@ pub(super) mod hub_tests {
                     task_id: task.into(),
                     report_revision: 1,
                     decision: decision as i32,
+                    return_note: String::new(),
                 },
                 at,
             )
@@ -11591,6 +11592,7 @@ pub(super) mod hub_tests {
             task_id: task.clone(),
             report_revision: revision,
             decision: decision as i32,
+            return_note: String::new(),
         };
         let page = |hub: &Hub| {
             hub.project_notices_page(
@@ -12245,6 +12247,7 @@ pub(super) mod hub_tests {
             task_id: task.clone(),
             report_revision: revision,
             decision: decision as i32,
+            return_note: String::new(),
         };
         submit(&hub);
         hub.task_review_decide("owner", &decide(1, TaskReviewDecision::Return), 21)
@@ -12375,6 +12378,7 @@ pub(super) mod hub_tests {
                 task_id: task.clone(),
                 report_revision: review.report_revision,
                 decision: TaskReviewDecision::Accept as i32,
+                return_note: String::new(),
             },
             15,
         )
@@ -12706,6 +12710,7 @@ pub(super) mod hub_tests {
             task_id: task.clone(),
             report_revision: revision,
             decision: decision as i32,
+            return_note: String::new(),
         };
         let read = |revision| TaskReviewRead {
             project_id: "p".into(),
@@ -12714,6 +12719,16 @@ pub(super) mod hub_tests {
         };
         submit(&hub, "giver", "first report");
         let key = format!("p/{task}");
+        // ADR-0125 Amendment E: words this hub cannot keep yet are refused with their decision, not dropped from it.
+        let mut words = decide(1, TaskReviewDecision::Return);
+        words.return_note = "The test for an empty list is missing.".into();
+        let e = hub.task_review_decide("owner", &words, 15).unwrap_err();
+        assert_eq!(e.code, agora_protocol::ErrorCode::ProtocolCapabilityMissing);
+        assert!(!hub.view().0.tasks[&key].done);
+        assert_eq!(
+            hub.view().0.task_reviews.get(&key).map(|r| r.state()),
+            Some(agora_protocol::v1::TaskReviewState::Pending)
+        );
         emit_node_event(
             &hub,
             "receiver",
@@ -12726,6 +12741,7 @@ pub(super) mod hub_tests {
                 done: true,
                 owner_redacted: false,
                 flow_run: None,
+                reviews: None,
             }),
         );
         let (view, pos) = hub.view();
@@ -13015,6 +13031,7 @@ pub(super) mod hub_tests {
                 task_id: other.clone(),
                 report_revision: 1,
                 decision: TaskReviewDecision::Accept as i32,
+                return_note: String::new(),
             },
             41,
         )
@@ -13077,6 +13094,7 @@ pub(super) mod hub_tests {
                     task_id: id.into(),
                     report_revision,
                     decision: decision as i32,
+                    return_note: String::new(),
                 },
                 32,
             )

@@ -1059,6 +1059,16 @@ impl Router {
                 | command_request::Command::AgentsPauseChange(_)
                 | command_request::Command::AgentsResume(_),
             ) => Some(agora_protocol::handshake::AGENTS_PAUSE_V1),
+            // ADR-0199 Amendment C: a node that keeps no pictures of its conversations is never asked for one.
+            Some(command_request::Command::AgentImageRead(_)) => {
+                Some(agora_protocol::handshake::CHAT_IMAGE_READ_V1)
+            }
+            // ADR-0125 Amendment E: a node that does not know the words of a Return is never sent them.
+            Some(command_request::Command::LocalTaskReviewDecide(d))
+                if !d.return_note.is_empty() =>
+            {
+                Some(agora_protocol::handshake::BOARD_REVIEW_NOTE_V1)
+            }
             // ADR-0199: an older node would silently drop a prompt's image ids.
             Some(command_request::Command::AgentAttach(_)) => {
                 Some(agora_protocol::handshake::AGENT_ATTACH_V1)
@@ -2347,6 +2357,49 @@ mod tests {
         assert!(old_rx.try_recv().is_err());
         assert!(r.send("new", ask("new")).is_ok());
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    /// ADR-0199 Amendment C and ADR-0125 Amendment E: a picture is asked, and the words of a Return are sent, only where the node offers it;
+    /// a decision without words goes on as before.
+    #[test]
+    fn a_picture_and_a_returns_words_go_only_to_a_node_that_offers_them() {
+        use command_request::Command as C;
+        let r = Router::new();
+        let review = agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1;
+        let (_old, mut old_rx) = r.register_with_capabilities("old", vec![review.into()]);
+        let (_new, mut new_rx) = r.register_with_capabilities(
+            "new",
+            vec![
+                review.into(),
+                agora_protocol::handshake::CHAT_IMAGE_READ_V1.into(),
+                agora_protocol::handshake::BOARD_REVIEW_NOTE_V1.into(),
+            ],
+        );
+        let words = v1::LocalTaskReviewDecide {
+            return_note: "Again, please.".into(),
+            ..Default::default()
+        };
+        for command in [
+            C::AgentImageRead(v1::AgentImageRead::default()),
+            C::LocalTaskReviewDecide(words),
+        ] {
+            let ask = |node| {
+                let mut request = req(node);
+                request.command = Some(command.clone());
+                request
+            };
+            assert_eq!(
+                r.send("old", ask("old")).err().unwrap().code,
+                ErrorCode::ProtocolCapabilityMissing
+            );
+            assert!(old_rx.try_recv().is_err());
+            assert!(r.send("new", ask("new")).is_ok());
+            assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        }
+        let mut plain = req("old");
+        plain.command = Some(C::LocalTaskReviewDecide(Default::default()));
+        assert!(r.send("old", plain).is_ok());
+        assert!(matches!(old_rx.try_recv(), Ok(ToNode::Command { .. })));
     }
 
     /// ADR-0170: a start grant, its end and the stop of what it started go only to a node that offers `agent.start_grant.v1`.

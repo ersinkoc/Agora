@@ -275,6 +275,7 @@ mod snapshot_budget_tests {
                 done: false,
                 owner_redacted: false,
                 flow_run: None,
+                reviews: None,
             }),
         );
         let snapshot = |view: &View| snapshot_of(view, SNAPSHOT_POS);
@@ -393,6 +394,7 @@ mod snapshot_budget_tests {
             done: false,
             owner_redacted: false,
             flow_run: None,
+            reviews: None,
         })
     }
 

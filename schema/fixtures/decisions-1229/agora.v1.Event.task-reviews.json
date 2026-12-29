@@ -1,0 +1,11 @@
+{
+  "producerId": "hub",
+  "seq": "51",
+  "atMs": "1798560000000",
+  "taskChanged": {
+    "taskId": "t-31",
+    "projectId": "github.com/example/shop",
+    "title": "Review the login form",
+    "reviews": "t-30"
+  }
+}

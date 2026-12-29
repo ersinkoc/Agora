@@ -443,6 +443,7 @@ impl Row {
             },
             // t-6003 S3b-3c: the board's own flows, filled by `LocalBoards::public_row`.
             flow_run: None,
+            reviews: None,
         }
     }
 

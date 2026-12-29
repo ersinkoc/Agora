@@ -24,7 +24,8 @@ message ReplicaHello {
   uint64 after_pos = 3;
   // The last table feed round it applied whole (0: none): the last one whose `round_last` frame it committed.
   uint64 feed_seq = 4;
-  // The hub store's schema version its copy is in (`PRAGMA user_version`).
+  // Which tables and columns the standby's program copies (`agora_hub::store::REPLICA_SCHEMA`), not the database's own version
+  // (`PRAGMA user_version`): it is raised also by a change that leaves that one as it is. Another number than the hub's: no copy.
   uint32 schema_version = 5;
   // The last `audit` row id and `audit_chain` link its copy holds (0: none): those tables come by their tail.
   uint64 audit_after_id = 6;
@@ -101,7 +102,7 @@ message ReplicaRow {
 // in one transaction once the part with `last` arrived); `audit` and `audit_chain` come by their tail (`append`: the rows after the
 // standby's last ones, added in order).
 message ReplicaTable {
-  // The hub store's schema version these rows are in.
+  // Which tables and columns the hub's program copies, as in `ReplicaHello.schema_version`.
   uint32 schema_version = 1;
   // The feed round this table belongs to.
   uint64 feed_seq = 2;

@@ -1,0 +1,15 @@
+{
+  "producerId": "hub",
+  "seq": "52",
+  "atMs": "1798560000000",
+  "taskHistoryRecorded": {
+    "projectId": "github.com/example/shop",
+    "taskId": "t-31",
+    "entry": {
+      "kind": "TASK_HISTORY_KIND_DISPATCH_FAILED",
+      "atMs": "1798560000000",
+      "assigneeAgentId": "laptop/agent-7",
+      "reason": "DISPATCH_FAILURE_REASON_NOT_DELIVERED"
+    }
+  }
+}

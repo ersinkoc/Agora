@@ -381,6 +381,7 @@ impl Boards {
                 done: entry.status == TaskStatus::Done,
                 owner_redacted: false,
                 flow_run: None,
+                reviews: None,
             }));
             if let Some(fields) = entry.fields {
                 events.push(Body::TaskFieldsChanged(

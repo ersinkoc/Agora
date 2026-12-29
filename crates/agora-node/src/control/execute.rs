@@ -423,6 +423,12 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             let grants = ctx.local_review_grants.as_ref().ok_or_else(|| {
                 capability_missing(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1)
             })?;
+            // Amendment E: the words of a Return are not kept here yet, and no decision is taken whose words would be dropped.
+            if !q.return_note.is_empty() {
+                return Err(capability_missing(
+                    agora_protocol::handshake::BOARD_REVIEW_NOTE_V1,
+                ));
+            }
             let now = crate::grants::now_ms();
             let reviewer = grants.local_review_decision(q, now)?;
             grants.gate(cmd, now)?;
@@ -1719,6 +1725,10 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 result: Some(Ok_::PreviewList(v1::PreviewListResult { forwards })),
             })
         }
+        // ADR-0199 Amendment C: not offered until the node step.
+        Cmd::AgentImageRead(_) => Err(capability_missing(
+            agora_protocol::handshake::CHAT_IMAGE_READ_V1,
+        )),
         // ADR-0119: not offered until build step 2.
         Cmd::HelperStart(_)
         | Cmd::HelperStartResult(_)

@@ -2127,6 +2127,7 @@ pub fn review_decide(project_id: &str, card: &Card, accept: bool) -> Command {
         } else {
             TaskReviewDecision::Return
         } as i32,
+        return_note: String::new(),
     })
 }
 

@@ -579,6 +579,7 @@ mod tests {
                 task_id: first.clone(),
                 report_revision: 1,
                 decision: v1::TaskReviewDecision::Accept as i32,
+                return_note: String::new(),
             },
             30,
         )

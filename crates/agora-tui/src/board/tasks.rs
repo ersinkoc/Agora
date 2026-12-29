@@ -299,7 +299,8 @@ fn history_key(kind: TaskHistoryKind, reason: DispatchFailureReason) -> &'static
             DispatchFailureReason::FlowStopped => return key!("tui-task-history-flow-stopped"),
             DispatchFailureReason::Expired => return key!("tui-task-history-expired"),
             DispatchFailureReason::Refused => return key!("tui-task-history-refused"),
-            DispatchFailureReason::Unspecified => {}
+            // ADR-0169 Amendment I: its own line comes with the build; until then the general one.
+            DispatchFailureReason::NotDelivered | DispatchFailureReason::Unspecified => {}
         }
     }
     match kind {

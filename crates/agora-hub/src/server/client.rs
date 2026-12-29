@@ -1058,6 +1058,7 @@ fn fitted_window_snapshot(
             done: task.done,
             owner_redacted: task.owner_redacted,
             flow_run: task.flow_run.clone(),
+            reviews: None,
         }));
         task_omitted(view, &task, &mut overflow);
     }
@@ -1091,6 +1092,7 @@ fn legacy_local_task(writer: &str, project: &str, row: &v1::LocalTaskBoardRow) -
         done: row.done,
         owner_redacted: false,
         flow_run: None,
+        reviews: None,
     }
 }
 
@@ -1133,6 +1135,7 @@ fn fit_legacy_local_tasks(
                     done: task.done,
                     owner_redacted: false,
                     flow_run: None,
+                    reviews: None,
                 };
                 if let Some(event) = fitted_event(pos, v1::event::Body::TaskChanged(change)) {
                     overflow.push(event);
@@ -4283,6 +4286,7 @@ mod scoped_board_overflow_tests {
                     done: false,
                     owner_redacted: false,
                     flow_run: None,
+                    reviews: None,
                 })),
             });
         }

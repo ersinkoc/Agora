@@ -1,0 +1,8 @@
+{
+  "requestId": "r-54",
+  "flowStop": {
+    "projectId": "github.com/example/shop",
+    "flowSha256": "q6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6s=",
+    "taskId": "t-25"
+  }
+}

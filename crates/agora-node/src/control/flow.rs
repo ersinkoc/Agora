@@ -4720,6 +4720,7 @@ next = "take"
                 expires_at_ms: crate::grants::now_ms() + 60_000,
                 signature: Vec::new(),
             }),
+            return_note: String::new(),
         };
         let signed = agora_protocol::local_review::signed_message("n", &decision).unwrap();
         decision.authorization.as_mut().unwrap().signature = n
@@ -5151,6 +5152,7 @@ next = "take"
                     report_revision: 1,
                     decision: v1::TaskReviewDecision::Return as i32,
                     authorization: None,
+                    return_note: String::new(),
                 },
                 "dev-1",
                 now + 2500,
@@ -5519,6 +5521,7 @@ next = "take"
                     report_revision: 1,
                     decision: v1::TaskReviewDecision::Return as i32,
                     authorization: None,
+                    return_note: String::new(),
                 },
                 "dev-1",
                 now + 4500,
@@ -6045,6 +6048,7 @@ next = "take"
                     report_revision: 1,
                     decision: v1::TaskReviewDecision::Return as i32,
                     authorization: None,
+                    return_note: String::new(),
                 };
                 n.mesh
                     .local_review_decide(&decide, "dev-1", now + 2500)
@@ -6728,6 +6732,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 report_revision: task_of(&n, &task).review.unwrap().metadata.report_revision,
                 decision: v1::TaskReviewDecision::Return as i32,
                 authorization: None,
+                return_note: String::new(),
             };
             n.mesh
                 .local_review_decide(&returned, "dev-1", crate::grants::now_ms())

@@ -671,6 +671,13 @@ impl Hub {
                 return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "decision"))
             }
         };
+        // ADR-0125 Amendment E: this hub cannot keep the words of a Return yet, and it takes no decision whose words it would drop.
+        if !decision.return_note.is_empty() {
+            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with(
+                "capability",
+                agora_protocol::handshake::BOARD_REVIEW_NOTE_V1,
+            ));
+        }
         let project = agora_core::fold_project_id(&decision.project_id);
         let mut g = self.lock();
         Self::review_available(&g, &project, &decision.task_id, decision.report_revision)?;

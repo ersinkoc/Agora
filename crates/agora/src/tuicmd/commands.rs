@@ -1382,6 +1382,7 @@ pub(super) fn review_task(
             TaskReviewDecision::Return
         } as i32,
         authorization: None,
+        return_note: String::new(),
     };
     let hub = board::review_decide(&b.project_id, card, accept);
     let response = match decide_report(say, session, ask, b, local_device.as_ref(), local, hub) {

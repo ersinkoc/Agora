@@ -268,6 +268,7 @@ fn subject(c: &Cmd) -> Subject {
         Cmd::AgentStart(a) => s.project = Some(a.project_id.clone()),
         Cmd::AgentStop(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentAttach(a) => s.agent = Some(a.agent_id.clone()),
+        Cmd::AgentImageRead(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentPrompt(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentPromptBound(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentSetMode(a) => s.agent = Some(a.agent_id.clone()),
@@ -3366,6 +3367,7 @@ mod tests {
                     expires_at_ms: field("expires_at_ms").parse().unwrap(),
                     signature: Vec::new(),
                 }),
+                return_note: String::new(),
             };
             let message = agora_protocol::local_review::signed_message(writer, &request).unwrap();
             let hex: String = message.iter().map(|b| format!("{b:02x}")).collect();

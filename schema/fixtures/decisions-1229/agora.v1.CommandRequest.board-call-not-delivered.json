@@ -1,0 +1,10 @@
+{
+  "requestId": "r-55",
+  "boardCall": {
+    "projectId": "github.com/example/shop",
+    "tool": "task_dispatch_release",
+    "argumentsJson": "{}",
+    "fromAgent": "agent-7",
+    "dispatchFailureReason": "DISPATCH_FAILURE_REASON_NOT_DELIVERED"
+  }
+}

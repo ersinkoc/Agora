@@ -758,6 +758,7 @@ fn every_edit_of_a_review_board_is_read_back_after_a_restart() {
                 report_revision,
                 decision: decision as i32,
                 authorization: None,
+                return_note: String::new(),
             },
             "owner-device",
             at,

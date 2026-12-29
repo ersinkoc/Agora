@@ -1,0 +1,11 @@
+{
+  "requestId": "r-51",
+  "ok": {
+    "agentImageRead": {
+      "mime": "image/png",
+      "size": "524292",
+      "total": 2,
+      "data": "AQIDBA=="
+    }
+  }
+}

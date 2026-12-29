@@ -7401,6 +7401,7 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
                     task_id: task.into(),
                     report_revision: revision,
                     decision: decision as i32,
+                    return_note: String::new(),
                 })),
                 ..Default::default()
             };
@@ -8345,6 +8346,7 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
                 task_id: task.into(),
                 report_revision: 1,
                 decision: v1::TaskReviewDecision::Accept as i32,
+                return_note: String::new(),
             }),
         );
         ok(&r);
@@ -11018,6 +11020,7 @@ fn adr_0155_acceptance_flow_runs_across_two_machines() {
         task_id: t.clone(),
         report_revision: 1,
         decision: v1::TaskReviewDecision::Accept as i32,
+        return_note: String::new(),
     }));
     assert!(
         matches!(accepted.result, Some(v1::command_response::Result::Ok(_))),

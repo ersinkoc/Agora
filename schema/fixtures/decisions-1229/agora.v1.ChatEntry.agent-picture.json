@@ -1,0 +1,13 @@
+{
+  "entryId": "13",
+  "atMs": "1798560000000",
+  "role": "CHAT_ROLE_AGENT",
+  "kind": "CHAT_KIND_TEXT",
+  "attachments": [
+    {
+      "attachmentId": "AAECAwQFBgcICQoLDA0ODw==",
+      "mime": "image/png",
+      "size": "524292"
+    }
+  ]
+}

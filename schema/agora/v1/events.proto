@@ -829,6 +829,10 @@ message TaskChanged {
   // ADR-0169 Amendment A: a shared card's place in the hub's flow for its project, as the run stands after this change; absent when the
   // card is in none. Set by the hub only, on every change of a card in a run and again when the run moves; a node's never carries it.
   TaskFlowRun flow_run = 7;
+  // ADR-0155 Amendment C: as `TaskSnapshot.reviews`, the task of the same board this one reviews. Stated by the board's writer on every
+  // change of a card that has the link, first on the change that makes it; it never changes after that. The hub takes none from a node for a
+  // shared card. A window drops one that names the card itself or no task of that project it holds. Absent: not said (an older writer), or none.
+  optional string reviews = 8;
 }
 
 // ADR-0039 Amendment C: recorded with the shared task that imported this writer's legacy card.
@@ -1051,6 +1055,9 @@ message LocalTaskBoardRow {
   TaskTransferRecord last_transfer = 10; // ADR-0156 slice 3: the task's last transfer; absent when none.
   uint64 claim_revision = 11; // ADR-0156 slice 3 (t-3205 S6b): the claim's revision while the task is claimed; 0 otherwise or not known.
   TaskFlowRun flow_run = 12; // ADR-0169 (t-6003 S3b-3c): the card's place in a flow of the board's own; absent when it is in none.
+  // ADR-0155 Amendment C: as `TaskChanged.reviews`, for a machine's own board, whose cards reach a window only in this row: the task of the
+  // same board and project this one reviews, by its id on that board (not a hub-wide one). Absent: not said (an older node), or none.
+  optional string reviews = 13;
 }
 
 // ADR-0156 slice 3 (t-3205): what the holder recorded on its task at one claim revision. `summary` is the holder's untrusted words
@@ -1309,6 +1316,9 @@ enum DispatchFailureReason {
   DISPATCH_FAILURE_REASON_FLOW_STOPPED = 2;
   DISPATCH_FAILURE_REASON_EXPIRED = 3;
   DISPATCH_FAILURE_REASON_REFUSED = 4;
+  // ADR-0169 Amendment I: the prompt never reached the agent, and nobody refused the task (the node started again while it waited). A node
+  // says it only to a hub that offers `task.not_delivered.v1`; to any other it says UNSPECIFIED.
+  DISPATCH_FAILURE_REASON_NOT_DELIVERED = 5;
 }
 
 message TaskHistoryEntry {

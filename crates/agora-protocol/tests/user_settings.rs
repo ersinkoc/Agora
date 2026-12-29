@@ -1,5 +1,5 @@
 //! ADR-0113 decision 6 (build step 4): golden fixtures for a person's own settings value, as a window and the hub exchange them: a read
-//! and a write (also under ADR-0140's `agent_names` and ADR-0157's `projects`), the answer for a value never written and for one
+//! and a write (also under ADR-0140's `agent_names` and `agent_looks` and ADR-0157's `projects`), the answer for a value never written and for one
 //! kept, and the two refusals (a stale write, a value over the cap). They live in `schema/fixtures/user-settings/` as
 //! `agora.v1.<Message>.<case>.json` plus `.bin`.
 //! A fixture is never edited, only added.
@@ -50,7 +50,7 @@ fn each_fixture_round_trips_in_both_encodings() {
         let decoded = DynamicMessage::decode(desc, bin.as_slice()).expect("decode bin");
         assert_eq!(decoded.encode_to_vec(), bin, "{file}: re-encode differs");
     }
-    assert_eq!(seen, 8);
+    assert_eq!(seen, 9);
 }
 
 fn bin(name: &str) -> Vec<u8> {
@@ -106,6 +106,17 @@ fn the_typed_messages_read_each_case() {
     };
     assert_eq!((p.key.as_str(), p.base_version), ("projects", 2));
     assert!(p.value.starts_with(b"{\"agora-projects\":1"));
+
+    // ADR-0140 Amendment A: the same write under `agent_looks`, the character or emoji the person chose for an agent.
+    let looks = v1::CommandRequest::decode(
+        bin("agora.v1.CommandRequest.user_settings_set_agent_looks").as_slice(),
+    )
+    .expect("decode");
+    let Some(command_request::Command::UserSettingsSet(l)) = looks.command else {
+        panic!("{looks:?}");
+    };
+    assert_eq!((l.key.as_str(), l.base_version), ("agent_looks", 1));
+    assert!(l.value.starts_with(b"{\"agora-agent-looks\":1"));
 
     let command_ok::Result::UserSettings(none) =
         ok_result("agora.v1.CommandResponse.user_settings_none")
