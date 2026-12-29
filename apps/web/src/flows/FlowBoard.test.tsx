@@ -173,7 +173,8 @@ describe('a flow on the board (t-6005)', () => {
     const line = host.querySelector('[data-flow-line]')!;
     expect(line.textContent).toContain('Paused');
     expect(line.textContent).not.toContain('Running');
-    expect(line.textContent).toContain('It stopped at “Fix the bill” and takes no other task. · A step was refused or could not finish.');
+    expect(line.textContent).toContain('“Fix the bill”: A step was refused or could not finish.');
+    expect(line.textContent).not.toContain('it may have run');
     expect(line.textContent).toContain('Set up again…');
     expect(host.querySelector('[data-flow-stop="flow"]')).not.toBeNull();
     host.remove();
@@ -490,10 +491,9 @@ describe('a flow on the board (t-6005)', () => {
     expect(rows[1]!.querySelector('[data-flow-pause-reason]')?.textContent).toBe(phone ? pauseExplanation(paused) : undefined);
   });
 
-  it('leaves setting up to a wider window on a phone, with Stop flow across the page', () => {
+  it('sets a flow up and changes it on a phone too, with Stop flow across the page (t-17060)', () => {
     mount({ ...fixedFlowSource('p', AT), enable: async () => {} }, <FlowPage board={board} phone />);
-    expect(host.querySelector('[data-flow-setup-open]')).toBeNull();
-    expect(host.querySelector('[data-flow-wider]')?.textContent).toBe('To set a flow up or change it, use a wider window.');
+    expect(host.querySelector('[data-flow-change] button')?.textContent).toBe('Change…');
     expect(host.querySelectorAll('[data-flow-stop="flow"]')).toHaveLength(1);
   });
 });

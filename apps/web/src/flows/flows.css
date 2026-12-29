@@ -50,8 +50,6 @@
 .flow-line--still .flow-line__main { flex-wrap: wrap; row-gap: 0.125rem; }
 .flow-line--still .flow-line__facts { flex-basis: 100%; display: block; height: auto; max-height: none; color: var(--text); }
 .flow-line--still .flow-line__fact { white-space: normal; overflow-wrap: anywhere; }
-.flow-line--still .flow-line__fact + .flow-line__fact::before { content: " "; }
-.flow-line--still .flow-line__dot { display: none; }
 @container (max-width: 40rem) { .flow-line--still .flow-line__main { flex-basis: calc(100% - 2rem); } }
 .phone .flow-line__main { flex-basis: 16rem; }
 .phone .flow-line__name, .phone [data-flow-line-flow] > .truncate { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -155,6 +153,8 @@
   .flow-setup__actions { flex-wrap: wrap; justify-content: flex-end; }
   .flow-setup .kit-btn { max-width: 100%; height: auto; min-height: 2rem; white-space: normal; overflow-wrap: anywhere; }
 }
+/* t-17060: a finger's size, also where the buttons may wrap (the rule above) and for the button that leads down. */
+@media (pointer: coarse) { .flow-setup .kit-btn, .flow-setup__scroll-cue { min-height: var(--tap); } }
 @media (max-width: 21rem) {
   .flow-setup { overflow-wrap: anywhere; }
   .flow-setup fieldset { min-width: 0; }

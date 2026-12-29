@@ -6067,6 +6067,8 @@ flow-line-budget-spent = { $tasks ->
 flow-line-expired = Its time ran out at { $time }.
 flow-line-stopped = Stopped at { $time }.
 flow-line-task-paused = It stopped at “{ $title }” and takes no other task.
+# The board's line of a flow that stands still: the task's name, then what happened there (one sentence).
+flow-line-task-why = “{ $title }”: { $reason }
 flow-paused-next = To go on, set the flow up again.
 flow-line-dismiss = Hide this line
 # t-15686: Needs you, a flow of the owner's that ends soon or has ended.
@@ -6349,7 +6351,6 @@ flow-refused-branch = a check must lead to its “If the check passed”, and on
 flow-refused-unreachable = no step leads to it
 flow-setup-text-refused = The text is not a flow yet
 flow-setup-review-off = Review is off for this project, and this flow waits for your Review decision
-flow-setup-wider = To set a flow up or change it, use a wider window.
 
 ## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").
 flow-edit-comments = Changing the steps here writes the text again, without its comments (#).

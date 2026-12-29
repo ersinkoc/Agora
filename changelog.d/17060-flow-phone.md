@@ -1,0 +1,1 @@
+- A flow is set up, changed and set up again on a phone too: the Flow page there no longer sends you to a wider window.

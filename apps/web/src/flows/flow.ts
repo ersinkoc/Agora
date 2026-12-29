@@ -172,6 +172,9 @@ export function pauseExplanation(run: TaskFlowRun): string | undefined {
   return run.state === 'paused' && run.pausedWhy ? t(`flow-pause-${run.pausedWhy}`) : undefined;
 }
 
+/** The first sentence of a pause's reason, which says what happened; the rest (what to do) stands on the Flow page. */
+export const firstSentence = (text: string) => text.split(/(?<=[.!?])\s/u)[0]!;
+
 /** t-17060: the task a flow in force stands still at. Its writer says the flow is enabled, but it works on one task at a time: while that
  *  run is paused it takes no other. A run of the same version that goes on says the flow does work. */
 export function pausedAt<T extends { flowRun?: TaskFlowRun }>(tasks: readonly T[], flow: { sha: string; state: string }): (T & { flowRun: TaskFlowRun }) | undefined {

@@ -5648,6 +5648,8 @@ flow-line-budget-spent = { $tasks } görevini aldı. Verilmiş işler ajanların
 flow-line-expired = Süresi { $time } saatinde doldu.
 flow-line-stopped = { $time } saatinde durduruldu.
 flow-line-task-paused = “{ $title }” görevinde durdu, başka görev almıyor.
+# Görev listesindeki satır: görevin adı, sonra orada ne olduğu (tek cümle).
+flow-line-task-why = “{ $title }”: { $reason }
 flow-paused-next = Sürdürmek için akışı yeniden kurun.
 flow-line-dismiss = Bu satırı gizle
 # t-15686: Needs you, a flow of the owner's that ends soon or has ended.
@@ -5912,7 +5914,6 @@ flow-refused-branch = bir denetim kendi “Denetim geçtiyse” adımına gitmel
 flow-refused-unreachable = hiçbir adım ona gitmiyor
 flow-setup-text-refused = Metin henüz bir akış değil
 flow-setup-review-off = Bu projede İnceleme kapalı, oysa bu akış sizin İnceleme kararınızı bekliyor
-flow-setup-wider = Akış kurmak ya da değiştirmek için daha geniş bir pencere kullanın.
 
 ## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").
 flow-edit-comments = Adımları burada değiştirmek metni yeniden yazar; yorumları (#) kalmaz.

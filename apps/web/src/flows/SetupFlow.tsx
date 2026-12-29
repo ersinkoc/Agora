@@ -631,7 +631,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
                 </div>
               )}
               <div className="mt-2 flex min-w-0 items-center gap-2">
-                <label htmlFor={editing || !flow ? textId : undefined} className="text-xs font-medium text-muted">{t(editing || !flow ? 'flow-setup-text' : 'flow-steps-title')}</label>
+                <label htmlFor={editing || !flow ? textId : undefined} className="flex-none text-xs font-medium text-muted">{t(editing || !flow ? 'flow-setup-text' : 'flow-steps-title')}</label>
                 {!editing && flow && <code className="flow-step__code truncate" data-flow-setup-name="">{visible(flow.name)}</code>}
                 <Button size="sm" variant="ghost" className="ms-auto" disabled={locked || ((editing || !flow) && !reading.ok)} data-flow-edit-text="" onClick={() => {
                   if ((editing || !flow) && !reading.ok) return;

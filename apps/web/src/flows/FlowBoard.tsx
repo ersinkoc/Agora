@@ -13,7 +13,7 @@ import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
 import { useMinute } from '../net/minute';
 import type { PlanWait } from '../net/flowPlan';
-import { blockedByFlow, pausedAt, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type TaskFlowRun } from './flow';
+import { blockedByFlow, firstSentence, pausedAt, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
@@ -184,7 +184,7 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   const taken = tasksTaken(tasks, flow);
   const still = pausedAt(tasks, flow);
   const why = still && pauseExplanation(still.flowRun);
-  const parts = still ? [t('flow-line-task-paused', { title: visibleText(still.title ?? '') }), ...(why ? [why] : [])] : running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
+  const parts = still ? [why ? t('flow-line-task-why', { title: visibleText(still.title ?? ''), reason: firstSentence(why) }) : t('flow-line-task-paused', { title: visibleText(still.title ?? '') })] : running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
   const facts = parts.join(' · ');
   const full = flowAtLimit(flow, taken);
   const paused = flow.state === 'budget_spent' || !!still;

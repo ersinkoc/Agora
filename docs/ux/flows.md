@@ -179,7 +179,7 @@ The owner is told twice, in Needs you: two hours before the signed end (at half 
 end. Both times come from the signed statement, so no message is sent for it, and a machine that is away at the end changes nothing. The
 card is in Home's list under the requests (in the main area while that list is folded), on the page of every request, in the side panel
 and on the phone's Home. It says how many tasks the flow has in hand and has **Open flow** (the Flow page, that flow chosen, with
-the focus on **Change…**, which gives it more time, or on **Set up again…** after the end; on a phone the page says that takes a wider window) and **Later**, which holds in this browser until the
+the focus on **Change…**, which gives it more time, or on **Set up again…** after the end) and **Later**, which holds in this browser until the
 next of the two. The card goes when the flow is set up again, stopped or replaced; nothing is prolonged by itself. It is a hint, not a request: a quiet card with the amber icon, and full
 amber only once tasks wait in a flow that has ended.
 
@@ -191,7 +191,8 @@ no card opens over the window for it. A window opened after the end, for a flow 
 
 A flow works on one task at a time. While that task's run is paused (a refused step, a check whose result was lost), its writer still says
 the flow is enabled, but it takes nothing else. So the line of the board, the list of several flows and the Flow page say **Paused**, not
-**Running**: "It stopped at “*task*” and takes no other task.", then why (on the board's line whole, on lines of their own), with **Set up again…** as the main button; the Flow page adds
+**Running**. The board's line has the task's name and what happened, one sentence, never cut: "“*task*”: A step was refused or could not finish.", with
+**Set up again…** as the main button. The Flow page says "It stopped at “*task*” and takes no other task.", the whole reason, and
 "To go on, set the flow up again." for the owner. Needs you lists it as well, in full amber, "The flow *name* is paused", with **Open flow**
 and **Later**. The window does not know when it paused, so no sound plays for it.
 
@@ -240,7 +241,8 @@ and reads it again, as the machine will.
 The board's flow line (name, state, tasks, **Stop**) over the column tabs, the cards' run lines, and the Flow page with its meters, its
 steps and a wide **Stop flow**. With several flows, select one in the list to see its **Stop flow** button below.
 If no matching task is in To do, **Open board** returns to the same project’s tasks. Long flow names wrap on the phone.
-The Flow page points to a wider window for setup and changes. On the board, **Set up again…** still opens the editor on the phone.
+The Flow page has **Set up a flow…**, **Change…** and **Set up again…** on the phone too, and the board's line has the last one: the whole of Set up,
+with its roles, limits and signature, works at 390 and 320 (t-17060).
 
 ## Reading a flow in the window
 

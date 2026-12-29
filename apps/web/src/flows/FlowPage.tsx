@@ -80,7 +80,7 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
   </Panel>;
 }
 
-/** The Flow page. On a phone (`phone`) setting a flow up or changing it is left to a wider window (docs/ux/flows.md "Phone"), and Stop
+/** The Flow page. On a phone (`phone`; docs/ux/flows.md "Phone") Stop
  *  takes the whole width. */
 export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; phone?: boolean; onOpenBoard?: () => void }) {
   const content = useRef<HTMLDivElement>(null);
@@ -119,8 +119,8 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   </Panel>;
   if (!flow || flow.state === 'replaced') {
     return <div ref={content} tabIndex={-1} className="grid gap-3" data-flow-page="none">
-      <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(owner ? (phone && source.enable ? 'flow-setup-wider' : 'flow-none-owner') : 'flow-none-member')}</span></>}
-        action={source.enable && !phone ? <SetupFlowButton source={source} flowKey={key} fallbackFocus={fallbackFocus} label={t('flow-setup-open')} variant="primary" size="md" /> : undefined} />
+      <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(owner ? 'flow-none-owner' : 'flow-none-member')}</span></>}
+        action={source.enable ? <SetupFlowButton source={source} flowKey={key} fallbackFocus={fallbackFocus} label={t('flow-setup-open')} variant="primary" size="md" /> : undefined} />
       {machineList}
     </div>;
   }
@@ -143,9 +143,9 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
           <span className="flex min-w-0 flex-1 basis-56 items-center gap-2"><b className={phone ? 'min-w-0 wrap-anywhere text-title' : 'truncate text-title'}>{flow.name}</b><FlowStatePill state={flow.state} paused={!!still} /></span>
-          {source.enable && !phone && <span className="contents" data-flow-change=""><SetupFlowButton source={source} flowKey={key} current={flow} fallbackFocus={fallbackFocus} label={t(flow.state === 'enabled' && !still ? 'flow-setup-change-open' : 'flow-setup-again')} /></span>}
+          {source.enable && <span className="contents" data-flow-change=""><SetupFlowButton source={source} flowKey={key} current={flow} fallbackFocus={fallbackFocus} label={t(flow.state === 'enabled' && !still ? 'flow-setup-change-open' : 'flow-setup-again')} /></span>}
           {/* ADR-0169 Amendment D (t-11088 c3): another flow beside the ones in force, where the board takes several. */}
-          {source.enable && !phone && inForce.length > 0 && inForce.length < MAX_FLOWS && source.manyOffered?.(key) &&
+          {source.enable && inForce.length > 0 && inForce.length < MAX_FLOWS && source.manyOffered?.(key) &&
             <SetupFlowButton source={source} flowKey={key} fallbackFocus={fallbackFocus} label={t('flow-add-open')} />}
           {!phone && <StopFlowButton source={source} flow={flow} fallbackFocus={fallbackFocus} />}
         </div>
@@ -170,7 +170,6 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
           <Use label={t('flow-use-steps')} limit={flow.limits.stepsPerTask} note={flow.used?.mostSteps !== undefined ? t('flow-use-most-steps', { count: flow.used.mostSteps }) : undefined} />
         </div>}
         {phone && <StopFlowButton source={source} flow={flow} fallbackFocus={fallbackFocus} size="md" wide />}
-        {phone && owner && source.enable && <p className="m-0 text-caption text-muted" data-flow-wider="">{t('flow-setup-wider')}</p>}
       </section>
       <div className="flow-page-grid">
         <Panel title={t('flow-steps-title')}>{flow.flow ? <FlowSteps flow={flow.flow} bindings={flow.bindings} here={here} /> : <p className="m-0 text-caption text-muted">{t(flow.known ? 'flow-steps-unknown' : 'flow-steps-unread')}</p>}</Panel>
