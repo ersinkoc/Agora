@@ -35,13 +35,15 @@
 /* t-17060: why some of them do nothing, whole and on lines of its own under the names and Open, which stay in one row. */
 .flow-line--many { flex-wrap: wrap; align-items: flex-start; row-gap: 0.125rem; }
 .flow-line--many > svg { margin-top: 0.25rem; }
+/* The words' first row on the icon's middle. */
+.flow-line--many .flow-line__main { padding-top: 0.125rem; }
 .flow-line--many > .kit-btn { margin-block: -0.125rem; }
 @media (pointer: coarse) { .flow-line--many > .kit-btn { margin-block: -0.5rem; } }
 .flow-line--many .kit-pill { flex: none; }
 /* Narrow: Open stands beside the count, and each flow has the whole width under them. */
 @container (max-width: 30rem) {
   .flow-line--many .flow-line__main { display: contents; }
-  .flow-line--many .flow-line__name { flex: 1 1 0; }
+  .flow-line--many .flow-line__name { flex: 1 1 0; padding-top: 0.125rem; }
   .flow-line--many .flow-line__fact { flex: 1 0 100%; order: 1; padding-inline-start: 1.75rem; }
   .flow-line--many .flow-line__whole { order: 2; }
 }
