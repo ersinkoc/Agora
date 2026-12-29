@@ -27,7 +27,7 @@ import { FlowSteps } from './FlowSteps';
 import { needsTextEdit } from './flowEdit';
 import { confirmedSpecialist } from './SpecialistFlow';
 import { MAX_FLOWS, type SpecialistPin } from '../net/flowEnable';
-import { PartRoleStart, useAssignmentLabels } from './PartRoleStart';
+import { PartRoleStart, PartRunAgain, useAssignmentLabels } from './PartRoleStart';
 import { FLOW_TEMPLATES, LEAD_DEV_REVIEW_TOML, templateOf, type FlowTemplate } from './flowTemplate';
 import { FlowTemplates } from './FlowTemplates';
 import { agentChoice, SETUP_DEFAULT_LIMITS, flowKeyParts, type FlowLimits, type FlowMachine, type FlowSource, type FlowState, type FlowTeam, type ProjectFlow } from './flowSource';
@@ -99,7 +99,7 @@ function namedAgent(team: FlowTeam | undefined, id: Pick<FlowTeam['agents'][numb
 }
 
 /** Whether a part has a running agent: its role's running holders (with count when more than one), or the one agent it is given to. */
-function partRuns(binding: FlowBinding | undefined, team: FlowTeam | undefined): { runs: boolean; who?: string; whoTitle?: string; runningCount: number; role?: TeamRoleName } {
+function partRuns(binding: FlowBinding | undefined, team: FlowTeam | undefined): { runs: boolean; who?: string; whoTitle?: string; runningCount: number; role?: TeamRoleName; /** Nobody runs under it, but its agent runs again (t-17060). */ again?: boolean } {
   if (!binding) return { runs: false, runningCount: 0 };
   if ('role' in binding) {
     const holders = team?.roles.filter((r) => r.role === binding.role) ?? [];
@@ -112,11 +112,14 @@ function partRuns(binding: FlowBinding | undefined, team: FlowTeam | undefined):
     const whoTitle = running.length > 1
       ? running.map((r) => t('flow-part-who', { agent: visible(r.agent!.name), machine: visible(r.agent!.machine) })).join(', ')
       : who;
-    return { runs: running.length > 0, who, whoTitle, runningCount: running.length, role: binding.role };
+    // The agent to name is the one that runs again, when there is one.
+    const again = running.length ? undefined : holders.find((r) => r.agent?.again)?.agent;
+    const name = again && t('flow-part-who', { agent: visible(again.name), machine: visible(again.machine) });
+    return { runs: running.length > 0, who: name ?? who, whoTitle: name ?? whoTitle, runningCount: running.length, role: binding.role, ...(again ? { again: true } : {}) };
   }
   const agent = namedAgent(team, binding.agent);
   const who = t('flow-part-who', { agent: visible(binding.agent.name), machine: visible(agent?.machine ?? '') });
-  return { runs: !!agent?.running, who, whoTitle: who, runningCount: agent?.running ? 1 : 0 };
+  return { runs: !!agent?.running, who, whoTitle: who, runningCount: agent?.running ? 1 : 0, ...(agent?.again && !agent.running ? { again: true } : {}) };
 }
 
 const HOUR_MS = 3_600_000;
@@ -403,7 +406,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     mountedRef.current = true;
     return () => { mountedRef.current = false; turningReviewRef.current = false; };
   }, []);
-  const idleReason = idle ? t(idle.binding ? 'flow-setup-part-idle' : 'flow-setup-part-none', { part: slotWord(idle.slot, idle.binding && 'role' in idle.binding ? [idle.binding] : []) }) : undefined;
+  const idleReason = idle ? t(idle.again ? 'flow-setup-part-again' : idle.binding ? 'flow-setup-part-idle' : 'flow-setup-part-none', { part: slotWord(idle.slot, idle.binding && 'role' in idle.binding ? [idle.binding] : []) }) : undefined;
   const pins = [...pinned.values()].filter(p => slots.includes(p.slot));
   const invalid = pins.find(p => !supportsSpecialists || !team?.version || !confirmedSpecialist(p, bindings, team, specialties?.names));
   // A pinned enable keeps v1's meaning (ADR-0185: it replaces every flow), so the choice is offered for the others only.
@@ -672,7 +675,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
                       {p.who && <span className="truncate" title={p.whoTitle}>{p.who}</span>}
                       {!skip && p.runs && givenSlots.has(p.slot) && partActsFreely(p.binding, team) && <span className="text-caption text-danger" data-flow-part-refused={p.slot}>{t('flow-part-refused-skip')}</span>}
                       {!p.runs && <span className="flow-part__idle">
-                        <span className="font-medium text-needs-you">{t(p.binding ? (p.who ? 'flow-part-not-running' : 'flow-part-nobody') : 'flow-part-choose-one', { part: word })}</span>
+                        <span className="font-medium text-needs-you">{t(p.again ? 'flow-part-again' : p.binding ? (p.who ? 'flow-part-not-running' : 'flow-part-nobody') : 'flow-part-choose-one', { part: word })}</span>
+                        {p.again && p.binding && <PartRunAgain flowKey={flowKey} binding={p.binding} />}
                         {p.role && <PartRoleStart flowKey={flowKey} role={p.role} demo={source.startRole ? () => source.startRole?.(flowKey, p.role as TeamRoleName) : undefined} />}
                         <Button size="sm" data-flow-part-other="" onClick={() => selects.current.get(p.slot)?.focus()}>{t('flow-part-other')}</Button>
                       </span>}

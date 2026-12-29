@@ -233,6 +233,10 @@ describe('t-5806 roles wherever an agent is named', () => {
       ['m1/a2', { role: 'developer', away: 'restarted' }],
       ['m2/b1', { role: 'reviewer', away: 'offline' }],
     ]);
+    // t-17060: the writer took the binding away when the earlier run ended: it runs again all the same.
+    const unbound: TeamV = { ...one, members: one.members.map(({ boundRun: _ended, ...m }) => m) };
+    expect(agentRoles([unbound], agents, new Set(['m1'])).get('m1/a2')).toEqual({ role: 'developer', away: 'restarted' });
+    expect(agentRoles([unbound], [{ ...agents[1]!, runId: undefined }], new Set(['m1'])).get('m1/a2')).toEqual({ role: 'developer', away: 'not-running' });
     // A closed agent keeps its role, away.
     expect(agentRoles([one], [{ ...agents[0]!, closed: true }], new Set(['m1'])).get('m1/a1')).toEqual({ role: 'leader', away: 'not-running' });
   });

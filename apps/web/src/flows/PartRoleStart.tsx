@@ -11,10 +11,11 @@ import { TeamContext } from '../components/teamSource';
 import { RoleStart, roleStartChoices } from '../components/roleStart';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
-import { teamKey, teamRows, type TeamRoleName } from '../net/team';
-import { teamRefused, teamRequest, type TeamError } from '../net/teamActions';
+import { runsAgain, teamKey, teamRows, type TeamRoleName } from '../net/team';
+import { candidateOf, teamRefused, teamRequest, type TeamError } from '../net/teamActions';
 import { TeamRefusalNote } from '../components/TeamRefusalNote';
 import { forgetRoleStart, roleStartRows, useRoleStarts } from '../net/teamStart';
+import type { FlowBinding } from './flow';
 import { flowKeyParts } from './flowSource';
 
 export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: TeamRoleName; /** The demo window's own start. */ demo?: () => void }) {
@@ -85,6 +86,38 @@ export function PartRoleStart({ flowKey, role, demo }: { flowKey: string; role: 
     </details>
     <Button size="sm" data-flow-part-start="" onClick={() => setOpen(true)}>{t('flow-part-start')}</Button>
     {open && <RoleStart brief={brief} starter={starter} choices={choices} target={target} projectId={projectId} role={role} overSetup onClose={() => setOpen(false)} />}
+  </>;
+}
+
+/** t-17060: the part's agent runs, but under a new run its role is not given to (after its machine restarted, say). The Team tab's own way
+ *  on, here too: the role goes to that run on the owner's click, never by itself. */
+export function PartRunAgain({ flowKey, binding }: { flowKey: string; binding: FlowBinding }) {
+  const teams = useContext(TeamContext);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<TeamError>();
+  const sending = useRef(false);
+  const { projectId, writer } = flowKeyParts(flowKey);
+  const team = teams?.teams?.get(teamKey(projectId, writer));
+  const send = teams?.send && !teams.away && !team?.stale ? teams.send : undefined;
+  if (!teams || !send) return null;
+  const row = teamRows(team, teams.agents, teams.online).find((r) => runsAgain(r) && ('role' in binding ? r.member.role === binding.role
+    : r.member.identity.node === binding.agent.node && r.member.identity.agent === binding.agent.agent));
+  const now = row?.agent && candidateOf(row.agent);
+  if (!row || !now) return null;
+  const give = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await send(teamRequest(writer ? { projectId, writer: { id: writer } } : { projectId }, team, { kind: 'role', role: row.member.role, identity: row.member.identity, run: now.run }));
+    } catch (e) { setError(teamRefused(e)); }
+    sending.current = false;
+    setBusy(false);
+  };
+  return <>
+    <Button size="sm" variant="primary" disabled={busy} data-flow-part-again="" onClick={() => { void give(); }}>{t('team-use-current-run')}</Button>
+    {error && <TeamRefusalNote error={error} className="m-0 basis-full text-caption text-danger" box="basis-full" />}
   </>;
 }
 

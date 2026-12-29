@@ -294,9 +294,10 @@ export function agentRoles(teams: Iterable<TeamV> | undefined, agents: readonly 
 /**
  * t-9208: a member whose agent runs again under a run the role is not given to yet (ADR-0155 point 1: a new run has no binding until the
  * owner gives it the role): it is running, so it is "restarted", not "not running"; the Team tab offers the role to that run.
+ * t-17060: the board's writer takes the binding away when the earlier run ends, so a member without a bound run runs again just the same.
  */
 export function runsAgain(row: TeamRow<TeamAgentLike>): boolean {
-  return row.state === 'not-running' && !!row.agent && !row.agent.closed && !!row.agent.runId?.length && !!row.member.boundRun;
+  return row.state === 'not-running' && !!row.agent && !row.agent.closed && !!row.agent.runId?.length;
 }
 
 /** The team's rows, leader first, then by role; each with the agent this window shows for it, if any. */

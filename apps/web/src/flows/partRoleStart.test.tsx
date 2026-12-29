@@ -12,6 +12,7 @@ import { forgetRoleStarts, noteRoleStart } from '../net/teamStart';
 import { GiveContext, type GiveApi, type StartForTask } from '../components/GiveTask';
 import { TeamContext, type TeamSource } from '../components/teamSource';
 import { fixedFlowSource } from './flowDemo';
+import type { FlowSource } from './flowSource';
 import { PartRoleStart } from './PartRoleStart';
 import { SetupFlowDialog } from './SetupFlow';
 
@@ -37,14 +38,14 @@ let sent: { node: string; body: CommandBody }[];
 beforeEach(() => { setLanguage('en'); sent = []; host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); forgetRoleStarts(); document.body.innerHTML = ''; });
 
-function show(agents: AgentTileModel[], o: { start?: StartForTask | null; owner?: boolean } = {}) {
-  const source: TeamSource = { teams: new Map([[teamKey('p', ''), team]]), agents, online: new Set(['m1']), speaks: () => true,
+function show(agents: AgentTileModel[], o: { start?: StartForTask | null; owner?: boolean; team?: TeamV; source?: FlowSource } = {}) {
+  const source: TeamSource = { teams: new Map([[teamKey('p', ''), o.team ?? team]]), agents, online: new Set(['m1']), speaks: () => true,
     ...(o.owner === false ? {} : { send: async (r: { node: string; body: CommandBody }) => { sent.push(r); } }) };
   const start = o.start === undefined ? starter : o.start;
   const give = { agents, machines: [], send: async () => ({ ok: true, queued: false }), ...(start ? { start } : {}) } as GiveApi;
   // The live source has no startRole of its own (the demo's).
   act(() => root.render(<GiveContext.Provider value={give}><TeamContext.Provider value={source}>
-    <SetupFlowDialog source={fixedFlowSource('p', AT)} flowKey="p" onClose={() => {}} />
+    <SetupFlowDialog source={o.source ?? fixedFlowSource('p', AT)} flowKey="p" onClose={() => {}} />
   </TeamContext.Provider></GiveContext.Provider>));
 }
 const part = (slot: string) => document.querySelector(`[data-flow-part="${slot}"]`);
@@ -85,6 +86,25 @@ describe('Start for a role from Set up a flow', () => {
     const set = agora.v1.CommandRequest.decode(agora.v1.CommandRequest.encode(sent[0]!.body).finish()).teamRoleSet!;
     expect([set.agent?.agentId, set.role, String(set.expectedTeamVersion)]).toEqual(['agent-7', agora.v1.TeamRole.TEAM_ROLE_REVIEWER, '4']);
     expect(part('reviewer')?.querySelector('[data-flow-part-started]')).toBeNull();
+  });
+
+  it('says that an agent runs again under a run its role is not given to, and gives it on the owner\'s click only (t-17060)', async () => {
+    const held: TeamV = { ...team, members: [{ identity: { node: 'm1', agent: 'agent-7', firstRun: hex(7) }, role: 'reviewer' }] };
+    const base = fixedFlowSource('p', AT);
+    const source = { ...base, team: () => ({ version: '4', agents: [], roles: [
+      { role: 'reviewer', agent: { node: 'm1', name: 'agent-7 name', machine: 'm1', running: false, again: true } }] }) } as FlowSource;
+    show([agent('agent-7')], { team: held, source });
+    expect(part('reviewer')?.textContent).toContain('running again, but its role is still with its earlier run');
+    expect(part('reviewer')?.textContent).not.toContain('not running');
+    expect(part('reviewer')?.querySelector('[data-flow-part-start]')).toBeTruthy();
+    expect(sent).toEqual([]);
+    await click(part('reviewer')?.querySelector('[data-flow-part-again]'));
+    const set = agora.v1.CommandRequest.decode(agora.v1.CommandRequest.encode(sent[0]!.body).finish()).teamRoleSet!;
+    expect([set.agent?.agentId, set.role, runHex(set.expectedRunId), String(set.expectedTeamVersion)]).toEqual(['agent-7', agora.v1.TeamRole.TEAM_ROLE_REVIEWER, hex(17), '4']);
+    // Another window, not the owner's, reads the same words and has no button.
+    show([agent('agent-7')], { team: held, source, owner: false });
+    expect(part('reviewer')?.textContent).toContain('its earlier run');
+    expect(part('reviewer')?.querySelector('[data-flow-part-again]')).toBeNull();
   });
 
   it('ignores rapid double-click on Give role before re-render (F516930)', () => {

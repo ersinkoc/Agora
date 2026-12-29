@@ -62,9 +62,9 @@ export interface ProjectFlow {
 /** The team as Set up a flow offers it: who has each role now, and the agents a part may be given to one by one. */
 export interface FlowTeam {
   version?: string;
-  roles: readonly { role: TeamRoleName; agent?: { node?: string; name: string; machine: string; running: boolean; actsFreely?: boolean } }[];
+  roles: readonly { role: TeamRoleName; agent?: { node?: string; name: string; machine: string; running: boolean; /** It runs, but the role is not given to that run (`runsAgain`). */ again?: boolean; actsFreely?: boolean } }[];
   /** `firstRun`: the agent's first run (hex), which a part given to it names (ADR-0169); absent where the window does not know it. */
-  agents: readonly { node: string; agent: string; firstRun?: string; run?: string; name: string; machine: string; running: boolean; actsFreely?: boolean }[];
+  agents: readonly { node: string; agent: string; firstRun?: string; run?: string; name: string; machine: string; running: boolean; again?: boolean; actsFreely?: boolean }[];
 }
 
 export const agentChoice = (a: Pick<FlowTeam['agents'][number], 'node' | 'agent' | 'firstRun'>) =>

@@ -32,6 +32,7 @@ import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { GuideSection, ProjectTeam } from './ProjectTeam';
+import { PartRunAgain } from '../flows/PartRoleStart';
 import { MachineKeptTeams } from './KeptTeam';
 import { ClipboardPanel, type SharedView } from './ClipboardPanel';
 import type { SharedState } from '../net/sharedClipboard';
@@ -251,7 +252,7 @@ function PluginDraftDemo({ risky }: { risky?: boolean }) {
   return <PromptBox agent={chatAgent({ id, ...(risky ? { session: session('bypassPermissions') } : {}) })} source={idle} send={async () => true} choose={async () => true} />;
 }
 
-// ADR-0155: a project's Team tab as its owner sees it: the leader running, a reviewer whose run ended, a developer on a machine that is
+// ADR-0155: a project's Team tab as its owner sees it: the leader running, a reviewer that runs again under a run the role is not given to, a developer on a machine that is
 // offline, a role held by an agent this window does not show, and one more running agent with no role yet (it can be chosen).
 const teamRun = (byte: number) => new Uint8Array(16).fill(byte);
 const teamHex = (byte: number) => runHex(teamRun(byte)) ?? '';
@@ -418,6 +419,10 @@ export function PolishGallery() {
       </div>
       <div data-polish-team className="max-w-3xl rounded-l border border-line bg-surface-raised">
         <TeamContext.Provider value={teamSource}><ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} /></TeamContext.Provider>
+      </div>
+      {/* t-17060: Set up a flow, a part whose agent runs again under a run its role is not given to (codex · teal above). */}
+      <div data-polish-part-again className="flex max-w-3xl flex-wrap gap-2">
+        <TeamContext.Provider value={teamSource}><PartRunAgain flowKey="auth" binding={{ slot: 'reviewer', role: 'reviewer' }} /></TeamContext.Provider>
       </div>
       {/* ADR-0174: a machine keeps a newer team of the shared project than your Agora: on its row, and on the project's Team tab. */}
       <div data-polish-kept-team className="grid max-w-3xl gap-4">

@@ -17,7 +17,7 @@ import type { QuotaObs } from './quota';
 import { refusalKey } from './refusal';
 import { answerLost } from './requestKey';
 import { sameProject } from '../terminal/typingGrant';
-import { teamKey, teamRows, type TeamAgentLike, type TeamRoleName, type TeamV } from './team';
+import { runsAgain, teamKey, teamRows, type TeamAgentLike, type TeamRoleName, type TeamV } from './team';
 import { BOARD_STAGE_CAPABILITY } from './boardEdit';
 import { STAGE_TODO } from '../components/boardColumns';
 
@@ -250,10 +250,10 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
       return {
         version: held?.version ?? '0',
         roles: rows.map((r) => ({ role: r.member.role,
-          ...(r.agent ? { agent: { node: r.member.identity.node, name: r.agent.name, machine: r.agent.machine, running: r.state === 'live', ...(actsFreelyNow(r.agent) ? { actsFreely: true } : {}) } } : {}) })),
+          ...(r.agent ? { agent: { node: r.member.identity.node, name: r.agent.name, machine: r.agent.machine, running: r.state === 'live', ...(runsAgain(r) ? { again: true } : {}), ...(actsFreelyNow(r.agent) ? { actsFreely: true } : {}) } } : {}) })),
         agents: rows.map((r) => ({ node: r.member.identity.node, agent: r.member.identity.agent, ...(r.member.identity.firstRun ? { firstRun: r.member.identity.firstRun } : {}),
           ...(r.member.boundRun ? { run: r.member.boundRun } : {}),
-          name: r.agent?.name ?? r.member.identity.agent, machine: r.agent?.machine ?? r.member.identity.node, running: r.state === 'live', ...(r.agent && actsFreelyNow(r.agent) ? { actsFreely: true } : {}) })),
+          name: r.agent?.name ?? r.member.identity.agent, machine: r.agent?.machine ?? r.member.identity.node, running: r.state === 'live', ...(runsAgain(r) ? { again: true } : {}), ...(r.agent && actsFreelyNow(r.agent) ? { actsFreely: true } : {}) })),
       };
     },
     // t-15884: the agents the flow may give the part to are those running now; with none of them there is no limit to wait for.

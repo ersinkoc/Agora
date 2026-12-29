@@ -131,6 +131,9 @@ Owner only, with this device's key; a wide dialog.
   running" in the needs-you colour with **Start** (the role start of the Team page) and **Choose another**. Start opens the Team page's
   start of that role's agent over Set up, which keeps its choices, and is offered where the Team page offers it. The part then follows the
   start (New Reviewer · Starting, then the agent's name with **Give it the role**); giving the role stays the person's click.
+  An agent that runs again after its machine restarted has a new run, and its role stays with the earlier one until the owner gives it
+  (ADR-0155 point 1): the part then says "running again, but its role is still with its earlier run", with **Give the role to its current
+  run** beside the other two (t-17060).
   In Team and Set up, **Specialization** offers editable first-message instructions for the chosen role. On a supported
   board the owner can load **Project specialists** to see saved briefs for that base role. Select one to copy its name
   and instructions into the draft. A long brief needs confirmation before shortening to the first-message limit.
