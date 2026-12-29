@@ -693,6 +693,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **The phone's Machines tabs were measured 11 px apart once** (`phone.machine-fleet.tabs-stay`, 390 light, AERO,
+  2026-12-29): All at 47, Map at 36. In 100 later page states, 12,438 drawn frames, the row stood at 72 in every one, so both values came
+  from another layout. The check waits now for theme and fonts on every page and prints the geometry when it is red. Cause not found.
+- **`scripts/e2e-agent-use.mjs` was red once** (blackview, 2026-12-29), beside three other browser scripts: "the agent's pane head says what
+  it uses" did not come within its 60 s, while the list's card and the machine's page had their figures. 10 of 10 green after it, five
+  alone and four at the same time among them. Cause not found.
 - **`job_node_end`'s `a_killed_nodes_jobs_leave_nothing_running_once_a_node_starts` was red once** (`job_node_end.rs:342`, blackview,
   2026-12-29), in a whole run of `agora` at load about 2: "what the kill left" was `[false, true, true, true]`, not
   `[false, false, true, true]`, so 2 s after the kill the job's plain child still ran. 20 of 20 green alone. Cause not looked for.
