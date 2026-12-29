@@ -168,6 +168,7 @@ into the window opens the corresponding place (`net/placeAddress.ts`, `shell/nav
   quiet accent line, pressed a stronger tint. Arrows, Home, End, Esc and submenus as before; a letter typed goes to the next row starting
   with it. On a phone (the phone's width) a menu is a sheet from the bottom with its title, no
   shortcuts and, on touch, 44 px rows, over a dimmed screen that closes it.
+- **An agent's own character:** **Choose character…** in its menu opens a preview and a Character or Emoji choice. Save applies it to that agent throughout this browser: lists, tabs, conversation, board and Office. Cancel or Esc discards the draft. **Its kind's own character** follows the kind; **Use the general look** returns to the general Logo / Character / Emoji preference. These choices stay in this browser. The agent's name, assigned colour and state ring keep their existing meaning.
 - **Status bar:** live facts only, each a button opening its place, with a focus ring and a name that says it in words: "2 of 3 machines
   online" → Machines; then, while not zero (t-3977), "4 working" → Agents, "3 need you" in the needs colour → Home, "8 unread" →
   Team chat; work in progress the person started, one at a time with "+N" (its tooltip lists them all, t-3845): "Installing Claude Code

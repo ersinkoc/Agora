@@ -1,6 +1,7 @@
 /** Original identity artwork only. Import through load.ts; never from the sign-in entry. */
-export const CHARACTER_IDS = Object.freeze(['visor', 'pilot', 'scout', 'orb', 'console', 'spark', 'goggles', 'compass', 'parachute', 'toolbox', 'planter', 'crescent', 'spool', 'skater', 'sunflower', 'factory', 'megaphone', 'robot-palm', 'bell', 'drum', 'key', 'pie-slice', 'buddies', 'brain', 'set-square', 'yoyo', 'nest-doll', 'telescope', 'mitten', 'bulb', 'keyboard', 'palette', 'backpack', 'cap', 'bolt', 'kite', 'rope-knot', 'amphora', 'swimmer', 'clipped-note', 'cabbage-leaf'] as const);
-export type CharacterId = typeof CHARACTER_IDS[number];
+import type { CharacterId } from './ids';
+export { CHARACTER_IDS } from './ids';
+export type { CharacterId } from './ids';
 
 export interface AgentCharacter {
   readonly id: CharacterId;
@@ -14,7 +15,7 @@ export interface AgentCharacter {
 const eyes = '<path d="M25 33v4m14-4v4"/>';
 const mouth = '<path d="M28 42q4 4 8 0" stroke-width="2.5"/>';
 
-function character(id: CharacterId, emoji: string, head: string, face: string, trim = '', gaze = eyes, smile = mouth): AgentCharacter {
+function character<Id extends string>(id: Id, emoji: string, head: string, face: string, trim = '', gaze = eyes, smile = mouth) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="currentColor"><path fill-rule="evenodd" d="${head}${face}"/>${trim}<g fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">${gaze}${smile}</g></svg>`;
   return Object.freeze({ id, emoji, svg: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}` });
 }
@@ -303,4 +304,25 @@ const kinds: Readonly<Record<string, CharacterId>> = Object.freeze({
 export function characterForKind(kind?: string | null): AgentCharacter {
   const id = kind != null && Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
   return id !== undefined ? CHARACTERS[id] : CHARACTERS.spark;
+}
+
+// The two picker-only drawings reuse the approved prototype; kind aliases keep their forty-one family identities.
+const PICKER_CHARACTERS = Object.freeze({
+  'watering-can': character('watering-can', '🪴',
+    'M17 23h26a7 7 0 0 1 7 7v21a7 7 0 0 1-7 7H17a7 7 0 0 1-7-7V30a7 7 0 0 1 7-7ZM24 14h12v10H24ZM3 17l13 9-4 10L1 24Z',
+    'M22 30h17a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H22a5 5 0 0 1-5-5V35a5 5 0 0 1 5-5Z',
+    '<path d="M49 27h5q7 0 7 9t-12 9" fill="none" stroke="currentColor" stroke-width="5"/>',
+    '<path d="M25 35v4m12-4v4"/>',
+    '<path d="M27 44q4 4 8 0" stroke-width="2.5"/>'),
+  'boomerang': character('boomerang', '🪃',
+    'M9 6q3-2 6 1l17 17L49 7q3-3 6-1l6 6q2 3 0 6L41 53q-3 6-9 6t-9-6L3 18q-2-3 0-6Z',
+    'M27 29h10a7 7 0 0 1 7 7v9a7 7 0 0 1-7 7H27a7 7 0 0 1-7-7v-9a7 7 0 0 1 7-7Z',
+    '',
+    '<path d="M26 35v4m12-4v4"/>',
+    '<path d="M28 46q4 4 8 0" stroke-width="2.5"/>'),
+});
+
+export function characterForId(id: string): Readonly<{ id: string; emoji: string; svg: string }> | undefined {
+  if (Object.hasOwn(CHARACTERS, id)) return CHARACTERS[id as CharacterId];
+  return Object.hasOwn(PICKER_CHARACTERS, id) ? PICKER_CHARACTERS[id as keyof typeof PICKER_CHARACTERS] : undefined;
 }

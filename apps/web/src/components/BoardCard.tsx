@@ -54,7 +54,7 @@ function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: Readon
   const needs = task.status === 'claimed' && task.ownerState === 'needs-you';
   return <div className="board-chips flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
     {task.owner && <div className="board-who" data-board-holder="">
-      {task.ownerTile && task.status === 'claimed' ? <StateAvatar agent={task.ownerTile} /> : task.ownerAvatar ? <AgentAvatar {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
+      {task.ownerTile && task.status === 'claimed' ? <StateAvatar agent={task.ownerTile} /> : task.ownerAvatar ? <AgentAvatar agentId={task.ownerId} {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
       <span className="grid min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1"><b className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</b>
           {/* ADR-0155 point 10: the holder's role in the project's team. */}

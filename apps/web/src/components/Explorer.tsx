@@ -353,7 +353,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const stoppedRow = (a: AgentTileModel) => <li key={a.id}>
                 <div className="flex items-center">
                   <button type="button" className="ide-row min-w-0 flex-1" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} title={`${visible(a.machine)} · ${visible(a.workspace)}`}>
-                    <span className="opacity-60"><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span>
+                    <span className="opacity-60"><AgentAvatar agentId={a.id} accent={a.accent} kind={agentKind(a)} size="s" /></span>
                     <span className="min-w-0 flex-1 truncate text-muted">{visible(a.name)}</span>
                     <AgentNumber label={numbers.get(a.id)} fit className="shrink-[999]" />
                     {/* It did not finish: it stopped with its machine (real-machine run 2026-12-03, RM-20). Neutral, as a stop is. */}

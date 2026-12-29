@@ -445,7 +445,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
     setFiltering(active);
     if (active) setAnswering(undefined);
   };
-  const requestAgent = (id: string) => { const who = tiles.get(id); return who && { accent: who.accent, kind: who.kind, name: who.name }; };
+  const requestAgent = (id: string) => { const who = tiles.get(id); return who && { id: who.id, accent: who.accent, kind: who.kind, name: who.name }; };
   // T44 (`useAnswerGuard`, as the side panel's): one guard for every card the Office draws. Their answers do nothing for a short dwell
   // after anything that moves them changed: the Campus rows above them (the recall cues too) and the one open, the agent in its close-up, the rail's tab,
   // the Office covering the window or not, the notice above them, a card's request or status, a card gone (answered, or an unknown switch
@@ -791,7 +791,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
                     {...(tile ? agentMenu(tile) : {})}
                     data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what, entry.state, stuck, unread])} hidden
                     onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
-                    <AgentAvatar kind={entry.kind ?? '?'} accent={tile?.accent ?? 'var(--agent-slate)'} size="s" />
+                    <AgentAvatar agentId={entry.id} kind={entry.kind ?? '?'} accent={tile?.accent ?? 'var(--agent-slate)'} size="s" />
                     <span className="office-agent-caption">
                       <Mark state={state} />
                       <span className="office-agent-words"><span className="office-agent-name"><span>{visible(entry.name)}</span><UnreadMark count={unread} /></span><small>{building.online ? t(stuck ? 'office-stalled' : `state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>

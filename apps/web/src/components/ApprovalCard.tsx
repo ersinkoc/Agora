@@ -120,7 +120,7 @@ export function CutNote({ approval }: { approval: Pick<ApprovalModel, 'action' |
   return <p className="m-0 text-xs text-ink" data-request-cut="">{t('approval-request-cut')}</p>;
 }
 
-export type RequestAgent = Pick<AgentTileModel, 'accent' | 'kind' | 'name'>;
+export type RequestAgent = Pick<AgentTileModel, 'accent' | 'kind' | 'name'> & { id?: string };
 
 // A plain request where it can be answered (the side panel, above a terminal, above a chat's composer): the ask whole, as one mono chip
 // that wraps and is never cut, the agent's full text one click away when the short form leaves something out, then Deny, "Allow always"
@@ -160,7 +160,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
   const why = `approval-stale-${useId()}`;
   const sent = guard.status(x.id) === 'sent';
   const off = { disabled: busy || guard.stale, 'aria-disabled': !guard.canAnswer(x.id) || undefined, 'aria-describedby': guard.stale ? why : undefined };
-  const avatar = agent ? <AgentAvatar accent={agent.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent.kind, name })} size="s" /> : undefined;
+  const avatar = agent ? <AgentAvatar agentId={agent.id} accent={agent.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent.kind, name })} size="s" /> : undefined;
   const where = x.machineName?.trim() ? <bdi>{visible(x.machineName.trim())}</bdi> : undefined;
   if (pin.row) {
     // The button goes with the row: the card that opens takes the focus, so it is not lost to the page.

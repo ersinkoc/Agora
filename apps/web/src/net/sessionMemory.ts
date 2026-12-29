@@ -5,6 +5,7 @@
 // out of this list, as do this tab's UI state and this browser's preferences. `sessionMemory.test.ts` lists every module-level store of
 // `net/` and `components/` with what it is, and fails for one it does not know.
 import { askColour } from '../components/ColourChoice';
+import { askAgentLook } from '../components/AgentLookChoice';
 import { clearInstructions } from '../readyAgent/instruction';
 import { forgetBoardAsks } from '../components/boardQuery';
 import { forgetRestartSent } from '../components/CloseAgent';
@@ -38,6 +39,7 @@ export const SESSION_RESETS: readonly { reset: () => void; late: boolean }[] = [
   { reset: () => lastReplyAsk.cancel(), late: false },
   { reset: forgetBoardAsks, late: false },
   { reset: () => askColour(undefined), late: false },
+  { reset: () => askAgentLook(), late: false },
   // F518908: the text of a copy the browser refused them (shown to be copied by hand: it may be a secret), and the desktop app's last
   // saved file.
   { reset: () => copyRefused.close(), late: true },

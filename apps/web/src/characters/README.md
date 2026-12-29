@@ -1,6 +1,6 @@
 # Agent identity artwork (t-16383 and t-16920)
 
-This module contains data only: forty-one original SVG masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
+This module contains data only: forty-one original family SVG masks, two picker-only masks, Unicode fallbacks and reviewed kind aliases. It has no React, preference,
 DOM, timer or fetch dependency. Use `loadCharacters()` from `load.ts` after the person selects Character or Emoji; use type-only
 imports for its types. The default Logo path must not import `catalog.ts` eagerly. If loading fails, keep the existing logo/initial.
 
@@ -91,3 +91,5 @@ The final nineteen SVG sources total 8944 B and gzip together to 1907 B. These a
 Character marks fill eight ninths of the inner avatar: 16 px in an 18 px avatar, about 24.9 px in a 28 px avatar and 32 px in a 36 px avatar. The surrounding 24 / 34 / 44 px state rings, row height and assigned colours stay the same. Logo marks keep their 62% fit, including a logo shown while the catalog loads or after a loading failure. Emoji keep their existing 14 / 20 / 28 px font sizes.
 
 `scripts/e2e-agent-character-size.mjs` measures the rendered sizes in both themes, using real list, tab, conversation and phone views with fake agents. The Settings choices remain in `scripts/reachable.json`.
+
+The picker offers the twelve drawings from the approved proposal, including Watering can and Boomerang. These two extra drawings do not change any kind alias. `characterForId()` returns only a frozen built-in record, with an own-key guard; unknown IDs return nothing. `ids.ts` and `choiceIds.ts` contain identifiers only and may be read before the artwork loads. Personal choices are browser data (`net/agentLooks.ts`); the picker and its words load only when opened.

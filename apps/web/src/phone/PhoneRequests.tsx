@@ -85,7 +85,7 @@ export function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: 
     return (
       <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-req phone-req--short">
         <ApprovalRequest density="row" stacked icon={ASK_ICON[askKind(x)]}
-          avatar={<AgentAvatar accent={agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />}
+          avatar={<AgentAvatar agentId={agent?.id} accent={agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />}
           title={askTitle(x, shownName)} where={where}
           actions={<>
             <Button variant="primary" aria-expanded={false} aria-controls={`phone-ask-${x.id}`} onClick={onRead}>{t('attention-review')}</Button>
@@ -106,7 +106,7 @@ export function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: 
   return (
     <div id={`phone-ask-${x.id}`} tabIndex={-1} className="phone-req">
       <ApprovalRequest density="row" stacked icon={ASK_ICON[askKind(x)]}
-        avatar={<AgentAvatar accent={agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />}
+        avatar={<AgentAvatar agentId={agent?.id} accent={agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />}
         title={askTitle(x, shownName)} where={where}
         titleEnd={fold || onOpen && <button type="button" className="phone-iconbtn phone-req__open" onClick={onOpen} aria-label={t('approval-open-agent', { name: shownName })} title={t('approval-open-agent', { name: shownName })}><Icon name="chevron" className="size-4 rtl:rotate-180" /></button>}
         actions={onResolve && !docked && <AnswerButtons approval={x} off={off} alwaysNote={alwaysNoteId(x, 'phone')}
@@ -219,7 +219,7 @@ export function NeedsDock({ dock, count, machines, stale, onResolve, onOpen }: {
       </div>
       {/* The one request component in its row density, stacked (redesign PR 13): the ask whole, then Deny and Allow, 52 px. */}
       {dock.kind === 'answer' && <ApprovalRequest density="row" stacked className="phone-dock__req" icon={ASK_ICON[askKind(dock.approval)]}
-        avatar={<AgentAvatar accent={dock.agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: dock.agent?.kind, name: who })} size="s" />}
+        avatar={<AgentAvatar agentId={dock.agent?.id} accent={dock.agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: dock.agent?.kind, name: who })} size="s" />}
         title={askTitle(dock.approval, visible(who))} where={where ? <bdi>{visible(where)}</bdi> : undefined}
         actions={onResolve && <AnswerButtons approval={dock.approval} off={off} onDeny={() => answer(false)} onAllow={() => answer(true)} />}
         foot={!onResolve

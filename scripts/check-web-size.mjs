@@ -96,7 +96,7 @@ const locales = join(root, 'locales');
 const scripts = files(join(dist, 'assets')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8'));
 for (const lang of readdirSync(locales)) {
   // The others: the own words of a part that opens later (t-15510, t-15541), once too, in that part's chunk.
-  for (const file of ['web.ftl', 'errors.ftl', 'reach-proxy.ftl', 'device.ftl', 'office.ftl']) {
+  for (const file of ['web.ftl', 'errors.ftl', 'reach-proxy.ftl', 'device.ftl', 'office.ftl', 'agent-choice.ftl']) {
     const ftl = join(locales, lang, file);
     let head;
     // The first line, without a Windows checkout's CR: the built string writes line ends as escapes.

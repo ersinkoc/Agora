@@ -1006,7 +1006,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         <div ref={log} onScroll={onScroll} {...linkHint.on} className={`min-h-0 flex-1 overflow-y-auto px-3 py-3 ${follow.following ? '' : 'scroll-pb-14'}`} aria-live="polite" aria-label={t('chat-log')} role="log" tabIndex={0}>
           <div className={`mx-auto flex max-w-(--chat-column) flex-col gap-3 [&>*]:shrink-0 ${lines.length === 0 ? 'min-h-full' : ''}`}>
             {lines.length === 0 && !(machineAway && !agent.closed) && (send && !agent.closed
-              ? <EmptyChat name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} cards={<ChatStartCards agent={agent} onPick={pickCard} />} note={source ? undefined : t('prompt-intro-watching')} />
+              ? <EmptyChat agentId={agent.id} name={agent.name} accent={agent.accent} kind={agent.kind || agent.name} commands={commands} onPick={pickCommand} cards={<ChatStartCards agent={agent} onPick={pickCard} />} note={source ? undefined : t('prompt-intro-watching')} />
               // t-13964: an ended agent is never invited to take a request; with its machine away, its conversation shows once it is back.
               : <p className="muted m-0" data-chat-empty-line="" role={reading ? 'status' : undefined}>
                 {agent.closed && machineAway ? t('terminal-past-away', { name: isolated(agent.machine) })

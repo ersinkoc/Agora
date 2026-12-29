@@ -166,7 +166,7 @@ function UsageSummary({ cards, projects, now }: Pick<ReturnType<typeof useUsage>
       </div>
     </section>}
     {leader && agent && <section className="shell-usage__fact" data-usage-leader="">
-      <AgentAvatar accent={agent.accent} kind={agent.kind} size="l" />
+      <AgentAvatar agentId={agent.id} accent={agent.accent} kind={agent.kind} size="l" />
       <div className="min-w-0">
         <h3>{t('shell-usage-most')}</h3>
         <strong><bdi>{visible(agent.name)}</bdi> · <span title={String(agent.tokens)}>{shortCount(agent.tokens)}</span></strong>
@@ -210,7 +210,7 @@ function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<t
       <section className="shell-usage__card" aria-label={t('shell-usage-context')}>
         <header className="shell-usage__cardhead"><h3><Icon name="agents" className="size-4" />{t('shell-usage-context')}</h3></header>
         {fullest.length === 0 ? <p className="shell-meta">{t('shell-usage-context-none')}</p> : <ul className="shell-usage__ctx">{fullest.map((a) => <li key={a.id}>
-          <AgentAvatar accent={a.accent} kind={a.kind} size="s" /><bdi className="truncate" title={visible(a.name)}>{visible(a.name)}</bdi>
+          <AgentAvatar agentId={a.id} accent={a.accent} kind={a.kind} size="s" /><bdi className="truncate" title={visible(a.name)}>{visible(a.name)}</bdi>
           <Meter value={a.contextPct ?? 0} label={t('usage-context', { percent: a.contextPct ?? 0 })} /><Percent value={a.contextPct ?? 0} warn={(a.contextPct ?? 0) >= WARN_PERCENT} />
         </li>)}</ul>}
       </section>
@@ -263,7 +263,7 @@ function ProjectUsage({ project, projectId, plans }: { project: UsageProject; pr
     <section className="shell-usage__card" aria-label={t('shell-usage-its-agents')}>
       <header className="shell-usage__cardhead"><h3><Icon name="agents" className="size-4" />{t('shell-usage-its-agents')}</h3></header>
       <ul className="shell-usage__ctx">{project.agents.map((a) => <li key={a.id}>
-        <AgentAvatar accent={a.accent} kind={a.kind} size="s" /><bdi className="truncate" title={visible(a.name)}>{visible(a.name)}</bdi>
+        <AgentAvatar agentId={a.id} accent={a.accent} kind={a.kind} size="s" /><bdi className="truncate" title={visible(a.name)}>{visible(a.name)}</bdi>
         <span className="shell-usage__num shell-meta">{a.tokens > 0 ? shortCount(a.tokens) : '—'}</span>
         {a.contextPct !== undefined ? <><Meter value={a.contextPct} label={t('usage-context', { percent: a.contextPct })} /><Percent value={a.contextPct} warn={a.contextPct >= WARN_PERCENT} /></> : <span />}
       </li>)}</ul>

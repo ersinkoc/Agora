@@ -13,6 +13,7 @@ import type { MenuItem } from '../layout/Menu';
 import { CloseAgentContext, LeaderActionContext } from './CloseAgent';
 import { Mark } from './StateBadge';
 import { LastReplyContext } from './LastReply';
+import { askAgentLook } from './AgentLookChoice';
 
 export interface AgentMenuActions {
   /** Shows the agent (as selecting it does). */
@@ -57,6 +58,7 @@ export function agentMenuItems(a: AgentTileModel, f: AgentMenuFacts): MenuItem[]
     actions.open && { label: t('agent-menu-open'), run: () => actions.open?.(a.id) },
     actions.openInNewPane && !a.closed && { label: t('agent-menu-open-new-pane'), run: () => actions.openInNewPane?.(a.id) },
     f.rename && { label: t('agent-rename-short'), icon: 'pencil', hint: 'F2', run: f.rename },
+    { label: t('agent-look-choose'), icon: 'palette', run: () => askAgentLook(a) },
     f.lastReply && { label: t('last-reply-copy'), icon: 'copy', divider: true, run: () => lastReplyAsk.ask(a.id) },
     f.leader,
     restart && { label: t(RESTART_LABEL[restart]), divider: !f.lastReply, run: () => actions.restart?.(a, restart) },

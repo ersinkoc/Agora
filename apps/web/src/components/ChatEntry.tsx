@@ -718,10 +718,10 @@ export function PlanStrip({ lines, turnOver, onGo, log }: { lines: readonly Chat
 // the agent itself offers (never invented ones) as chips that put "/command " in the box and focus it; nothing is sent. With none, the
 // title alone. `note` is the line an older node's agent keeps under it (it works through requests, not a terminal);
 // `cards` are the project's open tasks to start from, over the commands (ChatStartCards.tsx, t-16175).
-export function EmptyChat({ name, accent, kind, commands, onPick, note, cards }: { name: string; accent?: string; kind?: string; commands: readonly CommandModel[]; onPick: (c: CommandModel) => void; note?: string; cards?: ReactNode }) {
+export function EmptyChat({ name, accent, kind, agentId, commands, onPick, note, cards }: { name: string; accent?: string; kind?: string; agentId?: string; commands: readonly CommandModel[]; onPick: (c: CommandModel) => void; note?: string; cards?: ReactNode }) {
   return (
     <div className="m-auto flex w-full max-w-md flex-col items-center gap-2 py-8 text-center" data-chat-empty>
-      <AgentAvatar size="l" accent={accent ?? 'var(--agent-slate)'} kind={kind || name} />
+      <AgentAvatar agentId={agentId} size="l" accent={accent ?? 'var(--agent-slate)'} kind={kind || name} />
       <p className="m-0 text-sm text-ink">{t('chat-empty-title', { name: visible(name) })}</p>
       {note && <p className="m-0 text-xs text-muted">{note}</p>}
       {cards}

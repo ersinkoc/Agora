@@ -1,0 +1,1 @@
+- Choose a character or emoji for an individual agent from its menu, preview it before saving, or return to the general look. The choice is kept in this browser and follows the agent across lists, tabs, conversations, the board and Office.

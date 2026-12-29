@@ -61,7 +61,7 @@ function ReviewCard({ approval: x, agent, guard, busy, narrowable, alert, onOpen
     <div ref={host} className="approval-req-host">
       <ApprovalRequest density={narrow || row ? 'row' : 'card'} stacked={narrow && !row} alert={alert} icon={ASK_ICON[x.start ? 'start' : 'skip']}
         className={row ? 'approval-req--bar' : undefined} attrs={{ 'data-review-card': x.start ? 'start' : 'skip', ...(row ? { 'data-pinned-row': 'review' } : {}) }}
-        avatar={agent ? <AgentAvatar accent={agent.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent.kind, name })} size="s" /> : undefined}
+        avatar={agent ? <AgentAvatar agentId={agent.id} accent={agent.accent || 'var(--agent-slate)'} kind={kindOf({ kind: agent.kind, name })} size="s" /> : undefined}
         title={x.start ? startTitle(x, x.start, false) : skipTitle(x)}
         where={x.machineName?.trim() ? <bdi>{visible(x.machineName)}</bdi> : undefined}
         titleEnd={onOpen && <button type="button" className="ide-iconbtn approval-req__open" onClick={onOpen} aria-label={t('approval-open-agent', { name })} title={t('approval-open-agent', { name })}><Icon name="chevron" className="rtl:rotate-180" /></button>}

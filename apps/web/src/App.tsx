@@ -22,6 +22,8 @@ import { CommandPalette, paletteAgent, type PaletteItem } from './components/Com
 import { settingsPaletteEntries, settingsSelection } from './settings/search';
 import { ContextMenuHost } from './layout/ContextMenu';
 import { ColourDialogHost } from './components/ColourChoice';
+import { AgentLookDialogHost } from './components/AgentLookChoice';
+import { forgetAgentLook } from './net/agentLooks';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
 import { DemoNavigation, useDemoNavigation } from './demoNavigation';
 import { demoData, loadedDemo, useDemo } from './demoData';
@@ -737,7 +739,7 @@ export function App() {
   // Asks the hub to forget a closed agent for every client (ADR-0053). The answer is undefined when it did, else the error code.
   const forgetAgent = useCallback(async (agentId: string): Promise<string | Refusal | undefined> => {
     if (!api) return NOT_SENT;
-    try { await api.command('', { agentForget: { agentId } }); return undefined; } catch (e) { return refusalOf(e) ?? 'hub.unreachable'; }
+    try { await api.command('', { agentForget: { agentId } }); forgetAgentLook(agentId); return undefined; } catch (e) { return refusalOf(e) ?? 'hub.unreachable'; }
   }, [api]);
   // ADR-0073: asks the hub to forget machines, one command each; the answer per machine is undefined when it did, else the code.
   const forgetMachines = useCallback(async (ids: string[], refuseReturn: boolean): Promise<Map<string, string | undefined>> => {
@@ -2260,6 +2262,7 @@ export function App() {
       {/* t-3729: the one right-click menu open now, from any part of the window. */}
       <ContextMenuHost />
       <ColourDialogHost />
+      <AgentLookDialogHost agents={agents} />
       <LastReplyDialog agents={agents} access={lastReplyAccess} />
       {pluginsOpen && <PluginsDialog onClose={() => setPluginsOpen(false)} />}
       {SAFE && <SafeModeNote />}

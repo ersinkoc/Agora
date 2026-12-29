@@ -1,0 +1,2 @@
+export const CHARACTER_IDS = Object.freeze(['visor', 'pilot', 'scout', 'orb', 'console', 'spark', 'goggles', 'compass', 'parachute', 'toolbox', 'planter', 'crescent', 'spool', 'skater', 'sunflower', 'factory', 'megaphone', 'robot-palm', 'bell', 'drum', 'key', 'pie-slice', 'buddies', 'brain', 'set-square', 'yoyo', 'nest-doll', 'telescope', 'mitten', 'bulb', 'keyboard', 'palette', 'backpack', 'cap', 'bolt', 'kite', 'rope-knot', 'amphora', 'swimmer', 'clipped-note', 'cabbage-leaf'] as const);
+export type CharacterId = typeof CHARACTER_IDS[number];

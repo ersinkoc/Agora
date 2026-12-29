@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { CHARACTER_IDS, CHARACTERS, characterForKind } from './catalog';
+import { CHARACTER_IDS, CHARACTERS, characterForId, characterForKind } from './catalog';
 import { loadCharacters } from './load';
 
 const PREFIX = 'data:image/svg+xml;charset=utf-8,';
@@ -10,6 +10,20 @@ const source = (svg: string) => {
 };
 
 describe('agent character data', () => {
+  it('resolves the approved picker-only drawings without changing family aliases or exposing inherited object keys', () => {
+    expect(CHARACTER_IDS).toHaveLength(41);
+    for (const id of ['watering-can', 'boomerang']) {
+      const entry = characterForId(id);
+      expect(entry?.id).toBe(id);
+      expect(Object.isFrozen(entry)).toBe(true);
+      const svg = source(entry!.svg);
+      expect(svg).not.toMatch(/<script|<foreignObject|\bon\w+\s*=|\bhref\s*=|url\(|<image\b/i);
+    }
+    expect(characterForId('constructor')).toBeUndefined();
+    expect(characterForId('__proto__')).toBeUndefined();
+    expect(characterForId('missing')).toBeUndefined();
+    expect(characterForId('visor')).toBe(CHARACTERS.visor);
+  });
   it.each([
     ['registry-autohand', 'mitten', '🧤'],
     ['registry-bob', 'cap', '🧢'],

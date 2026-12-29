@@ -278,7 +278,7 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
       </> : action === 'review' && it.kind === 'approval' ? <Button size="sm" variant="primary" aria-haspopup="dialog" aria-label={t('fleet-review-for', { name })} onClick={() => setReviewing(it.approval.id)}>{t('fleet-review')}</Button>
         : action === 'agent' && agentId ? <Button size="sm" variant="primary" aria-label={t(it.kind === 'approval' ? 'fleet-review-for' : 'fleet-open-for', { name })} onClick={() => onOpen(agentId)}>{t(it.kind === 'approval' ? 'fleet-review' : 'action-open')}</Button>
         : action === 'panel' && onReview ? <Button size="sm" variant="primary" aria-label={t('fleet-review-for', { name })} onClick={onReview}>{t('fleet-review')}</Button> : null,
-      <AgentAvatar accent={agent?.accent ?? 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />,
+      <AgentAvatar agentId={agent?.id} accent={agent?.accent ?? 'var(--agent-slate)'} kind={kindOf({ kind: agent?.kind, name })} size="s" />,
       <>
         {/* One line, "laptop · login-fix · asked 8 min ago": the separator is text, drawn only when both parts are. */}
         <span className="fleet-ask__where">{where}{where && when && it.sinceMs ? ' · ' : ''}{when && it.sinceMs ? <time className="fleet-ask__time" dateTime={new Date(it.sinceMs).toISOString()}>{when}</time> : null}</span>

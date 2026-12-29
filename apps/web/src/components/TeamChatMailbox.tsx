@@ -569,7 +569,7 @@ export function TeamChatMailbox({
                 onClick={() => selectRow(key)}>
                 <span className="chat-mailbox__dot" aria-hidden="true" />
                 <div className="chat-mailbox__row-avatar">
-                  {agent ? <AgentAvatar accent={agent.accent} kind={kindOf(agent)} size="s" />
+                  {agent ? <AgentAvatar agentId={agent.id} accent={agent.accent} kind={kindOf(agent)} size="s" />
                     : <span className="chat-mailbox__person-mark"><Icon name="chat" className="size-3.5" /></span>}
                 </div>
                 <div className="chat-mailbox__row-main">

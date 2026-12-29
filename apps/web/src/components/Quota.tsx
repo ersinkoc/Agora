@@ -220,7 +220,7 @@ export function QuotaPlanCard({ plan, now, current, showAgents, shortReset }: { 
         </ul>
       </div>}
     {showAgents && <div className="flex flex-wrap items-center gap-1 text-xs text-muted">
-      {plan.agents.slice(0, 4).map((a) => <AgentAvatar key={a.id} accent={a.accent} kind={agentKindOf(a)} size="s" label={a.name} />)}
+      {plan.agents.slice(0, 4).map((a) => <AgentAvatar key={a.id} agentId={a.id} accent={a.accent} kind={agentKindOf(a)} size="s" label={a.name} />)}
       <span>{t('usage-agents', { count: plan.agents.length })}</span>
     </div>}
   </article>;

@@ -27,7 +27,7 @@ describe('the back of a card', () => {
   const items = (panel: boolean) => agentMenuItems(agent(), { actions, canClose: true, lastReply: true, rename: vi.fn(), where: 'row', panel });
 
   it('leaves out Show on board and Show machine, and nothing else', () => {
-    expect(items(true).map(i => i.label)).toEqual(['Open', 'Open in new pane', 'Rename', 'Copy last reply', 'Close agent']);
+    expect(items(true).map(i => i.label)).toEqual(['Open', 'Open in new pane', 'Rename', 'Choose character…', 'Copy last reply', 'Close agent']);
     expect(items(false).map(i => i.label)).toContain('Show machine: Laptop');
   });
 

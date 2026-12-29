@@ -10,7 +10,7 @@ import { agentKind } from '../model';
 
 /** An agent row's avatar: its colour and its kind as the Agents list and Home take it (t-10482: the whole name made most kinds a
  *  letter, so the same kind looked two ways in the palette). */
-export const paletteAgent = (a: { accent: string; kind?: string; name: string }): { accent: string; kind: string } => ({ accent: a.accent, kind: agentKind(a) });
+export const paletteAgent = (a: { id?: string; accent: string; kind?: string; name: string }): { id?: string; accent: string; kind: string } => ({ accent: a.accent, kind: agentKind(a), ...(a.id ? { id: a.id } : {}) });
 
 export type PaletteGroup = 'go' | 'actions' | 'agents' | 'places' | 'tasks' | 'appearance' | 'plugins';
 
@@ -25,7 +25,7 @@ export interface PaletteItem {
   group?: PaletteGroup;
   icon?: IconName;
   /** An agent's row leads with the agent's avatar (its colour and kind) instead of an icon. */
-  agent?: { accent: string; kind: string };
+  agent?: { id?: string; accent: string; kind: string };
   /** The shortcut that does the same outside the palette, as the keyboard spells it. Only shortcuts that exist. */
   keys?: string;
   /** The same for `aria-keyshortcuts` (`Control+B`), when it is spelled differently from `keys`. */
@@ -139,7 +139,7 @@ export function CommandPalette({ items, more, onClose }: {
                   return (
                     <div key={r.id} id={optionId(r.id)} role="option" aria-selected={i === shown} aria-keyshortcuts={r.ariaKeys ?? r.keys} className="palette__row"
                       onMouseEnter={() => setActive(i)} onClick={() => choose(r)}>
-                      {r.agent ? <AgentAvatar accent={r.agent.accent} kind={r.agent.kind} /> : <span aria-hidden className="palette__icon"><Icon name={r.icon ?? 'step'} /></span>}
+                      {r.agent ? <AgentAvatar agentId={r.agent.id} accent={r.agent.accent} kind={r.agent.kind} /> : <span aria-hidden className="palette__icon"><Icon name={r.icon ?? 'step'} /></span>}
                       <span className="palette__label">{visible(r.label)}</span>
                       {r.plugin && <PluginMark dev={r.plugin.dev} />}
                       {r.keys && <kbd aria-hidden className="ide-kbd">{r.keys}</kbd>}
