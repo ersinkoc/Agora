@@ -854,9 +854,5 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   they wait for the maintainer.
 - **Mac WebKit checks that also failed on `6936ac55d`** (Playwright 1.66.1, WebKit 2413, 2026-12-28).
   The paths below are under `scripts/`. Remove each line when its fix lands.
-  - `e2e-agent-ring.mjs:95` still reports Working 60 seconds after going offline. Check whether
-    `setOffline(true)` leaves the existing WebSocket connected. Confirm a disconnect before testing recovery.
-  - `e2e-demo-machines.mjs:112` (115 on the baseline) measures a tab strip 8 px narrower in one view.
-    At 1440 × 900 with Add open the widths were 708, 700 and 708 px on `ef108a606526`. Check scrollbar space.
   - `e2e-private-clipboard.mjs:180` waits 30 seconds for the sender's empty message after Clear clipboard.
     Check whether the button received the click, whether clear and list completed and what the receiver sees.

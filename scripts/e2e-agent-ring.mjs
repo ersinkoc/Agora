@@ -90,10 +90,13 @@ async function main() {
     writeFileSync(sign, '');
     r = await until(list, (x) => x.shape === 'working', 15_000);
     check(r?.shape === 'working' && r.turns && r.note === '', `a new sign turns it again (${JSON.stringify(r)})`);
-    await list.context().setOffline(true);
+    // WebKit can keep an established WebSocket alive while offline. Stop only the hub this test started.
+    if (stack.hubPid) await stack.stopHub();
+    else await list.context().setOffline(true);
     r = await until(list, (x) => x.shape === 'away', 60_000);
     check(r?.shape === 'away' && !r.turns && r.title === 'Working', `while the window has no connection the ring claims nothing (${JSON.stringify(r)})`);
-    await list.context().setOffline(false);
+    if (stack.hubPid) stack.startHub();
+    else await list.context().setOffline(false);
     r = await until(list, (x) => x.shape === 'working' && x.turns, 60_000);
     check(r?.shape === 'working' && r.turns, `and it turns again once it is back (${JSON.stringify(r)})`);
     await list.emulateMedia({ reducedMotion: 'reduce' });

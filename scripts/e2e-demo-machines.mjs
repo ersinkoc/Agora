@@ -72,7 +72,12 @@ try {
             area.scrollTop = 0;
             const title = main.querySelector('.shell-main__title').getBoundingClientRect();
             const strip = tabs.getBoundingClientRect();
-            const position = [title.left, title.top, strip.left, strip.top, strip.width];
+            // A scrollbar can take the strip's empty end. The presses themselves must stay in place.
+            const position = [title.left, title.top, strip.left, strip.top];
+            for (const id of ['health', 'plans', 'map']) {
+              const button = tabs.querySelector(`[data-tab="${id}"]`).getBoundingClientRect();
+              position.push(button.left, button.right, button.top);
+            }
             const inset = main.querySelector('[data-machines-tab]').firstElementChild.getBoundingClientRect().top - strip.bottom;
             if (area.matches('.shell-machines-mapped')) area.scrollTop = area.scrollHeight;
             const frame = main.querySelector('.fleet-map-frame');
