@@ -1,12 +1,16 @@
 // t-16991: a request answered with the keyboard goes, and the keyboard keeps its place: the next card itself takes the focus (never one
 // of its answers), and the page's title when none is left. The real window with made-up requests on Home, All, one request's page, the
 // side panel, Machines and the phone; answers go to this page only. Enter is pressed again out of habit, at once and after the dwell:
-// it must answer nothing. A press of the pointer moves nothing.
+// it must answer nothing. A press of the pointer moves nothing. `real` is Home with a real hub, node and (fake) agents: there the page
+// changes once more after the last answer, when the agent does not wait any more.
 //
+//   cargo build --bins --locked
 //   (cd apps/web && npm ci && npm run build)
-//   PW_DIR=<dir containing node_modules/playwright-core> CHROME=<chromium> [E2E_ENGINE=webkit] node scripts/e2e-request-focus.mjs
+//   PW_DIR=<dir containing node_modules/playwright-core> CHROME=<chromium> [E2E_ENGINE=webkit] [AGORA_TEST_BINARY=<agora>] node scripts/e2e-request-focus.mjs
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { startStack } from './browser-harness.mjs';
 import { engine, launch } from './e2e-engine.mjs';
 import { serveBuild } from './vite-server.mjs';
 
@@ -88,8 +92,43 @@ const answer = async (page) => {
 };
 const gone = (page, left) => page.waitForFunction(([cards, n]) => document.querySelectorAll(cards).length === n, [CARD, left], { timeout: 5000 });
 
+// Two real requests on the real Home, each denied with Enter. The focus is read when everything the answer changes has been drawn.
+const real = async () => {
+  const stack = await startStack({ binary: process.env.AGORA_TEST_BINARY });
+  try {
+    const { page, run, home, proj, origin, bin, errors } = stack;
+    page.setDefaultTimeout(20_000);
+    const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+    writeFileSync(join(home, 'manifests/request-focus.toml'),
+      `kind = "request-focus"\ndisplay_name = "Focus fixture"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = ${JSON.stringify([fake, '--adapter', '--scopes'])}\n`);
+    for (const word of ['one', 'two']) {
+      const id = run(['agent', 'start', 'request-focus', '--cwd', proj]).match(/agent-\d+/)?.[0];
+      run(['agent', 'prompt', id, `ask:run_command echo ${word}`]);
+    }
+    await page.goto(`${origin}/#/home`);
+    const cards = page.locator('main .approval-req');
+    await cards.nth(1).waitFor();
+    for (let left = 1; left >= 0; left--) {
+      const deny = cards.first().getByRole('button', { name: 'Deny', exact: true });
+      await ready(deny);
+      await page.keyboard.press('Shift');
+      await deny.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((n) => document.querySelectorAll('main .approval-req').length === n && !document.querySelector('.home-asks__waiting'), left);
+      await page.waitForTimeout(500);
+      const then = await page.evaluate(() => { const el = document.activeElement; return { tag: el.tagName, card: el.matches('.approval-req'), text: (el.textContent ?? '').slice(0, 40) }; });
+      check(left ? then.card : ['H1', 'H2'].includes(then.tag), `real: ${left} left, the focus is on ${left ? 'the next card' : 'the title of the page that stays'}`, then);
+    }
+    check(!errors.length, 'real: no page error', errors);
+  } finally {
+    await stack.close();
+  }
+};
+
+const places = (process.env.ONLY ?? 'home,all,one,side,machines,phone,real').split(',');
 try {
-  for (const at of (process.env.ONLY ?? 'home,all,one,side,machines,phone').split(',')) {
+  if (places.includes('real')) await real();
+  for (const at of places.filter((p) => p !== 'real')) {
     const page = await open(at);
     const total = at === 'one' ? 2 : await page.locator(CARD).count();
     for (let left = total - 1; left >= 0; left--) {

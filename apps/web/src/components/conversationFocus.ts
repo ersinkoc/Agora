@@ -31,7 +31,8 @@ function focusOn(el: HTMLElement) {
   el.focus();
 }
 
-export function onRequestRemoval(request: HTMLElement) {
+/** `lost`: the control of this card the keyboard was on when the focus fell to the page (switched off, drawn anew) before the card went. */
+export function onRequestRemoval(request: HTMLElement, lost?: HTMLElement) {
   const scope = request.closest('[data-chat-pane], .phone');
   const pane = scope?.querySelector('[data-chat-pane]') ?? scope;
   if (scope && pane?.matches('[data-chat-pane]')) {
@@ -44,21 +45,37 @@ export function onRequestRemoval(request: HTMLElement) {
     onButtonRemoval(request, next);
     return;
   }
-  const at = document.activeElement;
   const region = request.closest(REGION);
+  const on = document.activeElement;
   // A press of the pointer moves nothing.
-  if (!region || !at || !request.contains(at) || !at.matches(':focus-visible')) return;
+  const held = on === document.body ? lost && document.hasFocus() : on && request.contains(on) && on.matches(':focus-visible');
+  if (!region || !held) return;
   const all = [...region.querySelectorAll<HTMLElement>(CARDS)];
   const mine = all.findIndex((card) => card === request || card.contains(request));
   // The next card, else the one before it, else one that took its page's place; with none left, the region's title.
   const near = [...all.slice(mine + 1), ...all.slice(0, Math.max(0, mine)).reverse()];
   queueMicrotask(() => {
-    if (at.isConnected || document.activeElement !== document.body || !region.isConnected) return;
+    if (request.isConnected || document.activeElement !== document.body || !region.isConnected) return;
     const shown = (el: HTMLElement) => region.contains(el) && el.checkVisibility?.() !== false;
-    const target = near.find(shown) ?? [...region.querySelectorAll<HTMLElement>(CARDS)].find(shown)
-      ?? [...region.querySelectorAll<HTMLElement>('h1, h2')].find(shown) ?? (region as HTMLElement);
-    focusOn(target);
+    const first = (what: string) => [...region.querySelectorAll<HTMLElement>(what)].find(shown);
+    const card = near.find(shown) ?? first(CARDS);
+    if (card) focusOn(card); else focusTitle(region as HTMLElement, first);
   });
+}
+
+/** The title of the region, and of the page that takes its place while the keyboard is still there: after the last answer the agent
+ *  waits a moment longer, so Home draws "One agent needs you" first and its calm page right after. */
+function focusTitle(region: HTMLElement, first: (what: string) => HTMLElement | undefined) {
+  let title = first('h1, h2') ?? region;
+  focusOn(title);
+  const pages = new MutationObserver(() => {
+    if (title.isConnected && document.activeElement === title) return;
+    // Gone with the focus on it; anything else is the person's own move.
+    if (title.isConnected || document.activeElement !== document.body || !region.isConnected) { pages.disconnect(); return; }
+    title = first(CARDS) ?? first('h1, h2') ?? region;
+    focusOn(title);
+  });
+  pages.observe(region, { childList: true, subtree: true });
 }
 
 /** Keeps the keyboard's place in a request's card: a control that goes or is switched off while the card stays hands the focus to the
@@ -70,11 +87,18 @@ export function useRequestFocus<T extends HTMLElement>(): RefObject<T | null> {
     const card = box.current;
     if (!card) return;
     const came = (e: FocusEvent) => { const el = e.target as HTMLElement; control.current = el !== card && el.matches(':focus-visible') ? el : undefined; };
-    // Left by the person: the control is still there and on, and the window still has the focus.
-    const went = () => { const el = control.current; if (el?.isConnected && !el.matches(':disabled') && document.hasFocus()) control.current = undefined; };
+    // Left by the person: to another control, or with a press of the pointer. To nothing at all, the page took it away.
+    const went = (e: FocusEvent) => { if (e.relatedTarget) control.current = undefined; };
+    const pressed = () => { control.current = undefined; };
     card.addEventListener('focusin', came);
     card.addEventListener('focusout', went);
-    return () => { card.removeEventListener('focusin', came); card.removeEventListener('focusout', went); onRequestRemoval(card); };
+    document.addEventListener('pointerdown', pressed, true);
+    return () => {
+      card.removeEventListener('focusin', came);
+      card.removeEventListener('focusout', went);
+      document.removeEventListener('pointerdown', pressed, true);
+      onRequestRemoval(card, control.current);
+    };
   }, []);
   useLayoutEffect(() => {
     const el = control.current;

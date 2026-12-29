@@ -47,6 +47,47 @@ it('the next card takes the focus, then the one before it, then the title', asyn
   expect(at().tagName).toBe('H1');
 });
 
+it('a button that loses the focus before its card goes still hands it on, but not after a press of the pointer', async () => {
+  for (const pointer of [false, true]) for (const off of [false, true]) {
+    draw([ask('a'), ask('b')]);
+    await dwell();
+    const allow = button('Allow', cards()[0]);
+    act(() => allow.focus());
+    if (pointer) act(() => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+    // Switched off, or taken away and put back, with the card still there and not drawn again.
+    act(() => { allow.disabled = off; allow.blur(); });
+    expect(at()).toBe(document.body);
+    draw([ask('b')]);
+    await settle();
+    expect(at()).toBe(pointer ? document.body : cards()[0]);
+    act(() => at().blur());
+    draw([]);
+    await settle();
+  }
+});
+
+it('a page that takes the place of the page whose title has the focus gives its own title, unless the person moved on', async () => {
+  const page = (key: string, title: string, asks: ApprovalModel[]) => act(() => root.render(<main><button type="button">Elsewhere</button><div key={key}><h1>{title}</h1>
+    <Details tab="needs" attention={[]} approvals={asks} changed={[]} boards={[]} messages={[]} onOpen={() => {}} onResolve={resolve} /></div></main>));
+  const lastAnswered = async () => {
+    page('asks', 'One agent needs you', [ask('a')]);
+    await dwell();
+    act(() => button('Allow', cards()[0]).focus());
+    page('asks', 'One agent needs you', []);
+    await settle();
+    expect(at().textContent).toBe('One agent needs you');
+  };
+  await lastAnswered();
+  page('calm', 'Home', []);
+  await settle();
+  expect(at().textContent).toBe('Home');
+  await lastAnswered();
+  act(() => button('Elsewhere').focus());
+  page('calm', 'Home', []);
+  await settle();
+  expect(at()).toBe(button('Elsewhere'));
+});
+
 it('a press out of habit answers nothing, and the card is no stop of its own once left', async () => {
   resolve.mockClear();
   draw([ask('a'), ask('b')]);

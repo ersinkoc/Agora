@@ -68,8 +68,8 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   a press in the same batch as the focus sends nothing) and after the link came back; off while the link is down, with the reason. A
   start in a card goes through the same guard. Each surface's dwell is its own.
 - **The keyboard keeps its place** (`useRequestFocus`): when a request answered with the keyboard goes, the next card itself takes the
-  focus, else the one before it, else the title of that page or panel. Never an answer: a second Enter answers nothing, and Tab goes on
-  inside the card. A press of the pointer moves nothing. Checked by `scripts/e2e-request-focus.mjs`.
+  focus, else the one before it, else the title of that page or panel (and of the page that takes its place while the focus is still
+  there). Never an answer: a second Enter answers nothing, and Tab goes on inside the card. A press of the pointer moves nothing. Checked by `scripts/e2e-request-focus.mjs`.
 - **One answer per request, for the whole window (#1048):** the holds are the window's, not a surface's (`AnswerHoldsProvider` in
   `App`): a request answered, or on its way, from any surface (a card in a pane, the side panel, Home, the attention dialog, a switch's
   card, the phone's cards and bar) is held on every other one, also from one phone screen to the next. Off while it goes (nothing says sent yet), "Answer sent" once it went (the dialog adds Review),
