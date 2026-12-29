@@ -1441,7 +1441,7 @@ export function App() {
     if (!hub || !live || link !== 'live') return undefined;
     const owner = !!api && role === 'owner' && !!device;
     return liveFlowSource({
-      changes: live.flows, boards: boardList, hubCapabilities, machines: machines(live), teams: live.teams, agents, owner,
+      changes: live.flows, boards: boardList, hubCapabilities, machines: machines(live), teams: live.teams, agents, owner, ...(live.trusted ? { trusted: live.trusted } : {}),
       version: live.flows?.size ?? 0, dismissed: flowsHidden, quota: quotaList,
       dismiss: (key: string, which: string) => setFlowsHidden((held) => new Map(held).set(key, which)),
       ...(device ? { device: { id: device.id, name: browserName() } } : {}),

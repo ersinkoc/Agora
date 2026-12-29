@@ -13,10 +13,12 @@ export interface FlowMachineWarning {
   targets: readonly string[];
 }
 
-export function FlowSetupMachines({ machines, owner, warnings }: {
+export function FlowSetupMachines({ machines, owner, warnings, onDevice }: {
   machines: readonly FlowMachine[];
   owner: boolean;
   warnings: readonly FlowMachineWarning[];
+  /** Leaves Set up for this device's page, after the question about unsaved changes. */
+  onDevice: () => void;
 }) {
   const [selected, setSelected] = useState<string>();
   const rows = useRef(new Map<string, HTMLLIElement>());
@@ -46,6 +48,10 @@ export function FlowSetupMachines({ machines, owner, warnings }: {
           <span className="grid min-w-0">
             <span className="truncate">{visible(machine.name)}</span>
             <span className="text-caption text-muted">{machineFlowPermissionLabel(machine)}</span>
+            {machine.untrusted && machine.choice !== 'off' && <span className="mt-1 grid justify-items-start gap-1 text-caption" data-flow-machine-untrusted="">
+              {t('flow-machine-untrusted')}
+              <Button size="sm" onClick={onDevice}>{t('device-link')}</Button>
+            </span>}
           </span>
           {owner && <Button size="sm" aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
             aria-label={t('machine-manage-name', { name: visible(machine.name) })}

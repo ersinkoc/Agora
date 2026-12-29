@@ -135,6 +135,25 @@ describe('the live flow source (t-6005 S5b)', () => {
     expect(at('developer', source(undefined))).toBeUndefined();
   });
 
+  it('names a machine that says it does not trust the device a flow was signed on, where a part of it runs (t-17060)', () => {
+    const hex = '07'.repeat(16);
+    const flows = new Map<string, FlowChangedV>();
+    applyFlowChanged(flows, 'alpha', changed(S.FLOW_STATE_ENABLED, 3, { statement: statement() }), 500);
+    const src = (trusted: ReadonlyMap<string, readonly string[]> | undefined, role: 'developer' | 'reviewer' = 'developer') => liveFlowSource(inputs({ changes: flows, trusted,
+      device: { id: 'web-me', name: 'Chrome' },
+      teams: new Map([[alpha, { projectId: P, writer: 'alpha', version: '3', members: [{ identity: { node: 'alpha', agent: 'dev', firstRun: hex }, role, boundRun: hex }] }]]),
+      agents: [{ id: 'alpha/dev', name: 'dev', machine: 'Laptop', runId: new Uint8Array(16).fill(7), firstRunId: hex }] as never }));
+    const names = (s: ReturnType<typeof src>) => s.untrusted!(s.flow(alpha)!);
+    expect(names(src(new Map([['alpha', ['web-desk']]])))).toEqual(['Laptop']);
+    expect(src(new Map([['alpha', ['web-desk']]])).machines(alpha)[0]).toMatchObject({ untrusted: true });
+    expect(names(src(new Map([['alpha', ['web-desk', 'web-me']]])))).toEqual([]);
+    expect(src(new Map([['alpha', ['web-me']]])).machines(alpha)[0]).not.toHaveProperty('untrusted');
+    // A machine that said nothing about trust is not accused, and one with no part of the flow keeps nothing back.
+    expect(names(src(undefined))).toEqual([]);
+    expect(names(src(new Map([['beta', ['web-desk']]])))).toEqual([]);
+    expect(names(src(new Map([['alpha', ['web-desk']]]), 'reviewer'))).toEqual([]);
+  });
+
   it('offers flows where the board\'s writer offers flow.v1, and says each machine\'s own choice', () => {
     const src = liveFlowSource(inputs());
     expect(src.offered(alpha)).toBe(true);

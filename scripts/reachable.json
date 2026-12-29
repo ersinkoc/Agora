@@ -40,6 +40,7 @@
     {"id": "demo.phone.real", "steps": [{"click": "[data-phone-tab=agents]"}, {"hash": "#/agents"}], "expect": "main.signin .signin__code"}
   ],
   "pausedFlow": [
+    {"id": "gallery.flow-untrusted", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-untrusted] [data-flow-page] a[href='#/device']", "wait": 60000, "when": "A flow in force that was signed on a device a machine of its parts says it does not trust: the board's line and the Flow page name the machine. Set up says it of this device in its list of machines."},
     {"id": "gallery.flow-phone-pause", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-phone-flow] .flow-task [data-flow-pause-reason]:has-text('could not use')", "wait": 60000},
     {"id": "gallery.flow-stop-card", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-flow-local] [data-task-id]:has([data-flow-card-step]) [data-flow-stop='task']"}], "expect": "[role='dialog'] button:text-is('Stop for this task')", "wait": 60000},
     {"id": "gallery.flow-return-card", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-board] [data-task-id='t1'] [data-flow-return]", "wait": 60000},

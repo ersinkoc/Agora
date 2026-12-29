@@ -169,6 +169,8 @@ Owner only, with this device's key; a wide dialog.
   the exact text that the steps were drawn from (`agora-flow-enable-v1`; with the choice above, `agora-flow-enable-v2` and the hash of
   the flow replaced, empty for an addition) and sends `FlowEnable` at the team version the window holds; a
   writer's refusal is shown in the dialog, by its code.
+  On a touch window up to 36rem high, as with the phone's keyboard open, the footer scrolls with the steps instead of staying at the
+  bottom, so it does not cover the field one types in (t-17060).
 
 ## Stop (frame 5)
 
@@ -204,6 +206,14 @@ the flow is enabled, but it takes nothing else. So the line of the board, the li
 **Set up again…** as the main button. The Flow page says "It stopped at “*task*” and takes no other task.", the whole reason, and
 "To go on, set the flow up again." for the owner. Needs you lists it as well, in full amber, "The flow *name* is paused", with **Open flow**
 and **Later**. The window does not know when it paused, so no sound plays for it.
+
+## When a machine does not trust the device that signed it (t-17060)
+
+A machine acts on a flow only when it trusts the device that signed it (ADR-0169, ADR-0020). The board's writer takes the owner's signature from
+any of their devices, so a flow signed on a new phone or browser is in force and does nothing on such a machine. Set up says it before the
+signature, under that machine in the list, with the way to this device's page (unsaved changes are asked about first). Afterwards the
+board's line and the Flow page name the machines where a part of the flow runs. The window says it only of a machine that reported whom it
+trusts, and only the owner's window knows the signing device. Start flow is not held back: the machine decides.
 
 ## Editing a flow
 

@@ -5659,6 +5659,14 @@ flow-line-stopped = { $time } saatinde durduruldu.
 flow-line-task-paused = “{ $title }” görevinde durdu, başka görev almıyor.
 # Görev listesindeki satır: görevin adı, sonra orada ne olduğu (tek cümle).
 flow-line-task-why = “{ $title }”: { $reason }
+# Akış kur, makineler listesi: bu cihazın imzasını reddeden makine.
+flow-machine-untrusted = Bu cihaza henüz güvenmiyor; burada imzalanan akış için iş yapmaz.
+# Yürürlükteki akış: görev listesindeki satır ve Akış sayfası.
+flow-untrusted-machines = { $count ->
+    [one] { $machines } bu akışın imzalandığı cihaza güvenmiyor; akış orada iş yapmaz.
+   *[other] { $machines } bu akışın imzalandığı cihaza güvenmiyor; akış o makinelerde iş yapmaz.
+}
+flow-untrusted-next = O cihaza makinede güven verin ya da akışı makinenin güvendiği bir cihazdan yeniden kurun.
 flow-paused-next = Sürdürmek için akışı yeniden kurun.
 flow-line-dismiss = Bu satırı gizle
 # t-15686: Needs you, a flow of the owner's that ends soon or has ended.

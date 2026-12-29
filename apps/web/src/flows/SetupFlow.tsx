@@ -574,7 +574,14 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const openedChoices = useRef<string | undefined>(undefined);
   openedChoices.current ??= choices;
   const unsaved = (text !== openedText && !(templateOf(openedText, drafts) && templateOf(text, drafts))) || choices !== openedChoices.current;
-  const { requestClose, question } = useDiscardChanges(unsaved, onClose, () => cancelButton.current);
+  // t-17060: where Set up is left for, when a machine does not trust this device: the same question about unsaved changes first.
+  const leaveTo = useRef<string | undefined>(undefined);
+  const { requestClose: askClose, question } = useDiscardChanges(unsaved, () => {
+    onClose();
+    if (leaveTo.current) location.hash = leaveTo.current;
+  }, () => cancelButton.current);
+  const leave = (to?: string) => { leaveTo.current = to; askClose(); };
+  const requestClose = () => leave();
   return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) requestClose(); }}>
     <Dialog.Portal>
       {/* The start window's levels (StartAgent): a role's start opened from a part, later in the page, comes over it. */}
@@ -687,7 +694,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               </fieldset>}
               <div className="grid gap-1">
                 <span className="text-xs font-medium text-muted">{t('flow-machines-title')}</span>
-                <FlowSetupMachines machines={machines} owner={source.owner(flowKey)} warnings={machineWarnings} />
+                <FlowSetupMachines machines={machines} owner={source.owner(flowKey)} warnings={machineWarnings} onDevice={() => leave('#/device')} />
                 <span className="text-caption text-muted">{t('flow-machines-own')}{checks.length > 0 && <> {t('flow-setup-checks-where', { steps: checks.join(', '), count: checks.length })}</>}</span>
               </div>
               <div className="grid gap-1">

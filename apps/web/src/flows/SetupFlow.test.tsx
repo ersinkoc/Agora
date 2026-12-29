@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { languageReady, setLanguage } from '../i18n';
+import { languageReady, setLanguage, t } from '../i18n';
 import { resetShortText } from '../net/quota';
 import { SetupFlowButton } from './SetupFlowButton';
 import { SetupFlowDialog } from './SetupFlow';
@@ -647,6 +647,22 @@ describe('Set up a flow (t-6005)', () => {
     expect(q('[data-flow-sign-confirm]')!.textContent).toContain('1 task');
     await act(async () => q<HTMLButtonElement>('[data-flow-sign-go]')!.click());
     expect(enable.mock.calls[0]![1].limits.tasks).toBe(1);
+  });
+
+  it('says which machine does not trust this device, and asks before it leaves changes for this device’s page (t-17060)', () => {
+    const base = fixedFlowSource('p', AT);
+    const source = { ...base, machines: (key: string) => base.machines(key).map((m, i) => (i === 0 ? { ...m, untrusted: true as const } : m)) };
+    location.hash = '#/projects/p/flow';
+    mount(source);
+    const said = document.querySelectorAll('[data-flow-machine-untrusted]');
+    expect(said).toHaveLength(1);
+    expect(said[0]!.textContent).toContain('Doesn’t trust this device yet');
+    act(() => q<HTMLInputElement>('[data-flow-skip]')!.click());
+    act(() => said[0]!.querySelector('button')!.click());
+    expect(location.hash).toBe('#/projects/p/flow');
+    act(() => [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === t('draft-discard'))!.click());
+    expect(location.hash).toBe('#/device');
+    location.hash = '';
   });
 
   it('warns before signing based on the bound agents’ machines, not just any machine (t-6976, t-6979)', async () => {

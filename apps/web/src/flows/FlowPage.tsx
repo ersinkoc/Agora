@@ -5,7 +5,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { FlowEnds } from '../components/FlowEndCard';
 import { Icon } from '../components/Icon';
 import { machineFlowPermissionLabel } from '../components/MachineFlow';
-import { Button, EmptyState } from '../components/kit';
+import { Button, Callout, EmptyState } from '../components/kit';
 import { t } from '../i18n';
 import { resetAtText, resetShortText } from '../net/quota';
 import { hubNow } from '../net/hubClock';
@@ -15,7 +15,7 @@ import { machinesHash } from '../net/paletteExtras';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { useMinute } from '../net/minute';
 import { pausedAt, pauseExplanation, planLimitSentence, slotWord, type FlowBinding } from './flow';
-import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, planFacts, planWaits, tasksTaken } from './FlowBoard';
+import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, planFacts, planWaits, tasksTaken, untrustedLine } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlowButton';
 import { flowKey, useProjectFlow, type ProjectFlow } from './flowSource';
@@ -57,7 +57,8 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
   const now = source.now ?? hubNow();
   return <Panel title={t('flow-list-title', { count: flows.length })}>
     <ul className="m-0 grid list-none p-0" data-flow-list="">{flows.map((f) => {
-      const facts = [...planFacts(f, planWaits(source, f, now), now), ...flowFactParts(f, now, tasksTaken(board.tasks, f))];
+      const distrust = untrustedLine(source, f);
+      const facts = [...(distrust ? [distrust] : []), ...planFacts(f, planWaits(source, f, now), now), ...flowFactParts(f, now, tasksTaken(board.tasks, f))];
       const checks = f.used?.checksThisHour;
       return <li key={f.sha} className="flow-row flow-list__row" data-flow-list-row={f.sha} data-chosen={f.sha === chosen ? '' : undefined}>
         <button type="button" className="flow-list__choose grid min-w-0 flex-1 text-start" aria-pressed={f.sha === chosen} onClick={() => onChoose(f.sha)}>
@@ -135,6 +136,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   for (const task of tasks) if (task.flowRun) here.set(task.flowRun.stepId, (here.get(task.flowRun.stepId) ?? 0) + 1);
   const full = flowAtLimit(flow, tasksTaken(board.tasks, flow));
   const still = pausedAt(board.tasks, flow);
+  const distrust = untrustedLine(source, flow);
   const stillWhy = still && pauseExplanation(still.flowRun);
   return (
     <div ref={content} tabIndex={-1} className="flow-page grid gap-3" data-flow-page={flow.state}>
@@ -157,6 +159,10 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
           {flow.state !== 'enabled' && `${flow.known ? ' ' : ''}${flowEndLine(flow, now)}`}
         </p>
         {still && <p className="m-0 wrap-anywhere text-sm" data-flow-still="">{[t('flow-line-task-paused', { title: visibleText(still.title) }), stillWhy, owner ? t('flow-paused-next') : undefined].filter(Boolean).join(' ')}</p>}
+        {distrust && <Callout tone="info" icon="lock" title={distrust}>
+          <p className="m-0" data-flow-untrusted="">{t('flow-untrusted-next')}</p>
+          <a className="kit-btn kit-btn--sm mt-2 w-fit" href="#/device">{t('device-link')}</a>
+        </Callout>}
         {planWaits(source, flow, now).map(({ slot, wait }) => <p key={slot} className="m-0 text-caption text-muted" data-flow-plan-limit={slot} title={resetAtText(wait.resetsAtMs, now)}>{planLimitSentence(slot, flow.bindings, wait, now)}</p>)}
         {emptyTakes.map(({ step, count }) => <div key={step.id} className="grid gap-1" data-flow-no-todo={step.id}>
           <p className="m-0 text-caption text-muted">{t(step.label !== undefined ? 'flow-no-todo-label' : 'flow-no-todo', { label: visible(step.label ?? ''), count })}</p>

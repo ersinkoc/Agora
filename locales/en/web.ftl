@@ -6078,6 +6078,14 @@ flow-line-stopped = Stopped at { $time }.
 flow-line-task-paused = It stopped at “{ $title }” and takes no other task.
 # The board's line of a flow that stands still: the task's name, then what happened there (one sentence).
 flow-line-task-why = “{ $title }”: { $reason }
+# Set up a flow, in the list of machines: a machine that refuses what this device signs.
+flow-machine-untrusted = Doesn’t trust this device yet, so it won’t act on a flow signed here.
+# A flow in force, on the board's line and the Flow page.
+flow-untrusted-machines = { $count ->
+    [one] { $machines } doesn’t trust the device this flow was signed on, so the flow does nothing there.
+   *[other] { $machines } don’t trust the device this flow was signed on, so the flow does nothing there.
+}
+flow-untrusted-next = Trust that device on the machine, or set the flow up again from a device it trusts.
 flow-paused-next = To go on, set the flow up again.
 flow-line-dismiss = Hide this line
 # t-15686: Needs you, a flow of the owner's that ends soon or has ended.

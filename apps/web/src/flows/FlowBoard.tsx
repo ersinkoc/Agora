@@ -54,6 +54,13 @@ export function flowFactParts(flow: ProjectFlow, now: number, taken?: number): s
   return parts;
 }
 
+/** t-17060: the machines that do not trust the device that signed a flow in force, as one sentence. */
+export function untrustedLine(source: FlowSource | undefined, flow: ProjectFlow): string | undefined {
+  const names = source?.untrusted?.(flow) ?? [];
+  return names.length > 0 ? t('flow-untrusted-machines', { count: names.length,
+    machines: new Intl.ListFormat(document.documentElement.lang || undefined, { type: 'conjunction' }).format(names.map(visible)) }) : undefined;
+}
+
 /** t-15884: the parts of a running flow with every agent at a plan limit, and the limit each waits for. */
 export function planWaits(source: FlowSource, flow: ProjectFlow, now: number): { slot: string; wait: PlanWait }[] {
   if (flow.state !== 'enabled' || !source.planLimit) return [];
@@ -184,14 +191,15 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   const taken = tasksTaken(tasks, flow);
   const still = pausedAt(tasks, flow);
   const why = still && pauseExplanation(still.flowRun);
-  const parts = still ? [why ? t('flow-line-task-why', { title: visibleText(still.title ?? ''), reason: firstSentence(why) }) : t('flow-line-task-paused', { title: visibleText(still.title ?? '') })] : running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
+  const distrust = running && !still ? untrustedLine(source, flow) : undefined;
+  const parts = distrust ? [distrust] : still ? [why ? t('flow-line-task-why', { title: visibleText(still.title ?? ''), reason: firstSentence(why) }) : t('flow-line-task-paused', { title: visibleText(still.title ?? '') })] : running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
   const facts = parts.join(' · ');
   const full = flowAtLimit(flow, taken);
   const paused = flow.state === 'budget_spent' || !!still;
   return <>
     {running && flow.specialists && source.specialistsOffered?.(flow.key) &&
       <Suspense fallback={null}><SpecialistNotice source={source} flow={flow} /></Suspense>}
-    <div className={`flow-line ${paused ? 'flow-line--paused' : ''} ${still ? 'flow-line--still' : ''}`} data-flow-line={flow.state} data-flow-paused={still ? '' : undefined}>
+    <div className={`flow-line ${paused ? 'flow-line--paused' : ''} ${still || distrust ? 'flow-line--still' : ''}`} data-flow-line={flow.state} data-flow-paused={still ? '' : undefined} data-flow-untrusted={distrust ? '' : undefined}>
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main">
         <b className="flow-line__name">{t('flow-line-name', { name: flow.name })}</b>

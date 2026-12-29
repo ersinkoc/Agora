@@ -166,6 +166,19 @@ describe('a flow on the board (t-6005)', () => {
     expect(stop).toHaveBeenCalledWith('p', DEMO_FLOW_SHA, undefined);
   });
 
+  it.each(['en', 'tr'])('says that a machine does not trust the device a running flow was signed on, on the line and the page, in %s (t-17060)', (language) => {
+    setLanguage(language);
+    try {
+      const source = { ...fixedFlowSource('p', AT), untrusted: () => ['Laptop', 'Server'] } as FlowSource;
+      mount(source, <><BoardFlowLine flowKey="p" tasks={board.tasks} onOpen={() => {}} /><FlowPage board={board} phone /></>);
+      const said = language === 'en' ? 'Laptop and Server don’t trust the device this flow was signed on, so the flow does nothing there.'
+        : 'Laptop ve Server bu akışın imzalandığı cihaza güvenmiyor; akış o makinelerde iş yapmaz.';
+      expect(host.querySelector('[data-flow-line]')!.textContent).toContain(said);
+      expect(host.querySelector('[data-flow-page]')!.textContent).toContain(said);
+      expect(host.querySelector('[data-flow-untrusted] a, a[href="#/device"]')).not.toBeNull();
+    } finally { setLanguage('en'); }
+  });
+
   it('says that a flow in force stands still at a paused task, why, and how it goes on (t-17060)', () => {
     const source = { ...fixedFlowSource('p', AT), enable: async () => {} } as FlowSource;
     const stopped = { ...board.tasks[0]!, title: 'Fix the bill', flowRun: { name: 'x', sha: DEMO_FLOW_SHA, stepId: 'tests', loopCount: 0, state: 'paused' as const, pausedWhy: 'refused' as const } };

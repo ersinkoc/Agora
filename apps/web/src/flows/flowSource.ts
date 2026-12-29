@@ -19,6 +19,8 @@ export interface FlowMachine {
   choice: MachineFlowChoice;
   online?: boolean;
   os?: string;
+  /** t-17060: it said whom it trusts, and this window's device is not among them: it refuses what is signed here (ADR-0020). */
+  untrusted?: true;
 }
 
 export interface FlowLimits { tasks: number; stepsPerTask: number; checksPerHour: number }
@@ -50,6 +52,8 @@ export interface ProjectFlow {
   changedAtMs: number;
   /** Who set it up: this person, and on which device. */
   setBy?: { you: boolean; device: string };
+  /** The device that signed it, where the window holds its statement (the owner's). */
+  signer?: string;
   includeSkipPermissions: boolean;
   /**
    * t-6005 S5b: what the window does not know of it. `runs`: only that it runs, from the cards' runs (it was set up before this window
@@ -126,6 +130,9 @@ export interface FlowSource {
   backlogTasks?: (key: string, label?: string) => number | undefined;
   /** t-15884: the plan limit that keeps a part of the flow without a free agent at `now`, when the window can tell. */
   planLimit?: (flow: ProjectFlow, slot: string, now: number) => PlanWait | undefined;
+  /** t-17060: the machines the flow's parts run on that said whom they trust, the device that signed it not among them: they refuse to
+   *  give or check for it, so it does nothing there while its writer says it runs. */
+  untrusted?: (flow: ProjectFlow) => readonly string[];
   /** Re-renders on a change. */
   version: number;
   /** F518993: the window's link is away: this is the last live source with nothing it may send (no enable, stop, dismiss, Review switch

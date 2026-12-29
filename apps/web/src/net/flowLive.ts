@@ -48,6 +48,7 @@ function fromChange(key: string, projectId: string, c: FlowChangedV, me?: { id: 
       ...(c.use && (c.state === 'enabled' || c.state === 'budget_spent') ? { used: { tasks: c.use.tasks, checksThisHour: c.use.checksThisHour } } : {}),
       // Set up from this device: named as Settings names it. Another device's name the window does not know, so it says nothing.
       ...(s && me && s.signerDeviceId === me.id ? { setBy: { you: true, device: me.name } } : {}),
+      ...(s?.signerDeviceId ? { signer: s.signerDeviceId } : {}),
       ...(s ? {} : { known: 'state' as const }),
     };
 }
@@ -144,6 +145,8 @@ export interface LiveFlowInputs<A extends FlowAgent> {
   quota?: readonly QuotaObs[];
   /** This window's device: who set a flow up from here. */
   device?: { id: string; name: string };
+  /** The devices each machine said it trusts (`NodeTrustedDevices`, ADR-0061); none for a machine that said nothing. */
+  trusted?: ReadonlyMap<string, readonly string[]>;
   version: number;
   send?: (request: { node: string; body: agora.v1.CommandRequest.$Properties }) => Promise<unknown>;
   sign?: (request: FlowEnableRequestFields) => Promise<agora.v1.FlowEnable.$Properties | undefined>;
@@ -187,6 +190,10 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
     const { projectId, writer } = flowKeyParts(key);
     return o.teams?.get(teamKey(projectId, writer));
   };
+  const refuses = (node: string, device: string | undefined): boolean => {
+    const ids = o.trusted?.get(node);
+    return !!ids && !!device && !ids.includes(device);
+  };
   const { send, sign, signSpecialist } = o;
   const specialistsOffered = (key: string) => {
     const writer = writerOf(key);
@@ -229,7 +236,7 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
       const ids = writer ? [writer] : [...new Set(boardOf(key)?.folders.map((f) => f.nodeId) ?? [])];
       return ids.flatMap((id) => {
         const m = o.machines.find((x) => x.id === id);
-        return m ? [{ id, name: m.name, online: m.online, os: m.os, choice: machineFlowChoice(m.capabilities) }] : [];
+        return m ? [{ id, name: m.name, online: m.online, os: m.os, choice: machineFlowChoice(m.capabilities), ...(o.owner && refuses(id, o.device?.id) ? { untrusted: true as const } : {}) }] : [];
       });
     },
     owner: () => o.owner,
@@ -255,6 +262,13 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
           ...(r.member.boundRun ? { run: r.member.boundRun } : {}),
           name: r.agent?.name ?? r.member.identity.agent, machine: r.agent?.machine ?? r.member.identity.node, running: r.state === 'live', ...(runsAgain(r) ? { again: true } : {}), ...(r.agent && actsFreelyNow(r.agent) ? { actsFreely: true } : {}) })),
       };
+    },
+    untrusted: (flow) => {
+      if (flow.state !== 'enabled' || !flow.signer) return [];
+      const ids = new Set(teamRows(team(flow.key), o.agents, online).flatMap(({ state, member: { role, identity } }) =>
+        state === 'live' && flow.bindings.some((b) => ('role' in b ? b.role === role : b.agent.node === identity.node && b.agent.agent === identity.agent))
+          && refuses(identity.node, flow.signer) ? [identity.node] : []));
+      return o.machines.filter((m) => ids.has(m.id)).map((m) => m.name);
     },
     // t-15884: the agents the flow may give the part to are those running now; with none of them there is no limit to wait for.
     ...(o.quota ? { planLimit: (flow: ProjectFlow, slot: string, now: number) => {
