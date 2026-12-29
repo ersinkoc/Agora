@@ -73,7 +73,11 @@ pub fn scratch_home() {
         forget_old_homes(&homes);
         let own = homes.join(format!("test-home-{}", std::process::id()));
         let _ = fs::remove_dir_all(&own);
-        fs::create_dir_all(&own).expect("a home folder for the test");
+        // Windows finds a person's app data below the home and reads it as nowhere when it is not there: PowerShell then writes its
+        // cache into the test's working folder.
+        fs::create_dir_all(own.join("AppData").join("Local")).expect("a home folder for the test");
+        // The machine's own git settings are none of a test's business either.
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         std::env::set_var("HOME", &own);
         std::env::set_var("USERPROFILE", &own);
     });

@@ -38,7 +38,10 @@ pub fn init() -> &'static PathBuf {
         if std::env::var_os("HOME").is_none_or(|now| Path::new(&now) != h) {
             let _ = std::fs::remove_dir_all(&h);
         }
-        std::fs::create_dir_all(&h).expect("a home folder for the test");
+        // With the folder Windows keeps app data in, and without the machine's git settings, as `fake_agent_bin::scratch_home`.
+        std::fs::create_dir_all(h.join("AppData").join("Local"))
+            .expect("a home folder for the test");
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
         std::env::set_var("HOME", &h);
         std::env::set_var("USERPROFILE", &h);
         h
