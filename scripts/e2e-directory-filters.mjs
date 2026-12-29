@@ -1,5 +1,5 @@
 // Regression for #257: filtering a project must not resurrect tabs the user closed.
-// Since #332 the terminals being watched are tabs; the tree rows on the left open and close them.
+// Since #332 the terminals being watched are tabs; the tree rows on the left open them, their own × closes them.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -38,7 +38,7 @@ try {
   }
   await page.locator('aside button[aria-pressed=false]').first().click();
   await page.waitForFunction(n=>document.querySelectorAll('main [role=tab]').length===n,1);
-  // A tree row toggles its tab: it opens closed, and the tab in focus closes.
+  // By turns: the tab's own × closes it, its tree row opens it again.
   const times=await page.evaluate(async()=>{
     const button=document.querySelector('aside button[aria-pressed]');
     const count=()=>document.querySelectorAll('main [role=tab]').length;
@@ -51,7 +51,7 @@ try {
           if(count()!==before) {observer.disconnect();resolve();}
         });
         observer.observe(document.querySelector('main'),{childList:true,subtree:true});
-        button.click();
+        (before ? document.querySelector('main [role=tab] button') : button).click();
       });
       samples.push(performance.now()-started);
       await new Promise(resolve=>setTimeout(resolve,30));

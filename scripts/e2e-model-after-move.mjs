@@ -77,14 +77,10 @@ try {
       .waitFor({ timeout: 30000 }).then(() => true, () => false);
     return { ok, seen: (await it.textContent())?.replace(/\s+/g, ' ').trim() ?? '' };
   };
-  // The agent's pane in the window, open alone (a press on a row opens or closes its pane): its head's model chip.
+  // The agent's pane, in front in the window: its head's model chip.
   const pane = async (agent, text) => {
     await page.goto(`${origin}/#/`);
-    for (const other of [one, two]) {
-      const it = page.locator(`[data-agent-row$="/${other}"]`).first();
-      await it.waitFor({ timeout: 30000 });
-      if ((await it.getAttribute('aria-pressed') === 'true') !== (other === agent)) await it.click();
-    }
+    await page.locator(`[data-agent-row$="/${agent}"]`).first().click();
     const info = page.locator('[data-agent-info]');
     await info.first().waitFor({ timeout: 30000 });
     const ok = await info.locator('[data-model-chip]', { hasText: text }).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
