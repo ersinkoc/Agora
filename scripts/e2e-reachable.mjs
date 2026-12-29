@@ -105,6 +105,12 @@ try {
         await page.reload();
       }
     } else if (s.place) await goPlace(page, s.place);
+    // What a person sees, not what takes a press: under a modal window the page takes none, so a click goes through to one hidden behind it.
+    else if (s.onTop) return page.locator(s.onTop).evaluate((el) => {
+      const all = document.head.appendChild(document.createElement('style')); all.textContent = '* { pointer-events: auto !important; }';
+      const r = el.getBoundingClientRect(); const over = [0.1, 0.5, 0.9].flatMap((x) => [0.1, 0.5, 0.9].map((y) => document.elementFromPoint(r.x + r.width * x, r.y + r.height * y))).find((e) => !el.contains(e));
+      all.remove(); if (over !== undefined) throw new Error(`it lies under ${over?.outerHTML.slice(0, 120) ?? 'the edge of the window'}`);
+    });
     else if (s.waitFor) return page.locator(s.waitFor).waitFor({ state: 'visible', ...(s.wait ? { timeout: s.wait } : {}) });
     else if (s.hover) {
       await page.mouse.move(0, 0);

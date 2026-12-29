@@ -1,0 +1,1 @@
+- The window for a custom colour opens on top of the window that asked for it. From Group titles it opened behind it, out of sight.

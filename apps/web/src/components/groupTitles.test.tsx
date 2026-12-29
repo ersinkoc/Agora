@@ -69,6 +69,19 @@ it('the dialog chooses a look for all, one for a grouping and a kind\'s colour, 
   expect(JSON.parse(localStorage.getItem(GROUP_TITLES_KEY)!).byGroup).toEqual({});
 });
 
+it('closes only the colour window on Escape, and the keyboard is back on the swatch that asked (t-17164)', async () => {
+  act(() => { chooseTitleLook('card'); root.render(<><GroupTitles agents={fleet} close={noop} /><ColourDialogHost /></>); });
+  const swatch = document.querySelector<HTMLButtonElement>('[data-state-colour=working] [data-colour=custom]')!;
+  await act(async () => { await import('./ColourDialog'); swatch.focus(); swatch.click(); });
+  await act(async () => {});
+  expect(document.querySelector('[data-colour-dialog]')!.contains(document.activeElement)).toBe(true);
+  await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  expect(document.querySelector('[data-colour-dialog]')).toBeNull();
+  expect(document.querySelector('[data-group-titles]')).not.toBeNull();
+  expect(document.activeElement).toBe(swatch);
+});
+
 it('takes any colour for a kind and a state, keeps the solid head readable, and goes back to the automatic one', async () => {
   act(() => { chooseTitleLook('solid'); root.render(<><GroupTitles agents={fleet} close={noop} /><ColourDialogHost /></>); });
   const $ = <T extends Element>(css: string) => document.querySelector<T>(css)!;

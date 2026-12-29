@@ -13,9 +13,9 @@ export default function ColourDialog({ label, from, choose, close }: ColourAsk &
   const bad = text.trim() !== '' && !colour;
   return <Dialog.Root open onOpenChange={(open) => { if (!open) close(); }}>
     <Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-[60] bg-surface-0/70" />
+      <Dialog.Overlay className="fixed inset-0 z-[80] bg-surface-0/70" />
       <Dialog.Content aria-describedby={undefined} data-colour-dialog=""
-        className="fixed left-1/2 top-1/2 z-[60] w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
+        className="fixed left-1/2 top-1/2 z-[80] w-[min(22rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
         <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (colour) { choose(colour); close(); } }}>
           <Dialog.Title className="kit-dialog__title min-w-0 break-words">{label}</Dialog.Title>
           <label htmlFor={id}>{t('colour-code')}</label>
