@@ -550,9 +550,22 @@ impl TakeNext {
         }
         // The MCP bridge can connect before its launch releases the supervisor. If the
         // launch fails instead, unregister sets stop before waiting on this connection.
+        // t-16953: start at 1 ms and back off exponentially to POLL (100 ms) so a brief
+        // microsecond supervisor lock hold never adds 100-200 ms to a hook report.
+        Self::bind_github_reporting_run_with(stop, || self.reporting_run(agent))
+    }
+
+    fn bind_github_reporting_run_with(
+        stop: &AtomicBool,
+        mut reporting_run: impl FnMut() -> Result<[u8; 16], &'static str>,
+    ) -> Option<[u8; 16]> {
+        let mut backoff = Duration::from_millis(1);
         while !stop.load(Ordering::Acquire) {
-            match self.reporting_run(agent) {
-                Err("supervisor_busy") => std::thread::sleep(POLL),
+            match reporting_run() {
+                Err("supervisor_busy") => {
+                    std::thread::sleep(backoff);
+                    backoff = (backoff * 2).min(POLL);
+                }
                 run => return run.ok(),
             }
         }
@@ -2813,5 +2826,47 @@ impl NotFound {
 
     fn for_good(self) -> bool {
         self.times >= Self::TIMES && self.last.duration_since(self.first) >= Self::FOR
+    }
+}
+
+#[cfg(test)]
+mod bind_backoff_tests {
+    use super::*;
+
+    #[test]
+    fn bind_github_reporting_run_backs_off_from_1ms_not_100ms() {
+        let stop = AtomicBool::new(false);
+        let run = [7u8; 16];
+        // Best of five tries so an occasional ~500 ms process pause on a busy test machine does not flake:
+        // 2 busy replies sleep 1 + 2 = 3 ms with backoff vs >= 200 ms (2 * POLL) at fixed POLL.
+        let mut best = Duration::MAX;
+        for _ in 0..5 {
+            let mut calls = 0usize;
+            let t0 = Instant::now();
+            let got = TakeNext::bind_github_reporting_run_with(&stop, || {
+                calls += 1;
+                if calls <= 2 {
+                    Err("supervisor_busy")
+                } else {
+                    Ok(run)
+                }
+            });
+            let took = t0.elapsed();
+            assert_eq!(got, Some(run));
+            assert_eq!(calls, 3);
+            best = best.min(took);
+        }
+        assert!(
+            best < 2 * POLL,
+            "best of 5 took {best:?}, expected < {:?}",
+            2 * POLL
+        );
+
+        // `stop` still ends the wait immediately.
+        stop.store(true, Ordering::Release);
+        assert_eq!(
+            TakeNext::bind_github_reporting_run_with(&stop, || Err("supervisor_busy")),
+            None
+        );
     }
 }
