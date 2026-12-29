@@ -71,6 +71,13 @@ of the review that is not typed yet is taken back; on a shared board a give alre
 card of the flow's that nobody holds is closed (archived) once the person decided the work or a newer review of it is there. One given back
 with a reason on returned work stays for the give that sends the work back, which takes the reason along and closes it.
 
+**A card the person returns or takes back is in the Backlog** (ADR-0163, t-17069), also one a flow took from To do, and no flow takes it
+until the person puts it in To do. One case stays as it was: a flow that has the card in hand and draws a way for returned work (the
+`returned` edge of its `ask`, or the `next` of its `wait` for `review_decided`), or for a card given back (the `given_back` edge of its
+`wait` for `reported`) when the person takes it back, that gives or moves the card before the next `take`. That run goes on with the card,
+which stands in To do until then, also while the flow is stopped. A give the board takes back by itself, because it never reached its agent,
+leaves its card in To do.
+
 A **back edge** points at the step itself or an earlier one in `steps`, other than a `take`. An edge to a `take` step ends the task's run
 and takes the next task; it is not a loop. Every other edge must point at a later step. A flow whose steps cannot all be reached from the
 first one, or with an edge to a step that is not there, is refused.
@@ -241,11 +248,15 @@ note.
   missed. A board with no run under way is settled at the next call, as before.
 - The policy, or only agents that act without asking: the run pauses (refused), as does a claim the board refuses (the card not open,
   waiting on another).
-- A card open again with no reason after the flow gave it (its prompt did not reach the agent, or a person took it back) is read as
-  given back: the `wait` takes its `given_back` edge, by default Blocked and the leader told. It is never given again by itself; the owner enabling a flow
-  that stood still is the word for giving it again (t-15681). This
-  is the fail-closed reading (agent-224): the board cannot tell a prompt that never arrived from a person's take-back, so neither ends
-  the run nor gives the card again.
+- A card open again with no reason after the flow gave it, still in To do (its prompt did not reach the agent, or its session ended), is read
+  as given back: the `wait` takes its `given_back` edge, by default Blocked and the leader told. It is never given again by itself; the
+  owner enabling a flow that stood still is the word for giving it again (t-15681).
+- A card the person took back from its agent is theirs (t-17069): it is in the Backlog without the flow's mark, the run ends (`task_gone`),
+  the flow takes its next card and the leader is told nothing. The board knows it by To do, which a person's take-back clears and a give
+  that never arrived does not. Two exceptions. A flow that draws a `given_back` edge goes that whole way, `give` included, as signed; the
+  card stays in To do when that way gives or moves it. When it does neither (a message only) and the flow was stopped meanwhile, the flow
+  enabled again lets go of the card without that message. A flow that takes from the Blocked column has no such mark, so the card is read as
+  given back, as above.
 - **A shared give its machine no longer allows** (t-16033) is not read that way, because the machine says so with the give-back
   (`dispatch_failure_reason` `FLOW_STOPPED`: its policy, the agent acting without asking, or the statement's device). While the flow is
   still in force, the hub writes one commit in which the card is open and the run stands at that give again, paused (refused), and tells the

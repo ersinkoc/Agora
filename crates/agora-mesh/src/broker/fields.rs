@@ -878,6 +878,17 @@ impl Mesh {
         Ok(())
     }
 
+    /// ADR-0163 (t-17069): a card the person takes back or returns from Review goes to the Backlog, also one that was taken from To do:
+    /// left there, a flow takes it again at once. The person's To do sets the stage after it. Not for a claim the board itself ends.
+    pub fn to_backlog(&mut self, id: &TaskId) {
+        let Some(fields) = self.tasks.get_mut(id).and_then(|row| row.fields.as_mut()) else {
+            return;
+        };
+        if std::mem::take(&mut fields.stage) != 0 {
+            self.emit_task_fields(id);
+        }
+    }
+
     /// ADR-0169 (t-6003 Q9): the actor a flow's move names as the one that gave a card back.
     pub const FLOW_RELEASER: &'static str = "flow";
 
@@ -2437,6 +2448,62 @@ mod tests {
         assert_eq!(mesh.tasks.len(), before);
         assert!(!mesh.tasks[&TaskId::new(format!("t-{}", ARCHIVED + 2))].is_archived());
         assert!(mesh.take_events().is_empty());
+    }
+
+    /// t-17069: a card a flow took from To do and the person returned from Review, or took back, is in the Backlog, as the window's
+    /// words say: no flow takes it until the person puts it in To do. An accepted one keeps its stage, and so does an agent's release.
+    #[test]
+    fn a_returned_or_taken_back_card_is_in_the_backlog_and_no_flows_to_take() {
+        for how in ["return", "accept", "take-back", "release"] {
+            let mut mesh = Mesh::new(Limits::default());
+            mesh.enable_review("p");
+            let holder = agent(&mut mesh, "node/a");
+            let id = mesh
+                .edit_board("p", "owner", new_task("work", &[]), 0)
+                .unwrap();
+            let to_do = || {
+                Edit::Change(BoardTaskChange {
+                    task_id: id.as_str().to_owned(),
+                    stage: Some(TaskStage::Todo as i32),
+                    ..Default::default()
+                })
+            };
+            mesh.edit_board("p", "owner", to_do(), 1).unwrap();
+            mesh.flow_dispatch("p", &holder, id.as_str(), None, None, None)
+                .unwrap();
+            let review = how == "return" || how == "accept";
+            if review {
+                mesh.task_complete(&holder, id.as_str(), "done").unwrap();
+            }
+            mesh.take_events();
+            match how {
+                "take-back" => {
+                    mesh.take_back("p", id.as_str(), &holder).unwrap();
+                    let stage = stage_of(&mesh, &id);
+                    assert_eq!(stage, TaskStage::Todo as i32, "the board's own");
+                    mesh.to_backlog(&id);
+                }
+                "release" => assert!(mesh.task_release(&holder, id.as_str())),
+                _ => mesh
+                    .review_decide("p", id.as_str(), 1, "owner", how == "accept", 2)
+                    .unwrap(),
+            }
+            let said = mesh.take_events().iter().rev().find_map(|e| match e {
+                Body::TaskFieldsChanged(c) if c.task_id == id.as_str() => {
+                    c.fields.as_ref().map(|f| f.stage)
+                }
+                _ => None,
+            });
+            if how == "return" || how == "take-back" {
+                assert_eq!(stage_of(&mesh, &id), 0, "{how}");
+                assert_eq!(said, Some(0), "{how}: the windows are told");
+                assert_eq!(mesh.flow_next_task("p", false, None), None, "{how}");
+                mesh.edit_board("p", "owner", to_do(), 3).unwrap();
+                assert_eq!(mesh.flow_next_task("p", false, None), Some(id), "{how}");
+            } else {
+                assert_eq!(stage_of(&mesh, &id), TaskStage::Todo as i32, "{how}");
+            }
+        }
     }
 
     fn reopen(task: &TaskId, stage: TaskStage) -> Edit {

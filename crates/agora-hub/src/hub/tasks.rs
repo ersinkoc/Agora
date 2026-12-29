@@ -699,6 +699,7 @@ impl Hub {
             reviewer,
             accept,
             now_ms,
+            !accept && self.flow_keeps_returned(&project, &decision.task_id),
         )?;
         if events.is_empty() {
             return Ok(());

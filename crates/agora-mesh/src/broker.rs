@@ -4926,6 +4926,21 @@ impl Mesh {
         accept: bool,
         now_ms: u64,
     ) -> Result<(), MeshError> {
+        self.review_decide_kept(project, id, revision, reviewer, accept, now_ms, false)
+    }
+
+    /// [`Self::review_decide`]; a returned task goes to the Backlog unless a flow keeps it (`kept`, [`crate::flow_drive::keeps_returned`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn review_decide_kept(
+        &mut self,
+        project: &str,
+        id: &str,
+        revision: u64,
+        reviewer: &str,
+        accept: bool,
+        now_ms: u64,
+        kept: bool,
+    ) -> Result<(), MeshError> {
         let tid = TaskId::new(id);
         // ADR-0195: a task started on a dependency that waited in Review is accepted only once that dependency is done.
         if accept {
@@ -4962,6 +4977,9 @@ impl Mesh {
         review.metadata.reviewer_id = reviewer.to_string();
         review.metadata.decided_at_ms = now_ms;
         let decision = review.metadata.clone();
+        if !accept && !kept {
+            self.to_backlog(&tid);
+        }
 
         // A person's decision is also the decision on the pending review reports the flow made for this work: those reviews are done.
         let linked: Vec<TaskId> = self

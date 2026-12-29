@@ -848,6 +848,8 @@ fn every_edit_of_a_review_board_is_read_back_after_a_restart() {
     finish(&s, &first, TaskFinishTarget::Review, 0, 8);
     decide(&s, &first, TaskReviewDecision::Return, 9);
     let s = restart(s, &ids, "the owner's report returned");
+    // t-17069: it was in To do before; returned, it is in the Backlog.
+    assert_eq!(task(&s, &first).fields.map_or(0, |f| f.stage), 0);
     claim(&s, &first);
     let s = restart(s, &ids, "a returned card claimed");
     report(&s, &first);

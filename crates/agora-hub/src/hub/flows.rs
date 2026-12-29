@@ -3429,6 +3429,28 @@ impl Hub {
             .any(|(kept, flow)| self.gives_next(project, kept, flow, task))
     }
 
+    /// t-17069: whether a flow of `project` goes on with card `task` when the person returns its work
+    /// ([`agora_mesh::flow_drive::keeps_returned`]).
+    pub(super) fn flow_keeps_returned(&self, project: &str, task: &str) -> bool {
+        self.boards.flows(project).iter().any(|(kept, flow)| {
+            flow.run.task.as_deref() == Some(task)
+                && stored_statement(&kept.statement)
+                    .and_then(|s| agora_core::flow::parse(&s.flow).ok())
+                    .is_some_and(|f| agora_mesh::flow_drive::keeps_returned(&f, &flow.run, task))
+        })
+    }
+
+    /// t-17069: whether a flow of `project` goes on with card `task` when the person takes it back from its agent
+    /// ([`agora_mesh::flow_drive::keeps_taken_back`]).
+    pub(super) fn flow_keeps_taken_back(&self, project: &str, task: &str) -> bool {
+        self.boards.flows(project).iter().any(|(kept, flow)| {
+            flow.run.task.as_deref() == Some(task)
+                && stored_statement(&kept.statement)
+                    .and_then(|s| agora_core::flow::parse(&s.flow).ok())
+                    .is_some_and(|f| agora_mesh::flow_drive::keeps_taken_back(&f, &flow.run, task))
+        })
+    }
+
     fn gives_next(
         &self,
         project: &str,

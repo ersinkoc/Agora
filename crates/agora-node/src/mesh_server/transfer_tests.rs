@@ -712,6 +712,32 @@ fn a_take_back_ends_the_claim_at_its_revision_only() {
     );
 }
 
+/// t-17069: a card the person had put in To do is in the Backlog once they take it back, also in what the board stored.
+#[test]
+fn a_card_taken_back_is_in_the_backlog() {
+    use agora_protocol::v1::{board_edit::Edit, BoardTaskChange, TaskStage};
+    let b = board("take-back-stage");
+    b.server
+        .take_back_bound("p", &b.task, b.revision())
+        .unwrap();
+    let to_do = Edit::Change(BoardTaskChange {
+        task_id: b.task.clone(),
+        stage: Some(TaskStage::Todo as i32),
+        ..Default::default()
+    });
+    b.server.edit_own_board("p", to_do, 1).unwrap();
+    let stage = || last_row(&b.server, &b.task).fields.unwrap().stage;
+    assert_eq!(stage(), TaskStage::Todo as i32);
+    b.server
+        .dispatch_claim_bound("p", &AgentId::new("a"), &b.task, "n")
+        .unwrap();
+    b.server
+        .take_back_bound("p", &b.task, b.revision())
+        .unwrap();
+    assert_eq!(b.owner(), None);
+    assert_eq!(stage(), 0);
+}
+
 #[test]
 fn a_rejected_take_back_preserves_the_reclaimed_card_and_its_later_review() {
     let b = board("take-back-reclaim");

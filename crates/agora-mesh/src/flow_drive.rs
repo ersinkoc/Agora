@@ -934,6 +934,25 @@ pub fn keeps_for_its_give(
     }
 }
 
+/// t-17069: whether the flow has the card `task` in hand and goes on with it when the person returns the work: the card then stays in To
+/// do, where the flow took it from, and is no card of the Backlog. Also while the run is paused or the flow is stopped.
+pub fn keeps_returned(flow: &Flow, rt: &FlowRuntime, task: &str) -> bool {
+    rt.task.as_deref() == Some(task)
+        && rt
+            .run
+            .as_ref()
+            .is_some_and(|run| agora_core::flow_run::goes_on_returned(flow, run.step))
+}
+
+/// [`keeps_returned`] for a card the person takes back from its agent.
+pub fn keeps_taken_back(flow: &Flow, rt: &FlowRuntime, task: &str) -> bool {
+    rt.task.as_deref() == Some(task)
+        && rt
+            .run
+            .as_ref()
+            .is_some_and(|run| agora_core::flow_run::goes_on_taken_back(flow, run.step))
+}
+
 /// The agent that holds the card `task` now, if one does.
 fn holder_of(mesh: &Mesh, project: &str, task: &str) -> Option<AgentId> {
     let entry = mesh.board_task(project, task).ok()?;
@@ -1187,12 +1206,20 @@ fn decide_step(
                         work = TaskFact::ReviewReturned;
                     }
                 }
-                // t-16103: a card that waits open for its give, and that the person took out of To do meanwhile, is theirs.
-                let taken_out = run.phase == Phase::At
+                // t-16103: a card that waits open for its give, and that the person took out of To do meanwhile, is theirs. So is the
+                // one they took back from its agent (t-17069): that clears To do, and a give that never arrived does not. A way the flow
+                // draws for a card given back is still gone.
+                let at_give = run.phase == Phase::At
                     && matches!(
                         flow.steps.get(run.step).map(|s| &s.kind),
                         Some(Kind::Give { .. })
-                    )
+                    );
+                let took_back = run.given_to == Holder::Task
+                    && work == TaskFact::GivenBack
+                    && agora_core::flow_run::no_way_given_back(flow, run.step);
+                // t-17069: at a give past the report an open card is one the person returned, which leaves To do too. A return is told
+                // apart above for a card the run gave.
+                let taken_out = ((at_give && !runner.past_report(run.step)) || took_back)
                     && took_from_to_do(flow, &rt.used)
                     && left_without_a_word(mesh, project, &task)
                     && put_back(mesh, project, &task);

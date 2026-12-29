@@ -339,6 +339,28 @@ impl LocalBoards {
         })
     }
 
+    /// t-17069: whether a flow of `project` goes on with card `task` when the person returns its work, as on the hub's board
+    /// ([`agora_mesh::flow_drive::keeps_returned`]).
+    pub(in crate::mesh_server) fn flow_keeps_returned(&self, project: &str, task: &str) -> bool {
+        self.flows_of(project).iter().any(|(kept, rt)| {
+            rt.task.as_deref() == Some(task)
+                && agora_protocol::flow::record_parts(&kept.statement)
+                    .and_then(|(s, _)| agora_core::flow::parse(&s.flow).ok())
+                    .is_some_and(|f| agora_mesh::flow_drive::keeps_returned(&f, rt, task))
+        })
+    }
+
+    /// t-17069: whether a flow of `project` goes on with card `task` when the person takes it back from its agent, as on the hub's board
+    /// ([`agora_mesh::flow_drive::keeps_taken_back`]).
+    pub(in crate::mesh_server) fn flow_keeps_taken_back(&self, project: &str, task: &str) -> bool {
+        self.flows_of(project).iter().any(|(kept, rt)| {
+            rt.task.as_deref() == Some(task)
+                && agora_protocol::flow::record_parts(&kept.statement)
+                    .and_then(|(s, _)| agora_core::flow::parse(&s.flow).ok())
+                    .is_some_and(|f| agora_mesh::flow_drive::keeps_taken_back(&f, rt, task))
+        })
+    }
+
     /// [`Self::flow_gives_next`] as the refusal of any other claim of the card.
     pub(in crate::mesh_server) fn free_of_a_flows_give(
         &self,

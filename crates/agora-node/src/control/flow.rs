@@ -1596,6 +1596,18 @@ next = "take"
             .to_string()
     }
 
+    /// The person puts the open card `task` in To do.
+    fn put_in_to_do(n: &Node, task: &str) {
+        let to_do = v1::board_edit::Edit::Change(v1::BoardTaskChange {
+            task_id: task.into(),
+            stage: Some(v1::TaskStage::Todo as i32),
+            ..Default::default()
+        });
+        n.mesh
+            .edit_own_board(P, to_do, crate::grants::now_ms())
+            .unwrap();
+    }
+
     /// The daemon's guard over `n`'s flows, with the machine's `flow` policy on while the switch holds.
     fn guarded(n: &Node) -> Arc<std::sync::atomic::AtomicBool> {
         use crate::mesh_server::flow_driver::FlowHalt;
@@ -5032,7 +5044,7 @@ next = "take"
             }
             assert!(gives.between.lock().unwrap().is_none());
             let asked = gives.prompts.lock().unwrap().len();
-            assert_eq!(asked, if accept { 1 } else { 2 }, "no review: {accept}");
+            assert_eq!(asked, 1, "no review: {accept}");
             let (n, gives, checks, _, _) = checking("flow-decided-check", "exit 0");
             let task = agent_task(&n, "work");
             let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
@@ -5374,7 +5386,7 @@ next = "take"
     }
 
     /// t-15675 (E17): the person returns the work while the flow waits for a free reviewer. The work never goes to the reviewer as a
-    /// task to do; its run ends as returned and the card, open again, goes to the developer.
+    /// task to do; its run ends and the card, in the Backlog (t-17069), goes to the developer once the person puts it in To do.
     #[test]
     fn work_returned_before_its_review_is_given_never_goes_to_the_reviewer() {
         use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
@@ -5392,9 +5404,65 @@ next = "take"
         *gives.refusal.lock().unwrap() = None;
         n.mesh.drive_flows(now + 2000, &mut cache);
         n.mesh.drive_flows(now + 3000, &mut cache);
+        assert_eq!(holder(&n, &task), None, "nobody is given it");
+        assert_eq!(gives.prompts.lock().unwrap().len(), 1);
+        put_in_to_do(&n, &task);
+        n.mesh.drive_flows(now + 4000, &mut cache);
+        n.mesh.drive_flows(now + 5000, &mut cache);
         assert_eq!(holder(&n, &task).as_deref(), Some("b"));
         let prompts = gives.prompts.lock().unwrap();
         assert_eq!(prompts.len(), 2, "the developer's two gives, no review");
+    }
+
+    /// t-17069: the person takes the card back in the moment its agent reports it. Whoever is first stands, and the other is refused: the
+    /// card is in the Backlog without the flow's mark and the flow forgets it, or it waits for the review as any report does.
+    #[test]
+    fn a_take_back_in_the_moment_of_the_report_is_first_or_refused() {
+        for reported_first in [false, true] {
+            let (n, gives) = reviewing(&format!("flow-take-back-{reported_first}"), reviewer_a());
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            let now = crate::grants::now_ms();
+            n.mesh.drive_flows(now, &mut cache);
+            assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+            n.mesh.drive_flows(now + 500, &mut cache);
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            let claim = stored["flows"][0]["run"]["task_claim_revision"]
+                .as_u64()
+                .unwrap();
+            let report = || {
+                n.mesh.board_change_for_test(P, |m| {
+                    m.task_complete(&AgentId::new("b"), &task, "done")
+                        .map_err(|_| invalid("task"))
+                })
+            };
+            let take = || n.mesh.take_back_bound(P, &task, claim);
+            if reported_first {
+                report().unwrap();
+                assert!(take().is_err(), "it is reported");
+            } else {
+                take().unwrap();
+                assert!(report().is_err(), "it is not theirs any more");
+            }
+            for at in 1..4 {
+                n.mesh.drive_flows(now + at * 1_000, &mut cache);
+            }
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            let run = &stored["flows"][0];
+            if reported_first {
+                assert_eq!(run["task"].as_str(), Some(task.as_str()), "{run}");
+                continue;
+            }
+            assert!(run["task"].is_null(), "{run}");
+            assert_eq!(holder(&n, &task), None);
+            assert!(reason(&n, &task).is_empty(), "no flow set it aside");
+            assert!(flow_notices(&n, "a").is_empty(), "nobody is told blocked");
+            let history = n.mesh.read_own_board(P, &task).unwrap().history;
+            let ended = history.iter().filter(|e| e.text.contains("· task_gone ·"));
+            assert_eq!(ended.count(), 1, "{history:?}");
+            assert_eq!(gives.prompts.lock().unwrap().len(), 1);
+            assert_eq!(task_of(&n, &task).fields.map_or(0, |f| f.stage), 0);
+        }
     }
 
     /// ADR-0155 decision 5: an agent that held the task never reviews it. With only the task's own developer bound to the reviewer slot,
@@ -5535,7 +5603,17 @@ next = "take"
         let enable = signed(
             &n.owner,
             "dev-1",
-            checked(line),
+            match line.strip_prefix("FIX ") {
+                None => checked(line),
+                Some(line) => {
+                    let text = String::from_utf8(checked(line)).unwrap();
+                    let fix = "[[steps]]\nid = \"fix\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"wait-fix\"\n\n[[steps]]\nid = \"wait-fix\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tests\"\n\n";
+                    let give = "[[steps]]\nid = \"give\"\n";
+                    text.replace(give, &format!("{fix}{give}"))
+                        .replace("if_false = { to = \"give\"", "if_false = { to = \"fix\"")
+                        .into_bytes()
+                }
+            },
             vec![role("developer", v1::TeamRole::Developer)],
             2,
             |s| s.name = "checked".into(),
@@ -5613,6 +5691,46 @@ next = "take"
                     .map_err(|_| invalid("task"))
             })
             .unwrap();
+    }
+
+    /// t-17069: a flow whose failed check gives the work to a step of its own: a card the person takes back there is theirs too.
+    #[test]
+    fn a_card_taken_back_at_a_step_past_the_first_report_is_the_persons() {
+        for line in ["exit 1", "FIX exit 1"] {
+            let (n, gives, _, _, _) = checking_on(
+                without_review("flow-take-back-fix"),
+                line,
+                Box::new(|_, _, _| true),
+            );
+            let task = agent_task(&n, "work");
+            put_in_to_do(&n, &task);
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+            report(&n, &task);
+            drive_until(&n, &mut cache, |_| {
+                gives.prompts.lock().unwrap().len() == 2 && holder(&n, &task).is_some()
+            });
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            let flow = || {
+                let s: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+                s["flows"][0].clone()
+            };
+            let before = flow();
+            let claim = before["run"]["task_claim_revision"].as_u64().unwrap();
+            n.mesh.take_back_bound(P, &task, claim).unwrap();
+            for _ in 0..3 {
+                n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            }
+            assert_eq!(
+                (
+                    reason(&n, &task).as_str(),
+                    flow()["task"].is_null(),
+                    flow_notices(&n, "a").len()
+                ),
+                ("", true, 0),
+                "{line}"
+            );
+        }
     }
 
     /// t-15677: the agent lets its card go while the check runs (it restarts): the run pauses as lost, it does not wait for good.

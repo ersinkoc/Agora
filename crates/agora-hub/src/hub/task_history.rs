@@ -262,6 +262,12 @@ impl Hub {
         }
         let before = self.boards.checkpoint(project);
         let mut events = self.boards.take_back(project, task, owner)?;
+        // Only the person's own, unless a flow draws a way for it: a give that never reached its agent leaves its card in To do.
+        if matches!(&entry, Body::TaskHistoryRecorded(record) if record.entry.as_ref().is_some_and(|entry| entry.kind() == Kind::TakenBack))
+            && !self.flow_keeps_taken_back(project, task)
+        {
+            events.append(&mut self.boards.to_backlog(project, task));
+        }
         if matches!(&entry, Body::TaskHistoryRecorded(record) if record.entry.as_ref().is_some_and(|entry| matches!(entry.kind(), Kind::TakenBack | Kind::DispatchFailed)))
         {
             events.push(crate::task_anchor::change(project, task, None));

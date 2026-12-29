@@ -694,6 +694,86 @@ pub fn gives_to(flow: &Flow, at: usize) -> Vec<usize> {
     gives
 }
 
+/// The first step from `at` on that waits for the person's decision on the work.
+fn next_decision(flow: &Flow, at: usize) -> Option<usize> {
+    // Along the edges, the nearest first: a step ahead may stand earlier in the text.
+    let mut seen = vec![false; flow.steps.len()];
+    let mut todo = std::collections::VecDeque::from([at]);
+    while let Some(at) = todo.pop_front() {
+        let Some(kind) = flow.steps.get(at).map(|s| &s.kind).filter(|_| !seen[at]) else {
+            continue;
+        };
+        seen[at] = true;
+        match kind {
+            Kind::Ask {
+                on: AskFor::Review, ..
+            }
+            | Kind::Wait {
+                on: WaitFor::ReviewDecided,
+                ..
+            } => return Some(at),
+            Kind::Take { .. } => {}
+            kind => todo.extend(kind.edges().iter().map(|(_, edge)| edge.to)),
+        }
+    }
+    None
+}
+
+/// t-17069: whether a run that stands at step `at` does something with the card once the person returns the work: the way the flow draws
+/// from that decision gives or moves the card before its next `take`. Else the run ends there, and the card is nobody's.
+pub fn goes_on_returned(flow: &Flow, at: usize) -> bool {
+    let after = match next_decision(flow, at).and_then(|ask| flow.steps.get(ask)) {
+        Some(step) => match &step.kind {
+            Kind::Ask { returned, .. } => returned.as_ref().map(|edge| edge.to),
+            Kind::Wait { next, .. } => Some(next.to),
+            _ => None,
+        },
+        None => None,
+    };
+    acts_on_the_card(flow, after)
+}
+
+/// Whether a way that begins at step `from` gives or moves the card before the flow's next `take`.
+fn acts_on_the_card(flow: &Flow, from: Option<usize>) -> bool {
+    let seen = reach(flow, from, |_, kind, _, _| {
+        !matches!(kind, Kind::Take { .. })
+    });
+    flow.steps
+        .iter()
+        .zip(seen)
+        .any(|(s, seen)| seen && matches!(s.kind, Kind::Give { .. } | Kind::Move { .. }))
+}
+
+/// t-17069: the way the flow draws for a card given back while a run at step `at` waits, or is about to wait, for its report. `Err` where
+/// the run stands at anything else.
+fn given_back_way(flow: &Flow, mut at: usize) -> Result<Option<&Edge>, ()> {
+    for _ in 0..flow.steps.len() {
+        match flow.steps.get(at).map(|s| &s.kind) {
+            Some(
+                Kind::Give { next, .. } | Kind::Message { next, .. } | Kind::Move { next, .. },
+            ) => at = next.to,
+            Some(Kind::Wait {
+                on: WaitFor::Reported,
+                given_back,
+                ..
+            }) => return Ok(given_back.as_ref()),
+            _ => return Err(()),
+        }
+    }
+    Err(())
+}
+
+/// Whether a run at step `at` that waits for a report has no way drawn for a card given back: it would set the card aside.
+pub fn no_way_given_back(flow: &Flow, at: usize) -> bool {
+    matches!(given_back_way(flow, at), Ok(None))
+}
+
+/// [`goes_on_returned`] for a card the person takes back from its agent, by the way drawn for a card given back.
+pub fn goes_on_taken_back(flow: &Flow, at: usize) -> bool {
+    let way = given_back_way(flow, at).ok().flatten();
+    acts_on_the_card(flow, way.map(|edge| edge.to))
+}
+
 impl Runner<'_> {
     fn is_take(&self, at: usize) -> bool {
         matches!(
@@ -779,7 +859,7 @@ impl Runner<'_> {
 
     /// Whether step `at` is only reached once the work was reported, and not by the person's return of it: an open card there is one
     /// the person returned meanwhile.
-    fn past_report(&self, at: usize) -> bool {
+    pub fn past_report(&self, at: usize) -> bool {
         let starts = self.flow.steps.iter().enumerate().flat_map(|(i, s)| {
             let to: Vec<usize> = match &s.kind {
                 Kind::Take { .. } => vec![i],
@@ -841,32 +921,7 @@ impl Runner<'_> {
     /// The person decided the work (`fact`) before the run asked: nothing more is given or checked for it. The run goes to the first
     /// step ahead that waits for that decision, which reads it, or with none it ends.
     fn go_to_decision(&self, run: &mut RunState, fact: TaskFact, now_ms: u64) {
-        // Along the edges, the nearest first: a step ahead may stand earlier in the text.
-        let steps = &self.flow.steps;
-        let mut seen = vec![false; steps.len()];
-        let mut ask = None;
-        let mut todo = std::collections::VecDeque::from([run.step]);
-        while let Some(at) = todo.pop_front() {
-            let Some(kind) = steps.get(at).map(|s| &s.kind).filter(|_| !seen[at]) else {
-                continue;
-            };
-            seen[at] = true;
-            match kind {
-                Kind::Ask {
-                    on: AskFor::Review, ..
-                }
-                | Kind::Wait {
-                    on: WaitFor::ReviewDecided,
-                    ..
-                } => {
-                    ask = Some(at);
-                    break;
-                }
-                Kind::Take { .. } => {}
-                kind => todo.extend(kind.edges().iter().map(|(_, edge)| edge.to)),
-            }
-        }
-        match ask {
+        match next_decision(self.flow, run.step) {
             Some(ask) => {
                 run.step = ask;
                 run.phase = Phase::Waiting { since_ms: now_ms };
@@ -1989,6 +2044,67 @@ next = "tests-passed"
             }
         }
         panic!("{}: walked in a circle ({way:?})", flow.name);
+    }
+
+    /// t-17069: a run goes on with returned work only where its flow draws a way that gives or moves the card before the next `take`.
+    #[test]
+    fn returned_work_goes_on_only_where_the_flow_draws_a_way_for_it() {
+        let dev = include_str!("../../../manifests/flows/dev-review.toml");
+        let ask = "for = \"review\"\n";
+        let ways = [
+            (dev.to_owned(), false),
+            (
+                dev.replace(
+                    ask,
+                    &format!("{ask}returned = {{ to = \"give-developer\", max = 2 }}\n"),
+                ),
+                true,
+            ),
+            (
+                dev.replace(ask, &format!("{ask}returned = \"take\"\n")),
+                false,
+            ),
+            (
+                dev.replace(ask, &format!("{ask}returned = \"tell-leader\"\n")),
+                false,
+            ),
+            (
+                include_str!("../../../manifests/flows/lead-dev-review.toml").to_owned(),
+                false,
+            ),
+        ];
+        for (text, goes_on) in ways {
+            let flow = parse(text.as_bytes()).unwrap();
+            for step in ["wait-developer", "give-reviewer", "wait-reviewer"] {
+                let at = flow.steps.iter().position(|s| s.id == step).unwrap();
+                assert_eq!(goes_on_returned(&flow, at), goes_on, "{step}: {text}");
+            }
+        }
+    }
+
+    /// t-17069: a card the person takes back stays with a flow only where that draws a way for it that gives or moves the card.
+    #[test]
+    fn a_card_taken_back_goes_on_only_where_the_flow_draws_a_way_for_it() {
+        let dev = include_str!("../../../manifests/flows/dev-review.toml");
+        let wait = "id = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\n";
+        assert_eq!(dev.matches(wait).count(), 1, "{dev}");
+        for (edge, no_way, goes_on) in [
+            ("", true, false),
+            (
+                "given_back = { to = \"give-developer\", max = 2 }\n",
+                false,
+                true,
+            ),
+            ("given_back = \"tell-leader\"\n", false, false),
+            ("given_back = \"take\"\n", false, false),
+        ] {
+            let flow = parse(dev.replace(wait, &format!("{wait}{edge}")).as_bytes()).unwrap();
+            for step in ["give-developer", "wait-developer"] {
+                let at = flow.steps.iter().position(|s| s.id == step).unwrap();
+                assert_eq!(no_way_given_back(&flow, at), no_way, "{step}: {edge}");
+                assert_eq!(goes_on_taken_back(&flow, at), goes_on, "{step}: {edge}");
+            }
+        }
     }
 
     /// t-15665: every shipped flow, on both boards it may be enabled on, through every way out: the work passes, comes late, fails its

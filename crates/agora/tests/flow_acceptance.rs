@@ -753,6 +753,18 @@ impl<'a> Row<'a> {
         }));
     }
 
+    /// The person puts the open card `task` in To do.
+    fn to_do(&self, task: &str) {
+        self.command(Cmd::BoardEdit(v1::BoardEdit {
+            project_id: self.project.into(),
+            edit: Some(v1::board_edit::Edit::Change(v1::BoardTaskChange {
+                task_id: task.into(),
+                stage: Some(v1::TaskStage::Todo as i32),
+                ..Default::default()
+            })),
+        }));
+    }
+
     /// The folder agent `name` works in.
     fn folder(&self, name: &str) -> PathBuf {
         let (machine, agent) = self.key(name).split_once('/').unwrap();
@@ -1410,8 +1422,9 @@ fn the_person_accepts_early(world: &World) -> Row<'_> {
     row
 }
 
-/// Row 11: the person returns the work while its review is still out: the flow gives the card anew at once and does not wait for that
-/// review, which reported later stands for nothing: the new work gets a review of its own.
+/// Row 11: the person returns the work while its review is still out: the card is in the Backlog and the flow leaves it there. Put in To
+/// do, the flow gives it anew at once and does not wait for that review, which reported later stands for nothing: the new work gets a
+/// review of its own.
 fn the_person_returns_early(world: &World) -> Row<'_> {
     let mut row = Row::new(world, "returns", AGENTS);
     row.review(true);
@@ -1419,6 +1432,15 @@ fn the_person_returns_early(world: &World) -> Row<'_> {
     let card = row.add("One");
     let first = row.work_and_ask(&card, 1);
     row.decide(&card, v1::TaskReviewDecision::Return);
+    wait("the run ended with the return", || {
+        row.task(&card)
+            .flow_run
+            .is_none_or(|r| r.state() == v1::TaskFlowRunState::Ended)
+    });
+    let returned = row.task(&card);
+    assert_eq!(returned.claimed_by_agent_id, "", "nobody is given it");
+    assert_eq!(returned.fields.unwrap().stage, 0, "in the Backlog");
+    row.to_do(&card);
     row.typed("dev", &card, 2);
     row.hand("rev").report(&first);
     row.hand("dev").report(&card);
@@ -1558,10 +1580,11 @@ fn handed_on_then_accepted(world: &World) -> Row<'_> {
     })
 }
 
-/// The way out: the person returns the work, and starts the flow again: it gives the card anew.
+/// The way out: the person returns the work to To do, and starts the flow again: it gives the card anew.
 fn handed_on_then_returned(world: &World) -> Row<'_> {
     handed_on(world, "inside-no", true, |row, card| {
         row.decide(card, v1::TaskReviewDecision::Return);
+        row.to_do(card);
         row.enable(PLAIN);
         row.done_after_all(card);
         wait("the person asked", || {

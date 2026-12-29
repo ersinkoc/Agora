@@ -577,16 +577,18 @@ impl MeshServer {
         };
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let boards = boards.as_mut().ok_or_else(|| board_unavailable(&project))?;
+        let kept = !accept && boards.flow_keeps_returned(&project, &req.task_id);
         // t-6485 (F2700): a decision the store could not read back is refused, never written.
         boards.mutate_readable(&self.mesh, &project, |candidate| {
             candidate
-                .review_decide(
+                .review_decide_kept(
                     &project,
                     &req.task_id,
                     req.report_revision,
                     reviewer,
                     accept,
                     at,
+                    kept,
                 )
                 .map_err(|e| e.to_error(&candidate.limits()))
         })
@@ -3897,9 +3899,13 @@ impl MeshServer {
         if view.claim_revision != Some(claim_revision) {
             return Err(invalid("claim_revision"));
         }
+        let kept = boards.flow_keeps_taken_back(project, task);
         // `mutate` answers Ok when nothing changed, so a release that did not happen is an error here.
         boards.mutate(&self.mesh, project, |m| {
             if m.task_release(&holder, task) {
+                if !kept {
+                    m.to_backlog(&agora_core::TaskId::new(task));
+                }
                 Ok(())
             } else {
                 Err(invalid("task_state"))

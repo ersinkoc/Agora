@@ -1985,6 +1985,7 @@ impl Boards {
             .map_err(|e| e.to_error(&mesh.limits()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn review_decide(
         &self,
         project: &str,
@@ -1993,12 +1994,13 @@ impl Boards {
         reviewer: &str,
         accept: bool,
         now_ms: u64,
+        kept: bool,
     ) -> Result<Vec<Body>, Error> {
         let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = boards
             .get_mut(project)
             .ok_or_else(|| Error::new(ErrorCode::TaskNotFound).with("task_id", task))?;
-        mesh.review_decide(project, task, revision, reviewer, accept, now_ms)
+        mesh.review_decide_kept(project, task, revision, reviewer, accept, now_ms, kept)
             .map_err(|e| e.to_error(&mesh.limits()))?;
         Ok(mesh.take_events())
     }
@@ -2452,6 +2454,16 @@ impl Boards {
         };
         let reason = mesh.flow_take_given_back(project, task);
         (reason, mesh.take_events())
+    }
+
+    /// t-17069: a card the person took back goes to the Backlog ([`Mesh::to_backlog`]).
+    pub(crate) fn to_backlog(&self, project: &str, task: &str) -> Vec<Body> {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mesh) = boards.get_mut(project) else {
+            return Vec::new();
+        };
+        mesh.to_backlog(&TaskId::new(task));
+        mesh.take_events()
     }
 
     pub(crate) fn take_back(

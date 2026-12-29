@@ -1226,7 +1226,7 @@ mod board_tests {
         boards.by_project.lock().unwrap().insert("p".into(), mesh);
 
         let events = boards
-            .review_decide("p", work.as_str(), 1, "person", accept, 10)
+            .review_decide("p", work.as_str(), 1, "person", accept, 10, false)
             .unwrap();
         for (task, done) in [(&work, accept), (&review, true)] {
             assert!(events.iter().any(|event| matches!(

@@ -217,6 +217,7 @@ Machine grouping appears only when the project spans at least two machines. Grou
 - If you hand the card to an agent eligible for that step, the flow waits for the new agent. Otherwise the card leaves the flow. If the project leader is reachable, the flow sends them a notice.
 - When you confirm the flow again with the same agents in their roles, it resumes at the same step. If you replace the agent holding the card, the card stays with that agent but leaves the flow.
 - To let the flow take a card again after you stopped its run or the flow set it aside, move it to **To do**, even if it is already there. On a card the flow blocked, choose **Give back to the flow**. Moving it to **Backlog** or editing it won’t return it to the flow.
+- Work you return from **Review** goes to **Backlog**. A flow that says what happens to returned work sends it back to its agent. Any other flow leaves the card there: move it to **To do** to have the work done again. The same holds for a task you take back from its agent.
 - If the local service restarts before a queued task reaches its agent, the task reopens. On a local board the flow can assign it again.
 - If a review reopens without a reason, the flow reassigns it up to three times per review step. If the reviewer gives it back with a reason, the flow takes the return path immediately.
 - If you accept or return the work, the flow acts on your decision without waiting for a review in progress. A late review cannot change your decision. The flow skips any review or check not yet started for that report.

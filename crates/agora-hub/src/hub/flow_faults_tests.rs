@@ -1607,11 +1607,8 @@ fn work_decided_under_its_review_goes_on_at_once() {
         assert_eq!(s.run().review_task.as_deref(), Some(review_card.as_str()));
         review(&s, &task, decision);
         s.drive(21_000);
-        // A returned card lies in To do, so this flow takes it again.
-        let on = |s: &Stand| {
-            s.run().review_task.is_none()
-                && (s.run().task.is_none() || decision == v::TaskReviewDecision::Return)
-        };
+        // t-17069: a returned card lies in the Backlog, so no flow takes it again.
+        let on = |s: &Stand| s.run().review_task.is_none() && s.run().task.is_none();
         assert!(on(&s), "{decision:?}: the run went on");
         let card = |s: &Stand| s.hub.boards.board_task("p", &review_card).unwrap();
         assert_eq!(card(&s).status, agora_mesh::broker::TaskStatus::Claimed);
@@ -3412,6 +3409,154 @@ fn a_card_returned_in_a_running_flow_is_given_again_in_the_same_run() {
     let run = s.run();
     assert_eq!(run.used.tasks_taken, 1, "not let go of and taken afresh");
     assert_eq!(run.run.map(|r| r.loop_count), Some(1));
+    s.end();
+}
+
+/// t-17069: work the person returns, or a card they take back, is in the Backlog and no flow takes it, whether the flow waits, is stopped
+/// or has no run of it any more; put in To do, it is taken as a new one. A flow that draws a way for returned work keeps the card in To do.
+#[test]
+fn a_card_the_person_returns_or_takes_back_waits_in_the_backlog() {
+    let ask = "review\"\n\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n";
+    let roads = [
+        "waiting",
+        "stopped",
+        "ended",
+        "kept",
+        "taken-back",
+        "given-back-edge",
+    ];
+    for road in roads {
+        let way = if road == "kept" {
+            "returned = { to = \"give\", max = 2 }\n"
+        } else {
+            ""
+        };
+        // t-17069, the lead's word: a way drawn for a card given back is gone whole, also for one the person takes back.
+        let rest = if road == "given-back-edge" {
+            format!("{HOLD}take\"\ngiven_back = {{ to = \"give\", max = 3 }}\n")
+        } else {
+            format!("{HOLD}{ask}{way}")
+        };
+        let mut s = Stand::new(&format!("backlog-{road}"), &rest, D2, true);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), card, "{road}");
+        s.drive(1_000);
+        let sha256 = s.run().sha256;
+        if road == "taken-back" || road == "given-back-edge" {
+            let take = v::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: card.clone(),
+                claim_revision: claim_of(&s, &card),
+                ..Default::default()
+            };
+            s.hub.task_take_back("owner", &take, s.now).unwrap();
+            // The agent reports in that very moment: too late.
+            let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+            assert!(
+                !done(&s.call("n2", "d2", "task_complete", &report)),
+                "{road}"
+            );
+        } else {
+            let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+            assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+            s.drive(2_000);
+            match road {
+                "stopped" | "kept" => stop(&s, &sha256),
+                "ended" => {
+                    let stop = v::CommandRequest {
+                        command: Some(Cmd::FlowStop(v::FlowStop {
+                            project_id: "p".into(),
+                            flow_sha256: sha256.to_vec(),
+                            task_id: card.clone(),
+                        })),
+                        ..Default::default()
+                    };
+                    s.hub
+                        .shared_flow_command(&stop, "owner", s.now)
+                        .unwrap()
+                        .unwrap();
+                }
+                _ => {}
+            }
+            review(&s, &card, v::TaskReviewDecision::Return);
+        }
+        let stage = |s: &Stand| {
+            let row = s.hub.boards.board_task("p", &card).unwrap();
+            assert_eq!(row.status, TaskStatus::Open, "{road}");
+            row.fields.map_or(0, |f| f.stage)
+        };
+        if road == "given-back-edge" {
+            assert_eq!(stage(&s), v::TaskStage::Todo as i32, "{road}");
+            s.drive(10_000);
+            assert_eq!(s.claimed(), card, "{road}: given once more, as drawn");
+            s.end();
+            continue;
+        }
+        if road == "kept" {
+            assert_eq!(stage(&s), v::TaskStage::Todo as i32, "{road}");
+            s.end();
+            continue;
+        }
+        assert_eq!(stage(&s), 0, "{road}: in the Backlog");
+        s.now += 100_000;
+        if road == "stopped" {
+            s.enable().unwrap();
+        }
+        for at in 0..4 {
+            s.drive(at * 1_000);
+        }
+        assert!(s.sent().0.is_empty(), "{road}: nobody is given it");
+        assert!(s.run().task.is_none(), "{road}: no flow has it");
+        assert_eq!(stage(&s), 0, "{road}: still there");
+        let fields = s.hub.boards.board_task("p", &card).unwrap().fields.unwrap();
+        let mark = (fields.released_by, fields.release_reason);
+        assert_eq!(mark, Default::default(), "{road}: no flow set it aside");
+        if road == "taken-back" {
+            let request = v::TaskRead {
+                project_id: "p".into(),
+                task_id: card.clone(),
+            };
+            let history = s.hub.task_read(&request, None, s.now).unwrap().history;
+            let ended = history.iter().filter(|e| e.text.contains("· task_gone ·"));
+            assert_eq!(ended.count(), 1, "{history:?}");
+        }
+        let to_do = v::board_edit::Edit::Change(v::BoardTaskChange {
+            task_id: card.clone(),
+            stage: Some(v::TaskStage::Todo as i32),
+            ..Default::default()
+        });
+        board_edit(&s, to_do);
+        s.drive(5_000);
+        assert_eq!(s.claimed(), card, "{road}: taken as a new one");
+        s.end();
+    }
+}
+
+/// t-17069: the agent's report came first, so the person's take-back of that moment is refused and the flow goes on with the report.
+#[test]
+fn a_take_back_after_the_report_is_refused() {
+    let rest = format!("{HOLD}review\"\n\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n");
+    let mut s = Stand::new("take-back-late", &rest, D2, true);
+    let card = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), card);
+    s.drive(1_000);
+    let take = v::TaskTakeBack {
+        project_id: "p".into(),
+        task_id: card.clone(),
+        claim_revision: claim_of(&s, &card),
+        ..Default::default()
+    };
+    let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+    assert!(s.hub.task_take_back("owner", &take, s.now).is_err());
+    s.drive(2_000);
+    let row = s.hub.boards.board_task("p", &card).unwrap();
+    assert_eq!(row.status, TaskStatus::Review);
+    assert_eq!(s.run().task.as_deref(), Some(card.as_str()));
     s.end();
 }
 

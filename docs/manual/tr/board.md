@@ -220,6 +220,7 @@ Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Grupla
 - Kartı aynı adımda görev alabilecek bir ajana devrederseniz akış yeni ajanı bekler. Aksi halde kart akıştan çıkar. Akış, proje liderine ulaşabiliyorsa bildirim gönderir.
 - Akışı aynı rollerde aynı ajanlarla yeniden onaylarsanız akış kaldığı adımdan sürer. Kartı elinde tutan ajanın yerine başka birini seçerseniz kart ilk ajanda kalır ama akıştan çıkar.
 - Akışı bir kart için durdurduysanız ya da akış kartı ayırdıysa kartı **Sıradaki** sütununa taşıyın. Zaten oradaysa aynı sütuna yeniden taşıyın. Akışın engellediği kartta **Akışa geri ver** seçeneğini kullanın. Kartı **Bekleyen** sütununa taşımak veya düzenlemek onu akışa döndürmez.
+- **İnceleme** sütunundan geri verdiğiniz iş **Bekleyen** sütununa gider. Geri verilen iş için bir yol tanımlayan akış onu ajanına geri gönderir. Diğer akışlar kartı orada bırakır: işin yeniden yapılması için kartı **Sıradaki** sütununa taşıyın. Ajanından geri aldığınız görev için de aynısı geçerlidir.
 - Kuyruktaki görev ajana ulaşmadan yerel hizmet yeniden başlarsa görev yeniden açılır. Yerel panoda akış görevi yeniden atayabilir.
 - İnceleme görevi gerekçesiz olarak yeniden açılırsa akış her inceleme adımında en çok üç kez yeniden atama yapar. İnceleyici gerekçe belirterek görevi geri verirse akış doğrudan geri verme adımına geçer.
 - İşi kabul eder veya geri gönderirseniz akış süren incelemeyi beklemeden kararınızı uygular. Sonradan gelen inceleme sonucu kararınızı değiştirmez. Akış o rapor için henüz başlamamış inceleme ve denetimleri atlar.
