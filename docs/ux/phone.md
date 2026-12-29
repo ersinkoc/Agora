@@ -112,8 +112,9 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
        button is not in this bar, so that the name has room: it is one press on, in ⋯.
      - The arrow's list (`#/projects/*`) has every project with its tasks and how many wait for you; a press opens its Tasks. The ones
        taken off the list stand last, each with **Put back**.
-     - The project is a choice: the last one chosen on this device, else the first. A project the person took off their list, on any
-       device, is not opened on while another is left; it stands last in the choice under Removed. Opened by a link, or as the only
+     - The project is a choice: the last one chosen on this device, else the first. Of a project with several boards (the
+       shared one, a machine's own) it is the board chosen last here, also after a reload and with Back (t-16326).
+       A project the person took off their list, on any device, is not opened on while another is left; it stands last in the choice under Removed. Opened by a link, or as the only
        one, it says that it was taken off the list and has **Put back** (F518664).
      - Under the bar are the window's project tabs (ADR-0024 Amendment C, S7b): Overview, Tasks, Flow, Team, Workspaces, Changes,
        GitHub and Project settings last, each where the project has it. They are one row that scrolls sideways with a fade at the edge

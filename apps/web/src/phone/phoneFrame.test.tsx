@@ -300,6 +300,59 @@ describe("the phone's Board", () => {
     expect(plus({ edit, machine: () => ({ edit }) })).not.toBeNull();
   });
 
+  // agent-38's find in WebKit: after a reload the page stood on the project's shared board, without the machine's Team and +.
+  it("comes back to the machine's board that was chosen, after a reload, by a link and by Back (t-16326)", () => {
+    localStorage.clear(); window.location.hash = '';
+    const one = demoBoards[0]!, other = demoBoards[1]!;
+    const boards = [one, { ...one, writer: { id: 'desk', name: 'desk' } }, other];
+    const open = (project?: string, list = boards) => {
+      act(() => root.unmount());
+      root = createRoot(host);
+      act(() => root.render(<PhoneDetails tab="board" {...(project ? { project } : {})} page="overview" agents={fleet} machines={machines} boards={list} messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<span data-bar />} />));
+      return host.querySelector('select[data-phone-board-project]') as HTMLSelectElement;
+    };
+    const shown = (project?: string, list?: typeof boards) => { const s = open(project, list); return s.selectedOptions[0]?.textContent; };
+    const choose = (i: number) => { const s = open(one.projectId); act(() => { s.selectedIndex = i; s.dispatchEvent(new Event('change', { bubbles: true })); }); };
+    expect(shown(one.projectId)).toBe(one.project);
+    choose(1);
+    expect(shown(one.projectId)).toBe(`${one.project} · desk`);
+    expect(shown()).toBe(`${one.project} · desk`);
+    choose(2); // another project, then Back to the address of the first
+    expect(shown()).toBe(other.project);
+    expect(shown(one.projectId)).toBe(`${one.project} · desk`);
+    // The window reads its own key as a project's id.
+    expect(localStorage.getItem('agora.shell.board.last')).toBe(other.projectId);
+    expect(shown(one.projectId, [one, other])).toBe(one.project); // the machine's board is gone
+    choose(0);
+    expect(shown(one.projectId)).toBe(one.project);
+    localStorage.setItem('agora.phone.boards', '{"not":"a list"}');
+    expect(shown(one.projectId)).toBe(one.project);
+  });
+
+  // agent-38's second find in WebKit: the address said Team, the page stood on Tasks.
+  it("stays on the tab when another project or board that has it is chosen, and comes to Tasks where it is missing (t-16326)", () => {
+    localStorage.clear(); window.location.hash = '';
+    const one = { ...demoBoards[0]!, shared: true }, other = { ...demoBoards[1]!, shared: true }, bare = { ...other, projectId: 'bare', project: 'bare' };
+    const boards = [one, { ...one, writer: { id: 'desk', name: 'desk' } }, other, bare];
+    const show = (project: string) => act(() => root.render(<TeamContext.Provider value={{ speaks: (b: { projectId?: string }) => b.projectId !== bare.projectId, agents: fleet, online: new Set<string>() } as never}>
+      <PhoneDetails tab="board" project={project} page="team" agents={fleet} machines={machines} boards={boards} messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<span data-bar />} />
+    </TeamContext.Provider>));
+    const choose = (i: number) => act(() => { const s = host.querySelector('select[data-phone-board-project]') as HTMLSelectElement; s.selectedIndex = i; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    const tab = () => host.querySelector('[data-project-view][aria-current="page"]')?.getAttribute('data-project-view');
+    show(one.projectId);
+    expect(tab()).toBe('team');
+    choose(1); // the machine's board of the same project: the address does not move
+    expect(tab()).toBe('team');
+    choose(2);
+    show(other.projectId);
+    expect(tab()).toBe('team');
+    choose(3);
+    show(bare.projectId);
+    expect(tab()).toBe('columns');
+    show(one.projectId); // Back
+    expect(tab()).toBe('team');
+  });
+
   it("goes back from More to the project its ⋯ was pressed on, and Home when More is reached any other way (t-16326)", () => {
     const go = (hash: string) => { window.history.pushState(null, '', hash); window.dispatchEvent(new Event('hashchange')); };
     const back = () => { draw('more'); const a = host.querySelector<HTMLAnchorElement>('.phone__top a.phone-iconbtn'); return [a?.getAttribute('href'), a?.getAttribute('aria-label')]; };

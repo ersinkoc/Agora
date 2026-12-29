@@ -25,7 +25,16 @@ import { isProjectRemoved, putBackProject, useProjectList } from '../net/project
 // t-4361: the phone's Board is a project's tasks as the window's Board draws them (on a phone-narrow screen its columns are tabs with
 // their counts, and Add task where the board can be written), on the project chosen last on this device, else the first.
 const PHONE_BOARD_KEY = 'agora.shell.board.last';
-// The window remembers the project. During this visit also distinguish its machine boards.
+// The window reads that key as a project's id. Which of a project's boards it was (the shared one or a machine's own) the phone keeps
+// beside it, the last chosen first and one a project, so that a reload, a link and Back come to the board they left (t-16326).
+const PHONE_BOARDS_KEY = 'agora.phone.boards';
+const BOARDS_KEPT = 50;
+function chosenBoards(): string[] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(PHONE_BOARDS_KEY) ?? '[]');
+    return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string').slice(0, BOARDS_KEPT) : [];
+  } catch { return []; }
+}
 function phoneBoardId(board: BoardModel) {
   return board.writer ? boardKey(board) : board.projectId;
 }
@@ -46,13 +55,22 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
   const removed = useMemo(() => every.filter((b) => isProjectRemoved(list, b.projectId)), [every, list]);
   const boards = useMemo(() => [...kept, ...removed], [kept, removed]);
   const [chosen, setChosen] = useState<string | undefined>(() => { try { return localStorage.getItem(PHONE_BOARD_KEY) ?? undefined; } catch { return undefined; } });
-  const picked = boards.find(b => phoneBoardId(b) === chosen) ?? boards.find(b => b.projectId === chosen) ?? (chosen ? boards.find(b => sameProject(b.projectId, chosen)) : undefined);
-  // The project the address names wins over the last one chosen; a board of it that was chosen (one machine's of several) stays chosen.
-  const named = project === undefined ? undefined : picked && sameProject(picked.projectId, project) ? picked : boards.find(b => sameProject(b.projectId, project));
+  const [exact, setExact] = useState(chosenBoards);
+  // The board of this project that was chosen last on this phone, if it is still there; else the project's first.
+  const boardOf = (id: string) => {
+    const own = boards.filter(b => sameProject(b.projectId, id));
+    return exact.map(kept => own.find(b => phoneBoardId(b) === kept)).find(Boolean) ?? own.find(b => b.projectId === id) ?? own[0];
+  };
+  const picked = chosen ? boardOf(chosen) : undefined;
+  // The project the address names wins over the last one chosen.
+  const named = project === undefined ? undefined : boardOf(project);
   const board = named ?? (picked && !(kept.length > 0 && removed.includes(picked)) ? picked : boards[0]);
   const remember = (next: BoardModel) => {
-    setChosen(phoneBoardId(next));
-    try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); } catch { /* holds for this visit */ }
+    const others = exact.filter(id => !boards.some(b => phoneBoardId(b) === id && sameProject(b.projectId, next.projectId)));
+    const now = [phoneBoardId(next), ...others].slice(0, BOARDS_KEPT);
+    setChosen(next.projectId);
+    setExact(now);
+    try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); localStorage.setItem(PHONE_BOARDS_KEY, JSON.stringify(now)); } catch { /* holds for this visit */ }
   };
   const [detail, setDetail] = useState<{ project: string; page: BoardPage } | undefined>(() =>
     board && (asked || openFlow) ? { project: phoneBoardId(board), page: asked ?? 'flow' } : undefined);
@@ -68,8 +86,10 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
     && !boards.some(b => b !== board && sameProject(b.projectId, board.projectId));
   const page: BoardPage = detail && (detail.project === selected || firstWriter) && tabs.includes(detail.page) ? detail.page : 'columns';
   useEffect(() => {
-    if (detail && page === 'columns' && detail.page !== 'columns') setDetail(undefined);
-    else if (detail && selected && detail.project !== selected) setDetail({ project: selected, page });
+    // Only the tab this drawing saw: the address may have moved in the same step and set the new project's tab just above.
+    const instead = (next: typeof detail) => setDetail((now) => (now === detail ? next : now));
+    if (detail && page === 'columns' && detail.page !== 'columns') instead(undefined);
+    else if (detail && selected && detail.project !== selected) instead({ project: selected, page });
   }, [detail, page, selected]);
   const changed = useMemo(() => (board ? changesForProject(changedFolders(agents), board.projectId) : []), [agents, board]);
   // A card opens the agent that holds it, and Review the request it waits on, on the agent's own screen (t-16326), as in the window.
@@ -80,6 +100,8 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
   const choose = (next: BoardModel | undefined) => {
     if (!next) return;
     remember(next);
+    // Another board of the same project moves no address, so the tab goes along here.
+    setDetail(page === 'columns' ? undefined : { project: phoneBoardId(next), page });
     go(phoneProjectHash(next.projectId, page));
   };
   const option = (b: BoardModel) => <option key={phoneBoardId(b)} value={phoneBoardId(b)}>
