@@ -1,1 +1,0 @@
-- Viewing or pasting a shared clipboard item uses fewer requests. If you reach the request limit, the clipboard now tells you to wait before trying again.

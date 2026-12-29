@@ -1,1 +1,0 @@
-- Grouped by agent, the board keeps the tasks nobody holds (**Unassigned**) apart from those held by an agent you cannot see, in the window and in the terminal. Grouped by machine, those stand under **A machine you cannot see** instead of **No machine yet**.

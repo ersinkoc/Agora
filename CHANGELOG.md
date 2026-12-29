@@ -6,6 +6,70 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.110
+
+### In short
+- Machines has two new pages: the jobs of every machine, and the updates of every machine, each in one place.
+- On a phone a project's page has its own top bar, and the board you chose stays chosen.
+- An open menu keeps its rows still, an agent that starts elsewhere opens behind the one you look at, and a click on the agent in front no longer closes it.
+- After you answer a request with the keyboard, the keyboard is at the next one.
+- Every agent Agora knows has a character of its own, if you choose characters.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses, says so, and goes on when you start it again.
+- If a flow paused and you sent its card back, the flow can still say Running though it takes no new task: set it up again.
+- After a machine restarted, give an agent that you resumed its role again under Team before you set up a flow.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- The built desktop app was tested by its automatic tests, not looked at on a screen.
+- On Windows, a task given to an agent that ends in that same moment can now and then stay with it for up to a minute before it is free again. Nothing is lost.
+- Windows confinement and the job runner stay off by default.
+- On Windows, Git Bash itself can lose the first key typed after a terminal changes its size; this is not from Agora.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Machines
+- Machines adds **Jobs** and **Updates**. Jobs groups running, waiting and ended work of all machines; you can cancel a job and read its output there as before. Updates keeps Agora on your machines apart from the agents' own programs, with the same checks, confirmations and results. The colour choices of a machine are easier to press.
+- Plans, Jobs and Updates fit a narrow screen, and a long note of a job stays inside its card.
+- While your Agora cannot be reached, the agent list stays dimmed and the card with Retry stays in place, instead of blinking at every try to connect.
+
+### On a phone
+- A project's page has its own top bar: the project's name, which opens the choice of another project, an arrow to the list of all projects, and **+** to add a task from any of its tabs. The board starts higher on the screen, and a card opens the agent that holds it, or the request that agent waits on.
+- A project with a machine's own board comes back to that board after a reload or with Back, not to the shared one. Choosing another project keeps the open tab, such as Team or Changes, where that project has it.
+
+### Agents and menus
+- An agent that starts by itself no longer takes the place of the one you are looking at, and no longer closes that pane's open menu.
+- Clicking the agent that is already in front, in the agents list, no longer closes its tab.
+- While a menu is open its rows stay where they are: a new one waits for the next opening, and one that no longer applies turns grey. The keyboard keeps its place in the menu too.
+- In a narrow pane that shows one agent, the view buttons are larger: they take the room the agent's name leaves.
+- Every known kind of agent has its own original character and emoji, among them Gemini, Cursor, GitHub Copilot, Goose, Qwen Code, Kimi, Cline, Devin, Junie, Factory Droid, Amp, Auggie, Kiro, Mistral Vibe, Qoder and Pi. A tool Agora does not know keeps 🔷. Characters are shown when you choose them under Settings › Appearance › Agent look.
+
+### Requests
+- After you answer a request with the keyboard, the next request is selected as a whole, or the page's title when none is left, so the keyboard no longer starts again at the top of the page. Pressing Enter once more never answers the next request.
+- The keyboard stays on a request's button during the short wait before it can answer again.
+- A request to join waits a moment after it moves, so a quick second press cannot answer the wrong card. Home shows these requests in the same order as the side list.
+- A request for permission, or a change of state, that a coding agent reports no longer shows up to a fifth of a second late now and then.
+
+### Tasks and flows
+- Grouped by agent, the board keeps the tasks nobody holds (**Unassigned**) apart from those held by an agent you cannot see, in the window and in the terminal. Grouped by machine, those stand under **A machine you cannot see** instead of **No machine yet**.
+- A flow no longer starts a task over from the beginning when a failed check sent the work back and the message never reached its agent. The agent gets the task again with what the check said, and the number of tries the flow allows still counts.
+- A shared flow's messages to an agent arrive in the order things happened. What several flows have to say at the same time goes to the leader as one message, and a pause that is over by then is no longer reported.
+- A flow you stopped right after it gave a task out goes on correctly when you start it again, also for a task you had returned before.
+
+### Other mends
+- Viewing or pasting a shared clipboard item uses fewer requests. If you reach the request limit, the clipboard tells you to wait before trying again.
+- Devices and trust suggests what to try when a browser cannot save its device key.
+- In Turkish, token and context counts use “bin” and “milyon” throughout the window, so they read differently from memory sizes.
+
 ## 0.3.109
 
 ### In short

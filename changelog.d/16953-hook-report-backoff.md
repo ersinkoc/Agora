@@ -1,1 +1,0 @@
-- A request for permission or a change of state that a coding agent reports no longer shows up to a fifth of a second late now and then.

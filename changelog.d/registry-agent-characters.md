@@ -1,1 +1,0 @@
-- Give Gemini, Cursor, GitHub Copilot, Goose, Qwen Code and Kimi original characters; distinguish other known registry tools in the Emoji look only (they share Spark in the Character look), reuse existing characters for Codex, Claude and OpenCode registry aliases, and keep 🔷 for unknown tools.

@@ -1,1 +1,0 @@
-- Give Cline, Devin, Junie and Factory Droid their own original characters in the Character look; their existing emoji stay the same.

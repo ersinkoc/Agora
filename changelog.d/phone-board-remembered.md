@@ -1,1 +1,0 @@
-- On the phone, a project with a machine's own board comes back to that board after a reload or with Back, not to the shared one, and choosing another project keeps the open tab (Team, Changes) where that project has it.

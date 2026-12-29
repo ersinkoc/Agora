@@ -1,1 +1,0 @@
-- Keyboard focus stays on a request button during the short wait before it can answer again.

@@ -1,1 +1,0 @@
-- An agent that starts by itself no longer takes the place of the one you are looking at, and no longer closes that pane's open menu.
