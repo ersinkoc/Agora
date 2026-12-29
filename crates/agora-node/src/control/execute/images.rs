@@ -157,11 +157,39 @@ fn deliver(
     if sup.terminal(id).is_none() {
         drop(sup);
         person_input(ctx, id);
+        // t-17018: kept while it waits, so an update does not lose it.
+        let kept = ctx.chat.kept().filter(|_| ctx.chat.may_keep(text));
+        let names = attachments.iter().zip(&images).filter_map(|(a, image)| {
+            Some(crate::kept_prompts::KeptImage {
+                id: a.attachment_id.as_slice().try_into().ok()?,
+                image: image.clone(),
+            })
+        });
+        let names: Vec<_> = names.collect();
         let sup = ctx.sup();
         check(&sup)?;
+        let kept = kept.zip(sup.live_run_id(id));
+        let note = |tag| {
+            if let Some((kept, run)) = &kept {
+                let prompt = crate::kept_prompts::Prompt {
+                    tag,
+                    at_ms: crate::daemon::now_ms(),
+                    text: text.to_owned(),
+                    images: names,
+                    going: false,
+                    image_gone: false,
+                };
+                kept.wait(id, *run, prompt);
+            }
+        };
         let (delivered, result) =
-            submit_to_adapter_inner(ctx, sup, id, text, images, attachments, |_| {});
+            submit_to_adapter_inner(ctx, sup, id, text, images, attachments, note);
         *given = delivered;
+        if let (Some((kept, _)), Ok((true, _))) = (&kept, &result) {
+            if let Err(e) = kept.save(id) {
+                crate::log_line!("prompts: {}: an old file stays: {e}", id.as_str());
+            }
+        }
         return result.map(|(queued, len)| prompt_result(queued, len));
     }
     if images

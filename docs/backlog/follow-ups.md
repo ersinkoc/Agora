@@ -96,8 +96,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   visual viewport, the field was below the visible area at 844 × 390 and 667 × 375. The test did not simulate
   Safari panning to the field. Check visibility and scroll position on a device before changing the layout.
 
-- **A chat agent can survive an update while its queued prompts do not** (F519067, `hold_node_pipes.rs`).
-  [Send again](../manual/files.md) leaves the choice to the person. Keeping the queue needs ordering and duplicate prevention.
 - **One plan account on two machines splits into two Usage cards at each reset** (t-13705, run in `usageKnownDay.test.ts`, not
   built). A fold by readings (ADR-0156 Amendment A) lasts only while both machines hold a fresh reading of a shared window, so right
   after the window resets the card separates until both report again. Read in t-13705's follow-up (agent-169, not built): the window keeps

@@ -200,6 +200,8 @@ function newestAgentId(list: readonly ChatLine[]): number {
 // the entries it drops (`entries`, ids joined by commas) and only those read "not sent" (one failed send among several waiting prompts
 // drops one). A notice without `entries` (an older node) covers every queued entry older than it, as before.
 export const QUEUE_DROPPED = 'adapter.queue_dropped';
+// t-17018: a waiting prompt was on its way in the second its node ended, so nobody knows whether the agent has it. Its entry stays.
+export const PROMPT_UNSURE = 'adapter.prompt_unsure';
 export function notSentIds(lines: readonly ChatLine[]): Set<number> {
   const out = new Set<number>();
   let before = 0; // an older node's notice: every queued entry with a smaller id

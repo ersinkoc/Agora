@@ -1387,6 +1387,206 @@ mod board_tests {
         assert!(shown.iter().all(|e| !e.queued));
     }
 
+    /// t-17018: a board that a kept agent's prompts wait on, and what the next node's board makes of its files. `saved`: the entries were
+    /// written before the earlier node ended.
+    fn queue_kept(b: &ChatBoard, a: &AgentId, text: &str) -> u64 {
+        let tag = b.push_queued(a, text.into(), 2);
+        assert!(b.may_keep(text));
+        let kept = b.kept().unwrap();
+        let prompt = Prompt {
+            tag,
+            at_ms: 2,
+            text: text.into(),
+            images: Vec::new(),
+            going: false,
+            image_gone: false,
+        };
+        kept.wait(a, [7; 16], prompt);
+        kept.save(a).unwrap();
+        tag
+    }
+
+    fn codes(b: &ChatBoard, a: &AgentId) -> Vec<(String, String)> {
+        let of = |e: ChatEntry| (e.code.clone(), e.params["entries"].clone());
+        let all = b.snapshot(a).into_iter();
+        all.filter(|e| !e.code.is_empty()).map(of).collect()
+    }
+
+    #[test]
+    fn a_take_up_gives_back_what_waits_whether_or_not_its_entries_were_written() {
+        for saved in [true, false] {
+            let (_dir, s) = store(&format!("kept-{saved}"));
+            let a = AgentId::new("a");
+            let old = ChatBoard::saving(Arc::clone(&s));
+            old.push_user(&a, "hello".into(), 1);
+            save(&old);
+            let long = "w".repeat(MAX_ENTRY_BYTES + 100);
+            let ids = [queue_kept(&old, &a, "one"), queue_kept(&old, &a, &long)];
+            let gone = old.push_queued(&a, "not kept".into(), 2);
+            if saved {
+                save(&old);
+            }
+            let new = ChatBoard::saving(Arc::clone(&s));
+            let waiting = new.take_up(&a, Some([7; 16]), 10);
+            let got: Vec<_> = waiting.iter().map(|p| (p.tag, p.text.as_str())).collect();
+            assert_eq!(got, [(ids[0], "one"), (ids[1], &long)], "exact words");
+            let shown = new.snapshot(&a);
+            let queued = shown.iter().filter(|e| e.queued).map(|e| e.entry_id);
+            assert_eq!(queued.collect::<Vec<_>>(), ids);
+            // What the prompts' file does not have is dropped as before.
+            let dropped = (QUEUE_DROPPED.to_string(), gone.to_string());
+            assert_eq!(codes(&new, &a), if saved { vec![dropped] } else { vec![] });
+            // No id is given twice.
+            assert!(new.push_user(&a, "next".into(), 11) > ids[1]);
+            // Another run gets nothing.
+            let other = ChatBoard::saving(Arc::clone(&s));
+            assert!(other.take_up(&a, Some([8; 16]), 10).is_empty());
+        }
+    }
+
+    /// A prompt that waited through a turn longer than the ring: no entry of it is shown any more, and it is sent all the same.
+    #[test]
+    fn a_take_up_gives_back_a_prompt_whose_entry_left_the_ring_during_a_long_turn() {
+        let (_dir, s) = store("kept-long-turn");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        let tag = queue_kept(&old, &a, "waits");
+        for n in 0..=MAX_ENTRIES as u64 {
+            old.push_user(&a, format!("line {n}"), 3);
+        }
+        save(&old);
+        assert!(
+            old.snapshot(&a).iter().all(|e| e.entry_id != tag),
+            "control: it left the ring"
+        );
+        let new = ChatBoard::saving(Arc::clone(&s));
+        let waiting = new.take_up(&a, Some([7; 16]), 10);
+        assert_eq!(
+            waiting.iter().map(|p| p.tag).collect::<Vec<_>>(),
+            [tag],
+            "{:?}",
+            codes(&new, &a)
+        );
+        assert!(codes(&new, &a).is_empty());
+    }
+
+    /// The same for a turn longer than what is read back of the file, and for prompts that were settled before the long turn went on:
+    /// what became of them is read from the file, not from the ring.
+    #[test]
+    fn a_take_up_after_a_long_turn_reads_what_became_of_a_prompt_from_the_file() {
+        // Both notices and the entries of all of them leave the ring; `far`: the file's last read part too.
+        let long = |b: &ChatBoard, a: &AgentId, far: bool| {
+            let (count, text) = if far {
+                (700, "x".repeat(MAX_ENTRY_BYTES / 2))
+            } else {
+                (MAX_ENTRIES + 1, "line".into())
+            };
+            for n in 0..count {
+                b.push_user(a, text.clone(), 6);
+                if n % 20 == 0 {
+                    save(b);
+                }
+            }
+            save(b);
+        };
+        for far in [false, true] {
+            let (dir, s) = store(&format!("kept-long-{far}"));
+            let a = AgentId::new("a");
+            let old = ChatBoard::saving(Arc::clone(&s));
+            let [going, waits] = ["going", "waits"].map(|t| queue_kept(&old, &a, t));
+            save(&old);
+            long(&old, &a, far);
+            let size = std::fs::metadata(dir.as_path().join("transcripts/a.jsonl"))
+                .unwrap()
+                .len();
+            assert_eq!(size > crate::transcript::TAIL_READ, far, "control: {size}");
+            old.kept().unwrap().going(&a, going).unwrap();
+            let new = ChatBoard::saving(Arc::clone(&s));
+            let waiting = new.take_up(&a, Some([7; 16]), 10);
+            assert_eq!(
+                waiting.iter().map(|p| p.tag).collect::<Vec<_>>(),
+                [waits],
+                "{far}"
+            );
+            assert_eq!(
+                codes(&new, &a),
+                [(PROMPT_UNSURE.to_string(), going.to_string())],
+                "{far}"
+            );
+        }
+
+        // An older Agora in between dropped one, said so, and went on for long; another was sent, and the prompts' file missed it.
+        let (_dir, s) = store("kept-long-between");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        let sent = queue_kept(&old, &a, "sent");
+        old.unqueue(&a, sent, 3);
+        queue_kept(&old, &a, "dropped");
+        save(&old);
+        let between = ChatBoard::saving(Arc::clone(&s));
+        between.seed(&a, s.read("a"), 5);
+        long(&between, &a, false);
+        let new = ChatBoard::saving(Arc::clone(&s));
+        assert!(new.take_up(&a, Some([7; 16]), 10).is_empty());
+        assert!(
+            codes(&new, &a).is_empty(),
+            "said before: {:?}",
+            codes(&new, &a)
+        );
+    }
+
+    #[test]
+    fn a_take_up_never_gives_back_what_may_have_gone_or_was_taken_back() {
+        let (_dir, s) = store("kept-gone");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        old.push_user(&a, "hello".into(), 1);
+        let [going, sent, ..] =
+            ["going", "sent", "removed", "waits"].map(|t| queue_kept(&old, &a, t));
+        save(&old);
+        let kept = old.kept().unwrap();
+        kept.going(&a, going).unwrap();
+        assert!(kept.take_out(&a, &[sent], true));
+        // An older Agora ran in between: it dropped a prompt from the conversation and knows nothing of the prompts' file.
+        let between = ChatBoard::saving(Arc::clone(&s));
+        between.seed(&a, s.read("a"), 5);
+        save(&between);
+        let new = ChatBoard::saving(Arc::clone(&s));
+        assert!(new.take_up(&a, Some([7; 16]), 10).is_empty());
+        let said = codes(&new, &a);
+        assert!(said.iter().all(|(c, _)| c == QUEUE_DROPPED), "{said:?}");
+        assert_eq!(said.len(), 4, "once each: {said:?}");
+
+        // Without it: one is not known, one went, one waits.
+        let (_dir, s) = store("kept-gone-2");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        old.push_user(&a, "hello".into(), 1);
+        let [going, sent, removed, waits] = [(); 4]
+            .map(|()| 0u64)
+            .map(|_| queue_kept(&old, &a, "words"));
+        save(&old);
+        let kept = old.kept().unwrap();
+        kept.going(&a, going).unwrap();
+        assert!(kept.take_out(&a, &[sent], true));
+        old.drop_queued_on_purpose(&a, &[removed], 3);
+        let new = ChatBoard::saving(Arc::clone(&s));
+        let waiting = new.take_up(&a, Some([7; 16]), 10);
+        assert_eq!(waiting.iter().map(|p| p.tag).collect::<Vec<_>>(), [waits]);
+        let entry = |id: u64| new.snapshot(&a).into_iter().find(|e| e.entry_id == id);
+        assert!(entry(going).is_some_and(|e| !e.queued));
+        assert!(entry(sent).is_some_and(|e| !e.queued));
+        assert!(entry(removed).is_none());
+        assert!(entry(waits).is_some_and(|e| e.queued));
+        let unsure = (PROMPT_UNSURE.to_string(), going.to_string());
+        assert!(codes(&new, &a).contains(&unsure));
+        // Settled: the next take-up says it no second time.
+        save(&new);
+        let third = ChatBoard::saving(Arc::clone(&s));
+        assert_eq!(third.take_up(&a, Some([7; 16]), 20).len(), 1);
+        let again = codes(&third, &a).into_iter().filter(|c| *c == unsure);
+        assert_eq!(again.count(), 1);
+    }
+
     /// F519170 (t-13857): at a start, an interrupted agent's file is read in only when something in it waits: its open question is
     /// cancelled and that is written, so the next start holds no ring for it; nothing waiting, or no file, gives no slot at all.
     /// t-13898: a prompt queued behind its turn (ADR-0090) is something waiting too: it leaves and a notice names it, once.
@@ -1761,6 +1961,8 @@ mod board_tests {
         let mut thought = e(6, ChatRole::Agent, ChatKind::Thought, "t\u{1b}[31mx".into());
         thought.output = "o".repeat(100_000);
         let seed = Seed {
+            removed: Default::default(),
+            kept: Default::default(),
             conversation: None,
             entries: vec![
                 (bad_role, Side::default()),
@@ -1892,6 +2094,8 @@ mod board_tests {
         let mut many = vec![short, image(120, "image/svg+xml")];
         many.extend((0..7).map(|n| image(n * 16, "image/gif")));
         let seed = Seed {
+            removed: Default::default(),
+            kept: Default::default(),
             conversation: None,
             entries: vec![
                 (e(1, ChatRole::User, ChatKind::Text, many), Side::default()),
@@ -3896,6 +4100,8 @@ mod every_cut {
                 ("s[from..].to_string()", "the carry: kept in memory, never written"),
                 ("ChatKind::Thought => tidy(&e.text, MAX_THOUGHT_BYTES, Style::Prose).0,", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("ChatKind::Permission => tidy(&e.text, MAX_PERMISSION_BYTES, Style::Label).0,", "seeding: the file's text, redacted already (or a list: whole items go)"),
+                ("self.say_words(PROMPT_UNSURE, p.tag, cut(p.text), p.images.len(), now_ms);", "a person's prompt: `say_words` says that it was cut"),
+                ("self.say_words(QUEUE_DROPPED, p.tag, cut(p.text), p.images.len(), now_ms);", "a person's prompt: `say_words` says that it was cut"),
                 ("_ => cut(std::mem::take(&mut e.text)),", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("e.path = tidy(&e.path, MAX_PATH_BYTES, Style::Label).0;", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("let (output, cut_now) = tidy(&e.output, MAX_OUTPUT_BYTES, Style::Prose);", "seeding: the file's text, redacted already (or a list: whole items go)"),

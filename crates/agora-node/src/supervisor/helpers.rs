@@ -316,6 +316,19 @@ pub(super) fn refuse_skipping(
     });
 }
 
+/// A prompt as the agent gets it: its images as they are, or, for one that takes none, their paths behind its words. The conversation
+/// keeps the words as they were typed: the node's paths stay out of it.
+pub(super) fn delivered(
+    capabilities: &[String],
+    text: String,
+    images: Vec<crate::attachments::Image>,
+) -> (String, Vec<crate::attachments::Image>) {
+    if images.is_empty() || capabilities.iter().any(|c| c == "prompt_images") {
+        return (text, images);
+    }
+    (crate::attachments::with_paths(&text, &images), Vec::new())
+}
+
 /// ADR-0090: a queued prompt becomes the turn. The send itself is made on a thread of its own, so a hung adapter cannot stall the tick
 /// (which holds the supervisor's lock); its outcome comes back through `sent`, with the turn's generation, and the next poll reports
 /// it (once) and, when it failed, goes on with the next prompt.
@@ -325,6 +338,7 @@ pub(super) fn begin_send(
     next: Next,
     sent: &SentResults,
     wake: Option<Arc<crate::wake::SuperviseWake>>,
+    kept: Option<Arc<crate::kept_prompts::KeptPrompts>>,
     events: &mut Vec<SupervisorEvent>,
 ) {
     let (next, generation) = next;
@@ -373,9 +387,17 @@ pub(super) fn begin_send(
     let spawned = std::thread::Builder::new()
         .name("agora-queued-prompt".into())
         .spawn(move || {
-            let outcome = match call.run() {
-                Ok(()) => SendOutcome::Sent,
+            // t-17018: on this thread, so no tick waits for the disk: marked before its line is written. One that can be marked nowhere is
+            // not sent, as the next node could send it again.
+            let marked = kept.as_ref().map_or(Ok(()), |k| k.going(&agent, tag));
+            let never = std::cell::Cell::new(false);
+            let outcome = match marked.map(|()| call.run_queued(&never)) {
                 Err(e) => {
+                    crate::log_line!("prompts: {}: not marked, not sent: {e}", agent.as_str());
+                    SendOutcome::NotSent
+                }
+                Ok(Ok(())) => SendOutcome::Sent,
+                Ok(Err(e)) => {
                     log_call_failure("prompt", &agent, &e);
                     match e {
                         // B1: only a prompt that was given may be held by the adapter.
@@ -385,10 +407,15 @@ pub(super) fn begin_send(
                             given: true,
                             ..
                         } => SendOutcome::NoAnswer { kind, waited_ms },
+                        _ if never.get() => SendOutcome::NotGiven,
                         _ => SendOutcome::NotSent,
                     }
                 }
             };
+            // What was not sent leaves the file where it leaves the conversation.
+            if let (Some(k), SendOutcome::Sent | SendOutcome::NoAnswer { .. }) = (&kept, &outcome) {
+                k.take_out(&agent, &[tag], true);
+            }
             {
                 results
                     .lock()

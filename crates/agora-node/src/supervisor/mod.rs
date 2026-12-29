@@ -600,7 +600,12 @@ impl AdapterCall {
     /// ADR-0110: a prompt or an approval answer the adapter did not answer within the wait is [`SupervisorError::NoAnswer`]; one it
     /// refused with `adapter.agent_exited` passes that reason on; any other failure of them is internal with the call's reference.
     pub fn run(self) -> Result<(), SupervisorError> {
-        self.run_for(ADAPTER_CALL_WAIT)
+        self.run_for(ADAPTER_CALL_WAIT, None)
+    }
+
+    /// t-17018: [`Self::run`] for a queued prompt. `never` is set when its line was certainly never written, as the node had let the adapter go.
+    fn run_queued(self, never: &std::cell::Cell<bool>) -> Result<(), SupervisorError> {
+        self.run_for(ADAPTER_CALL_WAIT, Some(never))
     }
 
     /// ADR-0110 decision 6: [`run`](Self::run) for the answer to an approval request, whose adapter may answer after the node's wait.
@@ -651,7 +656,7 @@ impl AdapterCall {
                 let _place = place;
                 let taken = their_cell.lock().unwrap_or_else(|e| e.into_inner()).take();
                 let Some(call) = taken else { return };
-                let r = call.run_for(wait);
+                let r = call.run_for(wait, None);
                 let (slot, ready) = &*theirs;
                 let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
                 if s.gave_up {
@@ -700,7 +705,11 @@ impl AdapterCall {
         }
     }
 
-    fn run_for(self, wait: Duration) -> Result<(), SupervisorError> {
+    fn run_for(
+        self,
+        wait: Duration,
+        never: Option<&std::cell::Cell<bool>>,
+    ) -> Result<(), SupervisorError> {
         let given = |r: Result<(), HostError>| match r {
             Err(HostError::Detached) => Ok(()),
             other => other,
@@ -718,6 +727,9 @@ impl AdapterCall {
                     self.caller.prompt_images(session, text, images, wait)
                 })
                 .map_err(|e| {
+                    if let (HostError::Exited, Some(said)) = (&e, never) {
+                        said.set(self.caller.never_given());
+                    }
                     // P2-16: the node stopped the agent for what it has in use while this prompt waited: said as that refusal.
                     match (&e, self.refusal.get()) {
                         (HostError::Exited | HostError::Io(_), Some(v)) => {
@@ -1521,6 +1533,8 @@ type SentResults = Arc<Mutex<Vec<(AgentId, u64, SendOutcome, u64)>>>;
 enum SendOutcome {
     Sent,
     NotSent,
+    /// t-17018: its line was never written, as the node had let the adapter go: it waits for the next node.
+    NotGiven,
     /// ADR-0110: its adapter did not answer within the wait; it may hold the prompt.
     NoAnswer {
         kind: String,
@@ -2453,6 +2467,8 @@ pub struct Supervisor {
     defer_restarts: bool,
     /// t-15678: the queued prompts not to be sent now ([`Supervisor::hold_prompts`]), by agent and tag.
     held_prompts: std::collections::BTreeSet<(AgentId, u64)>,
+    /// t-17018: the file of the prompts that wait, marked before one is sent.
+    kept_prompts: Option<Arc<crate::kept_prompts::KeptPrompts>>,
     /// t-13901: the looks at the folders of agents due to restart, and how one is opened (a test gives one that does not answer).
     folder_looks: BTreeMap<AgentId, restart::FolderLook>,
     folder_opener: fn(&Path) -> Result<agora_platform::HeldFolder, SupervisorError>,
@@ -2643,6 +2659,7 @@ impl Supervisor {
             cancelled_starts: BTreeSet::new(),
             defer_restarts: false,
             held_prompts: Default::default(),
+            kept_prompts: None,
             folder_looks: BTreeMap::new(),
             folder_opener: |p| held_again(None, p),
             places,

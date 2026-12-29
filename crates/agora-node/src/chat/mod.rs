@@ -69,6 +69,7 @@ use agora_protocol::v1::{
     ToolKind, ToolLocation, ToolStatus,
 };
 
+use crate::kept_prompts::{Found, KeptPrompts, Prompt};
 use crate::transcript::{
     redact_entry, redact_lines, redact_text, redact_words_again, AtEnd, Batch, Cuts, Line, Run,
     RunPart, Secrets, Seed, Side, Store, Wake, MIN_PART,
@@ -92,6 +93,8 @@ pub const INBOX_NOTICE: &str = "mesh.inbox_notice";
 pub const CARRY_ON_NOTICE: &str = "agent.told_to_carry_on";
 /// ADR-0090: the node's notice that prompts waiting behind a turn will not be sent ([`ChatBoard::drop_queued`]).
 pub const QUEUE_DROPPED: &str = "adapter.queue_dropped";
+/// t-17018: the node's notice that a prompt was being sent when the node before it ended: nobody knows whether the agent has it.
+pub const PROMPT_UNSURE: &str = "adapter.prompt_unsure";
 
 /// Most entries and most bytes of text a transcript keeps; older entries are dropped first.
 pub const MAX_ENTRIES: usize = 500;
@@ -127,6 +130,7 @@ const PRE_BOUND: usize = 64 * 1024;
 pub const NODE_NOTICES: &[&str] = &[
     "agent.session_mismatch",
     QUEUE_DROPPED,
+    PROMPT_UNSURE,
     // ADR-0110: a prompt whose adapter did not confirm it within the node's wait.
     "adapter.no_answer",
     "adapter.output_dropped",
@@ -308,6 +312,8 @@ pub struct ChatBoard {
     next_follower_id: AtomicU64,
     /// ADR-0089, ADR-0104 C1: where the transcripts are saved, and what wakes their writer; `None` on a board that keeps memory only.
     store: Option<Arc<Store>>,
+    /// t-17018: the prompts that wait behind the agents' turns, kept for the node after this one.
+    kept: Option<Arc<KeptPrompts>>,
     wake: Option<Arc<Wake>>,
     /// ADR-0108: the agents whose files are to be removed, each with where to say it was done (`true`) or failed, in the order forgotten.
     forgets: Mutex<Vec<(AgentId, SyncSender<bool>)>>,

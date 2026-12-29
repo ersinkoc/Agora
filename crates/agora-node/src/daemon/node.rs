@@ -1002,8 +1002,17 @@ impl Node {
                 lines
             }),
         ));
-        for (id, _) in &taken_up {
-            chat.seed_from_disk(id, now_ms());
+        {
+            let mut sup = supervisor.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, _) in &taken_up {
+                // t-17018: what waited behind its turn waits there again, before a client can queue anything after it.
+                let waiting = chat.take_up(id, sup.live_run_id(id), now_ms());
+                sup.restore_prompts(id, waiting);
+            }
+            sup.set_kept_prompts(chat.kept());
+        }
+        if let Some(kept) = chat.kept() {
+            kept.sweep(|agent| taken_up.iter().any(|(id, _)| id.as_str() == agent));
         }
         // F519170 (t-13857): an agent this start found interrupted is not taken up, so its conversation was not read, and what waited
         // in it for the person (an open question, a prompt in the queue) waits for nothing now: ended, so the window's pages say so.

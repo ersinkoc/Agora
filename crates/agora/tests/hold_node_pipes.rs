@@ -334,74 +334,192 @@ fn a_structured_agent_mid_turn_outlives_its_node_and_its_waiting_request_is_aske
     wait_for("the next answer", || said(&node, &id, "after"));
 }
 
-/// F519067, agent-305's question 1: a chat agent the holder keeps over its node's restart (an update: `agora down`, `agora`) has a
-/// prompt queued behind its running turn. The queue was the earlier node's; what does the next node do with that prompt once the turn
-/// ends: send it, or drop it with its notice although the agent lives? Today: dropped with its notice, which keeps its words.
+/// t-17018 (F519067): a chat agent the holder keeps over its node's restart (an update: `agora down`, `agora`) has prompts queued behind
+/// its running turn. The next node holds them in the same order, under the same entries, before anything typed after it, and each goes
+/// out once. They were dropped, each with a notice that kept its words. `killed`: the earlier node ended without a word, right after it
+/// answered "queued", so its conversation's last second is lost and only the prompts' own file knows them.
+fn queued_prompts_over_a_restart(name: &str, killed: bool) {
+    let _serial = serial();
+    let rig = Rig::with_args(name, &["--turns"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let send = |node: &Node, text: &str| typed(node, &id, text);
+    assert!(!send(&node, "hold:busy"), "the first prompt is sent");
+    wait_for("the turn to run", || said(&node, &id, "busy"));
+    assert!(send(&node, "first waiting"));
+    assert!(send(&node, "second waiting"));
+    let ids: Vec<u64> = ["first waiting", "second waiting"]
+        .iter()
+        .map(|t| user_entry(&node, &id, t).expect("its entry").entry_id)
+        .collect();
+    let pid = pid_of(&node, &id);
+    if killed {
+        end_as_killed(&rig, node, &id);
+    } else {
+        drop(node);
+    }
+    assert!(alive(pid), "the adapter ended with its node");
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    assert!(send(&node, "typed after"), "behind those that wait");
+    for (text, was) in ["first waiting", "second waiting"].iter().zip(&ids) {
+        let e = user_entry(&node, &id, text).expect("its entry is still there");
+        assert!(e.queued, "{e:?}");
+        assert_eq!(e.entry_id, *was, "{text}");
+    }
+    let dropped = || {
+        let all = chat(&node, &id);
+        let said = all.iter().any(|e| e.code == "adapter.queue_dropped");
+        assert!(!said, "{all:?}");
+    };
+    dropped();
+    std::fs::write(rig.folder.join("go.txt"), "go").unwrap();
+    let texts = ["first waiting", "second waiting", "typed after"];
+    wait_for("the last answer", || agent_said(&node, &id, texts[2]));
+    wait_for("the agent to be idle", || {
+        state_of(&node, &id) == Some(AgentState::Idle)
+    });
+    // Time in which one would be sent again.
+    std::thread::sleep(Duration::from_millis(1500));
+    let of = |role: v1::ChatRole| -> Vec<String> {
+        let all = chat(&node, &id);
+        let texts = all
+            .iter()
+            .filter(|e| e.role == role as i32 && e.code.is_empty() && !e.queued)
+            .map(|e| e.text.clone())
+            .filter(|t| texts.contains(&t.as_str()));
+        texts.collect()
+    };
+    assert_eq!(of(v1::ChatRole::Agent), texts, "{:?}", chat(&node, &id));
+    assert_eq!(of(v1::ChatRole::User), texts);
+    dropped();
+    // Nothing waits: one more restart sends nothing again.
+    drop(node);
+    let node = rig.node();
+    std::thread::sleep(Duration::from_millis(4500));
+    let answers = chat(&node, &id);
+    let again = |text: &str| {
+        let of_agent = |e: &&v1::ChatEntry| e.role == v1::ChatRole::Agent as i32 && e.text == text;
+        answers.iter().filter(of_agent).count()
+    };
+    assert_eq!(texts.map(again), [1, 1, 1], "{answers:?}");
+}
+
 #[test]
 fn a_prompt_queued_behind_a_kept_agents_turn_over_its_nodes_restart() {
+    if holder_here() {
+        queued_prompts_over_a_restart("queued-kept", false);
+    }
+}
+
+#[test]
+fn a_prompt_queued_right_before_its_node_is_killed_is_sent_by_the_next_node() {
+    if holder_here() {
+        queued_prompts_over_a_restart("queued-killed", true);
+    }
+}
+
+/// t-17018: what the person dropped is not in the file any more when they are told, so a node killed right after sends nothing.
+#[test]
+fn a_prompt_taken_back_before_a_restart_is_not_sent_after_it() {
     if !holder_here() {
         return;
     }
     let _serial = serial();
-    let rig = Rig::with_args("queued-kept", &["--turns"]);
+    let rig = Rig::with_args("queued-back", &["--turns"]);
     let node = rig.node();
     let id = started(&rig, &node);
-    let send = |node: &Node, text: &str| -> bool {
-        let mut c = Client::connect(node.socket().unwrap()).expect("control");
-        match c
-            .call(Cmd::AgentPrompt(v1::AgentPrompt {
-                attachment_ids: Vec::new(),
-                agent_id: id.clone(),
-                text: text.into(),
-            }))
-            .unwrap()
-            .unwrap()
-            .result
-        {
-            Some(Ok_::AgentPrompt(r)) => r.queued,
-            other => panic!("{other:?}"),
-        }
-    };
-    assert!(!send(&node, "hold:busy"), "the first prompt is sent");
+    assert!(!typed(&node, &id, "stay:busy"));
     wait_for("the turn to run", || said(&node, &id, "busy"));
-    assert!(
-        send(&node, "after the turn"),
-        "the second one waits behind the turn"
-    );
-    let pid = pid_of(&node, &id);
-    drop(node);
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(alive(pid), "the adapter ended with its node");
+    assert!(typed(&node, &id, "taken back"));
+    let file = prompts_file(&rig, &id);
+    assert!(file.exists(), "{}", file.display());
+    let cancel = Cmd::AgentCancelTurn(v1::AgentCancelTurn {
+        agent_id: id.clone(),
+        drop_queue: true,
+    });
+    let took = command(node.socket().unwrap(), cancel).unwrap();
+    assert!(took.is_ok(), "{took:?}");
+    assert!(!file.exists(), "it is gone before the answer");
+    end_as_killed(&rig, node, &id);
     let node = rig.node();
     assert!(held(&node, &id), "the agent was not taken up again");
-    // The held turn ends.
+    // More than a queued prompt waits for after a take-up.
+    std::thread::sleep(Duration::from_millis(4500));
+    assert!(!agent_said(&node, &id, "taken back"));
+}
+
+/// t-17018: a cancel that also drops the queue, to an adapter that does not answer it: nothing is dropped, and what waits is in the file
+/// again (it had left it before the call).
+#[test]
+fn a_cancel_that_fails_keeps_what_waits_in_its_file() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("queued-cancel-fails", &["--turns"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    // This turn reads nothing until `go.txt` is there, so the cancel runs out of time.
+    assert!(!typed(&node, &id, "hold:busy"));
+    wait_for("the turn to run", || said(&node, &id, "busy"));
+    assert!(typed(&node, &id, "still waiting"));
+    let file = prompts_file(&rig, &id);
+    let before = std::fs::read(&file).unwrap();
+    let cancel = Cmd::AgentCancelTurn(v1::AgentCancelTurn {
+        agent_id: id.clone(),
+        drop_queue: true,
+    });
+    let took = command(node.socket().unwrap(), cancel).unwrap();
+    assert!(took.is_err(), "{took:?}");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    assert!(user_entry(&node, &id, "still waiting").is_some_and(|e| e.queued));
     std::fs::write(rig.folder.join("go.txt"), "go").unwrap();
-    wait_for("the agent to be idle", || {
-        state_of(&node, &id) == Some(AgentState::Idle)
+    wait_for("its answer", || agent_said(&node, &id, "still waiting"));
+}
+
+/// t-17018: a queued prompt was being sent in the second its node was killed. Nobody knows whether the agent has it (here it does): it
+/// is not sent again, and its entry stays with a notice that says so.
+#[test]
+fn a_queued_prompt_being_sent_when_its_node_is_killed_is_not_sent_again() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("queued-unsure", &["--turns"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    prompt(&node, &id, "hold:one");
+    wait_for("the first turn's words", || agent_said(&node, &id, "one"));
+    // `hang`: the adapter takes the prompt and answers only after 30 s.
+    assert!(typed(&node, &id, "hang"));
+    assert!(typed(&node, &id, "behind it"));
+    std::fs::write(rig.folder.join("go.txt"), "go").expect("go");
+    wait_for("the adapter to read the queued prompt", || {
+        rig.folder.join("hang.txt").exists()
     });
-    let dropped = || {
-        let entries = node.chat.snapshot(&AgentId::new(id.clone()));
-        entries.iter().any(|e| e.code == "adapter.queue_dropped")
-    };
-    wait_for("the notice that it was dropped", dropped);
-    // Time in which it would be sent.
-    std::thread::sleep(Duration::from_millis(1500));
-    let entries = node.chat.snapshot(&AgentId::new(id.clone()));
-    // Sent: the agent answered it (the fake adapter says a prompt back); a drop notice carrying the words is not that.
-    let sent = entries.iter().any(|e| {
-        e.role == v1::ChatRole::Agent as i32 && e.code.is_empty() && e.text == "after the turn"
-    });
-    let dropped: Vec<&v1::ChatEntry> = entries
-        .iter()
-        .filter(|e| e.code == "adapter.queue_dropped")
-        .collect();
-    eprintln!("F519067 Q1: answered after the restart: {sent}; drop notices: {dropped:?}");
-    // What happens today: the next node does not hold the earlier node's queue, so the prompt is dropped with its notice, which keeps
-    // its words (F519067), and it is never sent, although the agent lives and is idle again.
-    assert!(!sent, "the queued prompt was sent after the restart");
+    let entry = user_entry(&node, &id, "hang").expect("its entry").entry_id;
+    end_as_killed(&rig, node, &id);
+    std::fs::remove_file(rig.folder.join("hang.txt")).unwrap();
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    let all = chat(&node, &id);
     assert!(
-        dropped.iter().any(|e| e.text == "after the turn"),
-        "{entries:?}"
+        user_entry(&node, &id, "hang").is_some_and(|e| !e.queued),
+        "{all:?}"
+    );
+    let unsure: Vec<_> = all
+        .iter()
+        .filter(|e| e.code == "adapter.prompt_unsure")
+        .map(|e| e.params["entries"].clone())
+        .collect();
+    assert_eq!(unsure, [entry.to_string()], "{all:?}");
+    // Nothing keeps it to be sent once more; the one behind it was not on its way and waits on.
+    assert!(user_entry(&node, &id, "behind it").is_some_and(|e| e.queued));
+    let kept = std::fs::read_to_string(prompts_file(&rig, &id)).unwrap();
+    assert!(
+        !kept.contains("hang") && kept.contains("behind it"),
+        "{kept}"
     );
 }
 
@@ -417,13 +535,7 @@ fn a_prompt_typed_right_after_a_nodes_restart_waits_behind_the_kept_agents_turn(
     let rig = Rig::with_args("typed-after-kept", &["--turns"]);
     let node = rig.node();
     let id = started(&rig, &node);
-    let send = |node: &Node, text: &str| -> bool {
-        let sent = command(node.socket().unwrap(), prompt_command(&id, text));
-        match sent.unwrap().unwrap().result {
-            Some(Ok_::AgentPrompt(r)) => r.queued,
-            other => panic!("{other:?}"),
-        }
-    };
+    let send = |node: &Node, text: &str| typed(node, &id, text);
     assert!(!send(&node, "hold:busy"), "the first prompt is sent");
     wait_for("the turn to run", || said(&node, &id, "busy"));
     let pid = pid_of(&node, &id);
@@ -2011,6 +2123,37 @@ fn a_kept_agents_usage_counters_survive_its_node_restarting() {
     let view = fold(&node.events.events_after(0));
     let agent = &view.agents[&key];
     assert_eq!((agent.input_tokens, agent.output_tokens), (20, 16));
+}
+
+/// t-17018: ends `node` as a kill would leave its files: the conversation and the prompts' file as they are now, without what a clean
+/// stop writes. (A node of this process that is only dropped keeps its link to the holder, so the next one could take nothing up.)
+fn end_as_killed(rig: &Rig, node: Node, id: &str) {
+    let files = [prompts_file(rig, id), transcript_file(rig, id)];
+    let now = files.map(|f| (std::fs::read(&f).ok(), f));
+    drop(node);
+    for (was, file) in now {
+        match was {
+            Some(bytes) => std::fs::write(file, bytes).unwrap(),
+            None => {
+                let _ = std::fs::remove_file(file);
+            }
+        }
+    }
+}
+
+/// t-17018: a prompt as a window sends it; whether it was queued.
+fn typed(node: &Node, id: &str, text: &str) -> bool {
+    let sent = command(node.socket().unwrap(), prompt_command(id, text));
+    match sent.unwrap().unwrap().result {
+        Some(Ok_::AgentPrompt(r)) => r.queued,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// t-17018: where the prompts that wait for `id` are kept.
+fn prompts_file(rig: &Rig, id: &str) -> PathBuf {
+    let file = format!("{id}.prompts.json");
+    rig.root.join("data/transcripts").join(file)
 }
 
 /// ADR-0089: the agent's transcript on the node's disk.

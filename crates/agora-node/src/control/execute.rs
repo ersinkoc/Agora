@@ -1256,10 +1256,27 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             let id = AgentId::new(a.agent_id.clone());
             let call = ctx.sup().prepare_cancel_turn(&id).map_err(sup_err)?;
             let generation = call.generation();
-            call.run().map_err(sup_err)?;
-            let dropped = ctx
-                .sup()
-                .adapter_turn_cancelled(&id, generation, a.drop_queue);
+            // t-17018: the file of what waits goes before anything is dropped. While it cannot, nothing is: the next node would send what
+            // the person took back.
+            let kept = ctx.chat.kept().filter(|_| a.drop_queue);
+            if let Some(kept) = &kept {
+                kept.set_aside(&id)
+                    .map_err(|e| sup_err(SupervisorError::AdapterCall("cancel", e.to_string())))?;
+            }
+            let cancelled = call.run().map_err(sup_err).map(|()| {
+                ctx.sup()
+                    .adapter_turn_cancelled(&id, generation, a.drop_queue)
+            });
+            // What waits still (the turn was not cancelled, or another began meanwhile) is kept again.
+            if let Some(kept) = &kept {
+                if let Ok(dropped) = &cancelled {
+                    if !kept.take_out(&id, dropped, false) {
+                        crate::log_line!("prompts: {}: the file could not be removed", id.as_str());
+                    }
+                }
+                let _ = kept.save(&id);
+            }
+            let dropped = cancelled?;
             let now = crate::daemon::now_ms();
             // The person's own "drop the queue": no words kept (F519067).
             ctx.chat.drop_queued_on_purpose(&id, &dropped, now);

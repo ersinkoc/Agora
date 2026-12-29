@@ -1026,6 +1026,7 @@ notice-adapter-turn_empty = The agent ended its turn without saying anything. It
 notice-adapter-agent_exited = The agent stopped (step { $stage }, exit code { $exit_code }). Its last output: { $stderr_tail }
 notice-adapter-agent_refused = The agent refused to start (step { $stage }, error { $rpc_code }): { $detail }
 notice-adapter-no_answer = The agent did not confirm it got this request within { $waited_ms } ms. It may still be working on it.
+notice-adapter-prompt_unsure = Agora restarted while this prompt was being sent. It is not certain that the agent got it, so it was not sent again.
 notice-adapter-queue_dropped = { $count } waiting prompts were not sent: the turn was cancelled with the queue dropped, the agent ended, or a prompt could not be sent.
 notice-adapter-queue_dropped-one = A waiting prompt was not sent: the turn was cancelled with the queue dropped, the agent ended, or the prompt could not be sent.
 notice-adapter-output_dropped = The agent kept running while Agora was restarting. { $bytes } bytes of what it said in that time were lost, so part of the conversation from that time may be missing.

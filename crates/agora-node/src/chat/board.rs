@@ -12,6 +12,7 @@ impl ChatBoard {
         // #1147: the values the live path replaces, read once now so no operation on the chat path reads the folder.
         store.current();
         Self {
+            kept: Some(Arc::new(KeptPrompts::new(store.dir().to_path_buf()))),
             store: Some(store),
             wake: Some(Arc::new(Wake::default())),
             ..Self::default()
@@ -52,6 +53,9 @@ impl ChatBoard {
     pub fn forget(&self, agent: &AgentId) -> Receiver<bool> {
         let (done, answer) = sync_channel(1);
         {
+            if let Some(kept) = &self.kept {
+                kept.forget(agent);
+            }
             let mut g = self.lock();
             g.remove(agent);
             if self.store.is_none() {
@@ -1035,6 +1039,7 @@ impl ChatBoard {
         if entry_ids.is_empty() {
             return;
         }
+        self.taken_back(agent, entry_ids);
         let mut g = self.lock();
         slot(&mut g, agent, self.wake.as_ref()).drop_queued(entry_ids, now_ms, true);
     }
@@ -1060,8 +1065,75 @@ impl ChatBoard {
         if entry_ids.is_empty() {
             return;
         }
+        self.taken_back(agent, entry_ids);
         let mut g = self.lock();
         slot(&mut g, agent, self.wake.as_ref()).drop_queued(entry_ids, now_ms, false);
+    }
+
+    /// t-17018: prompts that will not be sent leave the file before anyone is told, so the next node never sends one.
+    fn taken_back(&self, agent: &AgentId, entry_ids: &[u64]) {
+        if let Some(kept) = &self.kept {
+            if !kept.take_out(agent, entry_ids, false) {
+                crate::log_line!("prompts: {}: the file could not be removed", agent.as_str());
+            }
+        }
+    }
+
+    /// t-17018: the kept prompts, for the supervisor's sends and the commands that queue one or drop them.
+    pub(crate) fn kept(&self) -> Option<Arc<KeptPrompts>> {
+        self.kept.clone()
+    }
+
+    /// t-17018: whether a prompt of the person's with these words is kept while it waits ([`Store::may_keep`]). Reads the secrets folder:
+    /// asked before the supervisor's lock is taken. A task's prompt is not: its card goes back to the board.
+    pub(crate) fn may_keep(&self, text: &str) -> bool {
+        !is_task_prompt(text) && self.store.as_ref().is_some_and(|s| s.may_keep(text))
+    }
+
+    /// t-17018: [`Self::seed_from_disk`] for an agent taken up from the holder, whose process is `run`, with the prompts that waited
+    /// behind its turn. Returns those that wait still, in order: the supervisor's to queue. One whose send had begun is not among them:
+    /// its entry says that nobody knows whether it arrived. One the conversation's file says was taken out again was taken back.
+    pub(crate) fn take_up(
+        &self,
+        agent: &AgentId,
+        run: Option<[u8; 16]>,
+        now_ms: u64,
+    ) -> Vec<Prompt> {
+        let found = match (&self.kept, run) {
+            (Some(kept), Some(run)) => kept.take_up(agent, run),
+            _ => Found::default(),
+        };
+        let Some(store) = &self.store else {
+            return Vec::new();
+        };
+        let mut seed = store.read(agent.as_str());
+        seed.kept = found
+            .prompts
+            .iter()
+            .map(|p| p.tag)
+            .chain(found.ended.iter().copied())
+            .collect();
+        // Read from the file before the seed: the ring keeps only its newest entries, and a prompt waits longest behind a long turn.
+        let settled = Settled::of(&seed);
+        let high = seed.high;
+        if seed.high == 0 && seed.conversation.is_none() {
+            self.mark_taken_up(agent);
+        } else {
+            self.seed(agent, seed, now_ms);
+        }
+        if found == Found::default() {
+            return Vec::new();
+        }
+        let (waiting, done) = {
+            let mut g = self.lock();
+            slot(&mut g, agent, self.wake.as_ref()).restore(found, &settled, high, now_ms)
+        };
+        if let Some(kept) = &self.kept {
+            if !done.is_empty() && !kept.take_out(agent, &done, false) {
+                crate::log_line!("prompts: {}: the file could not be removed", agent.as_str());
+            }
+        }
+        waiting
     }
 
     /// ADR-0110 decision 6: the prompt of entry `entry_id` went to an adapter of `kind` that did not answer within `waited_ms`, so it

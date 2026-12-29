@@ -2,6 +2,37 @@
 
 use super::*;
 
+/// t-17018: what a conversation's file says of prompts that waited, also of those too old for the ring. It is read back to
+/// [`crate::transcript::TAIL_READ`] bytes; a prompt older than that with nothing said of it waits on.
+#[derive(Default)]
+pub(super) struct Settled {
+    /// Taken out of the conversation again, or said dropped.
+    back: BTreeSet<u64>,
+    /// Said dropped.
+    said: BTreeSet<u64>,
+    /// No longer waiting: sent.
+    went: BTreeSet<u64>,
+}
+
+impl Settled {
+    pub(super) fn of(seed: &Seed) -> Self {
+        let entries = || seed.entries.iter().map(|(e, _)| e);
+        let said: BTreeSet<u64> = entries()
+            .filter(|e| e.code == QUEUE_DROPPED)
+            .filter_map(|e| e.params.get("entries"))
+            .flat_map(|ids| ids.split(',').filter_map(|id| id.parse().ok()))
+            .collect();
+        Self {
+            back: seed.removed.union(&said).copied().collect(),
+            went: entries()
+                .filter(|e| !e.queued)
+                .map(|e| e.entry_id)
+                .collect(),
+            said,
+        }
+    }
+}
+
 impl Transcript {
     pub(super) fn index(&self, id: u64) -> Option<usize> {
         self.entries.binary_search_by_key(&id, |e| e.entry_id).ok()
@@ -186,23 +217,29 @@ impl Transcript {
             return;
         }
         for (id, text, images) in said {
-            // The words as the ring held them: an entry's text is at most `MAX_ENTRY_BYTES`, cut on a character boundary when it was
-            // longer, which only a text this close to the cap can be.
-            let at_cap = text.len() + 4 > MAX_ENTRY_BYTES;
-            let mut n = entry(ChatRole::Agent, ChatKind::Notice, text, now_ms);
-            n.code = QUEUE_DROPPED.into();
-            n.params = HashMap::from([
-                ("count".to_string(), "1".to_string()),
-                ("entries".to_string(), id.to_string()),
-            ]);
-            if at_cap {
-                n.params.insert("cut".to_string(), "true".to_string());
-            }
-            if images > 0 {
-                n.params.insert("images".to_string(), images.to_string());
-            }
-            self.add(n, now_ms);
+            self.say_words(QUEUE_DROPPED, id, text, images, now_ms);
         }
+    }
+
+    /// F519067: the notice `code` about the prompt of entry `id` (it will not be sent, or, t-17018, nobody knows whether it was), with its
+    /// words as the ring held them and how many images it had.
+    fn say_words(&mut self, code: &str, id: u64, text: String, images: usize, now_ms: u64) {
+        // An entry's text is at most `MAX_ENTRY_BYTES`, cut on a character boundary when it was longer, which only a text this close to
+        // the cap can be.
+        let at_cap = text.len() + 4 > MAX_ENTRY_BYTES;
+        let mut n = entry(ChatRole::Agent, ChatKind::Notice, text, now_ms);
+        n.code = code.into();
+        n.params = HashMap::from([
+            ("count".to_string(), "1".to_string()),
+            ("entries".to_string(), id.to_string()),
+        ]);
+        if at_cap {
+            n.params.insert("cut".to_string(), "true".to_string());
+        }
+        if images > 0 {
+            n.params.insert("images".to_string(), images.to_string());
+        }
+        self.add(n, now_ms);
     }
 
     /// ADR-0104 C1: fills an empty transcript (one that never gave an id) from what its file gave back, and numbers on from the
@@ -215,6 +252,7 @@ impl Transcript {
             return false;
         }
         self.conversation = seed.conversation.or(self.conversation);
+        let kept = seed.kept;
         // Review of #1103 (N4): what the file says is held to the live path's shapes and bounds before it is kept.
         let entries: Vec<(ChatEntry, Side)> = seed
             .entries
@@ -293,7 +331,7 @@ impl Transcript {
         let queued: Vec<(u64, bool)> = self
             .entries
             .iter()
-            .filter(|e| e.queued)
+            .filter(|e| e.queued && !kept.contains(&e.entry_id))
             .map(|e| (e.entry_id, is_task_prompt(&e.text)))
             .collect();
         let tasks: Vec<u64> = queued
@@ -313,6 +351,76 @@ impl Transcript {
             self.drop_queued(&typed, now_ms, true);
         }
         true
+    }
+
+    /// t-17018: settles the prompts an earlier node kept for this very run, once the transcript was seeded from a file whose highest id is
+    /// `high`. Returns those that wait still, in order, and the ids of the others.
+    pub(super) fn restore(
+        &mut self,
+        found: Found,
+        settled: &Settled,
+        high: u64,
+        now_ms: u64,
+    ) -> (Vec<Prompt>, Vec<u64>) {
+        let (mut waiting, mut done) = (Vec::new(), Vec::new());
+        for id in &found.ended {
+            // Sent in the last second, which the conversation's file does not say.
+            self.modify(*id, now_ms, false, |e| e.queued = false);
+        }
+        // Entries whose last second was not written are made again under their ids, all of them before anything else takes an id.
+        for p in found.prompts.iter().filter(|p| p.tag > high) {
+            let (text, end) = cut_at(p.text.clone());
+            let mut e = entry(ChatRole::User, ChatKind::Text, text, p.at_ms);
+            e.queued = true;
+            e.attachments = p
+                .images
+                .iter()
+                .map(|i| ChatAttachment {
+                    attachment_id: i.id.to_vec(),
+                    mime: i.image.mime.clone(),
+                    size: i.image.size,
+                })
+                .collect();
+            self.pin = Some(p.tag);
+            let id = self.add(e, now_ms);
+            if let Some(end) = end {
+                self.note_cuts(id, |c| c.text = vec![end]);
+            }
+        }
+        let known = found.ended.iter().copied().max().unwrap_or(0);
+        self.next_id = self.next_id.max(known.min(MAX_SEEDED_ID));
+        for p in found.prompts {
+            let there = self.index(p.tag).and_then(|i| self.entries.get(i));
+            // Not in the ring and not settled: a long turn's entries pushed it out while it waited. It waits on, as it would have.
+            let queued = there.map_or(!settled.went.contains(&p.tag), |e| e.queued);
+            match (!settled.back.contains(&p.tag)).then_some(queued) {
+                // Its send had begun: the agent may have it.
+                Some(true) if p.going => {
+                    self.modify(p.tag, now_ms, false, |e| e.queued = false);
+                    self.say_words(PROMPT_UNSURE, p.tag, cut(p.text), p.images.len(), now_ms);
+                }
+                Some(true) if p.image_gone => {
+                    if let Some(i) = self.index(p.tag) {
+                        self.take_out(i);
+                    }
+                    self.say_words(QUEUE_DROPPED, p.tag, cut(p.text), p.images.len(), now_ms);
+                }
+                Some(true) => {
+                    waiting.push(p);
+                    continue;
+                }
+                // It went, by the conversation.
+                Some(false) => {}
+                // It was taken back, by a node that keeps no prompts. That node said so; if the file does not, its words are given back.
+                None => {
+                    if !settled.said.contains(&p.tag) {
+                        self.say_words(QUEUE_DROPPED, p.tag, cut(p.text), p.images.len(), now_ms);
+                    }
+                }
+            }
+            done.push(p.tag);
+        }
+        (waiting, done)
     }
 
     pub(super) fn forget(&mut self, e: &ChatEntry) {

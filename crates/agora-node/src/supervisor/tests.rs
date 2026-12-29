@@ -1329,6 +1329,37 @@ mod adapter_option_tests {
             events.iter().any(|e| matches!(e, SupervisorEvent::PromptsDropped { agent, tags } if agent == &id && tags == &[9])),
             "{events:?}"
         );
+        // t-17018: one that is in the prompts' file is not dropped: it waits there, not marked as going, for the next node.
+        let data = std::env::temp_dir().join(format!("agora-settling-kept-{}", std::process::id()));
+        let kept = Arc::new(crate::kept_prompts::KeptPrompts::new(data.clone()));
+        kept.wait(
+            &id,
+            [7; 16],
+            crate::kept_prompts::Prompt {
+                tag: 12,
+                at_ms: 1,
+                text: "next".into(),
+                images: Vec::new(),
+                going: false,
+                image_gone: false,
+            },
+        );
+        kept.save(&id).unwrap();
+        sup.set_kept_prompts(Some(kept));
+        hold(&mut sup, 12);
+        events.clear();
+        sup.poll_adapters(Instant::now(), &mut events, true);
+        assert!(events.is_empty(), "{events:?}");
+        let found = crate::kept_prompts::KeptPrompts::new(data.clone()).take_up(&id, [7; 16]);
+        assert_eq!(
+            found
+                .prompts
+                .iter()
+                .map(|p| (p.tag, p.going))
+                .collect::<Vec<_>>(),
+            [(12, false)]
+        );
+        let _ = std::fs::remove_dir_all(data);
     }
 
     /// t-15581: state transitions from an adapter while an unsent prompt sits in `TURN_SETTLE` must not mark that prompt's turn

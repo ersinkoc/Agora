@@ -36,6 +36,7 @@
 //! - `hold:TEXT`: goes working, says TEXT, and stays working until a file `go.txt` appears in its folder; then goes idle and writes
 //!   `later.txt` (review of #1103, round 3). `hold:TEXT|REST` says REST too once `go.txt` appears, before it goes idle (words that
 //!   go on across a node's stop, ADR-0104 O2).
+//! - `stay:TEXT`: goes working, says TEXT and leaves the turn open, but goes on reading, so a cancel ends it (t-17018).
 //! - `crash`: exits abruptly with status 3 (a crashing adapter).
 //! - `exit`: ends by itself with status 0, as a session that finished does (t-6322: an agent the node may keep dormant for mail).
 //! - `mode:ID` (with `--modes`): switches itself to mode ID, as an agent may on its own (ACP `current_mode_update`), and reports its
@@ -406,6 +407,14 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
                         state(out, &session, "IDLE")?;
                         // A marker in the agent's folder, so a test waits for it instead of guessing how long 1.5 s took.
                         std::fs::write("later.txt", "done")?;
+                    }
+                    stays if stays.starts_with("stay:") => {
+                        state(out, &session, "WORKING")?;
+                        note(
+                            out,
+                            "chat/append",
+                            json!({"sessionId": session, "text": {"text": &stays["stay:".len()..]}}),
+                        )?;
                     }
                     held if held.starts_with("hold:") => {
                         // Review of #1103, round 3: words said in a turn that stays open until the test makes `go.txt`.

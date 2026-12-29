@@ -85,6 +85,13 @@ impl Supervisor {
         for (id, tag, outcome, generation) in done {
             // Each tag is reported once, when its send ended: sent, or not (its entry then leaves with a notice), or not confirmed
             // (ADR-0110: its entry stays, marked).
+            // t-17018: the node stops and lets the agent live on: the prompt waits again, for the next node.
+            if letting_go && outcome == SendOutcome::NotGiven {
+                let kept = self.kept_prompts.as_ref();
+                if kept.is_some_and(|k| k.not_given(&id, tag)) {
+                    continue;
+                }
+            }
             let ok = outcome == SendOutcome::Sent;
             let (was_sent, next) = match self.adapters.get_mut(&id) {
                 Some(e) => e.rich.send_result(ok, generation, now),
@@ -437,7 +444,12 @@ impl Supervisor {
         // would otherwise belong to no queue.
         if letting_go {
             for (id, e) in &mut self.adapters {
-                if let Some((next, _)) = e.settling.take() {
+                let kept = |tag| {
+                    let kept = self.kept_prompts.as_ref();
+                    kept.is_some_and(|k| k.holds(id, tag))
+                };
+                // t-17018: one the next node finds in the file waits on for it.
+                if let Some((next, _)) = e.settling.take().filter(|(n, _)| !kept(n.0.tag)) {
                     events.push(SupervisorEvent::PromptsDropped {
                         agent: id.clone(),
                         tags: vec![next.0.tag],
@@ -469,7 +481,16 @@ impl Supervisor {
                     e.settling = Some((next, now));
                 }
                 Some(e) if e.running && e.adapter.is_some() => {
-                    begin_send(e, &id, next, &sent, self.supervise_wake.clone(), events);
+                    let kept = self.kept_prompts.clone();
+                    begin_send(
+                        e,
+                        &id,
+                        next,
+                        &sent,
+                        self.supervise_wake.clone(),
+                        kept,
+                        events,
+                    );
                 }
                 _ => events.push(SupervisorEvent::PromptsDropped {
                     agent: id,
@@ -819,7 +840,7 @@ impl Supervisor {
         &mut self,
         id: &AgentId,
         text: &str,
-        mut images: Vec<crate::attachments::Image>,
+        images: Vec<crate::attachments::Image>,
         tag: impl FnOnce(usize) -> u64,
     ) -> Result<Submit, SupervisorError> {
         // P2-16: nothing is sent or queued for an agent the policy refuses for what it has in use.
@@ -828,16 +849,8 @@ impl Supervisor {
             return Err(SupervisorError::NotFound(id.clone()));
         };
         let turns = e.capabilities.iter().any(|c| c == "turns");
-        // Keep the node's paths out of the conversation. Only the delivered prompt carries them.
-        let fallback;
-        let text = if !images.is_empty() && !e.capabilities.iter().any(|c| c == "prompt_images") {
-            fallback = crate::attachments::with_paths(text, &images);
-            images.clear();
-            &fallback
-        } else {
-            text
-        };
-        match e.rich.route(turns, text, &images, Instant::now(), tag)? {
+        let (text, images) = delivered(&e.capabilities, text.to_owned(), images);
+        match e.rich.route(turns, &text, &images, Instant::now(), tag)? {
             Route::Queued(queue_len) => {
                 if let Some(w) = &self.supervise_wake {
                     w.notify();
@@ -847,7 +860,7 @@ impl Supervisor {
             Route::Send(generation) => match self.call_of(
                 id,
                 CallOp::Prompt {
-                    text: text.to_owned(),
+                    text,
                     images,
                     from_mesh: false,
                 },

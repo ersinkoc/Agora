@@ -6,7 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
-import { noticeText, QUEUE_DROPPED, type ChatLine } from '../net/chat';
+import { noticeText, PROMPT_UNSURE, QUEUE_DROPPED, type ChatLine } from '../net/chat';
 import { DroppedPrompt, droppedWords, withWordsBack } from './DroppedPrompt';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -20,7 +20,7 @@ const dropped = (text: string, params: Record<string, string> = {}): ChatLine =>
   ({ id: 9, atMs: 1, role: 'agent', kind: 'notice', text, path: '', code: QUEUE_DROPPED, params: { count: '1', entries: '7', ...params } });
 
 it('reads the words of a dropped prompt, and nothing from a notice without them or another notice', () => {
-  expect(droppedWords(dropped('do this too', { cut: 'true', images: '2' }))).toEqual({ id: 7, words: 'do this too', cut: true, images: 2 });
+  expect(droppedWords(dropped('do this too', { cut: 'true', images: '2' }))).toEqual({ id: 7, words: 'do this too', cut: true, images: 2, unsure: false });
   expect(droppedWords(dropped(''))).toBeUndefined();
   expect(droppedWords({ ...dropped('x'), code: 'adapter.turn_empty' })).toBeUndefined();
   expect(droppedWords({ ...dropped('x'), kind: 'text' })).toBeUndefined();
@@ -75,7 +75,7 @@ it('says when the end of the words or the images were not kept', async () => {
 });
 
 it('says that a prompt of images alone lost its image, with nothing to send again', async () => {
-  expect(droppedWords(dropped('', { images: '1' }))).toEqual({ id: 7, words: '', cut: false, images: 1 });
+  expect(droppedWords(dropped('', { images: '1' }))).toEqual({ id: 7, words: '', cut: false, images: 1, unsure: false });
   const h = await draw(dropped('', { images: '1' }), false, vi.fn());
   expect(h.querySelector('[data-dropped-images]')?.textContent).toBe(t('chat-not-sent-images', { count: 1 }));
   expect(h.querySelector('[data-user-message]')).toBeNull();
@@ -87,4 +87,17 @@ it('draws only the notice for a drop without words', async () => {
   expect(h.querySelector('[data-dropped-prompt]')).toBeNull();
   expect(h.querySelector('[data-send-again]')).toBeNull();
   expect(h.querySelector('[data-sentence]')).not.toBeNull();
+});
+
+it('a prompt nobody knows the end of is never called not sent, and its words go back only when asked', async () => {
+  const unsure = { ...dropped('do this too'), code: PROMPT_UNSURE };
+  const tr = (id: string, args?: Record<string, string>) => t(id, args);
+  expect(noticeText(unsure, tr)).toBe(t('notice-adapter-prompt_unsure'));
+  const again = vi.fn();
+  const h = await draw(unsure, false, again);
+  expect(h.querySelector('[data-user-message]')).toBeNull();
+  expect(h.textContent).not.toContain(t('chat-not-sent-mark'));
+  expect(again).not.toHaveBeenCalled();
+  act(() => (h.querySelector('[data-send-again]') as HTMLButtonElement).click());
+  expect(again).toHaveBeenCalledWith('do this too');
 });

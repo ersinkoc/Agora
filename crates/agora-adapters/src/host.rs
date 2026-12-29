@@ -364,6 +364,9 @@ struct PendingState {
     /// [`HostError::Detached`]; one whose line is still queued is answered [`HostError::Exited`] and its line is never written; one whose
     /// line is being written is answered by the writer when that write returns (#1119 item 1).
     detached: bool,
+    /// The output ended or a write failed without a let-go before it: a line may have been given although its call is answered
+    /// [`HostError::Exited`].
+    broke: bool,
     /// Lines the writer has written to the adapter's input (for a process the holder runs: that the holder took), counted under the lock
     /// the writer already takes after each write (#1150: so a test that knows which line comes next can tell that it was given, and a
     /// let-go answers it [`HostError::Detached`]).
@@ -675,6 +678,13 @@ impl Caller {
             } if data["code"] == "adapter.busy" => HostError::Busy,
             _ => e,
         })
+    }
+
+    /// After a call answered [`HostError::Exited`]: whether its line was certainly never written, because the node had let the adapter go
+    /// first (ADR-0104 O2). `false` when the adapter or its link ended by itself: nobody knows then.
+    pub fn never_given(&self) -> bool {
+        let p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        p.detached && !p.broke
     }
 
     /// A request and its answer. Fails with `Exited` if the adapter dies first.
@@ -2114,13 +2124,16 @@ fn read_loop<R: Read>(
                     false
                 }
             });
-        } else if events.start_overflowed() {
-            // t-575: the start waits for its answer; it is told why there will be none.
-            for (_, w) in p.map.drain() {
-                let _ = w.answer.send(Err(HostError::StartTooLarge));
-            }
         } else {
-            p.map.clear();
+            p.broke = true;
+            if events.start_overflowed() {
+                // t-575: the start waits for its answer; it is told why there will be none.
+                for (_, w) in p.map.drain() {
+                    let _ = w.answer.send(Err(HostError::StartTooLarge));
+                }
+            } else {
+                p.map.clear();
+            }
         }
     }
     events.push_now(AdapterEvent::Exited);
@@ -2184,7 +2197,10 @@ fn write_loop<W: Write>(mut stdin: W, lines: &Receiver<(u64, String)>, pending: 
             }
         }
         if let Err(e) = wrote {
-            pending.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+            {
+                let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+                (p.closed, p.broke) = (true, true);
+            }
             let err = if e.kind() == io::ErrorKind::BrokenPipe {
                 HostError::Exited
             } else {
@@ -2449,6 +2465,7 @@ mod tests {
                 .call("session/cancel", json!({}), Duration::from_secs(1)),
             Err(HostError::Exited)
         ));
+        assert!(a.caller().never_given());
     }
 
     /// The input of a held adapter whose first write waits until the test says how it ends (`true`: written, `false`: the link broke).
@@ -3340,6 +3357,14 @@ mod tests {
         resume.send(()).unwrap();
         worker.join().unwrap();
         assert!(closed);
+        // t-17018: a let-go that comes after the break does not make the lines before it certain.
+        pending.lock().unwrap().detached = true;
+        let caller = Caller {
+            writer: None,
+            pending: Arc::clone(&pending),
+            next_id: Arc::default(),
+        };
+        assert!(!caller.never_given());
         let [sent, failed, queued] = responses;
         for response in [failed, queued] {
             assert!(matches!(response.try_recv(), Ok(Err(HostError::Exited))));

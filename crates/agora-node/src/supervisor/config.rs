@@ -402,6 +402,31 @@ impl Supervisor {
         self.holder = Some(holder);
     }
 
+    /// t-17018: where the prompts that wait behind the agents' turns are kept.
+    pub(crate) fn set_kept_prompts(&mut self, kept: Option<Arc<crate::kept_prompts::KeptPrompts>>) {
+        self.kept_prompts = kept;
+    }
+
+    /// t-17018: the prompts an earlier node had queued for `id`, taken up from the holder, wait behind its turn again, in order.
+    pub(crate) fn restore_prompts(
+        &mut self,
+        id: &AgentId,
+        prompts: Vec<crate::kept_prompts::Prompt>,
+    ) {
+        let Some(e) = self.adapters.get_mut(id) else {
+            return;
+        };
+        for p in prompts {
+            let images = p.images.into_iter().map(|i| i.image).collect();
+            let (text, images) = delivered(&e.capabilities, p.text, images);
+            e.rich.queue.push_back(Queued {
+                images,
+                text,
+                tag: p.tag,
+            });
+        }
+    }
+
     /// t-6088 B (tests): `hook` runs right after a start's process was spawned without the supervisor's lock, before its put-back.
     #[doc(hidden)]
     pub fn set_spawn_hook(&mut self, hook: Arc<dyn Fn() + Send + Sync>) {

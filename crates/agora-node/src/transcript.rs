@@ -37,8 +37,8 @@
 //!
 //! **Seeding** (ADR-0104 C1). On take-up and on resume the ring is filled from the file's end, every entry held to the live path's
 //! shapes and bounds (`chat::seeded_entry`) and ids kept below 2^52. A permission still pending there is shown cancelled, and a prompt
-//! still queued is dropped with `adapter.queue_dropped` (its queue ended with the old node; one the old node sent in its last unwritten
-//! second is said dropped too, as the file cannot tell). A resumed agent that loads its session replays its conversation
+//! still queued is dropped with `adapter.queue_dropped`, unless the prompts' own file has it for an agent taken up from the holder
+//! ([`crate::kept_prompts`]). A resumed agent that loads its session replays its conversation
 //! (ACP `session/load`): that replay is shown only when the ring is empty (review of #1103, B1).
 //!
 //! **Bounds** (ADR-0089 decision 2). Per agent 32 MiB by default, only lowered by the node policy `chat.history_max_bytes` (0 writes
@@ -300,6 +300,10 @@ pub struct Seed {
     pub entries: Vec<(ChatEntry, Side)>,
     pub high: u64,
     pub conversation: Option<[u8; 16]>,
+    /// t-17018: queued entries a take-up settles itself ([`crate::chat::ChatBoard`]'s `take_up`): the seed leaves them as they are.
+    pub kept: std::collections::BTreeSet<u64>,
+    /// The entries the file says were taken out of the conversation again.
+    pub removed: std::collections::BTreeSet<u64>,
 }
 
 /// The transcripts folder of one node.
@@ -437,6 +441,8 @@ struct Known {
     stored: BTreeMap<String, String>,
     /// What is looked for, longest first: the stored values, the environment's, and their escaped forms.
     values: Vec<String>,
+    /// The folder and every value in it could be read the last time.
+    complete: bool,
 }
 
 impl Fingerprint {
@@ -466,7 +472,7 @@ fn fingerprint(dir: &Path) -> Option<Fingerprint> {
 
 /// The file name of an agent: its id when that is a plain name (letters, digits, `-` and `_`), never a path. Without dots, so no id
 /// names another agent's earlier session (`x.earlier`) or a leftover of a rewrite (review of #1103, N9).
-fn file_stem(agent: &str) -> Option<&str> {
+pub(crate) fn file_stem(agent: &str) -> Option<&str> {
     (!agent.is_empty()
         && agent.len() <= 128
         && agent
@@ -796,6 +802,7 @@ fn fold_bytes(bytes: &[u8]) -> Seed {
         .peekable();
     let conversation = lines.peek().copied().flatten().and_then(conversation_id);
     let mut by_id: BTreeMap<u64, (ChatEntry, Side)> = BTreeMap::new();
+    let mut removed = std::collections::BTreeSet::new();
     let mut high = 0;
     for line in lines.flatten() {
         let Some((n, line)) = decode_line(line) else {
@@ -811,11 +818,14 @@ fn fold_bytes(bytes: &[u8]) -> Seed {
                 for id in ids {
                     high = high.max(id);
                     by_id.remove(&id);
+                    removed.insert(id);
                 }
             }
         }
     }
     Seed {
+        kept: Default::default(),
+        removed,
         entries: by_id.into_values().collect(),
         high,
         conversation,
@@ -1465,6 +1475,7 @@ impl Store {
                 seen: changed.filter(|_| complete),
                 stored,
                 values,
+                complete,
             };
         }
         g.values.clone()
@@ -1752,8 +1763,23 @@ impl Store {
         Ok(())
     }
 
-    /// ADR-0108: removes the agent's transcript and its earlier session's (`<id>.earlier.jsonl`). Fine when there is none. Called by
-    /// the writer only (or with no writer running), so no batch lands in a file being removed.
+    /// t-17018: whether `text` may be kept in a file of its own beside the conversation: one is kept at all, and no secret value of the
+    /// node's is in it. While those cannot all be read, any text may hold one.
+    pub(crate) fn may_keep(&self, text: &str) -> bool {
+        if self.limits.max_bytes == 0 {
+            return false;
+        }
+        let values = self.known_secrets();
+        let all_read = self
+            .known
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .complete;
+        all_read && !values.iter().any(|v| text.contains(v.as_str()))
+    }
+
+    /// ADR-0108: removes the agent's transcript and its earlier session's (`<id>.earlier.jsonl`), and the prompts that waited (t-17018).
+    /// Fine when there is none. Called by the writer only (or with no writer running), so no batch lands in a file being removed.
     pub fn delete(&self, agent: &str) -> io::Result<()> {
         let (Some(path), Some(earlier)) = (self.path(agent), self.earlier_path(agent)) else {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
@@ -1764,7 +1790,7 @@ impl Store {
                 _ => {}
             }
         }
-        Ok(())
+        crate::kept_prompts::delete(&self.dir, agent)
     }
 
     /// ADR-0089 decision 2: removes the files of agents that closed more than [`Limits::days`] ago, then, over [`NODE_MAX_BYTES`] in
@@ -2733,6 +2759,40 @@ mod tests {
         }
         secrets.remove("TOKEN").unwrap();
         assert!(store.known_secrets().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// t-17018: a prompt is kept in a file of its own only when no secret value the node knows is in it, when all of them can be read,
+    /// and when the node keeps conversations at all.
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_with_a_secret_value_is_not_kept_nor_any_while_they_cannot_all_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp("may-keep");
+        let secrets = SecretStore::in_data(&dir);
+        let store = Store::new(&dir, Limits::default(), Some(SecretStore::in_data(&dir)));
+        assert!(store.may_keep("a plain prompt"));
+        let token = "a-value-of-the-node";
+        secrets
+            .set("TOKEN", &crate::credentials::Secret::new(token).unwrap())
+            .unwrap();
+        assert!(!store.may_keep(&format!("use {token} for it")));
+        assert!(store.may_keep("a plain prompt"));
+        let mode = |m| {
+            std::fs::set_permissions(secrets.dir(), std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        mode(0o000);
+        // Root reads it all the same.
+        let closed = std::fs::read_dir(secrets.dir()).is_err();
+        let kept = store.may_keep("a plain prompt");
+        mode(0o700);
+        assert_eq!(kept, !closed);
+        assert!(store.may_keep("a plain prompt"));
+        let none = Limits {
+            max_bytes: 0,
+            ..Limits::default()
+        };
+        assert!(!Store::new(&dir, none, None).may_keep("a plain prompt"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

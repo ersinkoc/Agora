@@ -999,6 +999,8 @@ pub fn notice_text(e: &ChatEntry, t: Text<'_>) -> String {
             key!("tui-notice-no_answer"),
             &[("waited_ms", p("waited_ms"))],
         ),
+        // t-17018: a waiting prompt was on its way when the node before this one ended.
+        "adapter.prompt_unsure" => t(key!("tui-notice-prompt_unsure"), &[]),
         // #902: the node's own notices about an adapter that ended on its own.
         "adapter.restarting" => t(key!("tui-notice-restarting"), &[("attempt", p("attempt"))]),
         // ADR-0089 decision 5: where a resumed conversation goes on, or where a fresh start began.
@@ -2408,6 +2410,7 @@ mod tests {
             "agent.started_again",
             "mesh.inbox_notice",
             "agent.told_to_carry_on",
+            "adapter.prompt_unsure",
         ];
         let marks: Vec<_> = codes
             .iter()
@@ -2422,7 +2425,8 @@ mod tests {
             said.contains("tui-notice-resumed")
                 && said.contains("tui-notice-started_again")
                 && said.contains("tui-notice-inbox_notice")
-                && said.contains("tui-notice-told_to_carry_on"),
+                && said.contains("tui-notice-told_to_carry_on")
+                && said.contains("tui-notice-prompt_unsure"),
             "{said}"
         );
         let mut restarting = entry(ChatRole::Agent, ChatKind::Notice, "");

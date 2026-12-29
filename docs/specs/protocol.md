@@ -895,9 +895,11 @@ secret values of 8 bytes or more replaced: whole anywhere, also when an agent's 
 before it reads anything new, so the snapshot shows the earlier turns with their ids, and numbers on after the highest id the file
 shows (a rotated file keeps that mark even when no whole entry fits): ids never start again at 1, unless the file was purged or
 removed by retention. A tool call or a plan from before the restart is changed in place under its id. A permission entry
-still pending in the file is shown cancelled (a request still open is asked again under a new approval id), and a prompt still queued
-there is dropped with an `adapter.queue_dropped` notice (also one the old node sent in its last unwritten second: the file cannot tell),
-one per prompt, which keeps the prompt's words in its text (F519067, `docs/specs/adapter-protocol.md`).
+still pending in the file is shown cancelled (a request still open is asked again under a new approval id). A prompt still queued there
+waits on when the prompts' own file has it for this very run (`<agent id>.prompts.json`, below); otherwise it is dropped with an
+`adapter.queue_dropped` notice, one per prompt, which keeps the prompt's words in its text (F519067, `docs/specs/adapter-protocol.md`).
+What became of a prompt in the prompts' file is read from the conversation's file, not from the entries shown, so one that waits behind a
+long turn waits on although its entry is no longer shown.
 What the file holds is held to the shapes and bounds of live entries before it is shown. An agent that loads its session on resume
 replays its conversation (ACP `session/load`, passed on by `agora acp-bridge` as chat before it answers the session's start): the
 node shows that replay only when it holds none of the conversation, so every turn appears once. A fresh start ("Start again") that went through begins a new file (the earlier
@@ -2205,7 +2207,15 @@ forwards either to a node that did not offer it.
   and since #908 `entries`: the ids of exactly those entries joined by commas, so a client marks only them; a notice without it covers
   every queued entry older than it) says so: the
   schema has no way to delete an entry, so a client that holds one clears its waiting mark when it sees that notice (a tombstone entry would
-  need an ADR). The queue is node memory: it is lost when the node restarts (ADR-0089). A prompt that would wait is at most 64 KiB
+  need an ADR). The queue outlives a node's restart under an agent the holder keeps (t-17018): each waiting prompt of a person's is in
+  `<data>/transcripts/<agent id>.prompts.json` (the transcripts' folder and rights) before `AgentPromptResult` says `queued`, with the run
+  it is for. The next node queues them again in their order, under their entry ids and before anything sent after the take-up. A prompt is
+  marked there before its line is given to the adapter and leaves the file once its send ended; one found marked is never sent again: its
+  entry stays, no longer queued, with the notice `adapter.prompt_unsure`. One the person drops leaves the file before the command is
+  answered (while the file cannot be removed the command fails and drops nothing). Not kept, so dropped by a restart as before: a prompt
+  that holds one of the node's secret values (or any while those cannot all be read), a task's prompt (its card goes back), any prompt of a
+  node that keeps no conversation (`chat.history_max_bytes` 0), and one whose image is gone. An agent whose process ended gets none of
+  them. A prompt that would wait is at most 64 KiB
   (`protocol.invalid_message`, `field` `text`); one sent at once is not bounded here. The turn is an explicit state, `Idle` or
   `Busy`: a sent prompt makes it busy; the adapter's `working` or `blocked` marks the turn as running; its `idle` ends the turn only
   after that (a stray or repeated `idle` ends nothing and never sends a prompt into a running turn), or, for an adapter that never
