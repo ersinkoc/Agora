@@ -86,6 +86,12 @@ it('a page that takes the place of the page whose title has the focus gives its 
   page('calm', 'Home', []);
   await settle();
   expect(at()).toBe(button('Elsewhere'));
+  // A press on an empty spot takes the focus to nothing.
+  await lastAnswered();
+  act(() => { document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })); at().blur(); });
+  page('calm', 'Home', []);
+  await settle();
+  expect(at()).toBe(document.body);
 });
 
 it('a press out of habit answers nothing, and the card is no stop of its own once left', async () => {

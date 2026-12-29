@@ -68,14 +68,17 @@ export function onRequestRemoval(request: HTMLElement, lost?: HTMLElement) {
 function focusTitle(region: HTMLElement, first: (what: string) => HTMLElement | undefined) {
   let title = first('h1, h2') ?? region;
   focusOn(title);
+  // A press on an empty spot leaves the focus nowhere too: the person moved on.
+  const end = () => { pages.disconnect(); document.removeEventListener('pointerdown', end, true); };
   const pages = new MutationObserver(() => {
     if (title.isConnected && document.activeElement === title) return;
     // Gone with the focus on it; anything else is the person's own move.
-    if (title.isConnected || document.activeElement !== document.body || !region.isConnected) { pages.disconnect(); return; }
+    if (title.isConnected || document.activeElement !== document.body || !region.isConnected) { end(); return; }
     title = first(CARDS) ?? first('h1, h2') ?? region;
     focusOn(title);
   });
   pages.observe(region, { childList: true, subtree: true });
+  document.addEventListener('pointerdown', end, true);
 }
 
 /** Keeps the keyboard's place in a request's card: a control that goes or is switched off while the card stays hands the focus to the
