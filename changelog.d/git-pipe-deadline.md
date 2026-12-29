@@ -1,0 +1,1 @@
+- A Git diff or change count that runs out of time no longer waits for a program Git started to close its output pipe.

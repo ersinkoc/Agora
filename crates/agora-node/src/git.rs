@@ -1159,13 +1159,20 @@ impl GitCommand {
     }
 
     fn spawn_piped(&mut self) -> Result<std::process::Child, GitError> {
+        self.spawn_reader(None).map(|(child, _)| child)
+    }
+
+    fn spawn_reader(
+        &mut self,
+        until: Option<std::time::Instant>,
+    ) -> Result<(std::process::Child, Option<agora_platform::ChildTree>), GitError> {
         self.verify()?;
         #[cfg(test)]
         GIT_STARTS.with(|n| n.set(n.get() + 1));
         self.command
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
+            .stderr(std::process::Stdio::null());
+        agora_platform::spawn_git_reader(&mut self.command, until.is_some())
             .map_err(|error| not_run(&error))
     }
 
@@ -1282,8 +1289,8 @@ fn run_until(
         return run(command, args).map(Some);
     }
     let index = diff_index::begin(&mut command, args, until)?;
-    let mut child = command.args(args).spawn_piped()?;
-    let (out, timed_out) = read_capped(&mut child, u64::MAX, until);
+    let (mut child, tree) = command.args(args).spawn_reader(until)?;
+    let (out, timed_out) = read_capped(&mut child, tree.as_ref(), u64::MAX, until);
     let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
     command.verify()?;
     if !timed_out && status.success() {
@@ -2462,8 +2469,8 @@ fn held_look_unchecked(
         ".",
     ];
     let mut status = command();
-    let mut child = status.args(args).spawn_piped()?;
-    let (listed, timed_out) = read_capped(&mut child, MAX_HELD_READ, Some(until));
+    let (mut child, tree) = status.args(args).spawn_reader(Some(until))?;
+    let (listed, timed_out) = read_capped(&mut child, tree.as_ref(), MAX_HELD_READ, Some(until));
     let cut = timed_out || listed.len() as u64 >= MAX_HELD_READ;
     if cut {
         let _ = child.kill();
@@ -2547,13 +2554,13 @@ const MAX_DIFF_READ: u64 = 1024 * 1024;
 /// the same bound (t-5165).
 pub(crate) const WINDOW_GIT_TIME: std::time::Duration = std::time::Duration::from_secs(25);
 
-/// Reads at most `cap` bytes of `child`'s output, until `until` when one is given: then git is stopped (it is killed; the caller
-/// reaps it). Returns the bytes and whether the time cut them.
-///
-/// Killing git alone ends its output: the diffs run here start no program of their own ([`HARDENED`] switches off the external
-/// diff, textconv, fsmonitor and hooks, filter drivers are blanked, and a pipe has no pager), so nothing else holds the pipe open.
+/// Read at most `cap` bytes. On Unix killing Git alone ends its output: `HARDENED` disables external
+/// diff, textconv, fsmonitor and hooks, filter drivers are blanked, and a pipe has no pager.
+/// Git for Windows can start the real Git with the same output pipe even with all those helpers
+/// disabled. At the deadline end its job before joining the reader.
 fn read_capped(
     child: &mut std::process::Child,
+    tree: Option<&agora_platform::ChildTree>,
     cap: u64,
     until: Option<std::time::Instant>,
 ) -> (Vec<u8>, bool) {
@@ -2579,6 +2586,9 @@ fn read_capped(
         .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
         .is_err();
     if timed_out {
+        if let Some(tree) = tree {
+            tree.end();
+        }
         let _ = child.kill();
     }
     (reader.join().unwrap_or_default(), timed_out)
@@ -2588,10 +2598,11 @@ fn read_capped(
 /// output, and waits for it: the output, whether the time cut it, and how the process ended.
 fn finish_capped(
     child: &mut std::process::Child,
+    tree: Option<&agora_platform::ChildTree>,
     cap: u64,
     until: Option<std::time::Instant>,
 ) -> Result<(Vec<u8>, bool, std::process::ExitStatus), GitError> {
-    let (buf, timed_out) = read_capped(child, cap, until);
+    let (buf, timed_out) = read_capped(child, tree, cap, until);
     // Past the cap git may still be writing, and past the time it is not waited for: killing it is how it stops. A git that ended
     // its output on its own is waited for instead, so its status says whether it worked. It closes its output before its exit
     // handlers run, and a kill landing in between read as a failure (t-5542).
@@ -2627,8 +2638,8 @@ fn capped_until(
     until: Option<std::time::Instant>,
 ) -> Result<(String, bool), GitError> {
     let index = diff_index::begin(&mut command, args, until)?;
-    let mut child = command.args(args).spawn_piped()?;
-    let (buf, timed_out, status) = finish_capped(&mut child, cap, until)?;
+    let (mut child, tree) = command.args(args).spawn_reader(until)?;
+    let (buf, timed_out, status) = finish_capped(&mut child, tree.as_ref(), cap, until)?;
     command.verify()?;
     if !timed_out && (buf.len() as u64) < cap && status.success() {
         if let Some(index) = index {
@@ -2678,8 +2689,8 @@ fn git_capped_bytes_until(
 ) -> Result<(Vec<u8>, bool), GitError> {
     let mut command = hardened(dir);
     let index = diff_index::begin(&mut command, args, until)?;
-    let mut child = command.args(args).spawn_piped()?;
-    let (buf, timed_out) = read_capped(&mut child, cap, until);
+    let (mut child, tree) = command.args(args).spawn_reader(until)?;
+    let (buf, timed_out) = read_capped(&mut child, tree.as_ref(), cap, until);
     // Stopped only when the cap or the time cut its output: a git that ended its output on its own is waited for, so its status says
     // whether it worked (a kill landing first would read as a failure).
     let cut = timed_out || buf.len() as u64 >= cap;
@@ -4295,6 +4306,32 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         assert!(parse_raw_numstat(whole_fields(&out[..cut], true))
             .iter()
             .all(|file| file.line_counts.is_none()));
+    }
+
+    /// Git for Windows can start the real git as a child. Force a second writer on every installation:
+    /// the alias shell inherits stdout and holds it for six seconds even if the git we started is killed.
+    #[cfg(windows)]
+    #[test]
+    fn a_git_deadline_ends_the_program_holding_its_output() {
+        use std::time::{Duration, Instant};
+        let r = Repo::new(None);
+        let command = hardened(&r.dir);
+        let started = Instant::now();
+        let (out, cut) = capped_until(
+            command,
+            &[
+                "-c",
+                "alias.pipehold=!echo ready; sleep 6; echo late",
+                "pipehold",
+            ],
+            1024,
+            Some(started + Duration::from_secs(2)),
+        )
+        .expect("alias");
+        let took = started.elapsed();
+        assert!(cut, "not cut in {took:?}: {out:?}");
+        assert!(took < Duration::from_secs(5), "waited {took:?}: {out:?}");
+        assert_eq!(out.trim(), "ready");
     }
 
     // NTFS allocates the full length unless the file is marked sparse first. Never grow the
@@ -6049,7 +6086,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .expect("sh");
-            finish_capped(&mut child, cap, until).expect("finish")
+            finish_capped(&mut child, None, cap, until).expect("finish")
         };
         // Control: a process still writing at the cap is stopped there, without waiting for it to end on its own.
         let at = std::time::Instant::now();

@@ -5548,6 +5548,20 @@ pub fn git_command() -> std::process::Command {
     cmd
 }
 
+/// Git for Windows can forward a command to another executable that inherits the output pipe.
+/// Keep the returned job through the wait: on timeout end it before joining the reader, and on
+/// a byte cap dropping it ends any remaining writers. Keep Unix terminal process groups unchanged.
+pub fn spawn_git_reader(
+    cmd: &mut std::process::Command,
+    timed: bool,
+) -> io::Result<(std::process::Child, Option<ChildTree>)> {
+    if cfg!(windows) && timed {
+        spawn_bounded_child(cmd).map(|(child, tree)| (child, Some(tree)))
+    } else {
+        cmd.spawn().map(|child| (child, None))
+    }
+}
+
 /// Whether `git` on the `PATH` is only Apple's stand-in for tools that are not installed (see [`git_command`]). Never elsewhere.
 pub fn git_is_stand_in() -> bool {
     #[cfg(target_os = "macos")]
