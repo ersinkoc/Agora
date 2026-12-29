@@ -192,6 +192,14 @@ the confirmation names the next action and step number. It warns of possible rea
 this card before the next take. A message alone leaves the task in its destination column, so the question names both the
 column and the message. Without a return route the usual destination question stays.
 
+On a shared board, when a person takes a claimed card back, marks it done or sends it to Review while the agent’s machine is
+offline, the hub saves a notice with the change. It keeps the latest 64 notices per machine, dropping the oldest first. On
+reconnection it checks ownership again before each attempt, including for archived cards. A card the agent holds again gets
+no notice. If the machine refuses a notice, the hub retries for ten minutes on that connection. It keeps an undelivered
+notice for the next connection. The hub retires a
+delivered notice when the machine confirms receipt. If the connection or hub fails between delivery and recording that
+confirmation, the same notice can arrive again. Forgetting the machine clears its pending notices.
+
 While the hub is unreachable the side panel says so and keeps the last known review count without a decision link.
 Once connected it uses the current reports again.
 

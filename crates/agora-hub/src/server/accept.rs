@@ -709,6 +709,7 @@ pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
                 driven.flows_slept(parted);
             }
             driven.drive_shared_flows(now_ms());
+            driven.tick_take_backs(now_ms());
             // ADR-0191 (t-11005): a check no run waits on any more is ended on its machine.
             driven.end_unwaited_checks(now_ms());
         })

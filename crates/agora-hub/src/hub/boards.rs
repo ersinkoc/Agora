@@ -411,6 +411,10 @@ impl Hub {
             _ => None,
         };
         // ADR-0163 Amendment A: the reason of a Mark done or Send to review goes into its history row.
+        let finish_revision = match &edit {
+            Edit::Finish(finish) => finish.claim_revision,
+            _ => 0,
+        };
         let finish_reason = match &edit {
             Edit::Finish(finish) => finish.reason.clone(),
             _ => String::new(),
@@ -433,6 +437,7 @@ impl Hub {
             Some((prior, dispatch_ref, holder)) => (Some(prior), Some(dispatch_ref), Some(holder)),
             None => (None, None, None),
         };
+        let mut queued = false;
         let result = self
             .boards
             .edit_board(&g.view, &project, actor, edit, now_ms)
@@ -474,10 +479,21 @@ impl Hub {
                     ));
                 }
                 // ADR-0208: in the card's own transaction, so neither is ever there without the other.
-                let made: Vec<(String, Vec<u8>)> = made_at
+                let mut made: Vec<(String, Vec<u8>)> = made_at
                     .iter()
                     .map(|at| (at.clone(), super::board_keys::record(now_ms, &id)))
                     .collect();
+                if let Some(holder) = &released_holder {
+                    if let Some(setting) = self
+                        .take_back_setting(holder, &project, &id, finish_revision)
+                        .map_err(|_| {
+                            Error::new(ErrorCode::Internal).with("incident_id", "board.store")
+                        })?
+                    {
+                        made.push(setting);
+                        queued = true;
+                    }
+                }
                 self.store_board(
                     &mut g,
                     &project,
@@ -492,8 +508,9 @@ impl Hub {
         if result.is_err() {
             self.boards.restore(&project, before);
         }
-        if let (Ok(task_id), Some(holder)) = (&result, &released_holder) {
-            super::task_transfer::tell_holder_taken_back(self.router(), holder, task_id);
+        if let (Ok(task_id), Some(holder), false) = (&result, &released_holder, queued) {
+            let _reply =
+                super::task_transfer::tell_holder_taken_back(self.router(), holder, task_id);
         }
         drop(g);
         if made_at.is_some() && result.is_ok() {

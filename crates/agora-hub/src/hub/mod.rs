@@ -48,6 +48,7 @@ pub(crate) use leader_transfer::moved_answer as leader_transfer_answer;
 mod project_quota;
 mod quota_view;
 mod stream;
+mod take_backs;
 mod task_checkpoint;
 mod task_give;
 mod task_history;
@@ -305,6 +306,7 @@ struct Inner {
     local_board_adopted_at: Arc<std::sync::atomic::AtomicU64>,
     // Snapshot views never hold history rows. TaskRead reads this projection under the hub lock.
     task_history: task_history::History,
+    take_backs: take_backs::Pending,
     pos: u64,
     hub_seq: u64,
     handoffs: crate::handoff::Queue,
@@ -1257,6 +1259,7 @@ impl Hub {
                 activity_bell,
                 local_board_adopted_at,
                 task_history,
+                take_backs: Default::default(),
                 pos,
                 hub_seq,
                 handoffs,

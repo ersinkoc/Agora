@@ -219,6 +219,9 @@ impl Hub {
             &owner,
             "",
         );
+        let owed = self
+            .take_back_setting(&owner, &project, &request.task_id, request.claim_revision)
+            .map_err(|_| board_error())?;
         let result = self.release_shared_claim(
             &mut g,
             &project,
@@ -227,11 +230,15 @@ impl Hub {
             &owner,
             request.claim_revision,
             entry,
-            &[],
+            owed.as_slice(),
             now_ms,
         );
-        if result.is_ok() {
-            super::task_transfer::tell_holder_taken_back(self.router(), &owner, &request.task_id);
+        if result.is_ok() && owed.is_none() {
+            let _reply = super::task_transfer::tell_holder_taken_back(
+                self.router(),
+                &owner,
+                &request.task_id,
+            );
         }
         drop(g);
         result
@@ -560,7 +567,10 @@ mod tests {
     use serde_json::json;
 
     fn board() -> Hub {
-        let store = SqliteStore::open_in_memory().unwrap();
+        board_using(SqliteStore::open_in_memory().unwrap())
+    }
+
+    fn board_using(store: SqliteStore) -> Hub {
         for (node, run) in [("alpha", 1), ("beta", 2)] {
             let bodies = [
                 Body::CheckoutDiscovered(CheckoutDiscovered {
@@ -1129,6 +1139,446 @@ mod tests {
             crate::server::snapshot_of(&rebuilt, pos).tasks,
             crate::server::snapshot_of(&view, now).tasks
         );
+    }
+
+    fn offline_take(hub: &Hub) -> TaskTakeBack {
+        let task = hub
+            .board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(Edit::Create(BoardTaskCreate {
+                        title: "offline".into(),
+                        ..Default::default()
+                    })),
+                },
+                23,
+            )
+            .unwrap();
+        ok(call(
+            hub,
+            "alpha",
+            "task_claim",
+            json!({"task_id":task}),
+            vec![],
+        ));
+        TaskTakeBack {
+            project_id: "p".into(),
+            task_id: task.clone(),
+            claim_revision: hub.view().0.tasks[&format!("p/{task}")]
+                .board_revision
+                .unwrap(),
+            local_board_node_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn offline_holder_corrupt_setting_does_not_block_the_person() {
+        let hub = board();
+        hub.store()
+            .set_setting("board-take-back.alpha", b"broken")
+            .unwrap();
+        let take = offline_take(&hub);
+        hub.task_take_back("owner", &take, 30).unwrap();
+        let (_link, mut rx, _) = hub.node_link_opened("alpha", vec![], 40).unwrap();
+        let Ok(crate::router::ToNode::Command { request, .. }) = rx.try_recv() else {
+            panic!("replacement notice missing")
+        };
+        let Some(v1::command_request::Command::MeshPost(post)) = request.command else {
+            panic!("expected notice")
+        };
+        assert_eq!(post.refs, [take.task_id]);
+    }
+
+    #[test]
+    fn offline_holder_refusals_stop_for_this_link_but_not_the_next() {
+        let hub = board();
+        let take = offline_take(&hub);
+        hub.task_take_back("owner", &take, 30).unwrap();
+        let (link, mut rx, generation) = hub.node_link_opened("alpha", vec![], 40).unwrap();
+        for n in 0..25 {
+            let at = 40 + n * 30_000;
+            hub.tick_take_backs(at);
+            if n >= 20 {
+                assert!(rx.try_recv().is_err(), "still retrying at {at}");
+                continue;
+            }
+            let Ok(crate::router::ToNode::Command { reply, .. }) = rx.try_recv() else {
+                panic!("no attempt at {at}")
+            };
+            let code = if n == 0 {
+                ErrorCode::MeshRecipientUnknown
+            } else {
+                ErrorCode::MeshInboxFull
+            };
+            reply
+                .send(v1::CommandResponse {
+                    result: Some(v1::command_response::Result::Err(
+                        Error::new(code).to_info(),
+                    )),
+                    ..Default::default()
+                })
+                .unwrap();
+            hub.tick_take_backs(at + 1);
+            assert!(rx.try_recv().is_err());
+        }
+        assert!(hub
+            .store()
+            .setting("board-take-back.alpha")
+            .unwrap()
+            .is_some());
+        hub.node_link_closed(link, generation, false, 800_000, 800_001);
+        let (_link, mut again, _) = hub.node_link_opened("alpha", vec![], 800_002).unwrap();
+        assert!(matches!(
+            again.try_recv(),
+            Ok(crate::router::ToNode::Command { .. })
+        ));
+    }
+
+    #[test]
+    fn offline_holder_still_hears_about_a_finished_card_after_archive() {
+        let hub = board();
+        let take = offline_take(&hub);
+        let edit = |edit, now| {
+            hub.board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(edit),
+                },
+                now,
+            )
+            .unwrap()
+        };
+        edit(
+            Edit::Finish(v1::BoardTaskFinish {
+                task_id: take.task_id.clone(),
+                claim_revision: take.claim_revision,
+                target: v1::TaskFinishTarget::Done as i32,
+                ..Default::default()
+            }),
+            30,
+        );
+        edit(
+            Edit::Archive(v1::BoardTaskArchive {
+                task_id: take.task_id.clone(),
+                archived: true,
+            }),
+            31,
+        );
+        assert!(hub
+            .view()
+            .0
+            .archived_tasks
+            .contains_key(&format!("p/{}", take.task_id)));
+        let (_link, mut rx, _) = hub.node_link_opened("alpha", vec![], 40).unwrap();
+        let Ok(crate::router::ToNode::Command { request, .. }) = rx.try_recv() else {
+            panic!("archived notice missing")
+        };
+        let Some(v1::command_request::Command::MeshPost(post)) = request.command else {
+            panic!("expected notice")
+        };
+        assert_eq!(post.refs, [take.task_id]);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn offline_holder_failed_retirement_backs_off_without_resending() {
+        let hub = board();
+        let take = offline_take(&hub);
+        hub.task_take_back("owner", &take, 30).unwrap();
+        let (_link, mut rx, _) = hub.node_link_opened("alpha", vec![], 40).unwrap();
+        let Ok(crate::router::ToNode::Command { reply, .. }) = rx.try_recv() else {
+            panic!("no notice")
+        };
+        hub.store().lock().unwrap().execute_batch(
+            "CREATE TRIGGER refuse_retire BEFORE DELETE ON settings WHEN OLD.key = 'board-take-back.alpha' BEGIN SELECT RAISE(ABORT, 'disk'); END;"
+        ).unwrap();
+        reply
+            .send(v1::CommandResponse {
+                result: Some(v1::command_response::Result::Ok(v1::CommandOk::default())),
+                ..Default::default()
+            })
+            .unwrap();
+        hub.tick_take_backs(100);
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER refuse_retire")
+            .unwrap();
+        hub.tick_take_backs(30_099);
+        assert!(
+            hub.store()
+                .setting("board-take-back.alpha")
+                .unwrap()
+                .is_some(),
+            "retried before 30s"
+        );
+        hub.tick_take_backs(30_100);
+        assert!(hub
+            .store()
+            .setting("board-take-back.alpha")
+            .unwrap()
+            .is_none());
+        assert!(rx.try_recv().is_err());
+    }
+
+    // t-17328: the original registration ends before the person's action. A
+    // fresh link must get the same fixed notice that an online holder gets.
+    #[test]
+    fn offline_holder_hears_the_persons_action_on_reconnect() {
+        use agora_protocol::v1::{
+            command_request::Command as Cmd, BoardTaskFinish, TaskFinishTarget,
+        };
+        let hub = board();
+        hub.task_review_set(
+            &v1::TaskReviewSet {
+                project_id: "p".into(),
+                enabled: true,
+            },
+            21,
+        )
+        .unwrap();
+        let (old, _commands, generation) = hub.node_link_opened("alpha", vec![], 22).unwrap();
+        let mut tasks = Vec::new();
+        for title in ["Take back", "Mark done", "Send to review"] {
+            let task = hub
+                .board_edit(
+                    "owner",
+                    BoardEdit {
+                        project_id: "p".into(),
+                        edit: Some(Edit::Create(BoardTaskCreate {
+                            title: title.into(),
+                            ..Default::default()
+                        })),
+                    },
+                    23,
+                )
+                .unwrap();
+            ok(call(
+                &hub,
+                "alpha",
+                "task_claim",
+                json!({"task_id": task}),
+                vec![],
+            ));
+            let revision = hub
+                .task_read(
+                    &v1::TaskRead {
+                        project_id: "p".into(),
+                        task_id: task.clone(),
+                    },
+                    None,
+                    26,
+                )
+                .unwrap()
+                .claim_revision;
+            tasks.push((task, revision));
+        }
+        hub.node_link_closed(old, generation, false, 27, 28);
+        assert!(!hub.router().is_connected("alpha"));
+        for (i, (task, revision)) in tasks.iter().enumerate() {
+            if i == 0 {
+                let take = TaskTakeBack {
+                    project_id: "p".into(),
+                    task_id: task.clone(),
+                    claim_revision: *revision,
+                    local_board_node_id: String::new(),
+                };
+                hub.task_take_back("owner", &take, 29).unwrap();
+                assert!(hub.task_take_back("owner", &take, 30).is_err());
+            } else {
+                let target = if i == 1 {
+                    TaskFinishTarget::Done
+                } else {
+                    TaskFinishTarget::Review
+                };
+                hub.board_edit(
+                    "owner",
+                    BoardEdit {
+                        project_id: "p".into(),
+                        edit: Some(Edit::Finish(BoardTaskFinish {
+                            task_id: task.clone(),
+                            claim_revision: *revision,
+                            target: target as i32,
+                            ..Default::default()
+                        })),
+                    },
+                    31 + i as u64,
+                )
+                .unwrap();
+            }
+        }
+        let (_link, mut rx, _) = hub.node_link_opened("alpha", vec![], 40).unwrap();
+        let mut seen = Vec::new();
+        while let Ok(crate::router::ToNode::Command { request, .. }) = rx.try_recv() {
+            if let Some(Cmd::MeshPost(post)) = request.command {
+                assert_eq!(post.origin, crate::ca::RESERVED_HUB_ID);
+                assert_eq!(post.from_agent, "board");
+                assert_eq!(post.to, "a");
+                assert_eq!(post.refs.len(), 1);
+                assert_eq!(
+                    post.body,
+                    agora_mesh::broker::task_taken_back_body(&post.refs[0])
+                );
+                seen.push(post.refs[0].clone());
+            }
+        }
+        assert_eq!(
+            seen,
+            tasks.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn offline_holder_ack_survives_reconnect_and_a_hub_restart() {
+        let path = std::env::temp_dir().join(format!(
+            "agora-take-back-{}-{}.db",
+            std::process::id(),
+            crate::server::now_ms()
+        ));
+        let hub = board_using(SqliteStore::open(&path).unwrap());
+        let task = hub
+            .board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(Edit::Create(BoardTaskCreate {
+                        title: "offline".into(),
+                        ..Default::default()
+                    })),
+                },
+                23,
+            )
+            .unwrap();
+        ok(call(
+            &hub,
+            "alpha",
+            "task_claim",
+            json!({"task_id":task}),
+            vec![],
+        ));
+        let take = TaskTakeBack {
+            project_id: "p".into(),
+            task_id: task.clone(),
+            claim_revision: hub.view().0.tasks[&format!("p/{task}")]
+                .board_revision
+                .unwrap(),
+            local_board_node_id: String::new(),
+        };
+        assert!(!hub.router().is_connected("alpha"));
+        // Failure to store the notice must roll back the board edit too.
+        hub.store().lock().unwrap().execute_batch(
+            "CREATE TRIGGER refuse_take BEFORE INSERT ON settings WHEN NEW.key = 'board-take-back.alpha' BEGIN SELECT RAISE(ABORT, 'disk'); END;"
+        ).unwrap();
+        assert!(hub.task_take_back("owner", &take, 30).is_err());
+        assert_eq!(hub.view().0.tasks[&format!("p/{task}")].owner, "alpha/a");
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER refuse_take")
+            .unwrap();
+        hub.task_take_back("owner", &take, 31).unwrap();
+        drop(hub);
+
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let (_other, mut other, _) = hub.node_link_opened("beta", vec![], 40).unwrap();
+        assert!(other.try_recv().is_err());
+        let (link, mut rx, generation) = hub.node_link_opened("alpha", vec![], 41).unwrap();
+        let Some(crate::router::ToNode::Command { reply, .. }) = rx.try_recv().ok() else {
+            panic!("no notice after restart")
+        };
+        assert!(hub
+            .store()
+            .setting("board-take-back.alpha")
+            .unwrap()
+            .is_some());
+        hub.tick_take_backs(42);
+        assert!(rx.try_recv().is_err());
+        reply
+            .send(v1::CommandResponse {
+                result: Some(v1::command_response::Result::Ok(v1::CommandOk::default())),
+                ..Default::default()
+            })
+            .unwrap();
+        hub.node_link_closed(link, generation, false, 43, 44);
+        let (_again, mut second, _) = hub.node_link_opened("alpha", vec![], 45).unwrap();
+        assert!(second.try_recv().is_err());
+        assert!(hub
+            .store()
+            .setting("board-take-back.alpha")
+            .unwrap()
+            .is_none());
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let (_link, mut after, _) = hub.node_link_opened("alpha", vec![], 50).unwrap();
+        assert!(after.try_recv().is_err());
+        drop(hub);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn offline_holder_refusal_retries_unless_the_agent_holds_the_card_again() {
+        let hub = board();
+        let task = hub
+            .board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(Edit::Create(BoardTaskCreate {
+                        title: "reclaim".into(),
+                        ..Default::default()
+                    })),
+                },
+                23,
+            )
+            .unwrap();
+        let claim = || {
+            ok(call(
+                &hub,
+                "alpha",
+                "task_claim",
+                json!({"task_id":task}),
+                vec![],
+            ))
+        };
+        claim();
+        hub.task_take_back(
+            "owner",
+            &TaskTakeBack {
+                project_id: "p".into(),
+                task_id: task.clone(),
+                claim_revision: hub.view().0.tasks[&format!("p/{task}")]
+                    .board_revision
+                    .unwrap(),
+                local_board_node_id: String::new(),
+            },
+            31,
+        )
+        .unwrap();
+        let (_link, mut rx, _) = hub.node_link_opened("alpha", vec![], 40).unwrap();
+        for now in [40, 30_040] {
+            hub.tick_take_backs(now);
+            let Ok(crate::router::ToNode::Command { reply, .. }) = rx.try_recv() else {
+                panic!("notice missing at {now}")
+            };
+            reply
+                .send(v1::CommandResponse {
+                    result: Some(v1::command_response::Result::Err(v1::ErrorInfo::default())),
+                    ..Default::default()
+                })
+                .unwrap();
+            hub.tick_take_backs(now + 1);
+            assert!(rx.try_recv().is_err());
+        }
+        claim();
+        hub.tick_take_backs(60_040);
+        assert!(rx.try_recv().is_err());
+        assert!(hub
+            .store()
+            .setting("board-take-back.alpha")
+            .unwrap()
+            .is_none());
     }
 
     /// t-17159: on a shared board, a person's Take back, Mark done, or Send to review on a claimed card sends one fixed `board`

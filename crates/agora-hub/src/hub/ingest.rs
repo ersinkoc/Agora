@@ -514,6 +514,7 @@ impl Hub {
         .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "node.forget"))?;
         // ADR-0174: nor does it refuse a team any more.
         self.clear_forgotten_refusals(&mut g, node, now_ms);
+        self.forget_take_backs(&mut g, node);
         // #1150: nor are its board notices.
         if let Err(e) = self
             .store
@@ -687,6 +688,7 @@ impl Hub {
             now_ms,
         );
         let (registration, commands) = self.router.register_with_capabilities(node, capabilities);
+        self.replay_take_backs(&mut g, node, now_ms);
         Ok((registration, commands, generation))
     }
 

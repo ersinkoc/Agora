@@ -724,7 +724,7 @@ impl Hub {
 /// The old holder's fixed notice that `task` was handed on, sent from the move's commit: its claim ended there. Best effort, like the
 /// board's notices: a node that is gone does not get its copy.
 pub(super) fn tell_holder(router: &crate::router::Router, holder: &str, task: &str) {
-    tell_holder_with(
+    let _reply = tell_holder_with(
         router,
         holder,
         task,
@@ -733,19 +733,26 @@ pub(super) fn tell_holder(router: &crate::router::Router, holder: &str, task: &s
 }
 
 /// t-17159: the old holder's fixed notice that the project's owner took `task` back (Take back, Mark done, or Send to review).
-pub(super) fn tell_holder_taken_back(router: &crate::router::Router, holder: &str, task: &str) {
+pub(super) fn tell_holder_taken_back(
+    router: &crate::router::Router,
+    holder: &str,
+    task: &str,
+) -> Option<tokio::sync::oneshot::Receiver<v1::CommandResponse>> {
     tell_holder_with(
         router,
         holder,
         task,
         agora_mesh::broker::task_taken_back_body(task),
-    );
+    )
 }
 
-fn tell_holder_with(router: &crate::router::Router, holder: &str, task: &str, body: String) {
-    let Some((node, agent)) = crate::projection::split_key(holder) else {
-        return;
-    };
+fn tell_holder_with(
+    router: &crate::router::Router,
+    holder: &str,
+    task: &str,
+    body: String,
+) -> Option<tokio::sync::oneshot::Receiver<v1::CommandResponse>> {
+    let (node, agent) = crate::projection::split_key(holder)?;
     let post = v1::CommandRequest {
         command: Some(v1::command_request::Command::MeshPost(v1::MeshPost {
             to: agent.to_owned(),
@@ -757,7 +764,7 @@ fn tell_holder_with(router: &crate::router::Router, holder: &str, task: &str, bo
         })),
         ..Default::default()
     };
-    let _ = router.send(node, post);
+    router.send(node, post).ok()
 }
 
 #[cfg(test)]
