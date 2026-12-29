@@ -5956,10 +5956,13 @@ flow-step-wait-reported = Wait until it is reported
 flow-step-wait-given-back = Wait until it is given back
 flow-step-wait-review-decided = Wait until its Review is decided
 flow-step-wait-given-back-sub = if it is given back: { $then }
+flow-step-agent-gave-back = if the agent gives it back: { $then }
 flow-step-wait-timeout = after { $minutes } min: { $then }
+flow-step-wait-timeout-seconds = after { $seconds } s: { $then }
 flow-step-check = Check:
 flow-step-check-root = the project folder
 flow-step-check-sub = in { $dir }, at most { $minutes } min, on the machine of the agent that holds it
+flow-step-check-sub-seconds = in { $dir }, at most { $seconds } s, on the machine of the agent that holds it
 flow-step-check-at-least = passes when the number after “{ $after }” is at least { $bound }
 flow-step-check-at-most = passes when the number after “{ $after }” is at most { $bound }
 flow-step-branch = If the check passed
@@ -5985,8 +5988,8 @@ flow-edge-loop = { $max ->
     [one] at most once
    *[other] at most { $max } times
 }, then { $then }
-flow-edge-exhausted-default = move it to { $column } and tell the leader
-flow-steps-again = Then the next task, from 1
+flow-edge-exhausted-default = set unreported work aside and notify the leader
+flow-steps-again = Then the next task, from { $n }
 flow-steps-here = { $count } here
 flow-run-title = Flow { $flow }, step { $n }: { $step }
 flow-run-title-unknown = Flow { $flow }
@@ -6180,7 +6183,7 @@ flow-part-role = { $role } role
 flow-part-agent = { $agent } only
 flow-part-unbound = Nobody yet
 flow-none-title = No flow yet
-flow-none-line = A flow moves this project’s tasks by itself: it takes the next task, gives it to the developer, runs your check, and hands it on to the reviewer or back with the check’s output.
+flow-none-line = A flow moves tasks through the steps you choose. For example, it can assign a developer, run tests and ask for a review.
 flow-none-owner = Each machine also enables flow work in its policy file (flow = give or flow = give_and_check).
 flow-none-member = Only the project’s owner sets one up. Each machine also enables flow work in its policy file (flow = give or flow = give_and_check).
 flow-set-up-by-you = Set up by you on { $device } at { $time }
@@ -6335,6 +6338,7 @@ flow-sign-machines-none = None
 flow-sign-machine = { $machine } ({ $choice })
 flow-sign-stop-label = Stopping
 flow-sign-stop-line = Stop any time from the board’s flow bar or the Flow page (Stop). Work already given stays with its agents.
+flow-sign-stop-many = Stop any time from the Flow page. Work already given stays with its agents.
 flow-sign-stale = This confirmation has timed out. Review it again before signing.
 flow-sign-go = Sign and start
 flow-setup-start = Start flow
@@ -7053,7 +7057,8 @@ office-plan-view = Plan
 # A report can be available before its flow reaches the person's decision.
 flow-review-not-ready = The flow hasn’t asked for your decision on this report yet.
 flow-review-step = Step { $n }: { $step }.
-flow-review-early = You can accept now, but checks or review may still be pending.
+flow-review-early = Checks or review may still be pending.
+flow-review-return-route = If you return this work, the flow follows its return rule instead of leaving it in Backlog. Next step: { $then }.
 flow-review-ready = The flow is waiting for your review.
 flow-review-unknown = This window does not know which step the flow is at.
 flow-edit-text-required = Edit this flow as text. It is too long to save from the visual editor.
@@ -7084,13 +7089,13 @@ flow-word-not_delivered = Did not reach the agent. Open again.
 flow-word-open = The task was open.
 flow-word-held = An agent has the task.
 flow-word-reported = Reported complete.
-flow-word-given_back = Given back by its agent.
+flow-word-given_back = Given back.
 flow-word-sent_to_review = A person sent this task to Review, so the flow asks no agent about it.
 flow-word-review_withdrawn = A person took over this review, so the flow asks no reviewer.
 flow-word-left = The review was left without an answer.
 flow-word-review_accepted = Accepted.
 flow-word-review_returned = Returned for changes.
-flow-word-gone = The task is gone.
+flow-word-gone = The task left the flow.
 flow-word-next = The flow is done with this task.
 flow-word-returned = Returned for changes; the flow stopped working on this task.
 flow-word-blocked = The flow could not go on.

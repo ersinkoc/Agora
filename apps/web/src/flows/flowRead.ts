@@ -208,6 +208,20 @@ export function takeBackRoute(flow: Flow, stepId: string): { index: number; edge
   }
 }
 
+// Same breadth-first decision as flow_run::next_decision. A Return can arrive before the Ask.
+export function reviewReturnRoute(flow: Flow, stepId: string): { index: number; edge: FlowEdge } | undefined {
+  const pending = new Set([flow.steps.findIndex((step) => step.id === stepId)]);
+  for (const index of pending) {
+    const step = flow.steps[index];
+    if (!step || step.kind === 'take') continue;
+    if ((step.kind === 'ask' && step.on === 'review') || (step.kind === 'wait' && step.on === 'review_decided')) {
+      const edge = step.kind === 'ask' ? step.returned : step.next;
+      return edge && actsOnCard(flow, edge.to) ? { index, edge } : undefined;
+    }
+    for (const [, edge] of edgesOf(step)) pending.add(edge.to);
+  }
+}
+
 // A message alone leaves the card in the chosen column. A later take starts a different run.
 function actsOnCard(flow: Flow, from: number): boolean {
   const pending = new Set([from]);

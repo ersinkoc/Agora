@@ -25,6 +25,21 @@ describe('FlowSteps (t-6005)', () => {
     }
   });
 
+  it('closes on the actual take and keeps the last step’s other route visible', () => {
+    const host = document.createElement('div'), root = createRoot(host);
+    const flow = structuredClone(LEAD_DEV_REVIEW);
+    flow.steps[5] = { id: 'more', kind: 'take', column: 'todo', next: { to: 6 } };
+    const last = flow.steps.at(-1)!;
+    if (last.kind !== 'message') throw new Error('message');
+    last.next.to = 5;
+    act(() => root.render(<FlowSteps flow={flow} />));
+    expect(host.textContent).toContain('Then the next task, from 6');
+    last.next.to = 1;
+    act(() => root.render(<FlowSteps flow={flow} />));
+    expect(host.textContent).toContain('then back to 2');
+    act(() => root.unmount());
+  });
+
   it('draws every step numbered, the branch’s arms, how many tasks are at a step and the loop back to the start', () => {
     const host = document.createElement('div');
     act(() => createRoot(host).render(<FlowSteps flow={LEAD_DEV_REVIEW} bindings={LEAD_DEV_REVIEW_BINDINGS} here={new Map([['tests', 2]])} />));

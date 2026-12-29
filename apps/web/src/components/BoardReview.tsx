@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type ContextType, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ContextType, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { agora } from '../gen/agora.js';
 import { t } from '../i18n';
+import { ATTENTION_DWELL_MS } from '../net/attention';
 import { visible, type TaskReviewModel } from '../net/view';
 import { TaskRefText } from './TaskRef';
 import { taskNumberOf } from './TaskNumber';
@@ -58,7 +59,19 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   const [first, setFirst] = useState<string>();
   const waitsId = useId();
   const flowId = useId();
-  const flowNotice = useFlowReview(flowKey, flowRun);
+  const returnId = useId();
+  const { notice: flowNotice, onReturn } = useFlowReview(flowKey, flowRun, !!review.byPerson, !!report && review.state === 'pending');
+  // Late flow details can move both buttons under a finger. Only pause an already open report.
+  const openReport = useRef<Report | undefined>(undefined);
+  const [settling, setSettling] = useState(false);
+  useLayoutEffect(() => {
+    const changed = !!report && openReport.current === report;
+    openReport.current = report;
+    setSettling(changed);
+    if (!changed) return;
+    const timer = setTimeout(() => setSettling(false), ATTENTION_DWELL_MS);
+    return () => clearTimeout(timer);
+  }, [report, flowNotice, onReturn]);
   useEffect(() => {
     setFirst(undefined);
     if (!waits || !blockedBy) return;
@@ -112,7 +125,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   }
 
   async function decide(decision: Decision) {
-    if (!api || !mayDecide || !report || busyRef.current || submitted || awaitingGrant || review.state !== 'pending') return;
+    if (!api || !mayDecide || !report || settling || busyRef.current || submitted || awaitingGrant || review.state !== 'pending') return;
     if (waits && decision === agora.v1.TaskReviewDecision.TASK_REVIEW_DECISION_ACCEPT) return;
     const gen = ++reqGen.current;
     busyRef.current = true;
@@ -139,6 +152,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   const noRepeat = (event: ReactKeyboardEvent<HTMLButtonElement>) => { if (event.repeat) event.preventDefault(); };
   return <div className={`grid min-w-0 gap-1.5 text-sm ${inline ? '' : 'border-t border-line pt-1.5'}`}>
     {review.state === 'pending' && flowNotice && <p id={flowId} className="m-0 text-caption text-muted" data-review-flow="">{flowNotice}</p>}
+    {report && mayDecide && review.state === 'pending' && onReturn && <p id={returnId} data-review-return-route="" className="m-0 text-caption text-muted wrap-anywhere">{onReturn}</p>}
     {/* ADR-0195: said before the report is read too, so the person knows which task comes first. */}
     {mayDecide && review.state === 'pending' && waits && <p id={waitsId} className="m-0 text-caption text-muted" data-review-waits="">
       {first && taskNumberOf(first)
@@ -157,10 +171,10 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
         })}
       </ul>}
       {mayDecide && review.state === 'pending' && <div className="flex flex-wrap gap-1">
-        <button ref={returnButton} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
+        <button ref={returnButton} aria-disabled={settling || undefined} aria-describedby={onReturn ? returnId : undefined} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_RETURN)}>{t('board-review-return')}</button>
         <button ref={acceptButton} type="button" className="kit-btn kit-btn--primary min-h-11"
-          onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant} aria-disabled={waits || undefined} aria-describedby={[waits ? waitsId : '', flowNotice ? flowId : ''].filter(Boolean).join(' ') || undefined}
+          onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant} aria-disabled={settling || waits || undefined} aria-describedby={[waits ? waitsId : '', flowNotice ? flowId : ''].filter(Boolean).join(' ') || undefined}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_ACCEPT)}>{t('board-review-accept')}</button>
       </div>}
     </>}

@@ -172,6 +172,11 @@ Owner only, with this device's key; a wide dialog.
   On a touch window up to 36rem high, as with the phone's keyboard open, the footer scrolls with the steps instead of staying at the
   bottom, so it does not cover the field one types in (t-17060).
 
+A wait or check that is not a whole number of minutes shows its exact seconds. The loop line names the Take the edge leads to.
+When several flows will run, the confirmation points to the Flow page to stop one. After the report opens, a Return that can
+give or move the card before the next Take names its next action beside the decision. A report the person sent to Review does
+not suggest a check is still due.
+
 ## Stop (frame 5)
 
 **Stop flow** asks once: "No new step starts. Tasks already given stay with their agents, and a check that is running is ended."

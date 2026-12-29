@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import { commandLine, edgePhrase, flowOverlap, isBackEdge, loopPhrase, runPhrase, slotWord, stepSentence, type Flow } from './flow';
 import { readFlow } from './flowRead';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
@@ -8,16 +8,31 @@ import { LEAD_DEV_REVIEW as F, LEAD_DEV_REVIEW_BINDINGS as B } from './flowDemo'
 afterEach(() => { setLanguage('en'); });
 
 describe('a flow in words (t-6005)', () => {
+  it.each(['en', 'tr'])('uses exact time, a sample rather than a fixed route, and neutral history in %s', (lang) => {
+    setLanguage(lang);
+    const short = structuredClone(F);
+    short.steps[2] = { id: 'w', kind: 'wait', on: 'reported', seconds: 61, next: { to: 3 }, timeout: { to: 0 } };
+    expect(stepSentence(short, 2).sub).toContain(lang === 'tr' ? '61 sn' : '61 s');
+    expect(stepSentence(short, 2).sub).toContain(lang === 'tr' ? 'lidere bildir' : 'notify the leader');
+    const check = short.steps[3]!;
+    if (check.kind !== 'check') throw new Error('check');
+    check.timeoutS = 1;
+    expect(stepSentence(short, 3).sub).toContain(lang === 'tr' ? '1 sn' : '1 s');
+    expect(t('flow-none-line')).toContain(lang === 'tr' ? 'Örneğin' : 'For example');
+    expect(t('flow-word-given_back')).toBe(lang === 'tr' ? 'Geri verildi.' : 'Given back.');
+    expect(t('flow-word-gone')).toBe(lang === 'tr' ? 'Kart akıştan çıktı.' : 'The task left the flow.');
+  });
+
   it('says each step of the template as a sentence, with slots as plain words', () => {
     expect(stepSentence(F, 0, B)).toMatchObject({ text: 'Take the next task labelled “flow” from To do', sub: 'by the board’s order' });
     expect(stepSentence(F, 1, B).text).toBe('Give it to Developer');
-    expect(stepSentence(F, 2, B)).toMatchObject({ text: 'Wait until it is reported', sub: 'if it is given back: move it to Blocked and tell the leader' });
+    expect(stepSentence(F, 2, B)).toMatchObject({ text: 'Wait until it is reported', sub: 'if the agent gives it back: set unreported work aside and notify the leader' });
     expect(stepSentence(F, 3, B)).toMatchObject({ text: 'Check:', code: 'cargo test', sub: 'in the project folder, at most 10 min, on the machine of the agent that holds it' });
     expect(stepSentence(F, 4, B).arms).toEqual({
       passed: 'go on to 6',
       failed: 'back to 2 with “The tests failed. Their output is below.” and the check’s output',
       passedLoop: undefined,
-      failedLoop: 'at most 3 times, then move it to Blocked and tell the leader',
+      failedLoop: 'at most 3 times, then set unreported work aside and notify the leader',
     });
     expect(stepSentence(F, 5, B)).toMatchObject({ text: 'Give it to Reviewer', sub: 'never to an agent that worked on it' });
     expect(stepSentence(F, 7, B)).toMatchObject({ text: 'Wait for your Review decision', sub: 'only you accept or return it; returned: this task leaves the flow' });
@@ -55,7 +70,7 @@ describe('a flow in words (t-6005)', () => {
     ] };
     expect(stepSentence(f, 0).text).toBe('Take the next task labelled “ui” from Blocked');
     expect(stepSentence(f, 1)).toMatchObject({ text: 'Wait until its Review is decided', sub: 'after 60 min: go on to 5 with “Too slow.”' });
-    expect(stepSentence(f, 2)).toMatchObject({ code: 'npm run "cover age"', sub: 'in web, at most 2 min, on the machine of the agent that holds it · passes when the number after “Lines:” is at least 80' });
+    expect(stepSentence(f, 2)).toMatchObject({ code: 'npm run "cover age"', sub: 'in web, at most 90 s, on the machine of the agent that holds it · passes when the number after “Lines:” is at least 80' });
     expect(stepSentence(f, 4)).toMatchObject({ text: 'Move it to Doing', then: 'then go on to 7' });
     expect(stepSentence(f, 5)).toMatchObject({ text: 'Ask you “Ship it?”', sub: 'Go on or Stop; stopped: the next task' });
     expect(stepSentence(f, 6).text).toBe('Tell Dev “Done.”');

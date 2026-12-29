@@ -62,6 +62,8 @@ describe('Set up beside the flows in force (ADR-0169 Amendment D, t-11088 c3)', 
     expect(q('[data-flow-setup-reason]')).toBeNull();
     await act(async () => { q<HTMLButtonElement>('[data-flow-start]')!.click(); await new Promise((r) => setTimeout(r, 15)); });
     expect(q('[data-flow-sign-beside]')?.textContent).toBe('Runs beside lead-dev-review.');
+    expect(q('[data-flow-sign-stop]')?.textContent).toContain('from the Flow page');
+    expect(q('[data-flow-sign-stop]')?.textContent).not.toContain('flow bar');
     await act(async () => { q<HTMLButtonElement>('[data-flow-sign-go]')!.click(); await new Promise((r) => setTimeout(r, 0)); });
     expect(enable.mock.calls[0]![1].replaces).toBe('');
   });

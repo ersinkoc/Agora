@@ -90,10 +90,10 @@ export function edgePhrase(flow: Flow, from: number, edge: FlowEdge): string {
   return s;
 }
 
-/** For a back edge: "at most 3 times, then Blocked and tell the leader". */
+/** For a back edge: "at most 3 times, then set unreported work aside and notify the leader". */
 export function loopPhrase(flow: Flow, from: number, edge: FlowEdge): string | undefined {
   if (!isBackEdge(flow, from, edge)) return undefined;
-  const then = edge.exhausted ? edgePhrase(flow, from, edge.exhausted) : t('flow-edge-exhausted-default', { column: t('board-col-blocked') });
+  const then = edge.exhausted ? edgePhrase(flow, from, edge.exhausted) : t('flow-edge-exhausted-default');
   return t('flow-edge-loop', { max: loopMax(edge), then });
 }
 
@@ -127,13 +127,18 @@ export function stepSentence(flow: Flow, index: number, bindings: readonly FlowB
     }
     case 'wait': {
       const subs: string[] = [];
-      if (step.on === 'reported') subs.push(t('flow-step-wait-given-back-sub', { then: step.givenBack ? edgePhrase(flow, index, step.givenBack) : t('flow-edge-exhausted-default', { column: t('board-col-blocked') }) }));
-      if (step.seconds !== undefined && step.timeout) subs.push(t('flow-step-wait-timeout', { minutes: Math.max(1, Math.round(step.seconds / 60)), then: edgePhrase(flow, index, step.timeout) }));
+      if (step.on === 'reported') subs.push(t(step.givenBack ? 'flow-step-wait-given-back-sub' : 'flow-step-agent-gave-back', { then: step.givenBack ? edgePhrase(flow, index, step.givenBack) : t('flow-edge-exhausted-default') }));
+      if (step.seconds !== undefined && step.timeout) {
+        const then = edgePhrase(flow, index, step.timeout);
+        subs.push(step.seconds % 60 === 0 ? t('flow-step-wait-timeout', { minutes: step.seconds / 60, then })
+          : t('flow-step-wait-timeout-seconds', { seconds: step.seconds, then }));
+      }
       return { text: t(`flow-step-wait-${step.on.replace('_', '-')}`), sub: subs.join(' · ') || undefined, then: then(step.next) };
     }
     case 'check': {
       const where = step.dir === '.' ? t('flow-step-check-root') : visible(step.dir);
-      const parts = [t('flow-step-check-sub', { dir: where, minutes: Math.max(1, Math.round(step.timeoutS / 60)) })];
+      const parts = [step.timeoutS % 60 === 0 ? t('flow-step-check-sub', { dir: where, minutes: step.timeoutS / 60 })
+        : t('flow-step-check-sub-seconds', { dir: where, seconds: step.timeoutS })];
       if (step.metric) parts.push(t(step.metric.atLeast !== undefined ? 'flow-step-check-at-least' : 'flow-step-check-at-most', { after: step.metric.after, bound: step.metric.atLeast ?? step.metric.atMost ?? 0 }));
       return { text: t('flow-step-check'), code: visible(commandLine(step.argv)), sub: parts.join(' · ') };
     }

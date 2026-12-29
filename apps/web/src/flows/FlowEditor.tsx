@@ -442,7 +442,7 @@ function Way({ flow, index, bindings, path, locked, apply, end }: {
     return `${i + 1} · ${text.length > 48 ? `${text.slice(0, 47)}…` : text}`;
   };
   const none = exhausted || (path === 'given_back' && step.kind === 'wait' && step.on === 'reported')
-    ? t('flow-edge-exhausted-default', { column: column('blocked') })
+    ? t('flow-edge-exhausted-default')
     : path === 'returned' && step.kind === 'ask'
       ? t('flow-edge-run-ends')
       : t('flow-edit-way-none');

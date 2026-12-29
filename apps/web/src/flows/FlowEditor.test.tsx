@@ -219,7 +219,7 @@ describe('the flow editor (t-6175)', () => {
     mount();
     click(q('[data-flow-edit-step="2"]'));
     const givenBackOption = q<HTMLSelectElement>('[data-flow-edit-way="given_back"] [data-flow-edit-goes]')!.options[0]!;
-    expect(givenBackOption.textContent).toBe('move it to Blocked and tell the leader');
+    expect(givenBackOption.textContent).toBe('set unreported work aside and notify the leader');
     const timeoutOption = q<HTMLSelectElement>('[data-flow-edit-way="timeout"] [data-flow-edit-goes]')!.options[0]!;
     expect(timeoutOption.textContent).toBe('Nothing else');
     click(q('[data-flow-edit-step="7"]'));

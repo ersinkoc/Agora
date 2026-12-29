@@ -265,6 +265,7 @@ interface PendingSign {
   /** ADR-0169 Amendment D (t-11088 c3): signed under v2, `''` added beside `beside`, a hash replacing that flow; absent, v1. */
   replaces?: string;
   beside?: string[];
+  multipleAfter?: boolean;
   /** v1 where several flows are in force: every one of them ends. */
   replacesAll?: string[];
 }
@@ -510,7 +511,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       issuedAtMs, expiresAtMs: issuedAtMs + snapHours * HOUR_MS, includeSkipPermissions: snapSkip,
       replacing: snapReplacing,
       ...(changedElsewhere ? { changedElsewhere: true as const } : {}),
-      ...(manyChoice ? { replaces: replaced?.sha ?? '', ...(replaced ? {} : { beside: beside.map((f) => f.name) }) } : {}),
+      ...(manyChoice ? { multipleAfter: beside.length > 0, replaces: replaced?.sha ?? '', ...(replaced ? {} : { beside: beside.map((f) => f.name) }) } : {}),
       ...(replacesAll ? { replacesAll } : {}),
     };
     setPendingSign(snap);
@@ -915,7 +916,7 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, 
                 {t('flow-sign-limits-line', { tasks: limits.tasks, steps: limits.stepsPerTask, checks: limits.checksPerHour })} · {t('flow-sign-until', { time: endTime })}
               </dd>
               <dt>{t('flow-sign-stop-label')}</dt>
-              <dd className="text-caption text-muted" data-flow-sign-stop="">{t('flow-sign-stop-line')}</dd>
+              <dd className="text-caption text-muted" data-flow-sign-stop="">{t(pending.multipleAfter ? 'flow-sign-stop-many' : 'flow-sign-stop-line')}</dd>
             </dl>
             {machineWarnings.map(({ kind, slot, text }) =>
               <p key={slot ?? kind} role="alert" className="flow-replace m-0" data-flow-sign-warn={kind}>

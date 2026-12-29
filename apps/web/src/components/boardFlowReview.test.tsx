@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setLanguage, t } from '../i18n';
+import { ATTENTION_DWELL_MS } from '../net/attention';
 import { fixedFlowSource } from '../flows/flowDemo';
 import { FlowContext } from '../flows/flowSource';
 import type { TaskFlowRun } from '../flows/flow';
@@ -19,18 +20,84 @@ const review = { revision: 1, reportRevision: 43, state: 'pending' as const };
 let root: Root, host: HTMLDivElement;
 afterEach(() => { if (root) act(() => root.unmount()); host?.remove(); setLanguage('en'); });
 const byText = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === text)!;
-async function shown(run: TaskFlowRun, unknown = false, flowSource = source) {
+async function shown(run: TaskFlowRun, unknown = false, flowSource = source, person = false, waits = false) {
   const decide = vi.fn(async (_request: unknown) => {});
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root.render(<FlowContext.Provider value={unknown ? { ...source, flow: () => undefined, flows: () => [] } : flowSource}>
     <BoardReviewContext.Provider value={{ read: async () => ({ summary: 'Developer report' }), decide }}>
-      <BoardReview projectId="p" taskId="t-12" review={review} flowKey="p" flowRun={run} />
+      <BoardReview projectId="p" taskId="t-12" review={person ? { ...review, byPerson: true } : review} waits={waits} flowKey="p" flowRun={run} />
     </BoardReviewContext.Provider>
   </FlowContext.Provider>));
   return decide;
 }
 const runAt = (kind: 'wait' | 'check' | 'ask', state: TaskFlowRun['state'] = 'waiting'): TaskFlowRun => ({
   name: flow.name, sha: flow.sha, stepId: flow.flow!.steps.find((s) => s.kind === kind)!.id, loopCount: 0, state,
+});
+
+it.each(['next', 'message-only', 'unknown'])('only describes a return that can move or reassign this card (%s)', async (mode) => {
+  const steps = structuredClone(flow.flow!);
+  steps.steps[7] = { id: 'review', kind: 'wait', on: 'review_decided', next: { to: mode === 'message-only' ? 8 : 1 } };
+  await shown(runAt('ask'), mode === 'unknown', fixedFlowSource('p', Date.now(), { flow: steps }));
+  await act(async () => byText(t('board-review-read')).click());
+  const route = host.querySelector('[data-review-return-route]');
+  if (mode === 'next') expect(route?.textContent).toContain('Give it to Developer (2)');
+  else expect(route).toBeNull();
+  expect(byText(t('board-review-return'))).toBeTruthy();
+});
+
+it('pauses both decisions if the return route arrives while reading', async () => {
+  const run = runAt('check');
+  const decide = await shown(run, true);
+  await act(async () => byText(t('board-review-read')).click());
+  const back = byText(t('board-review-return')), accept = byText(t('board-review-accept'));
+  const steps = structuredClone(flow.flow!);
+  const ask = steps.steps[7]!;
+  if (ask.kind !== 'ask') throw new Error('review');
+  ask.returned = { to: 1, max: 2 };
+  vi.useFakeTimers();
+  try {
+    act(() => root.render(<FlowContext.Provider value={fixedFlowSource('p', Date.now(), { flow: steps })}>
+      <BoardReviewContext.Provider value={{ read: async () => ({ summary: 'Developer report' }), decide }}>
+        <BoardReview projectId="p" taskId="t-12" review={review} flowKey="p" flowRun={run} />
+      </BoardReviewContext.Provider>
+    </FlowContext.Provider>));
+    const route = host.querySelector('[data-review-return-route]')!;
+    expect(route.textContent).toContain('(2)');
+    await act(async () => { back.click(); accept.click(); });
+    expect(decide).not.toHaveBeenCalled();
+    expect(route.previousElementSibling).toBe(host.querySelector('[data-review-flow]'));
+    expect(back.getAttribute('aria-describedby')).toBe(route.id);
+    expect(back.nextElementSibling).toBe(accept);
+    act(() => vi.advanceTimersByTime(ATTENTION_DWELL_MS));
+    await act(async () => back.click());
+    expect(decide).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
+});
+
+it('does not promise immediate acceptance when a dependency blocks it', async () => {
+  await shown(runAt('check'), false, source, false, true);
+  expect(host.querySelector('[data-review-flow]')?.textContent).not.toContain('accept now');
+  expect(host.querySelector('[data-review-waits]')).not.toBeNull();
+});
+
+it('does not predict pending checks after a person sent the task to Review', async () => {
+  await shown(runAt('wait'), false, source, true);
+  expect(host.querySelector('[data-review-flow]')?.textContent).toContain('A person sent this task to Review');
+  expect(host.textContent).not.toContain('checks or review may still be pending');
+});
+
+it.each(['en', 'tr'])('names the reassignment on Return only after the report is read in %s', async (lang) => {
+  setLanguage(lang);
+  const steps = structuredClone(flow.flow!);
+  const ask = steps.steps[7]!;
+  if (ask.kind !== 'ask') throw new Error('review');
+  ask.returned = { to: 1, max: 2 };
+  await shown(runAt('check'), false, fixedFlowSource('p', Date.now(), { flow: steps }));
+  expect(host.querySelector('[data-review-return-route]')).toBeNull();
+  await act(async () => byText(t('board-review-read')).click());
+  expect(host.querySelector('[data-review-return-route]')?.textContent).toContain('(2)');
+  expect(host.querySelector('[data-review-return-route]')?.textContent).toContain(lang === 'tr' ? 'Görevi ver' : 'Give it to');
+  expect(byText(t('board-review-return'))).toBeTruthy();
 });
 
 it.each(['wait', 'check'] as const)('warns beside the report while the flow is at %s, and permits one fresh acceptance', async (kind) => {
