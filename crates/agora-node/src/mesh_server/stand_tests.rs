@@ -595,3 +595,98 @@ fn a_parked_stand_makes_the_reach_waiting_until_it_ends_and_a_refused_one_never_
     let _ = stand(&r, &ask(1800, true), &sig.signals(), &mut || false, &clock);
     assert!(r.reach.lock().unwrap().is_empty());
 }
+
+/// t-16690: a hook whose client hung up while the stand waited (before `commit = true`) is never told mail was delivered;
+/// nothing is committed (nothing lost, nothing marked read).
+#[test]
+fn a_hook_that_hung_up_before_commit_never_commits_the_mail() {
+    let commits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let c = std::sync::Arc::clone(&commits);
+    let r = scripted(move |n, _, commit| {
+        if commit {
+            c.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(if n < 2 {
+            StandLook::Park(RUN, 4)
+        } else {
+            StandLook::Block(BLOCK)
+        })
+    });
+    let (sig, clock) = (Sig::new(), TestClock::new());
+    let checks = std::cell::Cell::new(0usize);
+    let mut hung_up = || {
+        let n = checks.get() + 1;
+        checks.set(n);
+        // Alive during look 1 & 2's top checks, gone right before look 2's commit.
+        n >= 3
+    };
+    let (out, _) = stand(&r, &ask(1800, true), &sig.signals(), &mut hung_up, &clock);
+    assert_eq!(out["stood"], "closed");
+    assert_eq!(commits.load(Ordering::Relaxed), 0);
+}
+
+/// t-16690: an idle `agora-mesh-inboxes` thread wakes at most ~1/s (<= 3 passes in 2 s, vs ~40 before) and wakes promptly
+/// (within 300 ms) when a message arrives.
+#[test]
+fn idle_inbox_writer_sleeps_until_woken() {
+    let dir = std::env::temp_dir().join(format!("agora-16690-writer-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let server = MeshServer::new(&dir, Limits::default()).unwrap();
+    server.open_inboxes(&dir).unwrap();
+    let from = AgentId::new("sender-16690");
+    let to = AgentId::new("recv-16690");
+    for id in [&from, &to] {
+        server
+            .register(AgentInfo {
+                id: id.clone(),
+                kind: "fake".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: String::new(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+    }
+    let start = server.inbox_flush_passes();
+    std::thread::sleep(Duration::from_secs(2));
+    let idle_passes = server.inbox_flush_passes() - start;
+    assert!(
+        idle_passes <= 3,
+        "expected <= 3 idle flush passes in 2 s, got {idle_passes}"
+    );
+    // The writer also passes about once a second by itself: start right after such a pass, so the next one can only be the wake.
+    let seen = server.inbox_flush_passes();
+    let end = Instant::now() + Duration::from_secs(5);
+    while server.inbox_flush_passes() == seen && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = server.inbox_flush_passes();
+    assert!(
+        before > seen,
+        "the writer's own pass did not come within 5 s"
+    );
+    {
+        let mesh = server.mesh();
+        let mut m = mesh.lock().unwrap();
+        m.send_message(
+            &from,
+            to.as_str(),
+            "wake",
+            &[],
+            None,
+            crate::daemon::now_ms(),
+        )
+        .unwrap();
+    }
+    let end = Instant::now() + Duration::from_millis(300);
+    while server.inbox_flush_passes() == before && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        server.inbox_flush_passes() > before,
+        "inbox writer did not wake within 300 ms after arrival"
+    );
+    drop(server);
+    let _ = std::fs::remove_dir_all(&dir);
+}

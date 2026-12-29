@@ -77,6 +77,7 @@ pub(super) fn poll_inbox(
     mesh: &Mutex<Mesh>,
     conn: &McpConnection,
     typed: u64,
+    wake: Option<&Arc<(Mutex<bool>, Condvar)>>,
     mut reply: impl FnMut(&Message) -> io::Result<()>,
 ) -> io::Result<()> {
     if waits.is_empty() {
@@ -84,8 +85,9 @@ pub(super) fn poll_inbox(
     }
     let now = now_ms();
     let mut answers = Vec::new();
-    {
+    let mark_moved = {
         let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let before = m.read_mark(conn.agent());
         waits.retain(|w| {
             match conn.finish_inbox_wait(
                 &mut m,
@@ -107,6 +109,13 @@ pub(super) fn poll_inbox(
                 None => true,
             }
         });
+        m.read_mark(conn.agent()) != before
+    };
+    if mark_moved {
+        if let Some(wake) = wake {
+            *wake.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            wake.1.notify_one();
+        }
     }
     for msg in &answers {
         reply(msg)?;
@@ -167,6 +176,9 @@ pub(super) struct Links<'a> {
     pub(super) typed: &'a AtomicU64,
     /// Who wakes this connection while its agent waits in `inbox_wait`.
     pub(super) inbox_wakes: &'a Arc<inbox_wakes::InboxWakes>,
+    /// t-16690: wakes `agora-mesh-inboxes` when a read mark advances (keeps mark persistence at 50 ms; marks moved by non-`inbox`
+    /// paths such as a hook report or a stand are still persisted within the 1 s safety cap).
+    pub(super) inbox_wake: &'a Arc<(Mutex<bool>, Condvar)>,
     /// t-6331: the agent's stands so far ([`StandSignals::stands`]), and when a person last typed ([`StandSignals::typed_at`]).
     pub(super) stands: &'a AtomicU64,
     pub(super) typed_at: &'a AtomicU64,
@@ -711,7 +723,23 @@ pub(super) fn route(
     mesh: &Arc<Mutex<Mesh>>,
     links: &Links<'_>,
 ) -> Step {
+    let check_mark = text.contains("inbox");
+    let mark_before = check_mark.then(|| {
+        mesh.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .read_mark(s.conn.agent())
+    });
     let step = route_inner(text, s, mesh, links);
+    if let Some(before) = mark_before {
+        let after = mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .read_mark(s.conn.agent());
+        if after != before {
+            *links.inbox_wake.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            links.inbox_wake.1.notify_one();
+        }
+    }
     let agent = s.conn.agent();
     let progress = &links.dispatches.progress;
     // Both boards answer these tools synchronously. Observe only a successful reply on the bound connection.
@@ -2103,6 +2131,7 @@ pub(super) fn serve(
             s.owned.mesh,
             &s.conn,
             links.typed.load(Ordering::Acquire),
+            Some(links.inbox_wake),
             |msg| deliver(&mut writer, batches, msg),
         )
         .is_err()

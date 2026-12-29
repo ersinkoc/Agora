@@ -582,6 +582,11 @@ impl InboxStore {
         back
     }
 
+    /// Whether any bound run owes a rewrite after a failed or bounded write (t-16690 v3).
+    pub(crate) fn owes(&self) -> bool {
+        self.bound.values().any(|b| b.rewrite)
+    }
+
     /// What the writer thread asks the broker for, for each run bound.
     pub(crate) fn wants(&self) -> Vec<Want> {
         self.bound

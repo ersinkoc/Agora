@@ -1339,6 +1339,11 @@ pub fn stand_wait(
                     Some((_, seq0)) => run = Some((r, seq0)),
                 },
                 Ok(StandLook::Block(_)) => {
+                    // t-16690: re-check hangup right before committing so a client that went away
+                    // during the wait is never told a message was delivered (nothing lost, nothing marked read).
+                    if signals.stop.load(Ordering::Acquire) || hung_up() {
+                        break StandEnd::Closed;
+                    }
                     // Kept only if the commit still finds it (another hook of the run may have told it meanwhile).
                     if let Ok(StandLook::Block(v)) =
                         reports.stand_look(agent, peer, ask, after, true)
@@ -2627,6 +2632,10 @@ pub struct MeshServer {
     inbox_store: Arc<Mutex<Option<crate::inbox_store::InboxStore>>>,
     /// Writes new inbox items to [`Self::inbox_store`] every [`INBOX_FLUSH_EVERY`] (started by [`Self::open_inboxes`]).
     inbox_writer: Mutex<Option<JoinHandle<()>>>,
+    /// t-16690: wakes `agora-mesh-inboxes` when something may be unwritten (1 wake/s safety cap instead of 20/s).
+    /// Read marks moved by paths outside `inbox` tool calls (e.g., a hook report or stand) still persist within 1 s.
+    inbox_wake: Arc<(Mutex<bool>, Condvar)>,
+    inbox_flush_passes: Arc<std::sync::atomic::AtomicU64>,
     /// ADR-0147 Amendment B: the salt of the unread items' keys ([`crate::unread_keys`]), set by [`Self::open_unread_salt`].
     unread_salt: std::sync::OnceLock<crate::unread_keys::Salt>,
     agents: Mutex<HashMap<AgentId, AgentServer>>,

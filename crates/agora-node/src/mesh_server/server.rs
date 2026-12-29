@@ -58,14 +58,23 @@ impl MeshServer {
                 })?
         };
         let inbox_wakes = Arc::new(inbox_wakes::InboxWakes::default());
+        let inbox_wake = Arc::new((Mutex::new(false), Condvar::new()));
+        let inbox_flush_passes = Arc::new(std::sync::atomic::AtomicU64::new(0));
         {
             let wakes = Arc::clone(&inbox_wakes);
+            let flush_wake = Arc::clone(&inbox_wake);
             mesh.lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .on_arrival(Arc::new(move |agent| wakes.wake(agent)));
+                .on_arrival(Arc::new(move |agent| {
+                    wakes.wake(agent);
+                    *flush_wake.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    flush_wake.1.notify_one();
+                }));
         }
         Ok(Self {
             inbox_wakes,
+            inbox_wake,
+            inbox_flush_passes,
             helpers: Arc::new(Mutex::new(None)),
             shared_launch: Arc::new(Mutex::new(None)),
             state_reports: Arc::new(Mutex::new(None)),
@@ -1012,18 +1021,45 @@ impl MeshServer {
                 .reserve_ids(next, next);
         }
         *self.inbox_store.lock().unwrap_or_else(|e| e.into_inner()) = Some(store);
-        let (mesh, store, kept, stop) = (
+        let (mesh, store, kept, stop, wake, passes) = (
             Arc::clone(&self.mesh),
             Arc::clone(&self.inbox_store),
             Arc::clone(&self.kept_mail),
             Arc::clone(&self.stop),
+            Arc::clone(&self.inbox_wake),
+            Arc::clone(&self.inbox_flush_passes),
         );
         let writer = std::thread::Builder::new()
             .name("agora-mesh-inboxes".into())
             .spawn(move || {
+                const INBOX_IDLE_CAP: Duration = Duration::from_secs(1);
+                let mut backed_off = false;
                 while !stop.load(Ordering::Acquire) {
-                    flush_inboxes(&mesh, &store, &kept);
+                    {
+                        let mut dirty = wake.0.lock().unwrap_or_else(|e| e.into_inner());
+                        if !*dirty && !stop.load(Ordering::Acquire) {
+                            let (guard, _) = wake
+                                .1
+                                .wait_timeout(dirty, INBOX_IDLE_CAP)
+                                .unwrap_or_else(|e| e.into_inner());
+                            dirty = guard;
+                        }
+                        if stop.load(Ordering::Acquire) {
+                            break;
+                        }
+                        *dirty = false;
+                    }
+                    // Gather bursts for INBOX_FLUSH_EVERY once something is unwritten (or cap elapsed).
                     std::thread::sleep(INBOX_FLUSH_EVERY);
+                    passes.fetch_add(1, Ordering::Relaxed);
+                    let owes = flush_inboxes(&mesh, &store, &kept);
+                    if owes && !backed_off {
+                        // Failed or bounded write: retry once after 50 ms, then back off to the 1 s cap.
+                        *wake.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                        backed_off = true;
+                    } else if !owes {
+                        backed_off = false;
+                    }
                 }
             })?;
         *self.inbox_writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer);
@@ -1156,6 +1192,7 @@ impl MeshServer {
         let Some(restored) = store.as_mut().and_then(|s| s.adopt(agent, run, &from)) else {
             return false;
         };
+        self.wake_inboxes();
         #[cfg(test)]
         tests_hook::during_adopt(&self.mesh, &self.inbox_store);
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -1513,7 +1550,17 @@ impl MeshServer {
 
     /// Writes what entered the runs' inboxes since the last pass (the node stops: nothing waits for the writer's next pass).
     pub(crate) fn flush_inboxes(&self) {
-        flush_inboxes(&self.mesh, &self.inbox_store, &self.kept_mail);
+        let _ = flush_inboxes(&self.mesh, &self.inbox_store, &self.kept_mail);
+    }
+
+    pub(crate) fn wake_inboxes(&self) {
+        *self.inbox_wake.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.inbox_wake.1.notify_one();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn inbox_flush_passes(&self) -> u64 {
+        self.inbox_flush_passes.load(Ordering::Relaxed)
     }
 
     /// Writes the one-machine board as it is now (`kept-tasks.json`), when a store is open and something changed. For the stops that end
@@ -1600,6 +1647,7 @@ impl MeshServer {
             }
         };
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let restored_any = restored.is_some();
         if let Some(restored) = restored {
             // ADR-0147: the read mark kept with the run comes back with its inbox. An inbox kept by a node from before read marks has
             // none: what it holds is taken as read (as a fresh start begins at its inbox's newest), so no notice is about old items.
@@ -1633,6 +1681,8 @@ impl MeshServer {
                     .as_ref()
                     .is_none_or(|inbox| same(inbox.runs.get(agent)))
             {
+                drop((carried, notices, handoffs, mesh));
+                self.wake_inboxes();
                 return;
             }
             let mut messages = Vec::new();
@@ -1676,6 +1726,10 @@ impl MeshServer {
                 inbox.runs.remove(agent);
             }
             mesh.restore_handoff_inbox(agent, std::iter::empty());
+        }
+        drop((carried, notices, handoffs, mesh));
+        if restored_any || run.is_some() {
+            self.wake_inboxes();
         }
     }
 
@@ -4387,6 +4441,7 @@ impl MeshServer {
             let machine_load = Arc::clone(&self.machine_load);
             let jobs = Arc::clone(&self.jobs);
             let inbox_wakes = Arc::clone(&self.inbox_wakes);
+            let inbox_wake = Arc::clone(&self.inbox_wake);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
                 Arc::clone(&stop),
@@ -4482,6 +4537,7 @@ impl MeshServer {
                                 let machine_load = Arc::clone(&machine_load);
                                 let jobs = Arc::clone(&jobs);
                                 let inbox_wakes = Arc::clone(&inbox_wakes);
+                                let inbox_wake = Arc::clone(&inbox_wake);
                                 let hub_statements = statements_slot.get().cloned();
                                 let leader_gives = gives_slot
                                     .lock()
@@ -4513,6 +4569,7 @@ impl MeshServer {
                                                 preview,
                                                 typed: &typed,
                                                 inbox_wakes: &inbox_wakes,
+                                                inbox_wake: &inbox_wake,
                                                 stands: &stands,
                                                 typed_at: &typed_at,
                                                 stands_open: &stands_open,
@@ -5364,6 +5421,10 @@ impl Drop for MeshServer {
         // this node process even though its old broker entry is about to leave.
         self.close_board();
         // ADR-0079: what entered the inboxes since the writer's last pass is written before the agents leave the broker below.
+        {
+            *self.inbox_wake.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+            self.inbox_wake.1.notify_all();
+        }
         let writer = self
             .inbox_writer
             .lock()
@@ -5487,14 +5548,15 @@ fn restore_above(
 
 /// One pass of the inbox writer: under the store's lock, the new items of each bound run are copied out of the broker (under its lock,
 /// briefly, no file I/O) and then written.
+/// Returns `true` when anything could not be written and should be retried on the next pass.
 fn flush_inboxes(
     mesh: &Mutex<Mesh>,
     store: &Mutex<Option<crate::inbox_store::InboxStore>>,
     kept: &Mutex<KeptMail>,
-) {
+) -> bool {
     // ADR-0211: the kept runs whose files went once their adopting run's whole file was written leave the kept list; taken out of the
     // store and let go of it first, so the kept list's lock is never taken under the store's.
-    let done = flush_store(mesh, store);
+    let (done, retry) = flush_store(mesh, store);
     if !done.is_empty() {
         let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
         let before = kept.list.len();
@@ -5507,17 +5569,18 @@ fn flush_inboxes(
             kept.save();
         }
     }
+    retry
 }
 
-/// [`flush_inboxes`] under the store's lock; gives the kept runs whose files went in this pass.
+/// [`flush_inboxes`] under the store's lock; gives the kept runs whose files went in this pass and whether a retry is owed.
 fn flush_store(
     mesh: &Mutex<Mesh>,
     store: &Mutex<Option<crate::inbox_store::InboxStore>>,
-) -> Vec<(AgentId, [u8; 16])> {
+) -> (Vec<(AgentId, [u8; 16])>, bool) {
     let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
     match store.as_mut() {
         Some(s) => flush_locked(mesh, s),
-        None => Vec::new(),
+        None => (Vec::new(), false),
     }
 }
 
@@ -5525,10 +5588,10 @@ fn flush_store(
 fn flush_locked(
     mesh: &Mutex<Mesh>,
     s: &mut crate::inbox_store::InboxStore,
-) -> Vec<(AgentId, [u8; 16])> {
+) -> (Vec<(AgentId, [u8; 16])>, bool) {
     let wants = s.wants();
     if wants.is_empty() {
-        return s.take_adopted_done();
+        return (s.take_adopted_done(), false);
     }
     let (got, marks, above, passed_over) = {
         let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -5564,7 +5627,8 @@ fn flush_locked(
         panic!("a crash between the mark and the inbox");
     }
     let back = s.write(got);
-    if !marks_back.is_empty() || !above_back.is_empty() || !back.is_empty() {
+    let back_any = !marks_back.is_empty() || !above_back.is_empty() || !back.is_empty();
+    if back_any {
         // Files that could not be read when their runs were bound, as `bind_handoff_run` puts them back.
         let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
         for (agent, messages) in back {
@@ -5577,7 +5641,7 @@ fn flush_locked(
             m.restore_read_above(&agent, &above);
         }
     }
-    s.take_adopted_done()
+    (s.take_adopted_done(), s.owes())
 }
 
 /// ADR-0211: a test's writer pass at the one moment of [`MeshServer::adopt_kept`] between the store's hand-over and the ring's: it runs
