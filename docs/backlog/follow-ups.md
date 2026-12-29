@@ -852,7 +852,3 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   a card moved or the person came back to the window (`useAnswerGuard`), so the first click into a window that was not in front only brings
   it back. The buttons are drawn as off meanwhile, but nothing says "press again". A few quiet words would change what an approval says, so
   they wait for the maintainer.
-- **Mac WebKit checks that also failed on `6936ac55d`** (Playwright 1.66.1, WebKit 2413, 2026-12-28).
-  The paths below are under `scripts/`. Remove each line when its fix lands.
-  - `e2e-private-clipboard.mjs:180` waits 30 seconds for the sender's empty message after Clear clipboard.
-    Check whether the button received the click, whether clear and list completed and what the receiver sees.

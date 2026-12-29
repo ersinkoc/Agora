@@ -64,7 +64,7 @@ const ready = () => vi.waitFor(async () => {
 });
 
 it('stages read-only text without a put, then keeps its source inside the confirmed encrypted preview', async () => {
-  const { put, send } = present();
+  const { put, send, close } = present();
   await ready();
   expect(document.querySelector('textarea')?.value).toBe(draft.text);
   expect(document.querySelector('textarea')?.readOnly).toBe(true);
@@ -83,6 +83,8 @@ it('stages read-only text without a put, then keeps its source inside the confir
   await expect(openClipboardPreview(toHex(request.itemId!), { deviceId, privateKey: key.privateKey }, {
     iv: request.sealedPreview!.slice(0, 12), ciphertext: request.sealedPreview!.slice(12),
   }, request.recipients![0]!.sealedKey!)).resolves.toEqual(draft);
+  act(() => button('clipboard-window-close')!.click());
+  expect(close).toHaveBeenCalledWith(true);
 });
 
 it('refuses to send when enrollment changes after the review was opened', async () => {
@@ -98,11 +100,30 @@ it('refuses to send when enrollment changes after the review was opened', async 
   expect(document.body.textContent).toContain(t('clipboard-window-error'));
 });
 
+it('refreshes the tab after an explicit refresh', async () => {
+  const { close } = present();
+  await ready();
+  await act(async () => { button('clipboard-window-refresh')!.click(); });
+  act(() => button('clipboard-window-close')!.click());
+  expect(close).toHaveBeenCalledWith(true);
+});
+
+it('asks the person to wait after a rate limit and refreshes the tab on close', async () => {
+  const { send, close } = present();
+  await ready();
+  send.mockRejectedValueOnce({ code: 'rate.limited' });
+  await act(async () => { button('clipboard-window-refresh')!.click(); });
+  expect(document.body.textContent).toContain(t('clipboard-window-rate-limited'));
+  expect(document.body.textContent).not.toContain(t('clipboard-window-error'));
+  act(() => button('clipboard-window-close')!.click());
+  expect(close).toHaveBeenCalledWith(true);
+});
+
 it('closing the reviewed text never sends it', async () => {
   const { put, close } = present();
   await ready();
   act(() => button('clipboard-window-close')!.click());
-  expect(close).toHaveBeenCalled();
+  expect(close).toHaveBeenCalledWith(false);
   expect(put()).toBeUndefined();
 });
 

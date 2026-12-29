@@ -83,6 +83,24 @@ async function until(check: () => boolean) {
 }
 
 describe('the shared clipboard of the Clipboard tab', () => {
+  it('checks for approval on another device when a read-only visit ends while waiting', async () => {
+    const { shared, net } = await setUp({ enrolled: false });
+    expect(shared.state().status).toBe('waiting');
+    net.commands.length = 0;
+    await shared.dialogClosed(false);
+    expect(net.commands.filter(c => c.startsWith('mac:'))).toEqual(['mac:devices']);
+  });
+
+  it('a ready tab skips the extra read only when nothing changed', async () => {
+    const { shared, net } = await setUp();
+    expect(shared.state().status).toBe('ready');
+    net.commands.length = 0;
+    await shared.dialogClosed(false);
+    expect(net.commands.filter(c => c.startsWith('mac:'))).toEqual([]);
+    await shared.dialogClosed(true);
+    expect(net.commands.filter(c => c.startsWith('mac:'))).toEqual(['mac:devices', 'mac:list']);
+  });
+
   it('sends an ordinary copy on its own once enrolled, sealed to the other device, and does not list it back here', async () => {
     const { net, recordAndWaitForSend, shared, fromPhone } = await setUp();
     expect(shared.state().status).toBe('ready');

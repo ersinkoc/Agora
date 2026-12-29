@@ -113,7 +113,7 @@ try {
   const terminal = receiver.locator('.xterm-helper-textarea');
   const confirm = receiver.getByRole('alertdialog');
   const startTerminalPaste = async () => {
-    await receiver.goto(remoteRoute);
+    if (receiver.url() !== remoteRoute) await receiver.goto(remoteRoute);
     await receiver.locator('.xterm-rows').getByText('Clipboard fixture ready', { exact: false }).waitFor();
     await receiver.bringToFront();
     await terminal.focus();

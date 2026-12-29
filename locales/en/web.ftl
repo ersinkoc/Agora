@@ -5835,6 +5835,7 @@ clipboard-window-copy-here = Copy to this device
 clipboard-window-copied = Copied to this device.
 clipboard-window-paste-here = Paste here
 clipboard-window-target-unavailable = That field or terminal is no longer available. You can still copy this item.
+clipboard-window-rate-limited = Too many requests in a short time. Try again shortly.
 clipboard-window-error = The clipboard request failed. Refresh to try again.
 clipboard-window-devices = Clipboard devices
 clipboard-window-my-code = This device’s code

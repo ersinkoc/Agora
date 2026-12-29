@@ -20,7 +20,7 @@ type Entry = { id: Uint8Array; at: number; expires: number; preview: string; sou
 
 export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused, denied, close, onEnrollment }: {
   deviceId: string; send: Transport; initialDraft?: ClipboardText; paste?: ClipboardPaste; onRefused: () => void;
-  denied: boolean; close: () => void; onEnrollment: (enrolled: boolean) => void;
+  denied: boolean; close: (refreshTab: boolean) => void; onEnrollment: (enrolled: boolean) => void;
 }) {
   const [key, setKey] = useState<StoredClipboardDeviceKey>();
   const [directory, setDirectory] = useState<Directory>();
@@ -34,6 +34,8 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
   const [notice, setNotice] = useState<string | undefined>(() => denied ? 'clipboard-window-target-unavailable' : undefined);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  // Closing a read-only visit (including a paste) need not fetch the directory and list a second time.
+  const refreshOnClose = useRef(false);
   const inFlight = useRef(false);
   const generation = useRef(0);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -97,8 +99,8 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
       }
       setKey(local);
       await loadDirectory(local, turn, false);
-    }).catch(() => {
-      if (valid(turn)) { onEnrollment(false); setNotice('clipboard-window-error'); }
+    }).catch((error) => {
+      if (valid(turn)) { onEnrollment(false); reportFailure(error); }
     }).finally(() => { if (valid(turn)) setLoading(false); });
     return () => { generation.current++; inFlight.current = false; };
   // The dialog is scoped to the mounted device and transport. A sign-out unmounts it.
@@ -117,13 +119,20 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
     return () => window.clearTimeout(timer);
   }, [entries, opened]);
 
-  function run(action: (turn: number) => Promise<void>) {
+  function reportFailure(error: unknown) {
+    refreshOnClose.current = true;
+    setNotice(error && typeof error === 'object' && 'code' in error && error.code === 'rate.limited'
+      ? 'clipboard-window-rate-limited' : 'clipboard-window-error');
+  }
+
+  function run(action: (turn: number) => Promise<void>, mode: 'read' | 'refresh' = 'refresh') {
     if (inFlight.current) return;
+    if (mode === 'refresh') refreshOnClose.current = true;
     inFlight.current = true;
     const turn = generation.current;
     setBusy(true);
     setNotice(undefined);
-    void action(turn).catch(() => { if (valid(turn)) setNotice('clipboard-window-error'); }).finally(() => {
+    void action(turn).catch((error) => { if (valid(turn)) reportFailure(error); }).finally(() => {
       if (valid(turn)) {
         inFlight.current = false;
         setBusy(false);
@@ -181,10 +190,10 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
     if (!response?.sealedKey || !response.itemId || toHex(response.itemId) !== toHex(entry.id)) throw new TypeError('clipboard entry');
     const body = await openClipboardBody(toHex(entry.id), { deviceId, privateKey: key.privateKey }, fromEnvelope(response.sealedBody), response.sealedKey);
     if (valid(turn)) setOpened({ text: body, entry });
-  });
+  }, 'read');
 
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open) close(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open) close(refreshOnClose.current); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-xs" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 grid max-h-[85dvh] w-[min(36rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
@@ -272,9 +281,9 @@ export function ClipboardDialog({ deviceId, send, initialDraft, paste, onRefused
               <Button variant="primary" disabled={busy} onClick={() => run(async (turn) => {
                 await writeClipboardText(opened.text, { shared: true });
                 if (valid(turn)) setNotice('clipboard-window-copied');
-              })}>{t('clipboard-window-copy-here')}</Button>
+              }, 'read')}>{t('clipboard-window-copy-here')}</Button>
               {paste && <Button disabled={busy} onClick={() => {
-                if (paste(opened.text, onRefused)) close();
+                if (paste(opened.text, onRefused)) close(refreshOnClose.current);
                 else setNotice('clipboard-window-target-unavailable');
               }}>{t('clipboard-window-paste-here')}</Button>}
             </div>}

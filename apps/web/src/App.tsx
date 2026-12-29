@@ -2240,7 +2240,11 @@ export function App() {
           if (clipboardOwner.current !== clipboardOwnerNow) return;
           setClipboardDenied(true);
           setClipboardOpening({ owner: clipboardOwnerNow });
-        }} close={() => { clipboardTarget.current = undefined; setClipboardOpening(undefined); void sharedClipboard.refresh(); }} />}
+        }} close={(refreshTab) => {
+          clipboardTarget.current = undefined;
+          setClipboardOpening(undefined);
+          void sharedClipboard.dialogClosed(refreshTab);
+        }} />}
       {cardDesigns && <CardDesignDialog fleet={agents} machines={live ? machines(live) : shownDemoMachines}
         approvals={approvalsNow} close={() => setCardDesigns(false)} />}
       {palette && <CommandPalette more={needsSignIn ? undefined : paletteTasks} items={needsSignIn ? items : [...items, ...settingsPaletteEntries({

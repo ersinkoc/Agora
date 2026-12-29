@@ -241,6 +241,10 @@ export function createSharedClipboard(deps: SharedClipboardDeps = {}) {
       if (owner) void refresh();
     },
     refresh,
+    async dialogClosed(refreshTab: boolean) {
+      // Another device may have approved us while this tab was closed.
+      if (refreshTab || state.status !== 'ready') await refresh();
+    },
     /** Sends one copy, also a secret-looking one: the person asked for this one. */
     share,
     setSend(send: boolean): void {

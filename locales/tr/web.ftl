@@ -5448,6 +5448,7 @@ clipboard-window-copy-here = Bu cihaza kopyala
 clipboard-window-copied = Bu cihaza kopyalandı.
 clipboard-window-paste-here = Buraya yapıştır
 clipboard-window-target-unavailable = O alan veya terminal artık açık değil. Bu öğeyi yine de kopyalayabilirsiniz.
+clipboard-window-rate-limited = Kısa sürede çok fazla istek gönderildi. Biraz sonra yeniden deneyin.
 clipboard-window-error = Pano işlemi tamamlanamadı. Tekrar denemek için yenileyin.
 clipboard-window-devices = Pano cihazları
 clipboard-window-my-code = Bu cihazın kodu
