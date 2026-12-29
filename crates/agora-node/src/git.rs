@@ -4297,10 +4297,31 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             .all(|file| file.line_counts.is_none()));
     }
 
+    // NTFS allocates the full length unless the file is marked sparse first. Never grow the
+    // fixture if that failed. As on Unix, git still has to read and hash two GiB of zeros.
+    #[cfg(any(unix, windows))]
+    fn grow_slow_diff_fixture(path: &Path) {
+        #[cfg(windows)]
+        {
+            let marked = Command::new("fsutil")
+                .args(["sparse", "setflag"])
+                .arg(path)
+                .output()
+                .expect("mark the test file sparse");
+            assert!(marked.status.success(), "fsutil sparse setflag: {marked:?}");
+        }
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("open")
+            .set_len(2 << 30)
+            .expect("grow");
+    }
+
     /// t-5149 F2482: a window's diff stops its gits at its time bound and says the text and the names were cut. A tracked file grown
-    /// to 2 GiB (sparse, so no disk is used: Unix only) keeps git hashing it for seconds; with a bound of 300 ms the answer comes long
+    /// to 2 GiB (sparse) keeps git hashing it for seconds; with a bound of 300 ms the answer comes long
     /// before that. Control: the same calls with time to spare answer in full and say nothing was cut.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_windows_diff_stops_git_at_its_time_bound_and_says_it_was_cut() {
         use std::time::{Duration, Instant};
@@ -4312,12 +4333,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let (names, cut) = changed_paths_until(&r.dir, None, spare).expect("paths");
         assert!(!cut && names.len() == 1, "{names:?}");
 
-        fs::OpenOptions::new()
-            .write(true)
-            .open(r.dir.join("a.txt"))
-            .expect("open")
-            .set_len(2 << 30)
-            .expect("grow");
+        grow_slow_diff_fixture(&r.dir.join("a.txt"));
         let started = Instant::now();
         let until = started + Duration::from_millis(300);
         let (_, _, timed_out) = diff_until(&r.dir, None, false, until).expect("diff");
@@ -4369,9 +4385,9 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     }
 
     /// t-5165: the counts stop git at their time bound and answer none, never a count git had not finished. A tracked file grown to
-    /// 2 GiB (sparse: Unix only) keeps `--shortstat` hashing it for seconds; the bound is 300 ms. Control: with time to spare the
+    /// 2 GiB (sparse) keeps `--shortstat` hashing it for seconds; the bound is 300 ms. Control: with time to spare the
     /// counts come.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn the_counts_stop_git_at_their_time_bound_and_answer_none() {
         use std::time::{Duration, Instant};
@@ -4383,12 +4399,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             .expect("counted");
         assert_eq!((st.files_changed, st.insertions, st.deletions), (1, 1, 1));
 
-        fs::OpenOptions::new()
-            .write(true)
-            .open(r.dir.join("a.txt"))
-            .expect("open")
-            .set_len(2 << 30)
-            .expect("grow");
+        grow_slow_diff_fixture(&r.dir.join("a.txt"));
         let started = Instant::now();
         let st = status_until(&r.dir, started + Duration::from_millis(300)).expect("status");
         let took = started.elapsed();

@@ -625,8 +625,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   under confinement, which is off unless `AGORA_WINDOWS_CONFINEMENT=1`; its Windows form belongs on a CI runner or a VM, not a
   person's machine, and matters the day confinement is on by default.
 - **Tests that skip Windows although what they test runs there** (read 2026-12-24 on e75ba1941; the job limit/cancel, the two
-  Close refusals and the quota command's limits have Windows tests of their own since). Left: the window's diff and the counts
-  stopping git at their time bound (`git.rs`, a 2 GiB sparse file: on Windows a real 2 GiB each run, too much for what it shows).
+  Close refusals and the quota command's limits have Windows tests of their own since). Both Git time bounds (the window's diff
+  and the change counts) now run on Windows too. The tests mark the file sparse before growing it to 2 GiB (t-16971).
   The terminal's end and stop now have Windows actor tests with a real ConPTY process and a busy-output stand-in
   (`tests/terminal/busy_output.rs`, t-15608). They do not prove a real descendant outside the job: ConPTY's job forbids breakaway.
   The supervisor's "a hung write or folder holds up no other agent" and three tests beside it run on Windows since t-15522; two there stay Unix (`std::os::unix::fs::symlink`). Not to be twinned: a process that ends its output before it exits (`git.rs`),
@@ -635,8 +635,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   files, read 2026-12-24: `stop_request_wait.rs` (a signal pipe, and a child asked to stop between fork and exec; on Windows the
   wait looks every 100 ms for the session's end, which no test can bring) and `stop_restore.rs` (`restore_terminal_on_stop` does
   nothing on Windows) are Unix by nature; `private_worktrees.rs` and `local_stream_wait.rs` have their Windows cases since;
-  `git_config_cleanup.rs` is in the row above. About eight `tests/*.rs` print "no sh on PATH" and run on
-  Windows only with Git's `usr\bin` on PATH.
+  `git_config_cleanup.rs` is in the row above. Ten integration test files check for `sh` on PATH and report its absence
+  (seven in `agora-node`, two in `agora` and one in `agora-tui`). Check the Windows cases with Git's `usr\bin` on PATH.
+  Having `sh` alone does not enable tests that require POSIX hooks.
 - **Does Modern Standby count toward a job or check's time limit?** (t-14364, **human**). Windows uses `QueryUnbiasedInterruptTime`.
   On a laptop where `powercfg /a` lists S0 low-power idle as available (WHITE lacks it), start a long job with a one-hour
   limit and close the lid for two hours. Does it time out on wake? Ordinary sleep and hibernation do not count.
