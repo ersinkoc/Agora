@@ -4912,6 +4912,7 @@ board-archive-done-failed = { $total } görevden { $done } tanesi arşivlendikte
 board-archive-done-close = Kapat
 board-task-take-back = Geri al
 board-task-return-step = { $step } ({ $n })
+board-task-take-back-then = Görevi ajandan geri almak istiyor musunuz? Görev “{ $column }” sütununa döner. Akış şu adımla devam eder: { $then }.
 board-task-take-back-flow = Görevi ajandan geri almak istiyor musunuz? Akış geri dönüş kuralını uygular ve görevi yeniden bir ajana verebilir. Sonraki adım: { $then }.
 board-task-take-back-confirm = Bu görev ajandan geri alınıp bekleyen görevlere taşınsın mı?
 board-task-take-back-confirm-todo = Bu görev ajandan geri alınıp Sıradaki görevlere taşınsın mı?

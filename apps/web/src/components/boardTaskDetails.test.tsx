@@ -462,12 +462,19 @@ it('takes back the confirmed claim revision and carries it to a replacement disp
   expect(takeBack).toHaveBeenCalledWith('p', 't-1', 72);
 });
 
-it.each(['routed', 'ordinary', 'other-version'])('explains an explicit return route only on its own run (%s)', async (mode) => {
-  const flow = { ...LEAD_DEV_REVIEW, steps: LEAD_DEV_REVIEW.steps.map(s => s.kind === 'wait' && mode !== 'ordinary' ? { ...s, givenBack: { to: 5 } } : s) };
+it.each(['routed', 'ordinary', 'other-version', 'giving', 'message-only', 'before-check', 'message-move'])('explains an explicit return route only on its own run (%s)', async (mode) => {
+  const flow = { ...LEAD_DEV_REVIEW, steps: LEAD_DEV_REVIEW.steps.map(s =>
+    s.kind === 'wait' && mode !== 'ordinary' ? { ...s, givenBack: { to: mode === 'message-only' ? 8 : 5 } } : s) };
+  if (mode === 'message-move') {
+    flow.steps.push({ kind: 'message', id: 'notice', to: { leader: true }, text: 'Ready', next: { to: 10 } },
+      { kind: 'move', id: 'moving', column: 'doing', next: { to: 2 } });
+  }
+  const stepId = mode === 'giving' ? 'give-developer' : mode === 'message-move' ? 'notice'
+    : mode === 'before-check' ? 'tests' : 'wait-developer';
   const source = fixedFlowSource('p', Date.now(), { flow });
   const held = task('t-1', { status: 'claimed', owner: 'A', ownerId: 'n/a', flowRun: {
     name: flow.name, sha: mode === 'other-version' ? 'ff'.repeat(32) : source.flow('p')!.sha,
-    state: 'waiting', stepId: 'wait-developer', loopCount: 0,
+    state: stepId === 'wait-developer' ? 'waiting' : 'running', stepId, loopCount: 0,
   } });
   const api = { read: async () => ({ detail: '', claimRevision: 42 }), takeBack: vi.fn(async () => {}) };
   act(() => root.render(<FlowContext.Provider value={source}><BoardEditContext.Provider value={api}>
@@ -476,7 +483,11 @@ it.each(['routed', 'ordinary', 'other-version'])('explains an explicit return ro
   await click('Details for Task t-1');
   await click('Take back');
   const dialog = document.querySelector('[data-board-task-dialog]')!;
-  if (mode === 'routed') {
+  if (mode === 'message-only') {
+    expect(dialog.textContent).toContain('Backlog');
+    expect(dialog.textContent).toContain('Tell the leader');
+    expect(dialog.textContent).not.toContain('may assign');
+  } else if (['routed', 'giving', 'message-move'].includes(mode)) {
     expect(dialog.textContent).toContain('Give it to Reviewer (6)');
     expect(dialog.textContent).not.toContain('return it to Backlog');
   } else expect(dialog.textContent).toContain(t('board-task-take-back-confirm'));

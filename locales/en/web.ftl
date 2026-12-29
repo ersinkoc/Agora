@@ -5218,6 +5218,7 @@ board-archive-done-failed = Stopped after { $done } of { $total ->
 board-archive-done-close = Close
 board-task-take-back = Take back
 board-task-return-step = { $step } ({ $n })
+board-task-take-back-then = Take this task back from its agent? The task goes to { $column }. The flow continues with this step: { $then }.
 board-task-take-back-flow = Take this task back from its agent? The flow will follow its return rule and may assign the task again. Next step: { $then }.
 board-task-take-back-confirm = Take this task back from its agent and return it to Backlog?
 board-task-take-back-confirm-todo = Take this task back from its agent and put it in To do?

@@ -10,6 +10,7 @@ import { newRequestKey } from '../net/requestKey';
 import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
+import { takeBackRoute } from '../flows/flowRead';
 import { loopPhrase, stepSentence } from '../flows/flow';
 import { flowKey, flowOfRun, useProjectFlow } from '../flows/flowSource';
 import { duplicateFlowStop, flowHistoryLine } from '../flows/flowHistory';
@@ -387,15 +388,16 @@ function TakeBackQuestion({ task, board, todo }: { task: BoardTaskModel; board: 
   const run = task.flowRun;
   const active = run && flowOfRun(flows, flow, run);
   if (run && run.state !== 'ended' && active?.state === 'enabled' && active.flow) {
-    const index = active.flow.steps.findIndex((s) => s.id === run.stepId);
-    const step = active.flow.steps[index];
-    if (step?.kind === 'wait' && step.on === 'reported' && step.givenBack) {
-      const edge = step.givenBack;
+    const route = takeBackRoute(active.flow, run.stepId);
+    if (route) {
+      const { edge, index, keepsCard } = route;
       const next = stepSentence(active.flow, edge.to, active.bindings);
       const action = [next.text, next.code].filter(Boolean).join(' ');
       const then = t('board-task-return-step', { step: action, n: edge.to + 1 });
-      const loop = loopPhrase(active.flow, index, step.givenBack);
-      return <>{t('board-task-take-back-flow', { then })}{loop && <> {loop}</>}</>;
+      const loop = loopPhrase(active.flow, index, edge);
+      const question = keepsCard ? t('board-task-take-back-flow', { then })
+        : t('board-task-take-back-then', { then, column: t(todo ? 'board-col-todo' : 'board-col-backlog') });
+      return <>{question}{loop && <> {loop}</>}</>;
     }
   }
   return <>{t(todo ? 'board-task-take-back-confirm-todo' : 'board-task-take-back-confirm')}</>;

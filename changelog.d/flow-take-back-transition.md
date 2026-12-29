@@ -1,0 +1,1 @@
+- Take back explains a flow's return rule even just after assignment. When the rule only sends a message, the question also names the destination column.

@@ -192,6 +192,32 @@ function edgesOf(step: FlowStep): [string, FlowEdge][] {
   return out;
 }
 
+// Match flow_run::given_back_way even just after a give, before the next wait is visible.
+export function takeBackRoute(flow: Flow, stepId: string): { index: number; edge: FlowEdge; keepsCard: boolean } | undefined {
+  let index = flow.steps.findIndex((s) => s.id === stepId);
+  for (let left = flow.steps.length; left > 0; left--) {
+    const step = flow.steps[index];
+    if (!step) return;
+    if (step.kind === 'wait' && step.on === 'reported' && step.givenBack) {
+      return { index, edge: step.givenBack, keepsCard: actsOnCard(flow, step.givenBack.to) };
+    }
+    if (step.kind !== 'give' && step.kind !== 'message' && step.kind !== 'move') return;
+    index = step.next.to;
+  }
+}
+
+// A message alone leaves the card in the chosen column. A later take starts a different run.
+function actsOnCard(flow: Flow, from: number): boolean {
+  const pending = new Set([from]);
+  for (const index of pending) {
+    const step = flow.steps[index];
+    if (!step || step.kind === 'take') continue;
+    if (step.kind === 'give' || step.kind === 'move') return true;
+    for (const [, edge] of edgesOf(step)) pending.add(edge.to);
+  }
+  return false;
+}
+
 function edgesOk(flow: Flow): void {
   const isTake = (to: number) => flow.steps[to]!.kind === 'take';
   const isBranch = (to: number) => flow.steps[to]!.kind === 'branch';
