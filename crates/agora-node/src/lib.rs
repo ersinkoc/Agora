@@ -143,6 +143,7 @@ mod uplink_disk;
 pub mod usage_files;
 pub mod usage_merge;
 pub mod usage_quota;
+pub(crate) mod wake;
 pub mod wake_turn;
 pub mod workspaces;
 

@@ -1942,6 +1942,8 @@ pub struct Node {
     // Field order matters for drop: stop serving before the supervisor goes away.
     server: Option<ControlServer>,
     stop: Arc<AtomicBool>,
+    /// t-16620: wait-free wakeup signal for `agora-supervise` (process exits, stop, hold toggle).
+    supervise_wake: Arc<crate::wake::SuperviseWake>,
     /// t-9709, tests: the supervision loop takes nothing while this is set ([`Node::hold_supervision`]); with the iterations it held.
     supervision_held: Arc<(AtomicBool, std::sync::atomic::AtomicU64)>,
     /// t-13632, tests: the supervision loop stops between its list and what it writes from it ([`Node::hold_after_list`]): 0 not asked, 1

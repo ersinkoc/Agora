@@ -272,6 +272,7 @@ mod tests {
                 waiters: 0,
             }),
             changed: Condvar::new(),
+            exit_wake: std::sync::OnceLock::new(),
         })
     }
 

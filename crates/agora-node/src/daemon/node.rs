@@ -1018,6 +1018,11 @@ impl Node {
         let list_held = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let supervision_held =
             Arc::new((AtomicBool::new(false), std::sync::atomic::AtomicU64::new(0)));
+        let supervise_wake = Arc::new(crate::wake::SuperviseWake::new());
+        supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_exit_wake(Arc::clone(&supervise_wake));
         // ADR-0170 (t-5861): this machine's start grants, read back and checked again (fail-closed: a file that does not read drops
         // them all), and the plan readings a granted start is held to.
         let start_grants = {
@@ -1759,6 +1764,7 @@ impl Node {
             );
             let spawned_tick = Arc::clone(&spawn_record);
             let held_tick = Arc::clone(&supervision_held);
+            let wake_tick = Arc::clone(&supervise_wake);
             let list_held_tick = Arc::clone(&list_held);
             // ADR-0136: what the machine's figures need: the node's data folder and worktree folder (to mark their disks), and the
             // workspaces' size.
@@ -1833,6 +1839,8 @@ impl Node {
                     let mut start_grants_write_failed = false;
                     let mut start_grants_looked: Option<Instant> = None;
                     let mut restarting = crate::supervisor::Restarts::new();
+                    let mut last_wake_pass: Option<Instant> = None;
+                    wake_tick.register(std::thread::current());
                     while !stop.load(Ordering::Acquire) {
                         // A seven-to-thirty-day grant needs a steady-end check only every ten seconds; each start checks its own
                         // steady end. Between looks this is one Instant comparison, no grant lock or disk work on the 100 ms tick.
@@ -1893,7 +1901,7 @@ impl Node {
                                 // t-9709, tests only (`Node::hold_supervision`): read under the lock its setter takes.
                                 held_tick.1.fetch_add(1, Ordering::AcqRel);
                                 drop(s);
-                                std::thread::sleep(TICK);
+                                wake_tick.wait_timeout(TICK, &mut last_wake_pass);
                                 continue;
                             } else {
                                 let events = s.tick(Instant::now());
@@ -1931,7 +1939,7 @@ impl Node {
                                 Ordering::AcqRel,
                                 Ordering::Acquire,
                             );
-                            std::thread::sleep(TICK);
+                            wake_tick.wait_timeout(TICK, &mut last_wake_pass);
                         }
                         // t-6088 B3b: the restarts the tick planned, their processes started with the lock let go (an adapter's
                         // handshake takes seconds), each put back under it; what a put-back refuses is ended once it is let go.
@@ -2770,7 +2778,7 @@ impl Node {
                         ev.write_waiting();
                         ev.flush_usage();
                         ev.flush_host_values();
-                        std::thread::sleep(TICK);
+                        wake_tick.wait_timeout(TICK, &mut last_wake_pass);
                     }
                     // F519060: a clean stop keeps what was read with everything gathered logged, so its next start counts nothing again.
                     let _ = crate::usage_files::keep(&ev, &usage, &kept_path, &|a| {
@@ -3077,6 +3085,7 @@ impl Node {
             server: Some(server),
             stop,
             supervision_held,
+            supervise_wake,
             list_held,
             spawn_record,
             ticker: Some(ticker),
@@ -3149,6 +3158,7 @@ impl Node {
     pub fn hold_supervision(&self, on: bool) -> u64 {
         let _s = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
         self.supervision_held.0.store(on, Ordering::Release);
+        self.supervise_wake.notify();
         self.supervision_held.1.load(Ordering::Acquire)
     }
 

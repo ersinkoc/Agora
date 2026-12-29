@@ -292,6 +292,8 @@ struct Inner {
     let_go: Arc<AtomicBool>,
     shared: Mutex<Shared>,
     changed: Condvar,
+    /// t-16620: woken once a program has ended and its exit status is published (called outside `shared`).
+    exit_wake: std::sync::OnceLock<Arc<crate::wake::SuperviseWake>>,
 }
 
 impl Inner {
@@ -1086,6 +1088,7 @@ impl TerminalHandle {
                 waiters: 0,
             }),
             changed: Condvar::new(),
+            exit_wake: std::sync::OnceLock::new(),
         });
         let actor_inner = Arc::clone(&inner);
         let thread = std::thread::Builder::new()
@@ -1481,6 +1484,15 @@ impl TerminalLink {
     }
 }
 
+fn attach_exit_wake(inner: &Inner, wake: &Arc<crate::wake::SuperviseWake>) {
+    if inner.exit_wake.set(Arc::clone(wake)).is_ok() {
+        let already_ended = inner.lock().exit.is_some();
+        if already_ended {
+            wake.notify();
+        }
+    }
+}
+
 /// t-5867: the node's live terminals by [`TerminalKey`], under a lock of their own held only to look one up, so a person's keys and size
 /// never wait for the supervisor's lock (an agent's start holds it across its worktree and its spawn, a stop across the kill and join:
 /// 80–160 ms each, measured by `agora-bench pipeline`). A handle lists itself ([`TerminalHandle::list_in`]) and takes itself out when
@@ -1490,6 +1502,8 @@ pub struct Terminals {
     listed: Mutex<std::collections::HashMap<TerminalKey, (u64, TerminalLink)>>,
     /// ADR-0100 Amendment C: what ended agents left on their screens. Never looked at for input or a size.
     ended: ended::EndedTerminals,
+    /// t-16620: woken once any listed terminal's process ends (attached on insert, zero work in `Supervisor::tick`).
+    exit_wake: std::sync::OnceLock<Arc<crate::wake::SuperviseWake>>,
 }
 
 impl Terminals {
@@ -1499,12 +1513,29 @@ impl Terminals {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    pub(crate) fn set_exit_wake(&self, wake: Arc<crate::wake::SuperviseWake>) {
+        if self.exit_wake.set(Arc::clone(&wake)).is_ok() {
+            let links: Vec<Arc<Inner>> = self
+                .map()
+                .values()
+                .map(|(_, link)| Arc::clone(&link.inner))
+                .collect();
+            for inner in links {
+                attach_exit_wake(&inner, &wake);
+            }
+        }
+    }
+
     fn insert(&self, key: TerminalKey, launch: u64, link: TerminalLink) {
         // ADR-0100 Amendment C: an agent that runs again has a screen of its own; the ended run's goes.
         if let TerminalKey::Agent(id) = &key {
             self.ended.remove(id);
         }
+        let inner = Arc::clone(&link.inner);
         self.map().insert(key, (launch, link));
+        if let Some(wake) = self.exit_wake.get() {
+            attach_exit_wake(&inner, wake);
+        }
     }
 
     /// Takes out `key` if it still lists the process `launch`: a restart lists its new process before the old handle is dropped.
@@ -1794,6 +1825,11 @@ fn program_ended(inner: &Inner, status: Option<ExitStatus>) {
             broadcast(s, &Output::Exited(st));
         }
     });
+    if !handed_off {
+        if let Some(wake) = inner.exit_wake.get() {
+            wake.notify();
+        }
+    }
 }
 
 /// The rows a program left on the alternate screen, from the first to the last that is not blank, as plain text with no control
@@ -2009,6 +2045,7 @@ mod tests {
                 waiters: 0,
             }),
             changed: Condvar::new(),
+            exit_wake: std::sync::OnceLock::new(),
         })
     }
 
@@ -3022,5 +3059,26 @@ mod tests {
             snap.cursor,
         );
         assert!(out.contains("2;65535r"));
+    }
+
+    #[test]
+    fn attaching_exit_wake_to_an_already_ended_terminal_notifies_once() {
+        let term = AlacrittyTerminal::new(Size { cols: 80, rows: 24 });
+        let i = inner(term);
+        program_ended(
+            &i,
+            Some(ExitStatus {
+                code: Some(0),
+                signal: None,
+            }),
+        );
+        let wake = Arc::new(crate::wake::SuperviseWake::new());
+        wake.register(std::thread::current());
+        let mut last = None;
+        attach_exit_wake(&i, &wake);
+        assert!(wake.wait_timeout(Duration::from_millis(50), &mut last));
+        // Second attach is ignored (OnceLock) and does not notify again.
+        attach_exit_wake(&i, &wake);
+        assert!(!wake.wait_timeout(Duration::from_millis(20), &mut last));
     }
 }

@@ -2484,6 +2484,10 @@ pub struct QuotaReport {
 }
 
 impl Supervisor {
+    /// t-16620: register the node's supervision wakeup signal on `Terminals` so every entered terminal wakes the loop on exit.
+    pub(crate) fn set_exit_wake(&mut self, wake: Arc<crate::wake::SuperviseWake>) {
+        self.terminals.set_exit_wake(wake);
+    }
     pub fn new(cfg: SupervisorConfig) -> Self {
         // Whether agents can have scopes of their own is learned off the start path, before the first start.
         agora_platform::prepare_own_scopes();
