@@ -13,7 +13,7 @@ use agora_hub::ca::{new_device_request, Ca};
 use agora_hub::enroll::{Enrollment, Lockout};
 use agora_hub::hub::Hub;
 use agora_hub::server::{self, ClientAuth, ServerState};
-use agora_hub::store::SqliteStore;
+use agora_hub::store::{EventStore, SqliteStore};
 use agora_hub::tls;
 use agora_node::control::Client;
 use agora_node::daemon::{Node, NodeConfig};
@@ -106,6 +106,25 @@ impl Served {
 
     fn phase(&self) -> Option<Phase> {
         self.pauses().first().map(|p| p.phase())
+    }
+
+    /// Whether the hub's event log holds `AgentsPauseChanged { pause_id: id, phase: Done }`: unlike `pauses().is_empty()`, a reconnect
+    /// clearing `n.pauses` on `NodeOnline` cannot satisfy this before the node itself has ended the pause.
+    fn pause_done(&self, id: &str) -> bool {
+        self.state
+            .hub
+            .store()
+            .events_after(0, 100_000)
+            .unwrap()
+            .into_iter()
+            .filter_map(|row| v1::Event::decode(row.payload.as_slice()).ok())
+            .any(|e| {
+                matches!(
+                    e.body,
+                    Some(v1::event::Body::AgentsPauseChanged(p))
+                        if p.pause_id == id && p.phase() == Phase::Done
+                )
+            })
     }
 
     /// One command from the owner's window, and its answer.
@@ -439,7 +458,7 @@ fn the_owners_window_pauses_a_machine_through_the_hub_and_brings_its_agents_back
         is.running && is.paused_at_ms == 0 && is.pause_id.is_empty()
     });
     wait("the end of the pause on the hub", || {
-        hub.pauses().is_empty()
+        hub.pause_done("p-1") && hub.pauses().is_empty()
     });
 
     // The first request once more, late: it is told how its pause ended, and no second one begins.
