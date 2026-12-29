@@ -10,6 +10,7 @@ import { PHONE_QUERY } from '../phone/nav';
 import { Menu, type MenuItem } from '../layout/Menu';
 import { BoardView } from '../shell/DeferredBoard';
 import { Icon } from '../components/Icon';
+import { AgentAvatar } from '../components/kit/AgentAvatar';
 import { askKind } from '../components/ApprovalRequest';
 import { requestShown, useAnswerGuard } from '../components/useAnswerGuard';
 import { Mark, StateBadge } from '../components/StateBadge';
@@ -790,8 +791,11 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
                     {...(tile ? agentMenu(tile) : {})}
                     data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what, entry.state, stuck, unread])} hidden
                     onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
-                    <Mark state={state} />
-                    <span>{visible(entry.name)}<UnreadMark count={unread} /><small>{building.online ? t(stuck ? 'office-stalled' : `state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
+                    <AgentAvatar kind={entry.kind ?? '?'} accent={tile?.accent ?? 'var(--agent-slate)'} size="s" />
+                    <span className="office-agent-caption">
+                      <Mark state={state} />
+                      <span className="office-agent-words"><span className="office-agent-name"><span>{visible(entry.name)}</span><UnreadMark count={unread} /></span><small>{building.online ? t(stuck ? 'office-stalled' : `state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
+                    </span>
                   </button>;
                 })}
               {!unavailable && !walking && !route && building && floor && !agent && labelPlan && labelPlan.more > 0 &&
