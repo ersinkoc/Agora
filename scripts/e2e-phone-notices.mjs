@@ -2,13 +2,16 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { serveBuild } from './vite-server.mjs';
+import { launchWebKit } from './webkit-home.mjs';
 
 // Production components compiled in a private fixture. No hub, real agents or accounts are needed.
 // Enter/Space use browser keyboard events; the touch keyboard is simulated visualViewport geometry.
-// PW_DIR=<playwright-core parent> CHROME=<chromium> [PHONE_NOTICE_OUT=<new artifact folder>] node scripts/e2e-phone-notices.mjs
+// PW_DIR=<playwright-core parent> CHROME=<chromium> [E2E_ENGINE=webkit] [PHONE_NOTICE_OUT=<new artifact folder>] node scripts/e2e-phone-notices.mjs
+const engine = process.env.E2E_ENGINE ?? 'chromium';
+if (!['chromium', 'webkit'].includes(engine)) throw Error('Unsupported phone notice browser engine');
 const out = process.env.PHONE_NOTICE_OUT ? resolve(process.env.PHONE_NOTICE_OUT) : undefined;
 if (out) { if (existsSync(out)) throw Error('Preserve previous notice artifacts'); mkdirSync(out, { recursive: true }); }
-const report = { cases: [], errors: [], limits: 'Compiled production components in a fixture. Trusted browser keys, simulated keyboard geometry; safe-area override 34px.' };
+const report = { engine, cases: [], errors: [], limits: 'Compiled production components in a fixture. Trusted browser keys, simulated keyboard geometry; safe-area override 34px. Mobile WebKit scrolls its real container programmatically; no native gesture claim.' };
 const source = `
 import { useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -67,7 +70,7 @@ const save = () => out && writeFileSync(join(out, 'report.json'), JSON.stringify
 const check = (ok, message, detail) => { if (!ok) throw Error(message + ': ' + JSON.stringify(detail)); };
 try {
   server = await serveBuild({ name: 'notice-edges', tsx: true, source });
-  browser = await pw.chromium.launch({ executablePath: process.env.CHROME, headless: true });
+  browser = engine === 'webkit' ? await launchWebKit(pw) : await pw.chromium.launch({ executablePath: process.env.CHROME, headless: true });
   report.browser = browser.version();
   const open = async (mode, width=320, theme='light') => {
     const context = await browser.newContext({ viewport: { width, height: width===320?640:844 }, isMobile:true, hasTouch:true, colorScheme:theme });
@@ -76,7 +79,7 @@ try {
     await page.goto('http://127.0.0.1:'+server.port+'/__notice-edges.html?mode='+mode);
     await page.waitForFunction(() => !!window.edge); return { page, context };
   };
-  const shot = async (page,name) => { if (!out) return; const cdp=await page.context().newCDPSession(page);const r=await cdp.send('Page.captureScreenshot',{format:'webp',quality:65,captureBeyondViewport:false});await cdp.detach();writeFileSync(join(out,name+'.webp'),Buffer.from(r.data,'base64')); };
+  const shot = async (page,name) => { if (!out) return; if (engine === 'webkit') { await page.screenshot({path:join(out,name+'.png')}); return; } const cdp=await page.context().newCDPSession(page);const r=await cdp.send('Page.captureScreenshot',{format:'webp',quality:65,captureBeyondViewport:false});await cdp.detach();writeFileSync(join(out,name+'.webp'),Buffer.from(r.data,'base64')); };
   const ready = async button => { await button.evaluate(async el=>{const until=performance.now()+5000;while(el.getAttribute('aria-disabled')==='true'&&performance.now()<until)await new Promise(requestAnimationFrame);if(el.getAttribute('aria-disabled')==='true')throw Error('dwell never ready');}); };
   const widths=[320,390];
   for (const width of widths) for (const theme of ['light','dark']) for (const mode of ['dock','request']) for (const change of ['arrival','removal']) for (const key of ['Enter','Space']) {
@@ -109,7 +112,9 @@ try {
       await page.evaluate(()=>window.edge.keyboard(300));await page.waitForTimeout(250);const keyboard=await measure();
       check(keyboard.send&&keyboard.send.bottom<=301&&keyboard.input.bottom<=301&&keyboard.notice.bottom<=keyboard.input.top+1,'keyboard hides controls',keyboard);
       check(keyboard.gap<=1&&keyboard.focus&&keyboard.value==='unsent draft','keyboard lost tail/draft',keyboard);
-      await page.evaluate(()=>window.edge.keyboard(innerHeight));await page.waitForTimeout(200);await log.hover();await page.mouse.wheel(0,-400);await page.waitForTimeout(250);
+      await page.evaluate(()=>window.edge.keyboard(innerHeight));await page.waitForTimeout(200);
+      if(engine==='webkit')await log.evaluate(el=>el.scrollBy({top:-400,behavior:'instant'}));
+      else{await log.hover();await page.mouse.wheel(0,-400);}await page.waitForTimeout(250);
       const up=await measure();check(up.gap>64,'reader did not scroll up',up);
       await page.evaluate(()=>window.edge.hide());await page.waitForTimeout(250);const removal=await measure();
       check(Math.abs(removal.scroll-up.scroll)<2&&removal.gap>64,'removal pulled reader to tail', {up,removal});

@@ -94,7 +94,9 @@ export async function phoneShortNotices({ page: caller, origin, collectPageError
       if (available < 64) throw Error(`Settings needs a meaningful reading position at ${width}px (scroll range ${available})`);
       const target = Math.min(480, available);
       phase = 'scroll Appearance';
-      await page.mouse.move(width / 2, 200); await page.mouse.wheel(0, target);
+      // Mobile WebKit cannot send a mouse wheel. Exercise the same real scroll container and scroll events there.
+      if (browser.browserType().name() === 'webkit') await page.locator('.page-frame main').evaluate((el, top) => el.scrollBy({ top, behavior: 'instant' }), target);
+      else { await page.mouse.move(width / 2, 200); await page.mouse.wheel(0, target); }
       await page.waitForFunction(top => document.querySelector('.page-frame main').scrollTop >= top - 1, target);
       const reading = await page.locator('.page-frame main').evaluate(el => el.scrollTop);
       phase = 'open Settings list'; await page.locator('header button.phone-iconbtn').first().tap(); await page.locator('[data-settings-list]').waitFor();
