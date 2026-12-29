@@ -1,2 +1,2 @@
-- Keep the five Machines tabs at the same height on a phone, including Map, while retaining the map's view choices and Back.
-- Keep phone page headers below the notch, including standalone Machines, Usage and Settings pages.
+- On a phone, the five Machines tabs stay directly below the window header as you move between All, Plans, Jobs, Updates and Map, instead of moving with each page’s contents. Map keeps its view choices and Back.
+- Phone page headers stay below the notch, including standalone Machines, Usage and Settings pages.

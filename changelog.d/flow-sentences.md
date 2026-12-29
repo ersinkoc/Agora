@@ -1,1 +1,1 @@
-- Flow steps show exact time limits and the correct next task step. Review explains when returning work sends it on, and flow history no longer guesses who gave a task back.
+- Flow steps show exact time limits and the correct next task step. Flow history no longer guesses who gave a task back.

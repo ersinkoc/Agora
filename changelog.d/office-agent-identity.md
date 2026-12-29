@@ -1,1 +1,1 @@
-- Office name labels show the agent's logo, character or emoji beside its name, following the general appearance preference and keeping the existing state indicators and label limits.
+- When names are shown in Office, each agent’s name has the same logo, character or emoji beside it that it uses elsewhere in the window.

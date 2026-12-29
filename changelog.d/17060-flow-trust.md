@@ -1,2 +1,2 @@
-- A flow signed on a device that a machine does not trust yet no longer says only "Running" while nothing happens: Set up a flow, the
-  board and the Flow page name the machine and lead to this device's settings.
+- If a machine does not trust the device that set up a flow, Set up a flow, the board and the Flow page name the machine and lead to this device’s settings. A task waiting for this reason says so on its card and in its details.
+- If every available machine for a flow refuses the device that set it up, the flow says “Standing still” instead of “Running”. With several flows, the board says which flows are waiting on which machines.

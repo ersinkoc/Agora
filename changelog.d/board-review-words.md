@@ -1,1 +1,1 @@
-- The Review heading stays readable beside Select all. Flow-created tasks name the flow, and history shows a matching dispatch and flow step together with the recipient.
+- The Review heading stays readable beside Select all. Task cards say when a flow created them. Task history shows a flow’s assignment and the agent who received it together, instead of as two entries.

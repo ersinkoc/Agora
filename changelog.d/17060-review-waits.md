@@ -1,2 +1,1 @@
-- Needs you in the side panel no longer says that all is calm while a report waits for your review: one line says how many wait and opens the
-  first.
+- Needs you in the side panel no longer says all is calm while reports wait for your review: it shows how many wait and opens the first. If the connection drops, it keeps the last known count.

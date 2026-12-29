@@ -1,1 +1,1 @@
-- Review shows the next step and repeat limit in a shorter note before you return work.
+- Before you return work in Review, a shorter note names the flow’s next step and, when it loops back, its repeat limit.

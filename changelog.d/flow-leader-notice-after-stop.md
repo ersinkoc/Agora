@@ -1,1 +1,1 @@
-- On a machine's own board, when a flow step stops or pauses a card and writes a notice for the leader, the leader still gets it when the node starts again even if the program closes right after that commit.
+- On a machine’s own board, the program keeps a flow’s notice to its leader when it closes just as the flow stops or pauses a card, and tries to deliver it after the next start. Previously, the notice could be lost at that moment.

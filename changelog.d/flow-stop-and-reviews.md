@@ -1,1 +1,1 @@
-- Stopped flows now say so on their cards. Task details show recorded actions and the current column. Take back explains a custom return rule. The side panel keeps the last known review count when disconnected.
+- Stopped flows now say so on their task cards. Task details show recorded actions and the card’s current column.

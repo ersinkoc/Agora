@@ -3,5 +3,4 @@
   there, not where a failed check would send it.
 - When you **take back a flow's review task**, mark it done or delete it, the flow no longer hands it to a reviewer again: the work waits for your
   decision, and the leader is told. A review whose agent ended without a word now stands in To do until the flow gives it again.
-- A flow with a step that gives the task to an agent after you accept it can no longer be started, because accepted work is done; the dialog names
-  the step. Such a flow that already runs goes on, but once stopped it cannot be started or changed until you remove that step.
+- A flow can no longer be started with a step that assigns an accepted task to an agent, because accepted work is already done. An existing flow with such a step keeps running after the update. Remove that step before stopping or changing the flow: it cannot be started again as it stands.

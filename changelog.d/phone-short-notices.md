@@ -1,1 +1,1 @@
-- Short notices on a phone reserve room above the bottom bar or composer, keeping page controls, drafts and selected copy text reachable. Requests wait again after a notice moves their controls.
+- Short notices sit above the phone’s bottom bar or message box, leaving page controls and drafts accessible. If a notice moves a request’s buttons, they briefly wait again before they can answer.

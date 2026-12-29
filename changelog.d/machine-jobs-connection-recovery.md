@@ -1,2 +1,1 @@
-- Show a connection failure when Jobs cannot load, retry the part when the connection returns, and retain the window and drafts. Show its Updated/Reload flow only for a confirmed replacement build.
-- Avoid an uncaught Jobs preload error while leaving a page, and keep failed or empty preloads retryable.
+- If Jobs cannot load because the connection failed, it shows Retry and tries again when the connection returns, keeping the window and your drafts open. A failed Jobs load no longer claims the program was updated; Reload appears when the window confirms a changed version.

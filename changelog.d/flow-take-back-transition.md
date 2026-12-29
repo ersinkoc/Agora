@@ -1,1 +1,1 @@
-- Take back explains a flow's return rule even just after assignment. When the rule only sends a message, the question also names the destination column.
+- Take back explains a flow’s return rule while a task is being assigned or while the flow waits for it to be given back. If the rule only sends a message, the confirmation also names the column the card returns to.
