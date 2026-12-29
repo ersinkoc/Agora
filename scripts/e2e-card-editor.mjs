@@ -19,7 +19,7 @@ const net = watchNetwork(browser);
 // The editor is loaded when it is opened.
 const open = async page => {
   await page.locator('[data-list-view-menu] button').click();
-  await page.locator('[role=menuitem]').last().click();
+  await page.locator('[role=menuitem]:is([data-label="Card designs…"], [data-label="Kart tasarımları…"])').click();
   await page.locator('.card-editor').waitFor();
 };
 const apply = async page => {
