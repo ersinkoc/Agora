@@ -24,7 +24,9 @@ pub fn init() -> &'static PathBuf {
     static HOME: OnceLock<PathBuf> = OnceLock::new();
     HOME.get_or_init(|| {
         let _ = REAL_HOME.set(
-            std::env::var_os("HOME")
+            // Kept by the shared support when it moved the home first (`fake_agent_bin::scratch_home`).
+            std::env::var_os("AGORA_TEST_REAL_HOME")
+                .or_else(|| std::env::var_os("HOME"))
                 .map(PathBuf::from)
                 .filter(|h| h.is_absolute()),
         );
@@ -32,7 +34,10 @@ pub fn init() -> &'static PathBuf {
         remove_left_over_homes(Path::new(env!("CARGO_TARGET_TMPDIR")));
         let h = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("test-home-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&h);
+        // Already this process's home when the shared support moved it first: a node may be running in it.
+        if std::env::var_os("HOME").is_none_or(|now| Path::new(&now) != h) {
+            let _ = std::fs::remove_dir_all(&h);
+        }
         std::fs::create_dir_all(&h).expect("a home folder for the test");
         std::env::set_var("HOME", &h);
         std::env::set_var("USERPROFILE", &h);

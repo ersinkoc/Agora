@@ -176,6 +176,23 @@ fn main() -> ExitCode {
         std::thread::sleep(std::time::Duration::from_secs(120));
         return ExitCode::SUCCESS;
     }
+    if std::env::args().nth(1).as_deref() == Some("--write-env") {
+        // Writes the values of the named variables it was started with, one a line, into the file, whole at once (`scratch_home`).
+        let mut args = std::env::args().skip(2);
+        let Some(file) = args.next() else {
+            return ExitCode::from(2);
+        };
+        let said: String = args
+            .filter_map(|name| std::env::var(name).ok())
+            .map(|value| value + "\n")
+            .collect();
+        let part = format!("{file}.part");
+        if std::fs::write(&part, said).is_err() || std::fs::rename(&part, &file).is_err() {
+            return ExitCode::from(1);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(120));
+        return ExitCode::SUCCESS;
+    }
     if std::env::args().nth(1).as_deref() == Some("--linger") {
         // F2590: a process an agent started (a tool's command) that runs on by itself, for at most 120 s.
         std::thread::sleep(std::time::Duration::from_secs(120));

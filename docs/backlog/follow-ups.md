@@ -855,6 +855,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   misses the line.
 - **`restart_adapter_in` drops the agent's waiting turns without a word** (from reading, t-15678, 2026-12-26). Every restart today passes the
   exit first, which empties them; one that did not would leave a flow's card claimed with nothing sent.
+- **On Windows a test can reach the person's permission ledgers** (from reading, t-17000, 2026-12-29). A test that starts `agora node run`
+  undoes the ledgers a crashed node left in `%LOCALAPPDATA%\agora\acl-ledger` (`recover_sandbox_leftovers`), the person's too, and every
+  confined test agent writes its own there. The variable is not simply moved: the nodes of one user look in that folder whether another
+  still uses a shared folder's entry (`line_in_use_elsewhere`), so a test that cannot see the person's agents could take back one they
+  need. If reading shows that a test's agent never gets the same line as a person's, `scratch_home` may move it.
 - **A flow's message to the leader is lost when the node ends right after the step's commit** (from reading, t-15677, 2026-12-27). A message
   that could not be delivered is tried again, but only from the running node's memory (`agora_mesh::flow_stand::Standing::owe`); the card
   shows the state all the same.

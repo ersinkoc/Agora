@@ -1,6 +1,6 @@
 //! #1040 (after #926, #1031): the folder for a test node's control socket, or its whole home (`AGORA_HOME`). A copy of
-//! `crates/agora-node/tests/short_socket` (#1039) for this crate's tests, which never move the test process's home folder, so the
-//! real home is `HOME` itself.
+//! `crates/agora-node/tests/short_socket` (#1039) for this crate's tests, whose shared support moves the
+//! test process's home folder and keeps the person's in `AGORA_TEST_REAL_HOME`.
 //!
 //! - **Short.** A unix socket path must be shorter than SUN_LEN (108 bytes on Linux, 104 on macOS), and the node puts its agents'
 //!   mesh sockets beside the control socket (`<folder>/m/agent-N.sock`). Under a deep checkout a folder below the target folder
@@ -93,9 +93,10 @@ impl Drop for SocketDir {
     }
 }
 
-/// The home folder this test process runs with: these tests set `HOME` only on the processes they start, never on themselves.
+/// The home folder this test process was started with: `fake_agent_bin::scratch_home` moves `HOME` before the first node starts.
 fn real_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
+    std::env::var_os("AGORA_TEST_REAL_HOME")
+        .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
 }

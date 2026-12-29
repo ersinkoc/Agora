@@ -24,10 +24,90 @@ pub fn path_buf() -> PathBuf {
     own_copy().to_path_buf()
 }
 
+/// The home folder the person's own session has, for a test that needs a short folder outside every agent's reach (`short_socket`).
+pub const REAL_HOME_ENV: &str = "AGORA_TEST_REAL_HOME";
+
+/// Points this test process at a home folder of its own, once, before its first node starts: the node looks for session files, usage
+/// files and an agent program's folders under the home, and git reads its global settings there. A home that is already a test's own
+/// (in the target or the temporary folder) stays. `HOME` and `USERPROFILE` move; the variables that name a folder of the person's past
+/// them go, so a test that moves `HOME` itself later moves these too. Cargo and rustup keep the person's folders.
+pub fn scratch_home() {
+    static DONE: OnceLock<()> = OnceLock::new();
+    DONE.get_or_init(|| {
+        let exe = std::env::current_exe().expect("the test binary's path");
+        // target/<profile>/deps/<test>, or target/<profile>/<bench>.
+        let mut profile = exe.parent().expect("the test binary's folder");
+        if profile.ends_with("deps") {
+            profile = profile.parent().expect("target/<profile>");
+        }
+        let target = profile.parent().expect("the target directory");
+        for gone in [
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_STATE_HOME",
+            "GIT_CONFIG_GLOBAL",
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+        ] {
+            if std::env::var_os(gone).is_some_and(|dir| !is_test_folder(Path::new(&dir), target)) {
+                std::env::remove_var(gone);
+            }
+        }
+        let Some(home) = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute() && !is_test_folder(home, target))
+        else {
+            return;
+        };
+        for (name, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+            let folder = home.join(folder);
+            if std::env::var_os(name).is_none() && folder.is_dir() {
+                std::env::set_var(name, folder);
+            }
+        }
+        std::env::set_var(REAL_HOME_ENV, &home);
+        // The name `private_home` gives its own, which also takes away the ones older runs left.
+        let homes = target.join("tmp");
+        forget_old_homes(&homes);
+        let own = homes.join(format!("test-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&own);
+        fs::create_dir_all(&own).expect("a home folder for the test");
+        std::env::set_var("HOME", &own);
+        std::env::set_var("USERPROFILE", &own);
+    });
+}
+
+fn is_test_folder(dir: &Path, target: &Path) -> bool {
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let dir = real(dir);
+    dir.starts_with(real(target)) || dir.starts_with(real(&std::env::temp_dir()))
+}
+
+/// A test process cannot remove its home at its end, as its tests share it.
+fn forget_old_homes(homes: &Path) {
+    for entry in fs::read_dir(homes).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let ours = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("test-home-"))
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
+            t.elapsed()
+                .is_ok_and(|age| age > Duration::from_secs(3 * 60 * 60))
+        });
+        if ours && old {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// A fake-agent rig has no reason to probe a coding tool installed by the person.
 /// The folder's entry replaces the built-in host kind but keeps its kind count.
 /// A rig with its own WrongStack fixture keeps that fixture instead.
 pub fn hide_installed_host(test_root: &Path, manifests: &Path) {
+    scratch_home();
     let root = fs::canonicalize(test_root).expect("test root");
     let temp = fs::canonicalize(std::env::temp_dir()).expect("system temp folder");
     let target_temp =
