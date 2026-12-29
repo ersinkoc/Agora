@@ -32,6 +32,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   holder’s report should let the machine run the check.
 - **A card cannot show that the agent has yet to confirm receipt** (t-15886). The board needs a delivery acknowledgement in the snapshot to distinguish a pending handoff from work in progress.
 - **A waiting check does not say whether its machine is offline** (t-15886). The snapshot needs the reason for the wait; elapsed time alone cannot tell the window what happened.
+- **Flow template language** (t-17062). Offer the failed-test note and review-passed message in the person's language before signing a new flow. Keep existing signed text unchanged in the window and in messages to agents.
 - **The terminal shows a flow step’s ID but not its kind** (t-15886). The task snapshot needs the step kind so the terminal can distinguish a check from a wait without guessing from the ID.
 - **A flow that ended with no card in hand is not shown to a window opened later** (t-15686, from reading, 2026-12-27). An ended flow leaves
   the snapshot, and only a card paused as `expired` still says it. A window that was open at the end does show it. Keeping the last ended

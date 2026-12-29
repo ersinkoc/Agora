@@ -5283,6 +5283,9 @@ handon-machine-offline = { $machine ->
 handon-link-lost = The connection was lost. Hand on again: the same request goes again, so the task moves at most once.
 board-task-stale = Assignment needs attention
 board-task-created-by = Created by { $name }
+board-task-created-by-flow = Created by the flow
+board-task-created-by-owner = Created by the owner
+board-task-created-by-owner-on-machine = Created by the owner, as { $machine } says
 board-task-created-by-on-machine = Created by { $name }, as { $machine } says
 board-task-created-by-flow-on-machine = Created by the flow, as { $machine } says
 # t-945: a task held by an agent on a machine where this person does not hold the project.
@@ -5315,6 +5318,7 @@ board-task-history-reopened = Reopened
 board-task-history-marked-done = Marked done
 board-task-history-sent-to-review = Sent to review
 board-task-history-flow-step = Flow step
+board-task-history-owner = Owner
 board-task-history-assignee = To { $agent }
 board-task-history-by-leader = { $former ->
     [yes] By { $leader } (former leader), with your permission
@@ -6000,7 +6004,7 @@ flow-pause-steps = This task reached its step limit. To continue, the owner must
 flow-pause-checks = This flow reached its hourly check limit. It won’t resume on its own. The owner can set up the same flow again after an hour or raise the limit during setup to continue sooner.
 flow-pause-expired = This flow’s time ran out. The owner can choose a duration and start the same flow again.
 flow-pause-lost = The machine did not report the result of a check. When the owner starts the same flow again, it repeats that check.
-flow-pause-stopped = Someone stopped this flow. The owner can start the same flow again to continue.
+flow-pause-stopped = The flow was stopped. The owner can start it again to continue.
 flow-pause-inconsistent = The flow and its card no longer match. The owner should check the card first. They can then stop the flow for this task or set up the same flow again.
 flow-pause-refused = A step was refused or could not finish. If it was a check, it may have run and made changes. The owner should check what happened before trying again.
 flow-pause-confinement = The machine could not run the check under this agent’s restrictions. The owner can restart the agent, then start the same flow again. Restarting the agent ends its current session.

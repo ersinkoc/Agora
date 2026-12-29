@@ -1033,3 +1033,26 @@ it.each(['en', 'tr'] as const)('shows saved flow sentences, safe step captions a
   expect(rowAt(7).textContent).toContain(t('flow-word-blocked'));
   expect(rowAt(8).textContent).toContain(t('flow-word-blocked'));
 });
+
+it.each(['en', 'tr'] as const)('shows a flow give once, preserving the recipient and other people in %s', async lang => {
+  setLanguage(lang);
+  const K = agora.v1.TaskHistoryKind;
+  const dispatch = { kind: K.TASK_HISTORY_KIND_DISPATCHED, actorUserId: 'owner', assigneeAgentId: 'build/a', atMs: 200 };
+  const flow = { kind: K.TASK_HISTORY_KIND_FLOW_STEP, actorAgentId: 'flow:release', actorUserId: 'owner', text: 'assign · given · went back 0', atMs: 200 };
+  const read = async () => ({ detail: '', history: [
+    dispatch, flow,
+    { ...dispatch, atMs: 201 }, { ...flow, atMs: 202 },
+    { ...dispatch, actorUserId: 'Ada' }, flow,
+    { ...dispatch, text: 'leader:g/lead' }, flow,
+  ] });
+  render(board([task('flow')]), { read });
+  await click(t('board-task-details-for', { title: 'Task flow' }));
+  const rows = document.querySelectorAll('[data-board-task-dialog] section ol > li');
+  expect(rows).toHaveLength(7);
+  expect(rows[0]?.textContent).toContain('release');
+  expect(rows[0]?.textContent).toContain('assign');
+  expect(rows[0]?.textContent).toContain('build/a');
+  expect(rows[1]?.textContent).toContain(lang === 'tr' ? 'Sahip' : 'Owner');
+  expect(rows[3]?.textContent).toContain('Ada');
+  expect(rows[5]?.textContent).toContain('g/lead');
+});

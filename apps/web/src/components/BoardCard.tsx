@@ -106,9 +106,11 @@ export const stageOf = (task: BoardTaskModel): 'backlog' | 'todo' => task.fields
 
 /** t-6462: who created a card. On a machine's own board the hub has only that machine's word for it (`TaskFields.created_by`, taken
  *  unverified), so it is said as the machine's claim, and `flow` (a card the flow made there) as the flow, no person. The shared board's
- *  creator is said as before. */
+ *  flow uses the same reserved creator without a machine attribution. */
 export function createdByText(createdBy: string, machine?: string): string {
-  if (machine === undefined) return t('board-task-created-by', { name: visible(createdBy) });
+  if (createdBy === 'owner') return machine === undefined ? t('board-task-created-by-owner')
+    : t('board-task-created-by-owner-on-machine', { machine: visible(machine) });
+  if (machine === undefined) return createdBy === 'flow' ? t('board-task-created-by-flow') : t('board-task-created-by', { name: visible(createdBy) });
   // `Mesh::FLOW_RELEASER`: the word a machine's flow writes as the creator of the cards it makes.
   if (createdBy === 'flow') return t('board-task-created-by-flow-on-machine', { machine: visible(machine) });
   return t('board-task-created-by-on-machine', { name: visible(createdBy), machine: visible(machine) });

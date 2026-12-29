@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import type { BoardModel } from '../net/view';
 import { createdByText } from './BoardCard';
 import { BoardColumns } from './BoardBody';
@@ -36,13 +36,19 @@ it("says a machine board's creator as that machine's word, and its flow as the f
   expect(said()).toEqual(['Created by Ada, as laptop says', 'Created by the flow, as laptop says']);
 });
 
-it("keeps the shared board's creator as it was", () => {
+it("names the shared board's flow without rewriting people's names", () => {
   act(() => root.render(<BoardColumns board={{ projectId: 'p', project: 'shop', shared: true, folders: [], leases: [], tasks }} />));
-  expect(said()).toEqual(['Created by Ada', 'Created by flow']);
+  expect(said()).toEqual(['Created by Ada', 'Created by the flow']);
 });
 
 it('words both in Turkish, and never lets a name or machine carry controls', () => {
   setLanguage('tr');
+  expect(createdByText('flow')).toBe('Oluşturan akış');
+  expect(createdByText('owner')).toBe('Oluşturan sahip');
+  expect(createdByText('owner', 'desk')).toBe('Oluşturan sahip, desk makinesinin söylediğine göre');
+  expect(createdByText('Flower')).toBe('Oluşturan Flower');
+  expect(t('flow-run-your-review')).toBe('İncelemenizi bekliyor');
+  expect(t('flow-pause-stopped')).toContain('Akış durduruldu.');
   expect(createdByText('Ada', 'laptop')).toBe('Oluşturan Ada, laptop makinesinin söylediğine göre');
   expect(createdByText('flow', 'laptop')).toBe('Oluşturan akış, laptop makinesinin söylediğine göre');
   setLanguage('en');

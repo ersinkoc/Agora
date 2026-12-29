@@ -298,6 +298,17 @@ function historyLabel(kind: number, reason: number): string {
   return t(`board-task-history-${name}`);
 }
 
+// The hub records one flow give as a dispatch and a step at the same instant. Keep the
+// assignee with the step. Never fold a leader's note, a separate give or an unknown step.
+type HistoryEntry = NonNullable<Detail['history']>[number];
+function flowGive(dispatch?: HistoryEntry, step?: HistoryEntry): boolean {
+  return !!dispatch && !!step && dispatch.kind === agora.v1.TaskHistoryKind.TASK_HISTORY_KIND_DISPATCHED
+    && !dispatch.text && !dispatch.actorAgentId && !!dispatch.assigneeAgentId && !step.assigneeAgentId
+    && dispatch.actorUserId === 'owner' && step.actorUserId === dispatch.actorUserId
+    && Number(dispatch.atMs) > 0 && Number(dispatch.atMs) === Number(step.atMs)
+    && !!step.actorAgentId?.startsWith('flow:') && flowHistoryLine(step)?.key === 'flow-word-given';
+}
+
 function History({ entries, nameOf, former, projectId }: {
   entries: NonNullable<Detail['history']>;
   /** The board's project: a task number in a line opens its task there (t-10886). */
@@ -311,11 +322,12 @@ function History({ entries, nameOf, former, projectId }: {
     <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-history')}</h3>
     {entries.length === 0 ? <p className="m-0 text-sm text-muted">{t('board-task-history-empty')}</p> : <ol className="m-0 grid list-none gap-2 border-s border-line ps-3">
       {entries.map((entry, i) => {
-        if (duplicateFlowStop(entries[i - 1], entry)) return null;
+        if (duplicateFlowStop(entries[i - 1], entry) || flowGive(entry, entries[i + 1])) return null;
         const flow = flowHistoryLine(entry);
         const actor = flow && entry.actorAgentId?.startsWith('flow:') ? entry.actorAgentId.slice(5)
-          : entry.actorAgentId ? nameOf(entry.actorAgentId) : entry.actorUserId;
-        const assignee = entry.assigneeAgentId && nameOf(entry.assigneeAgentId);
+          : entry.actorAgentId ? nameOf(entry.actorAgentId) : entry.actorUserId === 'owner' ? t('board-task-history-owner') : entry.actorUserId;
+        const recipient = flowGive(entries[i - 1], entry) ? entries[i - 1]?.assigneeAgentId : entry.assigneeAgentId;
+        const assignee = recipient && nameOf(recipient);
         // t-3205 S11b: a leader's hand-on names the leader in its text, and so does a leader's give (t-6239); shown by name, never as
         // the raw word.
         const leader = LEADER_LINES.has(HISTORY_KINDS[entry.kind ?? 0] ?? '') ? leaderOfLine(entry.text) : undefined;

@@ -60,14 +60,14 @@ export const laneName = (lane: Lane): string => lane.by === 'column' ? t(`board-
 export function LaneHead({ lane, id, colours, onAdd, action, onFold }: { lane: Lane; id: string; colours: ReadonlyMap<string, MachineColour>; onAdd?: (trigger: HTMLElement) => void; /** t-10701: the Review column's Choose several. */ action?: ReactNode; /** t-11729: folds the lane to a strip. */ onFold?: () => void }) {
   const look = laneLook(lane);
   const name = laneName(lane);
+  const fold = onFold && <LaneFold name={visible(name)} onFold={onFold} />;
   return (
     <h3 id={id} className={`m-0 flex flex-none items-center gap-2 border-b border-edge px-1 pb-2 text-strong font-semibold normal-case tracking-normal text-ink kit-tone-${look.tone}`}>
       <span aria-hidden className="kit-chip size-6!"><Icon name={look.icon} className="size-3.5" /></span>
       {lane.by === 'machine' && lane.machine.id && <MachineDot id={lane.machine.id} colours={colours} />}
-      <span className="min-w-0 flex-1 truncate" dir="auto" title={visible(name)}>{visible(name)}</span><Tag>{lane.total}</Tag>
+      <span className={action ? 'grow basis-max shrink-0' : 'min-w-0 flex-1 truncate'} dir="auto" title={visible(name)}>{visible(name)}</span><Tag>{lane.total}</Tag>
       {onAdd && <AddToTodo onAdd={onAdd} />}
-      {action}
-      {onFold && <LaneFold name={visible(name)} onFold={onFold} />}
+      {action ? <span className="board-review-actions">{action}{fold}</span> : fold}
     </h3>
   );
 }

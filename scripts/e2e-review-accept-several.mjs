@@ -117,6 +117,16 @@ try {
   await all.waitFor({ timeout: 30000 });
   await until(async () => (await review.locator('li[data-task-id]').count()) === 3);
   check((await review.locator('[data-review-choose]').count()) === 3, 'each report in Review has its box');
+  // The select-all action used to squeeze the column's name down to a single letter.
+  const readable = await all.evaluate(input => {
+    const head = input.closest('h3');
+    const title = head.querySelector('span[title]');
+    const box = head.getBoundingClientRect();
+    const label = input.closest('label').getBoundingClientRect();
+    return title.scrollWidth <= title.clientWidth + 1 && title.clientWidth > 0
+      && label.width > 0 && label.left >= box.left - 1 && label.right <= box.right + 1;
+  });
+  check(readable, 'the Review title and Select all fit beside the other columns');
   await all.click();
   const bar = page.locator('[data-review-batch-bar]');
   check(/3 selected/.test(flat(await bar.innerText())) && await all.isChecked(), `Select all selects the three reports (${flat(await bar.innerText())})`);

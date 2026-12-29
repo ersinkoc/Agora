@@ -1,0 +1,1 @@
+- The Review heading stays readable beside Select all. Flow-created tasks name the flow, and history shows a matching dispatch and flow step together with the recipient.

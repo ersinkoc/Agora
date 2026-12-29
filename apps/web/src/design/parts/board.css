@@ -5,6 +5,10 @@
   /* t-11729: columns keep a readable width and the row scrolls sideways, snapping to a column's start, with a fade at the edge that has
      more (a mask, so it follows any theme; mirrored in a right-to-left page). */
   .board-lane-row { scroll-snap-type: x proximity; scroll-padding-inline: var(--space-3); }
+  /* At the minimum lane width the heading keeps its name and count. Select all and Fold
+     wrap together in their keyboard order, only when the whole header won't fit. */
+  .board-lane-row h3:has(> .board-review-actions) { flex-wrap: wrap; }
+  .board-review-actions { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
   .board-lane-row > section { scroll-snap-align: start; }
   .board-lane-row[data-fade-end] { mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
   .board-lane-row[data-fade-start] { mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); }
