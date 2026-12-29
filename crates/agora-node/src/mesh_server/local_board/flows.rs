@@ -102,23 +102,27 @@ fn unhex32(text: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
+pub(super) fn store_one(project: &str, f: &FlowRuntime) -> StoredFlow {
+    StoredFlow {
+        project: project.to_string(),
+        sha256: hex32(&f.sha256),
+        state: state_word(f.state).to_string(),
+        tasks_taken: f.used.tasks_taken,
+        checks: f.used.checks.clone(),
+        next_take: f.used.next_take,
+        task: f.task.clone(),
+        run: f.run.as_ref().map(agora_mesh::flow_store::store),
+        given_agent: f.given_agent.clone(),
+        review_task: f.review_task.clone(),
+        stopped: f.stopped.clone(),
+    }
+}
+
 pub(super) fn store(flows: &BTreeMap<String, ProjectFlows>) -> Vec<StoredFlow> {
     flows
         .iter()
         .flat_map(|(project, runs)| runs.values().map(move |f| (project, f)))
-        .map(|(project, f)| StoredFlow {
-            project: project.clone(),
-            sha256: hex32(&f.sha256),
-            state: state_word(f.state).to_string(),
-            tasks_taken: f.used.tasks_taken,
-            checks: f.used.checks.clone(),
-            next_take: f.used.next_take,
-            task: f.task.clone(),
-            run: f.run.as_ref().map(agora_mesh::flow_store::store),
-            given_agent: f.given_agent.clone(),
-            review_task: f.review_task.clone(),
-            stopped: f.stopped.clone(),
-        })
+        .map(|(project, f)| store_one(project, f))
         .collect()
 }
 
@@ -813,6 +817,50 @@ impl LocalBoards {
             .entry(project.to_string())
             .or_default()
             .insert(runtime.sha256, runtime);
+    }
+
+    /// t-17166: stages owed notices for `runtime` in the sidecar before `write_flow_taken` commits. No filesystem I/O if `notices` is
+    /// empty.
+    pub(in crate::mesh_server) fn stage_flow_notices(
+        &mut self,
+        project: &str,
+        runtime: &FlowRuntime,
+        notices: &[agora_mesh::flow_drive::Notice],
+        now_ms: u64,
+    ) -> Vec<super::flow_notices::OwedNotice> {
+        super::flow_notices::stage(
+            &self.path,
+            &mut self.flow_notices,
+            project,
+            runtime,
+            notices,
+            now_ms,
+        )
+    }
+
+    /// t-17166: removes staged notices (after a failed commit, or after `flush_inboxes` persisted delivered copies).
+    pub(in crate::mesh_server) fn clear_flow_notices(&mut self, ids: &[String]) {
+        super::flow_notices::remove_ids(&self.path, &mut self.flow_notices, ids);
+    }
+
+    /// t-17166: removes staged notices from memory only (leaving the sidecar file on disk for the next start's `restore` to decide by
+    /// `flow_digest`), used when a commit left the board frozen (`is_failed()`).
+    pub(in crate::mesh_server) fn forget_flow_notices_in_memory(&mut self, ids: &[String]) {
+        let drop_set: std::collections::BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+        self.flow_notices
+            .retain(|n| !drop_set.contains(n.id.as_str()));
+    }
+
+    /// t-17166: whether a previous write left this board frozen (`BoardUnavailable`, outcome unknown).
+    pub(in crate::mesh_server) fn is_failed(&self) -> bool {
+        self.failed
+    }
+
+    /// t-17166: the owed notices currently waiting in the sidecar.
+    pub(in crate::mesh_server) fn pending_flow_notices(
+        &self,
+    ) -> Vec<super::flow_notices::OwedNotice> {
+        self.flow_notices.clone()
     }
 
     /// t-6003 S3b-3b: a flow's give. `claim` (the card claimed for the agent, under `anchor`) is written with `after`, the run that

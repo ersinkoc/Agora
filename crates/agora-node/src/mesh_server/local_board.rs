@@ -15,6 +15,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 
 mod checkpoints;
+pub(super) mod flow_notices;
 pub(super) mod flows;
 pub(super) mod history;
 mod pauses;
@@ -131,6 +132,8 @@ pub(super) struct LocalBoards {
     flow_runs: BTreeMap<String, agora_protocol::v1::TaskFlowRun>,
     /// Amendment E: what the file of the paused runs' reasons holds ([`pauses`]); `None` when that is not known.
     pauses: Option<pauses::Reasons>,
+    /// t-17166: owed flow notices kept beside the store until flushed to the recipients' inboxes.
+    flow_notices: Vec<flow_notices::OwedNotice>,
     /// t-6661: the steps a flow took on each card, by task id ([`history`]), as last written.
     history: history::History,
     /// The history file could not be read yet: it is not written over ([`history::keep_read`]).
@@ -765,6 +768,7 @@ impl LocalBoards {
             flows: BTreeMap::new(),
             flow_runs: BTreeMap::new(),
             pauses: Some(pauses::Reasons::new()),
+            flow_notices: Vec::new(),
             history: history::History::new(),
             history_unread: false,
             team_writer: TEAM_WRITER,
@@ -878,6 +882,7 @@ impl LocalBoards {
                 }
                 boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
                 boards.pauses = pauses::restore(&boards.path, &mut boards.flows);
+                boards.flow_notices = flow_notices::restore(&boards.path, &stored.flows);
                 boards.flow_runs = boards.flow_runs_now();
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
                     return Err(invalid());

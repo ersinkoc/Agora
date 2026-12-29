@@ -8012,4 +8012,168 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             .collect();
         assert_eq!(stopped, [(FlowState::Stopped as i32, false)]);
     }
+
+    /// t-17166: a flow's leader notice survives the node ending right after the step's commit, and is delivered exactly once on restart.
+    #[test]
+    fn leader_notice_survives_node_end_after_step_commit_exactly_once() {
+        let n = led("flow-notice-restart");
+        guarded(&n);
+        let task = agent_task(&n, "one");
+        let enable = signed(&n.owner, "dev-1", TRIAGE.into(), Vec::new(), 1, |s| {
+            s.name = "triage".into();
+            s.budget = Some(v1::FlowBudget {
+                tasks: 2,
+                ..Default::default()
+            });
+        });
+        info(&n, enable).unwrap();
+        let sha: [u8; 32] = n.mesh.flow_info(P).unwrap().flow_sha256.try_into().unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        // Step 1: `take` (no notice).
+        assert_eq!(n.mesh.step_flow_once_for_test(P, &sha, now, &mut cache), 0);
+        // Step 2: `tell` commits and returns 1 notice, WITHOUT delivering it ("node ended right after commit").
+        assert_eq!(
+            n.mesh.step_flow_once_for_test(P, &sha, now + 1, &mut cache),
+            1
+        );
+        assert!(flow_steps_told(&n, "a").is_empty());
+
+        // Reopen the board from the same folder with leader `a` registered again.
+        let again = Arc::new(
+            crate::mesh_server::MeshServer::new(
+                &n.dir.join("m2"),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap(),
+        );
+        again.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
+        again.set_team_writer(true);
+        again
+            .register(agora_mesh::broker::AgentInfo {
+                id: AgentId::new("a"),
+                kind: "fake".into(),
+                node: "n".into(),
+                project: P.into(),
+                label: String::new(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let mut cache2 = crate::mesh_server::flow_driver::FlowCache::default();
+        again.drive_flows(now + 2, &mut cache2);
+        let notices_of = |s: &crate::mesh_server::MeshServer| -> Vec<String> {
+            let mesh = s.mesh();
+            let mesh = mesh.lock().unwrap();
+            mesh.inbox(&AgentId::new("a"), None, 100)
+                .unwrap()
+                .iter()
+                .filter(|m| m.kind == "flow" && !stands_still(&m.body))
+                .map(|m| m.body.clone())
+                .collect()
+        };
+        assert_eq!(
+            notices_of(&again),
+            vec![format!("[flow triage] Look at this task. (task {task})")]
+        );
+        // A second pass adds no duplicate.
+        again.drive_flows(now + 3, &mut cache2);
+        assert_eq!(notices_of(&again).len(), 1);
+    }
+
+    /// t-17166: if the node ends after the inbox flush succeeded but before the sidecar entry was cleared, restarting still delivers
+    /// the notice exactly once.
+    #[test]
+    fn leader_notice_stays_once_when_node_ends_between_inbox_flush_and_sidecar_clear() {
+        let n = led("flow-notice-flushed");
+        guarded(&n);
+        let task = agent_task(&n, "one");
+        let enable = signed(&n.owner, "dev-1", TRIAGE.into(), Vec::new(), 1, |s| {
+            s.name = "triage".into();
+            s.budget = Some(v1::FlowBudget {
+                tasks: 2,
+                ..Default::default()
+            });
+        });
+        info(&n, enable).unwrap();
+        let sha: [u8; 32] = n.mesh.flow_info(P).unwrap().flow_sha256.try_into().unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        assert_eq!(n.mesh.step_flow_once_for_test(P, &sha, now, &mut cache), 0);
+        assert_eq!(
+            n.mesh.step_flow_once_for_test(P, &sha, now + 1, &mut cache),
+            1
+        );
+        // Push the owed notice into the inbox and flush, WITHOUT clearing the sidecar.
+        let owed = n.mesh.pending_flow_notices_for_test();
+        assert_eq!(owed.len(), 1);
+        {
+            let mesh = n.mesh.mesh();
+            let mut m = mesh.lock().unwrap();
+            let (to, flow, text, at_ms) = &owed[0];
+            assert!(m.flow_notice_once(&AgentId::new(to), flow, text, *at_ms));
+        }
+        assert!(!n.mesh.flush_inboxes_checked());
+        // On the next pass, `flow_notice_once` sees the flushed inbox copy, skips pushing a duplicate, and clears the sidecar.
+        let mut cache2 = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(now + 2, &mut cache2);
+        let got: Vec<String> = {
+            let mesh = n.mesh.mesh();
+            let m = mesh.lock().unwrap();
+            m.inbox(&AgentId::new("a"), None, 100)
+                .unwrap()
+                .iter()
+                .filter(|m| m.kind == "flow" && !stands_still(&m.body))
+                .map(|m| m.body.clone())
+                .collect()
+        };
+        assert_eq!(
+            got,
+            vec![format!("[flow triage] Look at this task. (task {task})")]
+        );
+        let left = n.mesh.pending_flow_notices_for_test();
+        assert!(left.is_empty());
+    }
+
+    /// t-17166: when the board store cannot be written (`BoardNotSaved`), the staged notice is cleared and nothing is sent to the
+    /// leader; once the store is writable again, the next pass commits the step and delivers the notice exactly once.
+    #[test]
+    fn unwritable_store_sends_no_leader_notice_until_the_step_commits() {
+        let n = led("flow-notice-unwritten");
+        guarded(&n);
+        let task = agent_task(&n, "one");
+        let enable = signed(&n.owner, "dev-1", TRIAGE.into(), Vec::new(), 1, |s| {
+            s.name = "triage".into();
+            s.budget = Some(v1::FlowBudget {
+                tasks: 2,
+                ..Default::default()
+            });
+        });
+        info(&n, enable).unwrap();
+        let sha: [u8; 32] = n.mesh.flow_info(P).unwrap().flow_sha256.try_into().unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        // Step 1: `take` (no notice).
+        assert_eq!(n.mesh.step_flow_once_for_test(P, &sha, now, &mut cache), 0);
+
+        // Replace the store file with a directory so the `tell` commit fails with `BoardNotSaved`.
+        let store = n.dir.join("data").join("local-task-boards.json");
+        let saved = std::fs::read(&store).unwrap();
+        std::fs::remove_file(&store).unwrap();
+        std::fs::create_dir(&store).unwrap();
+
+        n.mesh.drive_flows(now + 1, &mut cache);
+        n.mesh.drive_flows(now + 2, &mut cache);
+        assert!(flow_steps_told(&n, "a").is_empty());
+        assert!(n.mesh.pending_flow_notices_for_test().is_empty());
+
+        // Restore the store file; now the step commits and the leader hears it exactly once.
+        std::fs::remove_dir(&store).unwrap();
+        std::fs::write(&store, saved).unwrap();
+        n.mesh.drive_flows(now + 3, &mut cache);
+        assert_eq!(
+            flow_steps_told(&n, "a"),
+            vec![format!("[flow triage] Look at this task. (task {task})")]
+        );
+    }
 }

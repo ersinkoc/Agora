@@ -319,6 +319,23 @@ impl Mesh {
         true
     }
 
+    /// t-17166: whether `to`'s ordinary inbox already holds this exact flow notice (`kind == "flow"`, same body and `at_ms`).
+    pub fn has_flow_notice(&self, to: &AgentId, flow: &str, text: &str, at_ms: u64) -> bool {
+        let body = format!("[flow {flow}] {text}");
+        self.ordinary_after(to, 0)
+            .iter()
+            .any(|m| m.kind == "flow" && m.at_ms == at_ms && m.body == body)
+    }
+
+    /// t-17166: [`Self::flow_notice`], skipping the push when `to`'s inbox already holds the exact same notice (same `flow`, `text`,
+    /// and `at_ms`). Returns `true` when the inbox holds it (newly pushed or already present).
+    pub fn flow_notice_once(&mut self, to: &AgentId, flow: &str, text: &str, at_ms: u64) -> bool {
+        if self.has_flow_notice(to, flow, text, at_ms) {
+            return true;
+        }
+        self.flow_notice(to, flow, text, at_ms)
+    }
+
     /// ADR-0155 decision 5: `by` may take task `rec` only if it never held the task `rec` reviews.
     pub(super) fn may_review(
         &self,

@@ -395,6 +395,8 @@ impl MeshServer {
             }
         }
         let mut written = self.take_check_answers(cache, &guarded);
+        // t-17166: replay any owed notices left in the sidecar by a node that ended right after a step's commit.
+        self.deliver_owed_flow_notices(now_ms);
         for (project, sha256) in flows {
             // A shared project's flow is the hub's (S3d).
             if self.is_shared(&project) {
@@ -408,11 +410,8 @@ impl MeshServer {
                 match self.flow_step(&project, &sha256, now_ms, cache) {
                     Some(Step::Wrote(notices)) => {
                         written += 1;
-                        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-                        for n in notices {
-                            if !mesh.flow_notice(&n.to, &n.flow, &n.text, now_ms) {
-                                cache.standing.owe(n, now_ms);
-                            }
+                        if !notices.is_empty() {
+                            self.deliver_owed_flow_notices(now_ms);
                         }
                     }
                     // Made with no lock of the mesh server held (the dispatch takes them).
@@ -450,6 +449,81 @@ impl MeshServer {
             self.tell_standing(board, &shared, now_ms, cache);
         }
         written
+    }
+
+    /// t-17166: delivers any owed flow notices from the sidecar using `flow_notice_once`, flushes the inbox store durably, and only
+    /// then removes the delivered entries from the sidecar. Entries that cannot be delivered yet (e.g. recipient absent) stay in the
+    /// sidecar until delivered or expired (`OWED_MS`).
+    fn deliver_owed_flow_notices(&self, now_ms: u64) {
+        let pending = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            boards
+                .as_ref()
+                .map(|b| b.pending_flow_notices())
+                .unwrap_or_default()
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let mut delivered = Vec::new();
+        let mut expired = Vec::new();
+        let mut flushed_any = false;
+        {
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            for n in pending {
+                let to = AgentId::new(&n.to);
+                if mesh.flow_notice_once(&to, &n.flow, &n.text, n.at_ms) {
+                    flushed_any = true;
+                    delivered.push(n.id);
+                } else if now_ms.saturating_sub(n.at_ms) >= agora_mesh::flow_stand::OWED_MS {
+                    expired.push(n.id);
+                }
+            }
+        }
+        let mut to_clear = expired;
+        if flushed_any {
+            // Leave delivered entries in the sidecar if the inbox write failed so the next pass retries; `flow_notice_once` prevents duplicates.
+            if !self.flush_inboxes_checked() {
+                to_clear.extend(delivered);
+            }
+        }
+        if to_clear.is_empty() {
+            return;
+        }
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(board) = boards.as_mut() {
+            board.clear_flow_notices(&to_clear);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn step_flow_once_for_test(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        now_ms: u64,
+        cache: &mut FlowCache,
+    ) -> usize {
+        match self.flow_step(project, sha256, now_ms, cache) {
+            Some(Step::Wrote(notices)) => notices.len(),
+            _ => 0,
+        }
+    }
+
+    /// The owed notices in the sidecar: to whom, of which flow, the text and its time.
+    #[cfg(test)]
+    pub(crate) fn pending_flow_notices_for_test(&self) -> Vec<(String, String, String, u64)> {
+        self.local_boards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|b| {
+                b.pending_flow_notices()
+                    .into_iter()
+                    .map(|n| (n.to, n.flow, n.text, n.at_ms))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// t-15681: a flow of this machine's own boards that stands still is told to its project's leader once for each cause, and a notice
@@ -773,6 +847,12 @@ impl MeshServer {
                     taken: &w.taken,
                     now_ms,
                 };
+                // t-17166: save owed notices durably beside the store before committing, only when this step produces one.
+                let staged = if w.notices.is_empty() {
+                    Vec::new()
+                } else {
+                    board.stage_flow_notices(project, &rt, &w.notices, now_ms)
+                };
                 let written = match w.set_aside {
                     Some((task, reason)) => {
                         let p = project.to_string();
@@ -798,6 +878,17 @@ impl MeshServer {
                         Some(Step::Wrote(w.notices))
                     }
                     Err(error) => {
+                        if !staged.is_empty() {
+                            let ids: Vec<String> = staged.into_iter().map(|n| n.id).collect();
+                            // If the board is frozen (`is_failed()`), the write outcome is unknown: forget in memory only so the running node
+                            // says nothing and the next start's `restore` decides by `flow_digest`. For every other error (including
+                            // `BoardNotSaved`), the step definitely did not happen, so remove the entry from the sidecar too.
+                            if board.is_failed() {
+                                board.forget_flow_notices_in_memory(&ids);
+                            } else {
+                                board.clear_flow_notices(&ids);
+                            }
+                        }
                         // The board refused the move (the card was reported or left meanwhile): the run waits for the person, refused,
                         // and the refusal is written alone. A board that cannot be written waits for the next pass.
                         let refused = moved

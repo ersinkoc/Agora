@@ -886,9 +886,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   confined test agent writes its own there. The variable is not simply moved: the nodes of one user look in that folder whether another
   still uses a shared folder's entry (`line_in_use_elsewhere`), so a test that cannot see the person's agents could take back one they
   need. If reading shows that a test's agent never gets the same line as a person's, `scratch_home` may move it.
-- **A flow's message to the leader is lost when the node ends right after the step's commit** (from reading, t-15677, 2026-12-27). A message
-  that could not be delivered is tried again, but only from the running node's memory (`agora_mesh::flow_stand::Standing::owe`); the card
-  shows the state all the same.
+- **On a shared board a flow's message to the leader is lost if the hub ends right after the step's commit** (from reading, t-15677,
+  updated t-17166, 2026-12-29). A machine's own board keeps owed notices beside its store (`local_board::flow_notices`, bounded to 256)
+  until the inbox flush succeeds — note that an entry whose flow moved on while its reader was away is dropped on restart (what is kept
+  is the word of a flow's last step). On a shared board, the hub still retries only from memory (`hub/flows.rs`,
+  `self.flow_gives.standing`).
 - **A press that the short wait swallows says nothing** (measured 2026-12-28, Chrome and WebKit). Allow and Deny do nothing for a moment after
   a card moved or the person came back to the window (`useAnswerGuard`), so the first click into a window that was not in front only brings
   it back. The buttons are drawn as off meanwhile, but nothing says "press again". A few quiet words would change what an approval says, so

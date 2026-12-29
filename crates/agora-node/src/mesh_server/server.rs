@@ -1555,6 +1555,11 @@ impl MeshServer {
         let _ = flush_inboxes(&self.mesh, &self.inbox_store, &self.kept_mail);
     }
 
+    /// t-17166: [`Self::flush_inboxes`], returning `true` when anything could not be written and should be retried.
+    pub(crate) fn flush_inboxes_checked(&self) -> bool {
+        flush_inboxes(&self.mesh, &self.inbox_store, &self.kept_mail)
+    }
+
     pub(crate) fn wake_inboxes(&self) {
         *self.inbox_wake.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
         self.inbox_wake.1.notify_one();
