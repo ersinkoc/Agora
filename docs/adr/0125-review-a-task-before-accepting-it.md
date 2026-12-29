@@ -21,7 +21,8 @@ claimed. Both node processes ran on Linux in that test.
    covers their persistence and handover to the hub. On a Review-enabled board, the task's current owner submits a report
    through `task_complete`. The task enters Review, keeps its reporting agent as attribution and leaves dependencies
    blocked. It stays under review if that agent stops or its node disconnects. A person can accept it into Done or return
-   it to Backlog, where it can be assigned again. The report remains readable until a newer report supersedes it. Tasks
+   it to Backlog, where it can be assigned again, or, where a flow has the task in hand and draws a way for it, along that way
+   (Amendment E). The report remains readable until a newer report supersedes it. Tasks
    already marked Done before opt-in keep that status and do not gain a reviewer.
 2. Append an optional `TaskReview` to `TaskSnapshot`. It contains a hub-assigned report revision, reporting agent and
    report time, a state (pending, accepted or returned), and the authenticated reviewer and decision time when decided.

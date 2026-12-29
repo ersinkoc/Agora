@@ -902,6 +902,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   walk reached all 506 checks. The production section-row collapse was measured and fixed separately; it does not explain the remaining
   timeout. The helper now keeps width, theme, stage and child-page state in one error line. Keep that evidence on the next occurrence;
   the cause is not established, and no retry or skipped assertion was added.
+- **The same Return given anew, unseen by the flow, is taken for the first one** (agent-69, by reading, t-17325, 2026-12-29). A Return is read; the
+  flow stands (Stop, or an older release runs for a while); the agent takes the open card by itself and reports; the person returns it again;
+  Start. The run still holds the mark of the first Return, so the card is set aside and the leader told, instead of the way drawn. Nothing is
+  lost and one press mends it; To do pressed in between is read right. Half of it is cheap: clear the mark also when the card is sent to Review.
 - **Five faults of flows nobody ships** (measured on the mesh harness against round 57, which has the same, t-17210, 2026-12-29). Known by kind
   in `person_table::all_flows::known`; each kind goes from there when it is mended.
   - At an `ask`, a card open with no reason is read as the person's Return, also when its agent's session ended or the person took it back. So

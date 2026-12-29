@@ -464,7 +464,8 @@ Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-
 - Decision 1's "one template per preset": since t-11010 (2026-12-19, the maintainer's wish relayed by agent-224) the release ships six
   templates, `lead-dev-review` among them unchanged, in `manifests/flows/`. Set up a flow offers them as cards. They are ordinary flows of
   format 1: no step kind, schema or check is added, the owner still signs the exact bytes, and the node's tests read the same files
-  (`docs/specs/flows.md`, "The templates Set up a flow offers").
+  (`docs/specs/flows.md`, "The templates Set up a flow offers"). Since ADR-0125 Amendment E (t-17355) every one of them,
+  `lead-dev-review` too, draws a returned Review: back to Give developer, at most twice.
 
 ## Amendment D. Several flows per project (t-11088)
 
