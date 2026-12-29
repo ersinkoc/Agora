@@ -237,7 +237,13 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
 **A flow that stands still says so** (t-15681, both boards, `crates/agora-mesh/src/flow_stand.rs`). A run paused for anything but the
 owner's own Stop, a flow that has done all the tasks allowed, and a card the flow could give to nobody for ten minutes are told to the
 project's leader, once for each cause. What was told is kept in memory: after a restart what still stands still is told once more. A notice
-that reached nobody is tried again for an hour. The hub reads what the machine made of a shared flow's notice (t-15842): one it had
+that reached nobody is tried again for an hour. On a shared board, owed notices are persisted in the hub's `settings` table in the step's
+own transaction (t-17238): because a `MeshPost` carries no client id, delivery across a hub restart or standby takeover is **at-least-once**
+(once too often with the same words is preferred over losing a notice). Each row carries a monotonic id that is never reused (even after
+an empty queue, cap drops, or restarts). The persisted queue is hub-wide with a cap of 256 notices (oldest dropped first, counted in a log
+line without notice text), expires entries after one hour, drops replaced or deleted flows only on start after their board is loaded (waiting
+rows load their board automatically), and a standby hub can only restore rows already replicated via `settings` (an ACK whose cleanup has not
+yet replicated may resend on takeover). The hub reads what the machine made of a shared flow's notice (t-15842): one it had
 no room for, there or in the agent's inbox, is sent again a minute later, for the same hour; one without an answer is sent once more; one
 for the leader goes to whoever leads then. A machine takes thirty posts a minute from all the hub's flows together, so what waits for one
 reader goes as one post (t-16565): one post for a reader is on its way at a time, what comes meanwhile waits for its answer, and the next

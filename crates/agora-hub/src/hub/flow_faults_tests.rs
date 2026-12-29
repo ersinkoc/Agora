@@ -8,6 +8,8 @@ use agora_protocol::handshake::Support;
 use agora_protocol::v1::{self as v, command_request::Command as Cmd, FlowState};
 use agora_protocol::{Error, ErrorCode};
 
+mod owed;
+
 const TAKE_GIVE: &str = "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
     [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
     [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"";
@@ -2360,6 +2362,45 @@ fn a_board_that_did_not_load_at_the_start_is_loaded_later() {
     s.end();
 }
 
+/// t-17238: a notice kept for a board that did not load at the start does not put the next try off on every pass.
+#[test]
+fn a_kept_notice_does_not_keep_its_unloaded_board_from_loading_later() {
+    let mut s = Stand::new("unloaded-owed", &format!("{HOLD}take\"\n"), D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let sha = s.hub.boards.flows("p")[0].0.sha256;
+    let mirror = super::flow_owed::OwedMirror {
+        loaded: true,
+        next_id: 1,
+        ..Default::default()
+    };
+    let prep = mirror
+        .prepare_commit("p", sha, &[notice("kept")], |_| true, s.now)
+        .unwrap();
+    s.hub
+        .store()
+        .set_setting(super::flow_owed::KEY, &prep.setting.1)
+        .unwrap();
+    s.links.clear();
+    s.hub = Hub::open(SqliteStore::open(&s.dir.join("hub.db")).unwrap()).unwrap();
+    let other = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+    other
+        .execute_batch("ALTER TABLE settings RENAME TO settings_away;")
+        .unwrap();
+    assert_eq!(s.hub.load_enabled_flow_boards(s.now), 0);
+    other
+        .execute_batch("ALTER TABLE settings_away RENAME TO settings;")
+        .unwrap();
+    assert!(!s.hub.boards.has("p"));
+    s.connect();
+    for at in 1..60 {
+        s.drive(at * 1_000);
+    }
+    assert!(s.hub.boards.has("p"), "its board is loaded without a call");
+    assert_eq!(s.sent().0.len(), 1, "its flow goes on");
+    s.end();
+}
+
 /// H11: a run the hub cannot read stops its flow, and the window is told that it is stopped.
 #[test]
 fn a_run_that_cannot_be_read_stops_the_flow_for_the_window_too() {
@@ -4121,5 +4162,398 @@ fn a_review_given_before_the_update_is_not_read_as_taken_over() {
         s.drive(at);
     }
     assert_eq!(s.run().review_task.as_deref(), Some(card.as_str()));
+    s.end();
+}
+
+const TELL_LEAD: &str = "hold\"\n\n[[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tell\"\n\n\
+    [[steps]]\nid = \"tell\"\nkind = \"message\"\nto = \"leader\"\ntext = \"real-step-notice\"\nnext = \"take\"\n";
+
+/// t-17238: a REAL `message` step commits its notice row in the step's own transaction and re-sends it after a hub restart without ACK.
+#[test]
+fn real_message_step_persists_in_transaction_and_resends_after_restart() {
+    let mut s = Stand::new("owed-real-step", TELL_LEAD, D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    posts(&mut s);
+    s.drive(0); // take card -> give
+    let task = s.claimed();
+    report(&s, &task);
+    s.drive(1_000); // runs `tell` message step -> stores notice in `store_board`
+    let raw = s
+        .hub
+        .store()
+        .setting(super::flow_owed::KEY)
+        .unwrap()
+        .expect("real message step must persist flow.owed_notices");
+    let first_env = match super::flow_owed::parse_setting(&raw) {
+        super::flow_owed::LoadOutcome::Loaded(env) => env,
+        _ => panic!("expected valid envelope"),
+    };
+    assert!(
+        first_env
+            .rows
+            .iter()
+            .any(|r| r.text.contains("real-step-notice")),
+        "real message step row missing: {first_env:?}"
+    );
+    // Restart WITHOUT sending Ok ACK.
+    again(&mut s, None);
+    posts(&mut s);
+    s.drive(4_000);
+    let sent = posts(&mut s);
+    assert!(
+        sent.iter()
+            .any(|(_, _, body)| body.contains("real-step-notice")),
+        "expected real notice re-sent after restart, got {sent:?}"
+    );
+    s.end();
+}
+
+/// t-17238: when `store_board` fails during a REAL `message` step, no notice row is written, `next_id` does not advance, and nothing is posted.
+#[test]
+fn real_message_step_store_board_failure_leaves_no_row_or_post() {
+    let mut s = Stand::new("owed-real-fail", TELL_LEAD, D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    posts(&mut s);
+    s.drive(0); // take card
+    let task = s.claimed();
+    report(&s, &task);
+    {
+        let db = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+    }
+    s.drive(1_000); // message step hits `store_board` failure
+    assert!(
+        s.hub
+            .store()
+            .setting(super::flow_owed::KEY)
+            .unwrap()
+            .is_none(),
+        "failed message step must write no owed row"
+    );
+    assert!(
+        posts(&mut s).is_empty(),
+        "failed message step must send no notice"
+    );
+    s.end();
+}
+
+/// t-17238: corrupt row is cleared on load so a subsequent REAL `message` step persists cleanly.
+#[test]
+fn owed_notice_corrupt_row_resets_and_persists_next_real_step() {
+    let mut s = Stand::new("owed-corrupt-real", TELL_LEAD, D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.hub
+        .store()
+        .set_setting(
+            super::flow_owed::KEY,
+            br#"{"next_id":"SECRET_SENTINEL_VALUE","rows":[]}"#,
+        )
+        .unwrap();
+    again(&mut s, None);
+    posts(&mut s);
+    s.drive(0);
+    let task = s.claimed();
+    report(&s, &task);
+    s.drive(1_000);
+    let raw = s
+        .hub
+        .store()
+        .setting(super::flow_owed::KEY)
+        .unwrap()
+        .expect("subsequent real step must persist");
+    match super::flow_owed::parse_setting(&raw) {
+        super::flow_owed::LoadOutcome::Loaded(env) => {
+            assert!(env.rows.iter().any(|r| r.text.contains("real-step-notice")));
+            assert!(env.next_id >= 2);
+        }
+        _ => panic!("expected valid envelope after corrupt reset + real step"),
+    }
+    s.end();
+}
+
+/// t-17238 (MUST 2): expired deferred rows are pruned so `owed_deferred_projects` stops retrying unloaded boards.
+#[test]
+fn owed_notice_deferred_row_expires_and_stops_retry() {
+    let mut s = Stand::new("owed-def-exp", CHECK, D2, false);
+    let mirror = super::flow_owed::OwedMirror {
+        loaded: true,
+        next_id: 1,
+        ..Default::default()
+    };
+    let prep = mirror
+        .prepare_commit("ghost", [9; 32], &[notice("ghost-msg")], |_| true, s.now)
+        .unwrap();
+    s.hub
+        .store()
+        .set_setting(super::flow_owed::KEY, &prep.setting.1)
+        .unwrap();
+    again(&mut s, None);
+    s.hub.ensure_owed_flow_notices_loaded(s.now + 1_000);
+    assert_eq!(s.hub.owed_deferred_projects(), vec!["ghost".to_string()]);
+    s.hub
+        .ensure_owed_flow_notices_loaded(s.now + agora_mesh::flow_stand::OWED_MS + 1_000);
+    assert!(
+        s.hub.owed_deferred_projects().is_empty(),
+        "expired deferred row must be pruned"
+    );
+    s.end();
+}
+
+/// t-17238 (agent-305): when `prepare_commit` returns `None` despite notices (e.g. exhausted `u64` ids), a REAL message step still sends from memory.
+#[test]
+fn real_message_step_falls_back_to_memory_when_ids_exhausted() {
+    let mut s = Stand::new("owed-exhausted", TELL_LEAD, D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let bytes =
+        serde_json::to_vec(&serde_json::json!({ "next_id": u64::MAX, "rows": [] })).unwrap();
+    s.hub
+        .store()
+        .set_setting(super::flow_owed::KEY, &bytes)
+        .unwrap();
+    again(&mut s, None);
+    posts(&mut s);
+    s.drive(0);
+    let task = s.claimed();
+    report(&s, &task);
+    s.drive(1_000);
+    let sent = posts(&mut s);
+    assert!(
+        sent.iter()
+            .any(|(_, _, body)| body.contains("real-step-notice")),
+        "expected in-memory fallback post when ids are exhausted, got {sent:?}"
+    );
+    s.end();
+}
+
+/// t-17238 (M3.2): when `store_board` fails while an earlier notice row is already kept,
+/// the retry stores and sends both the old and the new notice once each.
+#[test]
+fn real_message_step_store_fail_preserves_old_row_and_retry_keeps_both() {
+    let mut s = Stand::new("owed-keep-old", TELL_LEAD, D2, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    let sha = s.hub.boards.flows("p")[0].0.sha256;
+    let mirror = super::flow_owed::OwedMirror {
+        loaded: true,
+        next_id: 1,
+        ..Default::default()
+    };
+    let prep = mirror
+        .prepare_commit("p", sha, &[notice("old-kept")], |_| true, s.now)
+        .unwrap();
+    s.hub
+        .store()
+        .set_setting(super::flow_owed::KEY, &prep.setting.1)
+        .unwrap();
+    again(&mut s, None);
+    s.drive(0);
+    let task = s.claimed();
+    report(&s, &task);
+    {
+        let db = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER no_events BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+    }
+    // Message step fails: old row must remain intact.
+    s.drive(1_000);
+    {
+        let db = rusqlite::Connection::open(s.dir.join("hub.db")).unwrap();
+        db.execute_batch("DROP TRIGGER no_events;").unwrap();
+    }
+    // Retry succeeds: both old and new notice are persisted once each.
+    for at in 2..10 {
+        s.drive(at * 1_000);
+    }
+    let sent: Vec<String> = s
+        .hub
+        .take_notice_sends()
+        .into_iter()
+        .flat_map(|send| send.owed.into_iter().map(|o| o.notice.text))
+        .collect();
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0], "old-kept");
+    assert!(sent[1].contains("real-step-notice"), "{sent:?}");
+    let raw = s
+        .hub
+        .store()
+        .setting(super::flow_owed::KEY)
+        .unwrap()
+        .expect("envelope present after retry");
+    match super::flow_owed::parse_setting(&raw) {
+        super::flow_owed::LoadOutcome::Loaded(env) => {
+            assert_eq!(env.rows.iter().filter(|r| r.text == "old-kept").count(), 1);
+            assert_eq!(
+                env.rows
+                    .iter()
+                    .filter(|r| r.text.contains("real-step-notice"))
+                    .count(),
+                1
+            );
+        }
+        _ => panic!("expected both old and new notice in envelope"),
+    }
+    s.end();
+}
+
+/// t-17238: a persisted owed notice committed without an ACK is re-sent when the hub reopens on the same store, carrying its id.
+#[test]
+fn owed_notice_survives_hub_restart_when_unanswered() {
+    let mut s = Stand::new("owed-restart", CHECK, D2, false);
+    s.enable().unwrap();
+    let sha = s.hub.boards.flows("p")[0].0.sha256;
+    let mirror = super::flow_owed::OwedMirror {
+        loaded: true,
+        next_id: 1,
+        ..Default::default()
+    };
+    let prep = mirror
+        .prepare_commit("p", sha, &[notice("after-restart")], |_| true, s.now)
+        .unwrap();
+    s.hub
+        .store()
+        .set_setting(super::flow_owed::KEY, &prep.setting.1)
+        .unwrap();
+    again(&mut s, None);
+    posts(&mut s);
+    s.drive(4_000);
+    let sent = posts(&mut s);
+    assert!(
+        sent.iter()
+            .any(|(_, _, body)| body.contains("after-restart")),
+        "expected persisted notice after restart, got {sent:?}"
+    );
+    s.end();
+}
+
+/// t-17238: once Ok is answered for that exact id, the row is removed while `next_id` stays high across restarts.
+#[test]
+fn owed_notice_cleared_after_ok_keeps_next_id_across_restart() {
+    let mut s = Stand::new("owed-cleared", CHECK, D2, false);
+    s.enable().unwrap();
+    let sha = s.hub.boards.flows("p")[0].0.sha256;
+    let mirror = super::flow_owed::OwedMirror {
+        loaded: true,
+        next_id: 5,
+        ..Default::default()
+    };
+    let prep = mirror
+        .prepare_commit("p", sha, &[notice("once-only")], |_| true, s.now)
+        .unwrap();
+    s.hub
+        .store()
+        .set_setting(super::flow_owed::KEY, &prep.setting.1)
+        .unwrap();
+    again(&mut s, None);
+    posts(&mut s);
+    s.drive(4_000);
+    let sends = s.hub.take_notice_sends();
+    assert_eq!(sends.len(), 1);
+    assert_eq!(sends[0].owed[0].id, Some(5));
+    for send in sends {
+        s.hub
+            .flow_notice_answered(send.owed, Some(&said(Ok(()))), s.now + 4_000);
+    }
+    let bytes = s
+        .hub
+        .store()
+        .setting(super::flow_owed::KEY)
+        .unwrap()
+        .expect("envelope kept for next_id");
+    match super::flow_owed::parse_setting(&bytes) {
+        super::flow_owed::LoadOutcome::Loaded(env) => {
+            assert!(env.rows.is_empty());
+            assert_eq!(env.next_id, 6);
+        }
+        _ => panic!("expected clean empty envelope with next_id = 6"),
+    }
+    again(&mut s, None);
+    posts(&mut s);
+    s.drive(5_000);
+    assert!(posts(&mut s).is_empty(), "cleared notice must not replay");
+    s.end();
+}
+
+/// t-17238 (agent-69): rows older than `OWED_MS` (e.g. after rollback to an older hub and upgrade back) are dropped on load and not sent.
+#[test]
+fn owed_notice_older_than_one_hour_is_not_sent_at_load() {
+    let mut s = Stand::new("owed-expired", CHECK, D2, false);
+    s.enable().unwrap();
+    let sha = s.hub.boards.flows("p")[0].0.sha256;
+    let mirror = super::flow_owed::OwedMirror {
+        loaded: true,
+        next_id: 1,
+        ..Default::default()
+    };
+    let prep = mirror
+        .prepare_commit("p", sha, &[notice("stale-hour")], |_| true, s.now)
+        .unwrap();
+    s.hub
+        .store()
+        .set_setting(super::flow_owed::KEY, &prep.setting.1)
+        .unwrap();
+    s.now += agora_mesh::flow_stand::OWED_MS;
+    again(&mut s, None);
+    posts(&mut s);
+    s.drive(4_000);
+    let sent = posts(&mut s);
+    assert!(
+        !sent.iter().any(|(_, _, body)| body.contains("stale-hour")),
+        "expired row must not be sent, got {sent:?}"
+    );
+    let bytes = s
+        .hub
+        .store()
+        .setting(super::flow_owed::KEY)
+        .unwrap()
+        .expect("envelope kept for next_id");
+    match super::flow_owed::parse_setting(&bytes) {
+        super::flow_owed::LoadOutcome::Loaded(env) => {
+            assert!(
+                !env.rows.iter().any(|r| r.text.contains("stale-hour")),
+                "expired row should be dropped"
+            );
+            assert!(env.next_id >= 2);
+        }
+        _ => panic!("expected expired row dropped with next_id >= 2"),
+    }
+    s.end();
+}
+
+/// t-17238: corrupt row is cleared on load so subsequent notices are persisted cleanly from the first one on.
+#[test]
+fn owed_notice_corrupt_row_resets_cleanly_on_load() {
+    let mut s = Stand::new("owed-corrupt", CHECK, D2, false);
+    s.enable().unwrap();
+    s.hub
+        .store()
+        .set_setting(
+            super::flow_owed::KEY,
+            br#"{"next_id":"SECRET_SENTINEL_VALUE","rows":[]}"#,
+        )
+        .unwrap();
+    again(&mut s, None);
+    s.hub.ensure_owed_flow_notices_loaded(s.now + 4_000);
+    let bytes = s
+        .hub
+        .store()
+        .setting(super::flow_owed::KEY)
+        .unwrap()
+        .expect("corrupt row overwritten with empty envelope");
+    match super::flow_owed::parse_setting(&bytes) {
+        super::flow_owed::LoadOutcome::Loaded(env) => {
+            assert!(env.rows.is_empty());
+            assert_eq!(env.next_id, 1);
+        }
+        _ => panic!("expected clean empty envelope after corrupt reset"),
+    }
     s.end();
 }

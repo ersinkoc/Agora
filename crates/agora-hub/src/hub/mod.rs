@@ -34,6 +34,7 @@ mod boards;
 pub(crate) mod broadcast;
 #[cfg(test)]
 mod flow_faults_tests;
+mod flow_owed;
 mod flow_person;
 mod flows;
 mod github_drafts;

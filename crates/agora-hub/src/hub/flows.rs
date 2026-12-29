@@ -393,6 +393,9 @@ pub(crate) struct FlowGives {
     use_told: Mutex<agora_mesh::flow_drive::UseTold>,
     /// t-15681: which shared flows stand still, what each leader was told of it, and the notices still owed.
     standing: Mutex<agora_mesh::flow_stand::Standing>,
+    /// t-17238: persisted owed notices mirroring `flow.owed_notices` in the hub's `settings` table.
+    /// Serializes snapshot -> `store_board` / `save` -> mirror updates so ACK cleanup cannot overwrite a newer commit.
+    persisted_owed: Mutex<super::flow_owed::OwedMirror>,
     /// t-15712: the reviews that wait before they go to the agent that left them again.
     spaced: Mutex<agora_mesh::flow_stand::Spaced>,
     /// t-15829: the flows whose check's machine does not have them yet.
@@ -1032,6 +1035,8 @@ impl Hub {
                 }
             }
         };
+        // t-17238: finish any first-load pruning against the committed board before mutating it in memory.
+        let owed_loaded_before = self.ensure_owed_flow_notices_loaded(now_ms);
         let checkpoint = self.boards.checkpoint(project);
         let (before, after, _) = self
             .boards
@@ -1112,10 +1117,68 @@ impl Hub {
             let why = StepWord::AgentNotConfirmed;
             bodies.extend(run_ended_bodies(project, &kept, user, ended, why, now_ms));
         }
-        if let Err(e) = self.store_board(g, project, &key, bodies, (&[], None), now_ms) {
+        let unconfirmed_notices = unconfirmed.as_ref().map(|ended| {
+            agora_mesh::flow_drive::not_confirmed_notices(
+                &self.boards.team(project),
+                s,
+                Reach::Anywhere,
+                &ended.task,
+            )
+        });
+        let (mut owed_guard, to_owe_loaded, prepared_owed) = match unconfirmed_notices.as_deref() {
+            None | Some([]) => (None, Vec::new(), None),
+            Some(ns) => {
+                if !owed_loaded_before {
+                    self.boards.restore(project, checkpoint);
+                    return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
+                }
+                let (mirror, loaded) = self.lock_owed_loaded(now_ms);
+                if !mirror.loaded {
+                    drop(mirror);
+                    self.boards.restore(project, checkpoint);
+                    return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
+                }
+                let prep = mirror.prepare_commit(
+                    project,
+                    kept.sha256,
+                    ns,
+                    |n| self.is_team_leader(project, n),
+                    now_ms,
+                );
+                (Some(mirror), loaded, prep)
+            }
+        };
+        let extra_settings: Vec<(String, Vec<u8>)> = prepared_owed
+            .as_ref()
+            .map(|p| p.setting.clone())
+            .into_iter()
+            .collect();
+        if let Err(e) = self.store_board(
+            g,
+            project,
+            &key,
+            bodies,
+            (extra_settings.as_slice(), None),
+            now_ms,
+        ) {
             self.boards.restore(project, checkpoint);
+            drop(owed_guard);
+            for owed in to_owe_loaded {
+                self.owe_notice(owed, now_ms, 0);
+            }
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
             return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
+        }
+        let added_owed = if let (Some(mirror), Some(prep)) = (owed_guard.as_mut(), prepared_owed) {
+            let added = prep.added.clone();
+            mirror.apply_commit(prep);
+            added
+        } else {
+            Vec::new()
+        };
+        drop(owed_guard);
+        for owed in to_owe_loaded {
+            self.owe_notice(owed, now_ms, 0);
         }
         // t-16032: a flow started again (or any flow it replaced; `in_force` is `after`, with replaced flows already out) begins a fresh wait.
         self.flow_gives
@@ -1125,14 +1188,17 @@ impl Hub {
             .retain(|(p, sha, _), _| {
                 p != project || (*sha != kept.sha256 && in_force.contains(sha))
             });
-        if let Some(ended) = unconfirmed {
-            for n in agora_mesh::flow_drive::not_confirmed_notices(
-                &self.boards.team(project),
-                s,
-                Reach::Anywhere,
-                &ended.task,
-            ) {
-                self.notice_or_owe(project, &n, now_ms);
+        if !added_owed.is_empty() {
+            for s in added_owed {
+                self.owe_notice(s.to_owed(), now_ms, 0);
+            }
+            self.send_notices(now_ms);
+        } else if let Some(ns) = unconfirmed_notices.filter(|ns| !ns.is_empty()) {
+            crate::log_line!(
+                "flow: {project}: owed notices could not be persisted; sending from memory"
+            );
+            for n in &ns {
+                self.notice_or_owe(project, n, now_ms);
             }
         }
         self.carry_team_statement(g, project, None);
@@ -1473,8 +1539,10 @@ impl Hub {
         if self.superseded().is_some() {
             return 0;
         }
+        // t-17238: discover persisted notices for boards that have no Enabled flow so we load and verify them below.
+        self.ensure_owed_flow_notices_loaded(now_ms);
         // ADR-0169 Amendment D (t-11088 b3c): a board whose last flow ended still runs the ones beside it.
-        let unloaded: Vec<String> = g
+        let mut unloaded: Vec<String> = g
             .view
             .flows
             .iter()
@@ -1493,6 +1561,11 @@ impl Hub {
             })
             .map(|((_, project), _)| project.clone())
             .collect();
+        for project in self.owed_deferred_projects() {
+            if !self.boards.has(&project) && !unloaded.contains(&project) {
+                unloaded.push(project);
+            }
+        }
         let mut loaded = 0;
         for project in unloaded {
             match self.restore_board(&mut g, &project, now_ms) {
@@ -1513,6 +1586,7 @@ impl Hub {
                 }
             }
         }
+        self.ensure_owed_flow_notices_loaded(now_ms);
         loaded
     }
 
@@ -1858,6 +1932,8 @@ impl Hub {
             crate::server::board_notice(self, notice);
         }
         let name = statement.name.as_str();
+        // t-17238: finish any first-load pruning against the committed board before mutating it in memory.
+        let owed_loaded_before = self.ensure_owed_flow_notices_loaded(now_ms);
         let checkpoint = self.boards.checkpoint(project);
         let mut log = Vec::new();
         // Asked once: a store that answers only the second time never reads as a device taken away.
@@ -2008,7 +2084,7 @@ impl Hub {
         }
         // ADR-0169 Amendment B decision 4: a message step to the person is kept for the person whose device signed the statement in
         // force (`before.by`, checked before the step as [`vouched`]), in the step's own commit.
-        let person_rows: Vec<(String, Vec<u8>)> = done
+        let mut person_rows: Vec<(String, Vec<u8>)> = done
             .to_person
             .iter()
             .map(|m| {
@@ -2028,6 +2104,45 @@ impl Hub {
                 )
             })
             .collect();
+        let has_person_rows = !person_rows.is_empty();
+        // t-17238: persist owed notices in the step's own transaction, only when this step actually has a notice.
+        let (mut owed_guard, to_owe_loaded, prepared_owed) = if done.notices.is_empty() {
+            (None, Vec::new(), None)
+        } else {
+            if !owed_loaded_before {
+                self.boards.restore(project, checkpoint);
+                let line = format!(
+                    "flow: shared board {project} owed notices could not be loaded; retrying step"
+                );
+                if self.unwritten(project, &kept.sha256, &line) {
+                    crate::log_line!("{line}");
+                }
+                return false;
+            }
+            let (mirror, loaded) = self.lock_owed_loaded(now_ms);
+            if !mirror.loaded {
+                drop(mirror);
+                self.boards.restore(project, checkpoint);
+                let line = format!(
+                    "flow: shared board {project} owed notices could not be loaded; retrying step"
+                );
+                if self.unwritten(project, &kept.sha256, &line) {
+                    crate::log_line!("{line}");
+                }
+                return false;
+            }
+            let prep = mirror.prepare_commit(
+                project,
+                kept.sha256,
+                &done.notices,
+                |n| self.is_team_leader(project, n),
+                now_ms,
+            );
+            if let Some(p) = &prep {
+                person_rows.push(p.setting.clone());
+            }
+            (Some(mirror), loaded, prep)
+        };
         if let Err(e) = self.store_board(
             &mut g,
             project,
@@ -2037,18 +2152,33 @@ impl Hub {
             now_ms,
         ) {
             self.boards.restore(project, checkpoint);
+            drop(owed_guard);
+            for owed in to_owe_loaded {
+                self.owe_notice(owed, now_ms, 0);
+            }
             let line = format!("flow: shared board {project} not stored: {e:?}");
             if self.unwritten(project, &kept.sha256, &line) {
                 crate::log_line!("{line}");
             }
             return false;
         }
+        let added_owed = if let (Some(mirror), Some(prep)) = (owed_guard.as_mut(), prepared_owed) {
+            let added = prep.added.clone();
+            mirror.apply_commit(prep);
+            added
+        } else {
+            Vec::new()
+        };
+        drop(owed_guard);
+        for owed in to_owe_loaded {
+            self.owe_notice(owed, now_ms, 0);
+        }
         self.flow_gives
             .unwritten
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&(project.to_string(), kept.sha256));
-        if !person_rows.is_empty() {
+        if has_person_rows {
             if let Err(e) = crate::project_notice::flow_messages_prune(
                 self.store(),
                 &before.by,
@@ -2063,8 +2193,18 @@ impl Hub {
             self.carry_team_statement(&g, project, None);
         }
         drop(g);
-        for n in &done.notices {
-            self.notice_or_owe(project, n, now_ms);
+        if !added_owed.is_empty() {
+            for s in added_owed {
+                self.owe_notice(s.to_owed(), now_ms, 0);
+            }
+            self.send_notices(now_ms);
+        } else if !done.notices.is_empty() {
+            crate::log_line!(
+                "flow: {project}: owed notices could not be persisted; sending from memory"
+            );
+            for n in &done.notices {
+                self.notice_or_owe(project, n, now_ms);
+            }
         }
         if let Some(out) = out {
             self.send_check(project, name, out, now_ms);
@@ -2522,15 +2662,154 @@ impl Hub {
         self.send_notices(now_ms);
     }
 
+    fn is_team_leader(&self, project: &str, n: &Notice) -> bool {
+        self.boards
+            .team(project)
+            .leader()
+            .is_some_and(|(l, _)| l.agent == n.to && l.node == n.node)
+    }
+
     fn notice_of(&self, project: &str, n: &Notice, now_ms: u64) -> agora_mesh::flow_stand::Owed {
         let mut owed = agora_mesh::flow_stand::Owed::new(n.clone(), now_ms);
         owed.project = project.to_string();
-        owed.to_leader = self
-            .boards
-            .team(project)
-            .leader()
-            .is_some_and(|(l, _)| l.agent == n.to && l.node == n.node);
+        owed.to_leader = self.is_team_leader(project, n);
         owed
+    }
+
+    /// t-17238: locks `persisted_owed` and loads/prunes `flow.owed_notices` once after hub start.
+    /// Returns restored notices to re-owe *after* the caller drops the guard (avoids `persisted_owed` -> `standing` lock order).
+    fn lock_owed_loaded(
+        &self,
+        now_ms: u64,
+    ) -> (
+        std::sync::MutexGuard<'_, super::flow_owed::OwedMirror>,
+        Vec<agora_mesh::flow_stand::Owed>,
+    ) {
+        let mut mirror = self
+            .flow_gives
+            .persisted_owed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if mirror.loaded {
+            let mut dirty = super::flow_owed::prune_expired(&mut mirror.list, now_ms);
+            super::flow_owed::prune_expired(&mut mirror.deferred, now_ms);
+            let mut to_owe = Vec::new();
+            if !mirror.deferred.is_empty() {
+                let (ready, still_deferred): (Vec<_>, Vec<_>) = mirror
+                    .deferred
+                    .drain(..)
+                    .partition(|s| self.boards.has(&s.project));
+                mirror.deferred = still_deferred;
+                for s in ready {
+                    // Keep Stopped/Expired/BudgetSpent flows too: drop only when the flow was replaced or deleted.
+                    let live = self
+                        .boards
+                        .flows(&s.project)
+                        .into_iter()
+                        .any(|(k, _)| super::flow_owed::hex32(&k.sha256) == s.flow_sha256);
+                    if live {
+                        if now_ms.saturating_sub(s.at_ms) < agora_mesh::flow_stand::OWED_MS {
+                            to_owe.push(s.to_owed());
+                        }
+                    } else {
+                        let one = s.to_owed();
+                        dirty |= super::flow_owed::remove_ids(&mut mirror.list, &[one]);
+                    }
+                }
+            }
+            if dirty {
+                super::flow_owed::save(self.store(), mirror.next_id, &mirror.list);
+            }
+            return (mirror, to_owe);
+        }
+        let mut read_err_logged = mirror.read_err_logged;
+        let outcome = super::flow_owed::load(self.store(), &mut read_err_logged);
+        mirror.read_err_logged = read_err_logged;
+        let env = match outcome {
+            super::flow_owed::LoadOutcome::Loaded(env) => env,
+            super::flow_owed::LoadOutcome::ReadError => return (mirror, Vec::new()),
+            // Per agent-305 (t-17238): unreadable row is logged once structurally, treated as empty, and overwritten on next save.
+            super::flow_owed::LoadOutcome::Corrupt => {
+                mirror.loaded = true;
+                mirror.next_id = 1;
+                super::flow_owed::save(self.store(), 1, &[]);
+                return (mirror, Vec::new());
+            }
+        };
+        mirror.loaded = true;
+        mirror.next_id = env.next_id.max(1);
+        if env.rows.is_empty() {
+            return (mirror, Vec::new());
+        }
+        let before = env.rows.len();
+        let mut kept = Vec::with_capacity(before);
+        let mut deferred = Vec::new();
+        let mut to_owe = Vec::new();
+        for s in env.rows {
+            if !self.boards.has(&s.project) {
+                if now_ms.saturating_sub(s.at_ms) < agora_mesh::flow_stand::OWED_MS {
+                    deferred.push(s.clone());
+                    kept.push(s);
+                }
+                continue;
+            }
+            let live = self
+                .boards
+                .flows(&s.project)
+                .into_iter()
+                .any(|(k, _)| super::flow_owed::hex32(&k.sha256) == s.flow_sha256);
+            if live && now_ms.saturating_sub(s.at_ms) < agora_mesh::flow_stand::OWED_MS {
+                to_owe.push(s.to_owed());
+                kept.push(s);
+            }
+        }
+        if kept.len() != before {
+            super::flow_owed::save(self.store(), mirror.next_id, &kept);
+        }
+        mirror.deferred = deferred;
+        mirror.list = kept;
+        (mirror, to_owe)
+    }
+
+    pub(super) fn owed_deferred_projects(&self) -> Vec<String> {
+        let mirror = self
+            .flow_gives
+            .persisted_owed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        mirror.deferred.iter().map(|s| s.project.clone()).collect()
+    }
+
+    pub(crate) fn ensure_owed_flow_notices_loaded(&self, now_ms: u64) -> bool {
+        let (guard, to_owe) = self.lock_owed_loaded(now_ms);
+        let loaded = guard.loaded;
+        let has_deferred = !guard.deferred.is_empty();
+        drop(guard);
+        if has_deferred {
+            self.flow_gives
+                .load_again
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_or_insert(now_ms);
+        }
+        for owed in to_owe {
+            self.owe_notice(owed, now_ms, 0);
+        }
+        loaded
+    }
+
+    fn clear_persisted_owed(&self, done: &[agora_mesh::flow_stand::Owed]) {
+        let mut mirror = self
+            .flow_gives
+            .persisted_owed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !mirror.loaded {
+            return;
+        }
+        if super::flow_owed::remove_ids(&mut mirror.list, done) {
+            super::flow_owed::save(self.store(), mirror.next_id, &mirror.list);
+        }
     }
 
     fn owe_notice(&self, owed: agora_mesh::flow_stand::Owed, now_ms: u64, wait_ms: u64) {
@@ -2558,6 +2837,7 @@ impl Hub {
     /// Sends the notices that are due, one post for each agent with all that waits for it (t-16565): a machine takes a few posts a minute
     /// from all the hub's flows together, and an agent reads what they say in the order it happened.
     fn send_notices(&self, now_ms: u64) {
+        self.ensure_owed_flow_notices_loaded(now_ms);
         let lock = || {
             self.flow_gives
                 .standing
@@ -2630,10 +2910,14 @@ impl Hub {
             .unwrap_or_else(|e| e.into_inner())
             .answered(&owed);
         let refused = match resp.and_then(|r| r.result.as_ref()) {
-            Some(R::Ok(_)) => return,
+            Some(R::Ok(_)) => {
+                self.clear_persisted_owed(&owed);
+                return;
+            }
             Some(R::Err(info)) => Some(info.code.as_str()),
             None => None,
         };
+        let mut given_up = Vec::new();
         for mut owed in owed {
             let node = owed.notice.node.as_str().to_string();
             let wait_ms = match refused.map(ErrorCode::parse) {
@@ -2657,7 +2941,12 @@ impl Hub {
             crate::log_line!("flow: notice to {node} not taken ({why}), {next}");
             if let Some(wait_ms) = wait_ms {
                 self.owe_notice(owed, now_ms, wait_ms);
+            } else {
+                given_up.push(owed);
             }
+        }
+        if !given_up.is_empty() {
+            self.clear_persisted_owed(&given_up);
         }
     }
 

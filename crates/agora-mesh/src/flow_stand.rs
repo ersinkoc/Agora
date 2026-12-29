@@ -169,6 +169,10 @@ pub struct Owed {
     pub resent: bool,
     /// t-16565: it says that this flow stands still, which [`Standing::due`] gave: it is true only for as long as the flow does.
     pub stands: Option<[u8; 32]>,
+    /// t-17238: persisted hub outbox id for this notice (`None` for local/in-memory-only notices).
+    pub id: Option<u64>,
+    /// t-17238: exact persisted ids of earlier notices dropped when [`Standing::posts`] coalesced them into this one.
+    pub superseded_ids: Vec<u64>,
     /// Its place among the notices of its board's writer.
     seq: u64,
     until_ms: u64,
@@ -184,10 +188,19 @@ impl Owed {
             to_leader: false,
             resent: false,
             stands: None,
+            id: None,
+            superseded_ids: Vec::new(),
             seq: 0,
             until_ms: now_ms.saturating_add(OWED_MS),
             again_ms: now_ms,
         }
+    }
+
+    /// t-17238: every persisted outbox id satisfied when this notice is acknowledged or given up.
+    pub fn acked_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.id
+            .into_iter()
+            .chain(self.superseded_ids.iter().copied())
     }
 }
 
@@ -530,15 +543,22 @@ impl Standing {
                 }
                 continue;
             }
-            let mut newest = std::collections::BTreeSet::new();
-            let mut left: Vec<Owed> = all
-                .into_iter()
-                .rev()
-                .filter(|o| match &o.notice.task {
-                    Some(task) => newest.insert((o.notice.flow.clone(), task.clone())),
-                    None => true,
-                })
-                .collect();
+            let mut newest: BTreeMap<(String, String, bool), usize> = BTreeMap::new();
+            let mut left: Vec<Owed> = Vec::new();
+            for o in all.into_iter().rev() {
+                if let Some(task) = &o.notice.task {
+                    let key = (o.notice.flow.clone(), task.clone(), o.to_leader);
+                    if let Some(&idx) = newest.get(&key) {
+                        if let Some(old_id) = o.id {
+                            left[idx].superseded_ids.push(old_id);
+                        }
+                        left[idx].superseded_ids.extend(o.superseded_ids);
+                        continue;
+                    }
+                    newest.insert(key, left.len());
+                }
+                left.push(o);
+            }
             left.reverse();
             let mut room = MAX_POST;
             let fit = left
@@ -876,5 +896,48 @@ mod tests {
         let said = s.posts(taken, 4);
         assert_eq!(said.len(), 1, "what happened to the card is still said");
         assert_eq!(said[0][0].notice.text, "handed on");
+    }
+
+    #[test]
+    fn posts_coalesces_aba_with_ids_and_keeps_to_leader_and_task_none_distinct() {
+        let mk = |id: u64, task: Option<&str>, to_leader: bool, text: &str| {
+            let mut o = Owed::new(
+                Notice {
+                    to: AgentId::new("a"),
+                    node: NodeId::new("n1"),
+                    flow: "f".into(),
+                    task: task.map(str::to_string),
+                    text: text.into(),
+                },
+                id,
+            );
+            o.project = "p".into();
+            o.to_leader = to_leader;
+            o.id = Some(id);
+            o
+        };
+        let mut s = Standing::default();
+        // Direct row (to_leader = false) + ABA leader rows (to_leader = true) for same flow/task/reader.
+        let taken = vec![
+            mk(1, Some("t-1"), false, "direct"),
+            mk(2, Some("t-1"), true, "A"),
+            mk(3, Some("t-1"), true, "B"),
+            mk(4, Some("t-1"), true, "A"),
+            mk(5, None, true, "same"),
+            mk(6, None, true, "same"),
+        ];
+        let posts = s.posts(taken, 10);
+        assert_eq!(posts.len(), 1);
+        let sent = &posts[0];
+        let Some(direct) = sent.iter().find(|o| o.id == Some(1)) else {
+            panic!("direct kept");
+        };
+        assert!(direct.superseded_ids.is_empty());
+        let Some(leader) = sent.iter().find(|o| o.id == Some(4)) else {
+            panic!("newest A kept");
+        };
+        assert_eq!(leader.superseded_ids, vec![3, 2]);
+        assert!(sent.iter().any(|o| o.id == Some(5)));
+        assert!(sent.iter().any(|o| o.id == Some(6)));
     }
 }

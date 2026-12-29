@@ -1,0 +1,1 @@
+- When a flow sends a message to the project leader and the service restarts before it arrives, the message is no longer lost; it is sent again for up to an hour.
