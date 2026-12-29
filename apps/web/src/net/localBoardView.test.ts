@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import Long from 'long';
 import { agora } from '../gen/agora.js';
 import { applyEvent, boardKey, boards, fromSnapshot, projectBoard, shown } from './view';
+import { blockedByFlow } from '../flows/flow';
 import { teamBoard, teamKey } from './team';
 import { teamRequest } from './teamActions';
 
@@ -63,6 +64,22 @@ describe('node-local Review projection', () => {
     expect(view.tasks.get(`${p}/t-1`)?.title).toBe('shared');
     models = boards(view);
     expect(models.map(board => board.writer?.id)).toEqual([undefined, 'beta']);
+  });
+
+  it('reads a card the machine\'s own flow blocked as the flow\'s, as on the hub\'s board, and one an agent gave back as the agent\'s (t-17230)', () => {
+    const fields = (by: string) => ({ stage: 1, releaseReason: 'blocked', releasedBy: by });
+    const view = fromSnapshot({
+      pos: 8,
+      localReviewBoards: [{ nodeId: 'alpha', projectId: p, revision, state: writable }],
+      tasks: [{ projectId: p, ...task('from the start'), localBoardNodeId: 'alpha', fields: fields('alpha/flow') }],
+    });
+    const card = (id: string) => boards(view).find(board => board.writer?.id === 'alpha')!.tasks.find(row => row.taskId === id)!;
+    expect(blockedByFlow(card('t-1'))).toBe(true);
+    applyEvent(view, 9, event('alpha', { revision: revision.add(1), upsert: { taskId: 't-2', title: 'later', fields: fields('alpha/flow') } }));
+    expect(blockedByFlow(card('t-2'))).toBe(true);
+    applyEvent(view, 10, event('alpha', { revision: revision.add(2), upsert: { taskId: 't-2', title: 'later', fields: fields('alpha/agent-3') } }));
+    expect(blockedByFlow(card('t-2'))).toBe(false);
+    expect(card('t-2').fields?.releasedBy).toBe('alpha/agent-3');
   });
 
   it('drops a machine\'s team once its board is handed over to the hub, and keeps the hub\'s and another machine\'s (t-3134)', () => {

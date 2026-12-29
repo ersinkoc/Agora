@@ -2393,6 +2393,11 @@ function taskContext(v: View, projectId: string, owner: AgentTileModel | undefin
   };
 }
 
+/** A machine names who gave a card back with its own name before it, also when that was its flow (`desk/flow`); the hub's board says `flow`.
+ *  The window reads one word, so the card says "Blocked by the flow" and offers the way back on both boards. */
+const localFields = (fields: agora.v1.TaskFields.$Properties | null | undefined, writer: string) =>
+  (fields?.releasedBy === `${writer}/flow` ? { ...fields, releasedBy: 'flow' } : fields ?? undefined);
+
 // A project has a board even before its first task or file lock. Agent names replace ids in its rows.
 export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new Map()): BoardModel[] {
   const agents = new Map(tiles(v).map((t) => [t.id, t]));
@@ -2516,7 +2521,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
       const context = row.anchor ? anchoredContext(v, local.projectId, row.anchor, workspaceIds) : taskContext(v, local.projectId, owner);
       const parent = row.parentTaskId && local.tasks.get(row.parentTaskId);
       tasks.push({
-        id: keyOf(taskId), taskId, title: row.title ?? '', context, fields: row.fields ?? undefined,
+        id: keyOf(taskId), taskId, title: row.title ?? '', context, fields: localFields(row.fields, local.writer),
         status: review?.state === 'pending' ? 'review' : row.done ? 'done' : ownerId ? 'claimed' : 'open',
         ...(review ? { review } : {}), owner: ownerId ? label(ownerId) : '',
         ...(ownerId ? { ownerId, held: heldBy.get(ownerId) ?? [] } : {}),
