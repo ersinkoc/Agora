@@ -11,7 +11,6 @@
 //! - [`FlowState::BudgetSpent`] comes from the look for a next card, so with others in hand it says only that no more is taken. Who reads
 //!   the state as "the flow stands still" must not say so of a run that goes on, and [`FlowRuns::step`] must not throw a step of a card
 //!   back because another card's look moved the state between [`FlowState::Enabled`] and that.
-//! - The stores write the oldest card only (build step b).
 //! - A give or a check on its way is compared with the whole runtime it left from, the shared part included, which another card's step
 //!   changes meanwhile.
 
@@ -22,6 +21,9 @@ use crate::flow_drive::{CheckRefusal, FlowRuntime, StoppedRun, MAX_STOPPED};
 
 /// How many cards a flow may have in hand. One until the owner's signed file can say another number (Amendment G build step c).
 pub const AT_ONCE: usize = 1;
+
+/// The most cards a flow may have in hand, whatever the owner's file says (Amendment G decision 1), and the most a store may name.
+pub const MAX_AT_ONCE: usize = 16;
 
 /// One card of a flow and what its run has now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +72,25 @@ impl FlowRuns {
     /// A flow just enabled: nothing used, no card in hand.
     pub fn enabled(sha256: [u8; 32]) -> Self {
         Self::from(FlowRuntime::enabled(sha256))
+    }
+
+    /// A flow read back from a store: `oldest`, its runtime with its oldest card, and one for each of its `others`, in their order. `None` for
+    /// one no flow could have had: more cards than [`MAX_AT_ONCE`], others with no oldest, or a card in two runs.
+    pub fn of_cards(oldest: FlowRuntime, others: &[FlowRuntime]) -> Option<Self> {
+        let mut runs = Self::from(oldest);
+        for rt in others {
+            let card = CardRun::of(rt)?;
+            let twice = |id: &String| runs.position(id).is_some();
+            if runs.cards.is_empty()
+                || runs.cards.len() == MAX_AT_ONCE
+                || twice(&card.task)
+                || card.review_task.as_ref().is_some_and(twice)
+            {
+                return None;
+            }
+            runs.cards.push(card);
+        }
+        Some(runs)
     }
 
     pub fn sha256(&self) -> [u8; 32] {

@@ -49,9 +49,44 @@ pub(super) struct StoredFlow {
     /// t-6653: the tasks whose run the owner stopped (written only once there is one).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     stopped: Vec<String>,
+    /// ADR-0169 Amendment G (t-15782): the cards in hand beside `task`, the oldest. Written only while there is one, at a store version of
+    /// its own ([`several_cards`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    others: Vec<agora_mesh::flow_store::StoredCard>,
 }
 
 impl StoredFlow {
+    pub(super) fn has_others(&self) -> bool {
+        !self.others.is_empty()
+    }
+
+    /// The forms [`store_one`] gives of this flow for the step just committed: with each card it has in hand, and without one, which a step
+    /// that ended its run leaves. The files beside the store are bound to one of them.
+    pub(super) fn each_card(&self) -> Vec<Self> {
+        let alone = Self {
+            others: Vec::new(),
+            ..self.clone()
+        };
+        if self.others.is_empty() {
+            return vec![alone];
+        }
+        let none = Self {
+            task: None,
+            run: None,
+            given_agent: None,
+            review_task: None,
+            ..alone.clone()
+        };
+        let others = self.others.iter().map(|card| Self {
+            task: Some(card.task.clone()),
+            run: card.run.clone(),
+            given_agent: card.given_agent.clone(),
+            review_task: card.review_task.clone(),
+            ..alone.clone()
+        });
+        others.chain([none, alone.clone()]).collect()
+    }
+
     /// ADR-0189: the project this flow is kept under, which the board's open may fold.
     pub(super) fn project_mut(&mut self) -> &mut String {
         &mut self.project
@@ -116,14 +151,26 @@ pub(super) fn store_one(project: &str, f: &FlowRuntime) -> StoredFlow {
         given_agent: f.given_agent.clone(),
         review_task: f.review_task.clone(),
         stopped: f.stopped.clone(),
+        others: Vec::new(),
     }
+}
+
+/// Whether a flow has more than one card in hand: only then is the store written at the version an older release does not read.
+pub(super) fn several_cards(flows: &BTreeMap<String, ProjectFlows>) -> bool {
+    flows
+        .values()
+        .flat_map(BTreeMap::values)
+        .any(|runs| runs.cards() > 1)
 }
 
 pub(super) fn store(flows: &BTreeMap<String, ProjectFlows>) -> Vec<StoredFlow> {
     flows
         .iter()
         .flat_map(|(project, runs)| runs.values().map(move |f| (project, f)))
-        .map(|(project, f)| store_one(project, &f.oldest()))
+        .map(|(project, f)| StoredFlow {
+            others: agora_mesh::flow_store::store_others(f),
+            ..store_one(project, &f.oldest())
+        })
         .collect()
 }
 
@@ -168,22 +215,26 @@ pub(super) fn restore(
         };
         flows.entry(f.project).or_default().insert(
             sha256,
-            FlowRuns::from(FlowRuntime {
-                sha256,
-                state: state_of(&f.state).ok_or_else(invalid)?,
-                used: FlowUse {
-                    tasks_taken: f.tasks_taken,
-                    checks: f.checks,
-                    next_take: f.next_take,
+            agora_mesh::flow_store::restore_others(
+                FlowRuntime {
+                    sha256,
+                    state: state_of(&f.state).ok_or_else(invalid)?,
+                    used: FlowUse {
+                        tasks_taken: f.tasks_taken,
+                        checks: f.checks,
+                        next_take: f.next_take,
+                    },
+                    task: f.task,
+                    run,
+                    given_agent: f.given_agent,
+                    review_task: f.review_task,
+                    stopped: f.stopped,
+                    // Set from the file beside the store ([`super::pauses`]).
+                    refused_why: None,
                 },
-                task: f.task,
-                run,
-                given_agent: f.given_agent,
-                review_task: f.review_task,
-                stopped: f.stopped,
-                // Set from the file beside the store ([`super::pauses`]).
-                refused_why: None,
-            }),
+                f.others,
+            )
+            .ok_or_else(invalid)?,
         );
     }
     // Every kept flow has its runtime: a store that dropped one is not this node's.

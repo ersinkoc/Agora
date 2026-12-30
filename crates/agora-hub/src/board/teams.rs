@@ -99,7 +99,7 @@ pub(crate) struct HubFlow {
 }
 
 /// ADR-0169 Amendment D (t-11088 b3a): what each flow of a project has done, by the flow's hash.
-pub(crate) type HubFlows = std::collections::BTreeMap<[u8; 32], HubFlow>;
+pub(crate) type HubFlows = std::collections::BTreeMap<[u8; 32], HubRuns>;
 
 /// ADR-0169 Amendment G (t-15782): a shared flow with every card it has in hand, as the board keeps it. A [`HubFlow`] is one card of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,9 +126,6 @@ impl From<HubFlow> for HubRuns {
         }
     }
 }
-
-/// The flows of a project as the board keeps them, by hash.
-pub(super) type KeptRuns = std::collections::BTreeMap<[u8; 32], HubRuns>;
 
 /// What a step of a shared project's flow did on its board ([`super::Boards::flow_step`]), to be stored.
 /// ADR-0169 Amendment A (t-6269 S3d-3b): what one step of a shared flow came to.
@@ -157,7 +154,7 @@ pub(crate) struct FlowStepped {
 /// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): `team`'s flow as the stored board keeps it beside the team (`team.flow`), with what it
 /// has done (`flow`, for that very flow only); `None` when the team keeps none. A flow with nothing known of it is stored stopped, so
 /// nothing the hub cannot account for runs.
-pub(crate) fn flow_json(team: &TeamState, flow: Option<&HubFlow>) -> Option<Value> {
+pub(crate) fn flow_json(team: &TeamState, flow: Option<&HubRuns>) -> Option<Value> {
     let kept = team.flow()?;
     let mut stored = run_json(kept.sha256, flow);
     stored["statement"] = json!(kept
@@ -170,29 +167,61 @@ pub(crate) fn flow_json(team: &TeamState, flow: Option<&HubFlow>) -> Option<Valu
 
 /// What a flow of hash `sha256` has done, as the stored board keeps it: its state word, its run and who enabled it (a flow with
 /// nothing known of it, or another flow's run, is stored stopped with nothing done).
-fn run_json(sha256: [u8; 32], flow: Option<&HubFlow>) -> Value {
-    let flow = flow.filter(|f| f.run.sha256 == sha256);
+fn run_json(sha256: [u8; 32], flow: Option<&HubRuns>) -> Value {
+    let flow = flow.filter(|f| f.runs.sha256() == sha256);
     let mut stored = json!({
-        "state": state_word(flow.map_or(FlowState::Stopped, |f| f.run.state)),
+        "state": state_word(flow.map_or(FlowState::Stopped, |f| f.runs.state())),
     });
     if let Some(f) = flow {
-        if let Ok(run) = serde_json::to_value(agora_mesh::flow_store::store_runtime(&f.run)) {
+        let oldest = f.runs.oldest();
+        if let Ok(run) = serde_json::to_value(agora_mesh::flow_store::store_runtime(&oldest)) {
             stored["run"] = run;
         }
-        // Amendment E decision 6: beside the run, never in it: an older hub refuses a run with a field it does not know, and reads
-        // nothing here that it does not look for.
-        if let Some(why) = f.run.refused_why.filter(|_| {
-            f.run.run.as_ref().and_then(|r| r.paused) == Some(agora_core::flow_run::Pause::Refused)
-        }) {
-            stored["refused_why"] = json!(why.word());
-        }
-        // Amendment F: beside the run for the same reason.
-        if let Some(said) = f.run.said_of_report() {
-            stored["report"] = json!(said);
+        put_beside(&mut stored, &oldest);
+        // Amendment G (t-15782): the cards in hand beside the oldest, beside the run too, and only while there is one: an older hub goes on
+        // with the run it reads, and leaves the other cards with their agents.
+        let others = agora_mesh::flow_store::store_others(&f.runs);
+        if !others.is_empty() {
+            let rows = f.runs.rows().into_iter().skip(1);
+            stored["others"] = others
+                .iter()
+                .zip(rows)
+                .map(|(card, rt)| {
+                    let mut entry = json!({ "card": card });
+                    put_beside(&mut entry, &rt);
+                    entry
+                })
+                .collect();
         }
         stored["by"] = json!(f.by);
     }
     stored
+}
+
+/// Puts beside the run of `rt` in `entry` why it stands refused (Amendment E decision 6) and what it knows of its report (Amendment F):
+/// never in the run, since an older hub refuses a run with a field it does not know, and reads nothing here that it does not look for.
+fn put_beside(entry: &mut Value, rt: &FlowRuntime) {
+    let paused = rt.run.as_ref().and_then(|r| r.paused);
+    if let Some(why) = rt
+        .refused_why
+        .filter(|_| paused == Some(agora_core::flow_run::Pause::Refused))
+    {
+        entry["refused_why"] = json!(why.word());
+    }
+    if let Some(said) = rt.said_of_report() {
+        entry["report"] = json!(said);
+    }
+}
+
+/// What [`put_beside`] put in `entry`, back on the run of `rt`.
+fn read_beside(entry: &Value, rt: &mut FlowRuntime) {
+    let word = |key| entry.get(key).and_then(Value::as_str);
+    if rt.run.as_ref().and_then(|r| r.paused) == Some(agora_core::flow_run::Pause::Refused) {
+        rt.refused_why = word("refused_why").and_then(agora_mesh::flow_drive::CheckRefusal::of);
+    }
+    if let Some(said) = word("report") {
+        rt.read_of_report(said);
+    }
 }
 
 /// ADR-0169 Amendment D (t-11088 b3a): what the other flows in force (beside the one enabled last, [`flow_json`]) have done, as
@@ -217,7 +246,7 @@ pub(crate) fn flow_runs_json(team: &TeamState, runs: &HubFlows) -> Option<Value>
 
 /// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): what a stored board keeps of `team`'s flow (`team` as [`team_of`] read it): `None`
 /// when the team keeps no flow. A state word the hub does not know is a stop; a run it cannot read stops the flow afresh (logged).
-pub(crate) fn flow_of(stored: &Value, team: &TeamState) -> Option<HubFlow> {
+pub(crate) fn flow_of(stored: &Value, team: &TeamState) -> Option<HubRuns> {
     let sha256 = team.flow()?.sha256;
     let flow = stored.get("team")?.get("flow")?;
     Some(run_of(flow, sha256))
@@ -229,7 +258,7 @@ pub(crate) fn flow_of(stored: &Value, team: &TeamState) -> Option<HubFlow> {
 pub(crate) fn flows_of(stored: &Value, team: &TeamState) -> HubFlows {
     let mut runs = HubFlows::new();
     if let Some(last) = flow_of(stored, team) {
-        runs.insert(last.run.sha256, last);
+        runs.insert(last.runs.sha256(), last);
     }
     let entries = stored
         .get("team")
@@ -251,7 +280,7 @@ pub(crate) fn flows_of(stored: &Value, team: &TeamState) -> HubFlows {
 
 /// What one stored flow entry says the flow of hash `sha256` has done. A state word the hub does not know is a stop; a run it cannot
 /// read stops the flow afresh (logged).
-fn run_of(flow: &Value, sha256: [u8; 32]) -> HubFlow {
+fn run_of(flow: &Value, sha256: [u8; 32]) -> HubRuns {
     let state = match flow.get("state").and_then(Value::as_str) {
         Some("enabled") => FlowState::Enabled,
         Some("budget_spent") => FlowState::BudgetSpent,
@@ -267,7 +296,7 @@ fn run_of(flow: &Value, sha256: [u8; 32]) -> HubFlow {
         state,
         ..FlowRuntime::enabled(sha256)
     };
-    let mut run = match flow.get("run") {
+    let run = match flow.get("run") {
         // Stored before its runner (S3d-1a): nothing done yet.
         None => fresh(state),
         Some(run) => serde_json::from_value(run.clone())
@@ -278,16 +307,32 @@ fn run_of(flow: &Value, sha256: [u8; 32]) -> HubFlow {
                 fresh(FlowState::Stopped)
             }),
     };
-    if run.run.as_ref().and_then(|r| r.paused) == Some(agora_core::flow_run::Pause::Refused) {
-        run.refused_why = flow
-            .get("refused_why")
-            .and_then(Value::as_str)
-            .and_then(agora_mesh::flow_drive::CheckRefusal::of);
-    }
-    if let Some(said) = flow.get("report").and_then(Value::as_str) {
-        run.read_of_report(said);
-    }
-    HubFlow { run, by }
+    let others = match flow.get("others") {
+        None => Some(Vec::new()),
+        Some(others) => others.as_array().and_then(|others| {
+            others
+                .iter()
+                .map(|o| serde_json::from_value(o.get("card")?.clone()).ok())
+                .collect()
+        }),
+    };
+    let beside = flow.get("others").and_then(Value::as_array);
+    let mut beside = std::iter::once(flow).chain(beside.into_iter().flatten());
+    let runs = others
+        .and_then(|others| agora_mesh::flow_store::restore_others(run, others))
+        .map(|mut runs| {
+            runs.each_run(|rt| {
+                if let Some(entry) = beside.next() {
+                    read_beside(entry, rt);
+                }
+            });
+            runs
+        })
+        .unwrap_or_else(|| {
+            crate::log_line!("board.load: a flow's cards could not be read; the flow is stopped");
+            fresh(FlowState::Stopped).into()
+        });
+    HubRuns { runs, by }
 }
 
 /// The owner's signed grant as the protocol carries it, read from the statement the team keeps (`None` if it does not decode).
@@ -754,13 +799,17 @@ impl super::Boards {
     }
 
     /// ADR-0169 Amendment D (t-11088 b3a): what each of `project`'s flows has done, all at once, as a stored board's load reads them.
-    pub(crate) fn set_flows(&self, project: &str, runs: HubFlows) {
+    pub(crate) fn set_flows(
+        &self,
+        project: &str,
+        runs: impl IntoIterator<Item = ([u8; 32], impl Into<HubRuns>)>,
+    ) {
+        let runs: HubFlows = runs.into_iter().map(|(sha, f)| (sha, f.into())).collect();
         let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
         if runs.is_empty() {
             flows.remove(project);
         } else {
-            let runs = runs.into_iter().map(|(sha, f)| (sha, f.into()));
-            flows.insert(project.to_owned(), runs.collect());
+            flows.insert(project.to_owned(), runs);
         }
     }
 
@@ -783,10 +832,8 @@ impl super::Boards {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(project)
-            .into_iter()
-            .flatten()
-            .map(|(sha, kept)| (*sha, kept.oldest()))
-            .collect()
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// What the flow of hash `sha256` on `project` has done (`None`: nothing known of it). Takes only the `flows` lock.
@@ -801,8 +848,8 @@ impl super::Boards {
 
     /// What `project`'s flow has done, for `team`'s flow enabled last only (`None`: the team keeps no flow, or nothing is known of it).
     /// Takes only the `flows` lock, so a caller may hold `by_project`.
-    pub(crate) fn flow_locked(&self, project: &str, team: &TeamState) -> Option<HubFlow> {
-        Some(self.runs_locked(project, &team.flow()?.sha256)?.oldest())
+    pub(crate) fn flow_locked(&self, project: &str, team: &TeamState) -> Option<HubRuns> {
+        self.runs_locked(project, &team.flow()?.sha256)
     }
 
     /// `kept` with what it has done on `project` (a kept flow with nothing known of it is stopped, and enabled by no one).
@@ -1134,6 +1181,83 @@ pub(crate) fn joined_team(
 mod tests {
     use super::*;
     use agora_core::team::TeamChange;
+
+    /// The stored form of a flow with one card in hand, as every flow has it today.
+    fn flow_json(team: &TeamState, flow: Option<&HubFlow>) -> Option<Value> {
+        super::flow_json(team, flow.cloned().map(HubRuns::from).as_ref())
+    }
+
+    fn flow_of(stored: &Value, team: &TeamState) -> Option<HubFlow> {
+        super::flow_of(stored, team).map(|kept| kept.oldest())
+    }
+
+    /// ADR-0169 Amendment G (t-15782): the cards beside the oldest are stored beside its run, which is the very run a flow with that card
+    /// alone has, so an older hub reads it. They are read back in their order, each with why it stands. Cards no flow could have stop it.
+    #[test]
+    fn several_cards_are_stored_beside_the_oldest_run() {
+        let kept = flow_from_statement(&flow_statement(3)).unwrap();
+        let with_flow = team().with_flow(Some(kept.clone())).unwrap();
+        let card = |n: usize| {
+            let mut rt = FlowRuntime::enabled(kept.sha256);
+            rt.used.tasks_taken = 16;
+            rt.used.checks = vec![5, 9];
+            rt.task = Some(format!("t-{n}"));
+            rt.given_agent = Some(format!("n1/agent-{n}"));
+            rt.review_task = n.is_multiple_of(2).then(|| format!("t-{}", 100 + n));
+            rt.run = Some(agora_core::flow_run::RunState {
+                step: n,
+                phase: agora_core::flow_run::Phase::Waiting { since_ms: 5 },
+                paused: (n == 2).then_some(agora_core::flow_run::Pause::Refused),
+                loops: Default::default(),
+                loop_count: 0,
+                steps_used: 1,
+                last_note: None,
+                tail: None,
+                carried: None,
+                sent_back: false,
+                given_to: agora_core::flow_run::Holder::Task,
+                task_claim_revision: Some(n as u64),
+                report: n as u64,
+                refused: n.is_multiple_of(2),
+                seen: 2 * n as u64,
+            });
+            // What is kept beside the stored run comes back to its own card.
+            rt.refused_why = (n == 2).then_some(agora_mesh::flow_drive::CheckRefusal::Checkout);
+            rt
+        };
+        let store = |cards: &[FlowRuntime]| {
+            let runs = FlowRuns::of_cards(cards[0].clone(), &cards[1..]).unwrap();
+            let by = "owner".into();
+            let mut t = team_json(&with_flow, None).unwrap();
+            t["flow"] = super::flow_json(&with_flow, Some(&HubRuns { runs, by })).unwrap();
+            t
+        };
+        let read = |t: &Value| {
+            let t = json!({ "team": t });
+            super::flow_of(&t, &team_of(&t).unwrap()).unwrap().runs
+        };
+        let alone = store(&[card(1)]);
+        assert!(alone["flow"].get("others").is_none());
+        for n in [2, 16] {
+            let cards: Vec<_> = (1..=n).map(card).collect();
+            let stored = store(&cards);
+            assert_eq!(stored["flow"]["run"], alone["flow"]["run"]);
+            assert_eq!(stored["flow"]["others"].as_array().unwrap().len(), n - 1);
+            assert_eq!(read(&stored).rows(), cards);
+        }
+        let two = store(&[card(1), card(2)]);
+        for others in [
+            json!("t-2"),
+            json!([{ "card": { "task": "t-0" } }]),
+            json!([{ "card": { "task": "t-1" } }]),
+            json!([{ "card": { "task": "t-2", "later": 1 } }]),
+        ] {
+            let mut t = two.clone();
+            t["flow"]["others"] = others;
+            let back = read(&t);
+            assert_eq!((back.state(), back.cards()), (FlowState::Stopped, 0));
+        }
+    }
 
     fn identity(node: &str, agent: &str, first: u8) -> AgentIdentity {
         AgentIdentity {

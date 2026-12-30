@@ -11,7 +11,7 @@ use agora_core::team::{Role, TeamState};
 use serde_json::{json, Value};
 
 use super::teams::{self, StoredMember, StoredTeam, MAX_MEMBERS, MAX_TEAMS};
-use super::{flows, rows_aside, Stored, MAX_BYTES, VERSION_6, VERSION_7, VERSION_8};
+use super::{flows, rows_aside, Stored, MAX_BYTES, VERSION_6, VERSION_7, VERSION_8, VERSION_9};
 
 /// The file beside the board's store that says which team rows were set aside. Owner-only; the node only adds to it.
 pub(crate) const FILE: &str = "local-task-boards.team-aside.json";
@@ -89,9 +89,12 @@ pub(super) fn read(bytes: &[u8]) -> Option<(Stored, Vec<TeamAside>)> {
     if aside.is_empty() {
         return None;
     }
-    // Two versions say that a part is there; without that part the store is at the version below them that asks for nothing.
+    // Three versions say that a part is there; without that part the store is at the version below them that asks for nothing.
     let teams = teams::restore(stored.teams.clone()).ok()?;
     let specialists = stored.teams.iter().any(|t| t.specialists.is_some());
+    if stored.version == VERSION_9 && !stored.flows.iter().any(flows::StoredFlow::has_others) {
+        stored.version = VERSION_8;
+    }
     if stored.version == VERSION_8 && !teams::any_flows(&teams) {
         stored.version = VERSION_7;
     }

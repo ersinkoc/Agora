@@ -290,6 +290,58 @@ pub struct StoredRuntime {
     stopped: Vec<String>,
 }
 
+/// ADR-0169 Amendment G (t-15782): a card a flow has in hand beside its oldest one, as a store keeps it: what [`StoredRuntime`] keeps of the
+/// oldest, without what belongs to the flow.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StoredCard {
+    pub task: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<StoredRun>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub given_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_task: Option<String>,
+}
+
+/// The cards of `runs` beside the oldest one, as a store keeps them; none while the flow has one card or none, so that such a store reads as
+/// it always did. Why a paused one was refused is kept beside, by the board, as for the oldest.
+pub fn store_others(runs: &crate::flow_runs::FlowRuns) -> Vec<StoredCard> {
+    let others = runs.rows().into_iter().skip(1);
+    others
+        .filter_map(|rt| {
+            Some(StoredCard {
+                task: rt.task?,
+                run: rt.run.as_ref().map(store),
+                given_agent: rt.given_agent,
+                review_task: rt.review_task,
+            })
+        })
+        .collect()
+}
+
+/// The flow of `oldest` ([`restore_runtime`]) with its `others` read back; `None` for cards no flow could have had. A check out when the
+/// store was written is lost for each. What a board keeps beside a run it puts back itself ([`crate::flow_runs::FlowRuns::each_run`]).
+pub fn restore_others(
+    oldest: crate::flow_drive::FlowRuntime,
+    others: Vec<StoredCard>,
+) -> Option<crate::flow_runs::FlowRuns> {
+    let others = others
+        .into_iter()
+        .map(|card| {
+            let of_this = StoredRuntime {
+                task: Some(card.task),
+                run: card.run,
+                given_agent: card.given_agent,
+                review_task: card.review_task,
+                ..StoredRuntime::default()
+            };
+            restore_runtime(oldest.sha256, oldest.state, of_this)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    crate::flow_runs::FlowRuns::of_cards(oldest, &others)
+}
+
 /// A board's task id (`t-<n>`, n > 0, as the board writes it).
 fn task_id_ok(id: &str) -> bool {
     id.strip_prefix("t-")

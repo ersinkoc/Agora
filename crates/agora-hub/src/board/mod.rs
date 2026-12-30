@@ -227,7 +227,7 @@ pub struct Checkpoint(
     Option<Mesh>,
     BTreeMap<String, u64>,
     Option<Loaded>,
-    Option<teams::KeptRuns>,
+    Option<teams::HubFlows>,
 );
 
 /// A board restored from the store and not synced since: the hub position it was stored through, and for a board merged from parts
@@ -351,7 +351,7 @@ pub struct Boards {
     /// the task in hand and its run) and who enabled it, by project, for that flow only (its SHA-256). Stored with the team and read
     /// back with it, and put back with a checkpoint; a kept flow with nothing here is stopped. Taken after `by_project`, never before it.
     /// ADR-0169 Amendment D (t-11088 b3a): several flows a project, each under its own hash.
-    flows: Mutex<BTreeMap<String, teams::KeptRuns>>,
+    flows: Mutex<BTreeMap<String, teams::HubFlows>>,
 }
 
 /// ADR-0124 Amendment B: the runs whose leases the project's board keeps while their agents are off it (their node started again and

@@ -64,6 +64,10 @@ const VERSION_7: u32 = 7;
 /// sets the store aside instead of keeping only the one enabled last (and a release that reads it takes it back). It keeps specialists
 /// too.
 const VERSION_8: u32 = 8;
+/// ADR-0169 Amendment G (t-15782): the store's version while a flow has more than one card in hand, and only then: the commit that ends the
+/// last run but one writes it at the version it had. A node that reads only [`VERSION_8`] sets such a store aside whole and leaves it as it
+/// is, so nothing on it is lost; its projects have no board until the newer node is back.
+const VERSION_9: u32 = 9;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
 /// Node-local board retention (G020 (b); decisions.md, the maintainer 2026-12-11; t-6162): a project keeps its newest this many
@@ -856,7 +860,7 @@ impl LocalBoards {
                         stored.review_off.is_subset(&stored.projects)
                             && !stored.tasks.iter().any(Row::has_transfer_state)
                     }
-                    VERSION_4 | VERSION_5 | VERSION_6 | VERSION_7 | VERSION_8 => {
+                    VERSION_4 | VERSION_5 | VERSION_6 | VERSION_7 | VERSION_8 | VERSION_9 => {
                         stored.review_off.is_subset(&stored.projects)
                     }
                     _ => false,
@@ -884,7 +888,11 @@ impl LocalBoards {
                     return Err(invalid());
                 }
                 // Several flows (ADR-0169 Amendment D) only at their version, and that version only for them.
-                if (stored.version == VERSION_8) != teams::any_flows(&boards.teams) {
+                let several_cards = stored.flows.iter().any(flows::StoredFlow::has_others);
+                if (stored.version == VERSION_9) != several_cards
+                    || (stored.version != VERSION_9
+                        && (stored.version == VERSION_8) != teams::any_flows(&boards.teams))
+                {
                     return Err(invalid());
                 }
                 boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
@@ -1921,7 +1929,9 @@ impl LocalBoards {
     fn store_version(&self, rows: &[Row]) -> u32 {
         // With the team writer on, every write says version 2, so a version 1 store on disk only ever means one written before the
         // switch (whose cards' holders are unknown), never a board whose cards nobody held yet.
-        if teams::any_flows(&self.teams) {
+        if flows::several_cards(&self.flows) {
+            VERSION_9
+        } else if teams::any_flows(&self.teams) {
             VERSION_8
         } else if self
             .teams
@@ -3850,6 +3860,137 @@ mod tests {
             .unwrap()
             .remove("specialists");
         std::fs::write(dir.join(FILE), serde_json::to_vec(&stored).unwrap()).unwrap();
+        let mut mesh = Mesh::new(Limits::default());
+        assert!(LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut mesh, true).is_err());
+    }
+
+    /// ADR-0169 Amendment G (t-15782): a flow's cards beside its oldest are written beside it, at [`VERSION_9`], and read back in their order;
+    /// the commit that ends the last run but one writes the store at the version it had, byte for byte as with that card alone. A store with
+    /// cards no flow could have, or at a version that does not say what is in it, is not read.
+    #[test]
+    fn several_cards_of_a_flow_are_kept_at_their_own_version() {
+        use agora_core::team::TeamChange;
+        let flow = b"bugs".to_vec();
+        let kept = crate::mesh_server::team_writer::flow_of(&agora_protocol::v1::FlowStatement {
+            project_id: "p".into(),
+            name: "bugs".into(),
+            team_version: 1,
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow,
+            expires_at_ms: u64::MAX,
+            ..Default::default()
+        })
+        .unwrap();
+        let sha256 = kept.sha256;
+        let dir = fresh_dir("several-cards");
+        let bytes = || std::fs::read(dir.join(FILE)).unwrap();
+        let read = || -> serde_json::Value { serde_json::from_slice(&bytes()).unwrap() };
+        let (mut board, mesh) = reopen(&dir);
+        let runs = board.flows.entry("p".into()).or_default();
+        runs.insert(sha256, flows::FlowRuns::enabled(sha256));
+        let add = TeamChange::FlowAdd {
+            flow: kept,
+            ended: Vec::new(),
+        };
+        board.change_team(&mesh, "p", |t| t.apply(0, &add)).unwrap();
+        let card = |n: usize| {
+            let mut rt = flows::FlowRuntime::enabled(sha256);
+            rt.used.tasks_taken = 16;
+            rt.task = Some(format!("t-{n}"));
+            rt.given_agent = Some(format!("agent-{n}"));
+            rt.review_task = n.is_multiple_of(2).then(|| format!("t-{}", 100 + n));
+            rt.run = Some(agora_core::flow_run::RunState {
+                step: n,
+                phase: agora_core::flow_run::Phase::Waiting { since_ms: 5 },
+                paused: (n == 2).then_some(agora_core::flow_run::Pause::Refused),
+                loops: Default::default(),
+                loop_count: 0,
+                steps_used: 1,
+                last_note: None,
+                tail: None,
+                carried: None,
+                sent_back: false,
+                given_to: agora_core::flow_run::Holder::Task,
+                task_claim_revision: Some(n as u64),
+                report: n as u64,
+                refused: n.is_multiple_of(2),
+                seen: 2 * n as u64,
+            });
+            // What is kept beside the stored run comes back to its own card.
+            rt.refused_why = (n == 2).then_some(agora_mesh::flow_drive::CheckRefusal::Checkout);
+            rt
+        };
+        let write = |board: &mut LocalBoards, cards: &[flows::FlowRuntime]| {
+            let runs = flows::FlowRuns::of_cards(cards[0].clone(), &cards[1..]).unwrap();
+            let flows = board.flows.get_mut("p").unwrap();
+            flows.insert(sha256, runs);
+            let rows = board.committed_rows.values().cloned().collect();
+            let next = mesh.lock().unwrap().next_id();
+            board.commit_rows(next, rows).unwrap();
+        };
+        write(&mut board, &[card(1)]);
+        let mut alone = read();
+        assert_eq!(alone["version"], VERSION_5);
+        for n in [2, 16] {
+            let cards: Vec<_> = (1..=n).map(card).collect();
+            write(&mut board, &cards);
+            let stored = read();
+            assert_eq!(stored["version"], VERSION_9);
+            assert_eq!(stored["flows"][0]["task"], "t-1", "the oldest where it was");
+            assert_eq!(
+                stored["flows"][0]["others"].as_array().unwrap().len(),
+                n - 1
+            );
+            drop(board);
+            let (back, _mesh) = reopen(&dir);
+            let rows: Vec<_> = back.flows_of("p").into_iter().map(|(_, rt)| rt).collect();
+            assert_eq!(rows, cards);
+            board = back;
+        }
+        write(&mut board, &[card(1), card(2)]);
+        let two = read();
+        // The first ends: the next oldest stands in its place, at the version the store had.
+        write(&mut board, &[card(2)]);
+        let mut last = read();
+        assert_eq!(last["version"], VERSION_5);
+        assert_eq!(last["flows"][0]["task"], "t-2");
+        write(&mut board, &[card(1)]);
+        let mut again = read();
+        for store in [&mut alone, &mut last, &mut again] {
+            store.as_object_mut().unwrap().remove("revision");
+        }
+        assert_eq!(again, alone);
+        drop(board);
+        let opens = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut stored = two.clone();
+            change(&mut stored);
+            let read = serde_json::from_value::<Stored>(stored).ok()?;
+            let teams = teams::restore(read.teams).ok()?;
+            flows::restore(read.flows, &teams).ok().map(|_| ())
+        };
+        assert_eq!(opens(&|_| ()), Some(()));
+        for task in ["t-1", "t-0", "x"] {
+            assert_eq!(
+                opens(&|s| s["flows"][0]["others"][0]["task"] = json!(task)),
+                None
+            );
+        }
+        assert_eq!(
+            opens(&|s| s["flows"][0]["others"][0]["later"] = json!(1)),
+            None
+        );
+        assert_eq!(
+            opens(&|s| {
+                s["flows"][0].as_object_mut().unwrap().remove("task");
+            }),
+            None
+        );
+        // At a version that says there is one card only, this node did not write it.
+        let mut older = two.clone();
+        older["version"] = json!(VERSION_5);
+        std::fs::write(dir.join(FILE), serde_json::to_vec(&older).unwrap()).unwrap();
         let mut mesh = Mesh::new(Limits::default());
         assert!(LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut mesh, true).is_err());
     }

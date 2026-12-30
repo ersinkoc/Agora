@@ -95,7 +95,11 @@ pub(super) fn restore(store: &Path, stored: &[StoredFlow]) -> Vec<OwedNotice> {
     if raw.is_empty() {
         return Vec::new();
     }
-    let live: BTreeSet<String> = stored.iter().filter_map(digest).collect();
+    let live: BTreeSet<String> = stored
+        .iter()
+        .flat_map(StoredFlow::each_card)
+        .filter_map(|flow| digest(&flow))
+        .collect();
     let before = raw.len();
     let kept: Vec<OwedNotice> = raw
         .into_iter()

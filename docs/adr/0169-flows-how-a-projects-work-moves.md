@@ -855,6 +855,12 @@ with their agents and are the person's to move; back on the newer version the fl
 Both are proved with the last release's program on a store with one, two and sixteen runs, not by reasoning; if one of them shows
 something else than written here, this record is corrected first.
 
+*Note of 2026-12-30: what the trial with 0.3.111 showed (t-15782)*, on stores with one, two and sixteen cards. The node opens the first and
+sets the other two aside unchanged. The hub opens all three and keeps the oldest card in the flow. Once the older hub has written the
+board, the newer one knows only the card the older one left in the flow: the other cards are no longer followed by it. They stay with their
+agents, and when those report, the person moves them on. Not shown: the signed file had no `at_once`, as the key comes with step (c), so
+that the older hub refuses such a file and tells the flow stopped is still to be tried there.
+
 ### What a person sees
 
 The card's Flow line needs no change: it is per card. The Flow page and `agora wing flow` say "3 of 5 cards at once" and list the cards with
@@ -881,10 +887,11 @@ refuses the one above `at_once` closes that on its machine; it is part of the bu
 
 ### Build order
 
-(a) The runner over a list, with `at_once` 1 only: nothing changes, every test of today stays green. (b) The stored form and the last release's
-reader against it. (c) The key, the take rule, the busy rule; a test with three developers, two reviewers and ten cards in random order of
-reports, refusals, restarts: no card in two runs, no agent with two cards, none forgotten. (d) The node's own count. (e) Window, terminal,
-manual. Not before faults 1 to 4 (t-15674 to t-15676) are on main: a fault that stops one card today would stop sixteen.
+(a) The runner over a list, with `at_once` 1 only: nothing changes, every test of today stays green. (b) The stored form and the last
+release's reader against it. (a) and (b) are built (t-15782): `agora_mesh::flow_runs`, and `others` beside the stored run. (c) The key, the
+take rule, the busy rule; a test with three developers, two reviewers and ten cards in random order of reports, refusals, restarts: no card
+in two runs, no agent with two cards, none forgotten. (d) The node's own count. (e) Window, terminal, manual. Not before faults 1 to 4
+(t-15674 to t-15676) are on main: a fault that stops one card today would stop sixteen.
 
 ### Three neighbours, weighed
 
