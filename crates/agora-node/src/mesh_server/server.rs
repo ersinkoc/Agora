@@ -142,6 +142,7 @@ impl MeshServer {
             ids_file,
             dispatches: Arc::default(),
             failed_dispatches: Arc::default(),
+            release_link: AtomicBool::new(false),
             unreleased: Mutex::new(Vec::new()),
             host_notices: Arc::default(),
             machine_load: Arc::default(),
@@ -845,19 +846,29 @@ impl MeshServer {
             },
             Ordering::Release,
         );
-        if capabilities
-            .iter()
-            .any(|c| c == agora_protocol::handshake::BOARD_HISTORY_V1)
-        {
-            let pending = std::mem::take(
-                &mut *self
-                    .failed_dispatches
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()),
-            );
-            for failed in &pending {
-                self.give_back_again(&failed.given, failed.reason, failed.lost);
-            }
+        self.release_link.store(
+            capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::BOARD_HISTORY_V1),
+            Ordering::Release,
+        );
+        self.retry_shared_releases();
+    }
+
+    /// Gives back again what the hub did not take yet, at the same claims, while a link is up that takes them. A second arrival changes
+    /// nothing: the claim is over by then.
+    fn retry_shared_releases(&self) {
+        if !self.release_link.load(Ordering::Acquire) {
+            return;
+        }
+        let pending = std::mem::take(
+            &mut *self
+                .failed_dispatches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        for failed in &pending {
+            self.give_back_again(&failed.given, failed.reason, failed.lost);
         }
     }
 
@@ -865,6 +876,7 @@ impl MeshServer {
         self.hub_teams.store(false, Ordering::Release);
         self.subtasks_agreed.store(false, Ordering::Release);
         self.notice_link.store(false, Ordering::Release);
+        self.release_link.store(false, Ordering::Release);
         self.wake_notice_link.store(false, Ordering::Release);
         self.wake_turn_link.store(false, Ordering::Release);
         self.team_hub.store(HUB_TEAM_OFF, Ordering::Release);
@@ -4417,12 +4429,14 @@ impl MeshServer {
     }
 
     /// t-15677: tries again the give-backs the board could not take (its disk full, its file held). One whose card was claimed anew,
-    /// reported or moved since is forgotten; one that fails again is kept.
+    /// reported or moved since is forgotten; one that fails again is kept. The shared board's too (t-15782): its hub may have failed to write
+    /// one, or its answer may never have come, on a link that stays up for days.
     pub(crate) fn retry_releases(&self) {
         let left = std::mem::take(&mut *self.unreleased.lock().unwrap_or_else(|e| e.into_inner()));
         for (agent, task, anchor) in left {
             self.dispatch_release_with_anchor(&agent, &task, Some(&anchor));
         }
+        self.retry_shared_releases();
     }
 
     fn dispatch_release_with_anchor(

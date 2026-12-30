@@ -5147,6 +5147,95 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// t-15782: the hub could not write a give-back, or its answer never came, and the link stays up: nobody works on the card, so it is asked
+    /// again on this very link, at the same claim, and no more once the hub took it.
+    #[test]
+    fn a_give_back_the_hub_did_not_take_is_made_again_while_the_link_stays_up() {
+        use agora_protocol::v1::DispatchFailureReason;
+        struct Busy(Mutex<Vec<Value>>, bool);
+        impl RemoteLink for Busy {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("node.offline".into()));
+            }
+
+            fn release_dispatch(
+                &self,
+                _: &str,
+                _: &str,
+                arguments: &str,
+                _: DispatchFailureReason,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                let mut asked = self.0.lock().unwrap();
+                asked.push(serde_json::from_str(arguments).unwrap());
+                let first = asked.len() == 1;
+                drop(asked);
+                let unavailable =
+                    agora_protocol::Error::new(agora_protocol::ErrorCode::BoardUnavailable);
+                done(match (first, self.1) {
+                    (true, true) => Err(BoardError::Link("node.timeout")),
+                    (true, false) => Ok(BoardReply {
+                        shared: true,
+                        result_json: agora_mesh::mcp::protocol_error_result(&unavailable)
+                            .to_string(),
+                    }),
+                    _ => Ok(BoardReply {
+                        shared: true,
+                        result_json: agora_mesh::mcp::ok_tool_result(&json!({"ok": true}))
+                            .to_string(),
+                    }),
+                });
+            }
+        }
+        for lost in [true, false] {
+            let name = format!("dispatch-release-up-{lost}-{}", std::process::id());
+            let dir = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&dir);
+            let server = MeshServer::new(&dir, Limits::default()).unwrap();
+            let given = crate::task_dispatch::Given {
+                leader: None,
+                agent: AgentId::new("a"),
+                task_id: "t-1".into(),
+                shared: true,
+                anchor: Some(crate::task_dispatch::DispatchAnchor {
+                    project: "p".into(),
+                    revision: 17,
+                    previous: None,
+                }),
+            };
+            let link = Arc::new(Busy(Mutex::new(Vec::new()), lost));
+            server.set_remote(link.clone());
+            server.hub_welcomed(&[agora_protocol::handshake::BOARD_HISTORY_V1.into()]);
+            server.give_back_with_reason(&given, DispatchFailureReason::FlowStopped);
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while link.0.lock().unwrap().len() < 2 && std::time::Instant::now() < end {
+                server.retry_releases();
+                std::thread::sleep(POLL);
+            }
+            let same = json!({"task_id": "t-1", "claim_revision": "17"});
+            assert_eq!(*link.0.lock().unwrap(), [same.clone(), same], "lost={lost}");
+            server.retry_releases();
+            assert_eq!(link.0.lock().unwrap().len(), 2, "taken: no more");
+            // With no link it waits, and goes out on the next one.
+            server.hub_disconnected();
+            link.0.lock().unwrap().clear();
+            server.give_back_with_reason(&given, DispatchFailureReason::FlowStopped);
+            server.retry_releases();
+            assert_eq!(link.0.lock().unwrap().len(), 1);
+            server.hub_welcomed(&[agora_protocol::handshake::BOARD_HISTORY_V1.into()]);
+            assert_eq!(link.0.lock().unwrap().len(), 2, "on the next link");
+            drop(server);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
     /// ADR-0095: a hub board for tests: the hub's own broker, answering board tools as the agent named in the call.
     struct BoardLink(Mutex<Mesh>);
 

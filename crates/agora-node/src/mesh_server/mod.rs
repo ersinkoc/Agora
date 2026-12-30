@@ -2668,6 +2668,8 @@ pub struct MeshServer {
     /// ADR-0095: the dispatches that have not reached their agent yet.
     dispatches: Arc<crate::task_dispatch::Dispatches>,
     failed_dispatches: Arc<Mutex<Vec<FailedDispatch>>>,
+    /// Whether the hub of the link that is up takes [`Self::failed_dispatches`] (`board.history.v1`).
+    release_link: AtomicBool,
     /// t-15677: give-backs on this node's own boards that could not be written: the agent, its task and the claim they undo.
     unreleased: Mutex<Vec<(AgentId, String, crate::task_dispatch::DispatchAnchor)>>,
     /// ADR-0190 decision 3 (slice 4): the host-mode runs' wakes, written by their connections and answered on the report socket.

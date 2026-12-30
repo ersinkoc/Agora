@@ -2572,7 +2572,8 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   before it waits and taken off once it is typed with its Enter, or right before it is sent. A crash in the milliseconds after that Enter
   gives back a card that did go out; one whose prompt was cut off while it was typed is given back too. The next start gives each row's
   task back at that very claim, unless the agent runs another run by then; so does a give-back that a full disk or an unreachable hub kept
-  from its board (one whose card or agent the hub does not find is given up after five such answers over ten minutes). On the machine's
+  from its board (one whose card or agent the hub does not find is given up after five such answers over ten minutes). Such a give-back is
+  made again once a minute, a shared board's while the link is up and at once on the next one. On the machine's
   own board a flow's run stands at that give again in the same commit, so the flow gives the card once more by itself (its history says
   `not_delivered`), at most three times for a card in one run. After that the card counts as given back.
   On a shared board a node that starts with a prompt still queued sends `DISPATCH_FAILURE_REASON_NOT_DELIVERED` with the release
