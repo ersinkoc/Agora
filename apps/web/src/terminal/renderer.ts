@@ -4,7 +4,6 @@ import { subscribeLanguage, t } from '../i18n';
 import { isContextMenuKey } from '../keys/strokes';
 import { writeClipboardText } from '../net/clipboard';
 import { copyOrSay } from '../net/copyRefused';
-import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
@@ -12,6 +11,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal, type IBufferRange } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { terminalTheme } from './palette';
+import { fitOf } from './fit';
 import { terminalFontFamily } from './fonts';
 import { type TerminalPrefs, terminalPrefs, terminalSize } from './prefs';
 import { clipboardOffer } from './clipboard';
@@ -135,7 +135,6 @@ function linkModifier(e: MouseEvent): boolean {
 
 export class XtermRenderer implements TerminalRenderer {
   private term: Terminal;
-  private fitAddon = new FitAddon();
   private searchAddon = new SearchAddon();
   private wheel = new Wheel();
   private touch = new TouchScroll();
@@ -189,7 +188,6 @@ export class XtermRenderer implements TerminalRenderer {
       linkHandler: { activate: this.activateLink, hover: this.hoverLink, leave: this.leaveLink, allowNonHttpProtocols: false },
       theme: theme(),
     });
-    this.term.loadAddon(this.fitAddon);
     this.term.loadAddon(this.searchAddon);
     // Full-width and emoji characters take two cells, as they do on the node's screen (xterm's default width table is older).
     this.term.loadAddon(new Unicode11Addon());
@@ -665,9 +663,7 @@ export class XtermRenderer implements TerminalRenderer {
   }
 
   measure(): { cols: number; rows: number } | undefined {
-    const d = this.fitAddon.proposeDimensions();
-    if (!d || !Number.isFinite(d.cols) || !Number.isFinite(d.rows) || d.cols < 1 || d.rows < 1) return undefined;
-    return { cols: d.cols, rows: d.rows };
+    return fitOf(this.term);
   }
 
   onInput(cb: (data: string, binary?: boolean) => void): void {

@@ -25,7 +25,6 @@ other licence.
 | @radix-ui/react-dialog | 1.3.1 | MIT | Dialogs | https://github.com/radix-ui/primitives |
 | @radix-ui/react-dismissable-layer | 1.2.1 | MIT | Dismissing the menu (`layout/Menu.tsx`) | https://github.com/radix-ui/primitives |
 | @radix-ui/react-focus-scope | 1.3.1 | MIT | Focus in the menu (`layout/Menu.tsx`) | https://github.com/radix-ui/primitives |
-| @xterm/addon-fit | 0.11.0 | MIT | A terminal addon (fit) | https://github.com/xtermjs/xterm.js |
 | @xterm/addon-search | 0.16.0 | MIT | A terminal addon (search) | https://github.com/xtermjs/xterm.js |
 | @xterm/addon-unicode11 | 0.9.0 | MIT | A terminal addon (unicode11) | https://github.com/xtermjs/xterm.js |
 | @xterm/addon-web-links | 0.12.0 | MIT | A terminal addon (web-links) | https://github.com/xtermjs/xterm.js |

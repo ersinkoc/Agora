@@ -144,10 +144,9 @@ try {
   await line.waitFor({ state: 'detached' });
   await settled();
   const after = await look();
-  // A request may take room while it stands; once the turn is over everything is as before it. Chromium tells one column more from the
-  // first resize on, in the same box (t-17793): there only the rows are compared.
-  const size = look => (process.env.E2E_ENGINE === 'webkit' ? look.size : look.size.replace(/^\d+/, ''));
-  same({ ...idle, told: after.told, size: size(idle) }, { ...after, size: size(after) }, 'after the turn everything is as before it');
+  // A request may take room while it stands; once the turn is over everything is as before it.
+  // The size is the very one of before it, also in columns (t-17793).
+  same({ ...idle, told: after.told }, after, 'after the turn everything is as before it');
   await shot('idle');
   console.log(`sizes ${lines('sizes').join(' ')}`);
   const own = errors.filter(e => !/favicon/.test(e));

@@ -57,7 +57,9 @@ describe('shared scrollbars', () => {
     expect(bar).toContain("'visible scrollbar '");
     expect(bar).toContain("this.slider.setClassName('slider')");
     expect(vendor('browser/shared/Constants.ts')).toMatch(/DEFAULT_SCROLL_BAR_WIDTH = 14/);
-    expect(readFileSync('node_modules/@xterm/addon-fit/src/FitAddon.ts', 'utf8')).toContain('availableWidth = parentElementWidth - elementPaddingHor - scrollbarWidth');
+    // The window's own fit keeps that place free, and reads the cell where xterm's renderers write it (terminal/fit.ts).
+    expect(readFileSync('src/terminal/fit.ts', 'utf8')).toContain('const SCROLL_BAR_PX = 14;');
+    expect(vendor('browser/renderer/dom/DomRenderer.ts')).toContain('this.dimensions.device.cell.width = this.dimensions.device.char.width');
     // The browser check mounts the actual renderer and verifies this hierarchy, hit width, columns and auto-hide at runtime too.
   });
 });
