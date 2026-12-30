@@ -15,6 +15,10 @@
 //! A press can also come between two looks of the flow, before it is at rest: that is [`P::Once`], on by default; `AGORA_FLOW_GAPS=0` leaves it
 //! out.
 //!
+//! A prompt whose machine ended before it reached its agent ([`P::Lost`]) comes back where the node or the hub would put the run at its give
+//! again, also before the flow looked at the press before it ([`P::Unseen`]). In every other case the card is given back as by
+//! [`P::Leaves`]. That it is given three times more at most, and the claim it names, are the node's and the hub's.
+//!
 //! Not judged or not seen here, so that nobody reads this test as more than it is:
 //! - a card handed on, or taken by an agent the flow never gave it to, is not played;
 //! - a step's `exhausted`, `go_on`, labels, a flow that takes from Blocked, and two cards at once are not drawn;
@@ -148,6 +152,8 @@ enum P {
     Reports(bool),
     SaysNo(bool),
     Leaves(bool),
+    /// Its machine ended before the prompt reached it, and gives the card back at that very claim (t-15701, t-17357).
+    Lost(bool),
     /// The agent that had the work takes it from To do itself, outside the flow.
     Takes,
     // The person, to the work or the review card.
@@ -169,6 +175,8 @@ enum P {
     StartsFlow,
     /// No press: the flow looked once only since the press before, and the next comes at once.
     Once,
+    /// No press: the flow has not looked at all since the press before, and a prompt that never arrived comes back now.
+    Unseen,
 }
 use P::*;
 
@@ -181,10 +189,14 @@ enum Held {
 }
 
 /// What the rules ask of a press that has no way drawn for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Owed {
     /// An agent gave the work back, and no way is drawn for that: Blocked, the leader told.
     Blocked,
+    /// The time of a wait ran out: reported work stays where it is, in Review or, on a board without it, done.
+    Kept(TaskStatus),
+    /// The prompt never reached its agent: the card is given once more, and nobody is told.
+    Again(bool, usize),
     /// The person closed the flow's review: the leader is told, the work stays in Review.
     Review,
     /// The person took the work back, or it is done or deleted: the leader hears nothing.
@@ -208,10 +220,16 @@ struct World<'a> {
     ended_at: Option<(TaskStatus, i32)>,
     /// Whether the flow's own `move` was the last to put the work where it stands.
     flow_moved: bool,
+    /// The person opened the card again from Done: their word for more work, as a Return is (t-17210).
+    reopened: bool,
     /// The person looks at the work themselves: they sent it to Review, or closed the review the flow asked for.
     looks: bool,
     /// What the leader or the board must hear of the press, once the flow is at rest again.
     owed: Option<Owed>,
+    /// The step of the last give of the work and of the review, and what its note carried: the text, a check's output.
+    gave: [Option<(usize, bool, bool)>; 2],
+    /// The flow has not looked since the last press.
+    unseen: bool,
     /// The presses since the flow was at rest: each is a word, and what is drawn for it may be done once.
     words: usize,
     faults: Vec<Fault>,
@@ -284,7 +302,10 @@ impl World<'_> {
             fresh: self.fresh,
             own: self.own,
             flow_moved: self.flow_moved,
+            reopened: self.reopened,
             looks: self.looks,
+            gave: self.gave,
+            unseen: self.unseen,
             owed: None,
             busy: false,
             acted: Vec::new(),
@@ -390,8 +411,28 @@ impl World<'_> {
         }
     }
 
+    /// The run at its last give again, when the prompt of that give can still wait. In every other case the card is given back as [`Leaves`]
+    /// does.
+    fn never_arrived(&self, review: bool) -> Option<agora_core::flow_run::RunState> {
+        let (step, text, tail) = self.gave[usize::from(review)]?;
+        let held = self.entry(review)?.status == TaskStatus::Claimed;
+        let mut run = self.table.rt.run.clone()?;
+        let of = (run.given_to == Holder::Review) == review;
+        (held && of && !self.paused() && !(self.own && !review))
+            .then(|| run.undelivered(&self.table.flow, step, text, tail))
+            .filter(|undone| *undone)
+            .map(|_| run)
+    }
+
     fn presses(&self) -> Vec<P> {
         let mut out = Vec::new();
+        if self.unseen {
+            let lost = [WORK, REVIEW].into_iter();
+            return lost
+                .filter(|r| self.never_arrived(*r).is_some())
+                .map(Lost)
+                .collect();
+        }
         let work = self.entry(WORK);
         if let Some(e) = &work {
             match (&e.status, e.owner.is_some()) {
@@ -436,6 +477,11 @@ impl World<'_> {
                 out.push(Deletes(REVIEW));
             }
         }
+        for review in [WORK, REVIEW] {
+            if self.never_arrived(review).is_some() {
+                out.push(Lost(review));
+            }
+        }
         if waits_on_check(&self.table.rt) {
             out.extend([Passes, Fails]);
         }
@@ -468,8 +514,13 @@ impl World<'_> {
             // A check of work the person sent to Review sends the card back to nobody.
             e.status == TaskStatus::Open || e.review.as_ref().is_some_and(theirs) || self.by_hand()
         });
+        // Work an agent took by itself from outside To do goes back to where it was, the person's: no way of the flow is owed for it.
+        let theirs = self.own
+            && matches!(press, SaysNo(WORK) | Leaves(WORK))
+            && self.table.card("t-1").1 != TODO;
         if self.paused()
             || self.held.is_some()
+            || theirs
             || (decided && matches!(press, Passes | Fails | TimeGoes))
         {
             return None;
@@ -497,21 +548,100 @@ impl World<'_> {
             .loops
             .iter()
             // A mark the run keeps beside its ways back is none of them.
-            .filter(|((from, key), n)| {
-                let way = match key {
-                    EdgeKey::Next => "next",
-                    EdgeKey::GivenBack => "given_back",
-                    EdgeKey::Timeout => "timeout",
-                    EdgeKey::IfTrue => "if_true",
-                    EdgeKey::IfFalse => "if_false",
-                    EdgeKey::Returned => "returned",
-                    EdgeKey::Exhausted => return false,
-                };
-                let edges = self.table.flow.steps[*from].kind.edges();
-                **n < 0x80 && edges.iter().any(|(name, _)| name == way)
-            })
+            .filter(|((from, key), n)| **n < 0x80 && self.max_of(*from, *key).is_some())
             .any(|((from, _), _)| self.step_of(&self.table.flow.steps[*from].id) == Some(at));
         (to == 0 || to > at || !went_back).then_some((press, to))
+    }
+
+    /// How often the way `key` of the flow's step `from` may be gone; `None` when the step draws no such way.
+    fn max_of(&self, from: usize, key: EdgeKey) -> Option<u8> {
+        let way = match key {
+            EdgeKey::Next => "next",
+            EdgeKey::GivenBack => "given_back",
+            EdgeKey::Timeout => "timeout",
+            EdgeKey::IfTrue => "if_true",
+            EdgeKey::IfFalse => "if_false",
+            EdgeKey::Returned => "returned",
+            EdgeKey::Exhausted => return None,
+        };
+        let edges = self.table.flow.steps[from].kind.edges();
+        let edge = edges.iter().find(|(name, _)| name == way)?.1;
+        Some(edge.max.unwrap_or(u8::MAX))
+    }
+
+    /// Whether the way back `press` takes from here is used up.
+    fn used_up(&self, press: P) -> bool {
+        let (Some(run), Some(at)) = (&self.table.rt.run, self.at().filter(|at| *at > 0)) else {
+            return false;
+        };
+        let key = match (self.drawing[at - 1], press) {
+            (Reported(_, Some(_), _), SaysNo(WORK) | Leaves(WORK)) => EdgeKey::GivenBack,
+            (GivenBack(..), SaysNo(WORK) | Leaves(WORK)) => EdgeKey::Next,
+            (Reported(_, _, Some(_)) | GivenBack(_, Some(_)), TimeGoes) => EdgeKey::Timeout,
+            _ => return false,
+        };
+        let gone = run.loops.get(&(run.step, key)).copied().unwrap_or(0);
+        self.max_of(run.step, key).is_some_and(|max| gone >= max)
+    }
+
+    /// Rules 8 and 9: no way back is gone more often than drawn, or forgotten, and a review its agent left is given again three times at most.
+    fn counts(&mut self, before: &BTreeMap<(usize, EdgeKey), u8>) {
+        let Some(run) = self.table.rt.run.as_ref() else {
+            return;
+        };
+        let steps = &self.table.flow.steps;
+        let over = run.loops.iter().any(|((from, key), n)| {
+            let left = matches!(steps[*from].kind, agora_core::flow::Kind::Give { .. });
+            match self.max_of(*from, *key) {
+                Some(max) => *n < 0x80 && *n > max,
+                None => left && *key == EdgeKey::GivenBack && *n > 3,
+            }
+        });
+        let lost = before.iter().any(|(way, n)| {
+            *n < 0x80
+                && self.max_of(way.0, way.1).is_some()
+                && run.loops.get(way).is_none_or(|now| now < n)
+        });
+        if over || lost {
+            let what = format!("over {over}, lost {lost}");
+            self.fault("9 a way back gone more often than drawn", what);
+        }
+    }
+
+    /// Rule 11: a word of the history is what the board said when it was written.
+    fn true_word(&self, why: StepWord) -> bool {
+        let work = self.table.mesh.board_task("p", "t-1").ok();
+        let review = self.table.rt.review_task.as_deref();
+        let review = review.and_then(|r| self.table.mesh.board_task("p", r).ok());
+        let state = |e: &crate::broker::TaskEntry| e.review.as_ref().map(|r| r.metadata.state());
+        let cards = || [&work, &review].into_iter().flatten();
+        match why {
+            StepWord::ReviewAccepted => {
+                cards().any(|e| state(e) == Some(v1::TaskReviewState::Accepted))
+            }
+            StepWord::ReviewReturned => {
+                self.reopened || cards().any(|e| state(e) == Some(v1::TaskReviewState::Returned))
+            }
+            StepWord::SentToReview => work.is_some_and(|e| {
+                let by =
+                    |r: &crate::broker::ReviewReport| !r.metadata.reported_by_user_id.is_empty();
+                e.review.as_ref().is_some_and(by)
+            }),
+            StepWord::GivenBack | StepWord::Left | StepWord::Open => {
+                cards().any(|e| e.status == TaskStatus::Open)
+            }
+            StepWord::Reported => {
+                cards().any(|e| matches!(e.status, TaskStatus::Review | TaskStatus::Done))
+            }
+            StepWord::ReviewWithdrawn => {
+                review.is_none_or(|e| e.owner.is_none() || e.fields.is_some_and(|f| f.archived))
+            }
+            StepWord::DecidedBefore => work.is_none_or(|e| {
+                state(&e).is_some_and(|s| s != v1::TaskReviewState::Pending)
+                    || !matches!(e.status, TaskStatus::Claimed)
+            }),
+            _ => true,
+        }
     }
 
     /// Whether the wait the run stands at, or comes to from here, has a way for a card given back.
@@ -534,9 +664,34 @@ impl World<'_> {
         let step = self.drawing[self.at()?.checked_sub(1)?];
         let waits = matches!(run.phase, Phase::Waiting { .. });
         match press {
+            // The press before may have its own word for the card.
+            Lost(_) if self.unseen => None,
+            // Nobody needs a review of work the person opened again or decided.
+            Lost(REVIEW)
+                if self.entry(WORK).is_none_or(|e| {
+                    let decided = |r: &crate::broker::ReviewReport| {
+                        r.metadata.state() != v1::TaskReviewState::Pending
+                    };
+                    e.status == TaskStatus::Open || e.review.as_ref().is_some_and(decided)
+                }) =>
+            {
+                None
+            }
+            Lost(review) => {
+                let (step, ..) = self.gave[usize::from(review)]?;
+                Some(Owed::Again(
+                    review,
+                    self.step_of(&self.table.flow.steps[step].id)?,
+                ))
+            }
             // Work an agent took by itself is not in To do: it was the person's before, and is again.
             SaysNo(WORK) | Leaves(WORK) if waits && !self.own && run.given_to == Holder::Task => {
-                matches!(step, Reported(_, None, _)).then_some(Owed::Blocked)
+                (matches!(step, Reported(_, None, _)) || self.used_up(press))
+                    .then_some(Owed::Blocked)
+            }
+            TimeGoes => {
+                let work = self.entry(WORK)?.status;
+                matches!(work, TaskStatus::Review | TaskStatus::Done).then_some(Owed::Kept(work))
             }
             TakesBack(REVIEW) | MarksDone(REVIEW) | Deletes(REVIEW) => {
                 let asked = self.table.rt.review_task == self.card_id(REVIEW);
@@ -582,6 +737,19 @@ impl World<'_> {
                     format!("{status:?}, told {told}"),
                 );
             }
+            Owed::Kept(was) if status != was => {
+                self.fault("10 time took reported work back", format!("{status:?}"));
+            }
+            Owed::Again(review, step) if !self.paused() && !self.busy => {
+                let held = self.entry(review).map(|e| e.status) == Some(TaskStatus::Claimed);
+                let first = self.acted.first().copied();
+                if !held || told != 0 || first != Some(step) {
+                    self.fault(
+                        "12 a prompt that never arrived is not given again",
+                        format!("held {held}, told {told}, first {first:?}"),
+                    );
+                }
+            }
             Owed::Silence if told != 0 => {
                 self.fault(
                     "5 the leader told of the person's own press",
@@ -594,12 +762,18 @@ impl World<'_> {
 
     fn press(&mut self, press: P) {
         self.owed = self.owes(press);
+        self.unseen = false;
+        let undone = match press {
+            Lost(review) => self.never_arrived(review),
+            _ => None,
+        };
         let drawn = self.way_for(press);
         let review = matches!(
             press,
             Reports(REVIEW)
                 | SaysNo(REVIEW)
                 | Leaves(REVIEW)
+                | Lost(REVIEW)
                 | TakesBack(REVIEW)
                 | MarksDone(REVIEW)
                 | Deletes(REVIEW)
@@ -615,9 +789,12 @@ impl World<'_> {
                 |e: crate::broker::TaskEntry| e.fields.is_none_or(|f| f.release_reason.is_empty());
             self.fresh = press == ToDo
                 || press == ReopensToDo && t.mesh.board_task("p", "t-1").is_ok_and(silent);
-            self.own = press == Takes;
-            self.flow_moved &= matches!(press, Passes | Fails | Once);
-            self.looks &= matches!(press, Passes | Fails | Once);
+            let gap = matches!(press, Passes | Fails | Once | Unseen | Lost(_));
+            self.own = press == Takes || self.own && gap;
+            self.flow_moved &= gap;
+            self.reopened = matches!(press, ReopensToDo | ReopensToBacklog)
+                || self.reopened && (gap || matches!(press, ToDo | Backlog));
+            self.looks &= gap;
         }
         self.looks |= press == SendsToReview || self.owed == Some(Owed::Review);
         match press {
@@ -626,7 +803,12 @@ impl World<'_> {
             }
             SaysNo(_) => t.mesh.give_back(&by.unwrap(), &id, "cannot").unwrap(),
             Leaves(_) => assert!(t.mesh.task_release(&by.unwrap(), &id)),
+            Lost(_) => {
+                t.rt.run = undone;
+                assert!(t.mesh.task_release(&by.unwrap(), &id));
+            }
             Takes => {
+                self.gave[0] = None;
                 t.mesh.task_claim(&AgentId::new("a"), &id).unwrap();
                 self.held = None;
             }
@@ -706,7 +888,7 @@ impl World<'_> {
             StartsFlow => {
                 t.start_again();
             }
-            Once => {}
+            Once | Unseen => {}
         }
     }
 
@@ -770,6 +952,12 @@ impl World<'_> {
                 {
                     self.fault(READ_AS_RETURN, String::new());
                 }
+                if let Some(t) = w.taken.iter().find(|t| !self.true_word(t.why)) {
+                    self.fault(
+                        "11 a word of the history that is not so",
+                        format!("{:?}", t.why),
+                    );
+                }
                 if let Some((task, reason)) = &w.set_aside {
                     if let Some(held) = self.held {
                         self.fault("1 held back, moved", format!("{held:?} {reason:?}"));
@@ -825,7 +1013,15 @@ impl World<'_> {
                         self.acted.extend(step);
                     }
                 }
+                let before = self
+                    .table
+                    .rt
+                    .run
+                    .take()
+                    .map(|run| run.loops)
+                    .unwrap_or_default();
                 self.table.rt = w.runtime;
+                self.counts(&before);
                 if self.table.rt.run.is_none() {
                     if self.acted.is_empty() {
                         let (status, stage, _) = self.table.card("t-1");
@@ -849,6 +1045,11 @@ impl World<'_> {
                     .extend(self.step_of(&self.table.flow.steps[run.step].id));
                 let to = g.candidates[0].agent.clone();
                 let work = g.task == "t-1";
+                let (text, tail) = g
+                    .note
+                    .as_ref()
+                    .map_or((false, false), |n| (n.text.is_some(), n.tail.is_some()));
+                let gave = Some((run.step, text, tail));
                 if self.looks && !work {
                     self.fault("6 the person looks, a review given", String::new());
                 }
@@ -897,6 +1098,7 @@ impl World<'_> {
                         .unwrap();
                 }
                 self.table.rt.given_agent = Some(to.as_str().into());
+                self.gave[usize::from(!work)] = gave;
             }
             Decision::Check(c) => {
                 if self.looks {
@@ -1101,7 +1303,16 @@ impl World<'_> {
         write!(
             out,
             "{:?}{:?}{:?}{:?}",
-            (self.held, self.fresh, self.own, self.flow_moved, self.looks),
+            (
+                self.held,
+                self.fresh,
+                self.own,
+                self.flow_moved,
+                self.looks,
+                self.reopened,
+                self.gave,
+                self.unseen
+            ),
             rt.state,
             rt.task,
             rt.stopped
@@ -1288,7 +1499,10 @@ fn explore(d: &Drawing, review_on: bool, times: u8, length: usize, gaps: bool, o
         fresh: false,
         own: false,
         flow_moved: false,
+        reopened: false,
         looks: false,
+        gave: [None; 2],
+        unseen: false,
         owed: None,
         busy: false,
         acted: Vec::new(),
@@ -1304,7 +1518,7 @@ fn explore(d: &Drawing, review_on: bool, times: u8, length: usize, gaps: bool, o
     let mut todo = std::collections::VecDeque::from([(start, Vec::new())]);
     while let Some((world, order)) = todo.pop_front() {
         out.states += 1;
-        let pressed = |order: &[P]| order.iter().filter(|p| **p != Once).count();
+        let pressed = |order: &[P]| order.iter().filter(|p| !matches!(p, Once | Unseen)).count();
         if pressed(&order) == length {
             continue;
         }
@@ -1316,7 +1530,18 @@ fn explore(d: &Drawing, review_on: bool, times: u8, length: usize, gaps: bool, o
             let mut order = order.clone();
             order.push(press);
             if gaps && pressed(&order) < length {
+                let mut unseen = next.again();
+                unseen.unseen = true;
+                unseen.words += 1;
+                if !unseen.presses().is_empty() {
+                    let mut order = order.clone();
+                    order.push(Unseen);
+                    if seen.insert(unseen.key(), pressed(&order)).is_none() {
+                        todo.push_back((unseen, order));
+                    }
+                }
                 let mut once = next.again();
+                once.unseen = false;
                 once.table.did.clear();
                 once.acted.clear();
                 // What it says of this one look the way to rest says too.
@@ -1542,7 +1767,10 @@ fn faults_of_a_file_are_there() {
             fresh: false,
             own: false,
             flow_moved: false,
+            reopened: false,
             looks: false,
+            gave: [None; 2],
+            unseen: false,
             owed: None,
             busy: false,
             acted: Vec::new(),
@@ -1554,7 +1782,7 @@ fn faults_of_a_file_are_there() {
         let order = part[5].trim_matches(['[', ']']);
         let names: Vec<&str> = order.split(", ").filter(|p| !p.is_empty()).collect();
         let all = names.iter().enumerate().all(|(i, name)| {
-            if *name == "Once" {
+            if matches!(*name, "Once" | "Unseen") {
                 return true;
             }
             let mut presses = w.presses().into_iter();
@@ -1565,7 +1793,10 @@ fn faults_of_a_file_are_there() {
             w.busy = false;
             let way = w.drawn_way(press);
             w.press(press);
-            if names.get(i + 1) == Some(&"Once") {
+            if names.get(i + 1) == Some(&"Unseen") {
+                w.unseen = true;
+                w.words += 1;
+            } else if names.get(i + 1) == Some(&"Once") {
                 w.table.did.clear();
                 w.words += 1;
                 w.pass();
