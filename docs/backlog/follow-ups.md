@@ -694,6 +694,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **win**: On WHITE (2026-12-30, tree `90c4f63e2f14`), `apps/web/src/net/clearReloadDrafts.test.ts`
+  exceeded 5 s in the full web run while checking that sign-in forgets drafts without loading the draft store.
+  The first isolated run also timed out (5,011 ms, 1 of 2 passed). The second passed both at the original timeout.
+  Check which file reads or imports wait under load before changing the timeout.
 - **win**: `git::tests::a_windows_diff_stops_git_at_its_time_bound_and_says_it_was_cut` is red in whole runs on WHITE (7.57 s in round 56,
   7.14 s in round 61, against 5 s) and green alone (5 of 5 on 2026-12-29, 1.2 to 1.4 s). Whether only the machine's load makes it late, or
   the bound itself is kept late when Git is slow to end, is not measured: say which before the test's limit is touched.
