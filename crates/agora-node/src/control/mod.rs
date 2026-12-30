@@ -51,6 +51,7 @@ mod hub_flow_give;
 mod hub_give;
 mod hub_transfer;
 mod message_keys;
+mod one_run;
 pub(crate) mod pausing;
 mod server;
 mod sessions;
@@ -172,6 +173,9 @@ pub struct ControlContext {
     /// t-10929: what the last reload that loaded everything cleanly read, so the next one with nothing changed reads nothing again.
     /// Held while a reload loads, so two starts at once load once.
     manifests_seen: Mutex<Option<ManifestsSeen>>,
+    /// t-17716: the answer of `AgentKinds`, which looks for every kind's program on the disk: one look at a time, shared by those who
+    /// waited for it.
+    kinds_run: one_run::OneRun<Vec<v1::AgentKind>>,
     /// ADR-0057: agents that start agents; decisions on their requests come through `ApprovalResolve`.
     spawn: Option<Arc<crate::spawn::Spawner>>,
     /// Set after an agent starts: the node's Git watcher then checks its folder at once instead of on its next round.
@@ -296,6 +300,7 @@ impl ControlContext {
             manifests_dir: None,
             rule_updates: None,
             manifests_seen: Mutex::new(None),
+            kinds_run: one_run::OneRun::default(),
             spawn: None,
             git_wake: None,
             git_asked: Default::default(),

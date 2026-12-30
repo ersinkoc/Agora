@@ -50,7 +50,7 @@ pub(super) fn agent_sessions(
     }
     let (source, running) = {
         let sup = ctx.sup();
-        if !sup.kinds().iter().any(|k| k.kind == q.kind) {
+        if !sup.offers_kind(&q.kind) {
             return Err(sup_err(SupervisorError::UnknownKind(q.kind.clone())));
         }
         (

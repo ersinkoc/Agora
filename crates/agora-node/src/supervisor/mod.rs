@@ -1438,6 +1438,51 @@ pub struct KindInfo {
     pub paste_image_prefix: String,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Called as this thread starts to look for the kinds' programs ([`UnlookedKinds::look`]).
+    pub(crate) static AT_KIND_LOOK: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// t-17716: the kinds of [`Supervisor::kinds`] before their programs were looked for. It holds nothing of the supervisor, so
+/// [`Self::look`] runs after its lock is let go.
+pub(crate) struct UnlookedKinds {
+    kinds: Vec<(KindInfo, Manifest)>,
+    node_paths: Vec<PathBuf>,
+}
+
+impl UnlookedKinds {
+    /// Each kind as known without the disk.
+    pub(crate) fn known(&self) -> impl Iterator<Item = &KindInfo> {
+        self.kinds.iter().map(|(info, _)| info)
+    }
+
+    /// Looks for each kind's program on the disk and tells whether it is installed.
+    pub(crate) fn look(self) -> Vec<KindInfo> {
+        #[cfg(test)]
+        AT_KIND_LOOK.with_borrow_mut(|f| {
+            if let Some(f) = f.as_mut() {
+                f();
+            }
+        });
+        let home = agora_adapters::package::agora_home();
+        self.kinds
+            .into_iter()
+            .map(|(mut info, manifest)| {
+                info.installed = crate::manifests::program(&manifest).is_some_and(|p| {
+                    crate::doctor::locate_with(
+                        &home,
+                        p,
+                        &crate::manifests::install_dirs(&manifest, &self.node_paths),
+                    )
+                    .is_some()
+                });
+                info
+            })
+            .collect()
+    }
+}
+
 struct KindEntry {
     manifest: Manifest,
     built_in_shell: bool,

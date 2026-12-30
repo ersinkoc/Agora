@@ -42,6 +42,99 @@ fn job_target<'a>(
     Ok((mesh, id))
 }
 
+/// The answer of `AgentKinds`: the kinds this node can start, and whether each one's program is installed. Its disk looks run with the
+/// supervisor's lock let go; callers go through [`ControlContext::kinds_run`] (t-17716).
+fn agent_kinds(ctx: &ControlContext) -> Vec<v1::AgentKind> {
+    // ADR-0154: the kinds whose earlier conversations this node lists and continues (read under the same lock as the kinds).
+    let (kinds, keeps, prompts) = {
+        let sup = ctx.sup();
+        let kinds = sup.kinds_unlooked();
+        let keeps: std::collections::HashSet<_> = kinds
+            .known()
+            .filter(|k| sup.keeps_sessions(&k.kind))
+            .map(|k| k.kind.clone())
+            .collect();
+        let prompts = kinds
+            .known()
+            .filter(|k| sup.accepts_prompt(&k.kind))
+            .map(|k| k.kind.clone())
+            .collect::<std::collections::HashSet<_>>();
+        (kinds, keeps, prompts)
+    };
+    // t-17716: the programs are looked for on the disk with the lock let go: the mesh, the tick and every other command wait for it.
+    kinds
+        .look()
+        .into_iter()
+        .map(|k| {
+            // ADR-0069: a bare file name, never a path (a manifest may name its program by path).
+            let program = std::path::Path::new(&k.program)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            // ADR-0069 Amendment B: only for a kind that cannot start, the first fixed folder off the PATH that holds its
+            // program; always one of the fixed strings, never a path the person chose.
+            let found_outside = found_outside_for(
+                k.installed,
+                &k.program,
+                crate::doctor::find_program_outside_path,
+            );
+            v1::AgentKind {
+                found_outside,
+                // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own here.
+                accounts: k.accounts,
+                // ADR-0150: the kind's manifest says how to read its replies.
+                last_reply: k.last_reply,
+                // ADR-0154: this node lists the kind's earlier conversations (`AgentSessions`) and continues a picked one.
+                sessions: keeps.contains(&k.kind),
+                system_prompt: prompts.contains(&k.kind)
+                    && ctx
+                        .events
+                        .as_ref()
+                        .and_then(|e| e.prompt_store())
+                        .is_some_and(|s| s.on()),
+                // ADR-0168: a terminal agent of the kind has a Chat view, read from its session file.
+                transcript: k.transcript,
+                // ADR-0166 Amendment A: the node would plan the kind's own update, and a check of it.
+                self_update: k.self_update,
+                update_check: k.update_check,
+                // ADR-0199: how the kind takes an image, from its manifest's `[paste]`; empty when it says nothing.
+                paste_image: k.paste_image,
+                paste_image_prefix: k.paste_image_prefix,
+                provider: k.provider,
+                kind: k.kind,
+                display_name: k.display_name,
+                level: match k.level {
+                    agora_core::IntegrationLevel::L0Generic => v1::IntegrationLevel::L0Generic,
+                    agora_core::IntegrationLevel::L1Manifest => v1::IntegrationLevel::L1Manifest,
+                    agora_core::IntegrationLevel::L2Acp => v1::IntegrationLevel::L2Acp,
+                    agora_core::IntegrationLevel::L3Adapter => v1::IntegrationLevel::L3Adapter,
+                } as i32,
+                installed: k.installed,
+                program,
+                settings: k
+                    .settings
+                    .iter()
+                    .map(|st| v1::LaunchSettingSpec {
+                        id: st.id.clone(),
+                        label: st.label.clone(),
+                        values: st.values.clone(),
+                        default_value: st.default.clone().unwrap_or_default(),
+                    })
+                    .collect(),
+                launch_options: k
+                    .launch_options
+                    .iter()
+                    .map(|o| v1::LaunchOption {
+                        id: o.id.clone(),
+                        label: o.label.clone(),
+                        skips_permissions: o.skips_permissions,
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
 fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
     use v1::command_ok::Result as Ok_;
     // ADR-0104 O2: a node that is stopping runs nothing more; it is going offline.
@@ -445,100 +538,11 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "grants.local"))
         }
         Cmd::AgentKinds(_) => {
-            // ADR-0154: the kinds whose earlier conversations this node lists and continues (read under the same lock as the kinds).
-            let (kinds, keeps, prompts) = {
-                let sup = ctx.sup();
-                let kinds = sup.kinds();
-                let keeps: std::collections::HashSet<_> = kinds
-                    .iter()
-                    .filter(|k| sup.keeps_sessions(&k.kind))
-                    .map(|k| k.kind.clone())
-                    .collect();
-                let prompts = kinds
-                    .iter()
-                    .filter(|k| sup.accepts_prompt(&k.kind))
-                    .map(|k| k.kind.clone())
-                    .collect::<std::collections::HashSet<_>>();
-                (kinds, keeps, prompts)
-            };
-            let kinds = kinds
-                .into_iter()
-                .map(|k| {
-                    // ADR-0069: a bare file name, never a path (a manifest may name its program by path).
-                    let program = std::path::Path::new(&k.program)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    // ADR-0069 Amendment B: only for a kind that cannot start, the first fixed folder off the PATH that holds its
-                    // program; always one of the fixed strings, never a path the person chose.
-                    let found_outside = found_outside_for(
-                        k.installed,
-                        &k.program,
-                        crate::doctor::find_program_outside_path,
-                    );
-                    v1::AgentKind {
-                        found_outside,
-                        // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own here.
-                        accounts: k.accounts,
-                        // ADR-0150: the kind's manifest says how to read its replies.
-                        last_reply: k.last_reply,
-                        // ADR-0154: this node lists the kind's earlier conversations (`AgentSessions`) and continues a picked one.
-                        sessions: keeps.contains(&k.kind),
-                        system_prompt: prompts.contains(&k.kind)
-                            && ctx
-                                .events
-                                .as_ref()
-                                .and_then(|e| e.prompt_store())
-                                .is_some_and(|s| s.on()),
-                        // ADR-0168: a terminal agent of the kind has a Chat view, read from its session file.
-                        transcript: k.transcript,
-                        // ADR-0166 Amendment A: the node would plan the kind's own update, and a check of it.
-                        self_update: k.self_update,
-                        update_check: k.update_check,
-                        // ADR-0199: how the kind takes an image, from its manifest's `[paste]`; empty when it says nothing.
-                        paste_image: k.paste_image,
-                        paste_image_prefix: k.paste_image_prefix,
-                        provider: k.provider,
-                        kind: k.kind,
-                        display_name: k.display_name,
-                        level: match k.level {
-                            agora_core::IntegrationLevel::L0Generic => {
-                                v1::IntegrationLevel::L0Generic
-                            }
-                            agora_core::IntegrationLevel::L1Manifest => {
-                                v1::IntegrationLevel::L1Manifest
-                            }
-                            agora_core::IntegrationLevel::L2Acp => v1::IntegrationLevel::L2Acp,
-                            agora_core::IntegrationLevel::L3Adapter => {
-                                v1::IntegrationLevel::L3Adapter
-                            }
-                        } as i32,
-                        installed: k.installed,
-                        program,
-                        settings: k
-                            .settings
-                            .iter()
-                            .map(|st| v1::LaunchSettingSpec {
-                                id: st.id.clone(),
-                                label: st.label.clone(),
-                                values: st.values.clone(),
-                                default_value: st.default.clone().unwrap_or_default(),
-                            })
-                            .collect(),
-                        launch_options: k
-                            .launch_options
-                            .iter()
-                            .map(|o| v1::LaunchOption {
-                                id: o.id.clone(),
-                                label: o.label.clone(),
-                                skips_permissions: o.skips_permissions,
-                            })
-                            .collect(),
-                    }
-                })
-                .collect();
+            let kinds = ctx.kinds_run.ask(|| agent_kinds(ctx));
             Ok(v1::CommandOk {
-                result: Some(Ok_::AgentKinds(v1::AgentKindsResult { kinds })),
+                result: Some(Ok_::AgentKinds(v1::AgentKindsResult {
+                    kinds: kinds.to_vec(),
+                })),
             })
         }
         Cmd::AgentList(l) => {

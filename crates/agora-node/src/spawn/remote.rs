@@ -278,12 +278,12 @@ impl Spawner {
             return Err(helper_limit("depth", MAX_REMOTE_DEPTH as usize));
         }
         check_prompt(&h.prompt)?;
-        let (kinds, confined, trusted, markers) = {
+        let (known, confined, trusted, markers) = {
             let sup = self.sup();
             // ADR-0047 decision 1: whether any agent is confined here, by default or by a project's or kind's line.
             let sandboxes = sup.sandboxes();
             (
-                sup.kinds(),
+                sup.offers_kind(&h.kind),
                 sandboxes.any_confined(),
                 sandboxes.trusted_kinds().to_vec(),
                 sup.typed_markers(&h.kind),
@@ -292,7 +292,7 @@ impl Spawner {
         if carries_marker(&h.prompt, &markers) {
             return Err(invalid("prompt"));
         }
-        if !kinds.iter().any(|k| k.kind == h.kind) {
+        if !known {
             return Err(
                 Error::new(ErrorCode::AgentKindUnknown).with("kind", cut(&h.kind, MAX_FIELD))
             );

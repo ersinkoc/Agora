@@ -1411,9 +1411,24 @@ impl Supervisor {
             .collect()
     }
 
-    /// The agents this node can start (ADR-0030): kind, name, level and whether the program is installed. Sorted by kind.
+    /// The agents this node can start (ADR-0030): kind, name, level and whether the program is installed. Sorted by kind. It looks for
+    /// every kind's program on the disk: a caller that shares the supervisor's lock takes [`Self::kinds_unlooked`] and looks after
+    /// letting the lock go (t-17716).
     pub fn kinds(&self) -> Vec<KindInfo> {
-        self.kinds
+        self.kinds_unlooked().look()
+    }
+
+    /// Whether [`Self::kinds`] has `kind`, asked without the disk.
+    pub(crate) fn offers_kind(&self, kind: &str) -> bool {
+        self.kinds.contains_key(kind) && self.registry_refusal(kind).is_none()
+    }
+
+    /// t-17716: [`Self::kinds`] as far as it is known without the disk. The search for the programs (each folder of the `PATH` and the
+    /// kind's install folders, for every kind) grows with both and every window asks for it as it opens; under the supervisor's lock it
+    /// would hold up the tick, every other command and every agent's new mesh connection.
+    pub(crate) fn kinds_unlooked(&self) -> UnlookedKinds {
+        let kinds = self
+            .kinds
             .values()
             // #1133: a registry kind the owner's policy switches off is not offered.
             .filter(|k| self.registry_refusal(&k.manifest.kind).is_none())
@@ -1431,18 +1446,12 @@ impl Supervisor {
                 } else {
                     update_flags(m)
                 };
-                KindInfo {
+                let info = KindInfo {
                     kind: m.kind.clone(),
                     display_name: m.display_name.clone(),
                     level,
-                    installed: program.is_some_and(|p| {
-                        crate::doctor::locate_with(
-                            &agora_adapters::package::agora_home(),
-                            p,
-                            &crate::manifests::install_dirs(m, &self.sandbox.node_paths()),
-                        )
-                        .is_some()
-                    }),
+                    // Told by [`UnlookedKinds::look`].
+                    installed: false,
                     program: program.unwrap_or_default().to_string(),
                     launch_options: m.launch.option.clone(),
                     settings: m.launch.setting.clone(),
@@ -1461,9 +1470,14 @@ impl Supervisor {
                         .as_ref()
                         .map(|p| p.image_prefix.clone())
                         .unwrap_or_default(),
-                }
+                };
+                (info, m.clone())
             })
-            .collect()
+            .collect();
+        UnlookedKinds {
+            kinds,
+            node_paths: self.sandbox.node_paths(),
+        }
     }
 
     /// ADR-0181: snapshot manifest inputs without resolving or executing a program under the supervisor lock.

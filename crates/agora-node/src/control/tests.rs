@@ -312,6 +312,49 @@ mod idempotency_tests {
         }
     }
 
+    /// t-17716: every window asks for the kinds as it opens, and their programs are searched on the disk; no one waits for that search.
+    #[test]
+    fn the_kinds_programs_are_looked_for_with_the_supervisor_free() {
+        let dir = forget_dir("kinds");
+        let mut sup = bare_supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"alpha\"\ndisplay_name = \"Alpha\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"no-such-program-17716\"]\n",
+            )
+            .unwrap(),
+        );
+        let ctx = ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            Vec::new(),
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        );
+        let looks = Arc::new(Mutex::new(Vec::new()));
+        let (seen, shared) = (Arc::clone(&looks), Arc::clone(&ctx.supervisor));
+        crate::supervisor::AT_KIND_LOOK.set(Some(Box::new(move || {
+            seen.lock().unwrap().push(shared.try_lock().is_ok());
+        })));
+        let answer = execute(&ctx, &Cmd::AgentKinds(v1::AgentKinds {}));
+        crate::supervisor::AT_KIND_LOOK.set(None);
+        assert_eq!(*looks.lock().unwrap(), [true], "one look, the lock let go");
+        let Some(v1::command_ok::Result::AgentKinds(list)) = answer.unwrap().result else {
+            panic!("no kinds");
+        };
+        let alpha = list.kinds.iter().find(|k| k.kind == "alpha").unwrap();
+        assert!(!alpha.installed);
+        let sup = ctx.sup();
+        for k in sup.kinds() {
+            assert!(sup.offers_kind(&k.kind), "{}", k.kind);
+        }
+        assert!(!sup.offers_kind("no-such-kind"));
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// t-10929: a start reads the manifests folder again only when a file in it changed (its name, size or modified time); a file that
     /// does not load is tried again on every reload, as before.
     #[test]

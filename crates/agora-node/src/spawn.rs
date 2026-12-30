@@ -1601,11 +1601,11 @@ impl Spawner {
     /// decision that started the asker allowed, the helpers per agent, and the folder outside the asker's for a helper's helper; agent-224's
     /// Q4); every other rule stands.
     fn check(&self, caller: &AgentId, a: &StartArgs, granted: bool) -> Result<Request, Error> {
-        let (views, kinds, sandboxes, grantable, markers) = {
+        let (views, known, sandboxes, grantable, markers) = {
             let sup = self.sup();
             (
                 sup.list(),
-                sup.kinds(),
+                sup.offers_kind(&a.kind),
                 sup.sandboxes().clone(),
                 sup.grantable(&a.kind),
                 sup.typed_markers(&a.kind),
@@ -1640,7 +1640,7 @@ impl Spawner {
             }
             mine.map_or(1, |l| l.depth.saturating_add(1))
         };
-        if !kinds.iter().any(|k| k.kind == a.kind) {
+        if !known {
             return Err(
                 Error::new(ErrorCode::AgentKindUnknown).with("kind", cut(&a.kind, MAX_FIELD))
             );
