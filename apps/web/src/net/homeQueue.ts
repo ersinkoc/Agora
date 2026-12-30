@@ -25,7 +25,7 @@ export const needsQueue = (approvals: readonly ApprovalModel[], fleet: readonly 
 /** A report in Review: the task, and the board that holds it (its writer decides where Accept goes). */
 export interface ReviewEntry { board: BoardModel; task: BoardTaskModel & { review: NonNullable<BoardTaskModel['review']>; taskId: string } }
 
-const inReview = (task: BoardTaskModel): task is ReviewEntry['task'] => task.status === 'review' && !!task.review && !!task.taskId;
+const inReview = (task: BoardTaskModel): task is ReviewEntry['task'] => task.status === 'review' && !!task.review && !task.review.reviews && !!task.taskId;
 
 /** Every report waiting in Review, board by board as the window holds them; a task the window holds twice is listed once (the first). */
 export function reviewQueue(boards: readonly BoardModel[]): ReviewEntry[] {

@@ -85,7 +85,7 @@ function Decide({ entry: { board, task } }: { entry: AgentTask }) {
 }
 
 const FlowPart = ({ entry: { board, task } }: { entry: AgentTask }) => task.flowRun ? <>
-  <FlowRunLine flowKey={flowKey(board)} run={task.flowRun} inReview={task.status === 'review'} ownerId={task.ownerId} />
+  <FlowRunLine flowKey={flowKey(board)} run={task.flowRun} inReview={task.status === 'review' && !task.review?.reviews} ownerId={task.ownerId} />
   <FlowCardStep flowKey={flowKey(board)} run={task.flowRun} />
 </> : null;
 

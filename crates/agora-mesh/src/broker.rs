@@ -3833,7 +3833,7 @@ impl Mesh {
                 // Set only at a scoped window's boundary on the hub (ADR-0049 Amendment B addendum).
                 owner_redacted: false,
                 flow_run: None,
-                reviews: None,
+                reviews: t.reviews.as_ref().map(|id| id.as_str().to_owned()),
             }));
             // ADR-0163 (B1): a task that is done now no longer holds back the tasks that depend on it (`waits`); ADR-0195: nor does one
             // whose report waits in Review (`waits_on_review`), and one that is open again (a returned report) holds them back again.
@@ -5010,7 +5010,8 @@ impl Mesh {
             })
             .map(|(id, _)| id.clone())
             .collect();
-        for decided in std::iter::once(tid).chain(linked) {
+        // A window may render between two events. Settle the reports before the work stops asking for a decision.
+        for decided in linked.into_iter().chain(std::iter::once(tid)) {
             self.task_changed(&decided);
             self.review_changed(&decided);
         }

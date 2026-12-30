@@ -51,7 +51,7 @@ export function useCardWork(...layouts: (Layout | undefined)[]) {
     for (const board of boards) {
       for (const task of board.tasks) {
         if (!task.ownerId || task.ownerHidden || task.ownerEnded) continue;
-        if (task.status === 'review') work(task.ownerId).reviews++;
+        if (task.status === 'review' && !task.review?.reviews) work(task.ownerId).reviews++;
         if (task.status !== 'claimed') continue;
         const row = work(task.ownerId);
         if (!row.claims++) { row.task = task.title; row.taskId = task.taskId; }

@@ -29,6 +29,15 @@ function message(fromId: string, toId: string, atMs: number, via?: string): Mess
 }
 
 describe('campus overview', () => {
+  it('counts the decision once while the flow report is still on the same board', () => {
+    const report: BoardTaskModel = { id: 'p/4', title: 'Check', status: 'review', owner: 'Robin',
+      review: { revision: 1, state: 'pending', reviews: 't-2' } };
+    const board = { ...projectBoard, tasks: [...projectBoard.tasks, report] };
+    const overview = campusOverview(buildings, [board], [], new Map());
+    expect(overview.tasks.review).toBe(1);
+    expect(overview.work[0]).toMatchObject({ count: 2, review: 1 });
+  });
+
   it('keeps same-named projects distinct and counts shared work once across all floors', () => {
     const projects = campusProjects(buildings, [projectBoard]);
     const project = projects.find(({ id }) => id === 'p')!;

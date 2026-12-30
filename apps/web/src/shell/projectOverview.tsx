@@ -30,7 +30,7 @@ export function projectNeeds(state: Pick<PanelState, 'fleet' | 'approvals'>, pro
   return waiting.length + state.approvals.filter((x) => ids.has(x.agentId) && !waiting.some((a) => a.id === x.agentId)).length;
 }
 
-export const reviewOf = (board: Pick<BoardModel, 'tasks'>) => board.tasks.filter((x) => x.status === 'review').length;
+export const reviewOf = (board: Pick<BoardModel, 'tasks'>) => board.tasks.filter((x) => x.status === 'review' && !x.review?.reviews).length;
 
 export function ProjectOverview({ board, state, onNeeds, onOpen }: {
   board: BoardModel; state: Pick<PanelState, 'fleet' | 'approvals' | 'changed' | 'now'>; onNeeds: () => void; onOpen: (page: BoardPage) => void;

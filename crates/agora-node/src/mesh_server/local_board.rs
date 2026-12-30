@@ -447,7 +447,7 @@ impl Row {
             },
             // t-6003 S3b-3c: the board's own flows, filled by `LocalBoards::public_row`.
             flow_run: None,
-            reviews: None,
+            reviews: self.reviews.clone(),
         }
     }
 
@@ -1779,6 +1779,7 @@ impl LocalBoards {
             }
             events.push(event(project, revision, state, None));
         }
+        let first = events.len();
         events.extend(
             self.committed_rows
                 .values()
@@ -1797,6 +1798,12 @@ impl LocalBoards {
                     )
                 }),
         );
+        // A decision closes the flow report and updates the work together. Keep that order on the wire too,
+        // so even a window that draws between the two rows never asks for a second decision.
+        events[first..].sort_by_key(|event| !matches!(event,
+            Body::LocalTaskBoardChanged(LocalTaskBoardChanged {task: Some(Task::Upsert(row)), ..})
+                if row.done && row.reviews.is_some() && row.fields.as_ref().is_some_and(|f| f.created_by == Mesh::FLOW_RELEASER)
+        ));
         // Retention's removals, said once each (a full restate sends only the rows that are there).
         let removed = std::mem::take(&mut self.removed_rows);
         events.extend(
@@ -3522,6 +3529,63 @@ mod tests {
             .unwrap()
             .unwrap();
         (board, Mutex::new(mesh))
+    }
+
+    #[test]
+    fn a_flow_review_settles_before_its_work_in_the_public_rows() {
+        for choice in [Some(false), Some(true), None] {
+            let dir = fresh_dir("review-pair");
+            let (mut board, mesh) = reopen(&dir);
+            let a = AgentId::new("a");
+            let b = AgentId::new("b");
+            for name in ["a", "b"] {
+                mesh.lock().unwrap().register(agent_in(name, "p"));
+            }
+            let (work, review) = board
+                .mutate(&mesh, "p", |m| {
+                    let limits = m.limits();
+                    let work = m
+                        .task_create(&a, "work", "", &[])
+                        .map_err(|e| e.to_error(&limits))?;
+                    m.task_claim(&a, work.as_str())
+                        .map_err(|e| e.to_error(&limits))?;
+                    m.task_complete(&a, work.as_str(), "done")
+                        .map_err(|e| e.to_error(&limits))?;
+                    let review = m.flow_create_review("p", work.as_str(), 0)?;
+                    m.task_claim(&b, review.as_str())
+                        .map_err(|e| e.to_error(&limits))?;
+                    m.task_complete(&b, review.as_str(), "review")
+                        .map_err(|e| e.to_error(&limits))?;
+                    Ok((work, review))
+                })
+                .unwrap();
+            board.take_public_events(false);
+            board
+                .mutate(&mesh, "p", |m| {
+                    match choice {
+                        Some(accept) => m.review_decide("p", work.as_str(), 1, "owner", accept, 1),
+                        None => m.flow_send_back("p", work.as_str(), 1, "checks", 1),
+                    }
+                    .map_err(|e| e.to_error(&m.limits()))
+                })
+                .unwrap();
+            let rows: Vec<_> = board
+                .take_public_events(false)
+                .into_iter()
+                .filter_map(|event| match event {
+                    Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                        task: Some(Task::Upsert(row)),
+                        ..
+                    }) => Some(row),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].task_id, review.as_str());
+            assert_eq!(rows[0].reviews.as_deref(), Some(work.as_str()));
+            assert!(rows[0].done);
+            assert_eq!(rows[1].task_id, work.as_str());
+        }
     }
 
     /// t-6186: a card a person's edit or a flow made on this board names its creator (`TaskFields.created_by`: the flow's review task is

@@ -187,7 +187,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
                 return <li key={task.id} className="flow-task">
                   <b className="truncate" dir="auto" title={visibleText(task.title)}>{visibleText(task.title)}</b>
                   <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{task.owner && <span className="truncate">{visible(task.owner)}</span>}</span>
-                  {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} inReview={task.status === 'review'} ownerId={task.ownerId} />}
+                  {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} inReview={task.status === 'review' && !task.review?.reviews} ownerId={task.ownerId} />}
                   {why && <span className="wrap-anywhere text-caption text-muted" data-flow-pause-reason="">{why}</span>}
                 </li>;
               })}

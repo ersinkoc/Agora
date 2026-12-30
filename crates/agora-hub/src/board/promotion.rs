@@ -381,7 +381,7 @@ impl Boards {
                 done: entry.status == TaskStatus::Done,
                 owner_redacted: false,
                 flow_run: None,
-                reviews: None,
+                reviews: entry.reviews.as_ref().map(|id| id.as_str().to_owned()),
             }));
             if let Some(fields) = entry.fields {
                 events.push(Body::TaskFieldsChanged(
@@ -576,6 +576,11 @@ mod tests {
             row(&shared("t-2"))["reviews"],
             serde_json::json!(shared("t-1"))
         );
+        assert!(accepted
+            .events
+            .iter()
+            .any(|b| matches!(b, Body::TaskChanged(c)
+            if c.task_id == shared("t-2") && c.reviews == Some(shared("t-1")))));
         for id in [shared("t-1"), shared("t-2")] {
             assert_eq!(
                 row(&id)["holders"]["overflow"],

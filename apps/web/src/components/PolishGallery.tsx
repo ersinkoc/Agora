@@ -217,6 +217,13 @@ const reviewDepsBoard: BoardModel = {
       review: { revision: 1, reportRevision: 1, state: 'pending' }, fields: { waitsOnReview: true } },
   ],
 };
+const flowReviewPair: BoardModel = {
+  ...reviewDepsBoard, projectId: 'polish-flow-review', tasks: [
+    { ...reviewDepsBoard.tasks[0]!, id: 't-7', taskId: 't-7' },
+    { id: 't-10', taskId: 't-10', title: 'Sign tokens with the new key', status: 'review', owner: 'codex · amber',
+      review: { revision: 1, reportRevision: 1, state: 'pending', reviews: 't-7' }, fields: { createdBy: 'flow' } },
+  ],
+};
 const reviewDepsEditing: BoardEditApi = {
   read: async () => ({ detail: '', dependsOn: ['t7'], claimRevision: 0, history: [] }),
 };
@@ -426,6 +433,10 @@ export function PolishGallery() {
       <div data-polish-notices className="grid max-w-3xl grid-cols-1 gap-4 md:grid-cols-2">
         <BoardNoticesContext.Provider value={noticesApi}><BoardPickupContext.Provider value={pickupApi}><SharedBoards boards={[noticeBoard]} /></BoardPickupContext.Provider></BoardNoticesContext.Provider>
         <div className="rounded-l border border-line bg-surface-1 p-2"><TeamChat messages={chatMessages} notices={chatNotices} now={AT} /></div>
+      </div>
+      <div data-polish-flow-review className="flex h-[38rem] max-w-4xl flex-col gap-2 overflow-hidden rounded-l border border-line">
+        <ReviewsWait reviews={reviewQueue([flowReviewPair])} />
+        <BoardReviewContext.Provider value={reviewDepsReview}><BoardColumns board={flowReviewPair} /></BoardReviewContext.Provider>
       </div>
       <div data-polish-review-deps className="flex h-[34rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
         <BoardReviewContext.Provider value={reviewDepsReview}><BoardEditContext.Provider value={reviewDepsEditing}><BoardColumns board={reviewDepsBoard} /></BoardEditContext.Provider></BoardReviewContext.Provider>

@@ -104,7 +104,7 @@ export function campusOverview(
     const row = byProject.get(key) ?? { id: board.projectId, name: board.project, count: 0, review: 0,
       floors: floorsByProject.get(key) ?? [] };
     for (const task of board.tasks) {
-      if (task.status === 'done') continue;
+      if (task.status === 'done' || (task.status === 'review' && task.review?.reviews)) continue;
       tasks[task.status]++;
       row.count++;
       if (task.status === 'review') row.review++;

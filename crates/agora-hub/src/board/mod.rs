@@ -1417,7 +1417,7 @@ impl Boards {
                 done: t.status == TaskStatus::Done,
                 owner_redacted: false,
                 flow_run: None,
-                reviews: None,
+                reviews: t.reviews.as_ref().map(|id| id.as_str().to_owned()),
             })
         });
         let links = tasks

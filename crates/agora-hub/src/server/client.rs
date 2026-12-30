@@ -951,7 +951,7 @@ fn fitted_window_snapshot(
         done: t.done,
         review: None,
         parent_task_id: None,
-        reviews: None,
+        reviews: t.reviews.clone(),
         pickup_eligible: false,
         picked_up: None,
         anchor: None,
@@ -1058,7 +1058,7 @@ fn fitted_window_snapshot(
             done: task.done,
             owner_redacted: task.owner_redacted,
             flow_run: task.flow_run.clone(),
-            reviews: None,
+            reviews: task.reviews.clone(),
         }));
         task_omitted(view, &task, &mut overflow);
     }
@@ -1092,7 +1092,10 @@ fn legacy_local_task(writer: &str, project: &str, row: &v1::LocalTaskBoardRow) -
         done: row.done,
         owner_redacted: false,
         flow_run: None,
-        reviews: None,
+        reviews: row
+            .reviews
+            .as_ref()
+            .map(|id| format!("local:{}:{writer}:{id}", writer.len())),
     }
 }
 
@@ -1112,6 +1115,7 @@ fn fit_legacy_local_tasks(
                 title,
                 claimed_by_agent_id,
                 done,
+                reviews,
                 ..
             } = legacy_local_task(writer, project, row);
             let task = v1::TaskSnapshot {
@@ -1120,6 +1124,7 @@ fn fit_legacy_local_tasks(
                 title,
                 claimed_by_agent_id,
                 done,
+                reviews,
                 ..Default::default()
             };
             let size = element_size(8, task.encoded_len());
@@ -1135,7 +1140,7 @@ fn fit_legacy_local_tasks(
                     done: task.done,
                     owner_redacted: false,
                     flow_run: None,
-                    reviews: None,
+                    reviews: task.reviews,
                 };
                 if let Some(event) = fitted_event(pos, v1::event::Body::TaskChanged(change)) {
                     overflow.push(event);
@@ -1678,6 +1683,7 @@ fn fit_local_boards(
                 claim_revision: row.claim_revision,
                 // ADR-0169 (t-6003 S3b-3c): the card's place in a flow of the board's own, where the row goes.
                 flow_run: row.flow_run.clone(),
+                reviews: row.reviews.clone(),
                 ..Default::default()
             };
             let size = element_size(8, task.encoded_len());
@@ -3296,6 +3302,7 @@ mod local_board_snapshot_tests {
                     title: "Parser".into(),
                     claimed_by_agent_id: "a/x".into(),
                     flow_run: Some(run.clone()),
+                    reviews: Some("t-2".into()),
                     ..Default::default()
                 })),
                 ..Default::default()
@@ -3308,6 +3315,7 @@ mod local_board_snapshot_tests {
             .find(|t| t.local_board_node_id == "a" && t.task_id == "t-1")
             .unwrap();
         assert_eq!(card.flow_run, Some(run));
+        assert_eq!(card.reviews.as_deref(), Some("t-2"));
     }
 
     /// ADR-0169 Amendment D (t-11088 b3c): a window that asked for every flow (`Subscribe.many_flows`) gets each flow in force on a
@@ -4286,7 +4294,7 @@ mod scoped_board_overflow_tests {
                     done: false,
                     owner_redacted: false,
                     flow_run: None,
-                    reviews: None,
+                    reviews: (id == "t-2").then(|| "t-1".to_string()),
                 })),
             });
         }
@@ -4295,6 +4303,10 @@ mod scoped_board_overflow_tests {
             .filter_view(&view);
         let (snapshot, overflow) = fitted_window_snapshot(&cut, 9, true, None, true, false);
         assert!(snapshot.tasks.is_empty(), "both are over the inline bound");
+        assert!(overflow
+            .iter()
+            .any(|e| matches!(&e.body, Some(v1::event::Body::TaskChanged(c))
+            if c.task_id == "t-2" && c.reviews.as_deref() == Some("t-1"))));
         let changed: Vec<(String, String, bool)> = overflow
             .iter()
             .filter_map(|e| match &e.body {

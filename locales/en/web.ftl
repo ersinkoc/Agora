@@ -4471,6 +4471,7 @@ time-ago = { $time } ago
 board-review-read = Read report
 board-review-return = Return to Backlog
 board-review-accept = Accept
+board-review-of = Review of { $id }. The decision belongs to that task.
 board-review-accept-first = Accept { $id } first
 board-review-accept-first-any = Accept the task it builds on first
 board-review-read-failed = Could not load this report. Try again.

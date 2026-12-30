@@ -4240,6 +4240,7 @@ time-ago = { $time } önce
 board-review-read = Raporu oku
 board-review-return = Bekleyenlere geri gönder
 board-review-accept = Kabul et
+board-review-of = { $id } görevinin incelemesi. Karar o görevde verilir.
 board-review-accept-first = Önce { $id } görevini kabul edin
 board-review-accept-first-any = Önce dayandığı görevi kabul edin
 board-review-read-failed = Rapor yüklenemedi. Tekrar deneyin.

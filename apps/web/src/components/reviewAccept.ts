@@ -25,14 +25,14 @@ export const reportRevisionOf = (review: TaskReviewModel): Revision => review.re
 /** A card that may be chosen: an agent's or a person's report that waits for the owner's decision, on a task the board has recorded. */
 export function choiceOf(task: BoardTaskModel): ReviewChoice | undefined {
   const review = task.review;
-  if (task.status !== 'review' || review?.state !== 'pending' || !task.taskId || task.taskId.startsWith('local:')) return;
+  if (task.status !== 'review' || review?.state !== 'pending' || review.reviews || !task.taskId || task.taskId.startsWith('local:')) return;
   return { id: task.id, taskId: task.taskId, title: task.title, owner: task.owner, revision: reportRevisionOf(review) };
 }
 
 /** Where a chosen card stands on the board now: still waiting at the chosen revision, waiting with a newer report, or out of Review. */
 export function standing(choice: ReviewChoice, tasks: readonly BoardTaskModel[]): 'pending' | 'stale' | 'gone' {
   const task = tasks.find(item => item.id === choice.id);
-  if (!task || task.status !== 'review' || task.review?.state !== 'pending') return 'gone';
+  if (!task || task.status !== 'review' || task.review?.state !== 'pending' || task.review.reviews) return 'gone';
   return String(reportRevisionOf(task.review)) === String(choice.revision) ? 'pending' : 'stale';
 }
 

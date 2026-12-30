@@ -14,7 +14,7 @@ import { applyFlowChanged, applyFlowUse, flowRunOf, type FlowChangedV } from './
  * `TaskChanged` gains later is compared too (encoded), so a change carrying it is never read as a restatement. */
 const restatesCard = (b: agora.v1.TaskChanged.$Properties, card: TaskV): boolean => {
   const own = agora.v1.TaskChanged.encode({ taskId: b.taskId, projectId: card.projectId, title: card.title, claimedByAgentId: card.ownerId,
-    done: card.done, ownerRedacted: !!card.ownerHidden }).finish();
+    done: card.done, reviews: card.reviews, ownerRedacted: !!card.ownerHidden }).finish();
   const said = agora.v1.TaskChanged.encode({ ...b, flowRun: null }).finish();
   return own.length === said.length && own.every((byte, i) => byte === said[i]);
 };
@@ -497,6 +497,8 @@ function recordHandoff(v: View, row: agora.v1.TaskHandoffDeliveryChanged.$Proper
 }
 
 export interface TaskReviewModel {
+  /** A flow report on work that already awaits a decision on the same board. */
+  reviews?: string;
   revision: number;
   reportRevision?: NonNullable<agora.v1.TaskReview.$Properties['reportRevision']>;
   state: 'pending' | 'accepted' | 'returned';
@@ -524,7 +526,7 @@ function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties
 }
 
 // ADR-0131: `pickupEligible` is the owner's mark for automatic pickup; `pickedUp` the last pickup a rule made (the agent's hub-wide key).
-export interface TaskV { /** ADR-0049 Amendment B addendum: held by an agent this person's grants do not show (the hub left the owner out). */ ownerHidden?: boolean; shared?: boolean; historyPos?: number; fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number };
+export interface TaskV { reviews?: string; /** ADR-0049 Amendment B addendum: held by an agent this person's grants do not show (the hub left the owner out). */ ownerHidden?: boolean; shared?: boolean; historyPos?: number; fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number };
   /** ADR-0156 slice 3: on the shared board, the holder's checkpoint at the claim as it stands (the hub drops it at the task's next
    *  write, as `taskChanged` does here) and the task's last transfer, from the snapshot or the hub's TRANSFERRED line. */
   checkpoint?: agora.v1.TaskCheckpoint.$Properties; lastTransfer?: agora.v1.TaskTransferRecord.$Properties;
@@ -800,7 +802,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       continue;
     }
     const key = `${t.projectId ?? ''}/${t.taskId ?? ''}`;
-    v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.fields ? { fields: t.fields } : {}),
+    v.tasks.set(key, { ...(t.reviews ? { reviews: t.reviews } : {}), projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.fields ? { fields: t.fields } : {}),
       ...(t.ownerRedacted && !t.claimedByAgentId ? { ownerHidden: true } : {}), ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}),
       ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.lastTransfer ? { lastTransfer: t.lastTransfer } : {}), ...withFlowRun(t.flowRun) });
     if (t.review) recordReview(v, key, t.review);
@@ -1744,7 +1746,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       // ADR-0049 Amendment B addendum: held by an agent out of this person's sight. The card stays held, and what was known of the
       // earlier owner's context (its anchor) goes.
       const hidden = producer === 'hub' && !!b.ownerRedacted && !ownerId;
-      v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(hidden ? { ownerHidden: true } : {}), ...(producer === 'hub' ? { shared: true, historyPos: before?.historyPos } : {}), ...(parentTaskId ? { parentTaskId } : {}),
+      v.tasks.set(key, { ...(producer === 'hub' && b.reviews ? { reviews: b.reviews } : {}), projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(hidden ? { ownerHidden: true } : {}), ...(producer === 'hub' ? { shared: true, historyPos: before?.historyPos } : {}), ...(parentTaskId ? { parentTaskId } : {}),
         ...(before?.fields ? { fields: before.fields } : {}), ...(!assigned && !hidden && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}),
         // ADR-0156 slice 3: a write of the task moves its claim revision, so its checkpoint goes (the hub's projection drops it too);
         // its last transfer stays.
@@ -2468,7 +2470,11 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
   for (const [id, t] of v.tasks) {
     const owner = t.ownerId ? agents.get(t.ownerId) : undefined;
     const context = t.anchor ? anchoredContext(v, t.projectId, t.anchor, workspaceIds) : taskContext(v, t.projectId, owner);
-    const review = v.reviews.get(id);
+    const pending = v.reviews.get(id);
+    const target = pending?.state === 'pending' && t.fields?.createdBy === 'flow' && t.reviews ? `${t.projectId}/${t.reviews}` : undefined;
+    const work = target && target !== id ? v.tasks.get(target) : undefined;
+    const review = pending && target && work && work.projectId === t.projectId && !work.fields?.archived && v.reviews.get(target)?.state === 'pending'
+      ? { ...pending, reviews: t.reviews } : pending;
     const parentId = t.parentTaskId ? `${t.projectId}/${t.parentTaskId}` : undefined;
     const parent = parentId ? v.tasks.get(parentId) : undefined;
     const machineId = context?.anchor?.node ?? owner?.machineId;
@@ -2517,6 +2523,10 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
       const ownerId = row.claimedByAgentId ?? '';
       const owner = agents.get(ownerId);
       const review = row.review && reviewOf(row.review);
+      if (review?.state === 'pending' && row.fields?.createdBy === 'flow' && row.reviews && row.reviews !== taskId) {
+        const work = local.tasks.get(row.reviews);
+        if (work?.review && !work.fields?.archived && reviewOf(work.review)?.state === 'pending') review.reviews = row.reviews;
+      }
       if (review && row.review?.reportRevision != null) review.reportRevision = row.review.reportRevision;
       const context = row.anchor ? anchoredContext(v, local.projectId, row.anchor, workspaceIds) : taskContext(v, local.projectId, owner);
       const parent = row.parentTaskId && local.tasks.get(row.parentTaskId);

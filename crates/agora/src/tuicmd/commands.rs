@@ -1353,11 +1353,12 @@ pub(super) fn review_task(
     } else {
         None
     };
-    let decide = if writer.is_empty() {
-        !ask.c.app.viewer
-    } else {
-        local_device.is_some()
-    };
+    let decide = card.reviews.is_none()
+        && if writer.is_empty() {
+            !ask.c.app.viewer
+        } else {
+            local_device.is_some()
+        };
     let waits = card
         .fields
         .as_ref()

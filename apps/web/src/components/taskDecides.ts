@@ -10,7 +10,7 @@ export function useDecides(): Decides {
   const api = useContext(BoardReviewContext);
   const source = useContext(FlowContext);
   return useCallback(({ board, task }) => {
-    if (!task.taskId || task.review?.state !== 'pending' || !reviewMayDecide(api, board.writer?.id, board.frozen)) return false;
+    if (!task.taskId || task.review?.state !== 'pending' || task.review.reviews || !reviewMayDecide(api, board.writer?.id, board.frozen)) return false;
     const run = task.flowRun;
     if (!run || run.state === 'ended') return true;
     const key = flowKey(board);

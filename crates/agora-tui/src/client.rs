@@ -838,6 +838,7 @@ impl Seen {
                         claim_revision: row.claim_revision,
                         // ADR-0169 (t-6003 S3b-3c): the card's place in a flow of the board's own.
                         flow_run: row.flow_run.clone(),
+                        reviews: row.reviews.clone(),
                         ..Default::default()
                     },
                 );
@@ -887,6 +888,7 @@ impl Seen {
                             done: t.done,
                             owner_redacted: t.owner_redacted,
                             flow_run: t.flow_run.clone(),
+                            reviews: t.reviews.clone(),
                             ..Default::default()
                         },
                     );

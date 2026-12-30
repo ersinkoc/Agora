@@ -74,6 +74,24 @@ it('pauses both decisions if the return route arrives while reading', async () =
   } finally { vi.useRealTimers(); }
 });
 
+it.each(['en', 'tr'])('names the reviewed work and still reads the second report without a second decision (%s)', async language => {
+  setLanguage(language);
+  const decide = vi.fn(async () => {});
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  await act(async () => root.render(<FlowContext.Provider value={source}>
+    <BoardReviewContext.Provider value={{ read: async () => ({ summary: 'Reviewer report' }), decide }}>
+      <BoardReview projectId="p" taskId="t-12" review={{ ...review, reviews: 't-10' }} flowKey="p" flowRun={runAt('ask')} />
+    </BoardReviewContext.Provider>
+  </FlowContext.Provider>));
+  expect(host.querySelector('[data-review-of]')?.textContent).toContain('t-10');
+  expect(host.querySelector('[data-review-flow]')).toBeNull();
+  await act(async () => byText(t('board-review-read')).click());
+  expect(host.textContent).toContain('Reviewer report');
+  expect(byText(t('board-review-accept'))).toBeUndefined();
+  expect(byText(t('board-review-return'))).toBeUndefined();
+  expect(decide).not.toHaveBeenCalled();
+});
+
 it('does not promise immediate acceptance when a dependency blocks it', async () => {
   await shown(runAt('check'), false, source, false, true);
   expect(host.querySelector('[data-review-flow]')?.textContent).not.toContain('accept now');

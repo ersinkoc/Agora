@@ -103,7 +103,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   }, [report, focusOn]);
   if (!api || (writer && !api.readLocal)) return null;
   const request = { projectId, taskId, reportRevision: review.reportRevision ?? review.revision };
-  const mayDecide = reviewMayDecide(api, writer, frozen);
+  const mayDecide = !review.reviews && reviewMayDecide(api, writer, frozen);
   const awaitingGrant = !!writer && !!api.localGrantPending?.(writer, request);
 
   async function read() {
@@ -151,7 +151,10 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   // the decision is always a fresh press.
   const noRepeat = (event: ReactKeyboardEvent<HTMLButtonElement>) => { if (event.repeat) event.preventDefault(); };
   return <div className={`grid min-w-0 gap-1.5 text-sm ${inline ? '' : 'border-t border-line pt-1.5'}`}>
-    {review.state === 'pending' && flowNotice && <p id={flowId} className="m-0 text-caption text-muted" data-review-flow="">{flowNotice}</p>}
+    {review.reviews && <p className="m-0 text-caption text-ink wrap-anywhere" data-review-of="">
+      <TaskRefText text={t('board-review-of', { id: review.reviews })} project={projectId} />
+    </p>}
+    {!review.reviews && review.state === 'pending' && flowNotice && <p id={flowId} className="m-0 text-caption text-muted" data-review-flow="">{flowNotice}</p>}
     {report && mayDecide && review.state === 'pending' && onReturn && <p id={returnId} data-review-return-route="" className="m-0 text-caption text-muted wrap-anywhere">{onReturn}</p>}
     {/* ADR-0195: said before the report is read too, so the person knows which task comes first. */}
     {mayDecide && review.state === 'pending' && waits && <p id={waitsId} className="m-0 text-caption text-muted" data-review-waits="">

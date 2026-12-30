@@ -713,7 +713,7 @@ fn restates(t: &agora_protocol::v1::TaskChanged, row: &TaskView) -> bool {
         // Never set in the hub's own view (a scoped window's cut only).
         owner_redacted: false,
         flow_run: None,
-        reviews: None,
+        reviews: row.reviews.clone(),
     };
     let said = agora_protocol::v1::TaskChanged {
         flow_run: None,
@@ -753,6 +753,8 @@ pub struct TaskView {
     /// ADR-0169 Amendment A: the card's place in its project's shared flow, as the hub's last `TaskChanged` of it said; a node's change
     /// never sets or clears it.
     pub(crate) flow_run: Option<agora_protocol::v1::TaskFlowRun>,
+    /// The work this card reviews on the shared board. Only its writer can state it.
+    pub(crate) reviews: Option<String>,
 }
 
 /// ADR-0169 Amendment D (t-11088 b3c): one of a board's flows in force beside the one enabled last, as [`View::flows`] and
@@ -3308,6 +3310,11 @@ impl View {
                         checkpoint: None,
                         // The last hand-on stays through later writes (t-3704).
                         last_transfer: before.and_then(|task| task.last_transfer.clone()),
+                        reviews: if producer == RESERVED_HUB_ID {
+                            t.reviews.clone()
+                        } else {
+                            before.and_then(|task| task.reviews.clone())
+                        },
                         // ADR-0169 Amendment A: the hub states the card's run with each change of it, its absence meaning none.
                         flow_run: if producer == RESERVED_HUB_ID {
                             t.flow_run.clone()
@@ -4472,7 +4479,12 @@ pub(crate) mod tests {
         }
         v.apply(&ev(RESERVED_HUB_ID, 6, redacted));
         assert_eq!(row(&v).0, Some(6), "a field the row never has: a write");
-        v.apply(&ev("n2", 7, change("Port it", run("tests"))));
+        let mut other = change("Port it", run("tests"));
+        if let Body::TaskChanged(c) = &mut other {
+            c.reviews = Some("t-2".into());
+        }
+        v.apply(&ev("n2", 7, other));
+        assert!(v.tasks["p/t-1"].reviews.is_none());
         assert_eq!(
             row(&v).1,
             Some("hold".into()),

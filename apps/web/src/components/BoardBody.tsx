@@ -173,7 +173,7 @@ export function BoardColumns({ board, onNavigate, queryKey, tools, order, onOpen
   };
   const rightsFor = (task: BoardCard): BoardMoveRights => {
     const recorded = !!task.taskId && !task.taskId.startsWith('local:');
-    const review = !!task.taskId && task.review?.state === 'pending' && reviewMayDecide(reviewApi, board.writer?.id, board.frozen);
+    const review = !!task.taskId && task.review?.state === 'pending' && !task.review.reviews && reviewMayDecide(reviewApi, board.writer?.id, board.frozen);
     const shapes = recorded && editable && !!api?.edit && !board.frozen;
     // ADR-0163 Amendment A: the owner's own Mark done and Send to review, on a hub that takes them; Review needs a board with Review.
     // t-6432: on a machine's own board too, where that machine takes them (`board.finish.v1`, t-6360: its `finish` is the window's

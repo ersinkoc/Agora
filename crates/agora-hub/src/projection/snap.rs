@@ -499,7 +499,8 @@ snap_struct!(TaskView {
     owner_hidden,
     checkpoint,
     last_transfer,
-    flow_run
+    flow_run,
+    reviews
 });
 snap_struct!(LocalBoardView {
     revision,

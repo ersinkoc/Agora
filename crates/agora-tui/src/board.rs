@@ -64,6 +64,8 @@ pub struct Card {
     pub subtasks: Option<(usize, usize)>,
     /// ADR-0125: the revision of the report waiting for the owner (what reading and deciding name); 0 when none waits.
     pub review_revision: u64,
+    /// The work awaiting the decision for this flow review, on this same board.
+    pub reviews: Option<String>,
     /// ADR-0121: the task's handoff deliveries the card shows, newest first: those still going on, or else the latest finished one.
     pub handoffs: Vec<Handoff>,
     /// How many earlier, finished deliveries are not shown.
@@ -357,6 +359,9 @@ impl Board {
         }
         let board = (project, writer, flows.as_slice());
         for card in self.columns.iter_mut().flat_map(|c| &mut c.cards) {
+            if card.reviews.is_some() {
+                continue;
+            }
             let in_review = card.column == Column::Review;
             card.flow_waits = card.flow_run.as_ref().and_then(|run| {
                 flow_wait::run_waits_for(s, board, (run, in_review), quotas, now_ms, t)
@@ -604,6 +609,15 @@ pub fn board_for_writer(
     } else {
         AnchorPlaces::new()
     };
+    let waiting: BTreeSet<_> = tasks
+        .iter()
+        .filter(|task| {
+            task.review
+                .as_ref()
+                .is_some_and(|r| r.state() == TaskReviewState::Pending)
+        })
+        .map(|task| task.task_id.as_str())
+        .collect();
     let titles: BTreeMap<_, _> = tasks
         .iter()
         .map(|task| (task.task_id.as_str(), task.title.as_str()))
@@ -847,6 +861,13 @@ pub fn board_for_writer(
                 fields
             }),
             flow_run: task.flow_run.clone(),
+            reviews: task.reviews.clone().filter(|id| {
+                column == Column::Review
+                    && !id.is_empty()
+                    && id != &task.task_id
+                    && waiting.contains(id.as_str())
+                    && task.fields.as_ref().is_some_and(|f| f.created_by == "flow")
+            }),
             flow_waits: None,
             chosen: false,
             task_id: task.task_id.clone(),
@@ -1309,11 +1330,22 @@ fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, 
             };
             // t-10875: while the person chooses, each Review card says whether it is chosen.
             let mut line = match b.choosing {
-                Some(_) if card.column == Column::Review && card.review_revision != 0 => {
+                Some(_)
+                    if card.column == Column::Review
+                        && card.review_revision != 0
+                        && card.reviews.is_none() =>
+                {
                     format!("  {} {title}", if card.chosen { "[x]" } else { "[ ]" })
                 }
                 _ => format!("  {title}"),
             };
+            if let Some(id) = &card.reviews {
+                let of = t(
+                    key!("tui-task-review-of"),
+                    &[("id", Arg::Str(one_line(id, FULL)))],
+                );
+                line = format!("  {of} · {title}");
+            }
             if let Some(fields) = &card.fields {
                 if fields.priority() != agora_protocol::v1::TaskPriority::Unspecified {
                     line.push_str(" · ");
@@ -2789,6 +2821,51 @@ mod tests {
         assert!(board_lines(&by_machine, &text)
             .iter()
             .any(|(kind, l)| *kind == LineKind::Heading && l.contains("tui-board-unseen-machine")));
+    }
+
+    #[test]
+    fn one_flow_review_keeps_both_reports_but_has_one_decision() {
+        use agora_protocol::v1::{TaskFields, TaskReview, TaskReviewState};
+        for writer in [None, Some("mac")] {
+            let mut s = snapshot();
+            s.review_enabled_project_ids.push("p1".into());
+            let row = |id| TaskSnapshot {
+                review: Some(TaskReview {
+                    state: TaskReviewState::Pending as i32,
+                    report_revision: 3,
+                    ..Default::default()
+                }),
+                local_board_node_id: writer.unwrap_or_default().into(),
+                ..task(id, "Work", "mac/agent-1", true)
+            };
+            s.tasks = vec![
+                row("t1"),
+                TaskSnapshot {
+                    reviews: Some("t1".into()),
+                    fields: Some(TaskFields {
+                        created_by: "flow".into(),
+                        ..Default::default()
+                    }),
+                    ..row("t2")
+                },
+            ];
+            let show =
+                |s: &Snapshot| board_for_writer(s, "p1", writer, &[], &Default::default(), &text);
+            let b = show(&s);
+            assert_eq!(b.cards().len(), 2);
+            let Some((_, card)) = b.cards().into_iter().find(|(_, c)| c.task_id == "t2") else {
+                panic!("missing report")
+            };
+            assert_eq!(card.reviews.as_deref(), Some("t1"));
+            assert_eq!(card.review_revision, 3);
+            assert!(review_batch::choice_of(card).is_none());
+            assert!(board_lines(&b, &text)
+                .iter()
+                .any(|(_, line)| line.contains("tui-task-review-of")));
+            s.tasks.remove(0);
+            let b = show(&s);
+            assert!(review_batch::choice_of(b.cards()[0].1).is_some());
+        }
     }
 
     #[test]

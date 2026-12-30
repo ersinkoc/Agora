@@ -1170,6 +1170,7 @@ tui-task-waits-on-review = Bir incelemeyi bekliyor
 tui-task-flow = Akış · { $name } · { $state }
 tui-task-flow-step = Adım · { $step }
 tui-task-flow-waits-for = { $who } bekleniyor
+tui-task-review-of = { $id } görevinin incelemesi
 tui-task-flow-your-review = İncelemeni bekliyor
 tui-flow-plan-limit = { $who }: plan sınırı ({ $window }), { $time } sonra sıfırlanır
 tui-task-flow-went-back = { $count } kez geri döndü

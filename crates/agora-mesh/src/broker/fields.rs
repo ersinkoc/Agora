@@ -509,58 +509,7 @@ impl Mesh {
         now: u64,
     ) -> Result<TaskId, Error> {
         match edit {
-            Edit::Create(edit) => {
-                if edit.depends_on.len() > self.limits.max_depends_on
-                    || edit.depends_on.iter().any(|id| id.len() > 128)
-                {
-                    return Err(invalid("depends_on"));
-                }
-                if edit.title.len() > self.limits.max_title_bytes {
-                    return Err(invalid("title"));
-                }
-                let title = text::visible(&edit.title);
-                if title.trim().is_empty() {
-                    return Err(invalid("title"));
-                }
-                if edit.detail.len() > self.limits.max_body_bytes {
-                    return Err(invalid("detail"));
-                }
-                let detail = text::visible(&edit.detail);
-                let deps = self
-                    .validate_task(project, &title, &detail, &edit.depends_on)
-                    .map_err(|e| e.to_error(&self.limits))?;
-                let fields = TaskFields {
-                    created_by: actor.to_owned(),
-                    priority: priority(edit.priority)?,
-                    labels: labels(&edit.labels)?,
-                    stage: stage(edit.stage)?,
-                    ..Default::default()
-                };
-                let counter = AgentId::new(format!("@{actor}"));
-                self.may_create_task(&counter, now)
-                    .map_err(|e| e.to_error(&self.limits))?;
-                self.make_shared_room(project, 1, &deps)?;
-                let id = TaskId::new(self.id("t"));
-                self.insert_task(
-                    id.clone(),
-                    TaskRec {
-                        task: Task::new(id.clone(), title),
-                        project: project.to_owned(),
-                        creator: None,
-                        detail,
-                        depends_on: deps,
-                        parent_task_id: None,
-                        summary: None,
-                        review: None,
-                        fields: Some(fields),
-                        reviews: None,
-                        holders: super::Holders::default(),
-                        authors: super::Holders::default(),
-                    },
-                );
-                self.count_task_created(&counter, now);
-                Ok(id)
-            }
+            Edit::Create(edit) => self.create_board_card(project, actor, edit, now, None),
             Edit::Change(edit) => {
                 let id = TaskId::new(edit.task_id);
                 self.require_open(project, &id)?;
@@ -1190,6 +1139,70 @@ impl Mesh {
         }
     }
 
+    // Link a flow's review before insert_task emits its first change.
+    fn create_board_card(
+        &mut self,
+        project: &str,
+        actor: &str,
+        edit: agora_protocol::v1::BoardTaskCreate,
+        now: u64,
+        review: Option<(TaskId, super::Holders)>,
+    ) -> Result<TaskId, Error> {
+        let (reviews, authors) = review
+            .map(|(id, authors)| (Some(id), authors))
+            .unwrap_or_default();
+        if edit.depends_on.len() > self.limits.max_depends_on
+            || edit.depends_on.iter().any(|id| id.len() > 128)
+        {
+            return Err(invalid("depends_on"));
+        }
+        if edit.title.len() > self.limits.max_title_bytes {
+            return Err(invalid("title"));
+        }
+        let title = text::visible(&edit.title);
+        if title.trim().is_empty() {
+            return Err(invalid("title"));
+        }
+        if edit.detail.len() > self.limits.max_body_bytes {
+            return Err(invalid("detail"));
+        }
+        let detail = text::visible(&edit.detail);
+        let deps = self
+            .validate_task(project, &title, &detail, &edit.depends_on)
+            .map_err(|e| e.to_error(&self.limits))?;
+        let fields = TaskFields {
+            created_by: actor.to_owned(),
+            priority: priority(edit.priority)?,
+            labels: labels(&edit.labels)?,
+            stage: stage(edit.stage)?,
+            ..Default::default()
+        };
+        let counter = AgentId::new(format!("@{actor}"));
+        self.may_create_task(&counter, now)
+            .map_err(|e| e.to_error(&self.limits))?;
+        self.make_shared_room(project, 1, &deps)?;
+        let id = TaskId::new(self.id("t"));
+        self.insert_task(
+            id.clone(),
+            TaskRec {
+                task: Task::new(id.clone(), title),
+                project: project.to_owned(),
+                creator: None,
+                detail,
+                depends_on: deps,
+                parent_task_id: None,
+                summary: None,
+                review: None,
+                fields: Some(fields),
+                reviews,
+                holders: super::Holders::default(),
+                authors,
+            },
+        );
+        self.count_task_created(&counter, now);
+        Ok(id)
+    }
+
     /// ADR-0155 and t-6003 Q7(a): the review task a flow makes for task `reviews` of `project` (open, on the board, not archived), as
     /// the board's own create makes a card (its limits and rates, by [`Self::FLOW_RELEASER`] as its creator), titled as the task it
     /// reviews and linked to it: the reviewed task's holders so far may never take it.
@@ -1207,21 +1220,16 @@ impl Mesh {
             .get(&link)
             .map(|t| t.task.title.clone())
             .ok_or_else(|| missing(reviews))?;
-        let id = self.edit_board(
+        let id = self.create_board_card(
             project,
             Self::FLOW_RELEASER,
-            Edit::Create(agora_protocol::v1::BoardTaskCreate {
+            agora_protocol::v1::BoardTaskCreate {
                 title,
                 ..Default::default()
-            }),
+            },
             now,
+            Some((link, authors)),
         )?;
-        let row = self
-            .tasks
-            .get_mut(&id)
-            .ok_or_else(|| missing(id.as_str()))?;
-        row.reviews = Some(link);
-        row.authors = authors;
         self.task_changed(&id);
         Ok(id)
     }
@@ -2107,6 +2115,16 @@ mod tests {
         let row = &mesh.tasks[&review];
         assert_eq!(row.task.title, "work");
         assert_eq!(row.reviews.as_ref(), Some(&work));
+        let mut changes = mesh
+            .events
+            .iter()
+            .filter_map(|body| match body {
+                Body::TaskChanged(change) if change.task_id == review.as_str() => Some(change),
+                _ => None,
+            })
+            .peekable();
+        assert!(changes.peek().is_some());
+        assert!(changes.all(|c| c.reviews.as_deref() == Some(work.as_str())));
         assert_eq!(row.fields.as_ref().unwrap().created_by, Mesh::FLOW_RELEASER);
         assert!(mesh
             .flow_dispatch("p", &author, review.as_str(), None, None, None)
@@ -2286,9 +2304,10 @@ mod tests {
     fn a_persons_decision_also_settles_the_flows_linked_review_report() {
         use agora_protocol::v1::TaskReviewState;
 
-        for (accept, expected) in [
-            (true, TaskReviewState::Accepted),
-            (false, TaskReviewState::Returned),
+        for (choice, expected) in [
+            (Some(true), TaskReviewState::Accepted),
+            (Some(false), TaskReviewState::Returned),
+            (None, TaskReviewState::Returned),
         ] {
             let mut mesh = Mesh::new(Limits::default());
             mesh.enable_review("p");
@@ -2315,12 +2334,32 @@ mod tests {
             mesh.take_events();
 
             assert!(mesh
-                .review_decide("p", work.as_str(), 2, "owner", accept, 9)
+                .review_decide("p", work.as_str(), 2, "owner", choice.unwrap_or(false), 9)
                 .is_err());
             assert!(mesh.take_events().is_empty());
 
-            mesh.review_decide("p", work.as_str(), 1, "owner", accept, 10)
-                .unwrap();
+            match choice {
+                Some(accept) => mesh.review_decide("p", work.as_str(), 1, "owner", accept, 10),
+                None => mesh.flow_send_back("p", work.as_str(), 1, "checks", 10),
+            }
+            .unwrap();
+            let order: Vec<_> = mesh
+                .events
+                .iter()
+                .filter_map(|body| match body {
+                    Body::TaskReviewChanged(c) => Some(c.task_id.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(order, [review.as_str(), work.as_str()]);
+            let Some(accept) = choice else {
+                assert!(mesh.tasks[&review]
+                    .review
+                    .as_ref()
+                    .is_some_and(|r| r.metadata.state() == expected));
+                assert_eq!(mesh.flow_report("p", work.as_str()), None);
+                continue;
+            };
             for task in [&work, &review] {
                 let report = &mesh.tasks[task].review.as_ref().unwrap().metadata;
                 assert_eq!(report.state(), expected, "task {task:?}");

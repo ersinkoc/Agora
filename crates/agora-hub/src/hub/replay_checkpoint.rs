@@ -26,7 +26,7 @@ use crate::projection::View;
 use crate::store::{EventStore, SqliteStore, StoreError};
 
 const MAGIC: &[u8] = b"agora-checkpoint\0";
-const FORMAT: u32 = 16;
+const FORMAT: u32 = 17;
 /// How many events of the log a checkpoint is tied to: the ones at an eighth, two eighths ... of its position (the last is at it). A log
 /// that was replaced (an import, a restore) and happens to hold the same event at the position is still refused by the others.
 const ANCHORS: u64 = 8;
@@ -526,6 +526,53 @@ mod tests {
         ]
     }
 
+    #[test]
+    fn replay_a_board_with_two_linked_reports() {
+        use agora_protocol::v1::{event::Body, TaskChanged};
+        let hub = crate::ca::RESERVED_HUB_ID;
+        let mut events = mixed_log();
+        for (seq, id) in [(4, "t-1"), (5, "t-2")] {
+            events.push((
+                hub.into(),
+                seq,
+                ev(
+                    hub,
+                    seq,
+                    Body::TaskChanged(TaskChanged {
+                        project_id: "p".into(),
+                        task_id: id.into(),
+                        title: "Work".into(),
+                        reviews: (id == "t-2").then(|| "t-1".into()),
+                        ..Default::default()
+                    }),
+                ),
+            ));
+        }
+        let memory = SqliteStore::open_in_memory().unwrap();
+        append_all(&memory, &events);
+        let whole = open(&memory).unwrap();
+        let dir = Dir::new("review-pair");
+        let db = dir.db();
+        let store = SqliteStore::open(&db).unwrap();
+        append_all(&store, &events);
+        let loaded = open(&store).unwrap();
+        assert_eq!(loaded.pos, whole.pos);
+        assert!(loaded.view == whole.view && loaded.history == whole.history);
+        assert_eq!(loaded.view.tasks["p/t-2"].title, "Work");
+        assert!(write(
+            &store,
+            &db,
+            &loaded.view,
+            &loaded.history,
+            loaded.pos,
+            &plain
+        )
+        .unwrap());
+        let again = open(&store).unwrap();
+        assert!(again.view == whole.view && again.history == whole.history);
+        assert_eq!(again.view.tasks["p/t-2"].reviews.as_deref(), Some("t-1"));
+    }
+
     fn append_all(store: &SqliteStore, events: &[(String, u64, Event)]) {
         for (producer, seq, e) in events {
             let got = store.append(producer, *seq, 0, &e.encode_to_vec()).unwrap();
@@ -754,7 +801,7 @@ mod tests {
         assert_eq!(
             (FORMAT, sum.as_str()),
             (
-                16,
+                17,
                 "05d18474ae2f688615dfa7b296f34f757f8b76ffd28ab4fb6ed54601cff32c1e"
             ),
             "the view's layout changed: bump FORMAT and set the new sum"

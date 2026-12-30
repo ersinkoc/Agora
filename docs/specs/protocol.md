@@ -4593,8 +4593,9 @@ board field until the writer supports it.
 
 `TaskSnapshot.reviews` (14) is an optional ID of a task on the same board. The participating Mesh `task_create` call supplies the
 link in `BoardCall.arguments_json` on a shared board. The local MCP broker uses the same argument. Send it only once that writer
-advertises `team.v1`. The writer validates the link and uses the reviewed task's holder history for eligibility. The window learns
-the link on its next snapshot.
+advertises `team.v1`. The writer validates the link and uses the reviewed task's holder history for eligibility. The writer states
+the link on every change of the card, including its creation (`TaskChanged.reviews` or `LocalTaskBoardRow.reviews`, ADR-0155 Amendment C).
+The window uses a link only when it holds a different task on the same board with that id. A missing link leaves both reports independent.
 
 t-3069 adds two tool values to `BoardCall`, no new message or field: `team_status` and `team_role` (empty arguments) for a shared
 project, which the hub's board answers from the team it writes. A node sends them, and `task_create`'s `reviews`, only on a link

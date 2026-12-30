@@ -78,6 +78,7 @@ impl Outcome {
 /// A card that may be chosen: a report in Review that waits for the owner's decision, on a task the board has recorded.
 pub fn choice_of(card: &Card) -> Option<Choice> {
     (card.column == Column::Review
+        && card.reviews.is_none()
         && card.review_revision != 0
         && !card.task_id.is_empty()
         && !card.task_id.starts_with("local:"))
@@ -178,7 +179,7 @@ pub fn standing(choice: &Choice, b: &Board) -> Option<Outcome> {
         .cards()
         .into_iter()
         .find(|(_, card)| card.task_id == choice.task_id)?;
-    if card.column != Column::Review || card.review_revision == 0 {
+    if card.reviews.is_some() || card.column != Column::Review || card.review_revision == 0 {
         Some(Outcome::Gone)
     } else if card.review_revision != choice.revision {
         Some(Outcome::Stale)
@@ -376,6 +377,7 @@ mod tests {
             parent: String::new(),
             subtasks: None,
             review_revision: revision,
+            reviews: None,
             handoffs: Vec::new(),
             handoff_history: 0,
             pickup: false,

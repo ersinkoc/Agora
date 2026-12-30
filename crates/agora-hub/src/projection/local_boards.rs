@@ -66,6 +66,7 @@ fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
             .parent_task_id
             .as_ref()
             .is_none_or(|id| bounded_id(id, 128) && id != &row.task_id)
+        && row.reviews.as_ref().is_none_or(|id| bounded_id(id, 128) && id != &row.task_id)
         && row.review.as_ref().is_none_or(|review| {
             // A person's report names no agent; an agent may claim the card once the report is decided (t-6485, F2700).
             let reporter_ok = if review.reporting_agent_id.is_empty() {

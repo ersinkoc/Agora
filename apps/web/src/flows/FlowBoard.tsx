@@ -344,7 +344,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
   onGiveBack?: () => void;
   pending?: boolean;
   flowKey: string | undefined; task: { id: string; taskId?: string; title: string; owner?: string; ownerId?: string; flowRun?: TaskFlowRun;
-  review?: { state?: string; byPerson?: boolean } | null;
+  review?: { state?: string; byPerson?: boolean; reviews?: string } | null;
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -371,7 +371,7 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
   const distrust = distrustOfRun(source, sameFlow, run);
   const why = pauseExplanation(run);
   const offline = offlineOfRun(source, sameFlow, run, task.ownerId);
-  const reviewNotice = task.review?.state === 'pending' ? flowReviewNotice(sameFlow, run, task.review.byPerson) : undefined;
+  const reviewNotice = task.review?.state === 'pending' && !task.review.reviews ? flowReviewNotice(sameFlow, run, task.review.byPerson) : undefined;
   const [note, output, head] = noteOf(run);
   return (
     <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
