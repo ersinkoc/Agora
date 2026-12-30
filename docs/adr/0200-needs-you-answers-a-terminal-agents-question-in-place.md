@@ -608,3 +608,76 @@ t-12368; Chromium and WebKit):
 - Allow on the phone answers it.
 
 A red run whose kinds do not ask shows no card.
+
+## Amendment B: several questions, letting go from the card, and the key that lets go (t-17935)
+
+Status: Proposed (agent-169 for agent-305, 2026-12-30). It goes beyond the fields the maintainer's schema OK of 2026-12-21 named, so it
+waits for his word. Nothing of it is built before that word. agent-36 reads it.
+
+What layer 2's build found, read on main 5a3db1047:
+- A request of `AskUserQuestion` can hold several questions, each one or many, each with its own free answer. The named
+  `ApprovalResolve` fields, one repeated `chosen` and one `other_text`, cannot say which index or text belongs to which question.
+- While a `PreToolUse` hook waits, Claude Code shows no menu (the build notes' check 3, and the task's own check). So a person at the
+  terminal sees nothing until the hook ends, and the card needs a way to end it without deciding. No named field or command does that:
+  `ApprovalResolve` always carries a verdict.
+- A window sends no `Hello`, so the hub does not know a window's capabilities (`crates/agora-hub/src/server/client.rs:88`). "An older
+  window never sees the new kinds" therefore cannot be kept by the hub choosing which windows get them.
+
+1. **The answer is per question.** In place of the flat `chosen` and `other_text` on `ApprovalResolve`: `repeated QuestionAnswer
+   answers`, one per stored question in its order, each `QuestionAnswer {repeated uint32 chosen; string other_text}`. These are the
+   ADR's two fields, nested. Every stored question has its answer, or the resolve is refused. In each, the indices rise, none comes
+   twice, each is within the question's options, and there is a choice or a text; a question with `multi` false takes one index or a
+   text, never both. The free answer is bounded (1 KiB each, 4 KiB in all, plain text with no control character but a line break).
+   `agora-approval-v3` signs `sha256` of the canonical question set, then the number of answers, then per answer the number of its
+   indices, each index, and `sha256(other_text)`, every part written as `F(x)` (its length, `:`, its bytes) as the always form does, so
+   two different answers never give the same bytes.
+   - **A request the node cannot answer back faithfully gets no card** (the hook prints nothing, the menu shows): the tool's `answers`
+     are keyed by the question's text and multi answers go back as labels joined by ", " (build notes, check 2), so two questions with
+     the same text, two options of a question with the same label, or a label holding ", " in a question with `multi` true, would
+     read back otherwise than the person signed.
+
+2. **"Answer in the terminal" on the card: `ApprovalRelease {approval_id}`.** A new command, unsigned.
+   - **What it does.** It ends the open question with no decision (`elsewhere`): the hook prints nothing, the tool's own menu shows,
+     and the card closes as answered in the terminal. That is what "no one can answer" already does at once.
+   - **What it cannot do.** It approves, denies, chooses and writes nothing. It never reaches a request that is not a hook question of
+     this node, it is refused for a card already answered, and the node writes nothing to the tool because of it. So it needs no
+     signature: a hub that sent one could at worst move a question to the terminal, which the hub can already do by cutting the link
+     (the cards close then).
+   - **Who may send it.** A person's window that may answer that card: the hub routes it as it routes `ApprovalResolve`
+     (`crates/agora-hub/src/dispatch.rs`: the unscoped owner; a viewer or a scoped member is refused), and the node takes it only from
+     a client command, never from an agent's socket or the mesh.
+   - Only for a hook question, permission included: for a permission card it closes the card and leaves the dialog, which already
+     shows, to decide.
+   - **Under the one-answer lock** (`HookAsks`): a release that comes after a signed answer was taken is refused
+     (`approval.answered_elsewhere`); one that comes first ends the question, and a signed answer after it is `answered_elsewhere` and
+     spends nothing. A test covers both orders.
+
+3. **The key that lets go is swallowed, and it is said.**
+   - While a question or plan card of an agent is open, that agent's pane says so in one line, in the window's words ("This question
+     waits in Needs you"), with a button "Answer here", which sends `ApprovalRelease`.
+   - The first key a person types in that terminal (`typed_by_person`) is not written to the agent: it lets go, as "Answer here"
+     does, and the line then says to go on in the menu that shows. If it reached the agent, it might answer that menu a moment later
+     (Enter picks the highlighted row, a digit an option).
+   - **Typing stays swallowed after it** until the menu is there (the agent is seen blocked again) and the person has paused 500 ms,
+     and never longer than 5 s, so a terminal is never left dead. A person who types "yes" and Enter, or a paste that comes in several
+     writes, reaches the agent with nothing. The line says when typing goes through again.
+   - **Ctrl+C and a lone Esc are not swallowed**, in either form a window sends them (the byte, or the keyboard protocol's sequence;
+     an Esc that begins an arrow's or another key's sequence is not lone). They let go and reach the agent as typed: an interrupt is the
+     person's, and it can pick nothing.
+   - **Only input the node accepts lets go.** A key refused (no typing grant, a viewer) changes nothing. Text Agora itself types into
+     the terminal (a wake, a prompt sent from the window) never lets go: it waits in the agent's queue, as it does while the agent is
+     blocked, until the question ends.
+   - With nobody touching anything the card ends at its expiry (600 s), and the menu shows then.
+   - A permission card is unchanged: its dialog already shows, and a key there decides at once, as layer 1 built it.
+
+4. **An older window.** It draws a question or plan card as a plain request (action and detail) with Allow and Deny, and signs v2. The
+   node treats any v2 answer to a question or plan card as `ApprovalRelease`: the hook prints nothing and the menu shows. So an older
+   window can move a question to the terminal but never answers one with what it did not show. Its result is `elsewhere`, never
+   Allowed or Denied: the record and that window say "answered in the terminal".
+   - A newer window offers the per-question answer and "Answer here" only where both the node and the hub state
+     `needs_you.answer_v1`: a hub that does not know the new fields drops them when it passes the command on, and the v3 signature
+     would then be refused. Elsewhere it draws the card as an older window does.
+
+5. **An older node** does not state the capability: no question or plan card exists there, and its agents' menus show in their
+   terminals as now. The manifest that asks for questions and plans needs `min_engine` 57, so an older engine refuses it rather than
+   misreading it.
