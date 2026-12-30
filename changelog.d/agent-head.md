@@ -1,1 +1,0 @@
-- An agent's header now fits on one line. A monitor with a dot tells you about a new preview even when the port number cannot fit. Warning labels stay visible below it, even in narrow panes. Press the context ring or gauge for usage, or choose **About this agent** in the ⋯ menu for its machine, folder and model.

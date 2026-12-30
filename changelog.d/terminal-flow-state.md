@@ -1,1 +1,0 @@
-- The terminal board now explains when a flow is paused or none of its available machines trusts the device that set it up.

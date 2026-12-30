@@ -1,1 +1,0 @@
-- On a project several machines share, a flow's check now runs for an agent that was handed the card by another agent of the same slot and reported it itself, instead of pausing the run (ADR-0169 Amendment K).

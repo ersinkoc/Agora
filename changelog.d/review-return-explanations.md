@@ -1,1 +1,0 @@
-- In English and Turkish, the notes when you return several reports explain that a flow may give the work to an agent again; the result says the reports were returned for changes. The guides explain the same return rules and the terminal’s Move to To do action.

@@ -1,1 +1,0 @@
-- On Linux, when Agora's local service was killed while its disk was slow, a program started by one of its jobs could run on until the service was started again. It now ends with the service, however long that takes.

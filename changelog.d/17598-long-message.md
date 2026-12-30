@@ -1,1 +1,0 @@
-- One very large message from an agent no longer ends its session. The conversation says that a message was too large to read, and the agent goes on. This holds for agents that Agora shows as a chat.

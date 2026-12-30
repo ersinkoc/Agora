@@ -1,1 +1,0 @@
-- Choose from 24 named agent characters, including Balloon, Cat and Snail; the expanded palette scrolls inside the phone dialog and keeps each agent’s saved choice.

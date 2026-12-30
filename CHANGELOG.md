@@ -6,6 +6,89 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.112
+
+### In short
+- On a project shared by several machines, when you return a report in the window you can say why, and the next agent that takes the work reads your words.
+- A flow can carry several tasks at once, and you can stop one of them while the others go on.
+- With Review on, a flow sends work whose tests failed back to its developer by itself; you are asked once the work has passed, or once the flow has tried as often as you drew it.
+- The images you send to a chat agent also show on your phone and in the other windows of people who may read that conversation.
+- Each agent can have a character or emoji of its own, and its header fits on one line.
+- On a phone, All machines is a short list with the machines that need a look on top.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows. Update every machine before you set up a flow that works on several tasks at once, above all if it runs checks.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses and says so. Look at what the check has already done before you start the flow again: the check then runs once more.
+- If a flow of yours gives an accepted task to an agent, or moves a task away right after giving it, it keeps running after the update but cannot be started again as it stands: change that step before you stop or change it.
+- The ready-made flows changed. One you set up earlier works as before until you set it up again.
+- After a machine restarted, an agent that you resumed may need its role once more before you set up a flow: Set up a flow says so and has the button for it.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- The built desktop app was tested by its automatic tests, not looked at on a screen.
+- On a Windows machine with a long `PATH`, each window you open or reload can hold that machine's agents and commands for up to a second or so; many at once, for up to about a minute. Earlier versions do the same. A fix is planned for the next version.
+- Windows confinement and the job runner stay off by default.
+- On Windows, the first key typed in a Git Bash terminal after it changes its size can be lost. This version does not change that.
+- **Coming from 0.3.101 or older:** in a project with a checkout on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Tasks and flows
+- **A flow can carry several tasks at once.** Put `at_once = 3` (up to 16) at the top of the flow's text and it goes on with up to that many tasks side by side. It takes a new one only when somebody is free, gives no agent two at a time, and one task that stands still does not hold up the others. Without the line a flow works on one task at a time, as before.
+- Set how many tasks a flow can work on at once. See which tasks need your review and why others paused, read a report in place or stop one task while the others continue.
+- On a board with Review, a flow now sends work back to the developer by itself when its own tests failed or the reviewer it asked gave the review back with a reason. Before, the flow stopped at the first such failure until you returned the work and started the flow again. You are asked only once the work has passed, or once the flow has tried as often as you drew it. Work you accepted, returned or moved yourself is never taken back, and only you can accept it.
+- **You can read why a check failed after the flow gave the work back.** The task said that the tests failed and that their output is below, but the output was gone as soon as the agent had the work again. It stays now until the agent reports the task again.
+- On a project shared across machines, when you return a report in the window you can say why, in a box above Return. The next agent that takes the work reads your words. Before, a returned card went back without a word and the next agent had to guess what to change.
+- The ready-made flows now give work you return in Review back to their developer, with a note to read the task again, at most twice; a third Return sets the card aside and tells the leader. Before, returned work went to the Backlog and the flow stopped. A flow you set up earlier keeps working as it was until you set it up again.
+- **A flow takes a task as returned only when you returned it.** At a step that waits for your decision, a task whose agent had just stopped was read as your Return and could go round once more. Now it is marked "Set aside by the flow" and the leader is told.
+- **A task you put in To do is no longer set aside right after.** When a flow was still busy with what came before, it set the task aside. Now it takes the task again.
+- **When an agent says it cannot do a task, a flow no longer takes that for your Return.** At a step that waits for your decision, the task is now marked "Set aside by the flow" and the leader is told.
+- **A flow no longer goes round on one answer of yours.** When its steps led back to the same question, one Return, or one "I cannot do this" of an agent, was read again and again, and the same message was sent each time. Now each answer is read once.
+- **A task you mark done is no longer read as accepted once more.** When you had accepted work, opened it again and marked it done after the flow gave it anew, the flow read your earlier Accept, went on with it, and could tell the leader that it had no way on. Now it ends there.
+- **A flow no longer stands still after you accept a task whose review you took over.** With one more wait drawn after your decision it waited for that review for good. Now the flow ends there and the leader is told.
+- **A flow that takes a task away as it gives it cannot be started.** A step that moves the task right after an agent got it, with nothing waited for in between, had the same task given again and again. Set up a flow names that step before you sign. A flow that already runs goes on.
+- **A shared flow tries again if a machine restarts before an agent gets its task.** The task used to move to Blocked even though nobody had turned it down. The flow now gives it to an available agent up to three more times. The task history says why.
+- **A task no longer stays taken after a prompt that never went out.** When a machine gave a task of a shared board back and the hub could not take it at that moment, the task stayed with an agent that knew nothing of it until the machine connected again. The machine now tries again once a minute.
+- On a project several machines share, when an agent hands its task to another agent of the same role and that agent reports it, the flow's check now runs for it. Before, the flow paused.
+- When you stop one card of a flow on a shared project while its prompt is still waiting for a busy agent, the stop now reaches that machine, withdraws the waiting prompt before it is typed, and returns the card open while the flow keeps running.
+- When a person takes back, finishes or sends a shared task to Review while its agent is offline, the agent gets a notice when its machine reconnects unless it holds the task again.
+- When a flow sends a message to the project leader and the service restarts before it arrives, the message is no longer lost; it is sent again for up to an hour.
+- When a machine's clock is set back, a flow that waits for someone still reminds the project leader within seconds when its first message could not be delivered. Before, the next try waited as much longer as the clock had gone back: an hour for one hour.
+- **A paused flow's task says more often why it paused.** The machine of a check never took the flow; the agent's machine no longer lets a flow give it work, or runs an earlier version that takes no work back from Review; or a check ran past its time limit. Before, only the project's leader was told the first three.
+- A flow's check that waits says when the machine it runs on is offline.
+- A card a flow set aside now says "Set aside by the flow". It said "Blocked", although it stands in Backlog or To do.
+- A flow’s review report now names the work it reviews. Both reports stay readable in Review, with one decision on the work.
+- In English and Turkish, the notes when you return several reports explain that a flow may give the work to an agent again; the result says the reports were returned for changes. The guides explain the same return rules and the terminal’s Move to To do action.
+- A machine's own board now shows the assigned agent in newly recorded flow Give history lines, including after a restart. Earlier history stays readable by older versions.
+
+### Agents, conversations and Office
+- The images you send to a chat agent now show in its conversation on your phone, in another browser and to the people who may read that conversation, not only in the window that sent them. The agent's machine keeps them for up to 30 days (64 MB for one agent, 512 MB for the machine; the oldest go first), and they go when you remove the agent from the list or delete the saved conversations. A large image loads when you press it, and one that is gone says that it is no longer kept.
+- One very large message from an agent no longer ends its session. The conversation says that a message was too large to read, and the agent goes on. This holds for agents that Agora shows as a chat.
+- An agent's header now fits on one line. A monitor with a dot tells you about a new preview even when the port number cannot fit. Warning labels stay visible below it, even in narrow panes. Press the context ring or gauge for usage, or choose **About this agent** in the ⋯ menu for its machine, folder and model.
+- Choose a character or emoji for an individual agent from its menu, preview it before saving, or return to the general look. Your choice follows you across devices, lists, tabs, conversations, the board and Office; older hubs keep it in this browser.
+- Choose from 24 named agent characters, including Balloon, Cat and Snail; the expanded palette scrolls inside the phone dialog and keeps each agent’s saved choice.
+- Pilot and Toolbox are easier to distinguish at small sizes while keeping their familiar faces and identity.
+
+### Machines and connection
+- On Linux, when Agora's local service was killed while its disk was slow, a program started by one of its jobs could run on until the service was started again. It now ends with the service, however long that takes.
+- The connection code is about half the size. In the recorded comparison, that code took about half as long to load.
+
+### On a phone
+- On a phone, Machines > All is now a short list: machines that need a look come first, with load, version and the usual buttons on each row. Tap a machine's name or agent count to open its Overview and see its agents. Larger text moves the figures onto more lines, so the values stay readable.
+
+### The terminal client
+- The terminal board now explains when a flow is paused or none of its available machines trusts the device that set it up.
+
+### Windows
+- When an agent exits just as a task prompt is being sent to it, the task is now returned to the board right away instead of staying claimed for about a minute.
+- On Windows, a check for changes could leave Git suspended in the background if the process starting it closed at just the wrong moment. Git now closes with that process.
+
 ## 0.3.111
 
 ### In short

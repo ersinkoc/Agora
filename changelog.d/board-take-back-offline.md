@@ -1,1 +1,0 @@
-- When a person takes back, finishes or sends a shared task to Review while its agent is offline, the agent gets a notice when its machine reconnects unless it holds the task again.

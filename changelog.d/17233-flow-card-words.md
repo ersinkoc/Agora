@@ -1,1 +1,0 @@
-- A card a flow set aside now says "Set aside by the flow". It said "Blocked", although it stands in Backlog or To do.

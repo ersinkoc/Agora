@@ -1,1 +1,0 @@
-- Pilot and Toolbox are easier to distinguish at small sizes while keeping their familiar faces and identity.

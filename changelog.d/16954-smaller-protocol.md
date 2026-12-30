@@ -1,1 +1,0 @@
-- The connection code is about half the size. In the recorded comparison, that code took about half as long to load.

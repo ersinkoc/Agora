@@ -1,1 +1,0 @@
-- When you stop one card of a flow on a shared project while its prompt is still waiting for a busy agent, the stop now reaches that machine, withdraws the waiting prompt before it is typed, and returns the card open while the flow keeps running.
