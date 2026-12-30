@@ -1,0 +1,1 @@
+- Dismissing the stop confirmation with the keyboard now returns you to the pause controls on the machine or project.

@@ -394,6 +394,7 @@ try {
       });
       await page.reload();
     }
+    else if (s.phonePauseDemo) await page.goto(`${origin}/?demo-pause=waiting#/demo`);
     else if (s.phoneFlowDemo) await page.goto(`${origin}/?demo-flow=phone#/demo`);
     else if (s.back) await page.goBack();
     else if (s.reload) await page.reload();

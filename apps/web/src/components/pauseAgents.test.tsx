@@ -198,3 +198,22 @@ it('says Paused in the lists for an agent a pause stopped, whatever code its end
   expect(endedWithError({ ...agent, paused: false })).toBe(true);
   expect(shownState({ ...agent, closed: false }).word).toBeUndefined();
 });
+
+it.each(['escape', 'cancel', 'removed', 'pointer'])('returns keyboard focus after dismissing Stop now (%s)', async mode => {
+  const a = actions();
+  panel(pause(), a);
+  const from = button(t('pause-stop-now'))!;
+  from.focus();
+  act(() => { from.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: mode === 'pointer' ? 1 : 0 })); });
+  const keep = button(t('pause-stop-keep'))!;
+  expect(keep).toBeTruthy();
+  if (mode === 'removed') panel(pause({ phase: 'asking' }), a);
+  if (mode === 'escape') {
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  } else await press(t('pause-stop-keep'));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(document.querySelector('[role=dialog]')).toBeNull();
+  expect(a.change).not.toHaveBeenCalled();
+  if (mode === 'pointer') expect(document.activeElement).not.toBe(from);
+  else expect(document.activeElement === (mode === 'removed' ? host.querySelector('[data-agents-pause]') : from)).toBe(true);
+});

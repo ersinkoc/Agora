@@ -1,4 +1,4 @@
-import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { agora } from '../gen/agora';
 import type { DialogReturnFocus } from './kit/dialogFocus';
 import { t } from '../i18n';
@@ -60,6 +60,14 @@ export function PausePanel({ machine, pause, agents, now, actions, live = true }
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [stopping, setStopping] = useState(false);
+  const panel = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const askToStop = (event: MouseEvent<HTMLButtonElement>) => {
+    opener.current = event.detail === 0 ? event.currentTarget : null;
+    setStopping(true);
+  };
+  // Only the opener can ask again. Never choose an action from a newer phase.
+  const returning = () => opener.current && document.activeElement === document.body;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   // What was refused was about the phase it was pressed in.
@@ -78,7 +86,7 @@ export function PausePanel({ machine, pause, agents, now, actions, live = true }
     : pause.phase === 'asking' ? t('pause-title-asking', { count: working })
       : pause.phase === 'stopping' ? t('pause-title-stopping')
         : t('pause-title-paused', { count: waiting });
-  return <section className="kit-card grid min-w-0 gap-3" data-agents-pause={pause.phase} aria-label={t('pause-section')}>
+  return <section ref={panel} tabIndex={-1} className="kit-card grid min-w-0 gap-3" data-agents-pause={pause.phase} aria-label={t('pause-section')}>
     <div className="grid min-w-0 gap-1">
       <p role="status" className="m-0 font-semibold text-ink">{title}</p>
       {canRestart(pause) && <p className="m-0" data-pause-restart-now>{t('pause-restart-now')}</p>}
@@ -96,14 +104,15 @@ export function PausePanel({ machine, pause, agents, now, actions, live = true }
     {failure && <p role="alert" className="m-0 text-danger">{failure}</p>}
     {actions && <div className="flex flex-wrap gap-2">
       {pause.phase === 'asking' && <Button size="sm" variant="primary" disabled={off} onClick={() => change(CHANGE_WAIT_LONGER)}>{t('pause-wait-longer')}</Button>}
-      {pause.phase === 'waiting' && <Button size="sm" disabled={off} onClick={() => setStopping(true)}>{t('pause-stop-now')}</Button>}
-      {pause.phase === 'asking' && <Button size="sm" variant="danger-ghost" disabled={off} onClick={() => setStopping(true)}>{t('pause-stop-anyway')}</Button>}
+      {pause.phase === 'waiting' && <Button size="sm" disabled={off} onClick={askToStop}>{t('pause-stop-now')}</Button>}
+      {pause.phase === 'asking' && <Button size="sm" variant="danger-ghost" disabled={off} onClick={askToStop}>{t('pause-stop-anyway')}</Button>}
       {(pause.phase === 'waiting' || pause.phase === 'asking') && <Button size="sm" variant="ghost" disabled={off} onClick={() => change(CHANGE_CANCEL)}>{t('pause-cancel')}</Button>}
       {pause.phase === 'paused' && waiting > 0 && <Button size="sm" variant="primary" disabled={off}
         onClick={() => { void act(() => actions.resume(machine.id, pause.id, pause.projectId)); }}>{t('pause-resume-all')}</Button>}
     </div>}
     {stopping && <ConfirmDialog open icon="history" title={t('pause-stop-title')} body={t('pause-stop-explain', { count: working })} cancel={t('pause-stop-keep')} confirm={t('pause-stop-confirm')}
-      onCancel={() => setStopping(false)} onConfirm={() => { setStopping(false); change(CHANGE_STOP_NOW); }} />}
+      returnFocus={() => returning() ? opener.current : null} fallbackFocus={() => returning() ? panel.current : null}
+      onCancel={() => setStopping(false)} onConfirm={() => { opener.current = null; setStopping(false); change(CHANGE_STOP_NOW); }} />}
   </section>;
 }
 
