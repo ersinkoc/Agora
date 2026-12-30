@@ -10,6 +10,7 @@ import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ChatSource } from '../net/chat';
 import { ComposerImagesContext, type ComposerImages } from '../terminal/paneImages';
+import { READ_LIMIT_MS } from './composerImages';
 import { PromptBox } from './PromptBox';
 import type { PromptResult } from './chatActions';
 
@@ -151,6 +152,171 @@ describe("a chat composer's images", () => {
     expect(prompt).toHaveBeenCalledWith(expect.objectContaining({ id: 'n1/agent-4' }), '', [id], expect.any(String));
     expect(thumbs()).toBe(0);
     expect(go().disabled).toBe(true);
+  });
+
+  /** Adds files as a paste does, and does not wait until they are read. */
+  const paste = (...files: File[]) => act(() => {
+    box().dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { files, getData: () => '' } }));
+  });
+  const press = () => act(() => { box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  const sendButton = () => host.querySelector('[data-send]') as HTMLButtonElement;
+  const bad = (name: string) => new File(['no picture'], name, { type: 'image/png' });
+  /** A picture whose reading ends only when `go` is called. */
+  const held = (name: string) => {
+    const file = gif(name), slice = file.slice.bind(file);
+    let go: () => void = () => {};
+    const gate = new Promise<void>((r) => { go = r; });
+    file.slice = (...a) => ({ arrayBuffer: () => gate.then(() => slice(...a).arrayBuffer()) }) as unknown as Blob;
+    return { file, go: () => act(async () => { go(); await gate; }) };
+  };
+  /** As every page does it: another agent, or the same one again, has a new box. */
+  const next = () => { act(() => root.unmount()); root = createRoot(host); };
+
+  it('is not ready to send while a picture is being read, and says so; then the picture goes along (t-17782)', async () => {
+    const { target } = machine();
+    const prompt = vi.fn(async (_a: AgentTileModel, _text: string, _ids?: readonly Uint8Array[]) => ({ ok: true }));
+    show(target, prompt);
+    await pick(gif('a.gif'));
+    type('look at these');
+    const b = held('b.gif');
+    paste(b.file);
+    expect(sendButton().disabled).toBe(true);
+    expect(note()).toBe('Reading…');
+    press();
+    await settle();
+    expect(prompt).not.toHaveBeenCalled();
+    expect(box().value).toBe('look at these');
+    await b.go();
+    await until(() => !sendButton().disabled);
+    // The press before it does nothing by itself later.
+    expect(prompt).not.toHaveBeenCalled();
+    expect(note()).toBe('');
+    press();
+    await until(() => prompt.mock.calls.length > 0);
+    expect(prompt.mock.calls[0]?.[1]).toBe('look at these');
+    expect(prompt.mock.calls[0]?.[2]).toHaveLength(2);
+  });
+
+  it('is not ready before the window has drawn that a picture is being read (t-17782)', async () => {
+    const { target } = machine();
+    const prompt = vi.fn(async () => ({ ok: true }));
+    show(target, prompt);
+    type('look at this');
+    const b = held('b.gif');
+    act(() => {
+      box().dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { files: [b.file], getData: () => '' } }));
+      box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(prompt).not.toHaveBeenCalled();
+    await b.go();
+  });
+
+  it('keeps why one add left a picture out when another one beside it was fine (t-17782)', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    const slow = held('slow.gif');
+    paste(slow.file);
+    paste(bad('bad.png'));
+    paste(gif('good.gif'));
+    await until(() => thumbs() === 1);
+    await settle();
+    // Still not ready: the first is being read.
+    expect(note()).toBe('Reading…');
+    await slow.go();
+    await until(() => thumbs() === 2 && note() !== 'Reading…');
+    expect(note()).toBe(t('image-refused-type'));
+    // An add of its own afterwards starts with a clean note, as before.
+    await pick(gif('later.gif'));
+    await until(() => thumbs() === 3);
+    expect(note()).not.toBe(t('image-refused-type'));
+  });
+
+  it('leaves out for good a picture whose reading does not end, or fails (t-17782)', async () => {
+    const { target } = machine();
+    const prompt = vi.fn(async (_a: AgentTileModel, _text: string, _ids?: readonly Uint8Array[]) => ({ ok: true }));
+    show(target, prompt);
+    type('look at this');
+    const stuck = held('stuck.gif');
+    vi.useFakeTimers();
+    try {
+      paste(stuck.file);
+      await act(() => vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1000));
+      expect(sendButton().disabled).toBe(true);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+    } finally { vi.useRealTimers(); }
+    expect(note()).toBe(t('image-refused-other'));
+    expect(sendButton().disabled).toBe(false);
+    // Read after all, it is neither added nor takes the note away.
+    await stuck.go();
+    await settle();
+    expect(thumbs()).toBe(0);
+    expect(note()).toBe(t('image-refused-other'));
+    const gone = gif('gone.gif');
+    gone.slice = () => ({ arrayBuffer: () => Promise.reject(new Error('gone')) }) as unknown as Blob;
+    paste(gone);
+    await until(() => !sendButton().disabled);
+    expect(note()).toBe(t('image-refused-other'));
+    press();
+    await until(() => prompt.mock.calls.length > 0);
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives another agent nothing of a picture still being read, and says in the chat it was for that it is missing (t-17782)', async () => {
+    const { target } = machine();
+    show(target, vi.fn());
+    type('for the first');
+    const same = held('same.gif');
+    paste(same.file);
+    // Another agent in the very same box, then a box of its own.
+    show({ ...target, agentId: 'agent-5' }, vi.fn(), agent({ id: 'n1/agent-5' }));
+    expect(note()).toBe('');
+    await same.go();
+    await settle();
+    expect(thumbs()).toBe(0);
+    expect(note()).toBe('');
+    next();
+    source = { connect(on) { on([], true); return { close() {} }; } };
+    show(target, vi.fn());
+    type('for the first');
+    const left = held('left.gif');
+    paste(left.file);
+    next();
+    show({ ...target, agentId: 'agent-5' }, vi.fn(), agent({ id: 'n1/agent-5' }));
+    await left.go();
+    await settle();
+    expect(thumbs()).toBe(0);
+    next();
+    show(target, vi.fn());
+    await settle();
+    expect(box().value).toBe('for the first');
+    expect(host.textContent).toContain(t('image-draft-lost'));
+    expect(sendButton().disabled).toBe(true);
+  });
+
+  it('says that a picture is missing which was added behind a message on its way, whether that one went or not (t-17782)', async () => {
+    for (const went of [true, false]) {
+      const { target } = machine();
+      let answer: (r: PromptResult) => void = () => {};
+      const prompt = vi.fn(() => new Promise<PromptResult>((r) => { answer = r; }));
+      source = { connect(on) { on([], true); return { close() {} }; } };
+      next();
+      show(target, prompt);
+      type('first');
+      press();
+      await settle();
+      expect(prompt).toHaveBeenCalledTimes(1);
+      const b = held('b.gif');
+      paste(b.file);
+      next();
+      await act(async () => { answer(went ? { ok: true } : { ok: false, code: 'agent.busy' }); });
+      await b.go();
+      await settle();
+      show(target, prompt);
+      await settle();
+      expect(host.textContent).toContain(t('image-draft-lost'));
+      expect(box().value).toBe(went ? '' : 'first');
+    }
   });
 
   it('keeps the message and its images when it was refused, and sends the same ids again', async () => {

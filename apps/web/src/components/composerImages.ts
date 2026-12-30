@@ -12,6 +12,8 @@ import { addPicture, rememberSent, sentEra } from '../net/sentImages';
 
 /** At most this many images go with one message (ADR-0199; the node's `PER_MESSAGE`). */
 export const COMPOSER_MAX_IMAGES = 6;
+/** A picture not read by then is left out for good: Send waits for no file the browser hangs on (t-17782). */
+export const READ_LIMIT_MS = 30_000;
 /** The thumbnail's side in CSS pixels; drawn at twice that for sharp screens. */
 const THUMB_PX = 56;
 
@@ -81,6 +83,26 @@ async function thumbOf(bytes: Uint8Array, type: ImageType): Promise<string | und
   }
 }
 
+type Read = { bytes: Uint8Array; type: ImageType; thumb?: string } | { refused: AttachRefusal };
+/** A file as the composer holds it, `code` being loaded for it within the same limit. One that cannot be read, or not in time, is refused; what comes of it later goes nowhere. */
+async function readImage(code: ReturnType<typeof load>, file: Blob): Promise<Read> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const read = async (): Promise<Read> => {
+    const ready = await (await code).prepareImage(file);
+    if ('refused' in ready) return ready;
+    const thumb = await thumbOf(ready.bytes, ready.type);
+    return { ...ready, ...(thumb ? { thumb } : {}) };
+  };
+  const late = new Promise<Read>((done) => { timer = setTimeout(() => done({ refused: 'other' }), READ_LIMIT_MS); });
+  try {
+    return await Promise.race([read(), late]);
+  } catch {
+    return { refused: 'other' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const targetKey = (t: AttachTarget) => `${t.node}/${t.agentId}`;
 const codeOf = (r: boolean | PromptResult) => (typeof r === 'object' && !r.ok ? r.code : undefined);
 
@@ -95,6 +117,11 @@ export function useComposerImages(agentKey: string) {
   now.current = images;
   const seq = useRef(0);
   const gen = useRef(0);
+  // t-17782: the files still being read for this agent, and what the adds that ran together left out.
+  const pending = useRef(0);
+  const [reading, setReading] = useState(false);
+  const lost = useRef<readonly LeftOut[]>(NONE);
+  const setPending = useCallback((n: number) => { pending.current = n; setReading(n > 0); }, []);
   // Another agent in the same composer: its images are not this one's. A layout effect, so it runs before the composer's own layout
   // effect that puts back what this agent held (t-11898), declared after this hook.
   const shown = useRef(agentKey);
@@ -104,8 +131,9 @@ export function useComposerImages(agentKey: string) {
     gen.current++;
     now.current = [];
     setImages([]);
+    setPending(0);
     setNote(undefined);
-  }, [agentKey]);
+  }, [agentKey, setNote, setPending]);
 
   /** t-11898: puts back the images this agent's composer held when it was last drawn in this connection. Keys go on from theirs, so one
    *  added after them never takes a key already shown. */
@@ -114,34 +142,40 @@ export function useComposerImages(agentKey: string) {
     now.current = list;
     seq.current = Math.max(seq.current, ...list.map((i) => i.key));
     setImages(list);
-  }, []);
+    setPending(0);
+  }, [setPending]);
 
   /** Checks and adds images, up to [`COMPOSER_MAX_IMAGES`] in all; a file refused says why and the others are still added. */
   /** `earlier`: files refused before they got here (a desktop drop's file the shell would not hand over), said as the others are. */
   const add = useCallback(async (files: readonly Blob[], earlier: readonly AttachRefusal[] = []) => {
     if (files.length === 0 && earlier.length === 0) return;
-    let refused: ComposerImagesNote | undefined = earlier[0];
     const outs: LeftOut[] = earlier.map((reason) => ({ name: '', reason }));
     const nameOf = (file: Blob) => (file instanceof File ? file.name : '');
-    if (files.length === 0) { setNote(refused); setLeftOut(outs); return; }
+    if (pending.current === 0) lost.current = NONE;
+    const say = () => { lost.current = [...lost.current, ...outs]; setNote(lost.current[0]?.reason); setLeftOut(lost.current); };
+    if (files.length === 0) { say(); return; }
     const mine = gen.current;
-    const { prepareImage } = await load();
+    setPending(pending.current + files.length);
+    const code = load();
+    // A load that failed, or outlasted the first file's limit, refuses the files left at once: they do not each wait for it again.
+    let loaded = false;
+    code.then(() => { loaded = true; }, () => {});
     for (const [i, file] of files.entries()) {
       if (gen.current !== mine) return;
-      if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; outs.push(...files.slice(i).map((f) => ({ name: nameOf(f), reason: 'too-many' as const }))); break; }
-      const ready = await prepareImage(file);
+      const full = () => now.current.length >= COMPOSER_MAX_IMAGES;
+      const ready: Read = full() ? { refused: 'too-many' } : i > 0 && !loaded ? { refused: 'other' } : await readImage(code, file);
       if (gen.current !== mine) return;
-      if ('refused' in ready) { refused ??= ready.refused; outs.push({ name: nameOf(file), reason: ready.refused }); continue; }
-      const thumb = await thumbOf(ready.bytes, ready.type);
-      if (gen.current !== mine) return;
-      if (now.current.length >= COMPOSER_MAX_IMAGES) { refused = 'too-many'; outs.push(...files.slice(i).map((f) => ({ name: nameOf(f), reason: 'too-many' as const }))); break; }
-      const image: ComposerImage = { key: ++seq.current, name: file instanceof File ? file.name : '', bytes: ready.bytes, type: ready.type, ...(thumb ? { thumb } : {}) };
+      if ('refused' in ready && ready.refused !== 'too-many') { outs.push({ name: nameOf(file), reason: ready.refused }); continue; }
+      if ('refused' in ready || full()) { outs.push(...files.slice(i).map((f) => ({ name: nameOf(f), reason: 'too-many' as const }))); break; }
+      const image: ComposerImage = { key: ++seq.current, name: file instanceof File ? file.name : '', bytes: ready.bytes, type: ready.type, ...(ready.thumb ? { thumb: ready.thumb } : {}) };
       now.current = [...now.current, image];
       setImages(now.current);
     }
-    setNote(refused);
-    setLeftOut(outs);
-  }, [setNote]);
+    setPending(pending.current - files.length);
+    say();
+  }, [setNote, setPending]);
+  /** Whether a file is still being read: Send is not ready then (t-17782). Also true before the next draw knows it. */
+  const isReading = useCallback(() => pending.current > 0, []);
 
   const remove = useCallback((key: number) => {
     now.current = now.current.filter((i) => i.key !== key);
@@ -203,5 +237,5 @@ export function useComposerImages(agentKey: string) {
     return { note: 'other' };
   }, []);
 
-  return { images, note, leftOut, add, remove, ship, restore, clearNote: useCallback(() => setNote(undefined), [setNote]) };
+  return { images, note, leftOut, reading, isReading, add, remove, ship, restore, clearNote: useCallback(() => setNote(undefined), [setNote]) };
 }

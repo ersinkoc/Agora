@@ -316,7 +316,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // ADR-0199 Amendment B: on a machine that takes images with no words, an image alone is a message (Send goes without words).
   const imagesAlone = !!imageTarget?.wordless && images.images.length > 0;
   const imagesBlocked = imagesLost || (!imageTarget && images.images.length > 0);
-  const restoreImages = images.restore;
+  const { restore: restoreImages, isReading: imagesComing } = images;
   const imagesNow = useRef(images.images);
   imagesNow.current = images.images;
   const imagePick = useRef<HTMLInputElement>(null);
@@ -382,8 +382,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (saved?.agent === agent.id && saved.asked?.body === textNow.current.trim()) asked.current = saved.asked;
     return () => {
       const text = pluginNow.current ? '' : textNow.current;
-      if (!busyRef.current && (text || imagesNow.current.length > 0 || lostNow.current)) {
-        rememberComposer(draftSource, { agent: agent.id, text, images: imagesNow.current, missingImages: lostNow.current,
+      // t-17782: a picture not read yet when the box is left stays behind; the draft says that one is missing.
+      const missing = lostNow.current || imagesComing();
+      if (!busyRef.current && (text || imagesNow.current.length > 0 || missing)) {
+        rememberComposer(draftSource, { agent: agent.id, text, images: imagesNow.current, missingImages: missing,
           asked: sameDraft(asked.current, text, imagesNow.current) }, generation);
       } else if (busyRef.current) {
         // F518901: left while a message is on its way, what the box got after Send is the person's (`go` keeps it when the box stays):
@@ -391,12 +393,12 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         const carried = flying.current?.images ?? [];
         const later = text.trim() !== flying.current?.body ? text : '';
         const added = imagesNow.current.filter((i) => !carried.includes(i));
-        if (later.trim() || added.length > 0) rememberComposer(draftSource, { agent: agent.id, text: later, images: added, after: true }, generation);
+        if (later.trim() || added.length > 0 || missing) rememberComposer(draftSource, { agent: agent.id, text: later, images: added, missingImages: missing, after: true }, generation);
         else forgetLeft(agent.id, generation);
       } else forgetLeft(agent.id, generation);
       asked.current = undefined;
     };
-  }, [draftSource, agent.id, restoreImages, generation]);
+  }, [draftSource, agent.id, restoreImages, imagesComing, generation]);
   const reloadKey = `prompt:${agent.id}`;
   useEffect(() => {
     if (!send || agent.closed) return;
@@ -424,21 +426,21 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       }
     }
     return registerReloadDraft(reloadKey, (leaving, budget) => {
-      if (busyRef.current && !leaving) return draftBusy;
+      if ((busyRef.current || imagesComing()) && !leaving) return draftBusy;
       const mine = busyRef.current ? flying.current : asked.current;
       const list = imagesNow.current;
       const key = sameDraft(mine, textNow.current, list)?.key;
-      if (!textNow.current && !list.length && !lostNow.current) return;
+      if (!textNow.current && !list.length && !lostNow.current && !imagesComing()) return;
       const pictures = draftImages(list, budget);
       // A draft whose images are not kept is no longer the message that went: it loses its key (t-13424 with t-13750).
-      const missing = lostNow.current || 'missingImages' in pictures;
+      const missing = lostNow.current || imagesComing() || 'missingImages' in pictures;
       // Images waiting now that do not fit hold the update's Reload (`saveReloadDrafts`); a loss from an earlier reload is said in the chat
       // already and does not (agent-305).
       return { text: textNow.current, plugin: pluginNow.current, ...(!missing && { key }), ...pictures, ...(missing && { missingImages: true }),
         ...('missingImages' in pictures && { imagesNotKept: true }) };
     });
-  }, [reloadKey, agent.closed, send, restoreImages]);
-  useEffect(draftMoved, [text, busy, images.images, imagesLost]);
+  }, [reloadKey, agent.closed, send, restoreImages, imagesComing]);
+  useEffect(draftMoved, [text, busy, images.images, images.reading, imagesLost]);
   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
   // Inside the desktop app, a file dropped on the chat of an agent on this machine goes into the message box at the caret, quoted as in
   // a terminal; nothing is sent until the person sends it (net/desktopDrop.ts). On the chat of another machine's agent whose composer
@@ -705,7 +707,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const showRequest = approvals ? () => { const el = pinned.current; if (el) { el.scrollIntoView?.({ block: 'nearest' }); el.focus(); } } : undefined;
 
   const go = async (confirmed = false) => {
-    if (pluginHolds) return;
+    // t-17782: Send is not ready while a picture is being read, so no message leaves without one that was added before it.
+    if (pluginHolds || imagesComing()) return;
     if (fromPlugin && pluginRisky && !confirmed) { setRiskAsk(true); return; }
     setRiskAsk(false);
     const body = text.trim();
@@ -741,7 +744,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       // F518901: the words typed after Send were kept when the box was left; the message that did not go comes back before them.
       else if (kept.after && kept.agent === agent.id) {
         const words = !kept.text.trim() ? text : kept.text.trimStart().startsWith(body) ? kept.text : `${body}\n\n${kept.text}`;
-        rememberComposer(draftSource, { agent: agent.id, text: words, images: [...carried, ...kept.images.filter((i) => !carried.includes(i))] }, generation);
+        rememberComposer(draftSource, { agent: agent.id, text: words, images: [...carried, ...kept.images.filter((i) => !carried.includes(i))], missingImages: kept.missingImages }, generation);
       }
     };
     let r: boolean | PromptResult;
@@ -1188,6 +1191,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           {dropNote && <span role="status" className="text-xs text-ink" data-drop-note="">{t(dropNoteKey(dropNote))}</span>}
           {imageTarget && (imagesSending > 0
             ? <span role="status" className="text-xs text-muted" data-composer-images-note>{t('image-sending-count', { count: imagesSending })}</span>
+            : images.reading ? <span role="status" className="text-xs text-muted" data-composer-images-note>{t('machine-jobs-output-reading')}</span>
             : images.note ? <span role="status" className="text-xs text-danger" data-composer-images-note>{composerNoteWords(images.note, images.leftOut, t)}</span>
             : images.images.length > 0 && !text.trim() && !imageTarget.wordless ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
             : null)}
@@ -1205,7 +1209,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
           {canStop && <button key="stop" type="button" className={`${ROUND} bg-ink text-surface-1 hover:opacity-85`} ref={stopButton} aria-disabled={stopping === 'busy' || undefined} title={t('turn-stop-hint')} aria-label={`${t('turn-stop')}. ${t('turn-stop-hint')}`} onClick={() => void stopTurn(false)} data-stop-turn>
               <svg aria-hidden viewBox="0 0 16 16" className="size-3 fill-current"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg><span className="sr-only">{t('turn-stop')}</span>
             </button>}
-          {send && !agent.closed && (!canStop || !!text.trim() || imagesAlone) && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={`${t('prompt-send')}. ${t('prompt-hint')}`} disabled={imagesBlocked || busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
+          {send && !agent.closed && (!canStop || !!text.trim() || imagesAlone) && <button key="send" type="submit" className={`${ROUND} chat-send hover:brightness-110 disabled:bg-surface-2 disabled:text-muted disabled:hover:brightness-100`} title={`${t('prompt-send')}. ${t('prompt-hint')}`} disabled={imagesBlocked || images.reading || busy || (!text.trim() && !imagesAlone) || agent.closed || pluginHolds || machineAway} data-send>
               <Icon name="arrowUp" className="size-4" /><span className="sr-only">{t('prompt-send')}</span>
             </button>}
           </div>

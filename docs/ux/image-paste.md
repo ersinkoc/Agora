@@ -161,7 +161,10 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
   no image, or too large, is said in the same words, and the others are still added. A composer that takes no images keeps today's
   "another machine" note, and so does a drop of more than 6 files.
 - **Send:** images go with words. Send stays off while there are images and no text, and the line under the box says **Add a message to
-  send with the images.** (an images-only message would show as an empty bubble: the node records the text alone). At Send:
+  send with the images.** (an images-only message would show as an empty bubble: the node records the text alone). Send is not ready
+  either while an added file is still being read and shrunk, and the line says **Reading…** (t-17782): no message leaves without an image
+  added before it. A file not read after 30 seconds is left out for good, with why. Whoever leaves the chat meanwhile finds the words
+  there again, and that an image is missing. At Send:
   - the line reads **Sending 2 images…**; each image is uploaded to the agent shown at Send, then `agentPrompt { agentId, text,
     attachmentIds }` is sent. Images added while it goes wait for the next message;
   - a refusal of the message keeps the text and the images; sending again uses the same ids (the node takes them back when the message did
