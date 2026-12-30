@@ -9,6 +9,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
 
+if (process.platform === 'win32') {
+  console.log("skip  e2e-phone-activity: on Windows the agent's program does not hear the sizes its terminal is given, and a turn's hooks need Git Bash");
+  process.exit(0);
+}
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
 const shots = process.env.E2E_SHOTS;
