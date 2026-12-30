@@ -1718,6 +1718,130 @@ mod tests {
         }
     }
 
+    /// t-17692: when a person cancels an agent's turn and throws its queue away (`drop_queue: true`), a queued shared-flow dispatch
+    /// goes back as `Unspecified` on purpose (so it stops for the person), unlike an agent that merely ended (`Refused`).
+    #[test]
+    fn a_dropped_queue_dispatch_gives_the_card_back_as_unspecified() {
+        #[derive(Default)]
+        struct DropLink {
+            released: Mutex<Vec<v1::DispatchFailureReason>>,
+        }
+        impl DropLink {
+            fn answer(done: Done, v: &serde_json::Value) {
+                done(Ok(crate::mesh_server::BoardReply {
+                    shared: true,
+                    result_json: agora_mesh::mcp::ok_tool_result(v).to_string(),
+                }));
+            }
+        }
+        impl crate::mesh_server::RemoteLink for DropLink {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("node.offline".into()));
+            }
+            fn board(&self, _: &str, _: &str, tool: &str, _: &str, done: Done) {
+                let said = match tool {
+                    "task_list" => serde_json::json!([
+                        {"task_id": "t-1", "title": "queued-card", "detail": "", "status": "open"}
+                    ]),
+                    _ => serde_json::json!({"ok": true, "claim_revision": "7"}),
+                };
+                Self::answer(done, &said);
+            }
+            fn release_dispatch(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                why: v1::DispatchFailureReason,
+                done: Done,
+            ) {
+                self.released.lock().unwrap().push(why);
+                Self::answer(done, &serde_json::json!({"ok": true}));
+            }
+        }
+        let dir = dir_of("drop-queue-unspecified");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+        let fake = serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
+        let mut sup = supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"chat\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n\
+                 [adapter]\ncommand = [{fake}, \"--adapter\", \"--turns\"]\n"
+            ))
+            .unwrap(),
+        );
+        let request = crate::supervisor::StartRequest {
+            kind: "chat".into(),
+            checkout: repo.clone(),
+            worktree_root: repo.clone(),
+            name: "chat".into(),
+            base: None,
+        };
+        let agent = sup
+            .start_in_directory(&request, project.clone(), std::time::Instant::now())
+            .unwrap();
+        let project = project.to_string();
+        let n = node_with(dir, sup, repo);
+        statements(&n, &project);
+        started(&n, &project, agent.as_str(), 7);
+        n.mesh
+            .take_team_statement(&team(&project, agent.as_str()))
+            .unwrap();
+        n.mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .register(agora_mesh::broker::AgentInfo {
+                id: agent.clone(),
+                kind: "chat".into(),
+                node: "n".into(),
+                project: project.clone(),
+                label: "chat".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+        let now = crate::grants::now_ms();
+        let s = flow(&n.owner, &project, agent.as_str(), now + HOUR, true);
+        n.mesh.hub_statements().unwrap().take_flow(&s, now).unwrap();
+        let hub = Arc::new(DropLink::default());
+        n.mesh.set_remote(hub.clone());
+        let (_, sent) = super::super::actions::submit_to_adapter_inner(
+            &n.ctx,
+            n.ctx.sup(),
+            &agent,
+            "stay:x",
+            Vec::new(),
+            Vec::new(),
+            |_| (),
+        );
+        assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+        let d = give(&s, "developer", agent.as_str());
+        assert!(hub_flow_dispatch(&n.ctx, &d, now, true, &mut |_, _| true).is_ok());
+        assert!(hub.released.lock().unwrap().is_empty(), "waits in queue");
+        super::super::execute::execute(
+            &n.ctx,
+            &v1::command_request::Command::AgentCancelTurn(v1::AgentCancelTurn {
+                agent_id: agent.as_str().to_string(),
+                drop_queue: true,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            *hub.released.lock().unwrap(),
+            [v1::DispatchFailureReason::Unspecified]
+        );
+        assert!(n.mesh.dispatches().is_empty());
+    }
+
     /// ADR-0185 step 09b: the check of a pinned flow's task runs for the agent this node gave it to, the statement vouched in the
     /// specialist domain (the one of what this node keeps), and only while that agent runs the pinned run; a restarted agent holds no
     /// check, and a statement other than the one kept is refused as for any flow.

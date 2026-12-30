@@ -1299,7 +1299,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             let now = crate::daemon::now_ms();
             // The person's own "drop the queue": no words kept (F519067).
             ctx.chat.drop_queued_on_purpose(&id, &dropped, now);
-            // ADR-0095: a dropped dispatch prompt gives its task back.
+            // ADR-0095: a dropped dispatch prompt gives its task back. Unlike an agent that merely ended (Refused), a person
+            // cancelled this agent and threw its queue away, so it stays Unspecified and stops for the person.
             if let Some(mesh) = &ctx.mesh {
                 for g in mesh.dispatches().dropped(&id, &dropped) {
                     mesh.give_back(&g);

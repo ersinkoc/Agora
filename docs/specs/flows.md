@@ -354,6 +354,8 @@ note.
   from there. A full queue: another agent of the slot is asked, or this one after 5 s, 10 s and so on. No prompt taken at all: another agent, and
   with none the run is paused (refused). On a machine's own board such a card is read as given back; an agent with a full queue is
   not chosen there.
+  When a person cancels a turn and throws the agent's queue away (`drop_queue`), the dropped card stays `UNSPECIFIED` on purpose so it stops
+  for the person rather than going to the next agent at once; an agent that merely stopped or ended stays `REFUSED`.
   When the machine says so only after the run went on (the wait's time ran out, a message went out), nothing done since is undone (t-16148):
   back at the first wait the give is made again with the run's counts kept, and at a later wait the card is read as given back.
 - Work that was sent back to a give stays sent back when that give is made again (F519188): the open card is not read as the person's Return,
