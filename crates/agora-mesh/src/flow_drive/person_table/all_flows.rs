@@ -573,7 +573,12 @@ impl World<'_> {
                 t.mesh.edit_board("p", "owner", edit, t.now).unwrap();
                 self.held = (press == ReopensToBacklog).then_some(Held::PutAside);
                 if press == ReopensToDo {
-                    t.rt.take_again("t-1");
+                    t.both(
+                        |rt| rt.take_again("t-1"),
+                        |runs| {
+                            runs.take_again("t-1");
+                        },
+                    );
                 }
             }
             ToDo | Backlog => {
@@ -586,16 +591,22 @@ impl World<'_> {
                 t.mesh.edit_board("p", "owner", edit, t.now).unwrap();
                 self.held = (press == Backlog).then_some(Held::PutAside);
                 if press == ToDo {
-                    t.rt.take_again("t-1");
+                    t.both(
+                        |rt| rt.take_again("t-1"),
+                        |runs| {
+                            runs.take_again("t-1");
+                        },
+                    );
                 }
             }
             Passes | Fails => t.answer(press == Passes),
             TimeGoes => t.now += 120_000,
-            StopsFlow => t.rt.move_to(FlowState::Stopped),
+            StopsFlow => t.both(
+                |rt| rt.move_to(FlowState::Stopped),
+                |runs| runs.move_to(FlowState::Stopped),
+            ),
             StartsFlow => {
-                let mut rt = FlowRuntime::enabled_again([1; 32], Some(&t.rt));
-                rt.give_again(&t.flow, &t.mesh, "p");
-                t.rt = rt;
+                t.start_again();
             }
             Once => {}
         }
@@ -757,7 +768,7 @@ impl World<'_> {
                     t.rt.review_task
                         .clone()
                         .filter(|r| t.mesh.flow_refused_review("p", r, &g.task).is_some());
-                t.rt = g.after;
+                t.rt = t.kept(g.after);
                 if t.mesh
                     .flow_dispatch("p", &to, &g.task, None, None, None)
                     .is_err()

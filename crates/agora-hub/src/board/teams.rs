@@ -17,6 +17,7 @@ use agora_core::team::{
 };
 use agora_core::{AgentId, NodeId, RunId};
 use agora_mesh::flow_drive::FlowRuntime;
+use agora_mesh::flow_runs::FlowRuns;
 use agora_protocol::v1::FlowState;
 use serde_json::{json, Value};
 
@@ -99,6 +100,35 @@ pub(crate) struct HubFlow {
 
 /// ADR-0169 Amendment D (t-11088 b3a): what each flow of a project has done, by the flow's hash.
 pub(crate) type HubFlows = std::collections::BTreeMap<[u8; 32], HubFlow>;
+
+/// ADR-0169 Amendment G (t-15782): a shared flow with every card it has in hand, as the board keeps it. A [`HubFlow`] is one card of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HubRuns {
+    pub(crate) runs: FlowRuns,
+    pub(crate) by: String,
+}
+
+impl HubRuns {
+    /// The runtime of the oldest card in hand, or the one without a card.
+    fn oldest(&self) -> HubFlow {
+        HubFlow {
+            run: self.runs.oldest(),
+            by: self.by.clone(),
+        }
+    }
+}
+
+impl From<HubFlow> for HubRuns {
+    fn from(flow: HubFlow) -> Self {
+        Self {
+            runs: flow.run.into(),
+            by: flow.by,
+        }
+    }
+}
+
+/// The flows of a project as the board keeps them, by hash.
+pub(super) type KeptRuns = std::collections::BTreeMap<[u8; 32], HubRuns>;
 
 /// What a step of a shared project's flow did on its board ([`super::Boards::flow_step`]), to be stored.
 /// ADR-0169 Amendment A (t-6269 S3d-3b): what one step of a shared flow came to.
@@ -632,7 +662,7 @@ impl super::Boards {
                 .and_then(|mesh| before.run.slept(parted_ms, mesh, project))
         };
         if let Some(run) = after {
-            self.set_flow(project, Some(HubFlow { run, by: before.by }));
+            self.step_flow(project, &before.run, &run);
         }
     }
 
@@ -673,17 +703,52 @@ impl super::Boards {
 
     /// ADR-0169 Amendment A (t-6269 S3d-2b): what one of `project`'s flows has done and who enabled it, kept under its own hash
     /// (ADR-0169 Amendment D: the project's other flows keep theirs); `None` forgets every flow of the project.
+    #[cfg(test)]
     pub(crate) fn set_flow(&self, project: &str, flow: Option<HubFlow>) {
-        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
         match flow {
-            Some(flow) => {
-                flows
-                    .entry(project.to_owned())
-                    .or_default()
-                    .insert(flow.run.sha256, flow);
-            }
+            Some(flow) => self.set_runs(project, flow.into()),
             None => {
+                let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
                 flows.remove(project);
+            }
+        }
+    }
+
+    /// Sets what one of `project`'s flows has done, with every card it has in hand: a flow enabled, stopped, or put right at its load. A step
+    /// of one card is [`Self::step_flow`]'s.
+    pub(crate) fn set_runs(&self, project: &str, flow: HubRuns) {
+        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        flows
+            .entry(project.to_owned())
+            .or_default()
+            .insert(flow.runs.sha256(), flow);
+    }
+
+    /// Takes the step from `before` to `after` of one card of one of `project`'s flows ([`FlowRuns::step`]); `false`, with nothing changed,
+    /// when that card's run is `before` no longer. Takes only the `flows` lock, so a caller may hold `by_project`.
+    pub(crate) fn step_flow(
+        &self,
+        project: &str,
+        before: &FlowRuntime,
+        after: &FlowRuntime,
+    ) -> bool {
+        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        let kept = flows
+            .get_mut(project)
+            .and_then(|runs| runs.get_mut(&before.sha256));
+        let Some(kept) = kept else {
+            return false;
+        };
+        match kept.runs.step(before, after) {
+            Ok(next) => {
+                kept.runs = next;
+                true
+            }
+            Err(why) => {
+                crate::log_line!(
+                    "flow: {project}: a step of a run that moved on is dropped ({why:?})"
+                );
+                false
             }
         }
     }
@@ -694,7 +759,8 @@ impl super::Boards {
         if runs.is_empty() {
             flows.remove(project);
         } else {
-            flows.insert(project.to_owned(), runs);
+            let runs = runs.into_iter().map(|(sha, f)| (sha, f.into()));
+            flows.insert(project.to_owned(), runs.collect());
         }
     }
 
@@ -717,12 +783,14 @@ impl super::Boards {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(project)
-            .cloned()
-            .unwrap_or_default()
+            .into_iter()
+            .flatten()
+            .map(|(sha, kept)| (*sha, kept.oldest()))
+            .collect()
     }
 
     /// What the flow of hash `sha256` on `project` has done (`None`: nothing known of it). Takes only the `flows` lock.
-    fn flow_of_locked(&self, project: &str, sha256: &[u8; 32]) -> Option<HubFlow> {
+    fn runs_locked(&self, project: &str, sha256: &[u8; 32]) -> Option<HubRuns> {
         self.flows
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -734,18 +802,18 @@ impl super::Boards {
     /// What `project`'s flow has done, for `team`'s flow enabled last only (`None`: the team keeps no flow, or nothing is known of it).
     /// Takes only the `flows` lock, so a caller may hold `by_project`.
     pub(crate) fn flow_locked(&self, project: &str, team: &TeamState) -> Option<HubFlow> {
-        self.flow_of_locked(project, &team.flow()?.sha256)
+        Some(self.runs_locked(project, &team.flow()?.sha256)?.oldest())
     }
 
     /// `kept` with what it has done on `project` (a kept flow with nothing known of it is stopped, and enabled by no one).
-    fn with_run(&self, project: &str, kept: &KeptFlow) -> (KeptFlow, HubFlow) {
+    fn with_runs(&self, project: &str, kept: &KeptFlow) -> (KeptFlow, HubRuns) {
         let flow = self
-            .flow_of_locked(project, &kept.sha256)
-            .unwrap_or_else(|| HubFlow {
-                run: FlowRuntime {
+            .runs_locked(project, &kept.sha256)
+            .unwrap_or_else(|| HubRuns {
+                runs: FlowRuns::from(FlowRuntime {
                     state: FlowState::Stopped,
                     ..FlowRuntime::enabled(kept.sha256)
-                },
+                }),
                 by: String::new(),
             });
         (kept.clone(), flow)
@@ -755,21 +823,39 @@ impl super::Boards {
     /// of it is stopped, and enabled by no one).
     pub(crate) fn flow(&self, project: &str) -> Option<(KeptFlow, HubFlow)> {
         let team = self.team(project);
-        Some(self.with_run(project, team.flow()?))
+        let (kept, flow) = self.with_runs(project, team.flow()?);
+        Some((kept, flow.oldest()))
     }
 
-    /// ADR-0169 Amendment D (t-11088 b3a): the flow of hash `sha256` that `project`'s team keeps in force, and what it has done.
+    /// ADR-0169 Amendment D (t-11088 b3a): the flow of hash `sha256` that `project`'s team keeps in force, and what it has done: the
+    /// runtime of its oldest card.
     pub(crate) fn flow_by(&self, project: &str, sha256: &[u8; 32]) -> Option<(KeptFlow, HubFlow)> {
         let team = self.team(project);
-        Some(self.with_run(project, team.flow_of(sha256)?))
+        let (kept, flow) = self.with_runs(project, team.flow_of(sha256)?);
+        Some((kept, flow.oldest()))
     }
 
-    /// ADR-0169 Amendment D (t-11088 b3a): every flow `project`'s team keeps in force, in the order enabled, each with what it has done.
+    /// ADR-0169 Amendment D (t-11088 b3a): every flow `project`'s team keeps in force, in the order enabled, each with what it has done: a
+    /// row for each card it has in hand, one without a card when it has none.
     pub(crate) fn flows(&self, project: &str) -> Vec<(KeptFlow, HubFlow)> {
+        self.runs_of(project)
+            .into_iter()
+            .flat_map(|(kept, flow)| {
+                let HubRuns { runs, by } = flow;
+                runs.rows().into_iter().map(move |run| {
+                    let by = by.clone();
+                    (kept.clone(), HubFlow { run, by })
+                })
+            })
+            .collect()
+    }
+
+    /// [`Self::flows`], one row for each flow with all its cards.
+    pub(crate) fn runs_of(&self, project: &str) -> Vec<(KeptFlow, HubRuns)> {
         let team = self.team(project);
         team.flows()
             .iter()
-            .map(|kept| self.with_run(project, kept))
+            .map(|kept| self.with_runs(project, kept))
             .collect()
     }
 
@@ -784,10 +870,10 @@ impl super::Boards {
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .flat_map(|(p, runs)| runs.values().map(move |f| (p, f)))
-            .filter(|(_, f)| matches!(f.run.state, FlowState::Enabled | FlowState::BudgetSpent))
+            .filter(|(_, f)| matches!(f.runs.state(), FlowState::Enabled | FlowState::BudgetSpent))
             .map(|(p, f)| {
-                let used = agora_mesh::flow_drive::wire_use(&f.run.used, now_ms);
-                (p.clone(), f.run.sha256, used)
+                let used = agora_mesh::flow_drive::wire_use(f.runs.used(), now_ms);
+                (p.clone(), f.runs.sha256(), used)
             })
             .collect()
     }
@@ -825,10 +911,10 @@ impl super::Boards {
     /// ADR-0169 Amendment D (t-11088 b3a): the cards the runs of `project`'s flows other than `sha256` hold (the task in hand and the
     /// review task made for it), which that flow's `take` passes over: one task, one run.
     pub(crate) fn held_by_other_flows(&self, project: &str, sha256: &[u8; 32]) -> Vec<String> {
-        self.flows(project)
-            .into_iter()
+        self.runs_of(project)
+            .iter()
             .filter(|(kept, _)| &kept.sha256 != sha256)
-            .flat_map(|(_, flow)| flow.run.task.into_iter().chain(flow.run.review_task))
+            .flat_map(|(_, flow)| flow.runs.held().cloned())
             .collect()
     }
 
@@ -840,15 +926,15 @@ impl super::Boards {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .filter(|(_, runs)| runs.values().any(|f| f.run.state == FlowState::Enabled))
+            .filter(|(_, runs)| runs.values().any(|f| f.runs.state() == FlowState::Enabled))
             .map(|(p, _)| p.clone())
             .collect();
         projects
             .into_iter()
             .flat_map(|project| {
-                self.flows(&project)
+                self.runs_of(&project)
                     .into_iter()
-                    .filter(|(_, f)| f.run.state == FlowState::Enabled)
+                    .filter(|(_, f)| f.runs.state() == FlowState::Enabled)
                     .map(move |(kept, _)| (project.clone(), kept.sha256))
                     .collect::<Vec<_>>()
             })
@@ -886,6 +972,10 @@ impl super::Boards {
         };
         let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = g.get_mut(project)?;
+        // Before the board changes: a run that is `before` no longer takes no step.
+        if !self.step_flow(project, &before.run, &before.run) {
+            return None;
+        }
         // t-17137: a review given before the update that marks them gets its mark first, in a step of its own.
         let review = before
             .run
@@ -960,13 +1050,9 @@ impl super::Boards {
         };
         let events = mesh.take_events();
         drop(g);
-        self.set_flow(
-            project,
-            Some(HubFlow {
-                run: run.clone(),
-                by: before.by.clone(),
-            }),
-        );
+        if !self.step_flow(project, &before.run, &run) {
+            return None;
+        }
         Some(Stepped::Wrote(Box::new(FlowStepped {
             events,
             run,

@@ -89,7 +89,7 @@ impl MeshServer {
             let ended = board.ended_flows(project, meaning);
             // The flow it replaces, the ended ones and the same flow in force (which the team refuses as stale) are no others.
             let others: Vec<(String, agora_core::flow::Flow)> = board
-                .flows_of(project)
+                .runs_of(project)
                 .iter()
                 .filter(|(kept, _)| {
                     Enables::Replaces(kept.sha256) != meaning

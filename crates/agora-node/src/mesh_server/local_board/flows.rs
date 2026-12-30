@@ -18,10 +18,11 @@ const MAX_CHECKS: usize = agora_core::flow_run::MAX_CHECKS_PER_HOUR as usize;
 
 /// What a project's flow has done since it was enabled, as the board keeps it: shared with the hub's runner (t-6269 S3d-2a).
 pub(in crate::mesh_server) use agora_mesh::flow_drive::FlowRuntime;
+pub(in crate::mesh_server) use agora_mesh::flow_runs::FlowRuns;
 
 /// ADR-0169 Amendment D (t-11088 b4a): a project's flows in force, each with what it has done, by its hash. One task, one run: a card
 /// one flow's run holds is passed over by the others' (`held_by_other_flows`).
-pub(in crate::mesh_server) type ProjectFlows = BTreeMap<[u8; 32], FlowRuntime>;
+pub(in crate::mesh_server) type ProjectFlows = BTreeMap<[u8; 32], FlowRuns>;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -122,7 +123,7 @@ pub(super) fn store(flows: &BTreeMap<String, ProjectFlows>) -> Vec<StoredFlow> {
     flows
         .iter()
         .flat_map(|(project, runs)| runs.values().map(move |f| (project, f)))
-        .map(|(project, f)| store_one(project, f))
+        .map(|(project, f)| store_one(project, &f.oldest()))
         .collect()
 }
 
@@ -167,7 +168,7 @@ pub(super) fn restore(
         };
         flows.entry(f.project).or_default().insert(
             sha256,
-            FlowRuntime {
+            FlowRuns::from(FlowRuntime {
                 sha256,
                 state: state_of(&f.state).ok_or_else(invalid)?,
                 used: FlowUse {
@@ -182,7 +183,7 @@ pub(super) fn restore(
                 stopped: f.stopped,
                 // Set from the file beside the store ([`super::pauses`]).
                 refused_why: None,
-            },
+            }),
         );
     }
     // Every kept flow has its runtime: a store that dropped one is not this node's.
@@ -237,8 +238,8 @@ fn flow_changed(project: &str, kept: &KeptFlow, state: FlowState) -> Body {
 }
 
 /// ADR-0176: a flow whose use is told: enabled, or paused with its budget spent (its checks still leave the hour).
-fn in_force(rt: &FlowRuntime) -> bool {
-    matches!(rt.state, FlowState::Enabled | FlowState::BudgetSpent)
+fn in_force(runs: &FlowRuns) -> bool {
+    matches!(runs.state(), FlowState::Enabled | FlowState::BudgetSpent)
 }
 
 impl LocalBoards {
@@ -291,27 +292,37 @@ impl LocalBoards {
         self.flow_by(project, &sha256)
     }
 
-    /// ADR-0169 Amendment D (t-11088 b4a): the flow of hash `sha256` in force for `project` and what it has done, if it is one.
+    /// ADR-0169 Amendment D (t-11088 b4a): the flow of hash `sha256` in force for `project` and what it has done, if it is one: the runtime of
+    /// its oldest card.
     pub(in crate::mesh_server) fn flow_by(
         &self,
         project: &str,
         sha256: &[u8; 32],
     ) -> Option<(KeptFlow, FlowRuntime)> {
         let kept = self.teams.get(project)?.flow_of(sha256)?.clone();
-        let runtime = self.flows.get(project)?.get(sha256)?.clone();
+        let runtime = self.flows.get(project)?.get(sha256)?.oldest();
         Some((kept, runtime))
     }
 
     /// t-15709: the hashes of the flows `project` keeps on this board.
     pub(in crate::mesh_server) fn flow_hashes(&self, project: &str) -> Vec<[u8; 32]> {
-        self.flows_of(project)
+        self.runs_of(project)
             .into_iter()
             .map(|(kept, _)| kept.sha256)
             .collect()
     }
 
-    /// ADR-0169 Amendment D (t-11088 b4a): each flow in force for `project` and what it has done, in the order enabled (the last last).
+    /// ADR-0169 Amendment D (t-11088 b4a): each flow in force for `project` and what it has done, in the order enabled (the last last): a
+    /// row for each card it has in hand, one without a card when it has none.
     pub(in crate::mesh_server) fn flows_of(&self, project: &str) -> Vec<(KeptFlow, FlowRuntime)> {
+        self.runs_of(project)
+            .into_iter()
+            .flat_map(|(kept, runs)| runs.rows().into_iter().map(move |rt| (kept.clone(), rt)))
+            .collect()
+    }
+
+    /// [`Self::flows_of`], one row for each flow with all its cards.
+    pub(in crate::mesh_server) fn runs_of(&self, project: &str) -> Vec<(KeptFlow, FlowRuns)> {
         let (Some(team), Some(runs)) = (self.teams.get(project), self.flows.get(project)) else {
             return Vec::new();
         };
@@ -393,7 +404,7 @@ impl LocalBoards {
             .into_iter()
             .flat_map(|runs| runs.iter())
             .filter(|(sha, _)| *sha != sha256)
-            .flat_map(|(_, rt)| rt.task.iter().chain(rt.review_task.iter()).cloned())
+            .flat_map(|(_, runs)| runs.held().cloned())
             .collect()
     }
 
@@ -408,11 +419,11 @@ impl LocalBoards {
         if meaning == Enables::ReplacesAll {
             return Vec::new();
         }
-        self.flows_of(project)
+        self.runs_of(project)
             .into_iter()
-            .filter(|(kept, rt)| {
+            .filter(|(kept, runs)| {
                 Enables::Replaces(kept.sha256) != meaning
-                    && matches!(rt.state, FlowState::Stopped | FlowState::Expired)
+                    && matches!(runs.state(), FlowState::Stopped | FlowState::Expired)
             })
             .map(|(kept, _)| kept.sha256)
             .collect()
@@ -432,19 +443,19 @@ impl LocalBoards {
         flow: KeptFlow,
         meaning: Enables,
     ) -> Result<Vec<[u8; 32]>, TeamWrite<TeamError>> {
-        let in_force = self.flows_of(project);
+        let in_force = self.runs_of(project);
         // The same flow enabled again: its paused runs go on (t-6003 Q4).
         // ADR-0185: fresh pins confirm the same flow ([`Self::end_unconfirmed`] came first); a pinned flow over an ordinary one is another.
         let same = in_force.iter().find(|(kept, _)| {
             kept.sha256 == flow.sha256
                 && agora_protocol::flow::same_flow(&kept.statement, &flow.statement)
         });
-        let mut runtime = FlowRuntime::enabled_again(flow.sha256, same.map(|(_, rt)| rt));
+        let mut enabled = FlowRuns::enabled_again(flow.sha256, same.map(|(_, runs)| runs));
         if let Some(read) = agora_protocol::flow::record_parts(&flow.statement)
             .and_then(|(statement, _)| agora_core::flow::parse(&statement.flow).ok())
         {
             let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
-            runtime.give_again(&read, &mesh, project);
+            enabled.each_run(|rt| rt.give_again(&read, &mesh, project));
         }
         let ended = self.ended_flows(project, meaning);
         let leaves = |sha: &[u8; 32]| match meaning {
@@ -460,9 +471,9 @@ impl LocalBoards {
         let mut runs: ProjectFlows = in_force
             .iter()
             .filter(|(kept, _)| !leaves(&kept.sha256))
-            .map(|(kept, rt)| (kept.sha256, rt.clone()))
+            .map(|(kept, runs)| (kept.sha256, runs.clone()))
             .collect();
-        runs.insert(flow.sha256, runtime);
+        runs.insert(flow.sha256, enabled);
         let previous = self.flows.insert(project.to_string(), runs);
         let change = match meaning {
             Enables::ReplacesAll => TeamChange::FlowSet { flow: flow.clone() },
@@ -506,11 +517,11 @@ impl LocalBoards {
         let moved = self.move_flows(
             mesh,
             project,
-            |rt| {
-                rt.sha256.as_slice() == sha256
-                    && (rt.state == FlowState::Enabled
+            |runs| {
+                runs.sha256().as_slice() == sha256
+                    && (runs.state() == FlowState::Enabled
                         // t-15715: one paused at its budget is still in force, so the owner's Stop ends it too.
-                        || (state == FlowState::Stopped && rt.state == FlowState::BudgetSpent))
+                        || (state == FlowState::Stopped && runs.state() == FlowState::BudgetSpent))
             },
             state,
         )?;
@@ -525,12 +536,7 @@ impl LocalBoards {
         mesh: &Mutex<Mesh>,
         project: &str,
     ) -> Result<Vec<KeptFlow>, TeamWrite<()>> {
-        self.move_flows(
-            mesh,
-            project,
-            |rt| matches!(rt.state, FlowState::Enabled | FlowState::BudgetSpent),
-            FlowState::Stopped,
-        )
+        self.move_flows(mesh, project, in_force, FlowState::Stopped)
     }
 
     /// Moves each of `project`'s flows in force that `pick` takes to `state`, written durably in one commit, then tells each. Returns
@@ -539,16 +545,16 @@ impl LocalBoards {
         &mut self,
         mesh: &Mutex<Mesh>,
         project: &str,
-        pick: impl Fn(&FlowRuntime) -> bool,
+        pick: impl Fn(&FlowRuns) -> bool,
         state: FlowState,
     ) -> Result<Vec<KeptFlow>, TeamWrite<()>> {
         if !self.projects.contains(project) || self.failed {
             return Err(TeamWrite::Unavailable);
         }
         let moving: Vec<KeptFlow> = self
-            .flows_of(project)
+            .runs_of(project)
             .into_iter()
-            .filter(|(_, rt)| pick(rt))
+            .filter(|(_, runs)| pick(runs))
             .map(|(kept, _)| kept)
             .collect();
         if moving.is_empty() {
@@ -657,7 +663,7 @@ impl LocalBoards {
         why: StepWord,
     ) -> Result<agora_mesh::flow_drive::StoppedRun, agora_protocol::Error> {
         let not_enabled = || agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled);
-        let mut next = before;
+        let mut next = before.clone();
         let stopped = next.stop_task(task).ok_or_else(not_enabled)?;
         // The hub's runner writes the same lines for a shared project: one for the task, one for its review task (t-6661).
         let statement =
@@ -682,7 +688,7 @@ impl LocalBoards {
             taken: &taken,
             now_ms: super::super::now_ms(),
         };
-        self.write_flow_taken(mesh, project, next, None, Some(&steps))?;
+        self.write_flow_taken(mesh, project, &before, next, None, Some(&steps))?;
         Ok(stopped)
     }
 }
@@ -699,8 +705,8 @@ impl LocalBoards {
     ) -> Result<T, agora_protocol::Error> {
         let mut again = self.flows.get(project).cloned().unwrap_or_default();
         let mut cleared = false;
-        for rt in again.values_mut() {
-            cleared |= to_do.is_some_and(|task| rt.take_again(task));
+        for runs in again.values_mut() {
+            cleared |= to_do.is_some_and(|task| runs.take_again(task));
         }
         if !cleared {
             return self.mutate_readable(mesh, project, change);
@@ -721,31 +727,34 @@ pub(in crate::mesh_server) type BoardChange<'a> =
     dyn FnMut(&mut Mesh) -> Result<(), agora_protocol::Error> + 'a;
 
 impl LocalBoards {
-    /// t-6003 S3b-3a: the driver's write. `runtime` (for a flow in force for `project`, the same one it read) is written with `change` to
-    /// the board, when there is one, in one durable commit: a run never records a step its board change did not make, nor the other way
-    /// round. A state other than the one kept is told to the hub. Nothing changes on an error.
+    /// t-6003 S3b-3a: the driver's write. `after`, the step decided from `before` (one card's runtime of a flow in force for `project`, as
+    /// the driver read it), is written with `change` to the board, when there is one, in one durable commit: a run never records a step its
+    /// board change did not make, nor the other way round. `flow.not_enabled` when that run is `before` no longer. A state other than the
+    /// one kept is told to the hub. Nothing changes on an error.
     pub(in crate::mesh_server) fn write_flow(
         &mut self,
         mesh: &Mutex<Mesh>,
         project: &str,
-        runtime: FlowRuntime,
+        before: &FlowRuntime,
+        after: FlowRuntime,
         change: Option<&mut BoardChange<'_>>,
     ) -> Result<(), agora_protocol::Error> {
-        self.write_flow_taken(mesh, project, runtime, change, None)
+        self.write_flow_taken(mesh, project, before, after, change, None)
     }
 
     /// [`Self::write_flow`] with the steps the run took, which go into their cards' histories in the same commit (t-6661).
+    #[allow(clippy::too_many_arguments)] // the run's two states, the board change and its history lines
     pub(in crate::mesh_server) fn write_flow_taken(
         &mut self,
         mesh: &Mutex<Mesh>,
         project: &str,
-        runtime: FlowRuntime,
+        before: &FlowRuntime,
+        after: FlowRuntime,
         change: Option<&mut BoardChange<'_>>,
         steps: Option<&StepsTaken<'_>>,
     ) -> Result<(), agora_protocol::Error> {
         let unavailable = || super::super::board_unavailable(project);
-        let sha256 = runtime.sha256;
-        let Some((kept, previous)) = self.flow_by(project, &sha256) else {
+        let Some((kept, _)) = self.flow_by(project, &before.sha256) else {
             return Err(agora_protocol::Error::new(
                 agora_protocol::ErrorCode::FlowNotEnabled,
             ));
@@ -753,8 +762,8 @@ impl LocalBoards {
         if !self.project_writable(project) || self.failed {
             return Err(unavailable());
         }
-        let moved = previous.state != runtime.state;
-        self.put_flow(project, runtime);
+        let state = after.state;
+        let previous = self.step_flow(project, before, &after)?;
         let undo = steps.map(|steps| self.record_steps(steps));
         let revision = self.revision;
         let written = match change {
@@ -778,10 +787,7 @@ impl LocalBoards {
             }
             return Err(e);
         }
-        if moved {
-            let state = self
-                .flow_by(project, &sha256)
-                .map_or(FlowState::Enabled, |(_, r)| r.state);
+        if state != before.state {
             self.tell_flow(flow_changed(project, &kept, state));
         }
         Ok(())
@@ -797,7 +803,7 @@ impl LocalBoards {
         expected: u64,
         flow: KeptFlow,
     ) -> bool {
-        self.put_flow(project, FlowRuntime::enabled(flow.sha256));
+        self.put_flow(project, FlowRuns::enabled(flow.sha256));
         let change = TeamChange::FlowAdd {
             flow: flow.clone(),
             ended: Vec::new(),
@@ -812,11 +818,30 @@ impl LocalBoards {
     }
 
     /// Sets what a flow in force for `project` has done (under its own hash).
-    fn put_flow(&mut self, project: &str, runtime: FlowRuntime) {
+    fn put_flow(&mut self, project: &str, runs: FlowRuns) {
         self.flows
             .entry(project.to_string())
             .or_default()
-            .insert(runtime.sha256, runtime);
+            .insert(runs.sha256(), runs);
+    }
+
+    /// Takes the step from `before` to `after` of one card of a flow kept for `project`, in memory ([`FlowRuns::step`]). Returns what the
+    /// flow was, to put back when the write fails.
+    fn step_flow(
+        &mut self,
+        project: &str,
+        before: &FlowRuntime,
+        after: &FlowRuntime,
+    ) -> Result<FlowRuns, agora_protocol::Error> {
+        let runs = self
+            .flows
+            .get_mut(project)
+            .and_then(|runs| runs.get_mut(&before.sha256));
+        runs.and_then(|runs| {
+            let next = runs.step(before, after).ok()?;
+            Some(std::mem::replace(runs, next))
+        })
+        .ok_or_else(|| agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled))
     }
 
     /// t-17166: stages owed notices for `runtime` in the sidecar before `write_flow_taken` commits. No filesystem I/O if `notices` is
@@ -894,9 +919,8 @@ impl LocalBoards {
             run.record_claim_revision(self.revision.saturating_add(1));
         }
         let revision = self.revision;
-        let previous = before.clone();
         let assignee = after.given_agent.clone();
-        self.put_flow(project, after);
+        let previous = self.step_flow(project, before, &after)?;
         let undo = steps.map(|steps| self.record_steps_for(steps, assignee.as_deref()));
         let written = self.mutate_with_anchor(mesh, project, anchor, claim);
         let written = match written {
@@ -913,37 +937,44 @@ impl LocalBoards {
         written
     }
 
-    /// t-6003 Q7(a): the review task a flow makes for its task `reviews` before it gives it, written with `runtime` (a flow in force
-    /// for `project`, as the driver read it), which then names it as its `review_task`, in one durable commit: a restart finds the review
-    /// task the run made and gives that one, never a second. Returns its id. Nothing changes on an error.
+    /// t-6003 Q7(a): the review task a flow makes for its task `reviews` before it gives it, written with `made`, the step from `before` (one
+    /// card's runtime of a flow in force for `project`, as the driver read it), which then names it as its `review_task`, in one durable
+    /// commit: a restart finds the review task the run made and gives that one, never a second. Returns its id. Nothing changes on an error.
     pub(in crate::mesh_server) fn write_flow_review(
         &mut self,
         mesh: &Mutex<Mesh>,
         project: &str,
-        mut runtime: FlowRuntime,
+        before: &FlowRuntime,
+        mut made: FlowRuntime,
         reviews: &str,
         now: u64,
     ) -> Result<String, agora_protocol::Error> {
         let not_enabled = || agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled);
-        let (_, previous) = self
-            .flow_by(project, &runtime.sha256)
+        let previous = self
+            .flows
+            .get(project)
+            .and_then(|runs| runs.get(&before.sha256))
+            .filter(|runs| runs.step(before, &made).is_ok())
+            .cloned()
             .ok_or_else(not_enabled)?;
         if self.failed {
             return Err(super::super::board_unavailable(project));
         }
-        let made = std::cell::RefCell::new(None::<String>);
+        let id_made = std::cell::RefCell::new(None::<String>);
         let written = self.mutate_and_commit(
             mesh,
             project,
             None,
             |m| {
                 let id = m.flow_create_review(project, reviews, now)?;
-                *made.borrow_mut() = Some(id.as_str().to_string());
+                *id_made.borrow_mut() = Some(id.as_str().to_string());
                 Ok(id.as_str().to_string())
             },
             |board, candidate| {
-                runtime.review_task = made.borrow().clone();
-                board.put_flow(project, runtime);
+                made.review_task = id_made.borrow().clone();
+                board
+                    .step_flow(project, before, &made)
+                    .map_err(|_| invalid())?;
                 board.commit_project(project, candidate, None)
             },
         );
@@ -963,11 +994,11 @@ impl LocalBoards {
     /// hand and the review task the flow made for it, as this board holds them now.
     pub(super) fn flow_runs_now(&self) -> BTreeMap<String, v1::TaskFlowRun> {
         let mut runs = BTreeMap::new();
-        for (project, rt) in self
-            .flows
-            .iter()
-            .flat_map(|(p, runs)| runs.values().map(move |rt| (p, rt)))
-        {
+        for (project, rt) in self.flows.iter().flat_map(|(p, runs)| {
+            runs.values()
+                .flat_map(FlowRuns::rows)
+                .map(move |rt| (p, rt))
+        }) {
             let Some(task) = rt.task.as_ref() else {
                 continue;
             };
@@ -1037,9 +1068,9 @@ impl LocalBoards {
         self.flows
             .keys()
             .flat_map(|project| {
-                self.flows_of(project)
+                self.runs_of(project)
                     .into_iter()
-                    .map(move |(kept, rt)| flow_changed(project, &kept, rt.state))
+                    .map(move |(kept, runs)| flow_changed(project, &kept, runs.state()))
             })
             .collect()
     }
@@ -1048,7 +1079,7 @@ impl LocalBoards {
     pub(super) fn flow_ids_over(&self) -> impl Iterator<Item = String> + '_ {
         let runs = self.flows.values().flat_map(|runs| runs.values());
         runs.filter(|rt| !in_force(rt))
-            .map(|rt| super::super::flow_id(&rt.sha256))
+            .map(|rt| super::super::flow_id(&rt.sha256()))
     }
 
     /// ADR-0176: tells the hub, with the teams' and flows' changes, the use of each flow in force (enabled, or paused with its budget
@@ -1073,8 +1104,8 @@ impl LocalBoards {
             .flat_map(|(p, runs)| runs.values().map(move |rt| (p, rt)))
             .filter(|(p, rt)| in_force(rt) && !shared(p))
             .filter_map(|(p, rt)| {
-                let used = agora_mesh::flow_drive::wire_use(&rt.used, now_ms);
-                self.use_told.due(p, rt.sha256, used, now_ms)
+                let used = agora_mesh::flow_drive::wire_use(rt.used(), now_ms);
+                self.use_told.due(p, rt.sha256(), used, now_ms)
             })
             .map(Body::FlowUseChanged)
             .collect();
@@ -1096,8 +1127,8 @@ impl LocalBoards {
             .flat_map(|(p, runs)| runs.values().map(move |rt| (p, rt)))
             .filter(|(p, rt)| in_force(rt) && !shared.contains(*p))
             .map(|(p, rt)| {
-                let used = agora_mesh::flow_drive::wire_use(&rt.used, now_ms);
-                Body::FlowUseChanged(use_told.restated(p, rt.sha256, used, now_ms))
+                let used = agora_mesh::flow_drive::wire_use(rt.used(), now_ms);
+                Body::FlowUseChanged(use_told.restated(p, rt.sha256(), used, now_ms))
             })
             .collect()
     }
@@ -1113,9 +1144,9 @@ impl LocalBoards {
         self.flows
             .keys()
             .flat_map(|project| {
-                self.flows_of(project)
+                self.runs_of(project)
                     .into_iter()
-                    .filter(|(_, rt)| rt.state == FlowState::Enabled)
+                    .filter(|(_, runs)| runs.state() == FlowState::Enabled)
                     .map(move |(kept, _)| (project.clone(), kept.sha256))
             })
             .collect()

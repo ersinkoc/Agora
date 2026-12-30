@@ -1304,7 +1304,7 @@ impl super::MeshServer {
         let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         boards
             .as_ref()
-            .map(|b| b.flows_of(project))
+            .map(|b| b.runs_of(project))
             .unwrap_or_default()
             .into_iter()
             .filter_map(|(kept, _)| agora_protocol::flow::record_parts(&kept.statement)?.1)

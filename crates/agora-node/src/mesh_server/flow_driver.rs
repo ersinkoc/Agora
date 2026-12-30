@@ -360,7 +360,10 @@ impl MeshServer {
                 before.slept(parted_ms, &mesh, &project)
             };
             if let Some(after) = after {
-                if board.write_flow(&self.mesh, &project, after, None).is_err() {
+                if board
+                    .write_flow(&self.mesh, &project, &before, after, None)
+                    .is_err()
+                {
                     crate::log_line!(
                         "flow: {project}: the time asleep counts for a wait (not written)"
                     );
@@ -656,7 +659,7 @@ impl MeshServer {
         };
         run.paused = Some(Pause::Refused);
         if board
-            .write_flow(&self.mesh, project, paused.clone(), None)
+            .write_flow(&self.mesh, project, &before, paused.clone(), None)
             .is_ok()
         {
             cache.missing.remove(&flow);
@@ -705,7 +708,7 @@ impl MeshServer {
                     let run = paused.run.as_mut().filter(|r| r.paused.is_none())?;
                     run.paused = Some(Pause::Refused);
                     board
-                        .write_flow(&self.mesh, project, paused.clone(), None)
+                        .write_flow(&self.mesh, project, &before, paused.clone(), None)
                         .ok()?;
                     self.end_left_check(project, &before, &paused);
                     return Some(Step::Wrote(Vec::new()));
@@ -765,7 +768,7 @@ impl MeshServer {
                 Ok(())
             };
             let change = Some(&mut change as &mut BoardChange<'_>);
-            let written = board.write_flow(&self.mesh, project, before, change);
+            let written = board.write_flow(&self.mesh, project, &before, before.clone(), change);
             return written.ok().map(|()| Step::Wrote(Vec::new()));
         }
         let decision = {
@@ -819,7 +822,7 @@ impl MeshServer {
                 step_id,
             } => {
                 let name = statement.name.as_str();
-                match board.write_flow_review(&self.mesh, project, made, &task, now_ms) {
+                match board.write_flow_review(&self.mesh, project, &before, made, &task, now_ms) {
                     Ok(review) => {
                         crate::log_line!("flow: {project} {name}: task {task} step {step_id}: review task {review} made");
                         Some(Step::Wrote(Vec::new()))
@@ -860,12 +863,20 @@ impl MeshServer {
                         board.write_flow_taken(
                             mesh,
                             project,
+                            &before,
                             rt.clone(),
                             Some(&mut change as &mut BoardChange<'_>),
                             Some(&steps),
                         )
                     }
-                    None => board.write_flow_taken(mesh, project, rt.clone(), None, Some(&steps)),
+                    None => board.write_flow_taken(
+                        mesh,
+                        project,
+                        &before,
+                        rt.clone(),
+                        None,
+                        Some(&steps),
+                    ),
                 };
                 match written {
                     Ok(()) => {
@@ -905,12 +916,12 @@ impl MeshServer {
                         if !refused {
                             return None;
                         }
-                        let mut paused = before;
+                        let mut paused = before.clone();
                         if let Some(run) = paused.run.as_mut() {
                             run.paused = Some(Pause::Refused);
                         }
                         board
-                            .write_flow(mesh, project, paused, None)
+                            .write_flow(mesh, project, &before, paused, None)
                             .ok()
                             .map(|()| Step::Wrote(Vec::new()))
                     }
@@ -979,12 +990,14 @@ impl MeshServer {
                 {
                     return false;
                 }
-                let mut paused = c.before;
+                let mut paused = c.before.clone();
                 let Some(run) = paused.run.as_mut().filter(|r| r.paused.is_none()) else {
                     return false;
                 };
                 run.paused = Some(Pause::Refused);
-                return board.write_flow(&self.mesh, project, paused, None).is_ok();
+                return board
+                    .write_flow(&self.mesh, project, &c.before, paused, None)
+                    .is_ok();
             }
         }
         {
@@ -1007,9 +1020,9 @@ impl MeshServer {
                 c.stood.still(&mesh, project, &c.after)
             };
             if !stands
-                || board.flow_by(project, &sha256).map(|(_, rt)| rt) != Some(c.before)
+                || board.flow_by(project, &sha256).map(|(_, rt)| rt) != Some(c.before.clone())
                 || board
-                    .write_flow_taken(&self.mesh, project, c.after, None, Some(&steps))
+                    .write_flow_taken(&self.mesh, project, &c.before, c.after, None, Some(&steps))
                     .is_err()
             {
                 return false;
@@ -1077,9 +1090,10 @@ impl MeshServer {
             let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
                 continue;
             };
-            let Some((kept, mut rt)) = board.flow_by(project, &a.sha256) else {
+            let Some((kept, before)) = board.flow_by(project, &a.sha256) else {
                 continue;
             };
+            let mut rt = before.clone();
             let pinned = agora_protocol::flow::record_parts(&kept.statement)
                 .is_some_and(|(_, pins)| pins.is_some());
             if pinned {
@@ -1134,7 +1148,8 @@ impl MeshServer {
                 taken: &taken,
                 now_ms: super::now_ms(),
             };
-            if let Err(error) = board.write_flow_taken(&self.mesh, project, rt, None, Some(&steps))
+            if let Err(error) =
+                board.write_flow_taken(&self.mesh, project, &before, rt, None, Some(&steps))
             {
                 // A failed write rolled the run back to CheckSent. Recheck the
                 // same answer against the live run on the next pass.
@@ -1189,10 +1204,10 @@ impl MeshServer {
         ) {
             return None;
         }
-        let mut paused = before;
+        let mut paused = before.clone();
         paused.run.as_mut()?.paused = Some(Pause::Refused);
         board
-            .write_flow(&self.mesh, project, paused, None)
+            .write_flow(&self.mesh, project, &before, paused, None)
             .ok()
             .map(|()| Step::Wrote(Vec::new()))
     }
@@ -1342,12 +1357,14 @@ impl MeshServer {
                 {
                     return false;
                 }
-                let mut paused = g.before;
+                let mut paused = g.before.clone();
                 let Some(run) = paused.run.as_mut() else {
                     return false;
                 };
                 run.paused = Some(Pause::Refused);
-                board.write_flow(&self.mesh, project, paused, None).is_ok()
+                board
+                    .write_flow(&self.mesh, project, &g.before, paused, None)
+                    .is_ok()
             }
         }
     }

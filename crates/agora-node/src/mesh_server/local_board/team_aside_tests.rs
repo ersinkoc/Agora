@@ -341,7 +341,7 @@ fn a_flow_without_its_run_is_set_aside_and_the_other_stays() {
         .unwrap();
         let sha256 = kept.sha256;
         let runs = board.flows.entry("p".into()).or_default();
-        runs.insert(sha256, flows::FlowRuntime::enabled(sha256));
+        runs.insert(sha256, flows::FlowRuns::enabled(sha256));
         let add = TeamChange::FlowAdd {
             flow: kept,
             ended: Vec::new(),

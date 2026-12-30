@@ -1401,7 +1401,7 @@ impl LocalBoards {
             .get(project)
             .into_iter()
             .flat_map(|runs| runs.values())
-            .flat_map(|flow| flow.task.iter().chain(flow.review_task.iter()))
+            .flat_map(flows::FlowRuns::held)
             .map(|id| TaskId::new(id.as_str()))
             .collect()
     }
@@ -1673,7 +1673,8 @@ impl LocalBoards {
         flows
             .into_iter()
             .flat_map(BTreeMap::values)
-            .filter_map(flows::FlowRuntime::said_of_report)
+            .flat_map(flows::FlowRuns::rows)
+            .filter_map(|rt| rt.said_of_report())
             .collect()
     }
 
@@ -3897,7 +3898,7 @@ mod tests {
                 .flows
                 .entry("p".into())
                 .or_default()
-                .insert(sha256, flows::FlowRuntime::enabled(sha256));
+                .insert(sha256, flows::FlowRuns::enabled(sha256));
             board
                 .change_team(&mesh, "p", |t| t.apply(version - 1, &add(version, name)))
                 .unwrap();
@@ -5650,7 +5651,8 @@ mod tests {
                 review_task: Some(ids[1].as_str().to_owned()),
                 stopped: Vec::new(),
                 refused_why: None,
-            },
+            }
+            .into(),
         );
         one_more(&mut board, &mesh);
         let has = |id: &TaskId| mesh.lock().unwrap().has_task(id.as_str());

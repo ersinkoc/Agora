@@ -2,6 +2,7 @@
 //! docs/specs/flows.md.
 use super::*;
 use crate::broker::{AgentInfo, Limits};
+use crate::flow_runs::FlowRuns;
 use agora_protocol::v1::{
     board_edit::Edit, BoardTaskArchive, BoardTaskChange, BoardTaskCreate, BoardTaskFinish,
     BoardTaskReopen, TaskFinishTarget, TaskStage,
@@ -106,6 +107,27 @@ impl Table {
         }
     }
 
+    /// What a board has after the step to `after`: it keeps [`FlowRuns`], which with one card in hand must change nothing of it.
+    fn kept(&self, after: FlowRuntime) -> FlowRuntime {
+        let runs = FlowRuns::from(self.rt.clone());
+        let kept = runs.step(&self.rt, &after).unwrap().rows();
+        assert_eq!(kept, [after]);
+        kept.into_iter().next().unwrap()
+    }
+
+    /// `change` of the runtime, and `same` of what a board keeps, must say one thing.
+    fn both<T>(
+        &mut self,
+        change: impl FnOnce(&mut FlowRuntime) -> T,
+        same: impl FnOnce(&mut FlowRuns),
+    ) -> T {
+        let mut runs = FlowRuns::from(self.rt.clone());
+        same(&mut runs);
+        let out = change(&mut self.rt);
+        assert_eq!(runs.rows(), std::slice::from_ref(&self.rt));
+        out
+    }
+
     fn pass(&mut self) -> bool {
         self.now += 1000;
         let entry = self
@@ -150,20 +172,20 @@ impl Table {
                 }
                 self.did
                     .extend(w.notices.iter().map(|n| format!("told: {}", n.text)));
-                self.rt = w.runtime;
+                self.rt = self.kept(w.runtime);
             }
             Decision::MakeReview { mut made, task, .. } => {
                 let id = self.mesh.flow_create_review("p", &task, self.now).unwrap();
                 self.did.push(format!("made review {}", id.as_str()));
                 made.review_task = Some(id.as_str().into());
-                self.rt = made;
+                self.rt = self.kept(made);
             }
             Decision::Give(g) => {
                 let to = g.candidates[0].agent.clone();
                 if g.reopen {
                     self.reopen(&g.task);
                 }
-                self.rt = g.after;
+                self.rt = self.kept(g.after);
                 match self.mesh.flow_dispatch("p", &to, &g.task, None, None, None) {
                     Ok(_) => self.did.push(format!("gave {} to {}", g.task, to.as_str())),
                     Err(e) => {
@@ -175,7 +197,7 @@ impl Table {
             }
             Decision::Check(c) => {
                 self.did.push(format!("check for {}", c.request.agent_id));
-                self.rt = c.after;
+                self.rt = self.kept(c.after);
             }
         }
         true
@@ -214,8 +236,9 @@ impl Table {
             outcome,
             tail: None,
         };
+        let mut after = self.rt.clone();
         let taken = check_answered(
-            &mut self.rt,
+            &mut after,
             &self.flow,
             &self.statement,
             u64::MAX,
@@ -225,6 +248,7 @@ impl Table {
             self.now,
         );
         assert!(taken.is_some());
+        self.rt = self.kept(after);
     }
 
     fn at(&self) -> String {
@@ -1040,9 +1064,11 @@ impl Table {
 
     /// The owner starts the stopped or paused flow again, as both boards do it.
     fn start_again(&mut self) {
-        let mut rt = FlowRuntime::enabled_again([1; 32], Some(&self.rt));
-        rt.give_again(&self.flow, &self.mesh, "p");
-        self.rt = rt;
+        self.both(
+            |rt| *rt = FlowRuntime::enabled_again([1; 32], Some(rt)),
+            |runs| *runs = FlowRuns::enabled_again([1; 32], Some(runs)),
+        );
+        self.rt.give_again(&self.flow, &self.mesh, "p");
     }
 
     fn says_no(&mut self, by: &str, id: &str) {

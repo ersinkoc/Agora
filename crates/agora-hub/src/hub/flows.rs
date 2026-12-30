@@ -23,12 +23,14 @@
 use agora_core::team::{AgentIdentity, KeptFlow, TeamChange, TeamError};
 use agora_core::{AgentId, NodeId, RunId};
 use agora_mesh::flow_drive::{FlowRuntime, Notice, Reach, StepIn};
+use agora_mesh::flow_runs::FlowRuns;
 use agora_mesh::flow_word::StepWord;
 use agora_protocol::flow::Enables;
 use agora_protocol::v1::{self, command_request::Command as C, CommandRequest, FlowState};
 use agora_protocol::{Error, ErrorCode};
 
 use super::*;
+use crate::board::teams::HubRuns;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -752,10 +754,10 @@ impl Hub {
     /// expired goes as its stop. The machine keeps the set from these alone: the flows that left the team are those it is not told.
     pub(super) fn flows_relay(&self, project: &str) -> Vec<CommandRequest> {
         self.boards
-            .flows(project)
+            .runs_of(project)
             .into_iter()
             .filter_map(|(kept, flow)| {
-                let ended = matches!(flow.run.state, FlowState::Stopped | FlowState::Expired);
+                let ended = matches!(flow.runs.state(), FlowState::Stopped | FlowState::Expired);
                 relay_of(project, &kept, !ended)
             })
             .collect()
@@ -983,7 +985,7 @@ impl Hub {
                 .map_err(|_| invalid("pins"))?;
         }
         // Every flow in force before, and what the statement does to them (ADR-0169 Amendment D, t-11088 b3b).
-        let old = self.boards.flows(project);
+        let old = self.boards.runs_of(project);
         let change = match meaning {
             // A statement under today's domain replaces them all.
             Enables::ReplacesAll => TeamChange::FlowSet { flow: kept.clone() },
@@ -995,7 +997,7 @@ impl Hub {
                     .iter()
                     .filter(|(o, f)| {
                         Enables::Replaces(o.sha256) != meaning
-                            && matches!(f.run.state, FlowState::Stopped | FlowState::Expired)
+                            && matches!(f.runs.state(), FlowState::Stopped | FlowState::Expired)
                     })
                     .map(|(o, _)| o.sha256)
                     .collect();
@@ -1058,31 +1060,42 @@ impl Hub {
                 o.sha256 == kept.sha256
                     && agora_protocol::flow::same_flow(&o.statement, &kept.statement)
             })
-            .map(|(o, f)| (o, f.run.clone()));
-        let mut unconfirmed = None;
-        if let Some((o, f)) = same
+            .map(|(o, f)| (o, f.runs.clone()));
+        let mut unconfirmed = Vec::new();
+        if let Some((o, runs)) = same
             .as_mut()
             .filter(|(o, _)| pins_of(&o.statement) != pins_of(&kept.statement))
         {
-            let goes_on = stored_statement(&o.statement)
-                .is_some_and(|before| self.boards.run_confirmed(project, f, &before, s));
-            if goes_on {
-                if let Some(run) = f.run.as_mut() {
-                    // Its machine ends what ran under the old pins.
+            let before = stored_statement(&o.statement);
+            let goes_on = |rt: &FlowRuntime| {
+                before
+                    .as_ref()
+                    .is_some_and(|before| self.boards.run_confirmed(project, rt, before, s))
+            };
+            let ending: Vec<String> = runs
+                .rows()
+                .into_iter()
+                .filter(|rt| !goes_on(rt))
+                .filter_map(|rt| rt.task)
+                .collect();
+            for task in &ending {
+                unconfirmed.extend(runs.stop_task(task));
+            }
+            // The machine of each run that goes on ends what ran under the old pins.
+            runs.each_run(|rt| {
+                if let Some(run) = rt.run.as_mut() {
                     run.check_ended();
                 }
-            } else if let Some(task) = f.task.clone() {
-                unconfirmed = f.stop_task(&task);
-            }
+            });
         }
-        let mut run = FlowRuntime::enabled_again(kept.sha256, same.as_ref().map(|(_, f)| f));
-        self.boards.give_again(project, &flow, &mut run);
-        self.boards.set_flow(
+        let mut runs = FlowRuns::enabled_again(kept.sha256, same.as_ref().map(|(_, runs)| runs));
+        runs.each_run(|rt| self.boards.give_again(project, &flow, rt));
+        self.boards.set_runs(
             project,
-            Some(crate::board::teams::HubFlow {
-                run,
+            HubRuns {
+                runs,
                 by: user.to_string(),
-            }),
+            },
         );
         // The runs of the flows it replaced (or that ended) are forgotten: the runner never steps a flow out of force.
         let in_force: Vec<[u8; 32]> = after.flows().iter().map(|f| f.sha256).collect();
@@ -1113,21 +1126,24 @@ impl Hub {
             FlowState::Enabled,
             user,
         )));
-        if let Some(ended) = &unconfirmed {
+        for ended in &unconfirmed {
             let why = StepWord::AgentNotConfirmed;
             bodies.extend(run_ended_bodies(project, &kept, user, ended, why, now_ms));
         }
-        let unconfirmed_notices = unconfirmed.as_ref().map(|ended| {
-            agora_mesh::flow_drive::not_confirmed_notices(
-                &self.boards.team(project),
-                s,
-                Reach::Anywhere,
-                &ended.task,
-            )
-        });
-        let (mut owed_guard, to_owe_loaded, prepared_owed) = match unconfirmed_notices.as_deref() {
-            None | Some([]) => (None, Vec::new(), None),
-            Some(ns) => {
+        let unconfirmed_notices: Vec<_> = unconfirmed
+            .iter()
+            .flat_map(|ended| {
+                agora_mesh::flow_drive::not_confirmed_notices(
+                    &self.boards.team(project),
+                    s,
+                    Reach::Anywhere,
+                    &ended.task,
+                )
+            })
+            .collect();
+        let (mut owed_guard, to_owe_loaded, prepared_owed) = match unconfirmed_notices.as_slice() {
+            [] => (None, Vec::new(), None),
+            ns => {
                 if !owed_loaded_before {
                     self.boards.restore(project, checkpoint);
                     return Err(Error::new(ErrorCode::Internal).with("incident_id", "board.store"));
@@ -1193,11 +1209,11 @@ impl Hub {
                 self.owe_notice(s.to_owed(), now_ms, 0);
             }
             self.send_notices(now_ms);
-        } else if let Some(ns) = unconfirmed_notices.filter(|ns| !ns.is_empty()) {
+        } else if !unconfirmed_notices.is_empty() {
             crate::log_line!(
                 "flow: {project}: owed notices could not be persisted; sending from memory"
             );
-            for n in &ns {
+            for n in &unconfirmed_notices {
                 self.notice_or_owe(project, n, now_ms);
             }
         }
@@ -1229,14 +1245,19 @@ impl Hub {
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }
-        let stopping: Vec<(KeptFlow, crate::board::teams::HubFlow)> = match named {
-            Some(sha) => self.boards.flow_by(project, &sha).into_iter().collect(),
-            None => self.boards.flows(project),
-        }
-        .into_iter()
-        // t-15684: one paused at its budget is stopped as an enabled one is, by its name too: it still keeps its label from other flows.
-        .filter(|(_, flow)| matches!(flow.run.state, FlowState::Enabled | FlowState::BudgetSpent))
-        .collect();
+        let stopping: Vec<(KeptFlow, HubRuns)> = self
+            .boards
+            .runs_of(project)
+            .into_iter()
+            .filter(|(kept, _)| named.is_none_or(|sha| kept.sha256 == sha))
+            // t-15684: one paused at its budget is stopped as an enabled one is, by its name too: it still keeps its label from other flows.
+            .filter(|(_, flow)| {
+                matches!(
+                    flow.runs.state(),
+                    FlowState::Enabled | FlowState::BudgetSpent
+                )
+            })
+            .collect();
         let Some((kept, mut flow)) = stopping.last().cloned() else {
             return Err(not_enabled());
         };
@@ -1245,13 +1266,13 @@ impl Hub {
             // t-6653 (ADR-0169 decision 7): one task's run ends; the flow goes on and its next take passes over the task. The machines
             // are not told: today's nodes read a relayed stop as the whole flow's (Amendment A decision 1). A check out for the task
             // is answered into a run that no longer waits for it, so its answer is dropped; a give already carried stays with its agent.
-            let Some(ended) = flow.run.stop_task(&stop.task_id) else {
+            let Some(ended) = flow.runs.stop_task(&stop.task_id) else {
                 return Err(not_enabled());
             };
             let bodies =
                 run_ended_bodies(project, &kept, &flow.by, &ended, StepWord::Stopped, now_ms);
-            let state = flow.run.state;
-            self.boards.set_flow(project, Some(flow));
+            let state = flow.runs.state();
+            self.boards.set_runs(project, flow);
             if let Err(e) = self.store_board(g, project, &key, bodies, (&[], None), now_ms) {
                 self.boards.restore(project, checkpoint);
                 crate::log_line!("flow: shared board {project} not stored: {e:?}");
@@ -1269,8 +1290,8 @@ impl Hub {
         let mut stopped = Vec::with_capacity(stopping.len());
         for (kept, mut flow) in stopping {
             stopped.push(kept.sha256);
-            flow.run.move_to(FlowState::Stopped);
-            self.boards.set_flow(project, Some(flow));
+            flow.runs.move_to(FlowState::Stopped);
+            self.boards.set_runs(project, flow);
             bodies.push(Body::FlowChanged(flow_changed(
                 project,
                 &kept,
@@ -1711,9 +1732,9 @@ impl Hub {
             "the stored board of {project} is behind the log: the hub's event {:?} about it",
             g.view.board_changed.get(project)
         );
-        for (kept, f) in self.boards.flows(project) {
+        for (kept, f) in self.boards.runs_of(project) {
             assert!(
-                f.run.state != FlowState::Enabled
+                f.runs.state() != FlowState::Enabled
                     || Self::logged_in_force(g, project, &kept.sha256),
                 "the log does not show the flow of {project} in force"
             );
@@ -1742,22 +1763,25 @@ impl Hub {
             changed: false,
             told: false,
         };
-        let flows = self.boards.flows(project);
+        let flows = self.boards.runs_of(project);
         if flows.is_empty() {
             return settled;
         }
         for (kept, mut flow) in flows {
             let in_force = Self::logged_in_force(g, project, &kept.sha256);
-            if flow.run.state == FlowState::Enabled
+            if flow.runs.state() == FlowState::Enabled
                 && logged.comparable
                 && (logged.later || !in_force)
             {
-                match flow.run.run.as_mut().filter(|_| in_force) {
-                    Some(run) => {
-                        run.paused
-                            .get_or_insert(agora_core::flow_run::Pause::Inconsistent);
-                    }
-                    None => flow.run.move_to(FlowState::Stopped),
+                if in_force && flow.runs.rows().iter().any(|rt| rt.run.is_some()) {
+                    flow.runs.each_run(|rt| {
+                        if let Some(run) = rt.run.as_mut() {
+                            run.paused
+                                .get_or_insert(agora_core::flow_run::Pause::Inconsistent);
+                        }
+                    });
+                } else {
+                    flow.runs.move_to(FlowState::Stopped);
                 }
                 crate::log_line!(
                     "flow: shared board {project}: the log knows more than the board; the flow waits for the owner"
@@ -1766,11 +1790,11 @@ impl Hub {
                     let notices = self.leader_notices(project, &statement, BEHIND_NOTICE);
                     settled.notices.extend(notices);
                 }
-                self.boards.set_flow(project, Some(flow.clone()));
+                self.boards.set_runs(project, flow.clone());
                 settled.told = true;
             }
-            if in_force && matches!(flow.run.state, FlowState::Stopped | FlowState::Expired) {
-                let state = flow.run.state;
+            if in_force && matches!(flow.runs.state(), FlowState::Stopped | FlowState::Expired) {
+                let state = flow.runs.state();
                 settled
                     .bodies
                     .push(Body::FlowChanged(flow_changed(project, &kept, state, "")));
@@ -1958,9 +1982,11 @@ impl Hub {
                 None => halted.move_to(FlowState::Stopped),
             }
             log.push(format!("flow: {project} {name}: halted here (signature)"));
-            let mut done = self.flow_set(project, &before, halted, Vec::new());
-            done.notices = self.leader_notices(project, &statement, UNVOUCHED_NOTICE);
-            Some(crate::board::teams::Stepped::Wrote(Box::new(done)))
+            self.flow_set(project, &before, halted, Vec::new())
+                .map(|mut done| {
+                    done.notices = self.leader_notices(project, &statement, UNVOUCHED_NOTICE);
+                    crate::board::teams::Stepped::Wrote(Box::new(done))
+                })
         } else if !g.view.review_projects.contains(project)
             && before.run.run.as_ref().is_some_and(|r| {
                 r.paused.is_none()
@@ -1978,8 +2004,8 @@ impl Hub {
             log.push(format!(
                 "flow: {project} {name}: halted here (Review is off)"
             ));
-            let done = self.flow_set(project, &before, halted, Vec::new());
-            Some(crate::board::teams::Stepped::Wrote(Box::new(done)))
+            self.flow_set(project, &before, halted, Vec::new())
+                .map(|done| crate::board::teams::Stepped::Wrote(Box::new(done)))
         } else {
             let team = self.boards.team(project);
             let held_elsewhere = self.boards.held_by_other_flows(project, &kept.sha256);
@@ -2235,7 +2261,7 @@ impl Hub {
             let mut paused = before.run.clone();
             paused.run.as_mut().filter(|r| r.paused.is_none())?.paused =
                 Some(agora_core::flow_run::Pause::Refused);
-            return Some((self.flow_set(project, before, paused, Vec::new()), None));
+            return Some((self.flow_set(project, before, paused, Vec::new())?, None));
         };
         if !self.runs_flow_there(&node, project, &before.run.sha256) {
             self.waits(project, name, &task, "check", "machine");
@@ -2258,34 +2284,31 @@ impl Hub {
             wait: std::time::Duration::from_secs(limit) + CHECK_MARGIN,
         };
         Some((
-            self.flow_set(project, before, check.after, check.taken),
+            self.flow_set(project, before, check.after, check.taken)?,
             Some(out),
         ))
     }
 
-    /// Sets `run` as `project`'s flow (enabled by `before`'s person), as a step that made no card change and took `taken`.
+    /// Takes the step from `before` to `run` of `project`'s flow, one that made no card change and took `taken`; `None`, with nothing changed,
+    /// when the run is `before` no longer.
     fn flow_set(
         &self,
         project: &str,
         before: &crate::board::teams::HubFlow,
         run: FlowRuntime,
         taken: Vec<agora_mesh::flow_drive::Taken>,
-    ) -> crate::board::teams::FlowStepped {
-        self.boards.set_flow(
-            project,
-            Some(crate::board::teams::HubFlow {
-                run: run.clone(),
-                by: before.by.clone(),
-            }),
-        );
-        crate::board::teams::FlowStepped {
+    ) -> Option<crate::board::teams::FlowStepped> {
+        if !self.boards.step_flow(project, &before.run, &run) {
+            return None;
+        }
+        Some(crate::board::teams::FlowStepped {
             events: Vec::new(),
             run,
             notices: Vec::new(),
             taken,
             // A check is its own step: no message step rides with it.
             to_person: Vec::new(),
-        }
+        })
     }
 
     /// S3d-4b: routes the check stored as sent; one that cannot leave is lost at once (the run pauses, never sent again by itself).
@@ -2573,7 +2596,10 @@ impl Hub {
         }
         let name = statement.name.as_str();
         let checkpoint = self.boards.checkpoint(project);
-        let done = self.flow_set(project, &before, run, taken);
+        let Some(done) = self.flow_set(project, &before, run, taken) else {
+            keep(self);
+            return;
+        };
         let bodies = flow_step_bodies(project, name, &before.by, &done.taken, now_ms);
         match self.store_board(&mut g, project, &key, bodies, (&[], None), now_ms) {
             Ok(()) => {
@@ -3068,7 +3094,7 @@ impl Hub {
         paused.run.as_mut().filter(|r| r.paused.is_none())?.paused =
             Some(agora_core::flow_run::Pause::Refused);
         crate::log_line!("flow: {project} {name}: a pinned flow waits at {what} for the owner");
-        Some(self.flow_set(project, before, paused, Vec::new()))
+        self.flow_set(project, before, paused, Vec::new())
     }
 
     /// ADR-0185 steps 08 and 09b: whether the owner's pins still hold, for a give and a check alike: the statement has not expired, the
@@ -3576,7 +3602,9 @@ impl Hub {
                 format!(", policy {why}")
             }
         );
-        self.boards.set_flow(project, Some(flow));
+        if !self.boards.step_flow(project, before, &flow.run) {
+            return;
+        }
         if let Err(e) = self.store_board(&mut g, project, &key, Vec::new(), (&[], None), now_ms) {
             self.boards.restore(project, checkpoint);
             crate::log_line!("flow: shared board {project} not stored: {e:?}");
@@ -3610,6 +3638,7 @@ impl Hub {
                 && (flow.run.task.as_deref() == Some(task) || review)
                 && flow.run.given_agent.as_deref() == Some(agent)
         })?;
+        let before = flow.run.clone();
         let read = self.flow_read(project, &kept)?;
         flow.run.run.as_ref().filter(|r| r.paused.is_none())?;
         let gave = self.gave_from(project, agent, &flow.run);
@@ -3633,8 +3662,9 @@ impl Hub {
         if paused {
             flow.run.run.as_mut()?.paused = Some(agora_core::flow_run::Pause::Refused);
         }
-        self.boards.set_flow(project, Some(flow));
-        Some((kept.sha256, paused))
+        self.boards
+            .step_flow(project, &before, &flow.run)
+            .then_some((kept.sha256, paused))
     }
 
     /// The last give of the flow of `run`, when it went to `agent` and `run` waits for its card, at whichever wait ([`just_gave`]). `None`
@@ -3895,13 +3925,10 @@ impl Hub {
         if let (Some(run), Some(revision)) = (run.run.as_mut(), claim_revision) {
             run.record_claim_revision(revision);
         }
-        self.boards.set_flow(
-            project,
-            Some(crate::board::teams::HubFlow {
-                run,
-                by: flow.by.clone(),
-            }),
-        );
+        // The very run the give left from: the claim was let through on it ([`Self::flow_claim_holds`]), under the same lock.
+        if !self.boards.step_flow(project, &bound.before, &run) {
+            return Vec::new();
+        }
         let mut bodies = flow_step_bodies(project, &name, &flow.by, &bound.taken, now_ms);
         if let Some(review) = closed {
             bodies.push(super::task_history::history(

@@ -68,14 +68,14 @@ pub(super) const OF_REPORTS: Beside = Beside {
 impl Beside {
     /// What the file holds for `flows` now: an entry for each run there is a word of.
     fn of(&self, flows: &BTreeMap<String, ProjectFlows>) -> Reasons {
-        let runs = || flows.values().flat_map(BTreeMap::values);
-        if !runs().any(|rt| (self.said)(rt).is_some()) {
-            return Reasons::new();
-        }
-        runs()
-            .zip(flows::store(flows))
-            .filter_map(|(rt, stored)| Some(((self.said)(rt)?, digest(&stored)?)))
-            .map(|(said, digest)| (digest, said))
+        flows
+            .iter()
+            .flat_map(|(project, runs)| runs.values().map(move |runs| (project, runs)))
+            .flat_map(|(project, runs)| runs.rows().into_iter().map(move |rt| (project, rt)))
+            .filter_map(|(project, rt)| {
+                let said = (self.said)(&rt)?;
+                Some((digest(&flows::store_one(project, &rt))?, said))
+            })
             .collect()
     }
 
@@ -96,11 +96,14 @@ impl Beside {
         if held.is_empty() {
             return Some(held);
         }
-        let stored = flows::store(flows);
-        let runs = flows.values_mut().flat_map(BTreeMap::values_mut);
-        for (rt, stored) in runs.zip(stored) {
-            if let Some(said) = digest(&stored).and_then(|d| held.get(&d)) {
-                (self.read)(rt, said);
+        for (project, runs) in flows.iter_mut() {
+            for runs in runs.values_mut() {
+                runs.each_run(|rt| {
+                    let said = digest(&flows::store_one(project, rt)).and_then(|d| held.get(&d));
+                    if let Some(said) = said {
+                        (self.read)(rt, said);
+                    }
+                });
             }
         }
         Some(held)
