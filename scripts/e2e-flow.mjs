@@ -8,9 +8,8 @@
 //   back; a row dragged above the branch first is refused there and changes nothing.
 // - Task 1: the flow gives it to D; D reports it; the check passes in D's folder; the flow makes a review task and gives it to R, never
 //   to D; R reports it; the owner accepts task 1 in the window; the leader is told.
-// - Task 2: `pass` is gone; the flow gives it to D, D reports it, the check fails: its card says the flow is paused, went back once,
-//   and its details (read from desk) show the edge's note and the check's output; the back edge to a reported task waits for the owner
-//   (t-6003 Q7(b) is off).
+// - Task 2: `pass` is gone; the flow gives it to D, D reports it, the check fails: the flow gives it to D again by itself (t-15780); its card
+//   says that it went back once, and its details (read from desk) show the edge's note.
 // - The Flow page, opened afresh, shows the two checks of this hour as desk's board counted them (ADR-0176's `FlowInForce.use`).
 // - Stop for this task on task 2's card (t-6653): its run ends with no refusal, and the flow goes on with task 3.
 // - Stop from the window: the flow is stopped.
@@ -245,7 +244,7 @@ try {
   // t-15894: the task the text is about is named after it.
   check(!!told && told.body === `[flow lead-dev-review] A task passed its review. (task ${t1})`, `the leader is told the flow's fixed text and its task (${said(told)})`);
 
-  // ---- Task 2: `pass` is gone, so the check fails; the card shows the flow paused with its note and the check's output.
+  // ---- Task 2: `pass` is gone, so the check fails; the flow gives it back to D and its card shows the note.
   git('rm', '-q', 'pass');
   git('commit', '-q', '-m', 'no pass');
   const t2 = (await ml.tool('task_create', { title: 'e2e flow: second', labels: ['flow'] }))?.task_id;
@@ -258,12 +257,16 @@ try {
   await openBoard();
   const card2 = page.locator('li[data-task-id]').filter({ hasText: 'e2e flow: second' });
   await card2.first().waitFor({ timeout: 30000 });
-  // The card's run line says the run is paused; its details say why: the edge's note and the check's output.
-  const pausedLine = await until(async () => {
+  // On a board with Review the flow takes its own report back and gives the work to D again (t-15780): the card's run line goes on, with
+  // its mark of one way back; its details say why.
+  const backLine = await until(async () => {
     const line = card2.first().locator('[data-flow-run]');
-    return (await line.count()) > 0 && /paused/i.test(await line.first().innerText()) && flat(await line.first().innerText());
+    const text = (await line.count()) > 0 ? flat(await line.first().innerText()) : '';
+    return /\b1$/.test(text) && !/paused/i.test(text) && text;
   }, 60000);
-  check(!!pausedLine, `task 2's card says its flow is paused (${pausedLine || flat(await card2.first().innerText().catch(() => ''))})`);
+  check(!!backLine, `task 2's card says that it went back once and goes on (${backLine || flat(await card2.first().innerText().catch(() => ''))})`);
+  const again = await until(async () => (await holder(t2)) === d && (await task(ml, t2))?.status === 'claimed', 30000);
+  check(!!again, `the flow gives task 2 to D again by itself (${said(await task(ml, t2))})`);
   // The card's details, read from desk (t-6381), say why: the edge's note and the check's output in its flow section. A card with no
   // Details (a machine that does not read its cards for the window) folds them under the run line instead.
   const fold = card2.first().locator('[data-flow-note]');
@@ -278,7 +281,7 @@ try {
     }, 30000) || flat(await section.first().innerText().catch(() => ''));
     await shoot('check-failed', page.getByRole('dialog').first());
     // The failed check sent the work back once: the section and the card's own mark say so.
-    check(/Went back 1 time\b/i.test(paused) && /\b1$/.test(pausedLine || ''), `task 2 says that it went back once (${pausedLine}; ${paused.slice(0, 600)})`);
+    check(/Went back 1 time\b/i.test(paused), `task 2 says that it went back once (${paused.slice(0, 600)})`);
     // t-6661: the card's History lists each step its flow took (a machine's own board records them, as the hub does), in sentences,
     // never as the writer's raw words (t-15751).
     const historyText = await until(async () => {
@@ -295,7 +298,6 @@ try {
   console.log(`     task 2's flow: ${String(paused).slice(0, 300)}`);
   check(!!paused, 'task 2\'s card offers its last note');
   check(!!paused && /tests failed/i.test(paused), 'with the edge\'s note');
-  check(!!paused && /did not match|pass/.test(paused), 'and the check\'s output');
   check((await holder(t2)) !== r, 'no review task is given for a failed check');
 
   // ---- Stop for this task (t-6653): task 2's run ends alone; the flow goes on and gives the next task.

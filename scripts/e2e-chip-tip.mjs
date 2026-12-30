@@ -9,8 +9,8 @@
 //   E2E_ENGINE=webkit PW_DIR=… node scripts/e2e-chip-tip.mjs
 //   AGORA_SCREENSHOTS=<dir> PW_DIR=… node scripts/e2e-chip-tip.mjs   # also writes chip-tip-{dark,light,classic,high-contrast}.png, chip-tip-unread-{hover,focus}-<look>.png
 //                                                                   # and chip-tip-phone-{dark,light}.png
-// On the phone (the demo window at 390 × 844, #/agent/a9), the top bar's Runs-inside chip is its icon alone (f75df8a47): a tap on it
-// shows its words, inside the screen on both sides and clear of Next.
+// On the phone (the demo window at 390 × 844, #/agent/a9), the Runs-inside chip stands in ⋯, About this agent (t-16001): a tap on it
+// shows its words, inside the screen on both sides.
 //
 // Builds the in-memory page beside the demo window once (t-16283).
 import { createRequire } from 'node:module';
@@ -217,7 +217,7 @@ try {
     check((await sheet.count()) === 0, 'touch, 390 px: the next Esc closes the agent sheet');
     await ctx.close();
   }
-  // The phone's agent screen: the top bar's Runs-inside chip is its icon alone, so a tap is how its words are read there.
+  // The phone's agent screen: the Runs-inside chip stands in ⋯, About this agent (t-16001); a tap there reads its words too.
   for (const scheme of ['dark', 'light']) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     const page = await ctx.newPage();
@@ -225,25 +225,21 @@ try {
     // following the sample agent link, without a hub or a second app server.
     await page.addInitScript(() => history.replaceState({ demoPage: '#/agent/a9' }, ''));
     await page.goto(`${appBase}#/demo`);
-    await page.waitForSelector('.phone__top [data-runs-inside]', { timeout: 60000 });
+    await page.locator('.phone__top button[aria-label^="Actions for"]').click({ timeout: 60000 });
+    await page.locator('[role=menuitem][data-label="About this agent"]').click();
+    const about = page.locator('[data-agent-about]');
+    await about.waitFor();
     await page.evaluate(() => document.fonts.ready);
-    const chip = page.locator('.phone__top [data-runs-inside]');
+    const chip = about.locator('[data-runs-inside]');
     const text = await chip.getAttribute('data-tip');
     await chip.tap();
     await settle(page);
     const b = await bubble(page);
-    const clear = await page.evaluate(() => {
-      const t = document.querySelector('[data-tip-bubble]')?.getBoundingClientRect();
-      const n = document.querySelector('.phone__top .phone-next')?.getBoundingClientRect();
-      if (!t) return false;
-      if (!n) return 'no Next';
-      return t.right <= n.left || t.left >= n.right || t.bottom <= n.top || t.top >= n.bottom;
-    });
-    check(!!b && b.text === text && b.drawn && b.inside && clear === true, `phone ${scheme}, 390 px, #/agent/a9: a tap on the top bar's Runs-inside chip shows "${text}" inside the screen, clear of Next (${JSON.stringify({ ...b, clear })})`);
-    if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, `chip-tip-phone-${scheme}.png`), clip: { x: 0, y: 0, width: 390, height: 200 } }); }
-    await page.touchscreen.tap(195, 600);
+    check(!!b && b.text === text && b.drawn && b.inside, `phone ${scheme}, 390 px, #/agent/a9: a tap on the Runs-inside chip in About this agent shows "${text}" inside the screen (${JSON.stringify(b)})`);
+    if (shots) { mkdirSync(shots, { recursive: true }); await page.screenshot({ path: join(shots, `chip-tip-phone-${scheme}.png`) }); }
+    await about.locator('h2').first().tap();
     await settle(page);
-    check(!(await bubble(page)), `phone ${scheme}: a tap elsewhere closes it`);
+    check(!(await bubble(page)) && (await about.count()) === 1, `phone ${scheme}: a tap elsewhere in About this agent closes it`);
     await ctx.close();
   }
   // Forced colours (Chromium can emulate them): the bubble keeps a visible edge.

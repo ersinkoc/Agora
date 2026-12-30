@@ -101,20 +101,33 @@ try {
     }
   };
   await capture('multiple-machines');
-  await page.evaluate(id => { window.location.hash = `#/agent/${encodeURIComponent(id)}`; }, first);
+  // The agent's own page: its address with Copy stands in ⋯, About this agent (t-16001).
+  const openAbout = async (id) => {
+    await page.evaluate(to => { window.location.hash = `#/agent/${encodeURIComponent(to)}`; }, id);
+    await page.locator('.focus-agent-head button[aria-label^="Actions for"]').click();
+    await page.locator('[role=menuitem][data-label="About this agent"]').click();
+    await page.locator('[data-agent-about]').getByText(id, { exact: true }).first().waitFor();
+  };
+  const closeAbout = async () => {
+    await page.keyboard.press('Escape');
+    await page.locator('[data-agent-about]').waitFor({ state: 'detached' });
+  };
+  await openAbout(first);
   await page.getByRole('button', { name: `Copy agent address ${first}`, exact: true }).click();
   await page.waitForFunction(label => [...document.querySelectorAll('button')].some(button => button.getAttribute('aria-label') === label && button.textContent === 'Copied'), `Copy agent address ${first}`);
-  await page.evaluate(id => { window.location.hash = `#/agent/${encodeURIComponent(id)}`; }, second);
+  await closeAbout();
+  await openAbout(second);
   const nextCopy = page.getByRole('button', { name: `Copy agent address ${second}`, exact: true });
   await nextCopy.waitFor();
   check(await nextCopy.innerText() === 'Copy', 'switching focused agents clears the previous address copy status');
-  // Clipboard refusal must still leave the selectable address and useful instructions: the agent's own page says so beside it. The
+  await closeAbout();
+  // Clipboard refusal must still leave the selectable address and useful instructions: About this agent says so beside it. The
   // browser refuses both ways the window copies: the clipboard API and the copy command it falls back to (t-5567).
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('test refusal'); } } });
     document.execCommand = () => false;
   });
-  await page.evaluate(id => { window.location.hash = `#/agent/${encodeURIComponent(id)}`; }, first);
+  await openAbout(first);
   await page.getByRole('button', { name: `Copy agent address ${first}`, exact: true }).click();
   await page.getByText('Copy failed. Select the address and copy it manually.', { exact: true }).waitFor();
   check(true, 'clipboard refusal retains a selectable address and manual-copy instructions');

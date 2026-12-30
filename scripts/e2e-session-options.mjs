@@ -114,9 +114,17 @@ try {
 
   // 5. Context (never money), then notices: empty, failed, exited. No key, no home folder.
   await say('usage');
-  await page.getByText(/Context \S+%/).first().waitFor({ timeout: 15000 }).catch(() => {});
-  const bar = await page.locator('main').innerText();
-  check(/Context \S+%/.test(bar), `the context fill is shown: ${(bar.match(/Context \S+%/) ?? [''])[0]}`);
+  // The head's usage ring says it, and its dialog in full (t-16001).
+  const usage = page.locator('[data-head-usage][title^="Context "]');
+  await usage.waitFor({ timeout: 15000 }).catch(() => {});
+  const ring = (await usage.count()) ? `${await usage.getAttribute('title')} · ${await usage.innerText()}` : '';
+  check(/^Context \S+% · \S+%$/.test(ring), `the context fill is shown: ${ring}`);
+  if (ring) await usage.click();
+  const details = ring ? await page.getByRole('dialog').innerText() : '';
+  check(/Context .+ of .+ \(\d+%\)/.test(details), 'and its dialog says how much of how much');
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  const bar = `${await page.locator('main').innerText()} ${ring} ${details}`;
   check(!/reported by the agent|\$\d|USD/.test(bar), 'and no money is');
   await say('silent-loud');
   await page.getByText(/ended its turn without saying anything/).waitFor({ timeout: 15000 }).catch(() => {});

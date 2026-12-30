@@ -7,7 +7,7 @@
 //
 // Needs sh and python3 (Linux or macOS). Uses a throw-away folder; changes nothing else.
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,38 +23,30 @@ async function until(what, ok, ms = 15000) {
   }
 }
 
-// The agent: it says which model it runs on (one usage line in the node's HOME, so its pane shows the model chip), then becomes the probe.
+// The agent is the probe, started with an option that skips questions: its head shows "Acts freely", which has a tooltip.
 const own = mkdtempSync(join(tmpdir(), 'agt-te-'));
 const log = join(own, 'esc.log'), ctl = join(own, 'esc.ctl');
-mkdirSync(join(own, 'logs/p'), { recursive: true });
-const agent = `printf '{"type":"assistant","id":"m1","cwd":"%s","model":"model-one","in":10,"out":1}\\n' "$PWD" > "${own}/logs/p/$2.jsonl"; exec python3 "${probePy}" "${log}" --ctl "${ctl}"`;
+const agent = `exec python3 "${probePy}" "${log}" --ctl "${ctl}"`;
 const manifest = `kind = "escprobe"
 display_name = "Esc probe"
 version = "1"
 min_engine = 50
 [process]
 launch = ${JSON.stringify(['sh', '-c', agent, 'escprobe'])}
+[[launch.option]]
+id = "skip-permissions"
+label = "option-skip-permissions"
+args = ["--yes"]
+skips_permissions = true
 [session]
 id_args = ["--session-id", "{session_id}"]
-[usage]
-source = "file"
-[usage.file]
-glob = "{home}/logs/*/*.jsonl"
-format = "jsonl"
-select = { path = "type", equals = "assistant" }
-cwd = "cwd"
-model = "model"
-input = "in"
-output = "out"
-dedupe = "id"
-mode = "delta"
 `;
 
 let stack;
 try {
   stack = await startStack({ viewport: { width: 1280, height: 800 }, nodeEnv: { HOME: own }, manifests: { 'escprobe.toml': manifest } });
   const { page, run, proj, origin } = stack;
-  const id = run(['agent', 'start', 'escprobe', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  const id = run(['agent', 'start', 'escprobe', '--cwd', proj, '--option', 'skip-permissions']).match(/agent-\d+/)?.[0];
   await page.goto(`${origin}/#/agent/laptop%2F${id}`);
   const keys = page.locator('.xterm-helper-textarea').first();
   await keys.waitFor({ state: 'attached', timeout: 20000 });
@@ -62,7 +54,7 @@ try {
   const input = () => lines().filter((l) => l.hex).map((l) => l.hex).join('');
   await until('the probe to start', () => lines().some((l) => l.event === 'ready'));
 
-  const chip = page.locator('[data-model-chip][data-tip]:visible').first();
+  const chip = page.locator('[data-agent-info] [data-no-ask=started]:visible').first();
   await chip.waitFor({ timeout: 30000 });
   const bubble = page.locator('[data-tip-bubble]');
   const focusedTerminal = () => page.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea') ?? false);

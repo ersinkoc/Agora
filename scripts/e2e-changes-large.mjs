@@ -36,9 +36,10 @@ try {
   const fleetTab = page.locator('main [role=tab]').filter({ hasText: /^\s*Fleet\s*$/ });
   await fleetTab.first().waitFor({ timeout: 5000 }).catch(() => {});
   if (await fleetTab.count()) await fleetTab.first().locator('button').click();
-  const chip = page.getByRole('button', { name: /^8 files changed$/ }).first();
+  // The count stands on the head's Changes button (t-16001).
+  const chip = page.locator('main [data-pane-view=changes]').filter({ hasText: '8 files changed' }).first();
   await chip.waitFor({ timeout: 40_000 });
-  check(true, 'the chip counts all 8 changed files');
+  check(true, 'the Changes button counts all 8 changed files');
   await chip.click();
   const list = page.getByRole('listbox', { name: 'Changed files' });
   await list.waitFor();

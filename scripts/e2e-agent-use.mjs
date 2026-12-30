@@ -115,7 +115,9 @@ try {
       }
     }
     await page.keyboard.press('Escape');
-    check(await pop.count() === 0 && await fig.evaluate((el) => el === document.activeElement), 'Escape closes it and focus is back on the figure');
+    // The dialog gives the focus back a moment after the key (up to 64 ms measured).
+    const back = await page.waitForFunction(() => !document.querySelector('[data-agent-use-breakdown]') && document.activeElement?.hasAttribute('data-agent-use-figure'), null, { timeout: 2000 }).then(() => true, () => false);
+    check(back && await fig.evaluate((el) => el === document.activeElement), 'Escape closes it and focus is back on the figure');
     await page.keyboard.press('Enter');
     await pop.waitFor({ state: 'visible', timeout: 5000 });
     await page.keyboard.press('Tab');

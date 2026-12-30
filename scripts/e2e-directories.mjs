@@ -54,11 +54,18 @@ try {
   await launchSelected();
   await page.waitForSelector('form textarea');
   await page.goto(`${origin}/#/`);
-  // A "Shared" chip whose title explains it.
-  await page.getByTitle('Shared folder · changes belong to the workspace', { exact: true }).first().waitFor();
+  // About this agent, in the pane's ⋯, says so (t-16001).
+  const saysShared = async () => {
+    await page.locator('main [data-pane-menu] button[aria-haspopup=menu]').first().click();
+    await page.locator('[role=menuitem][data-label="About this agent"]').click();
+    await page.locator('[data-agent-about]').getByText('Shared folder · changes belong to the workspace', { exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-agent-about]').waitFor({ state: 'detached' });
+  };
+  await saysShared();
   check(true, 'two independent sessions in one folder are marked as sharing files');
   await page.reload();
-  await page.getByTitle('Shared folder · changes belong to the workspace', { exact: true }).first().waitFor();
+  await saysShared();
   check(true, 'workspace/session binding survives a browser reload');
   await screenshots('shared-sessions');
 
