@@ -1,0 +1,1 @@
+- **Machines away from home come back sooner after an update.** When your Agora restarts, a machine that is not on its network no longer waits up to half a minute on addresses it cannot reach from there; it goes on to the one that works.

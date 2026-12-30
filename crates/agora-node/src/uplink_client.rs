@@ -206,6 +206,59 @@ pub const REDIAL_SLOW_MAX: Duration = Duration::from_secs(30);
 /// A connection the hub accepted that lasted this long was healthy, and the next loss starts the schedule over. One that ended
 /// sooner (a hub that accepts and drops at once) keeps it going, so such a hub is not dialled every [`REDIAL_MIN`].
 const REDIAL_STEADY: Duration = Duration::from_secs(2);
+/// t-17817: how a round goes over the addresses of a hub on another machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Pace {
+    /// How many addresses may be connecting at once.
+    open: usize,
+    /// How long an address is alone before the next one starts too (at once when it failed).
+    head_start: Duration,
+    /// When an address that has not connected (name lookup and TCP) is given up.
+    limit: Duration,
+}
+
+impl Pace {
+    /// One address after the other, each with all the time a dial has: a round over one address, and every round once the hub has been
+    /// away for [`REDIAL_FAST_FOR`], so an absent hub is dialled no more often than ever.
+    const ONE_BY_ONE: Self = Self {
+        open: 1,
+        head_start: SILENCE_DEADLINE,
+        limit: SILENCE_DEADLINE,
+    };
+    /// While a hub that went away is probably restarting. Its record may name addresses this machine cannot reach (the hub's LAN, seen
+    /// from elsewhere): one after the other, each held the round for up to 25 s, and the address that works was not tried meanwhile.
+    const SIDE_BY_SIDE: Self = Self {
+        open: 3,
+        head_start: Duration::from_secs(1),
+        limit: Duration::from_secs(3),
+    };
+    /// Every third round, for a network on which a connection takes longer than that.
+    const SIDE_BY_SIDE_LONG: Self = Self {
+        limit: Duration::from_secs(10),
+        ..Self::SIDE_BY_SIDE
+    };
+
+    /// The pace of a round over so many addresses: one address has nothing to hurry for.
+    fn over(self, addresses: usize) -> Self {
+        if addresses > 1 {
+            self
+        } else {
+            Self::ONE_BY_ONE
+        }
+    }
+
+    /// The pace after `failed` dials in a row, with the hub `away` for so long.
+    fn of(failed: u32, away: Duration) -> Self {
+        if away >= REDIAL_FAST_FOR {
+            Self::ONE_BY_ONE
+        } else if failed > 0 && failed.is_multiple_of(3) {
+            Self::SIDE_BY_SIDE_LONG
+        } else {
+            Self::SIDE_BY_SIDE
+        }
+    }
+}
+
 /// How soon the note of a link that is up is written again when the disk did not take it.
 const NOTE_AGAIN: Duration = Duration::from_secs(5);
 /// How often a wait between dials looks whether the node stops or the machine slept.
@@ -256,6 +309,14 @@ impl Redial {
         let wait = redial_wait(self.attempt, away, jitter);
         self.attempt = self.attempt.saturating_add(1);
         wait
+    }
+
+    /// How the dial that starts `now` goes over the hub's addresses.
+    fn pace(&self, now: std::time::Instant) -> Pace {
+        let away = self
+            .away_since
+            .map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
+        Pace::of(self.attempt, away)
     }
 }
 
@@ -1362,7 +1423,16 @@ pub async fn run_once(
     stop: &AtomicBool,
 ) -> Result<(), LinkError> {
     let offers = offers_for(link.state_dir.as_deref(), link.holder_confined.as_deref());
-    run_once_noting(link, sink, stop, &AtomicBool::new(false), offers, None).await
+    run_once_noting(
+        link,
+        sink,
+        stop,
+        &AtomicBool::new(false),
+        offers,
+        None,
+        Pace::ONE_BY_ONE,
+    )
+    .await
 }
 
 /// [`run_once`], and sets `accepted` once the hub has taken this connection (its `ResumeOk` arrived).
@@ -1373,6 +1443,7 @@ async fn run_once_noting(
     accepted: &AtomicBool,
     offers: PolicyOffers,
     connected_url: Option<&std::sync::Mutex<Option<String>>>,
+    pace: Pace,
 ) -> Result<(), LinkError> {
     // ADR-0086 step 2: the link's own address first, then the addresses of the hub record this node keeps; the first that answers
     // with the pinned CA's certificate for its name is used. A node without a record dials as before.
@@ -1398,14 +1469,20 @@ async fn run_once_noting(
     }
     // t-4638: when every address is on this machine (a node beside its hub: the link's `localhost` and the record's host name), they
     // are dialled together and the first to answer is used. One after the other, each refused address cost a `LOOPBACK_ATTEMPT` of
-    // every redial on Windows. Another machine's addresses keep the order, one at a time.
-    let together = urls.len() > 1 && all_on_this_machine(&urls).await;
+    // every redial on Windows. Another machine's addresses keep the order, each with a head start (`pace`).
+    let pace = pace.over(urls.len());
+    // The names are looked up for this, which may hang away from home as a connection does: then they are not this machine's.
+    let together = urls.len() > 1
+        && tokio::time::timeout(pace.limit, all_on_this_machine(&urls))
+            .await
+            .unwrap_or(false);
     dial_round(
         &urls,
-        together,
+        (together, pace),
         accepted,
         async |urls: &[String]| dial_first(link, urls).await,
-        async |url: &str| dial_hub(link, url).await,
+        |url: String| async move { connect_hub(&url).await },
+        async |url: &str, tcp: TcpStream| secure_in_time(link, url, tcp).await,
         async |url: &str, stream: Dialled| {
             if let Some(mut pending) = connected_url.and_then(|url| url.lock().ok()) {
                 *pending = Some(url.to_string());
@@ -1439,41 +1516,90 @@ async fn jobs_decided_within(decided: impl Fn() -> bool, limit: Duration) -> boo
 /// answers is talked to; if that ends before the hub accepted this node, the round goes on one address after the other, in order,
 /// without the one already tried (t-4638, agent-204's review: a standby on this machine that answers first and refuses must not keep
 /// the round from the hub that follows). Only the link's own address, refused as it would have been when dialled first, ends the round.
-async fn dial_round<D>(
+///
+/// The addresses start in their order, each with a head start (`pace`), and only their TCP connections run side by side (t-17817). The
+/// first that connects is secured (TLS, the pinned CA and the name) and only then talked to: by then the others are closed, and nothing
+/// was said to them. An answer that does not count (another CA, a hub behind the one this node follows, a refusal that overtook an
+/// address before it in the order) leaves the round to the addresses not judged yet.
+async fn dial_round<T: Send + 'static, D, F>(
     urls: &[String],
-    together: bool,
+    (together, pace): (bool, Pace),
     accepted: &AtomicBool,
     race: impl AsyncFnOnce(&[String]) -> Result<(usize, D), LinkError>,
-    dial: impl AsyncFn(&str) -> Result<D, LinkError>,
+    connect: impl Fn(String) -> F,
+    secure: impl AsyncFn(&str, T) -> Result<D, LinkError>,
     talk: impl AsyncFn(&str, D) -> Result<(), LinkError>,
-) -> Result<(), LinkError> {
+) -> Result<(), LinkError>
+where
+    F: std::future::Future<Output = Result<T, LinkError>> + Send + 'static,
+{
     let mut last = None;
-    let mut tried = None;
+    // The addresses not judged yet, in their order; those connecting now are in `opening`.
+    let mut left: std::collections::BTreeSet<usize> = (0..urls.len()).collect();
     if together {
         let (at, stream) = race(urls).await?;
         match talk(&urls[at], stream).await {
             Err(e) if !accepted.load(Ordering::Acquire) && (at != 0 || goes_on(&e)) => {
                 last = Some(e);
-                tried = Some(at);
+                left.remove(&at);
             }
             other => return other,
         }
     }
-    for (at, url) in urls.iter().enumerate() {
-        if tried == Some(at) {
-            continue;
+    let mut opening = std::collections::BTreeMap::new();
+    let mut dials = tokio::task::JoinSet::new();
+    let mut next_at = tokio::time::Instant::now();
+    loop {
+        if opening.len() < pace.open && tokio::time::Instant::now() >= next_at {
+            if let Some(at) = left.pop_first() {
+                let dial = connect(urls[at].clone());
+                let task = dials.spawn(async move {
+                    let r = tokio::time::timeout(pace.limit, dial).await;
+                    (at, r.unwrap_or(Err(LinkError::Silent)))
+                });
+                opening.insert(at, task.id());
+                next_at = tokio::time::Instant::now() + pace.head_start;
+            }
         }
-        let stream = match dial(url).await {
+        let another = !left.is_empty() && opening.len() < pace.open;
+        let done = tokio::select! {
+            done = dials.join_next() => done,
+            () = tokio::time::sleep_until(next_at), if another => continue,
+        };
+        // Whatever this one brings, the next address need not wait for it any longer.
+        next_at = tokio::time::Instant::now();
+        let (at, r) = match done {
+            None => break,
+            Some(Ok(done)) => done,
+            // A dial that panicked: its place is free again.
+            Some(Err(e)) => {
+                opening.retain(|_, task| *task != e.id());
+                last = Some(more_telling(last, LinkError::Transport(e.to_string())));
+                continue;
+            }
+        };
+        opening.remove(&at);
+        let url = &urls[at];
+        let stream = match r {
+            Ok(tcp) => secure(url, tcp).await,
+            Err(e) => Err(e),
+        };
+        let stream = match stream {
             Ok(stream) => stream,
             Err(e) => {
                 last = Some(more_telling(last, e));
                 continue;
             }
         };
+        dials.shutdown().await;
+        left.extend(std::mem::take(&mut opening).into_keys());
         // ADR-0086 step 3: a hub behind the epoch this node follows (refused at its Welcome, before anything was resumed) is not the
-        // end of this round: the next address may be the hub it follows.
+        // end of this round: the next address may be the hub it follows. Neither is a refusal by one that overtook another.
         match talk(url, stream).await {
-            Err(e) if !accepted.load(Ordering::Acquire) && goes_on(&e) => {
+            Err(e)
+                if !accepted.load(Ordering::Acquire)
+                    && (goes_on(&e) || left.first().is_some_and(|first| *first < at)) =>
+            {
                 last = Some(more_telling(last, e));
             }
             other => return other,
@@ -1608,32 +1734,46 @@ async fn dial_first(link: &HubLink, urls: &[String]) -> Result<(usize, Dialled),
 
 /// One dial of the hub at `url`: TCP, then TLS against the pinned CA and the name in `url`.
 async fn dial_hub(link: &HubLink, url: &str) -> Result<Dialled, LinkError> {
-    let (tls, host, addr) = split_url(url)?;
     // A dial that hangs (a hub that froze or went away mid-handshake) is given up after the silence deadline and tried again, so
-    // a node never waits forever on a connection that will not finish. Each address of a name on this machine is given up after
-    // half a second (`connect_hub_tcp`): on Windows a refused one would otherwise take two seconds of every redial.
-    let dial = async {
-        let tcp = connect_hub_tcp(&addr)
-            .await
-            .map_err(|e| LinkError::Transport(e.to_string()))?;
-        // Keystrokes and echoes are small frames; do not let Nagle's algorithm hold them back.
-        let _ = tcp.set_nodelay(true);
-        // ADR-0193: an echo written after preview bytes waits behind at most 16 KiB of them in the kernel (Windows: as before).
-        let _ = agora_platform::limit_unsent(&tcp, agora_platform::LINK_UNSENT_BYTES);
-        let stream = if tls {
-            let name =
-                ServerName::try_from(host.clone()).map_err(|e| LinkError::Bad(e.to_string()))?;
-            let s = connector(link)?
-                .connect(name, tcp)
-                .await
-                .map_err(|e| LinkError::Transport(e.to_string()))?;
-            Dialled::Tls(Box::new(s))
-        } else {
-            Dialled::Plain(tcp)
-        };
-        Ok::<_, LinkError>(stream)
-    };
+    // a node never waits forever on a connection that will not finish.
+    let dial = async { secure_hub(link, url, connect_hub(url).await?).await };
     match tokio::time::timeout(SILENCE_DEADLINE, dial).await {
+        Ok(r) => r,
+        Err(_) => Err(LinkError::Silent),
+    }
+}
+
+/// The TCP connection of a dial of the hub at `url`; nothing is said on it yet. Each address of a name on this machine is given up
+/// after half a second (`connect_hub_tcp`): on Windows a refused one would otherwise take two seconds of every redial.
+async fn connect_hub(url: &str) -> Result<TcpStream, LinkError> {
+    let (_, _, addr) = split_url(url)?;
+    let tcp = connect_hub_tcp(&addr)
+        .await
+        .map_err(|e| LinkError::Transport(e.to_string()))?;
+    // Keystrokes and echoes are small frames; do not let Nagle's algorithm hold them back.
+    let _ = tcp.set_nodelay(true);
+    // ADR-0193: an echo written after preview bytes waits behind at most 16 KiB of them in the kernel (Windows: as before).
+    let _ = agora_platform::limit_unsent(&tcp, agora_platform::LINK_UNSENT_BYTES);
+    Ok(tcp)
+}
+
+/// TLS on a connection to `url`, against the pinned CA and the name in `url`.
+async fn secure_hub(link: &HubLink, url: &str, tcp: TcpStream) -> Result<Dialled, LinkError> {
+    let (tls, host, _) = split_url(url)?;
+    if !tls {
+        return Ok(Dialled::Plain(tcp));
+    }
+    let name = ServerName::try_from(host).map_err(|e| LinkError::Bad(e.to_string()))?;
+    let s = connector(link)?
+        .connect(name, tcp)
+        .await
+        .map_err(|e| LinkError::Transport(e.to_string()))?;
+    Ok(Dialled::Tls(Box::new(s)))
+}
+
+/// [`secure_hub`], given up after the silence deadline: a hub that froze takes a connection and never answers on it.
+async fn secure_in_time(link: &HubLink, url: &str, tcp: TcpStream) -> Result<Dialled, LinkError> {
+    match tokio::time::timeout(SILENCE_DEADLINE, secure_hub(link, url, tcp)).await {
         Ok(r) => r,
         Err(_) => Err(LinkError::Silent),
     }
@@ -5198,6 +5338,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                 &accepted,
                                 dialled_offers,
                                 Some(&connected_url),
+                                redial.pace(std::time::Instant::now()),
                             );
                             let up = async {
                                 while !accepted.load(Ordering::Acquire) {
@@ -6018,12 +6159,13 @@ mod tests {
             let (dialled, talked) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
             let r = dial_round(
                 &urls,
-                true,
+                (true, Pace::ONE_BY_ONE),
                 &accepted,
                 async |u: &[String]| Ok((won, u[won].clone())),
-                async |url: &str| {
+                |url: String| async move { Ok(url) },
+                async |url: &str, tcp: String| {
                     dialled.lock().unwrap().push(url.to_string());
-                    Ok(url.to_string())
+                    Ok(tcp)
                 },
                 async |url: &str, stream: String| {
                     assert_eq!(url, stream);
@@ -6072,6 +6214,345 @@ mod tests {
         assert!(dialled.is_empty());
     }
 
+    /// One round over made-up addresses, in the order given. `connect`: after how many ms the address connects (`true`) or fails; `None`
+    /// never does. `answer`: what a hub that connected says when talked to (`Ok` takes the node), or `None` when its certificate is not
+    /// the pinned one. Gives the round's result, when each address was dialled, those secured, those talked to, how many connections were
+    /// open when one was talked to, and how long the round took.
+    #[allow(clippy::type_complexity)]
+    async fn paced(
+        pace: Pace,
+        hubs: &[(Option<(u64, bool)>, Option<Result<(), &str>>)],
+    ) -> (
+        Result<(), LinkError>,
+        Vec<(usize, u128)>,
+        Vec<usize>,
+        Vec<usize>,
+        Duration,
+    ) {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Mutex;
+        struct Open(Arc<AtomicUsize>);
+        impl Drop for Open {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let urls: Vec<String> = (0..hubs.len()).map(|n| n.to_string()).collect();
+        let started = std::time::Instant::now();
+        let accepted = AtomicBool::new(false);
+        let open = Arc::new(AtomicUsize::new(0));
+        let dialled = Arc::new(Mutex::new(Vec::new()));
+        let (secured, talked) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let r = dial_round(
+            &urls,
+            (false, pace),
+            &accepted,
+            async |_: &[String]| Err(LinkError::Closed),
+            |url: String| {
+                let at: usize = url.parse().unwrap();
+                let (how, open, dialled) = (hubs[at].0, Arc::clone(&open), Arc::clone(&dialled));
+                async move {
+                    dialled
+                        .lock()
+                        .unwrap()
+                        .push((at, started.elapsed().as_millis()));
+                    let now = open.fetch_add(1, Ordering::SeqCst) + 1;
+                    let guard = Open(open);
+                    assert!(now <= pace.open, "{now} connections at once");
+                    match how {
+                        None => std::future::pending().await,
+                        Some((ms, connects)) => {
+                            tokio::time::sleep(Duration::from_millis(ms)).await;
+                            connects
+                                .then_some(guard)
+                                .ok_or_else(|| LinkError::Transport("refused".into()))
+                        }
+                    }
+                }
+            },
+            async |url: &str, tcp: Open| {
+                let at: usize = url.parse().unwrap();
+                secured.lock().unwrap().push(at);
+                match hubs[at].1 {
+                    Some(answer) => Ok((tcp, answer)),
+                    None => Err(LinkError::Transport("UnknownIssuer".into())),
+                }
+            },
+            async |url: &str, (_tcp, answer): (Open, Result<(), &str>)| {
+                talked.lock().unwrap().push(url.parse().unwrap());
+                assert_eq!(
+                    open.load(Ordering::SeqCst),
+                    1,
+                    "every other connection is closed before a hub is talked to"
+                );
+                accepted.store(answer.is_ok(), Ordering::Release);
+                answer.map_err(|c| LinkError::Refused(c.into()))
+            },
+        )
+        .await;
+        let took = started.elapsed();
+        let dialled = dialled.lock().unwrap().clone();
+        (
+            r,
+            dialled,
+            secured.into_inner().unwrap(),
+            talked.into_inner().unwrap(),
+            took,
+        )
+    }
+
+    /// Ten times as fast as the real one.
+    const QUICK: Pace = Pace {
+        open: 3,
+        head_start: Duration::from_millis(100),
+        limit: Duration::from_millis(300),
+    };
+    /// As [`Pace::ONE_BY_ONE`], ten times as fast.
+    const QUICK_ONE: Pace = Pace {
+        open: 1,
+        head_start: Duration::from_millis(2500),
+        limit: Duration::from_millis(2500),
+    };
+
+    /// t-17817: the hub restarts; its own address refuses, and its record names two addresses this machine cannot reach, one of which
+    /// never says so. The round over them ends soon, so the address that works is tried again soon; one by one it took all their time.
+    #[tokio::test]
+    async fn an_address_that_never_answers_does_not_hold_the_round() {
+        let hubs = [
+            (Some((0, false)), None),
+            (Some((700, false)), None),
+            (Some((0, false)), None),
+            (None, None),
+        ];
+        let (r, dialled, _, _, took) = paced(QUICK, &hubs).await;
+        assert!(r.is_err());
+        assert_eq!(
+            dialled.iter().map(|d| d.0).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        assert!(took < Duration::from_millis(1000), "{took:?}");
+        let (r, dialled, _, _, took) = paced(QUICK_ONE, &hubs).await;
+        assert!(r.is_err());
+        assert_eq!(dialled.len(), 4, "each once, as side by side");
+        assert!(took >= Duration::from_millis(3200), "{took:?}");
+        // The hub is back while an unreachable address before it in the order still waits: it is reached after the head start.
+        let back = [(None, None), (Some((0, true)), Some(Ok(())))];
+        let (r, _, _, talked, took) = paced(QUICK, &back).await;
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(talked, [1]);
+        assert!(took < Duration::from_millis(300), "{took:?}");
+    }
+
+    /// t-17817: the order stays. An address that connects within its head start is the only one dialled.
+    #[tokio::test]
+    async fn the_first_address_is_alone_during_its_head_start() {
+        let hubs = [
+            (Some((20, true)), Some(Ok(()))),
+            (Some((0, true)), Some(Ok(()))),
+        ];
+        let (r, dialled, _, talked, _) = paced(QUICK, &hubs).await;
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(dialled.len(), 1);
+        assert_eq!(talked, [0]);
+    }
+
+    /// t-17817: speed never decides which hub it is. One with another CA is not talked to, one behind the hub this node follows is left,
+    /// and one that refuses this node does not end the round for a slower address before it in the order.
+    #[tokio::test]
+    async fn a_wrong_hub_that_answers_fast_does_not_win() {
+        let slow = (Some((250, true)), Some(Ok(())));
+        let superseded = ErrorCode::HubSuperseded.as_str();
+        for (fast, first_talk) in [
+            (None, None),
+            (Some(Err(superseded)), Some(1)),
+            (Some(Err("auth.denied")), Some(1)),
+        ] {
+            let hubs = [slow, (Some((0, true)), fast)];
+            let (r, _, secured, talked, _) = paced(QUICK, &hubs).await;
+            assert!(r.is_ok(), "{fast:?}: {r:?}");
+            assert_eq!(secured, [1, 0], "{fast:?}");
+            assert_eq!(
+                talked,
+                first_talk.into_iter().chain([0]).collect::<Vec<_>>()
+            );
+        }
+        // Refused by the first address of the order: the round ends, as one by one.
+        let refuses = (Some((0, true)), Some(Err("auth.denied")));
+        let (r, dialled, _, _, _) = paced(QUICK, &[refuses, slow]).await;
+        assert!(matches!(&r, Err(LinkError::Refused(c)) if c == "auth.denied"));
+        assert_eq!(dialled.len(), 1);
+    }
+
+    /// t-17817, with real TLS: a hub of another CA that connects at once is not talked to, and the right one after it is.
+    #[tokio::test]
+    async fn over_tls_the_pinned_ca_decides_and_not_who_connects_first() {
+        use crate::hub_notify::tests::{leaf, old_hub, test_ca};
+        let (ours, other) = (test_ca("ours"), test_ca("other"));
+        let (cert_pem, key_pem) = leaf(&ours, false);
+        let (right, right_hub) = old_hub(&ours, None, None);
+        let (wrong, wrong_hub) = old_hub(&other, None, None);
+        let link = HubLink {
+            shared: None,
+            mesh_out: None,
+            url: right.clone(),
+            ca_pem: ours.pem.clone(),
+            cert_pem,
+            key_pem,
+            commands: None,
+            grants: None,
+            mesh: None,
+            devices: None,
+            state_dir: None,
+            certs: None,
+            spawner: None,
+            holder_confined: None,
+        };
+        let secured = std::sync::Mutex::new(Vec::new());
+        let talked = std::sync::Mutex::new(Vec::new());
+        let r = dial_round(
+            &[right.clone(), wrong.clone()],
+            (false, QUICK),
+            &AtomicBool::new(false),
+            async |_: &[String]| Err(LinkError::Closed),
+            |url: String| {
+                let slow = url == right;
+                async move {
+                    if slow {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                    connect_hub(&url).await
+                }
+            },
+            async |url: &str, tcp: TcpStream| {
+                let r = secure_in_time(&link, url, tcp).await;
+                secured.lock().unwrap().push((url.to_string(), r.is_ok()));
+                r
+            },
+            async |url: &str, stream: Dialled| {
+                assert!(matches!(stream, Dialled::Tls(_)));
+                talked.lock().unwrap().push(url.to_string());
+                Ok(())
+            },
+        )
+        .await;
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(
+            secured.into_inner().unwrap(),
+            [(wrong, false), (right.clone(), true)]
+        );
+        assert_eq!(talked.into_inner().unwrap(), [right]);
+        right_hub.abort();
+        wrong_hub.abort();
+    }
+
+    /// t-17817: addresses that are all on this machine are raced as before, whatever the pace: none is dialled again when the race has a
+    /// hub or when nothing answered it.
+    #[tokio::test]
+    async fn a_round_on_this_machine_is_raced_as_before() {
+        let urls: Vec<String> = ["0", "1"].map(String::from).into();
+        for answers in [true, false] {
+            let dialled = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let talked = std::sync::Mutex::new(Vec::new());
+            let r = dial_round(
+                &urls,
+                (true, QUICK),
+                &AtomicBool::new(false),
+                async |u: &[String]| {
+                    let won = answers.then(|| (1, u[1].clone()));
+                    won.ok_or(LinkError::Silent)
+                },
+                |url: String| {
+                    dialled.fetch_add(1, Ordering::SeqCst);
+                    async move { Ok(url) }
+                },
+                async |_: &str, tcp: String| Ok(tcp),
+                async |url: &str, _: String| {
+                    talked.lock().unwrap().push(url.to_string());
+                    Ok(())
+                },
+            )
+            .await;
+            assert_eq!(r.is_ok(), answers, "{r:?}");
+            assert_eq!(dialled.load(Ordering::SeqCst), 0);
+            assert_eq!(talked.lock().unwrap().len(), usize::from(answers));
+        }
+    }
+
+    /// t-17817: a dial that panics does not keep its place: the round goes on, also one by one.
+    #[tokio::test]
+    async fn a_dial_that_panics_leaves_the_round_to_the_next() {
+        let urls: Vec<String> = ["0", "1"].map(String::from).into();
+        let r = dial_round(
+            &urls,
+            (false, QUICK_ONE),
+            &AtomicBool::new(false),
+            async |_: &[String]| Err(LinkError::Closed),
+            |url: String| async move {
+                assert_eq!(url, "1", "made to panic");
+                Ok(url)
+            },
+            async |_: &str, tcp: String| Ok(tcp),
+            async |_: &str, _: String| Ok(()),
+        )
+        .await;
+        assert!(r.is_ok(), "{r:?}");
+    }
+
+    /// t-17817: a round given up in the middle (the machine woke, the node stops) leaves no connection opening behind it.
+    #[tokio::test]
+    async fn a_round_given_up_closes_what_it_opened() {
+        let held = Arc::new(());
+        let urls: Vec<String> = ["0", "1"].map(String::from).into();
+        let accepted = AtomicBool::new(false);
+        let round = dial_round(
+            &urls,
+            (false, QUICK),
+            &accepted,
+            async |_: &[String]| Err(LinkError::Closed),
+            |_| {
+                let mine = Arc::clone(&held);
+                async move {
+                    std::future::pending::<()>().await;
+                    Ok(mine)
+                }
+            },
+            async |_: &str, tcp: Arc<()>| Ok(tcp),
+            async |_: &str, _: Arc<()>| Ok(()),
+        );
+        let limit = Duration::from_millis(200);
+        assert!(tokio::time::timeout(limit, round).await.is_err());
+        for _ in 0..100 {
+            if Arc::strong_count(&held) == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("still open: {}", Arc::strong_count(&held) - 1);
+    }
+
+    /// t-17817: which pace a round has. After five minutes without the hub it is the one of before, so an absent hub costs no more.
+    #[test]
+    fn the_pace_of_a_round_follows_the_redial_schedule() {
+        let t0 = std::time::Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut r = Redial::default();
+        assert_eq!(r.pace(t0), Pace::SIDE_BY_SIDE);
+        // One address keeps all its time.
+        assert_eq!(r.pace(t0).over(2), Pace::SIDE_BY_SIDE);
+        assert_eq!(r.pace(t0).over(1), Pace::ONE_BY_ONE);
+        assert_eq!(Pace::ONE_BY_ONE.limit, Duration::from_secs(25));
+        let mut seen = Vec::new();
+        for n in 0..6 {
+            r.next(n == 0, at(n), 0);
+            seen.push(r.pace(at(n)).limit.as_secs());
+        }
+        assert_eq!(seen, [3, 3, 10, 3, 3, 10]);
+        assert_eq!(r.pace(at(299)).open, 3);
+        assert_eq!(r.pace(at(300)), Pace::ONE_BY_ONE);
+        r.next(true, at(400), 0);
+        assert_eq!(r.pace(at(400)), Pace::SIDE_BY_SIDE);
+    }
+
     /// t-12911: one address after the other, the round's error is the most telling one in either order; alike, the later.
     #[tokio::test]
     async fn a_round_ends_with_its_most_telling_error_in_either_order() {
@@ -6085,10 +6566,11 @@ mod tests {
             let urls = ["0".to_string(), "1".to_string()];
             let r = dial_round(
                 &urls,
-                false,
+                (false, Pace::ONE_BY_ONE),
                 &AtomicBool::new(false),
                 async |_: &[String]| Err::<(usize, ()), _>(LinkError::Closed),
-                async |url: &str| Err::<(), _>(errors[url.parse::<usize>().unwrap()]()),
+                |url: String| async move { Ok(url) },
+                async |url: &str, _: String| Err::<(), _>(errors[url.parse::<usize>().unwrap()]()),
                 async |_: &str, ()| Ok(()),
             )
             .await;

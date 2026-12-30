@@ -1686,7 +1686,11 @@ node with no record, a refused record or no hub keeps its agents running.
   larger than 64 KiB and never through a link), across restarts, states its epoch in its `Hello`, and shows it in `agora status`
   ("hub record: epoch E, record S, confirmed by your device D"). It dials the link's own address first, then each address of the
   record in order (`wss://<address>`), each still checked against the pinned CA and the certificate's names: a record gains a node
-  more ways to its hub, never another hub. A node offers `hub.record` only where it can check one (its trusted devices and a data
+  more ways to its hub, never another hub. While the hub has been away for less than five minutes, an address that does not answer does
+  not hold up the others: the next one starts after one second (or at once when the one before failed), at most three TCP connections
+  are open at a time, and each is given up after three seconds (ten in every third round). Only the first that connects is secured and
+  talked to, after the others are closed; if it is not the pinned hub, the round goes on with the rest. After five minutes the node
+  dials one address after the other, each for up to 25 seconds. A node offers `hub.record` only where it can check one (its trusted devices and a data
   folder); a refused offer leaves the kept record as it was. The record is written durably (a torn file would read as none and drop the
   epoch the node states to 0). Every refusal goes to the node's log and its device-trust log (`hub_record <signer> by=hub
   <code>.e<epoch>.s<serial>`); a conflicting record or one of another Agora is also kept in `<data>/hub-record-refused` and shown by
