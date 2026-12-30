@@ -3828,6 +3828,79 @@ fn a_take_back_after_the_report_is_refused() {
     s.end();
 }
 
+/// t-17328, t-17708: a machine that was away and refused the word of a take-back hears it again every half minute, also once the flow has
+/// given that very card to the same agent anew. While that give is not claimed the word goes out behind it, never before, so the machine
+/// knows that it speaks of an earlier one (`HubTeams::gives_seen` there). From the claim on it is not said again.
+#[test]
+fn a_take_back_said_again_goes_behind_the_new_give_and_ends_with_its_claim() {
+    let (mut s, card) = waits_on_its_machine("take-back-again");
+    drop(s.links.remove(1));
+    let take = v::TaskTakeBack {
+        project_id: "p".into(),
+        task_id: card.clone(),
+        claim_revision: claim_of(&s, &card),
+        ..Default::default()
+    };
+    s.hub.task_take_back("owner", &take, s.now).unwrap();
+    let to_do = v::board_edit::Edit::Change(v::BoardTaskChange {
+        task_id: card.clone(),
+        stage: Some(v::TaskStage::Todo as i32),
+        ..Default::default()
+    });
+    board_edit(&s, to_do);
+    let at = s.now + 2_000;
+    let capabilities = vec![
+        "task.dispatch".to_string(),
+        agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+    ];
+    let (link, rx, _) = s.hub.node_link_opened("n2", capabilities, at).unwrap();
+    s.links.push((link, rx));
+    // What `n2` is sent, in order; it takes no post: its agent is not there yet.
+    let said = |s: &mut Stand| {
+        let (mut words, mut give) = (Vec::new(), Vec::new());
+        while let Ok(item) = s.links[1].1.try_recv() {
+            let crate::router::ToNode::Command { request, reply, .. } = item else {
+                continue;
+            };
+            match request.command {
+                Some(Cmd::TaskDispatch(d)) => {
+                    assert_eq!((&d.task_id, d.agent_id.as_str()), (&card, "d2"));
+                    words.push("give");
+                    give = d.dispatch_ref;
+                }
+                Some(Cmd::MeshPost(p))
+                    if p.body == agora_mesh::broker::task_taken_back_body(&card) =>
+                {
+                    words.push("taken back");
+                    let _ = reply.send(v::CommandResponse {
+                        result: Some(v::command_response::Result::Err(v::ErrorInfo::default())),
+                        ..Default::default()
+                    });
+                }
+                _ => {}
+            }
+        }
+        (words, give)
+    };
+    assert_eq!(said(&mut s).0, ["taken back"], "as it is linked again");
+    s.hub.tick_take_backs(at + 1);
+    s.drive(3_000);
+    s.drive(4_000);
+    let before = s.run();
+    s.hub.tick_take_backs(at + 30_000);
+    let (words, give) = said(&mut s);
+    assert_eq!(words, ["give", "taken back"]);
+    let claim = format!(r#"{{"task_id":"{card}"}}"#);
+    assert!(done(&s.call_with("n2", "d2", "task_claim", &claim, &give)));
+    s.hub
+        .flow_give_answered("p", &give, &before, GiveAnswer::Done, at + 30_001);
+    s.hub.tick_take_backs(at + 30_002);
+    s.hub.tick_take_backs(at + 60_100);
+    assert!(said(&mut s).0.is_empty(), "it has the card again");
+    assert_eq!(s.status(&card), TaskStatus::Claimed);
+    s.end();
+}
+
 /// t-17069: the reviewer said no, with no way drawn for that, and the person returned the work. The flow's next run of the card gives it
 /// with the reviewer's reason and closes that review, also after the owner set the flow up anew. Not when a flow of another name takes it.
 #[test]
