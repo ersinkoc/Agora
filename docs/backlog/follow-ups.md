@@ -621,6 +621,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   waited until the size had stood still for 500 ms, and lost as many (3 and 1): 500 ms of stable size did not prevent the loss, beyond
   the 0 to 200 ms interval measured above. `e2e-phone.mjs`'s row "Esc and Left from the key bar" can go
   red by it on Windows: 2 of 2 with the web served from a folder, then 0 of 3 with each program's own web.
+  2026-12-30, Windows: alternating eight round 65 and eight round 66 runs of that Esc/Left check gave 6/8 and 8/8 passes at
+  49 × 43 with one accepted size request each; the failing round 65 screens showed Windows `AT` help, consistent with `cat -v`
+  losing its initial `c` (t-17693).
   2026-12-30, AERO, Windows 10.0.26300, GNU bash 5.3.20: a direct native ConPTY host, with no Agora client, hub, node or holder,
   sent each test byte once. A test-only shell function wrote a marker to a private file; a command with its first `c` missing was
   recorded separately. Each row has 20 completed trials (columns × rows, not pixels):
