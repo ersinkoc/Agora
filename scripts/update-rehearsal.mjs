@@ -342,8 +342,11 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     browser = await createRequire(`${pw}/x.js`)('playwright-core').chromium.launch({ executablePath: chrome, args: ['--no-sandbox'] });
     const page = await (await browser.newContext({ locale: 'en', ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })).newPage(); page.setDefaultTimeout(15000);
     let shut = 0; const off = [];
+    // What the hub tells the window its machines offer (ADR-0132): the lists of words in what it sends. The hub's own Welcome is such a
+    // list too; only a machine's has `workspaces.v1`.
+    const offers = []; const ofMachines = (raw) => { for (const [l] of Buffer.from(raw).toString('latin1').matchAll(/(?:[^]{1,2}?[\x05-\x3f][a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+){5,}/g)) if (l.includes('workspaces.v1')) offers.push(l); };
     // Connected again means the hub said something on the new connection, not that the window tried one.
-    page.on('websocket', (w) => { w.on('framereceived', () => { if (shut) { off.push(Date.now() - shut); shut = 0; } }); w.on('close', () => { shut ||= Date.now(); }); });
+    page.on('websocket', (w) => { w.on('framereceived', ({ payload }) => { ofMachines(payload); if (shut) { off.push(Date.now() - shut); shut = 0; } }); w.on('close', () => { shut ||= Date.now(); }); });
     const signIn = async (w) => {
       const code = /app: (\S+) \(/.exec((await desk.agora('hub', 'login', '--hub-dir', `${W}/desk/hub`)).out)?.[1] ?? 'none';
       await w.goto(`https://localhost:${PORT}/`); await w.fill('input', code); await w.click('button[type=submit]'); await sleep(3000);
@@ -764,16 +767,23 @@ class Hub {
       // The person returns a report with words (ADR-0125 Amendment E): the board keeps them, and the next agent's prompt has them when its
       // machine knows them; an older one gives the card without them.
       const heard = (words) => [desk, lin].flatMap((m) => { const d = `${m.home}/data/transcripts`; return fs.existsSync(d) ? fs.readdirSync(d).map((x) => read(`${d}/${x}`).split(words).length - 1) : []; }).reduce((x, y) => x + y, 0);
-      const sendBack = async (b, id, words, name) => {
+      const sendBack = async (b, id, words, name, box = true) => {
         await boardOf(b); const c = card(id); await c.waitFor({ timeout: 30000 }); const report = c.getByRole('button', { name: 'Read report', exact: true }); if (await report.count()) await report.first().click();
-        const box = c.locator('[data-review-note] textarea'), there = !!await until(async () => await box.count(), 30); check(`${name}: the person can say why it goes back`, there, await c.innerText()); if (there) await box.first().fill(words);
+        if (box) { const say = c.locator('[data-review-note] textarea'), there = !!await until(async () => await say.count(), 30); check(`${name}: the person can say why it goes back`, there, await c.innerText()); if (there) await say.first().fill(words); }
         const no = c.getByRole('button', { name: 'Return to Backlog', exact: true }); await until(async () => await no.getAttribute('aria-disabled') !== 'true', 10); await no.click();
         check(`${name}: the Return is taken`, !!await until(async () => (await task(b, id)).status === 'open', 30), flat(await task(b, id)));
       };
       const returned = async (b, label, name, knows) => {
         const words = `why-${b.name}-${label}-${knows ? 'new' : 'old'}`, id = await newCard(b, `${label}-said-${knows ? 'new' : 'old'}`, label);
-        await report(b, await given(b, id, name), id, name); await sendBack(b, id, words, name); await toDo(b, id); const h = await given(b, id, `${name}, after the Return`); await sleep(3000);
-        const n = heard(words); if (knows) check(`${name}: the next prompt has the person's words`, n >= 1, `${n}`); else console.log(`NOTE  ${name}: the person's words are ${n ? '' : 'not '}in the prompt on lin, which runs ${OLD}`);
+        await report(b, await given(b, id, name), id, name);
+        // On a machine's own board the window offers the words only when the hub says that the machine keeps them.
+        let box = true; if (b.name === 'own') {
+          offers.length = 0; await page.reload(); await page.locator('nav.shell-bar').waitFor({ timeout: 30000 }); await sleep(2000);
+          if (!offers.length) throw new Error('the window was told of no machine what it offers'); box = offers.some((l) => l.includes('board.review_note.v1'));
+          if (!box) console.log(`NOTE  ${name}: LEFT OUT, the words of a Return: the hub does not tell the window that a machine keeps them on its own board (board.review_note.v1)`);
+        }
+        await sendBack(b, id, words, name, box); await toDo(b, id); const h = await given(b, id, `${name}, after the Return`); await sleep(3000);
+        const n = heard(words); if (!box) { /* said above */ } else if (knows) check(`${name}: the next prompt has the person's words`, n >= 1, `${n}`); else console.log(`NOTE  ${name}: the person's words are ${n ? '' : 'not '}in the prompt on lin, which runs ${OLD}`);
         await report(b, h, id, `${name}, second time`); await accept(b, id, `${name}, second time`);
       };
       // The flows lin was told are over. A machine older than `flow.stop_task.v1` reads the Stop of one card as the whole flow's.
