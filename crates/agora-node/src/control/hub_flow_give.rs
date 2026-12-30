@@ -792,6 +792,29 @@ mod tests {
                 on_the_way.push(n.mesh.dispatches().reserve(agent, now).unwrap());
             }
             assert_eq!(let_in(&s), third, "{at_once}");
+            // The owner stops one card (Amendment H): its agent works on, but no longer for the flow. The other card counts as before.
+            let stop = v1::CommandRequest {
+                command: Some(Cmd::FlowStop(v1::FlowStop {
+                    project_id: project.clone(),
+                    flow_sha256: s.flow_sha256.clone(),
+                    task_id: "t-1".into(),
+                })),
+                ..Default::default()
+            };
+            n.mesh.take_shared_flow(&stop).unwrap();
+            assert!(let_in(&s), "{at_once}: one is stopped");
+            let still = n.mesh.dispatches().shared_running();
+            assert!(still.contains(&(agents[1].clone(), "t-1".into())));
+            let given = |teams: &crate::mesh_server::hub_team::HubTeams| {
+                teams.flow_gives_of(&project, &s.flow_sha256)
+            };
+            let other = [("t-2".to_string(), agents[2].as_str().to_string())];
+            assert_eq!(given(teams), other);
+            // Given again after the person's To do, it counts again.
+            let again = agents[1].as_str();
+            let noted = teams.record_flow_give(&project, &s.flow_sha256, "t-1", again);
+            assert!(noted.unwrap());
+            assert_eq!(let_in(&s), third, "{at_once}: given again");
             n.mesh.dispatches().task_over(&agents[1], "t-1");
             assert!(let_in(&s), "{at_once}: one is through");
             n.mesh.dispatches().task_over(&agents[2], "t-2");

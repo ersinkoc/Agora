@@ -973,6 +973,27 @@ impl HubTeams {
         let _ = self.write(projects);
     }
 
+    /// The owner stopped card `task` for the flow `sha256` (ADR-0169 Amendment H): who has it works on, no longer for the flow. So the
+    /// record of its give goes: the agent does not count among those at work for the flow (Amendment G, build step d), and no check of the card
+    /// runs here. Given again, it is recorded anew. A disk that does not take it: as [`Self::forget_flow_give`].
+    pub(crate) fn forget_stopped_card(&self, project: &str, sha256: &[u8], task: &str) {
+        let project = agora_core::fold_project_id(project).into_owned();
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(projects) = guard.as_mut() else {
+            return;
+        };
+        let Some(kept) = projects.get_mut(&project) else {
+            return;
+        };
+        let (flow, before) = (hex(sha256), kept.flow_given.len());
+        kept.flow_given
+            .retain(|g| !(g.task == task && g.flow == flow));
+        if kept.flow_given.len() < before {
+            // `write` says in the log when it fails.
+            let _ = self.write(projects);
+        }
+    }
+
     /// Writes `projects` durably and private, as every change of the file is written.
     fn write(&self, projects: &BTreeMap<String, Kept>) -> Result<(), Error> {
         let bytes = encode_projects(projects)
@@ -1436,6 +1457,8 @@ impl super::MeshServer {
                         if let Some(gives) = gives {
                             gives.flow_task_ended(&project, &stop.flow_sha256, &stop.task_id);
                         }
+                        // After the withdrawal, which may put an earlier give's record back.
+                        teams.forget_stopped_card(&project, &stop.flow_sha256, &stop.task_id);
                     }
                     return Ok(v1::CommandOk {
                         result: Some(v1::command_ok::Result::Empty(v1::Empty {})),

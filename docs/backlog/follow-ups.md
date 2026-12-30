@@ -912,3 +912,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Before the flow looks again the agent takes the open card by itself, reports it, and the person returns it. The run still holds the mark of the
   first Return and ends without a word; the card is in the Backlog, as after the first. To do takes it anew. After a Stop it does not happen: a
   flow started again lets such a card go. Mending it needs one more number kept with the run, which is more than the case is worth.
+- **A test's free port can be taken before it is used** (gmktec, 2026-12-30, once in a whole run of `agora`).
+  `front_door::agora_down_right_after_the_hubs_supervisor_died_lets_the_next_start_take_its_address` failed at its first start: the port
+  `free_port()` had just let go was in use. Alone the file is green (39/0). What took the port was not caught. A mend chooses another port and
+  starts again only when that very message comes at the first start, never for the start the test is about.

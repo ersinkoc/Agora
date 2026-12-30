@@ -319,16 +319,32 @@ fn two_paused_cards_each_say_their_own_reason_and_output() {
     s.end();
 }
 
-/// Decision 7: the owner's Stop of one card ends that run only.
+/// Decision 7: the owner's Stop of one card ends that run only, and only the machine of that card hears of it (Amendment H), at once and
+/// when it is connected again. The place is free for the next card.
 #[test]
 fn a_stop_for_one_card_leaves_the_others() {
-    let mut s = many("stop", 2, HELD, &THREE[..2], &[], None);
+    let two = [THREE[0], THREE[2]];
+    let mut s = many("stop", 2, HELD, &two, &[], None);
     for n in 0..2 {
         s.add(&format!("Card {n}"), v::TaskStage::Todo);
     }
     s.enable().unwrap();
     s.settle();
     let cards: Vec<String> = s.runs().held().cloned().collect();
+    let hands = s.hands();
+    let holder_of = |card: &String| hands.iter().find(|(_, c)| c[0] == *card).unwrap().0;
+    let (stays, stopped_node) = (holder_of(&cards[0]), holder_of(&cards[1]));
+    let node = stopped_node.split('/').next().unwrap();
+    let mut links = ["n1", "n2"].map(|name| {
+        let words = [
+            "task.dispatch",
+            agora_protocol::handshake::FLOW_SHARED_V1,
+            agora_protocol::handshake::FLOW_STOP_TASK_V1,
+        ];
+        let words = words.map(str::to_string).to_vec();
+        let link = s.hub.router().register_with_capabilities(name, words);
+        (name, link)
+    });
     let stop = v::CommandRequest {
         command: Some(Cmd::FlowStop(v::FlowStop {
             project_id: "p".into(),
@@ -339,9 +355,31 @@ fn a_stop_for_one_card_leaves_the_others() {
     };
     let stopped = s.hub.shared_flow_command(&stop, "owner", s.now);
     stopped.unwrap().unwrap();
+    for (name, (_, rx)) in &mut links {
+        let mut heard = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            if let crate::router::ToNode::Command { request, .. } = item {
+                if let Some(Cmd::FlowStop(stop)) = request.command {
+                    heard.push(stop.task_id);
+                }
+            }
+        }
+        let g = s.hub.lock();
+        let again = s.hub.flow_stopped_tasks_relay(&g, "p", name);
+        drop(g);
+        let told = usize::from(*name == node);
+        assert_eq!(heard, cards[1..][..told], "{name}");
+        assert_eq!(again.len(), told, "{name} connected again");
+    }
     s.settle();
     assert_eq!(s.runs().held().collect::<Vec<_>>(), [&cards[0]]);
     assert_eq!(s.runs().state(), FlowState::Enabled);
+    assert_eq!(s.hands()[stays], cards[..1], "goes on");
+    assert_eq!(
+        s.status(&cards[1]),
+        TaskStatus::Claimed,
+        "stays with its agent"
+    );
     s.end();
 }
 
