@@ -4,6 +4,7 @@ import { InitialConnection } from '../net/agentLife';
 import { workingCounts } from '../net/fleet';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
+import { ResetButton } from './places/usage';
 import { Icon } from '../components/Icon';
 import { badgeText } from '../components/rail';
 import type { Crumb, Place, PlaceProps } from './place';
@@ -39,6 +40,13 @@ const topDrag = (): { 'data-tauri-drag-region'?: '' } => (IS_MAC && inDesktopApp
 // `aside`: the right sidebar (t-3974 part 1), beside the main area and never over it; the window draws it in the `shell-end` column.
 // `sideRoom`: the widest the second area may be drawn and dragged so the panes keep their floor beside the right sidebar (t-4132,
 // `sideCap`); without it, its own cap.
+// Only the badge subscribes to a place’s clock. Its tick must not re-render the workspace.
+function LiveBadge({ useCount, state, draw }: {
+  useCount: NonNullable<Place['useCount']>; state: PlaceProps['state']; draw: (n: number) => ReactNode;
+}) {
+  return <>{draw(useCount(state) ?? 0)}</>;
+}
+
 export function Shell({ places, props, start, search, end, status, side = true, onSide, aside, sideRoom }: { places: readonly Place[]; props: PlaceProps; start: ReactNode; search?: ReactNode; end: ReactNode; status?: ReactNode; side?: boolean; onSide?: (open: boolean) => void; aside?: ReactNode; sideRoom?: number }) {
   const variant = useBarVariant();
   const ownFrame = useContext(WindowFrame);
@@ -50,8 +58,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const dragged = useSideWidth();
   const room = sideRoom ?? sideMax();
   const sideWidth = shownSideWidth(dragged, room);
-  // Every place's badge, a hook's in the same order on every render (the list of places is fixed).
-  const counts = new Map(places.map((p) => [p.id, (p.useCount ? p.useCount(props.state) : p.count?.(props.state)) ?? 0]));
+  const counts = new Map(places.map((p) => [p.id, p.count?.(props.state) ?? 0]));
   const place = places.find((p) => p.id === props.nav.place) ?? places[0];
   // #1280: the ring's view of every machine's health in the second area, over the place's own list, while the main area stays as it is.
   // Folding the area, or going to any place, gives the area back to the place.
@@ -114,8 +121,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
   const { working, away } = workingCounts(props.state.fleet);
   const needs = counts.get('home') ?? 0;
   const unread = counts.get('chat') ?? 0;
-  const button = (p: Place) => {
-    const n = counts.get(p.id) ?? 0;
+  const drawButton = (p: Place, n: number) => {
     const name = t(p.labelKey);
     const shown = p.shortKey ? t(p.shortKey) : name;
     const here = p.id === place.id;
@@ -129,6 +135,9 @@ export function Shell({ places, props, start, search, end, status, side = true, 
       </button>
     );
   };
+  const button = (p: Place) => p.useCount
+    ? <LiveBadge key={p.id} useCount={p.useCount} state={props.state} draw={n => drawButton(p, n)} />
+    : drawButton(p, counts.get(p.id) ?? 0);
   return (
     <div className="shell" data-shell-place={place.id} data-bar={variant} data-link={props.state.link}>
       <header className="shell-top" data-own-frame={ownFrame ? '' : undefined} data-fold={fold > 0 ? String(fold) : undefined} {...topDrag()}>
@@ -151,7 +160,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
         </nav>
         </div>
         <div className="shell-top__search" {...topDrag()}>{search}</div>
-        <div className="shell-top__end" ref={endRef} {...topDrag()}>{end}{ownFrame && <WindowButtons />}</div>
+        <div className="shell-top__end" ref={endRef} {...topDrag()}><div data-reset-slot="" {...topDrag()}><ResetButton state={props.state} /></div>{end}{ownFrame && <WindowButtons />}</div>
       </header>
       <nav ref={barRef} className="shell-bar" aria-label={t('shell-places')}>
         {places.filter((p) => !p.foot).map(button)}

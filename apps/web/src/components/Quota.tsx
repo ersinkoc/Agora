@@ -5,7 +5,8 @@ import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { ago } from '../net/time';
 import { CONTEXT_WARN_PERCENT, contextLabel, elapsedShort, shortCount } from './sessionChoice';
-import { chipFor, machineKeyOf, quotaView, resetsText, resetShortText, resetAtText, startHint, toolName, windowLabel, type QuotaBar, type QuotaObs, CRITICAL_PERCENT } from '../net/quota';
+import { ResetTimeline } from './ResetTimeline';
+import { fullest, untilText, chipFor, machineKeyOf, quotaView, resetsText, resetShortText, resetAtText, startHint, toolName, windowLabel, type QuotaBar, type QuotaObs, CRITICAL_PERCENT } from '../net/quota';
 import { agentKindOf } from '../net/fleet';
 import { AgentUseBreakdown } from './AgentUse';
 import { Icon } from './Icon';
@@ -285,17 +286,61 @@ function ChatLimits({ agent }: { agent: AgentTileModel }) {
   </>;
 }
 
-export function AgentQuotaButton({ agent, className, summary, stale, cpuCount }: { stale?: boolean; cpuCount?: number; agent: AgentTileModel; className: string; summary?: boolean }) {
+type TimelineSource = { fleet: readonly AgentTileModel[]; known: readonly MachineModel[] };
+
+// Only mount inside the open dialog. Closed panes look up one machine, never group the whole fleet.
+function AgentTimeline({ fleet, known }: TimelineSource) {
+  const { obs, machines, now } = useQuota();
+  const view = useMemo(() => quotaView(obs, fleet, machines, now), [obs, fleet, machines, now]);
+  const cards = useAccountPlans(view, useQuotaGroupWords(), fleet, known, now);
+  return <ResetTimeline cards={cards} unknown={view.unknown} now={now} />;
+}
+
+export function useAgentReset(agent: AgentTileModel | undefined, fleet: readonly AgentTileModel[] | undefined, stale?: boolean) {
+  const { obs, now } = useQuota();
+  const node = agent && machineKeyOf(agent);
+  const kind = agent && agentKindOf(agent);
+  const full = useMemo(() => {
+    if (!node || !kind || stale || !agent || agent.closed || agent.away || !fleet) return;
+    const window = fullest(kind, node, obs, now, 0);
+    // As in planWait, a reading has no account id. Never attribute it across different live logins.
+    if (!window || fleet.some(other => !other.closed && machineKeyOf(other) === node && agentKindOf(other) === kind &&
+      (other.account ?? '') !== (agent.account ?? ''))) return;
+    return window;
+  }, [node, kind, stale, agent, fleet, obs, now]);
+  if (!full || !kind || !(full.resetsAtMs > now && full.resetsAtMs <= 8.64e15)) return;
+  const period = windowLabel(full.window);
+  return {
+    detail: t('quota-chip-title', { kind: toolName(kind), what: period, percent: full.percent }) + ' ' + resetsText(full.resetsAtMs, now),
+    period, percent: t('quota-percent', { percent: full.percent }),
+    time: untilText(full.resetsAtMs - now), high: full.level !== 'normal',
+  };
+}
+
+export function AgentResetTime({ reset }: { reset: NonNullable<ReturnType<typeof useAgentReset>> }) {
+  return <span className="agent-reset" data-high={reset.high || undefined} title={reset.detail}>
+    <span className="sr-only">{reset.detail}</span>
+    <span aria-hidden="true"><Icon name="history" className="size-3.5" />
+      <span><span className="agent-reset__period">{reset.period} </span>{reset.percent} · {reset.time}</span>
+    </span>
+  </span>;
+}
+
+export function AgentQuotaButton({ agent, className, summary, stale, cpuCount, timeline, control }: {
+  stale?: boolean; cpuCount?: number; agent: AgentTileModel; className: string; summary?: boolean;
+  timeline?: TimelineSource; control?: { open: boolean; setOpen: (open: boolean) => void };
+}) {
   const { now } = useQuota();
+  const reset = useAgentReset(agent, timeline?.fleet, stale);
   const [opened, setOpened] = useState<string>();
   const setOpen = (value: boolean) => setOpened(value ? agent.id : undefined);
   const context = cpuCount === undefined ? undefined : contextLabel(agent.session);
   if (agent.closed && (cpuCount === undefined || !agent.tokens && !context)) return null;
   const title = t('usage-limits-title');
-  const message = context && t(context.key, { percent: context.percent });
+  const message = [context && t(context.key, { percent: context.percent }), reset?.detail].filter(Boolean).join(' · ');
   const resources = cpuCount !== undefined && !agent.closed ? agent.resources : undefined;
-  return <Dialog.Root key={agent.id} open={opened === agent.id} onOpenChange={setOpen}>
-    <Dialog.Trigger className={className} type="button" aria-label={message ? title + ' · ' + message : title} title={message ?? title}
+  return <Dialog.Root key={agent.id} open={control?.open ?? (opened === agent.id)} onOpenChange={control?.setOpen ?? setOpen}>
+    <Dialog.Trigger className={className} type="button" aria-label={message ? title + ' · ' + message : title} title={message || title}
       data-head-usage={cpuCount !== undefined ? '' : undefined} data-agent-use-figure={resources ? '' : undefined}>
       {context ? <span className="agent-context-ring" data-high={context.percent >= CONTEXT_WARN_PERCENT || undefined}>
         <svg viewBox="0 0 20 20" aria-hidden="true" className="size-4 -rotate-90 fill-none" strokeWidth="3">
@@ -303,16 +348,18 @@ export function AgentQuotaButton({ agent, className, summary, stale, cpuCount }:
           <circle cx="10" cy="10" r="8" stroke="currentColor" pathLength="100" strokeDasharray={String(Math.min(context.percent, 100)) + ' 100'} />
         </svg><span>{t('quota-percent', { percent: context.percent })}</span>
       </span> : summary ? <ChatLimits agent={agent} /> : <Icon name="gauge" className="size-4" />}
+      {reset && !control && <AgentResetTime reset={reset} />}
     </Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="kit-overlay" />
-      <Dialog.Content className="kit-dialog grid-cols-1 gap-3" aria-describedby={undefined}>
+      <Dialog.Content className={timeline && reset ? 'kit-dialog reset-dialog grid-cols-1 gap-3' : 'kit-dialog grid-cols-1 gap-3'} aria-describedby={undefined}>
         <Dialog.Title className="kit-dialog__title">{title}</Dialog.Title>
         <AgentQuotaDetails agent={stale ? { ...agent, startedMs: undefined } : agent} />
         {context && agent.session && agent.session.contextWindow > 0 && <p className="m-0 text-muted">{t('session-context-compact', {
           used: shortCount(agent.session.contextTokens), size: shortCount(agent.session.contextWindow), percent: context.percent,
         })}</p>}
-        {resources && <div data-agent-use-breakdown=""><AgentUseBreakdown onLeave={() => setOpen(false)} name={visible(agent.name)} resources={resources} helpers={agent.helpers}
+        {timeline && reset && <AgentTimeline {...timeline} />}
+        {resources && <div data-agent-use-breakdown=""><AgentUseBreakdown onLeave={() => (control?.setOpen ?? setOpen)(false)} name={visible(agent.name)} resources={resources} helpers={agent.helpers}
           cpuCount={cpuCount ?? 0} now={now} jobs={agent.jobs && { ...agent.jobs, machineId: agent.machineId, machine: agent.machine }} /></div>}
         <div className="flex justify-end"><Dialog.Close asChild><Button>{t('quota-details-close')}</Button></Dialog.Close></div>
       </Dialog.Content>

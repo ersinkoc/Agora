@@ -1,0 +1,114 @@
+/* One shared time axis; the percentage meter is separate from the reset marker. */
+.reset-card { container: reset / inline-size; min-width: 0; }
+[data-reset-timeline] {
+  --pad: var(--space-4);
+  --account: 9.5rem;
+  --usage: 11rem;
+  --time: 12.5rem;
+  --gap: var(--space-4);
+  --lanes: var(--usage) minmax(0, 1fr) var(--time);
+  font-size: var(--text-13); font-variant-numeric: tabular-nums; min-width: 0;
+}
+.reset-head, .reset-first, .reset-legend, .reset-window time {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+}
+.reset-head { padding: var(--pad); justify-content: space-between; }
+.reset-head h3 { margin: 0; font-size: var(--text-16); font-weight: 650; }
+.reset-first {
+  border-radius: var(--radius-m); margin: 0 var(--pad) var(--space-3);
+  padding: var(--space-3); background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+.reset-first svg { flex: none; color: var(--accent); }
+.reset-first span { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere; }
+.reset-first strong { color: var(--accent); font-weight: 600; }
+.reset-headings, .reset-plan, .reset-window { display: grid; align-items: center; column-gap: var(--gap); }
+.reset-headings, .reset-plan { padding-inline: var(--pad); }
+.reset-headings { grid-template-columns: var(--account) var(--lanes); font-size: var(--text-12); min-height: 2rem; }
+.reset-headings, .reset-note, .reset-name bdi + bdi, .reset-window time span, .reset-legend { color: var(--text-muted); }
+.reset-axis { position: relative; height: 1.25rem; white-space: nowrap; }
+.reset-axis span { position: absolute; transform: translateX(-50%); }
+.reset-axis span:first-child { transform: none; color: var(--accent); font-weight: 600; }
+.reset-axis span:last-child { transform: translateX(-100%); }
+.reset-axis:dir(rtl) span { transform: translateX(50%); }
+.reset-axis:dir(rtl) span:first-child { transform: none; }
+.reset-axis:dir(rtl) span:last-child { transform: translateX(100%); }
+.reset-plans, .reset-plan ul { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.reset-plan { grid-template-columns: var(--account) minmax(0, 1fr); padding-block: var(--space-3); }
+.reset-plan + .reset-plan { border-block-start: 1px solid var(--border); }
+.reset-name { display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+.reset-name bdi:first-child { font-weight: 650; font-size: var(--text-14); }
+.reset-window { grid-template-columns: var(--lanes); min-height: 2rem; row-gap: var(--space-1); }
+.reset-window > .reset-note { grid-column: 2/-1; }
+.reset-card .kit-meter { gap: var(--space-2); font-size: inherit; }
+.reset-card .kit-meter > :first-child { min-inline-size: 0; overflow-wrap: anywhere; }
+.reset-card .kit-meter b { font-weight: 600; }
+.reset-card .kit-meter__track { min-width: 1.25rem; }
+.reset-window time { justify-content: space-between; }
+.reset-window time strong { white-space: nowrap; font-weight: 600; }
+.reset-window time span { font-size: var(--text-12); }
+.reset-rail { position: relative; height: 2px; margin-inline: var(--space-1); background: var(--border); }
+.reset-rail > span { display: block; position: relative; height: 100%; background: var(--accent); }
+.reset-rail > span::after, .reset-legend span:first-child::before {
+  content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+  border: 3px solid var(--accent); background: var(--surface-1);
+}
+.reset-rail > span::after { position: absolute; inset-inline-end: -5px; top: -4px; }
+.reset-window[data-beyond] .reset-rail > span { height: 0; border-top: 2px dashed var(--accent); background: none; }
+.reset-window[data-beyond] .reset-rail > span::after, .reset-legend span:nth-child(2):not(:last-child)::before {
+  content: ''; display: inline-block; width: 8px; height: 8px; border: 0; border-radius: 0;
+  border-top: 2px solid var(--accent); border-inline-end: 2px solid var(--accent);
+  transform: rotate(45deg); background: none; top: -5px; inset-inline-end: 0;
+}
+.reset-window[data-beyond]:dir(rtl) .reset-rail > span::after, .reset-legend:dir(rtl) span:nth-child(2)::before { transform: rotate(-45deg); }
+.reset-window[data-old] { --accent: var(--text-muted); }
+.reset-window[data-old] .kit-meter__fill { background: var(--text-muted); }
+.reset-use .reset-note, .reset-legend { font-size: var(--text-12); }
+.reset-legend { padding: var(--space-2) var(--pad) var(--space-3); gap: var(--space-3); }
+.reset-legend span { display: inline-flex; gap: var(--space-2); align-items: center; }
+.reset-legend span:last-child { margin-inline-start: auto; }
+.reset-card p.reset-note { margin: 0; padding: 0 var(--pad) var(--pad); }
+.kit-dialog.reset-dialog { max-width: none; width: min(64rem, calc(100vw - var(--space-6))); max-height: 90dvh; padding: var(--space-3); }
+.reset-dialog .reset-close { justify-self: end; margin-top: var(--space-2); }
+@container reset (max-width: 55rem) {
+  [data-reset-timeline] { --pad: var(--space-3); --gap: var(--space-3); }
+  .reset-headings, .reset-plan { display: block; }
+  .reset-headings > span { display: none; }
+  .reset-headings { min-height: 0; }
+  .reset-name { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
+  .reset-window { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--space-1); }
+  .reset-rail { grid-column: 1/-1; grid-row: 2; margin-block: 6px; }
+  .reset-card .kit-meter__track { max-width: 5rem; }
+  .reset-window time { justify-content: end; }
+  .reset-window > .reset-note { grid-column: 1/-1; }
+}
+@container reset (max-width: 30rem) {
+  .reset-window, .reset-note { font-size: var(--text-12); }
+  .reset-card .kit-meter { gap: var(--space-1); }
+  .reset-window time { gap: var(--space-1); flex-direction: column; align-items: end; }
+  .reset-first strong { margin-inline-start: var(--space-6); }
+  .reset-head h3 { font-size: var(--text-14); }
+  .reset-head .kit-seg__item { min-height: var(--tap); }
+}
+@container reset (max-width: 20rem) {
+  .reset-card .kit-meter__track { display: none; }
+  .reset-axis span:nth-child(2), .reset-axis span:nth-last-child(2) { display: none; }
+  .reset-legend span:last-child { margin-inline-start: 0; }
+}
+
+/* Return the end group's extra gap when the slot has no room. Nothing else moves when a minute changes. */
+[data-reset-slot] {
+  container: reset-slot / inline-size; display: flex; flex: 1 1 0; min-width: 0;
+  justify-content: flex-end; margin-inline-end: calc(-1 * var(--space-3));
+}
+.shell-top[data-fold] [data-reset-slot] { display: none; }
+.shell-top__end .reset-trigger {
+  margin-inline-end: var(--space-3); max-width: calc(100% - var(--space-3));
+  white-space: nowrap; font-variant-numeric: tabular-nums; flex: none;
+}
+.reset-trigger .shell-top__label { overflow: hidden; text-overflow: ellipsis; }
+@container reset-slot (max-width: 15rem) {
+  .reset-trigger .shell-top__label { display: none; }
+}
+@container reset-slot (max-width: 4rem) {
+  .shell-top__end .reset-trigger { display: none; }
+}

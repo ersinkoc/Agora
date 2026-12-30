@@ -1,0 +1,1 @@
+- Usage now shows when each plan’s limits reset over the next 24 hours or 7 days. Open the same timeline from the first reset in the top bar.

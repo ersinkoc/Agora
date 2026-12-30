@@ -82,6 +82,8 @@ export function useTopFit(down = false): [RefObject<HTMLDivElement | null>, Fold
     if (!el || typeof getComputedStyle !== 'function') return;
     const items: TopItem[] = [];
     for (const child of Array.from(el.children)) {
+      // This slot only takes leftover space, collapsing to an icon and then nothing before any other control folds.
+      if (child.hasAttribute('data-reset-slot')) continue;
       const style = getComputedStyle(child);
       if (style.display === 'none') continue;
       const kind = kindOf(child);

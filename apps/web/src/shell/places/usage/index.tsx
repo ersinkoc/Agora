@@ -6,11 +6,13 @@ import { useScrollFocus } from '../../../components/useScrollFocus';
 import { useEffect, useMemo, useState } from 'react';
 import { t } from '../../../i18n';
 import { Icon } from '../../../components/Icon';
-import { AgentAvatar, EmptyState, FilterField, ListRow, Pill, Tag, Tile } from '../../../components/kit';
+import * as Dialog from '../../../components/kit/Dialog';
+import { ResetTimeline, firstReset } from '../../../components/ResetTimeline';
+import { Button, AgentAvatar, EmptyState, FilterField, ListRow, Pill, Tag, Tile } from '../../../components/kit';
 import { QuotaPlanCard, useAccountPlans, useQuota, useQuotaGroupWords } from '../../../components/Quota';
 import { shortCount } from '../../../components/sessionChoice';
 import { visible } from '../../../net/hidden';
-import { quotaView, resetShortText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
+import { quotaView, untilText, resetShortText, resetsText, toolName, windowLabel, WARN_PERCENT, type QuotaBar } from '../../../net/quota';
 import { routeStateKey, routeTone, useQuotaViewAccess, type ProjectQuotaView } from '../../../net/quotaView';
 import { duration } from '../../../net/time';
 import { agentKindOf } from '../../../net/fleet';
@@ -30,6 +32,28 @@ function usePlans(state: Pick<PlaceProps['state'], 'fleet' | 'machines'>) {
   const plans = useMemo(() => plansOf(view, words, state.fleet, state.machines), [view, words, state.fleet, state.machines]);
   const cards = useAccountPlans(view, words, state.fleet, state.machines, now);
   return { plans, cards, view, now };
+}
+
+export function ResetButton({ state }: Pick<PlaceProps, 'state'>) {
+  const { cards, view, now } = usePlans(state);
+  const first = firstReset(cards, now);
+  const time = first && untilText(first.bar.resetsAtMs - now);
+  const title = first && time ? t('reset-next-button', {
+    name: visible(planName(first.plan)), tool: toolName(first.plan.tool), time, when: resetShortText(first.bar.resetsAtMs, now),
+  }) : t('reset-title');
+  return <Dialog.Root>
+    <Dialog.Trigger type="button" className="ide-chip reset-trigger" data-reset-open="" title={title} aria-label={title}>
+      <Icon name="history" /><span className="shell-top__label">{time ? t('reset-short', { time }) : t('reset-title')}</span>
+    </Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Overlay className="kit-overlay" />
+      <Dialog.Content className="kit-dialog reset-dialog" aria-describedby={undefined}>
+        <Dialog.Title className="sr-only">{t('reset-title')}</Dialog.Title>
+        <ResetTimeline cards={cards} unknown={view.unknown} now={now} />
+        <Dialog.Close asChild><Button className="reset-close">{t('quota-details-close')}</Button></Dialog.Close>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }
 
 /** The icon bar's warning mark and the status bar's "N plans near their limit": the same plans and line as the meters. */
@@ -80,10 +104,10 @@ function UsageStatus({ state, nav }: PlaceProps) {
 }
 
 function useUsage({ state }: { state: Pick<PlaceProps['state'], 'fleet' | 'machines' | 'now'> }) {
-  const { plans, cards, now } = usePlans(state);
+  const { plans, cards, view, now } = usePlans(state);
   const v = useMemo(() => usageView(state.fleet, state.now), [state.fleet, state.now]);
   const projects = useMemo(() => projectsOf(v), [v]);
-  return { plans, cards, projects, v, now };
+  return { plans, cards, projects, v, now, unknown: view.unknown };
 }
 
 /** "Not seen since 9:10", or "Not seen yet" for machines never heard from. */
@@ -176,7 +200,7 @@ function UsageSummary({ cards, projects, now }: Pick<ReturnType<typeof useUsage>
   </div>;
 }
 
-function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<typeof useUsage> & { chosen?: string; at?: AllPlansAt }) {
+function AllPlans({ cards, unknown, projects, v, now, chosen, at = 'page' }: ReturnType<typeof useUsage> & { chosen?: string; at?: AllPlansAt }) {
   const most = Math.max(1, ...projects.map((p) => p.tokens));
   const fullest = fullestContext(v);
   const focus = useScrollFocus<HTMLDivElement>(at === 'page');
@@ -184,6 +208,8 @@ function AllPlans({ cards, projects, v, now, chosen, at = 'page' }: ReturnType<t
     aria-label={focus.tabIndex === 0 ? t('shell-usage-all') : undefined}
     className={`shell-usage${at === 'page' ? ' shell-scroll' : ` shell-usage--${at}`}`} data-usage-all={at}>
     <header className="shell-usage__head">{at === 'page' && <h2 className="shell-main__title">{t('shell-usage-all')}</h2>}<span className="shell-meta">{t('shell-usage-reported')}</span></header>
+    {(at === 'page' || at === 'phone') && (cards.length > 0 || unknown.length > 0) &&
+      <ResetTimeline cards={cards} unknown={unknown} now={now} />}
     <UsageSummary cards={cards} projects={projects} now={now} />
     {cards.length === 0 ? <EmptyState icon="gauge" title={t('shell-usage-no-plans')} line={t('usage-limits-empty')} /> : (
       // Under a group head as Home's state groups are: the name and how many (ADR-0024 Amendment B S5).

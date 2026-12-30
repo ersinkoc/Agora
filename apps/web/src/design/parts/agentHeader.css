@@ -17,7 +17,7 @@
 .agent-head-chat [aria-haspopup="dialog"] > span { display: none; }
 .agent-context-ring { color: var(--accent); }
 .agent-context-ring > span { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.agent-context-ring[data-high], .agent-context-ring[data-high] > span { color: var(--state-needs-you); }
+.agent-context-ring[data-high], .agent-context-ring[data-high] > span, .agent-reset[data-high] { color: var(--state-needs-you); }
 .agent-notices { flex: none; min-width: 0; }
 .agent-warnings { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: 0 var(--space-3) var(--space-2); align-items: center; flex: none; }
 .agent-warnings:not(:has(> [data-chip-slot] > *, [data-held-too-long])), .agent-warnings > :empty { display: none; }
@@ -31,7 +31,7 @@
 .phone__top [data-agent-title] { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .phone__top .agent-context-ring > span { display: none; }
 .agent-phone-status { padding-inline: var(--space-3); }
-.agent-phone-status:not([data-keeps-row], :has([data-context-high], .phone-activity, [data-team-role-badge])) { display: none; }
+.agent-phone-status:not([data-keeps-row], :has(.agent-reset, [data-context-high], .phone-activity, [data-team-role-badge])) { display: none; }
 /* Over a coding agent's terminal: one line of a fixed height from the first drawing on, whatever it says, so the terminal under it is not
    resized when a turn begins or ends (t-16340). */
 .agent-phone-status[data-keeps-row] { flex: none; height: 1.25rem; }
@@ -75,4 +75,24 @@
 @media (width < 25rem) {
   .phone .phone-tools:not(.phone-tools--compact) { gap: var(--space-1); padding-inline: var(--space-1); }
   .phone .phone-tools:not(.phone-tools--compact) .kit-btn { padding-inline: var(--space-2); }
+}
+
+/* Plan reset and conversation context measure different things. Keep the existing figure in every width. */
+.agent-reset { flex: none; white-space: nowrap; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.agent-reset > [aria-hidden] { display: inline-flex; align-items: center; gap: var(--space-1); vertical-align: middle; }
+.pane-head__limits .agent-reset { margin-inline-start: var(--space-2); }
+@container pane-head (max-width: 67rem) { .agent-reset__period { display: none; } }
+@container pane-head (max-width: 36rem) { .pane-head__limits .agent-reset { display: none; } }
+/* Without a role or context warning, the empty identity must not add another gap before the time. */
+.agent-phone-status [data-reset-space="free"] .phone-identity,
+.agent-phone-status .agent-reset__period { display: none; }
+/* Never clip the last digits of a duration. The full time is also available in the agent menu. */
+@container (max-width: 26rem) {
+  [data-reset-space="tight"] .agent-reset { display: none; }
+}
+@container (max-width: 12rem) {
+  .phone-subtitle .agent-reset { display: none; }
+}
+@container (max-width: 18rem) {
+  [data-reset-space="shared"] .agent-reset { display: none; }
 }

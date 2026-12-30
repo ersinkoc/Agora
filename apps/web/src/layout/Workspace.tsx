@@ -376,7 +376,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
         {views.length > 1 && <PaneViews views={views} panel={p.panel} onPick={(panel) => dispatch({ type: 'bind', pane: p.id, panel, bind: { agent: bound as string } })} />}
         {!a.closed && <PreviewNotice compact agentId={a.id} state={state.previews} actions={actions.previews} onPreview={actions.showPreview}
           machineName={node => state.machines.find(m => m.id === node)?.name ?? node} />}
-        {['agent', 'terminal', 'conversation'].includes(p.panel) && <AgentQuotaButton agent={a} stale={state.link !== 'live' || state.machines.some(m => m.id === a.machineId && !m.online)} cpuCount={state.machines.find(m => m.id === a.machineId)?.machine?.cpuCount ?? 0} className="pane-head__btn pane-head__limits" />}
+        {['agent', 'terminal', 'conversation'].includes(p.panel) && <AgentQuotaButton agent={a} timeline={{ fleet: state.fleet, known: state.machines }} stale={state.link !== 'live' || state.machines.some(m => m.id === a.machineId && !m.online)} cpuCount={state.machines.find(m => m.id === a.machineId)?.machine?.cpuCount ?? 0} className="pane-head__btn pane-head__limits" />}
         <ChatSlot />
         {canRestart && <button type="button" className="pane-head__btn" data-pane-restart="" title={t('agent-restart')} onClick={(event) => { event.currentTarget.focus(); closeAsk.ask(a.id, 'pane', true); }}>
           <Icon name="refresh" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}

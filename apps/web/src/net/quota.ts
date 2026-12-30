@@ -141,12 +141,12 @@ export function quotaView(obs: readonly QuotaObs[], fleet: readonly AgentTileMod
 interface Full { percent: number; level: QuotaLevel; window: string; resetsAtMs: number }
 
 /** The fullest fresh window of a tool on a machine from `min` percent; a stale one may no longer be true, a reset one is not full any more. */
-function fullest(tool: string, machineId: string, obs: readonly QuotaObs[], now: number, min: number): Full | undefined {
+export function fullest(tool: string, machineId: string, obs: readonly QuotaObs[], now: number, min: number): Full | undefined {
   let best: Full | undefined;
   for (const o of obs) {
     if (o.tool !== tool || o.machineId !== machineId || classify(o, now).state !== 'fresh') continue;
     const percent = clampPercent(o.usedPercent);
-    if (percent >= min && (!best || percent > best.percent)) best = { percent, level: levelOf(percent), window: o.window, resetsAtMs: o.resetsAtMs };
+    if (percent >= min && (!best || percent > best.percent || (percent === best.percent && o.resetsAtMs < best.resetsAtMs))) best = { percent, level: levelOf(percent), window: o.window, resetsAtMs: o.resetsAtMs };
   }
   return best;
 }

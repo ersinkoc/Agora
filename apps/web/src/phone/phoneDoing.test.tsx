@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, BoardModel } from '../net/view';
+import { QuotaProvider } from '../components/Quota';
 import { PhoneAgent, PhoneHome } from './Phone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -137,4 +138,31 @@ it('shows a live session warning in the phone list and header until the agent sw
       if (currentMode === 'free') expect(signs[0]?.getAttribute('data-no-ask')).toBe('session');
     }
   }
+});
+
+it('keeps new or expiring plan times out of the row above a pending request, but in More', () => {
+  const agent = { ...working, kind: 'codex', terminal: false };
+  const ask = { id: 'n1/a1/1', node: 'n1', localId: '1', agentId: agent.id, agentName: agent.name,
+    machineName: 'n1', action: 'Edit', detail: '', expiresAtMs: 0, requestedAtMs: 1 } as ApprovalModel;
+  const now = Date.UTC(2026, 11, 30, 12);
+  const reading = { tool: 'codex', machineId: 'n1', window: 'five_hour', usedPercent: 97, observedAtMs: now, resetsAtMs: now + 80 * 60_000 };
+  const show = (pending: number, percent = 0, expired = false) => act(() => root.render(
+    <QuotaProvider obs={percent ? [{ ...reading, usedPercent: percent, resetsAtMs: expired ? now : reading.resetsAtMs }] : []} machines={new Map()} fixedNow={now}>
+      <PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[ask, { ...ask, id: 'n1/a1/2', localId: '2' }].slice(0, pending)} onOpen={() => undefined} onBack={() => undefined} />
+    </QuotaProvider>,
+  ));
+  const line = () => host.querySelector('.agent-phone-status .agent-reset');
+  show(2);
+  expect(line()).toBeNull();
+  show(2, 70);
+  expect(line()).toBeNull();
+  show(1, 97);
+  expect(line()).toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('.phone__top button[aria-label^="Actions for"]')!.click());
+  expect(document.querySelector('[data-label="Reset timeline"]')?.textContent).toContain('97%');
+  act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  show(1, 97, true);
+  expect(line()).toBeNull();
+  show(0, 97);
+  expect(line()?.textContent).toContain('97% · 1 h 20 min');
 });

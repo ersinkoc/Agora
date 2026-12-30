@@ -41,7 +41,7 @@ import type { WorkspaceFiles } from '../net/files';
 import { Button, Callout, Popover, RoleBadge } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { chatHash, dockOf, needsYou, type NeedsItem } from './nav';
-import { AgentQuotaButton } from '../components/Quota';
+import { AgentQuotaButton, AgentResetTime, useAgentReset } from '../components/Quota';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import { openTasks as openTasksOf } from '../net/agentTasks';
 import { useDecides } from '../components/taskDecides';
@@ -170,6 +170,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const stale = link !== 'live';
   // t-10753: the agent's machine, while this window is connected: its head and Conversation say when that machine is away.
   const awayMachine = !stale && agent ? machines.find((m) => m.id === agent.machineId) : undefined;
+  const [limitsFor, setLimitsFor] = useState<string>();
+  const reset = useAgentReset(agent, agents, stale || awayMachine?.online === false);
   const status = agent && shownState(agent, awayMachine);
   const percent = agent?.closed ? undefined : contextPercent(agent?.session);
   const high = percent !== undefined && percent >= CONTEXT_WARN_PERCENT;
@@ -214,10 +216,13 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {agent && <StateAvatar agent={agent} size="s" say />}
         <h1 title={agent && visible(agent.machine)} className="phone-title min-w-0 flex-1" data-agent-title="">{title}</h1>
         {!searchInTools && search}
-        {agent && <AgentQuotaButton agent={agent} stale={stale || awayMachine?.online === false} cpuCount={machines.find(m => m.id === agent.machineId)?.machine?.cpuCount ?? 0} className="phone-iconbtn" />}
+        {agent && <AgentQuotaButton agent={agent} timeline={{ fleet: agents, known: machines }}
+          control={{ open: limitsFor === agent.id, setOpen: open => setLimitsFor(open ? agent.id : undefined) }}
+          stale={stale || awayMachine?.online === false} cpuCount={machines.find(m => m.id === agent.machineId)?.machine?.cpuCount ?? 0} className="phone-iconbtn" />}
         {agent && <CloseAgentMenu agent={agent} first={[
           ...(!agent.closed ? previewItems(agent.id, previews?.state, previews?.actions, onPreview, node => machines.find(m => m.id === node)?.name ?? node, suggestions) : []),
           aboutItem(() => setAbout(agent.id)),
+          ...(reset ? [{ id: 'plan-reset', label: t('reset-title'), under: reset.detail, icon: 'history' as const, run: () => setLimitsFor(agent.id) }] : []),
         ]} history={canSearch}
           {...(takesImages ? { images: () => imagePick.current?.click() } : {})}
           {...(!chatShown && showsUnread(agent) ? { mail: { id: 'unread', label: t('agent-unread', { count: agent.unreadMessages ?? 0 }), under: unreadWhy(agent), icon: 'chat' as const, run: () => { go(chatHash(agent.id)); } } } : {})} />}
@@ -232,7 +237,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
       {!agent ? <div className="grid justify-items-start gap-3 p-4">{!initial && <p className="m-0">{title}</p>}<button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
         {about === agent.id && <AboutAgent agent={agent} close={() => setAbout(undefined)} />}
         <div className="agent-phone-status @container" data-keeps-row={keepsRow ? '' : undefined}>
-          {agent && status && <span className="phone-subtitle text-caption text-muted" data-crowded={!keepsRow && high && role && (doing || inTurn) ? '' : undefined}>
+          {agent && status && <span className="phone-subtitle text-caption text-muted"
+            data-reset-space={reset && !mine.length ? (high && role ? 'tight' : high || role ? 'shared' : 'free') : undefined}
+            data-crowded={!keepsRow && high && role && (doing || inTurn) ? '' : undefined}>
             <span className="phone-identity flex min-w-0 items-center gap-2">
               <span className="flex items-center gap-2 @max-[15rem]:gap-1">
                 {high && <>
@@ -243,6 +250,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
                 {role && <RoleBadge {...role} fit={role.role === 'leader' && high ? 'row' : undefined} />}
               </span>
             </span>
+            {/* A reading can arrive, expire or change width. Never let it move a request under a finger. More keeps it. */}
+            {reset && !mine.length && <AgentResetTime reset={reset} />}
             {(doing || inTurn) && <PhoneActivity key={agent.id} doing={doing}
               whole={keepsRow && !mine.length ? { name: visible(agent.name), words: doing && doingOf(boards, 1000)(agent) } : undefined} />}
           </span>}
