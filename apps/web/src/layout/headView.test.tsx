@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyEvent, emptyView, tiles } from '../net/view';
 import { setLanguage, t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { AnswerGuard } from '../components/useAnswerGuard';
@@ -17,7 +18,7 @@ import type { PanelState } from './panels';
 import { LAYOUT_VERSION } from './tree';
 import { Workspace } from './Workspace';
 
-vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => <div data-test-terminal="" /> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 HTMLElement.prototype.setPointerCapture ??= () => {};
@@ -179,4 +180,57 @@ describe("a pane's head card, project first", () => {
     expect(who('a').dataset.headView).toBe('project');
     expect(document.activeElement).toBe(host.querySelector('[data-pane="p-a"]'));
   });
+});
+
+it('keeps the pane and terminal when the agent folder reports a new branch in either head view', () => {
+  const view = emptyView();
+  applyEvent(view, 1, { producerId: 'n', body: 'nodeOnline', nodeOnline: { nodeId: 'n', hostname: 'Laptop' } });
+  const register = (at: number, branch: string) => applyEvent(view, at, {
+    producerId: 'n', body: 'workspaceRegistered', workspaceRegistered: {
+      workspaceId: 'd', nodeId: 'n', projectId: 'id:p', path: '/w/shop', gitRoot: '/w/shop', branch,
+    },
+  });
+  register(2, '');
+  applyEvent(view, 3, { producerId: 'n', body: 'agentWorkspaceBound', agentWorkspaceBound: { agentId: 'a', workspaceId: 'd' } });
+  applyEvent(view, 4, { producerId: 'n', body: 'agentStarted', agentStarted: { agentId: 'a', nodeId: 'n', projectId: 'id:p', kind: 'codex' } });
+  applyEvent(view, 5, { producerId: 'n', body: 'terminalOpened', terminalOpened: { terminalId: 't', agentId: 'a', nodeId: 'n' } });
+  const show = () => draw(tiles(view));
+  show();
+  const id = 'n/a';
+  const grip = who(id);
+  const terminal = host.querySelector('[data-test-terminal]');
+  expect(terminal).not.toBeNull();
+  expect(grip.querySelector('[data-pane-who-branch]')).toBeNull();
+  register(6, 'main');
+  show();
+  expect(text(id, 'branch')).toBe('main');
+  act(() => grip.click());
+  register(7, 'worktree/feature/checkout');
+  show();
+  expect(who(id)).toBe(grip);
+  expect(text(id, 'folder')).toBe('shop');
+  expect(text(id, 'machine')).toBe('Laptop');
+  expect(text(id, 'branch')).toBe('worktree/feature/checkout');
+  expect(grip.title).toContain('worktree/feature/checkout');
+  expect(host.querySelector('[data-test-terminal]')).toBe(terminal);
+});
+
+it('only splits generated names and leaves no spare separator or branch mark outside Git', () => {
+  draw([agent('a')]);
+  const name = () => who('a').querySelector('[data-pane-who-name]');
+  expect(name()?.querySelector('.pane-name__last')?.textContent).toBe('a');
+  const where = who('a').querySelector<HTMLElement>('[data-pane-who-where]')!;
+  expect(where.title).toBe('a-shop · Laptop');
+  expect(where.lastElementChild?.hasAttribute('data-pane-who-machine')).toBe(true);
+  draw([agent('a', { name: 'API · custom', autoName: 'claude · a' })]);
+  expect(name()?.querySelector('.pane-name__last')).toBeNull();
+  expect(name()?.textContent).toBe('API · custom');
+});
+
+it.each(['D:\\work\\scratch\\', '\\\\server\\share\\scratch\\', '/work/scratch/'])('shows just the folder but keeps the full path for %s', workspace => {
+  draw([agent('a', { project: undefined, projectId: undefined, workspace })]);
+  expect(text('a', 'folder')).toBe('scratch');
+  expect(who('a').querySelector<HTMLElement>('[data-pane-who-where]')?.title).toContain(workspace);
+  act(() => who('a').click());
+  expect(text('a', 'folder')).toBe('scratch');
 });

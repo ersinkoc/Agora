@@ -7,7 +7,7 @@
 //   2. Who an agent is, in a narrow pane. With two panes about 220 px wide, the tab in front and the bar of a pane without tabs each show the
 //      agent's avatar whole and inside the bar, and either at least 48 px of the name or (below the threshold) no name at all, kept as
 //      the accessible name and the tooltip: never a sliver of letters. Split and maximize have folded into the ⋯ menu. The pane's head
-//      card keeps the folder readable (the machine leaves it, and the branch leaves the info row under it; t-4420).
+//      card keeps the folder readable (the machine shares the second line with the branch when known; t-17966).
 //      The pane widths are swept across both thresholds, with the bolt in the tab in front and then in the lone pane.
 //   3. Keyboard selection still works: Enter on an Agents-list row puts it in front, the arrow keys move between tabs, and the file manager's
 //      arrows move the focus from row to row.
@@ -94,7 +94,7 @@ function identity() {
       folded: card || !bar.querySelector('[data-pane-views]'),
     });
   }
-  // t-4420: the primary name stays in the head, other location details open in About.
+  // t-4420: the primary name and machine stay in the head, with no duplicate crumbs below.
   const heads = [...document.querySelectorAll('.agent-body')].map((b) => {
     const head = b.closest('[data-pane]')?.querySelector('[data-pane-head]');
     const name = head?.querySelector('[data-head-view=project] [data-pane-who-folder], [data-head-view=agent] [data-pane-who-name]');
@@ -104,7 +104,8 @@ function identity() {
     const avatar = grip?.querySelector('.kit-avatar');
     const shown = (c) => !!c && getComputedStyle(c).display !== 'none';
     return { width: Math.round(b.getBoundingClientRect().width),
-      crumbs: [...b.querySelectorAll('[data-crumb]'), head?.querySelector('[data-pane-who-machine]')].filter(shown).length,
+      crumbs: [...b.querySelectorAll('[data-crumb]')].filter(shown).length,
+      machine: (head?.querySelector('[data-pane-who-machine]')?.getBoundingClientRect().width ?? 0) > 0,
       tipOnly, namedAvatar: !!avatar && visible(avatar, head.getBoundingClientRect()) && !!name.textContent && grip.title.includes(name.textContent),
       nameWidth: shown(name) ? Math.round(name.getBoundingClientRect().width) : 0 };
   });
@@ -208,7 +209,7 @@ for (const scheme of ['dark', 'light']) {
     const named = (b) => b.avatar && (b.shown >= 48 || (b.hiddenName && b.tip.includes(b.name)));
     for (const b of bars) check(named(b) && b.folded, `${scheme} ${setup}: a ${b.width} px pane bar keeps the avatar and ${b.hiddenName ? 'the name as its tooltip' : `${b.shown} px of "${b.name}"`}, its views in the head card`, JSON.stringify(b));
     for (const c of cards) check(!c.over && c.spill <= 0 && c.grip <= 0 && c.buttons.every(([, w]) => w >= 20), `${scheme} ${setup}: a ${c.width} px pane head keeps its buttons whole, inside their frame`, JSON.stringify(c));
-    for (const h of heads) check(h.crumbs === 0 && (h.tipOnly ? h.namedAvatar : h.nameWidth >= 48), `${scheme} ${setup}: a ${h.width} px header keeps the name ${h.tipOnly ? 'on its avatar' : 'in view'}`, JSON.stringify(h));
+    for (const h of heads) check(h.crumbs === 0 && h.machine && (h.tipOnly ? h.namedAvatar : h.nameWidth >= 48), `${scheme} ${setup}: a ${h.width} px header keeps the name ${h.tipOnly ? 'on its avatar' : 'in view'}`, JSON.stringify(h));
     const r = await page.evaluate(inspect, '.tab-strip [role=tab]');
     check(r.problems.length === 0, `${scheme} ${setup}: narrow tabs have no bar on one side`, r.problems.join('\n  '));
     // t-15766: at every width an agent's pane has its plan limits once: in the head, or in the row under it where the head has no room.

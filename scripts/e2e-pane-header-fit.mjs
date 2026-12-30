@@ -22,6 +22,39 @@ try {
   if (await agent.getAttribute('aria-pressed') !== 'true') await agent.click();
   const head = page.locator('[data-pane-head]').first();
   await head.waitFor().catch(async error => { console.log((await page.locator('body').innerText()).slice(0, 1000)); throw error; });
+  // Use only the signed-out sample. Model the arrival of a branch in the row, then change it in place. The pending request must not move under a finger.
+  const guest = await page.context().browser().newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 }, hasTouch: true });
+  try {
+    const phone = await guest.newPage();
+    await phone.goto(origin + '/#/demo');
+    await phone.locator('[data-phone-tab=agents]').click();
+    await phone.locator('.phone-agents [data-agent-row=a1]').click();
+    await phone.locator('.phone-asks .phone-fold__btn').first().click();
+    const request = phone.locator('.phone-asks .phone-req').first();
+    await request.waitFor();
+    await phone.evaluate(() => document.fonts.ready);
+    const positions = await request.evaluate(card => {
+      const row = document.querySelector('.phone__top [data-pane-who-where]');
+      const measure = () => [row.getBoundingClientRect().height, card.getBoundingClientRect().top];
+      const before = measure();
+      if (row.querySelector('[data-pane-who-branch]')) throw Error('expected a folder with no branch yet');
+      const item = document.createElement('span');
+      item.setAttribute('data-pane-who-branch', '');
+      const name = document.createElement('bdi');
+      name.className = 'truncate';
+      name.textContent = 'main';
+      item.append(name);
+      row.append(item);
+      const arrived = measure();
+      name.textContent = 'feature/' + 'long-name-'.repeat(20) + 'checkout';
+      const changed = measure();
+      item.remove();
+      return [before, arrived, changed, measure()];
+    });
+    assert.ok(positions[0][0] > 0);
+    for (const position of positions) assert.deepEqual(position, positions[0], 'the branch never moves the phone request');
+    console.log('ok phone request position', positions[0]);
+  } finally { await guest.close(); }
   const failures = [];
   for (const width of [1440, 1024, 800]) {
     await page.setViewportSize({ width, height: 900 });

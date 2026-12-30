@@ -15,6 +15,7 @@ import { endedWithError, type AgentTileModel } from '../model';
 import { Icon, type IconName } from '../components/Icon';
 import { RoleBadge, StatusMark, StatusPill } from '../components/kit';
 import { AgentQuotaButton } from '../components/Quota';
+import { AgentHeadingName, AgentLocation } from '../components/AgentLocation';
 import { ProjectFolder } from '../components/ProjectMark';
 import { folderNameOf } from '../net/fleet';
 import { useProjectColourOf } from '../net/projectColour';
@@ -335,12 +336,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const project = visibleText(folderNameOf(a) || a.name);
     const colour = byProject ? projectColour(a.projectId) : undefined;
     const stateWord = shown.short ?? t(failed ? 'fleet-failed' : `state-${shown.state}`);
-    // The machine's frame colour is a small mark before its name (t-15766); where the card is too small to say the name, after the avatar.
     const frame = machineIds.length > 1 && a.machineId ? frameColours.get(a.machineId) : undefined;
-    const machineMark = (side?: boolean) => frame && <span className={`pane-head__machine-mark${side ? ' pane-head__machine-mark--side' : ''}`} data-machine-colour={frame}
-      title={t('pane-machine-colour', { machine: a.machine })} style={{ background: machineColourVar(frame) }} />;
-    const headTitle = [project, visibleText(a.name), visibleText(a.machine), shown.word ?? stateWord].filter(Boolean).join(' · ');
-    const agentName = <><bdi className="truncate" data-pane-who-name="" title={headTitle}>{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <FinishedMark agentId={a.id} compact />}</>;
+    const headTitle = [project, visibleText(a.name), visibleText(a.machine), a.branch && visibleText(a.branch), shown.word ?? stateWord].filter(Boolean).join(' · ');
+    const agentName = <><bdi className="truncate" data-pane-who-name="" title={headTitle}><AgentHeadingName agent={a} /></bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <FinishedMark agentId={a.id} compact />}</>;
     return (
       <div className={`pane-head${folded ? ` pane-head--bar ${barRing(p)}` : ''}`} data-pane-head="" data-view={p.panel} data-bar-folded={folded ? '' : undefined}
         data-project-tint={colour} style={colour && ({ '--project': swatchColour(colour), '--project-strength': isCustom(colour) ? customVar(colour, 'pane') : `var(--project-${colour}-tint, var(--tint))` } as CSSProperties)}>
@@ -354,23 +352,13 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
             <StateAvatar agent={a} size="s" />
           </button>
           <span className="sr-only">{stateWord}</span>
-          {machineMark(true)}
-          {byProject ? <>
-            <span className="pane-head__names">
-              <span className="pane-head__project"><ProjectFolder colour={colour} className="size-4" /><bdi className="truncate" data-pane-who-folder="">{project}</bdi></span>
-              <span className="pane-head__where" data-pane-who-where=""><span className="pane-head__agent">{agentName}</span>
-                {a.machine && <span className="pane-head__machine" data-pane-who-machine="">{machineMark()}{visibleText(a.machine)}</span>}
-                <span className="pane-head__word-state" data-pane-who-state="" aria-hidden>{stateWord}</span></span>
-            </span>
+          <span className="pane-head__names">
+            {byProject ? <span className="pane-head__project"><ProjectFolder colour={colour} className="size-4" /><bdi className="truncate" data-pane-who-folder="">{project}</bdi></span>
+              : <span className="pane-head__name">{agentName}</span>}
+            <span className="pane-head__state" data-pane-who-state="" aria-hidden><StatusPill state={shown.state} label={shown.short} failed={failed} /></span>
             {folded && <span className="pane-head__mark" aria-hidden><StatusMark state={shown.state} label={shown.word} failed={failed} /></span>}
-          </> : <>
-            <span className="pane-head__names">
-              <span className="pane-head__name">{agentName}</span>
-              <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{machineMark()}{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
-            </span>
-            <span className="pane-head__state" data-pane-who-state="" aria-hidden><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>
-            {folded && <span className="pane-head__mark" aria-hidden><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
-          </>}
+            <AgentLocation agent={a} frame={frame} colour={projectColour(a.projectId)} agentName={byProject ? agentName : undefined} />
+          </span>
         </span>
         <span className="flex-1" />
         {views.length > 1 && <PaneViews views={views} panel={p.panel} onPick={(panel) => dispatch({ type: 'bind', pane: p.id, panel, bind: { agent: bound as string } })} />}

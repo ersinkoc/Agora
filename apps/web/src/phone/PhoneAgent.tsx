@@ -41,6 +41,9 @@ import type { WorkspaceFiles } from '../net/files';
 import { Button, Callout, Popover, RoleBadge } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { chatHash, dockOf, needsYou, type NeedsItem } from './nav';
+import { AgentHeadingName, AgentLocation } from '../components/AgentLocation';
+import { useProjectColourOf } from '../net/projectColour';
+import { assignMachineColours, knownMachineIds, useMachineColours } from '../net/machineColour';
 import { AgentQuotaButton, AgentResetTime, useAgentReset } from '../components/Quota';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import { openTasks as openTasksOf } from '../net/agentTasks';
@@ -171,6 +174,12 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   // t-10753: the agent's machine, while this window is connected: its head and Conversation say when that machine is away.
   const awayMachine = !stale && agent ? machines.find((m) => m.id === agent.machineId) : undefined;
   const [limitsFor, setLimitsFor] = useState<string>();
+  const projectColour = useProjectColourOf(agents);
+  const colours = useMachineColours();
+  const frames = useMemo(() => {
+    const ids = knownMachineIds(machines, agents);
+    return ids.length > 1 ? assignMachineColours(ids, colours) : undefined;
+  }, [agents, machines, colours]);
   const reset = useAgentReset(agent, agents, stale || awayMachine?.online === false);
   const status = agent && shownState(agent, awayMachine);
   const percent = agent?.closed ? undefined : contextPercent(agent?.session);
@@ -214,7 +223,10 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
       top={<>
         <button type="button" className="phone-iconbtn" onClick={readingLast || readingChat ? () => setOutputFor(undefined) : onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         {agent && <StateAvatar agent={agent} size="s" say />}
-        <h1 title={agent && visible(agent.machine)} className="phone-title min-w-0 flex-1" data-agent-title="">{title}</h1>
+        <h1 title={agent && [title, visible(agent.machine)].join(' · ')} className="phone-title min-w-0 flex-1" data-agent-title="">
+          {agent ? <AgentHeadingName agent={agent} /> : title}
+        </h1>
+        {agent && <AgentLocation agent={agent} colour={projectColour(agent.projectId)} frame={agent.machineId ? frames?.get(agent.machineId) : undefined} />}
         {!searchInTools && search}
         {agent && <AgentQuotaButton agent={agent} timeline={{ fleet: agents, known: machines }}
           control={{ open: limitsFor === agent.id, setOpen: open => setLimitsFor(open ? agent.id : undefined) }}

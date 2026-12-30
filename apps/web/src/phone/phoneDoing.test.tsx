@@ -166,3 +166,18 @@ it('keeps new or expiring plan times out of the row above a pending request, but
   show(0, 97);
   expect(line()?.textContent).toContain('97% · 1 h 20 min');
 });
+
+it('keeps a permanent location row before the phone receives the branch', () => {
+  page(working);
+  const where = () => host.querySelector<HTMLElement>('.phone__top [data-pane-who-where]');
+  const row = where();
+  expect(row?.textContent).toContain('login-fix');
+  expect(row?.textContent).toContain('laptop');
+  expect(row?.querySelector('[data-pane-who-branch]')).toBeNull();
+  for (const branch of ['main', 'feature/long-branch-name-ending', '']) {
+    page({ ...working, branch });
+    expect(where()).toBe(row);
+    expect(row?.querySelector('[data-pane-who-branch]')?.textContent).toBe(branch || undefined);
+    expect(row?.title).toBe(['login-fix', 'laptop', branch].filter(Boolean).join(' · '));
+  }
+});

@@ -270,7 +270,10 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **Tools**, at the right: **⋯** with the rest (the views, Restart and Stop are the head card's, below): History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
   sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every
   icon button has its name as a tooltip.
-- **The head card** (t-16001). A pane keeps one row across Terminal, Conversation, Files, Changes and Tasks. Pressing the name
+- **The head card** (t-16001). A pane shows the agent, project, machine and known branch across Terminal, Conversation, Files, Changes and Tasks.
+  The branch comes from the agent's own workspace. On a wide pane the details share one row. A narrow pane and the phone
+  reserve a second line even before a branch arrives, so a change cannot move the terminal or a pending request.
+  The branch shortens first, keeping its end, then the project and finally the machine. The full text stays available on hover and to screen readers. Pressing the name
   switches between the agent and its project. The avatar ring gives the state and a wide pane also spells it out. A terminal agent
   can have both Terminal and Conversation (ADR-0168). Changes counts changed files and Tasks counts open cards, highlighting a decision
   waiting for the person. At narrow widths icons replace words and dots replace counts. Tooltips and accessible names keep both.
@@ -288,12 +291,10 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   the lines between head, info row and screen, and more contrast brings every frame back (`shell.css`).
 - **The head card's other view: the project first.** With many agents on many projects open, a tired eye can miss the small project name
   and send a command to the wrong one. A click on the card's name (or Enter on the agent's mark) turns the card of every pane on this device to its
-  project's name in the display size, beside the project's coloured folder (ADR-0113), over "agent · machine · state"; another click
-  turns them back. The agent first is the default, and the choice is kept in the browser (`agora.paneHead.v1`). **It takes the same room:**
-  the card's width and height, its buttons and the screen under it do not move. The state's pill becomes a ring around the agent's mark
-  ([visual-language.md](visual-language.md#agent-state-language)) with its word in the second line. A narrow card gives up the machine,
-  then the agent's name, and draws the project smaller; a lone pane's card above 17rem and up to 20rem leaves the ring out and shows the state's own mark in
-  its place (a short pane has no second line for the word), and at 17rem and below keeps the ring alone, with the names as its tooltip. A short pane shows the project's name alone. A drag of the name still moves the pane and
+  project's name beside the project's coloured folder (ADR-0113), with the agent's name in the project’s former place.
+  The two headings use the same size and weight. A second click turns them back. The agent first is the default, and the choice
+  is kept in the browser (`agora.paneHead.v1`). A generated name can drop its tool prefix to keep its distinguishing colour word.
+  A drag of the name still moves the pane and
   turns nothing, its context menu is the same, and a click leaves the focus on the pane
   (screens `docs/ux/screens/pane-head-card/project-first-{dark,light}.png`).
 - **The head card takes its project's colour.** Only in the project-first view, the whole card is a soft tint of the project's colour with a hairline of it

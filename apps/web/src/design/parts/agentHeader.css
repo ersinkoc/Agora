@@ -1,8 +1,6 @@
 /* t-16001: prefer an entire icon to half a word. The activity and warnings have their own room. */
 .pane-body .pane-head { gap: var(--space-1); flex-wrap: nowrap; overflow-x: auto; }
 .pane-head[data-pane-head] .pane-head__names { display: flex; align-items: center; gap: var(--space-2); }
-.pane-head[data-pane-head] .pane-head__where:has(.pane-head__folder), .pane-head[data-pane-head] .pane-head__machine { display: none; }
-.pane-head[data-pane-head] .pane-head__machine-mark--side { display: block; }
 .pane-head[data-pane-head] .pane-head__name { white-space: nowrap; }
 .pane-head :is([data-pane-restart], [data-pane-stop]) { gap: 0; padding-inline: var(--space-2); }
 .pane-head :is([data-pane-restart], [data-pane-stop]) .pane-head__word { max-width: 0; overflow: hidden; }
@@ -40,7 +38,7 @@
 /* The words take a press in the empty strip under their line too. A warning that stands there lies over it and keeps its own presses. */
 .agent-phone-status[data-keeps-row] [data-phone-activity-open]::after { content: ''; position: absolute; inset: 0 0 -0.5rem; }
 .agent-phone-status[data-keeps-row] + .agent-warnings { position: relative; }
-@container pane-head (max-width: 62rem) {
+@container pane-head (max-width: 80rem) {
   .pane-head .pane-views .pane-head__word { max-width: 0; overflow: hidden; }
   .pane-head .pane-views .pane-head__btn { gap: 0; padding-inline: var(--space-1); }
 }
@@ -94,4 +92,44 @@
 }
 @container (max-width: 18rem) {
   [data-reset-space="shared"] .agent-reset { display: none; }
+}
+
+/* The second line belongs to the whole header. Its space depends only on width, even without a branch. */
+.agent-location { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--text-muted);
+  font-size: var(--text-caption); font-weight: 400; line-height: 1.25; white-space: nowrap; }
+.agent-location > span { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; flex: 0 1 auto; }
+.agent-location > span + span::before { content: '·'; margin-inline-end: var(--space-1); }
+/* Take only the natural width. The branch yields first, then the project, then the machine. */
+.agent-location > [data-pane-who-branch] { flex-shrink: 100; min-width: min(12rem, 36%); }
+.agent-location > [data-pane-who-machine] { flex: none; max-width: 34%; }
+:is([data-pane-who-name], [data-agent-title]) .pane-name__front { flex: 0 0 max-content; }
+.agent-location > span > :is(svg, [data-project-colour]) { flex: none; }
+.agent-location .agent-location__name { color: var(--text); font-weight: 600; }
+.pane-head[data-pane-head] .pane-head__who { flex: 1 1 auto; }
+.pane-head[data-pane-head] .pane-head__names { flex: 1 1 auto; }
+.pane-head[data-pane-head] :is(.pane-head__name, .pane-head__project) { flex: 0 1 auto; min-width: min(6rem, 35%); max-width: 40%; }
+@container pane-head (max-width: 56rem) {
+  .pane-head[data-pane-head] > * { margin-block-end: calc(1.25rem + var(--space-1)); }
+  .pane-head[data-pane-head] :is(.pane-head__name, .pane-head__project) { min-width: 0; max-width: 100%; }
+  .pane-head .agent-location { position: absolute; inset-inline: var(--space-3); bottom: var(--space-1); }
+}
+.phone__top:has(> [data-agent-title]) { position: relative; }
+.phone__top:has(> [data-agent-title]) > :not(.agent-location) { margin-block-end: 1.25rem; }
+.phone__top > .agent-location { position: absolute; inset-inline: var(--space-3); bottom: var(--space-1); }
+@container pane-head (max-width: 26rem) {
+  .pane-head .pane-views { padding-inline: 0; }
+  .pane-head[data-pane-head] .pane-head__names { gap: var(--space-1); }
+  .pane-head .agent-location { gap: var(--space-1); inset-inline: var(--space-2); }
+  .pane-head .agent-location > span + span::before { margin: 0; }
+}
+
+@media (pointer: fine) {
+  @container pane-head (max-width: 26rem) {
+    .pane-head .pane-views { gap: 0; }
+    .pane-head .pane-views .pane-head__btn { padding-inline: 3px; }
+  }
+}
+/* Keep the full-height hit area inside the first row, above the location line. */
+@media (pointer: coarse) {
+  .pane-head[data-pane-head] .pane-views { min-height: var(--tap); align-items: center; }
 }
