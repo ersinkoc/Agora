@@ -4716,6 +4716,52 @@ fn a_failed_check_takes_back_the_report_nobody_decided() {
     }
 }
 
+/// t-17325: at a step that waits for the person's decision only their Return is one. It is read after a restart of the hub too, and a
+/// card its agent left there afterwards is blocked, not given once more.
+#[test]
+fn only_the_persons_return_is_read_as_one() {
+    let ask =
+        "ask\"\n\n[[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
+        returned = { to = \"give\", max = 2 }\n";
+    for case in ["goes", "restart"] {
+        let mut s = Stand::new(&format!("only-return-{case}"), ask, D2, true);
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.claimed();
+        s.drive(1_000);
+        report(&s, &task);
+        s.drive(2_000);
+        let decide = v::TaskReviewDecide {
+            project_id: "p".into(),
+            task_id: task.clone(),
+            report_revision: 1,
+            decision: v::TaskReviewDecision::Return as i32,
+            return_note: String::new(),
+        };
+        s.hub.task_review_decide("owner", &decide, s.now).unwrap();
+        if case == "restart" {
+            again(&mut s, None);
+        }
+        s.drive(4_000);
+        assert_eq!(s.claimed(), task, "{case}: given again");
+        s.drive(5_000);
+        assert_eq!(s.run().said_of_report().as_deref(), Some("0 after 1"));
+        say(&s, "n2", vec![ended("d2")]);
+        // What an agent that ended held goes back with the next call of the board.
+        s.call("n1", "lead", "task_list", "{}");
+        for at in 6..12 {
+            s.drive(at * 1_000);
+        }
+        assert!(s.sent().0.is_empty(), "{case}: nobody returned it again");
+        let card = s.hub.boards.board_task("p", &task).unwrap();
+        assert_eq!(card.status, TaskStatus::Open);
+        let reason = card.fields.unwrap().release_reason;
+        assert!(!reason.is_empty(), "{case}: blocked, and it says why");
+        s.end();
+    }
+}
+
 /// Amendment F: a machine of an earlier release does not claim a card in Review. The report stays with the person, the run pauses at the
 /// give and the leader hears why, once. Started again after the update, the same way back is made, and counted once: it was drawn once.
 #[test]

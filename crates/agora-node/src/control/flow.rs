@@ -7898,7 +7898,9 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         *gives.refusal.lock().unwrap() = None;
         drive_until(&n, &mut cache, |_| gives.prompts.lock().unwrap().len() == 2);
         assert_eq!(holder(&n, &task).as_deref(), Some("b"));
-        assert!(n.mesh.said_of_reports_for_test(P).is_empty());
+        // The run knows of no report now, but which one the card had at this give, so that an old Return is not read again (t-17325).
+        assert_eq!(n.mesh.said_of_reports_for_test(P), vec!["0 after 1"]);
+        assert_eq!(after_a_restart("r4"), vec!["0 after 1"]);
         let review = task_of(&n, &task).review.unwrap().metadata;
         assert_eq!(review.reviewer_id, "flow:checked");
         assert_eq!(review.state(), v1::TaskReviewState::Returned);

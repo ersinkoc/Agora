@@ -320,6 +320,9 @@ pub struct RunState {
     /// Amendment F: the last answer about that report was a no: a check of the flow failed, or its reviewer gave the review back. Never without a
     /// number.
     pub refused: bool,
+    /// t-17325: the number of the card's last report when the run gave it, or an agent took it, last; 0 for none, or not known. What the
+    /// person said to that one or an older one is no word on the work out now.
+    pub seen: u64,
 }
 
 /// t-15895: how long a review may be with its agent before the leader is told that nobody reported it.
@@ -345,6 +348,11 @@ fn word_of(task: TaskFact) -> u8 {
 fn is_read(key: EdgeKey, count: u8) -> bool {
     key == READ && count & 0x80 != 0
 }
+
+/// No word was read: the mark says only what [`TO_DO`] does. It stands at the flow's first step, a `take`, which draws no such way: the run
+/// may stand at a `branch`, whose count of a way back it would be, here and in an earlier release.
+const UNREAD: (usize, EdgeKey) = (0, READ);
+const NO_WORD: u8 = 0x80;
 
 /// Added to [`word_of`]: the person put the card in To do since.
 const TO_DO: u8 = 4;
@@ -426,7 +434,8 @@ impl RunState {
     /// `None` for another word, which is a new one: the person accepted what they had returned.
     fn read_before(&mut self, at: usize, task: TaskFact) -> Option<Phase> {
         let word = word_of(task);
-        let last = self.loops.insert((at, READ), word)?;
+        let unread = self.loops.remove(&UNREAD).map_or(0, |n| n & TO_DO);
+        let last = self.loops.insert((at, READ), word | unread)?;
         (last & !TO_DO == word).then_some(match task {
             TaskFact::ReviewAccepted => Phase::Ended(EndWhy::Next),
             _ if last & TO_DO != 0 => Phase::Ended(EndWhy::TaskGone),
@@ -435,8 +444,13 @@ impl RunState {
     }
 
     /// t-17210: the person put the run's card in To do. Whether that changed the run.
+    ///
+    /// t-17325: kept also when the run read no word yet: what it reads next may be what they answered with it.
     pub fn put_in_to_do(&mut self) -> bool {
         let mut changed = false;
+        if !self.loops.iter().any(|((_, key), n)| is_read(*key, *n)) {
+            self.loops.insert(UNREAD, NO_WORD);
+        }
         for ((_, key), word) in &mut self.loops {
             if is_read(*key, *word) && *word & TO_DO == 0 {
                 *word |= TO_DO;
@@ -444,6 +458,13 @@ impl RunState {
             }
         }
         changed
+    }
+
+    /// t-17325: whether the person put the card in To do since an agent had it last ([`Self::put_in_to_do`]).
+    pub fn told_to_do(&self) -> bool {
+        self.loops
+            .iter()
+            .any(|((_, key), n)| is_read(*key, *n) && n & TO_DO != 0)
     }
 
     /// Whether the run took the back edge `key` ([`Kind::edges`]) of step `from`.
@@ -573,6 +594,7 @@ impl RunState {
             task_claim_revision: None,
             report: 0,
             refused: false,
+            seen: 0,
         }
     }
 }
@@ -609,6 +631,9 @@ pub struct Facts {
     pub review: Option<TaskFact>,
     /// Amendment F: the number of the report that waits for the person in the task's Review; 0 when none does.
     pub report: u64,
+    /// t-17325: whether the board says that the person returned the work since the run's last give. `None` where no board can say it: with
+    /// Review off, nobody decides a report.
+    pub returned: Option<bool>,
 }
 
 impl Facts {
@@ -617,6 +642,7 @@ impl Facts {
             task,
             review: None,
             report: 0,
+            returned: None,
         }
     }
 }
@@ -1013,7 +1039,8 @@ impl Runner<'_> {
     /// t-15675: what the person decided about the work before the run asked, seen at a give or a check (`task`, the task's fact):
     /// `ReviewAccepted` or `ReviewReturned`. `None` when nothing was, or the flow goes on with the work here anyway. t-17137: also
     /// `SentToReview`: the person asked for their own look at the work, so no agent is asked to check or review it first.
-    fn decided_early(&self, run: &RunState, task: TaskFact) -> Option<TaskFact> {
+    fn decided_early(&self, run: &RunState, facts: Facts) -> Option<TaskFact> {
+        let task = facts.task;
         match task {
             TaskFact::ReviewAccepted if !self.past_accept(run.step) => {
                 Some(TaskFact::ReviewAccepted)
@@ -1029,9 +1056,11 @@ impl Runner<'_> {
             {
                 Some(TaskFact::ReviewReturned)
             }
-            // Only open: whether that is the person's return is told by where the flow stands.
+            // Only open, and the board cannot say: whether that is the person's return is told by where the flow stands.
             TaskFact::Open | TaskFact::GivenBack
-                if self.past_report(run.step) && !self.sent_back_here(run) =>
+                if facts.returned != Some(false)
+                    && self.past_report(run.step)
+                    && !self.sent_back_here(run) =>
             {
                 Some(TaskFact::ReviewReturned)
             }
@@ -1178,9 +1207,9 @@ impl Runner<'_> {
                 // An edge to a take ends the run before it gets here; a stored run at one is not this flow's.
                 (Kind::Take { .. }, _) => return self.pause(run, Pause::Inconsistent),
                 (Kind::Give { .. } | Kind::Check(_), Phase::At)
-                    if self.decided_early(run, facts.task).is_some() =>
+                    if self.decided_early(run, facts).is_some() =>
                 {
-                    if let Some(fact) = self.decided_early(run, facts.task) {
+                    if let Some(fact) = self.decided_early(run, facts) {
                         facts.task = fact;
                         *early = Some(Early::Undone(at));
                         self.go_to_decision(run, fact, now_ms);
@@ -1235,7 +1264,7 @@ impl Runner<'_> {
                         )
                         && *on != WaitFor::ReviewDecided
                     {
-                        if let Some(decided) = self.decided_early(run, facts.task) {
+                        if let Some(decided) = self.decided_early(run, facts) {
                             facts.task = decided;
                             *early = Some(Early::Unreviewed(decided));
                             self.go_to_decision(run, decided, now_ms);
@@ -1251,7 +1280,7 @@ impl Runner<'_> {
                     // t-17137: decided, or sent to Review by the person, while the flow waits for a give-back: that comes no more, and
                     // its time is not waited for.
                     if *on == WaitFor::GivenBack && run.given_to == Holder::Task {
-                        if let Some(decided) = self.decided_early(run, facts.task).filter(|d| {
+                        if let Some(decided) = self.decided_early(run, facts).filter(|d| {
                             *d != TaskFact::ReviewReturned || facts.task == TaskFact::ReviewReturned
                         }) {
                             self.go_to_decision(run, decided, now_ms);
@@ -1774,6 +1803,7 @@ next = "take"
             task: TaskFact::Reported,
             review: Some(review),
             report: 0,
+            returned: None,
         };
         assert_eq!(
             r.advance(&mut run, reviewing(TaskFact::Held), &mut used, NOW),
@@ -1799,6 +1829,75 @@ next = "take"
         );
         assert_eq!(used.next_take, 0);
         assert_eq!(run.loop_count, 0);
+    }
+
+    /// A passed check sends the work back.
+    const BACK_ON_PASS: &str = r#"format = 1
+name = "pass-goes-back"
+slots = ["developer"]
+
+[[steps]]
+id = "take"
+kind = "take"
+column = "todo"
+next = "give-developer"
+
+[[steps]]
+id = "give-developer"
+kind = "give"
+slot = "developer"
+next = "wait-developer"
+
+[[steps]]
+id = "wait-developer"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests-passed"
+kind = "branch"
+if_true = "give-developer"
+if_false = "give-developer"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["cargo", "test"]
+next = "tests-passed"
+"#;
+
+    /// t-17325: the person puts the card in To do while the run stands at its `branch` (an earlier release left it there, t-15670), and no word
+    /// was read yet. The way back the branch draws is still there: here, and for an earlier release that reads the run's counts.
+    #[test]
+    fn a_card_put_in_to_do_at_a_branch_uses_up_no_way_back() {
+        let flow = parse(BACK_ON_PASS.as_bytes()).unwrap();
+        let r = runner(&flow);
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r, &mut used);
+        run.phase = Phase::At;
+        run.step = flow
+            .steps
+            .iter()
+            .position(|s| matches!(s.kind, Kind::Branch { .. }))
+            .unwrap();
+        assert!(run.put_in_to_do());
+        let reported = || task(TaskFact::Reported);
+        assert_eq!(
+            r.advance(&mut run, reported(), &mut used, NOW),
+            Action::Paused(Pause::CheckLost)
+        );
+        r.resume(&mut run);
+        assert!(matches!(
+            r.advance(&mut run, reported(), &mut used, NOW),
+            Action::Check { .. }
+        ));
+        r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+        assert!(r.check_result(&mut run, ID, true, None, &mut used));
+        assert_eq!(
+            r.advance(&mut run, reported(), &mut used, NOW),
+            give("developer", GiveTarget::Task { reopen: true }, None)
+        );
     }
 
     #[test]
@@ -1872,41 +1971,7 @@ next = "tests-passed"
             give("reviewer", GiveTarget::Review, None)
         );
         // Opposite case: `if_true` deliberately goes back to `give-developer` (<= branch) must still count as sent back.
-        let back_on_pass = r#"format = 1
-name = "pass-goes-back"
-slots = ["developer"]
-
-[[steps]]
-id = "take"
-kind = "take"
-column = "todo"
-next = "give-developer"
-
-[[steps]]
-id = "give-developer"
-kind = "give"
-slot = "developer"
-next = "wait-developer"
-
-[[steps]]
-id = "wait-developer"
-kind = "wait"
-for = "reported"
-next = "tests"
-
-[[steps]]
-id = "tests-passed"
-kind = "branch"
-if_true = "give-developer"
-if_false = "give-developer"
-
-[[steps]]
-id = "tests"
-kind = "check"
-argv = ["cargo", "test"]
-next = "tests-passed"
-"#;
-        let flow = parse(back_on_pass.as_bytes()).unwrap();
+        let flow = parse(BACK_ON_PASS.as_bytes()).unwrap();
         let r = runner(&flow);
         let mut used = FlowUse::default();
         let mut run = at_the_check(&r, &mut used);
@@ -2861,6 +2926,7 @@ next = { to = "wait-developer", max = 3 }
                     task,
                     review: Some(review),
                     report: 0,
+                    returned: None,
                 };
                 let held = facts(TaskFact::Reported, TaskFact::Held);
                 assert!(matches!(
@@ -2888,6 +2954,7 @@ next = { to = "wait-developer", max = 3 }
             task: TaskFact::Reported,
             review: Some(review),
             report: 0,
+            returned: None,
         };
         let mut used = FlowUse::default();
         let mut run = at_the_check(&r, &mut used);
@@ -2941,6 +3008,26 @@ next = { to = "wait-developer", max = 3 }
             r.advance(&mut run, task(TaskFact::Reported), &mut used, until),
             Action::Check { .. }
         ));
+    }
+
+    /// t-17325: the mark of a card the person put in To do stands under no way the flow draws: also a run that stands at a `branch` (its steps
+    /// were spent there) still has every way back that the branch draws.
+    #[test]
+    fn a_card_put_in_to_do_uses_up_no_way_back() {
+        let flow = template();
+        for at in 0..flow.steps.len() {
+            let mut run = with_review(&flow).start(&mut FlowUse::default());
+            run.step = at;
+            assert!(run.put_in_to_do() && run.told_to_do());
+            assert!(!run.put_in_to_do(), "told once");
+            let r = with_review(&flow);
+            let used: Vec<_> = run
+                .loops
+                .keys()
+                .filter(|(s, k)| r.edge(*s, *k).is_some())
+                .collect();
+            assert!(used.is_empty(), "at {}: {used:?}", flow.steps[at].id);
+        }
     }
 
     /// t-15681: enabled again with its card open and refused by nobody, the run gives the card again; at any other place it stands still.
@@ -3626,6 +3713,7 @@ next = "take"
                 task: TaskFact::Reported,
                 review: Some(TaskFact::Held),
                 report: 0,
+                returned: None,
             },
             &mut used,
             NOW,
@@ -3638,6 +3726,7 @@ next = "take"
                 task: TaskFact::Reported,
                 review: Some(TaskFact::Gone),
                 report: 0,
+                returned: None,
             },
             &mut used,
             NOW + 100,

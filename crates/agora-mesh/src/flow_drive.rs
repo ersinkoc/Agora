@@ -132,6 +132,7 @@ pub struct FlowRuntime {
 }
 
 const REFUSED: &str = " refused";
+const AFTER: &str = " after ";
 
 /// The most stopped tasks a flow's run keeps ([`FlowRuntime::stopped`]); the oldest goes first.
 pub const MAX_STOPPED: usize = 64;
@@ -162,22 +163,33 @@ pub enum ChecksWork<'a> {
 
 impl FlowRuntime {
     /// Amendment F: what the run knows of the report it went on from, for the board to keep beside the stored run, which an older release
-    /// refuses with a field it does not know: its number, with ` refused` behind it once a check or the reviewer said no. `None` for a
-    /// run that knows of none.
+    /// refuses with a field it does not know: its number, with ` refused` behind it once a check or the reviewer said no, and ` after ` and
+    /// the number of the report the card had when it was given last ([`RunState::seen`]). `None` for a run that knows of none.
     pub fn said_of_report(&self) -> Option<String> {
-        let run = self.run.as_ref().filter(|run| run.report != 0)?;
+        let run = self
+            .run
+            .as_ref()
+            .filter(|run| run.report != 0 || run.seen != 0)?;
         let word = if run.refused { REFUSED } else { "" };
-        Some(format!("{}{word}", run.report))
+        let seen = match run.seen {
+            0 => String::new(),
+            seen => format!("{AFTER}{seen}"),
+        };
+        Some(format!("{}{word}{seen}", run.report))
     }
 
     /// Puts [`Self::said_of_report`] back on the run read with it. One that is not such a text is no word: the card is then not taken back.
     pub fn read_of_report(&mut self, said: &str) {
+        let (said, seen) = match said.split_once(AFTER) {
+            Some((said, seen)) => (said, seen.parse()),
+            None => (said, Ok(0)),
+        };
         let (number, refused) = match said.strip_suffix(REFUSED) {
             Some(number) => (number, true),
             None => (said, false),
         };
-        if let (Some(run), Ok(number)) = (self.run.as_mut(), number.parse()) {
-            (run.report, run.refused) = (number, refused);
+        if let (Some(run), Ok(number), Ok(seen)) = (self.run.as_mut(), number.parse(), seen) {
+            (run.report, run.refused, run.seen) = (number, refused, seen);
         }
     }
 
@@ -941,6 +953,14 @@ fn returned_at(card: &crate::broker::TaskEntry, since_ms: u64) -> bool {
         })
 }
 
+/// t-17325: the number of the last report on `task`, decided or not; 0 when nobody ever reported it.
+fn last_report(mesh: &Mesh, project: &str, task: &str) -> u64 {
+    mesh.board_task(project, task)
+        .ok()
+        .and_then(|e| e.review)
+        .map_or(0, |r| r.metadata.report_revision)
+}
+
 /// t-17137: whether the person took over the flow's review card `review` that an agent of the flow had: took it back (which clears the To
 /// do a flow's give sets on it, [`Mesh::flow_marks_review`]), marked it done or deleted it.
 fn review_withdrawn(mesh: &Mesh, project: &str, review: &str) -> bool {
@@ -1242,7 +1262,9 @@ fn decide_step(
                     why: StepWord::Taken,
                     went_back: 0,
                 });
-                rt.run = Some(runner.start(&mut rt.used));
+                let mut run = runner.start(&mut rt.used);
+                run.seen = last_report(mesh, project, found.as_str());
+                rt.run = Some(run);
                 rt.task = Some(found.as_str().to_string());
                 rt.given_agent = None;
                 rt.review_task = None;
@@ -1297,6 +1319,17 @@ fn decide_step(
                 let asking = asks_review(flow, &run);
                 let given = rt.given_agent.as_deref();
                 let mut work = fact_of(mesh, project, &task, given, asking, s.review_on);
+                if work == TaskFact::Held {
+                    run.seen = last_report(mesh, project, &task);
+                }
+                // t-17325: an open card is one the person returned only when the board says so, of a report made since the last give.
+                let returned = s.review_on.then(|| {
+                    returned_since(mesh, project, &task, 0)
+                        && last_report(mesh, project, &task) > run.seen
+                });
+                if work == TaskFact::ReviewReturned && returned == Some(false) {
+                    work = TaskFact::GivenBack;
+                }
                 // Counted from this round's wait or, right after the give (one pass long unless the flow was stopped there), from the give:
                 // a card returned in an earlier round and left again without a word is not returned now. A run an earlier release stored
                 // does not say when it gave (0): that card reads as given back, so the leader hears of it and nothing is decided for the
@@ -1309,7 +1342,7 @@ fn decide_step(
                 if let (TaskFact::GivenBack, Holder::Task, Some(since_ms)) =
                     (work, run.given_to, since_ms)
                 {
-                    if returned_since(mesh, project, &task, since_ms) {
+                    if returned != Some(false) && returned_since(mesh, project, &task, since_ms) {
                         work = TaskFact::ReviewReturned;
                     }
                 }
@@ -1365,6 +1398,7 @@ fn decide_step(
                         }
                     }),
                     report: mesh.flow_report(project, &task).unwrap_or_default(),
+                    returned,
                 }
             };
             let step_id = id_of(run.step);
@@ -1451,12 +1485,21 @@ fn decide_step(
                 | Action::BlockAndTell
                     if took_from_to_do(flow, &rt.used) && put_back(mesh, project, &task) =>
                 {
-                    let returned = returned_since(mesh, project, &task, 0);
+                    let returned = returned_since(mesh, project, &task, 0)
+                        && last_report(mesh, project, &task) > run.seen;
                     Action::End(if returned {
                         EndWhy::Returned
                     } else {
                         EndWhy::TaskGone
                     })
+                }
+                // t-17325: the person put the open card in To do since an agent had it: it is taken anew, not blocked for what was before.
+                Action::BlockAndTell
+                    if run.told_to_do()
+                        && left_without_a_word(mesh, project, &task)
+                        && !put_back(mesh, project, &task) =>
+                {
+                    Action::End(EndWhy::TaskGone)
                 }
                 action => action,
             };
@@ -1478,6 +1521,7 @@ fn decide_step(
                         &mut after.used,
                         now_ms,
                     );
+                    given.seen = last_report(mesh, project, &task);
                     after.run = Some(given);
                     let mut candidates = slot_agents(s.team, statement, &slot, s.reach);
                     candidates.sort_by_key(|i| mesh.claimed_task(&s.reach.board_id(i)).is_some());

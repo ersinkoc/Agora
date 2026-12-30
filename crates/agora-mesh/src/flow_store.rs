@@ -254,6 +254,7 @@ pub fn restore(s: StoredRun) -> Option<RunState> {
         // Kept beside the stored run by its board ([`crate::flow_drive::FlowRuntime::said_of_report`]).
         report: 0,
         refused: false,
+        seen: 0,
         given_to: match s.given_to.as_str() {
             "task" => Holder::Task,
             "review" => Holder::Review,
@@ -382,6 +383,7 @@ mod tests {
             task_claim_revision: Some(5),
             report: 0,
             refused: false,
+            seen: 0,
         };
         let phases = [
             Phase::At,
@@ -467,6 +469,7 @@ mod tests {
             task_claim_revision: Some(7),
             report: 0,
             refused: false,
+            seen: 0,
         };
         let text = serde_json::to_value(store(&run)).unwrap();
         assert_eq!(
@@ -510,6 +513,7 @@ mod tests {
             task_claim_revision: Some(3),
             report: 0,
             refused: false,
+            seen: 0,
         });
         let json = serde_json::to_vec(&store_runtime(&rt)).unwrap();
         let back = serde_json::from_slice(&json).unwrap();

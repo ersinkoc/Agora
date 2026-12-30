@@ -1455,6 +1455,126 @@ fn a_card_put_in_to_do_after_a_read_return_is_taken_anew() {
     assert_eq!(t.card("t-1"), given, "{:?}", t.did);
 }
 
+/// The table after its board and its program started again: the run as it is stored, with the words its board keeps beside it, or without them,
+/// as a run an earlier release stored has none.
+fn started_again(t: &mut Table, with_words: bool) {
+    let said = t.rt.said_of_report();
+    let stored = crate::flow_store::store_runtime(&t.rt);
+    t.rt = crate::flow_store::restore_runtime([1; 32], t.rt.state, stored).unwrap();
+    if let (true, Some(said)) = (with_words, said) {
+        t.rt.read_of_report(&said);
+    }
+}
+
+/// The three steps that read the person's decision, each with a way for a Return that gives the work again.
+fn asks_with_a_way_back() -> [String; 3] {
+    let back = "{ to = \"give\", max = 2 }";
+    [
+        step(
+            "ask",
+            "ask",
+            &format!("for = \"review\"\nnext = \"take\"\nreturned = {back}"),
+        ),
+        step(
+            "ask",
+            "wait",
+            &format!("for = \"review_decided\"\nnext = {back}"),
+        ),
+        step(
+            "ask",
+            "ask",
+            &format!("for = \"review\"\nnext = \"say\"\nreturned = {back}"),
+        ) + &step(
+            "say",
+            "message",
+            "to = \"leader\"\ntext = \"done\"\nnext = \"take\"",
+        ),
+    ]
+}
+
+/// t-17325: a card its agent left at a step that waits for the person's decision is not one they returned: the way drawn for a Return is not
+/// taken, the card goes to Blocked and the leader is told. Nor is it returned when the person did return the report before this give.
+#[test]
+fn a_card_its_agent_left_is_not_read_as_the_persons_return() {
+    for ask in asks_with_a_way_back() {
+        for returned_before in [false, true] {
+            let mut t = Table::new(true, &(give("give", "d", "ask") + &ask));
+            t.drive();
+            if returned_before {
+                t.report("a", "t-1");
+                t.drive();
+                t.decide("t-1", false);
+                t.drive();
+                assert_eq!(t.holder("t-1"), Some(AgentId::new("a")), "{:?}", t.did);
+            }
+            started_again(&mut t, true);
+            t.since();
+            assert!(t.mesh.task_release(&AgentId::new("a"), "t-1"));
+            t.drive();
+            let blocked = (TaskStatus::Open, TODO, BLOCKED_REASON.to_string());
+            assert_eq!(t.card("t-1"), blocked, "{returned_before}: {:?}", t.did);
+            let told = |text: &str| t.did.iter().filter(|d| d.contains(text)).count();
+            assert_eq!(told(BLOCKED_NOTICE), 1, "{:?}", t.did);
+            let given = t.did.iter().any(|d| d.starts_with("gave "));
+            assert_eq!((told("returned"), given), (0, false), "{:?}", t.did);
+        }
+    }
+}
+
+/// t-17325: the person's Return is read as one when the program started again before the flow looked, and also in a run an earlier release
+/// stored, which does not say which report the card had at its give.
+#[test]
+fn a_return_is_read_after_a_restart_and_in_a_run_stored_before() {
+    for ask in asks_with_a_way_back() {
+        for with_words in [true, false] {
+            let mut t = Table::new(true, &(give("give", "d", "ask") + &ask));
+            t.drive();
+            for round in 0..2 {
+                t.report("a", "t-1");
+                t.drive();
+                t.decide("t-1", false);
+                started_again(&mut t, with_words);
+                t.since();
+                t.drive();
+                let given = (TaskStatus::Claimed, TODO, String::new());
+                assert_eq!(t.card("t-1"), given, "{with_words} {round}: {:?}", t.did);
+                assert!(!t.did.iter().any(|d| d.contains(BLOCKED_NOTICE)));
+            }
+        }
+    }
+}
+
+/// t-17325: the person puts the card in To do while the run is on the way that ends in Blocked, for what was before. That is their newest word:
+/// the card is taken anew. With Review off it is work reported done that they open again.
+#[test]
+fn a_card_put_in_to_do_is_not_blocked_for_what_was_before() {
+    let edit = |t: &mut Table, edit: Edit| {
+        t.mesh.edit_board("p", "owner", edit, t.now).unwrap();
+        t.rt.take_again("t-1");
+        t.since();
+        t.drive();
+        let given = (TaskStatus::Claimed, TODO, String::new());
+        assert_eq!(t.card("t-1"), given, "{:?}", t.did);
+        assert!(t.did.iter().any(|d| d.starts_with("take ")), "{:?}", t.did);
+        assert!(!t.did.iter().any(|d| d.contains(BLOCKED_NOTICE)));
+    };
+    let steps = give("give", "d", "wait")
+        + &step(
+            "wait",
+            "wait",
+            "for = \"given_back\"\nnext = \"hold\"\nseconds = 60\ntimeout = \"take\"",
+        )
+        + &wait("hold", "next = \"take\"");
+    let mut t = Table::new(false, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    let reopen = BoardTaskReopen {
+        task_id: "t-1".into(),
+        stage: TODO,
+    };
+    edit(&mut t, Edit::Reopen(reopen));
+}
+
 mod all_flows;
 
 /// Amendment F, on a board with Review: a card whose work the flow has checked, and, with `reviewed`, reviewed, before it asks the person.
