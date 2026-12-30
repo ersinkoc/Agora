@@ -19,6 +19,7 @@ import { PasteGate, type PasteConfirm } from './paste';
 import { inDesktopApp } from '../net/desktopShell';
 import type { DropRefusal } from '../net/desktopDrop';
 import { shellClipboardImage, type ClipboardImage } from '../net/desktopClipboard';
+import { SchemeReport, drawnOf } from './schemeReport';
 import { ALT_IMAGE_WAIT_MS, altImageKey, clipboardImages, KeyboardProtocols, registerKeyboardProtocols, shortcut, terminalKey } from './keys';
 import { openLink, safeLink } from './links';
 import { type PluginLinkHost, type TerminalPluginLink, pluginLinkProvider } from './pluginLinks';
@@ -140,6 +141,8 @@ export class XtermRenderer implements TerminalRenderer {
   private touch = new TouchScroll();
   private touchFrame?: number;
   private keys = new KeyboardProtocols();
+  // Dark or light, for a program that asks or wants to be told (schemeReport.ts).
+  private scheme = new SchemeReport(() => drawnOf(computedHex('--terminal-background', '#0b0d16', '--surface-0')), (data) => this.term.input(data, false));
   // Ends the listeners put on the element this renderer was mounted in: the element outlives it (a new source mounts a new renderer
   // there), and an old wheel listener would take every event before the new terminal saw it.
   private listeners = new AbortController();
@@ -208,6 +211,7 @@ export class XtermRenderer implements TerminalRenderer {
     // The keyboard protocols a program may switch on for keys a plain terminal cannot tell apart (keys.ts).
     const p = this.term.parser;
     registerKeyboardProtocols(p, this.keys, (data) => this.term.input(data, false));
+    this.scheme.register(p);
     // Mouse reports in the urxvt encoding (1015) when the program asked for it, which xterm.js does not write (mouse.ts).
     followMouseEncoding(this.term);
     // OSC 52: offered to the user, never written by itself, never answered (clipboard.ts).
@@ -466,6 +470,7 @@ export class XtermRenderer implements TerminalRenderer {
 
   private repaint = () => {
     this.term.options.theme = theme();
+    this.scheme.repainted();
     // Matches on show take the new theme's colours: drawn again and found again from the current match, as the addon itself does when
     // the screen changes (an incremental findPrevious keeps the current match in place).
     if (this.findText) {

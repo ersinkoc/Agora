@@ -292,7 +292,8 @@ Items 1, 3 and 6 change the protocol or a recorded decision, so each needs an AD
    a program is on the alternate screen (the backend cannot read it). Screens: `docs/ux/screens/adr100-history-after-reload-light.png` and `-dark.png`.
 2. **Nobody owns the answers to terminal queries.** The node's emulator drops `PtyWrite` events (`crates/agora-vt/src/alacritty.rs:41`,
    only titles are kept), so a program that asks for the device attributes, the cursor position, the colours or the keyboard protocol
-   when **no window is attached** gets no answer, and with **two windows** it gets two, each with its own theme's colours. Proposed
+   when **no window is attached** gets no answer, and with **two windows** it gets two, each with its own theme's colours: where one is
+   dark and the other light, a program that is told of a change can switch to and fro. Proposed
    fix: the node answers the queries itself from its emulator and the window's emulator suppresses its own replies for queries the node
    answers; the window keeps only the replies that depend on the window (its size in pixels). No protocol change if the node answers
    in its PTY writer; an ADR is wise because it changes who speaks for the terminal.
@@ -360,7 +361,8 @@ fresh dwell and terminal replacement; the older fidelity runner also checks Canc
 ## The terminal's own replies and the typing grant (t-679)
 
 A program can ask the terminal things it answers by itself: the focus (DECSET 1004), the cursor position, the device attributes,
-modes, colours, its name, and the progressive keyboard flags the window answers itself (`CSI ? u`, which crossterm-based
+modes, colours, whether it is dark or light (`CSI ? 996 n`, and a change of it to a program that switched mode 2031 on;
+`terminal/schemeReport.ts`), its name, and the progressive keyboard flags the window answers itself (`CSI ? u`, which crossterm-based
 agents such as Codex ask at start). xterm.js sends those answers through the same channel as keys. The window tells them apart by their exact
 form (`apps/web/src/terminal/replies.ts`; a sequence a key could also make, such as a cursor position report `1;n R` that is also a
 modified F3, counts as a key) and sends them marked as automatic: on a machine that wants a grant for typing (`signed_commands =

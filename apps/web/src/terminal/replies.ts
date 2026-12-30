@@ -21,6 +21,8 @@ const REPLIES: readonly RegExp[] = [
   /^\x1b\[0n$/,
   /^\x1b\[(?!1;(?:[2-9]|1[0-6])R$)\d+;\d+R$/,
   /^\x1b\[\?\d+;\d+(?:;\d+)?R$/,
+  // Dark or light, asked for or told on a change (schemeReport.ts).
+  /^\x1b\[\?997;[12]n$/,
   // The progressive keyboard flags (`CSI ? flags u`), which the window answers itself (keys.ts); crossterm asks at start.
   /^\x1b\[\?\d+u$/,
   // Mode reports (DECRQM answers, `…$y`), window size and position reports (`CSI 4|8|3 ; … t`).

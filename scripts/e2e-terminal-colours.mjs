@@ -115,6 +115,23 @@ try {
     await terminal(other === 'dark', window);
     await choose('As the window');
   }
+  // A program that asks "dark or light" hears it, and one that asked to be told hears a change; once it ended nothing more is written.
+  await page.evaluate((u) => { location.hash = new URL(u).hash; }, back);
+  await host.locator('.xterm-helper-textarea').focus();
+  const colours = (c) => page.evaluate((colours) => {
+    localStorage.setItem('agora.terminal.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('agora.terminal.prefs')), colours }));
+    window.dispatchEvent(new StorageEvent('storage', { key: 'agora.terminal.prefs' }));
+  }, c);
+  await colours('dark');
+  await page.keyboard.type(`clear; stty -echo raw min 1 time 0; printf '\\033[?2031h\\033[?996n'; a=$(dd bs=64 count=1 2>/dev/null); printf 'asked-%s\\r\\n' "$(printf %s "$a" | tr -d '\\033')"; b=$(dd bs=64 count=1 2>/dev/null); printf '\\033[?2031l'; stty sane; echo "told-$(printf %s "$b" | tr -d '\\033')"\n`, { delay: 1 });
+  const row = (text) => rows.locator(':scope > div').filter({ hasText: text });
+  await row(/^asked-\[\?997;1n\s*$/).waitFor();
+  await colours('light');
+  await row(/^told-\[\?997;2n\s*$/).waitFor();
+  await colours('dark');
+  await page.keyboard.type('echo quiet-after\n', { delay: 1 });
+  await row(/^quiet-after\s*$/).waitFor();
+  assert.equal(await rows.getByText('997;1n').count(), 1, 'nothing is written to a program that asked no more');
   console.log('PASS: the terminal keeps its own colours, the window its own, and a program hears what is drawn.');
 } finally {
   await stack.close();

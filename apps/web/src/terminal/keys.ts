@@ -186,7 +186,7 @@ export class KeyboardProtocols {
 
 /** The part of the terminal's escape-sequence parser that the keyboard protocols use (xterm's `parser` fits it). */
 export interface KeyParser {
-  registerCsiHandler(id: { prefix?: string; final: string }, cb: (params: (number | number[])[]) => boolean | Promise<boolean>): unknown;
+  registerCsiHandler(id: { prefix?: string; intermediates?: string; final: string }, cb: (params: (number | number[])[]) => boolean | Promise<boolean>): unknown;
   registerEscHandler(id: { final: string }, cb: () => boolean | Promise<boolean>): unknown;
 }
 
