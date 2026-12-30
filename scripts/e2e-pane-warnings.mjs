@@ -26,6 +26,22 @@ const browser = engine === 'webkit' ? await launchWebKit(pw) : await pw.chromium
   executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'],
 });
 const failures = [];
+// The icon still announces the port, and its centre must receive the click without scrolling the header.
+async function checkPreview(head, label) {
+  const button = head.locator('[data-preview-notice="5173"]');
+  assert.match(await button.ariaSnapshot(), /5173/, label);
+  assert.ok(await button.locator('.ide-iconbtn__dot').isVisible(), label);
+  assert.ok(await button.locator('.agent-head-preview__port').isHidden(), label);
+  assert.ok(await button.evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const bar = el.closest('[data-pane-head], .focus-agent-head');
+    const bounds = bar.getBoundingClientRect();
+    return bar.scrollWidth <= bar.clientWidth + 1 && box.width >= 24 && box.height >= 24
+      && box.left >= bounds.left - 1 && box.right <= bounds.right + 1
+      && el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), label);
+}
+
 try {
   for (const lang of ['en', 'tr']) for (const theme of ['dark', 'light']) for (const kind of ['free', 'less']) {
     const ctx = await browser.newContext({ viewport: { width: 1700, height: 900 }, locale: lang, colorScheme: theme, reducedMotion: 'reduce' });
@@ -35,11 +51,12 @@ try {
     await page.locator("[data-agent-row='a1']").first().click();
     const row = page.locator('[data-pane] [data-agent-info]').first();
     await row.waitFor();
-    for (const width of [476, 390, 320]) {
+    for (const width of [700, 476, 390, 320]) {
       const label = `${lang} ${theme} ${kind} ${width}`;
       await page.addStyleTag({ content: `[data-pane] { width: ${width}px !important; }` });
       await page.evaluate(() => document.fonts.ready);
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await checkPreview(page.locator('[data-pane-head]').first(), label);
       for (const view of ['changes', 'agent-tasks']) {
         const button = page.locator(`[data-pane-head] [data-pane-view="${view}"]`).first();
         const count = await button.locator('[data-pane-view-count]').textContent();
@@ -70,6 +87,12 @@ try {
       }
       if (shots) await page.locator('[data-pane]').first().screenshot({ path: join(shots, `pane-warnings-${engine}-${lang}-${theme}-${kind}-${width}.png`) });
     }
+    // At 700 px the single-agent page still has its own header. Smaller screens use the phone tools.
+    await page.setViewportSize({ width: 700, height: 900 });
+    await page.goto(base + '?' + kind + '#/agent/a1');
+    const focus = page.locator('.focus-agent-head');
+    await focus.locator('[data-preview-notice]').waitFor();
+    await checkPreview(focus, `${lang} ${theme} ${kind} focus`);
     await ctx.close();
   }
   assert.deepEqual(failures, []);

@@ -147,8 +147,9 @@ a new tab (a fresh entry), three widths and Close; opening a port signs `Preview
 a suggestion without a note keeps the note the same agent gave for that port, and the node lets one repeat within the minute through
 when it brings the note the first lacked. Dismiss hides that card in this window only, until a newer suggestion for the machine and
 port. While a suggestion has arrived that the pane has not shown, More ⋯ carries a dot and its Preview row says so (by the
-suggestion's own time, so no clock is compared with the window's). The agent's own view says it too (its pane, its full-size view and its phone
-screen), in one line under its head ("Started a server on port N", with **Preview** and Dismiss; t-10944): only that agent's suggestions the Preview pane has not shown in
+suggestion's own time, so no clock is compared with the window's). The agent's pane and full-size view show a **Preview** button in the header.
+A narrow header shows the monitor with a dot and keeps the port in the button's name. The agent's ⋯ menu also offers **Preview** and
+Dismiss, including on the phone (t-10944). These controls cover only that agent's suggestions the Preview pane has not shown in
 this window, the newest with how many more, never the agent's note (that stays on the card), gone once the pane showed them, the port
 is open as a preview, the person dismissed them or the agent closed. **Preview** brings the Preview pane (the phone's Preview screen)
 and never opens the port. The forwards open before the window connected come from one `PreviewList` per

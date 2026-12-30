@@ -52,6 +52,21 @@ describe('the line', () => {
       machineName={(node) => (node === 'laptop' ? 'Laptop' : node)} />));
   const button = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent) === name);
 
+  it('keeps the full announcement on the compact button until the suggestion is seen', () => {
+    const onPreview = vi.fn();
+    const list = [said(5173, 10, { note: 'vite dev server' }), said(3000, 5)];
+    const render = (seen: number) => act(() => root.render(<PreviewNotice compact agentId="laptop/a1"
+      state={state(list, { seenMs: new Map([['laptop', seen]]) })} actions={undefined} machineName={String} onPreview={onPreview} />));
+    render(0);
+    const open = button('Preview · Says its app is on port 5173 and one more port');
+    expect(open?.querySelector('.agent-head-preview__port')?.textContent).toBe('5173');
+    expect(open?.querySelector('.ide-iconbtn__dot[aria-hidden=true]')).not.toBeNull();
+    act(() => open?.click());
+    expect(onPreview).toHaveBeenCalledTimes(1);
+    render(10);
+    expect(host.querySelector('[data-preview-notice]')).toBeNull();
+  });
+
   it('says the newest server, how many more, and Preview brings the pane without opening the port', () => {
     const a = actions();
     const onPreview = vi.fn();

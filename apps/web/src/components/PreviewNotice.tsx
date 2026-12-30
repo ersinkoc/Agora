@@ -75,12 +75,17 @@ export function PreviewNotice({ agentId, state, actions, machineName, onPreview,
   if (!first || !onPreview) return null;
   const port = String(first.port);
   // The agent's own words stay on the Preview pane's card: the line is short, and the note is the agent's (untrusted) text. In a narrow
-  // pane it wraps rather than cut, so the port is never what falls off.
+  // header the icon stays in view, with the full announcement in its accessible name.
   const words = t(first.note ? 'preview-notice-said' : 'preview-notice-started', { port });
   const more = said.length > 1 ? t('preview-notice-more', { count: said.length - 1 }) : '';
+  const announcement = more ? `${words} ${more}` : words;
   if (compact) return <button type="button" className="agent-head-preview ide-chip" data-preview-notice={port}
-    title={words + more} aria-label={t('preview-notice-open') + ' · ' + words + more}
-    onClick={() => { onPreview(); focusPreviewWhenShown(); }}><Icon name="monitor" className="size-4" />{port}</button>;
+    title={announcement} aria-label={t('preview-notice-open') + ' · ' + announcement}
+    onClick={() => { onPreview(); focusPreviewWhenShown(); }}>
+    <Icon name="monitor" className="size-4" />
+    <span className="agent-head-preview__port">{port}</span>
+    <span className="ide-iconbtn__dot" aria-hidden />
+  </button>;
   const dismiss = actions?.dismiss;
   return (
     <div ref={box} role="note" data-preview-notice={first.port} className={`flex min-w-0 items-center gap-2 border-b border-line bg-surface-1 px-3 py-1 text-caption text-muted ${className}`}>
