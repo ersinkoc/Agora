@@ -480,6 +480,25 @@ describe('Set up a flow (t-6005)', () => {
     expect(q('[data-flow-setup-reason]')?.textContent ?? '').not.toContain('after you accept it');
   });
 
+  it('keeps Start off and names the step when a flow moves the task right after it gives it (t-17325)', () => {
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
+    mount({ ...fixedFlowSource('p', AT), team: () => team, review: () => true, enable: vi.fn(async () => undefined) });
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    const steps = (next: string) => `format = 1\nname = "x"\nslots = ["developer"]\n
+[[steps]]\nid = "take"\nkind = "take"\nnext = "give"\n
+[[steps]]\nid = "give"\nkind = "give"\nslot = "developer"\nnext = "${next}"\n
+[[steps]]\nid = "aside"\nkind = "move"\ncolumn = "blocked"\nnext = "end"\n
+[[steps]]\nid = "end"\nkind = "wait"\nfor = "reported"\nnext = "take"\n`;
+    setText(q<HTMLTextAreaElement>('[data-flow-text]')!, steps('aside'));
+    expect(q('[data-flow-setup-reason]')?.textContent)
+      .toBe('Step 3 moves the task away right after it is given to an agent. Add a step before it that waits for the agent, or remove it');
+    expect(q<HTMLButtonElement>('[data-flow-start]')!.disabled).toBe(true);
+    // The person's drawing is told too, not only its text.
+    act(() => q<HTMLButtonElement>('[data-flow-edit-text]')!.click());
+    expect(q('[data-flow-text]')).toBeNull();
+    expect(q('[data-flow-setup-reason]')?.textContent).toContain('Step 3 moves the task away');
+  });
+
   it('keeps Start off, saying why, while a flow that waits for a Review decision is set up on a board without Review (t-6476)', () => {
     const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
     mount({ ...fixedFlowSource('p', AT), team: () => team, review: () => false });

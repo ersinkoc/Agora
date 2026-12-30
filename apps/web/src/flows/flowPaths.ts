@@ -46,5 +46,20 @@ export function giveAfterAccept(flow: Flow): number | undefined {
   return gives.length ? Math.min(...gives) : undefined;
 }
 
+/** The first move a run reaches after a give with nothing waited for in between: it takes the card from the agent that was just given it.
+ *  The writer refuses such a flow at enable (`agora_core::flow_run::move_after_give`); the window names the step before signing. */
+export function moveAfterGive(flow: Flow): number | undefined {
+  const seen = new Set<number>();
+  const pending = flow.steps.flatMap((step) => (step.kind === 'give' ? targets([step.next]) : []));
+  for (const index of pending) {
+    const step = flow.steps[index];
+    if (!step || seen.has(index)) continue;
+    seen.add(index);
+    if (step.kind === 'message') pending.push(...targets([step.next]));
+  }
+  const moves = [...seen].filter((index) => flow.steps[index]?.kind === 'move');
+  return moves.length ? Math.min(...moves) : undefined;
+}
+
 const targets = (edges: (FlowEdge | undefined)[]): number[] =>
   edges.flatMap((edge) => (edge ? [edge.to, ...(edge.exhausted ? [edge.exhausted.to] : [])] : []));

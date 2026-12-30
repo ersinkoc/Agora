@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { runPhrase, type Flow } from './flow';
 import { checksByHolder } from './flowCheckHolders';
-import { giveAfterAccept } from './flowPaths';
+import { giveAfterAccept, moveAfterGive } from './flowPaths';
 import { readFlow } from './flowRead';
 import { writeFlow } from './flowWrite';
 
@@ -52,4 +52,18 @@ it('finds a give after the Accept also where a loop drawn there is used up', () 
     { id: 'give', kind: 'give', slot: 'd', next: { to: 0 } },
   ] });
   expect(giveAfterAccept(flow)).toBe(3);
+});
+
+// person_table.rs has these flows too (t-17325).
+it('finds a move right behind a give, also past a message and where the way back is used up, and none behind a wait', () => {
+  const take = { id: 'take', kind: 'take' as const, column: 'todo' as const, next: { to: 1 } };
+  const give = (id: string, next: { to: number; max?: number; exhausted?: { to: number } }) => ({ id, kind: 'give' as const, slot: 'd', next });
+  const aside = { id: 'aside', kind: 'move' as const, column: 'blocked' as const, next: { to: 0 } };
+  const wait = (to: number) => ({ id: 'wait', kind: 'wait' as const, on: 'reported' as const, next: { to } });
+  const say = { id: 'say', kind: 'message' as const, to: { leader: true as const }, text: 'x', next: { to: 3 } };
+  const at = (...steps: Flow['steps']) => moveAfterGive(checked({ name: 'f', slots: ['d'], steps: [take, ...steps] }));
+  expect(at(give('give', { to: 2 }), aside)).toBe(2);
+  expect(at(give('give', { to: 2 }), say, aside)).toBe(3);
+  expect(at(give('give', { to: 2 }), wait(3), give('again', { to: 1, max: 1, exhausted: { to: 4 } }), aside)).toBe(4);
+  expect(at(give('give', { to: 2 }), wait(3), aside)).toBeUndefined();
 });

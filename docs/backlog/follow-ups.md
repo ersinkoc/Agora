@@ -916,8 +916,3 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `FlowRuntime::card` takes the check's output from the run's `carried` note, which is gone once the work was given again, while `last_note`
   stays. The agent gets the output with its card; the person does not see it. Mend: the card keeps the last check's output until the next
   report; then `e2e-flow.mjs` looks for it again.
-- **Two faults of flows nobody ships** (measured on the mesh harness against round 57, which has the same, t-17210, 2026-12-29). Known by kind
-  in `person_table::all_flows::known`; each kind goes from there when it is mended.
-  - One card is taken again and again until the tasks are used up. `give`, a `move` to To do, `take`: nothing stands between two gives.
-  - A card the flow itself moved is read as given back or returned. `give`, a `move`, a `wait` or an `ask` whose way back leads to the give: it
-    is given again, with no word of anybody, until the way back is used up.

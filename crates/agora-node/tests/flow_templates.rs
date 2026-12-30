@@ -52,6 +52,20 @@ fn every_template_is_a_flow_the_writer_and_the_nodes_take() {
     );
 }
 
+/// The flow in the signed statement of the published fixture is still one a board enables (t-17325).
+#[test]
+fn the_flow_of_the_signed_fixture_can_be_enabled() {
+    use agora_protocol::v1::{command_request::Command, CommandRequest};
+    use prost::Message as _;
+    let bytes = include_bytes!("../../../schema/fixtures/flow/agora.v1.CommandRequest.enable.bin");
+    let request = CommandRequest::decode(bytes.as_slice()).unwrap();
+    let Some(Command::FlowEnable(enable)) = request.command else {
+        panic!("no flow in the fixture");
+    };
+    let flow = parse(&enable.statement.unwrap().flow).unwrap();
+    assert_eq!(runnable_on_node_board(&flow, true), Ok(()));
+}
+
 /// The coverage template's marker reads Vitest's (Istanbul's) text summary, which pads each label to 12 characters.
 #[test]
 fn the_coverage_templates_metric_reads_the_text_summary() {

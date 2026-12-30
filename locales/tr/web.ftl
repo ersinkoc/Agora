@@ -5953,6 +5953,7 @@ flow-refused-branch = bir denetim kendi “Denetim geçtiyse” adımına gitmel
 flow-refused-unreachable = hiçbir adım ona gitmiyor
 flow-setup-text-refused = Metin henüz bir akış değil
 flow-setup-give-accepted = { $n }. adım, görevi siz kabul ettikten sonra bir ajana veriyor. Kabul edilen iş bitmiştir; bu adımı kaldırın
+flow-setup-move-given = { $n }. adım, görevi ajana verildiği anda başka yere taşıyor. Önüne ajanı bekleyen bir adım ekleyin ya da bu adımı kaldırın
 flow-setup-review-off = Bu projede İnceleme kapalı, oysa bu akış sizin İnceleme kararınızı bekliyor
 
 ## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").

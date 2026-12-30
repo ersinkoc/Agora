@@ -18,7 +18,7 @@ import { visible } from '../net/hidden';
 import { commandLine, flowOverlap, slotWord, stepSentence, type Flow, type FlowBinding } from './flow';
 import { errorText, sharedRefusal } from '../net/errorText';
 import { checksByHolder } from './flowCheckHolders';
-import { giveAfterAccept } from './flowPaths';
+import { giveAfterAccept, moveAfterGive } from './flowPaths';
 import { edgeAt, edgeKeysOf, type EdgePath } from './flowEdit';
 import { readFlow, type FlowError } from './flowRead';
 import { machineFlowPermissionLabel } from '../components/MachineFlow';
@@ -384,6 +384,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   // A flow that waits for the owner's review decision runs only on a board with Review (the writer refuses it otherwise).
   const asksReview = !!flow?.steps.some((s) => (s.kind === 'ask' && s.on === 'review') || (s.kind === 'wait' && s.on === 'review_decided'));
   const acceptedGive = flow && giveAfterAccept(flow);
+  const givenMove = flow && moveAfterGive(flow);
   // A setting of the project, not something waiting on the person: said in the neutral tone (amber only means "needs you", ADR-0102).
   const reviewOff = reading.ok && asksReview && !!source.review && !source.review(flowKey);
   // ADR-0125 Amendment C: the owner turns the shared board's Review on from here, after the same confirm as the board's settings.
@@ -456,6 +457,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   // F518993: while the link is away the dialog stays with what was typed, and Start waits for it.
   const reason = source.away ? t('link-offline') : invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
     : acceptedGive !== undefined ? t('flow-setup-give-accepted', { n: acceptedGive + 1 })
+    : givenMove !== undefined ? t('flow-setup-move-given', { n: givenMove + 1 })
     : placeReason ? placeReason
     : reviewOff ? (idleReason ? `${t('flow-setup-review-off')} · ${idleReason}` : t('flow-setup-review-off'))
     : idleReason;

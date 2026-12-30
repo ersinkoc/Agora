@@ -830,6 +830,49 @@ fn a_give_after_an_accept_whose_loop_is_used_up_is_refused_too() {
     assert_eq!(agora_core::flow_run::give_after_accept(&flow), Some(3));
 }
 
+/// t-17325: a `move` drawn right behind a `give` takes the card from the agent that was just given it, and is refused at enable, with its
+/// step's name. One behind a `wait` is not. A flow in force that has one goes on as drawn. `flowPaths.test.ts` has these flows too.
+#[test]
+fn a_move_right_behind_a_give_is_refused_at_enable() {
+    use agora_core::flow_run::{runnable_on_node_board, Unrunnable};
+    let aside = |next: &str| {
+        let rest = format!("column = \"blocked\"\nnext = \"{next}\"");
+        step("aside", "move", &rest)
+    };
+    let say = "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"x\"\nnext = \"aside\"\n";
+    let refused = [
+        give("give", "d", "aside") + &aside("take"),
+        give("give", "d", "say") + say + &aside("take"),
+        // Also where the give's own way back is used up.
+        give("give", "d", "wait")
+            + &wait("wait", "next = \"again\"")
+            + &step(
+                "again",
+                "give",
+                "slot = \"d\"\nnext = { to = \"give\", max = 1, exhausted = \"aside\" }",
+            )
+            + &aside("take"),
+    ];
+    for steps in refused {
+        let step = "aside".to_string();
+        for review_on in [true, false] {
+            assert_eq!(
+                runnable_on_node_board(&Table::new(review_on, &steps).flow, review_on),
+                Err(Unrunnable::MoveGiven { step: step.clone() })
+            );
+        }
+    }
+    let waited = give("give", "d", "wait") + &wait("wait", "next = \"aside\"") + &aside("take");
+    let t = Table::new(true, &waited);
+    assert_eq!(runnable_on_node_board(&t.flow, true), Ok(()));
+
+    let mut t = Table::new(false, &(give("give", "d", "aside") + &aside("take")));
+    t.drive();
+    assert_eq!(t.at(), "-", "{:?}", t.did);
+    let (status, _, reason) = t.card("t-1");
+    assert_eq!((status, reason.as_str()), (TaskStatus::Open, "blocked"));
+}
+
 /// "The run goes on in the same pass": a decision at a wait for a give-back that also waits for its time.
 #[test]
 fn an_accept_at_a_wait_for_a_give_back_is_read_at_once() {

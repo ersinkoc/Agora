@@ -6389,6 +6389,7 @@ flow-refused-branch = a check must lead to its “If the check passed”, and on
 flow-refused-unreachable = no step leads to it
 flow-setup-text-refused = The text is not a flow yet
 flow-setup-give-accepted = Step { $n } gives the task to an agent after you accept it. Accepted work is done, so remove that step
+flow-setup-move-given = Step { $n } moves the task away right after it is given to an agent. Add a step before it that waits for the agent, or remove it
 flow-setup-review-off = Review is off for this project, and this flow waits for your Review decision
 
 ## t-6175: Set up a flow's steps, editable (docs/ux/flows.md "Editing a flow").

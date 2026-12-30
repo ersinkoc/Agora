@@ -10,7 +10,7 @@
 //! `node scripts/flow-compare.mjs <release>`.
 //!
 //! `AGORA_FLOW_STEPS` and `AGORA_FLOW_PRESSES` set a larger bound, `AGORA_FLOW_THREADS` the threads. `AGORA_FLOW_OUT` names a file that gets
-//! every fault, the known ones too, one a line; `AGORA_FLOW_PLAY` one with such lines, which [`faults_of_a_file_are_there`] plays.
+//! every fault, one a line; `AGORA_FLOW_PLAY` one with such lines, which [`faults_of_a_file_are_there`] plays.
 //!
 //! A press can also come between two looks of the flow, before it is at rest: that is [`P::Once`], on by default; `AGORA_FLOW_GAPS=0` leaves it
 //! out.
@@ -1098,7 +1098,7 @@ fn odd(d: &Drawing) -> usize {
 }
 
 impl Seen {
-    /// Every fault as a line of `AGORA_FLOW_OUT`, before the known ones are left out.
+    /// Every fault as a line of `AGORA_FLOW_OUT`.
     fn write(&mut self, d: &Drawing, on: (bool, u8), order: &[P], faults: &[Fault]) {
         if self.write_out {
             for (rule, what) in faults {
@@ -1180,7 +1180,6 @@ fn explore(d: &Drawing, review_on: bool, times: u8, length: usize, gaps: bool, o
     };
     start.rest(None);
     out.write(d, (review_on, times), &[], &start.faults);
-    start.faults.retain(|(rule, _)| !known(d, rule));
     out.found(d, (review_on, times), &[], &start.faults);
     // The least presses a state was reached with.
     let mut seen = HashMap::from([(start.key(), 0)]);
@@ -1214,7 +1213,6 @@ fn explore(d: &Drawing, review_on: bool, times: u8, length: usize, gaps: bool, o
             }
             next.rest(way);
             out.write(d, (review_on, times), &order, &next.faults);
-            next.faults.retain(|(rule, _)| !known(d, rule));
             if !next.faults.is_empty() {
                 // What comes after a fault says nothing new.
                 out.found(d, (review_on, times), &order, &next.faults);
@@ -1273,17 +1271,6 @@ fn all_texts(more: usize) -> Vec<Drawing> {
         out.extend(drawn.into_iter().filter(|d| ahead(d, 1).len() == d.len()));
     }
     out
-}
-
-/// The kinds that are known and stand in docs/backlog/follow-ups.md, for flows nobody ships (t-17210). Any other fault is red, and one of these
-/// kinds in a flow without the steps named here too.
-fn known(d: &Drawing, rule: &str) -> bool {
-    match rule {
-        // Its own `move` is read as an agent's no by a wait after it, or as the person's Return by an ask.
-        "1 given more often than drawn" => d.iter().any(|s| matches!(s, Move(..))),
-        "1 taken twice for one word" => d.iter().any(|s| matches!(s, Move(false, _))),
-        _ => false,
-    }
 }
 
 /// Flows longer than the ordinary bound's, looked at each time: what is shipped, and what faults were found in (t-17137, t-17210).

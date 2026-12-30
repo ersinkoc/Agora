@@ -75,6 +75,8 @@ pub enum Unrunnable {
     MoveDoing { step: String },
     /// A `give` drawn after the person's Accept: the work is done then, and no board gives a done card (t-17137).
     GiveAccepted { step: String },
+    /// A `move` drawn right behind a `give`: it takes the card from the agent in the breath it was given in (t-17325).
+    MoveGiven { step: String },
 }
 
 /// Whether `flow` can run on a board with Review on or off. The writer refuses to enable it otherwise.
@@ -134,11 +136,32 @@ pub fn give_after_accept(flow: &Flow) -> Option<usize> {
         .position(|(s, seen)| seen && matches!(s.kind, Kind::Give { .. }))
 }
 
+/// t-17325: the first `move` a run reaches after a `give` with nothing waited for in between. It takes the card from the agent that was just
+/// given it, and what the card says then is the flow's own doing: a `wait` or an `ask` behind it read that as somebody's word, and a `take`
+/// took the same card again and again. Asked at enable only: a flow in force stands as it did.
+pub fn move_after_give(flow: &Flow) -> Option<usize> {
+    let gives = |kind: &Kind| matches!(kind, Kind::Give { .. });
+    let starts = flow.steps.iter().filter(|s| gives(&s.kind));
+    let starts = starts.flat_map(|s| s.kind.edges().into_iter().map(|(_, edge)| edge.to));
+    let seen = reach(flow, starts, |_, kind, _, _| {
+        matches!(kind, Kind::Message { .. })
+    });
+    flow.steps
+        .iter()
+        .zip(seen)
+        .position(|(s, seen)| seen && matches!(s.kind, Kind::Move { .. }))
+}
+
 /// What a board refuses to enable: [`runnable`], and a card is Doing only by a give, on a machine's own board (t-6003 Q9) and on the hub's.
 pub fn runnable_on_node_board(flow: &Flow, review_on: bool) -> Result<(), Unrunnable> {
     runnable(flow, review_on)?;
     if let Some(at) = give_after_accept(flow) {
         return Err(Unrunnable::GiveAccepted {
+            step: flow.steps[at].id.clone(),
+        });
+    }
+    if let Some(at) = move_after_give(flow) {
+        return Err(Unrunnable::MoveGiven {
             step: flow.steps[at].id.clone(),
         });
     }

@@ -212,6 +212,9 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
 - A `give` drawn after the person's Accept, before the next `take`, is refused at enable (t-17137): accepted work is done, and no board gives
   a done card. Setting up a flow names the step. A flow in force that has one stands as before: it pauses there (refused).
   Once stopped it cannot be enabled again, and a change of it cannot be signed, until that step is gone.
+- A `move` that follows a `give` with nothing but a `message` in between is refused at enable (t-17325): it takes the card from the agent in the
+  breath it was given in. Setting up a flow names the step; put a `wait` before it. A flow in force that has one goes on as drawn. Once
+  stopped it cannot be enabled again, and a change of it cannot be signed, until that step is gone or waits.
 - A card in Review or Done is the person's: a `move` of one pauses its run (refused). The Blocked of a used-up loop, or of a review nobody
   finished, leaves such a card where it is, tells the leader why and ends the run (t-15675).
 - **A review its agent left** (its session ended, or the give never reached it: the review card is open again with no reason) goes to an agent
