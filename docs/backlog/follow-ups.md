@@ -611,6 +611,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   one row: 45x38 <-> 45x37, six sizes in three turns, and the agent's program draws its screen again each time. The line's place should be
   kept from the first drawing. The test for it counts the sizes the machine saw over three turns.
 - **A change of screen scale can leave the graphics card's drawing unchecked** (t-17802, by reading). When the terminal still fits the same rows and columns, xterm sends no resize. Check the canvas width again at the new scale (`checkGpu` in `apps/web/src/terminal/renderer.ts`).
+- **A machine away from home still waits about a second for each dead address ahead of the one that works** (t-17817, measured on
+  Windows, AERO, 2026-12-30). A hub's record holds up to eight addresses besides the link's own (`MAX_ADDRESSES`), and a hub with a LAN,
+  IPv6 and container bridges names several this machine cannot reach. The round starts one address a second, three at a time, each given
+  up after 3 s (10 s every third round): the working one won at 1.0 s behind one dead address and at 2.0 s behind two, refused or
+  hanging alike. Three hanging addresses first hold all three places, so the working one starts at 3 s, and in the 10 s round at 10 s; eight
+  take about 8 s. Remember the address that connected last and try it first in the next round (`dial_round` in
+  `crates/agora-node/src/uplink_client.rs`).
 
 ## Windows (**win**)
 
