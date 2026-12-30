@@ -595,6 +595,52 @@ fn a_card_handed_on_and_reported_at_once_is_checked_for_its_new_agent() {
     }
 }
 
+/// t-17556: why a run waits as refused is on its card: a check that ran past its time, and a give the only agent's machine no longer allows.
+/// A machine's answer never carries a word of the board's own, and any other refusal stays `refused`.
+#[test]
+fn a_refusal_the_board_knows_more_of_is_named_on_the_card() {
+    let why = |e: Error, tag: &str| {
+        let (s, _task, id) = checking(tag);
+        let said = v::CommandResponse {
+            result: Some(v::command_response::Result::Err(e.to_info())),
+            ..Default::default()
+        };
+        s.hub.check_came_back(&id);
+        let answer = crate::hub::checked_of(Some(&said), &id);
+        s.hub.flow_check_answered("p", id, answer, s.now + 3_000);
+        let why = s.run().paused_why();
+        s.end();
+        why
+    };
+    let refused = |reason: &str| Error::new(ErrorCode::FlowCheckRefused).with("reason", reason);
+    let late = Error::new(ErrorCode::FlowCheckTimeout).with("limit_s", 5);
+    assert_eq!(why(late, "why-late"), "timeout");
+    assert_eq!(why(refused("start"), "why-start"), "start");
+    for own in ["untaken", "not_allowed", "earlier", "timeout"] {
+        assert_eq!(why(refused(own), &format!("why-{own}")), "refused");
+    }
+
+    for (code, word) in [
+        (ErrorCode::FlowPolicyOff, "not_allowed"),
+        (ErrorCode::TaskReviewerIsAuthor, "refused"),
+    ] {
+        let tag = format!("why-give-{word}");
+        let mut s = Stand::new(&tag, &format!("{HOLD}take\"\n"), &[("n1", "d1", 3)], false);
+        s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.drive(1_000);
+        let (gives, _) = s.sent();
+        let before = s.run();
+        let no = GiveAnswer::Refused(code, String::new());
+        let reference = &gives[0].1.dispatch_ref;
+        s.hub
+            .flow_give_answered("p", reference, &before, no, s.now + 2_000);
+        assert_eq!(s.run().paused_why(), word);
+        s.end();
+    }
+}
+
 /// t-15712: a machine that is being paused, or runs another check of that agent, does not begin the check: the run is not paused, the
 /// check does not count against the hour, and it is asked again half a minute later.
 #[test]
@@ -689,6 +735,7 @@ fn a_check_whose_machine_does_not_have_the_flow_yet_is_asked_again_soon_and_not_
             assert!(s.run().run.is_none(), "it went on to its end");
         } else {
             assert_eq!(paused(&s), Some(agora_core::flow_run::Pause::Refused));
+            assert_eq!(s.run().paused_why(), "untaken", "what the card says");
             assert!((300_000..=331_000).contains(&(at - start)), "{at}");
             for after in 1..30 {
                 s.drive(at + after * 1_000);
@@ -2882,8 +2929,10 @@ fn a_give_its_machine_no_longer_allows_pauses_the_run_at_that_give() {
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!((told[0].0, told[0].1.as_str()), ("n2", "lead"));
     assert!(told[0].2.contains(NOT_ALLOWED), "{told:?}");
+    assert_eq!(s.run().paused_why(), "not_allowed", "what the card says");
     s.now += 100_000;
     s.enable().unwrap();
+    assert_eq!(s.run().paused_why(), "", "started again");
     s.drive(0);
     assert_eq!(s.claimed(), task, "given again");
     assert_eq!(s.status(&task), TaskStatus::Claimed);
@@ -2905,6 +2954,7 @@ fn a_give_no_longer_allowed_stays_paused_when_the_hub_starts_again() {
     assert_eq!(why_given_back(&s, &task), "");
     let paused = s.run().run.and_then(|r| r.paused);
     assert_eq!(paused, Some(agora_core::flow_run::Pause::Refused));
+    assert_eq!(s.run().paused_why(), "not_allowed", "kept over the restart");
     s.end();
 }
 
@@ -4827,7 +4877,7 @@ fn a_machine_that_takes_no_work_back_from_review_is_named_to_the_leader() {
         refused,
         s.now + 5_000,
     );
-    assert_eq!(s.run().paused_why(), "refused");
+    assert_eq!(s.run().paused_why(), "earlier");
     assert_eq!(s.status(&task), TaskStatus::Review);
     posts(&mut s);
     let mut told = Vec::new();

@@ -434,8 +434,11 @@ only. Board-only changes keep names while the history bytes remain identical; a 
 The recipient file is written only when its content changes, and failed writes are retried at the next commit. A crash or failed write
 can lose names. Earlier lines without recorded recipients stay unnamed.
 A paused run's card also says why, as one word (`TaskFlowRun.paused_why`, Amendment E): what stopped the whole flow first, then what the
-run waits for, and for a check its machine refused the machine's reason (`confinement`, `checkout`, `start`). That reason alone is not
-part of the stored run, which an older release would refuse: a node keeps it in `local-task-board-pauses.json` beside the board's store,
+run waits for. A run that waits as refused says what is known of it: for a check its machine refused the machine's reason (`confinement`,
+`checkout`, `start`) or `timeout` when it ran past its time; `untaken` when a check's machine never took the flow; `not_allowed` when the
+agent's machine no longer lets the flow give it work; `earlier` when that machine did not take work back from Review, most likely as it runs an
+earlier release. A machine's answer carries only the first three words; the others are the board's own. The leader is told the same cause.
+A window that does not know a word says only that the flow paused. That reason alone is not part of the stored run, which an older release would refuse: a node keeps it in `local-task-board-pauses.json` beside the board's store,
 bound to that one pause, and a hub beside the run in the stored board. Where it is missing the word is `refused`.
 
 ## The hub's runner of a shared project

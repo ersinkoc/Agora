@@ -50,9 +50,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   window is loaded again: the machine says its empty list and the hub keeps it, but `NodeSnapshot.trusted_device_ids` is a list, and an
   empty one reads like none said. (2) A machine that limits the signing device to other projects (`device.<id>.projects`):
   `NodeTrustedDevices` carries ids only, so the window sees the device as trusted. That one needs a schema change.
-- **A flow paused because a machine never took it says only "refused" on the card** (t-15829, **decision**, 2026-12-27). The leader is told the reason. A
-  word of its own on the card (`TaskFlowRun.paused_why`) needs the maintainer's yes, as the word for a check that ran past its time does.
-  The same holds for a machine of an earlier release that takes no work back from Review (t-15780).
 - **A shared flow that was stopped, or reached its end date, while an agent works on a card pauses at that card's check when it is started
   again** (t-15822, **decision**, 2026-12-27). The hub keeps the run, but the machine drops the record of whom it gave the card to, and refuses the
   check. Keeping the record aside changes ADR-0169 Amendment A decision 2, so it waits for the maintainer's word.

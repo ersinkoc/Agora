@@ -24,7 +24,7 @@ use agora_core::flow_run::{Note, Pause};
 use agora_core::team::AgentIdentity;
 use agora_core::AgentId;
 use agora_mesh::broker::Mesh;
-use agora_mesh::flow_drive::{self, waits_on_check, Decision, Notice, Reach, StepIn};
+use agora_mesh::flow_drive::{self, waits_on_check, CheckRefusal, Decision, Notice, Reach, StepIn};
 use agora_protocol::v1::{self, FlowState};
 
 use super::local_board::flows::{BoardChange, FlowRuntime};
@@ -1120,6 +1120,9 @@ impl MeshServer {
                         },
                         // t-15677: it began and has no outcome: paused as a restart of the node pauses it.
                         Err(e) if crate::flow_checks::is_lost(e) => flow_drive::Checked::Lost,
+                        Err(e) if e.code == agora_protocol::ErrorCode::FlowCheckTimeout => {
+                            flow_drive::Checked::Refused(Some(CheckRefusal::Timeout))
+                        }
                         // The node's own word for a check it did not run; any other refusal says only that it was one.
                         Err(e) => flow_drive::Checked::refused(crate::flow_checks::why_refused(e)),
                     };
@@ -1362,6 +1365,8 @@ impl MeshServer {
                     return false;
                 };
                 run.paused = Some(Pause::Refused);
+                paused.refused_why = matches!(why, "policy" | "skip_permissions")
+                    .then_some(CheckRefusal::NotAllowed);
                 board
                     .write_flow(&self.mesh, project, &g.before, paused, None)
                     .is_ok()

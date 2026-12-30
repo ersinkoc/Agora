@@ -375,8 +375,8 @@ impl Hub {
                 g, project, key, task, &agent, revision, entry, &settings, now_ms,
             );
             match (&released, put_back) {
-                (Ok(()), Some((sha256, true, _))) => {
-                    self.paused_at_untyped_give(project, task, sha256)
+                (Ok(()), Some((_, true, _))) => {
+                    self.paused_at_untyped_give(project, task)
                 }
                 (Ok(()), Some((sha256, false, _))) if reason == Refused => {
                     crate::log_line!(

@@ -22,7 +22,7 @@
 
 use agora_core::team::{AgentIdentity, KeptFlow, TeamChange, TeamError};
 use agora_core::{AgentId, NodeId, RunId};
-use agora_mesh::flow_drive::{FlowRuntime, Notice, Reach, StepIn};
+use agora_mesh::flow_drive::{CheckRefusal, FlowRuntime, Notice, Reach, StepIn};
 use agora_mesh::flow_runs::FlowRuns;
 use agora_mesh::flow_word::StepWord;
 use agora_protocol::flow::Enables;
@@ -254,6 +254,11 @@ pub(crate) fn checked_of(
                 || e.code == ErrorCode::FlowNotEnabled.as_str() =>
         {
             Checked::NotTaken
+        }
+        Some(command_response::Result::Err(e))
+            if e.code == ErrorCode::FlowCheckTimeout.as_str() =>
+        {
+            Checked::Refused(Some(CheckRefusal::Timeout))
         }
         Some(command_response::Result::Err(e)) => Checked::refused(
             (e.code == agora_protocol::ErrorCode::FlowCheckRefused.as_str())
@@ -2583,8 +2588,11 @@ impl Hub {
             crate::log_line!("flow: {project}: a check's answer no run waits on, dropped");
             return;
         };
-        if let Some(run) = run.run.as_mut().filter(|_| never_taken) {
-            run.paused = Some(agora_core::flow_run::Pause::Refused);
+        if never_taken {
+            if let Some(run) = run.run.as_mut() {
+                run.paused = Some(agora_core::flow_run::Pause::Refused);
+            }
+            run.refused_why = Some(CheckRefusal::Untaken);
         }
         // t-15684: an answer the store does not take now is kept, not lost: nobody sends it again, and the run would wait for good.
         let Ok((key, notices)) = self.restore_board(&mut g, project, now_ms) else {
@@ -2610,13 +2618,6 @@ impl Hub {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .clear(project, kept.sha256);
-                }
-                if never_taken {
-                    self.flow_gives
-                        .standing
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .untaken(project, kept.sha256);
                 }
                 // t-15712: asked again after a while, not at every pass: each time the check is written as sent.
                 if let Some((again_ms, (_, now))) =
@@ -3583,16 +3584,15 @@ impl Hub {
             .task
             .as_deref()
             .filter(|_| code == ErrorCode::TaskNotOpen && g.view.review_projects.contains(project));
-        if work.is_some_and(|task| {
+        let earlier = work.is_some_and(|task| {
             self.flow_report_is_current(&g.view, project, task, before)
                 && self.boards.flow_report(project, task) == before.run.as_ref().map(|r| r.report)
-        }) {
-            self.flow_gives
-                .standing
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .earlier(project, before.sha256);
-        }
+        });
+        flow.run.refused_why = match code {
+            ErrorCode::FlowPolicyOff => Some(CheckRefusal::NotAllowed),
+            _ if earlier => Some(CheckRefusal::Earlier),
+            _ => None,
+        };
         let checkpoint = self.boards.checkpoint(project);
         crate::log_line!(
             "flow: {project}: the give was refused there ({code:?}{}); the run waits for the owner",
@@ -3661,6 +3661,7 @@ impl Hub {
         let paused = why == FlowStopped && now_ms < kept.expires_at_ms;
         if paused {
             flow.run.run.as_mut()?.paused = Some(agora_core::flow_run::Pause::Refused);
+            flow.run.refused_why = Some(CheckRefusal::NotAllowed);
         }
         self.boards
             .step_flow(project, &before, &flow.run)
@@ -3727,16 +3728,11 @@ impl Hub {
         );
     }
 
-    /// The run [`Self::put_at_untyped_give`] paused is stored: said in the log, and to the leader at the next pass.
-    pub(super) fn paused_at_untyped_give(&self, project: &str, task: &str, sha256: [u8; 32]) {
+    /// The run [`Self::put_at_untyped_give`] paused is stored: said in the log.
+    pub(super) fn paused_at_untyped_give(&self, project: &str, task: &str) {
         crate::log_line!(
             "flow: {project}: task {task}: its machine no longer allows the give (flow.policy_off); the run waits for the owner"
         );
-        self.flow_gives
-            .standing
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .not_allowed(project, sha256);
     }
 
     /// t-15895: how long the machine of the reviewer that `run` waits for was not connected, since it got the review.

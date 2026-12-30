@@ -81,16 +81,33 @@ pub fn spent_notice(task: &str) -> String {
     format!("{SPENT_NOTICE}{task}")
 }
 
-/// ADR-0169 Amendment E decision 6: why the machine did not run a check, when it said one of these (`flow.check_refused` `reason`).
+/// ADR-0169 Amendment E decision 6: why a run waits as refused, when the board knows more than that. The first three are a machine's own words
+/// (`flow.check_refused` `reason`); the others are what the board's writer found out (t-17556).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckRefusal {
     Confinement,
     Checkout,
     Start,
+    /// The machine of a check never took the flow, however often it was asked.
+    Untaken,
+    /// The agent's machine no longer lets the flow give it work.
+    NotAllowed,
+    /// The agent's machine did not take work back from Review: most likely one of an earlier release.
+    Earlier,
+    /// The check ran past its time and was ended.
+    Timeout,
 }
 
 impl CheckRefusal {
-    pub const ALL: [Self; 3] = [Self::Confinement, Self::Checkout, Self::Start];
+    pub const ALL: [Self; 7] = [
+        Self::Confinement,
+        Self::Checkout,
+        Self::Start,
+        Self::Untaken,
+        Self::NotAllowed,
+        Self::Earlier,
+        Self::Timeout,
+    ];
 
     /// The word on the card (`TaskFlowRun.paused_why`), and the machine's own.
     pub fn word(self) -> &'static str {
@@ -98,12 +115,22 @@ impl CheckRefusal {
             Self::Confinement => "confinement",
             Self::Checkout => "checkout",
             Self::Start => "start",
+            Self::Untaken => "untaken",
+            Self::NotAllowed => "not_allowed",
+            Self::Earlier => "earlier",
+            Self::Timeout => "timeout",
         }
     }
 
-    /// `None` for any other word: a machine's text is never carried on.
+    /// The reason a board stored; `None` for any other word, as an earlier release has for one it does not know.
     pub fn of(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|r| r.word() == word)
+    }
+
+    /// The reason a machine gave for not running a check; `None` for any other word: its text is never carried on, and it does not say for
+    /// the board what only the board can know.
+    fn said_by_machine(word: &str) -> Option<Self> {
+        Self::of(word).filter(|r| matches!(r, Self::Confinement | Self::Checkout | Self::Start))
     }
 }
 
@@ -540,7 +567,7 @@ impl Checked {
     pub fn refused(reason: Option<&str>) -> Self {
         match reason {
             Some("busy") => Self::NotNow,
-            reason => Self::Refused(reason.and_then(CheckRefusal::of)),
+            reason => Self::Refused(reason.and_then(CheckRefusal::said_by_machine)),
         }
     }
 }
@@ -2012,6 +2039,14 @@ mod stop_tests {
         for other in ["", "Confinement", "busy", "refused", "<b>"] {
             assert_eq!(CheckRefusal::of(other), None);
         }
+        // What only the board can know is never taken from a machine's answer.
+        for own in ["untaken", "not_allowed", "earlier", "timeout"] {
+            assert_eq!(Checked::refused(Some(own)), Checked::Refused(None));
+        }
+        assert_eq!(
+            Checked::refused(Some("checkout")),
+            Checked::Refused(Some(CheckRefusal::Checkout))
+        );
         assert_eq!(
             FlowRuntime::enabled_again([3; 32], Some(&rt)).refused_why,
             None

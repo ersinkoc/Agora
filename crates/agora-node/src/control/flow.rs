@@ -2679,6 +2679,10 @@ next = "take"
         assert_eq!(n.mesh.drive_flows(now + 2000, &mut cache), 1);
         let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
         assert_eq!(stored["flows"][0]["run"]["paused"], "refused");
+        assert_eq!(
+            n.mesh.card_run_for_test(&task).unwrap().paused_why,
+            "not_allowed"
+        );
         assert_eq!(holder(&n, &task), None);
         *gives.refusal.lock().unwrap() = None;
         assert_eq!(
