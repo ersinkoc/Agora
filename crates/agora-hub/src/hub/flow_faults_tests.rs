@@ -249,6 +249,9 @@ impl Stand {
         let mut bindings = vec![role("developer", v::TeamRole::Developer)];
         if !self.reviewers.is_empty() {
             bindings.push(role("reviewer", v::TeamRole::Reviewer));
+        } else if String::from_utf8_lossy(&self.flow).contains("slot = \"reviewer\"") {
+            // The developers review for each other.
+            bindings.push(role("reviewer", v::TeamRole::Developer));
         }
         let mut s = v::FlowStatement {
             project_id: "p".into(),

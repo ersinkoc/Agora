@@ -548,3 +548,57 @@ fn work_the_person_returns_goes_to_its_author_when_free() {
     assert_eq!(s.hands().len(), 1);
     s.end();
 }
+
+/// An agent whose own work waits for another one's review is a free hand: the flow takes the next card for it and it does not stand idle.
+#[test]
+fn an_author_whose_review_waits_gets_the_next_card() {
+    let steps = REVIEWED
+        .replace(", \"reviewer\"", "")
+        .replace("slot = \"reviewer\"", "slot = \"developer\"");
+    let mut s = many("idle-author", 3, &steps, &THREE[..2], &[], None);
+    let cards: Vec<String> = (0..3)
+        .map(|n| s.add(&format!("Card {n}"), v::TaskStage::Todo))
+        .collect();
+    s.enable().unwrap();
+    s.settle();
+    let hands = s.hands();
+    assert_eq!(hands.len(), 2, "{hands:?}");
+    let (author, card) = hands.iter().next().unwrap();
+    s.reports(author, &card[0]);
+    s.settle();
+    assert_eq!(s.hands().get(author), Some(&vec![cards[2].clone()]));
+    s.end();
+}
+
+/// Two slots of one role: a review that a free agent may do comes before a new card, though the new one is for the other slot.
+#[test]
+fn a_review_that_waits_comes_before_a_new_card_of_another_slot() {
+    let mut s = many("one-role", 3, REVIEWED, &THREE[..2], &[], None);
+    let first = s.add("Card 0", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.settle();
+    let (author, _) = s.hands().pop_first().unwrap();
+    s.reports(&author, &first);
+    // The other one's machine cannot take the review yet; a new card is put in To do meanwhile.
+    let mut put_off = false;
+    for _ in 0..3 {
+        for out in s.pass() {
+            s.answer(&out, GiveAnswer::Wait);
+            put_off = true;
+        }
+    }
+    assert!(put_off, "the review was given out");
+    let own = s.add("Own", v::TaskStage::Unspecified);
+    s.says(&author, "task_claim", &format!(r#"{{"task_id":"{own}"}}"#));
+    let second = s.add("Card 1", v::TaskStage::Todo);
+    for _ in 0..3 {
+        for out in s.pass() {
+            s.answer(&out, GiveAnswer::Wait);
+        }
+    }
+    assert!(
+        !s.runs().held().any(|id| *id == second),
+        "the only free one is for the review"
+    );
+    s.end();
+}

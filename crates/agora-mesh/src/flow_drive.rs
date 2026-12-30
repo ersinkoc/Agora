@@ -734,12 +734,46 @@ pub struct StepIn<'a> {
 pub struct Hands {
     /// The other cards this flow has in hand.
     pub in_hand: usize,
-    /// The slots this flow's runs wait for a hand of, one for each such run.
-    pub waits: Vec<String>,
+    /// This flow's runs that wait for a hand.
+    pub waits: Vec<WaitsFor>,
     /// Those with a card of one of the project's flows, as developer or as reviewer, also one on its way to them.
     pub carry: BTreeSet<String>,
     /// Those that run now and are not in a turn.
     pub free: BTreeSet<String>,
+}
+
+/// A run at a give that is not out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitsFor {
+    pub slot: String,
+    /// The review card it gives, which the agents that did the work may not have.
+    pub review: Option<String>,
+}
+
+/// The most of `waits`, each the agents that may serve it, that find one of `free` each, without `but`.
+fn served(waits: &[Vec<AgentId>], free: &[AgentId], but: Option<&AgentId>) -> usize {
+    fn place(at: usize, may: &[Vec<usize>], by: &mut [Option<usize>], seen: &mut [bool]) -> bool {
+        may[at].iter().any(|&agent| {
+            let new = !std::mem::replace(&mut seen[agent], true);
+            let found = new && by[agent].is_none_or(|other| place(other, may, by, seen));
+            if found {
+                by[agent] = Some(at);
+            }
+            found
+        })
+    }
+    let may: Vec<Vec<usize>> = waits
+        .iter()
+        .map(|agents| {
+            (0..free.len())
+                .filter(|&i| Some(&free[i]) != but && agents.contains(&free[i]))
+                .collect()
+        })
+        .collect();
+    let mut by = vec![None; free.len()];
+    (0..may.len())
+        .filter(|&at| place(at, &may, &mut by, &mut vec![false; free.len()]))
+        .count()
 }
 
 impl Hands {
@@ -758,11 +792,15 @@ impl Hands {
         let holders = held.filter_map(|id| holder_of(mesh, project, id));
         let waits = runs.rows().into_iter().filter_map(|rt| {
             // One whose give is out has found its hand.
-            rt.task.filter(|task| !given.contains(task))?;
+            let task = rt.task.filter(|task| !given.contains(task))?;
             let run = rt
                 .run
                 .filter(|r| r.paused.is_none() && r.phase == Phase::At)?;
-            flow.first_give(run.step).map(str::to_string)
+            let slot = flow.first_give(run.step)?.to_string();
+            let review = rt
+                .review_task
+                .filter(|review| ready_review(mesh, project, review, &task));
+            Some(WaitsFor { slot, review })
         });
         Self {
             in_hand: runs.cards(),
@@ -775,15 +813,39 @@ impl Hands {
         }
     }
 
-    /// Whether a card taken for `slot` would find a hand: one of `agents` more is free and holds no card than runs wait for that slot
-    /// already.
-    fn one_free(&self, mesh: &Mesh, slot: &str, agents: impl Iterator<Item = AgentId>) -> bool {
-        let waiting = self.waits.iter().filter(|s| *s == slot).count();
-        agents
-            .filter(|id| self.free.contains(id.as_str()) && !self.carry.contains(id.as_str()))
-            .filter(|id| mesh.claimed_task(id).is_none())
-            .count()
-            > waiting
+    /// Whether a card taken for `slot` would find a hand: an agent of it is free, holds no card, and is needed by none of the runs that wait
+    /// already. `of` gives the agents of a slot.
+    fn one_free(&self, mesh: &Mesh, slot: &str, of: impl Fn(&str) -> Vec<AgentId>) -> bool {
+        let is_free = |id: &AgentId| {
+            self.free.contains(id.as_str())
+                && !self.carry.contains(id.as_str())
+                && mesh.claimed_task(id).is_none()
+        };
+        let waits: Vec<Vec<AgentId>> = self
+            .waits
+            .iter()
+            .map(|wait| {
+                let mut may = of(&wait.slot);
+                may.retain(|id| {
+                    is_free(id)
+                        && wait
+                            .review
+                            .as_ref()
+                            .is_none_or(|review| mesh.check_task_claim(id, review).is_ok())
+                });
+                may
+            })
+            .collect();
+        let mut takers = of(slot);
+        takers.retain(is_free);
+        let mut free = takers.clone();
+        free.extend(waits.iter().flatten().cloned());
+        free.sort();
+        free.dedup();
+        let all = served(&waits, &free, None);
+        takers
+            .iter()
+            .any(|id| served(&waits, &free, Some(id)) == all)
     }
 }
 
@@ -1374,9 +1436,11 @@ fn decide_step(
                 // Amendment G decision 3: with none free the card stays in To do, where a person sees it and an agent may take it.
                 let many = s.hands.filter(|_| flow.at_once > 1);
                 if let Some((hands, slot)) = many.zip(flow.first_give(rt.used.next_take)) {
-                    let agents = slot_agents(s.team, statement, slot, s.reach);
-                    let ids = agents.iter().map(|i| s.reach.board_id(i));
-                    if !hands.one_free(mesh, slot, ids) {
+                    let of = |slot: &str| {
+                        let agents = slot_agents(s.team, statement, slot, s.reach);
+                        agents.iter().map(|i| s.reach.board_id(i)).collect()
+                    };
+                    if !hands.one_free(mesh, slot, of) {
                         return None;
                     }
                 }
@@ -2546,22 +2610,48 @@ mod stop_tests {
         )
         .unwrap();
         let mesh = Mesh::new(crate::broker::Limits::default());
-        let ids = |n: usize| ["a", "b", "c"].into_iter().take(n).map(AgentId::new);
         let hands = |given: Option<(String, String)>, n: usize| {
-            let free = ids(n).map(|id| id.as_str().to_string()).collect();
-            Hands::of(&mesh, "p", (&runs, &flow), [&runs], given, free)
+            let free = ["a", "b", "c"].into_iter().take(n).map(str::to_string);
+            Hands::of(&mesh, "p", (&runs, &flow), [&runs], given, free.collect())
         };
-        assert_eq!(hands(None, 2).waits, ["d", "d"]);
-        assert!(!hands(None, 2).one_free(&mesh, "d", ids(2)));
-        assert!(hands(None, 3).one_free(&mesh, "d", ids(3)));
-        assert!(
-            hands(None, 1).one_free(&mesh, "e", ids(1)),
-            "of another slot"
-        );
+        // a, b and c are of the slot d, and x is of e alone.
+        let of = |slot: &str| -> Vec<AgentId> {
+            let ids: &[&str] = if slot == "d" {
+                &["a", "b", "c"]
+            } else {
+                &["x"]
+            };
+            ids.iter().copied().map(AgentId::new).collect()
+        };
+        let slots: Vec<String> = hands(None, 2).waits.into_iter().map(|w| w.slot).collect();
+        assert_eq!(slots, ["d", "d"]);
+        assert!(!hands(None, 2).one_free(&mesh, "d", of));
+        assert!(hands(None, 3).one_free(&mesh, "d", of));
+        let mut other = hands(None, 1);
+        other.free.insert("x".into());
+        assert!(other.one_free(&mesh, "e", of), "of another slot");
         // One give is out to a: b is for the other card, c for a new one.
         let out = || Some(("t-3".to_string(), "a".to_string()));
-        assert!(!hands(out(), 2).one_free(&mesh, "d", ids(2)));
-        assert!(hands(out(), 3).one_free(&mesh, "d", ids(3)));
+        assert!(!hands(out(), 2).one_free(&mesh, "d", of));
+        assert!(hands(out(), 3).one_free(&mesh, "d", of));
+    }
+
+    /// Each waiting run counts for one agent that may serve it, whichever way round they are looked at.
+    #[test]
+    fn as_many_waiting_runs_as_can_be_find_an_agent() {
+        let ids = |s: &str| -> Vec<AgentId> { s.chars().map(AgentId::new).collect() };
+        for (waits, free, but, want) in [
+            (vec!["ab", "a"], "ab", None, 2),
+            (vec!["ab", "a"], "ab", Some("b"), 1),
+            (vec!["", "a"], "ab", Some("b"), 1),
+            (vec!["abc", "ab", "a"], "abc", None, 3),
+            (vec!["a", "a"], "ab", None, 1),
+            (vec![], "a", None, 0),
+        ] {
+            let of: Vec<Vec<AgentId>> = waits.iter().map(|w| ids(w)).collect();
+            let but = but.map(AgentId::new);
+            assert_eq!(served(&of, &ids(free), but.as_ref()), want, "{waits:?}");
+        }
     }
 
     /// t-15675: a flow's move to Doing leaves a card its agent holds with that agent; a move to To do takes it back, as before.
