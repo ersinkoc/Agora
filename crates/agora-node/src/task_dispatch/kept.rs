@@ -178,7 +178,7 @@ pub(crate) struct Kept {
     gave: Mutex<Option<(String, u64, FlowStep)>>,
     /// A disk that takes no write.
     #[cfg(test)]
-    full: std::sync::atomic::AtomicBool,
+    pub(crate) full: std::sync::atomic::AtomicBool,
 }
 
 impl Kept {
@@ -282,7 +282,25 @@ impl Kept {
         self.put(row);
     }
 
-    /// Clear the evidence before handing a held prompt to the terminal. On a failed write the
+    /// A structured prompt starts unmarked. Only the round that has put a live tag on hold
+    /// may mark its existing row. Never recreate a cancelled row or replace a refusal.
+    pub(crate) fn held_by_adapter(&self, given: &Given) {
+        let (Some(path), Some(row)) = (self.file.get(), Row::of(given, None)) else {
+            return;
+        };
+        let mut file = self.rows();
+        let Some(r) = file
+            .gives
+            .iter_mut()
+            .find(|r| r.is(&row) && r.shared && r.waited() && !r.queued)
+        else {
+            return;
+        };
+        r.queued = true;
+        self.write(path, &file);
+    }
+
+    /// Clear the evidence before handing a held prompt to the agent. On a failed write the
     /// caller keeps holding it, and the next tick tries again. No supervisor or dispatch lock here.
     pub(crate) fn before_send(&self, given: &Given) -> bool {
         let (Some(path), Some(row)) = (self.file.get(), Row::of(given, None)) else {

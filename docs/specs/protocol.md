@@ -2581,6 +2581,8 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   Only a shared prompt waiting in a queue has `queued: true`. Before a held terminal paste starts, the node clears that mark
   durably. A prompt going straight to a terminal, an interrupted paste and an older row without the mark have no such proof.
   The node releases those claims without the new reason, even if it ended just before the first byte was typed.
+  A conversation prompt starts without a mark. Only a prompt found in the agent's queue and put on hold gets one.
+  The node clears the mark before releasing the hold. A failed write keeps the prompt on hold until a later round.
   The project's leader gets one line in its inbox about a card of the machine's own board that no flow gave. When the file cannot be read
   or written the log says so and gives go on. When a row cannot be taken off, the whole file is removed: a start before the next change
   finds none of the others either, and that change writes them anew. An older node ignores the file and leaves it: after a time on an

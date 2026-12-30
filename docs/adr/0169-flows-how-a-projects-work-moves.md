@@ -1028,6 +1028,14 @@ or the machine refused it, and nothing else.
    `given_back` way, as today.
 4. The card's history shows "Agora restarted before the agent was told" for this reason. An older window shows its general line.
 
+### Implementation note (t-17357)
+
+A held terminal prompt has a durable queue mark. A conversation prompt starts without one, even when the agent appears busy.
+The node marks it only after finding it in the agent's queue and holding it there. A prompt arriving after that check has no mark
+until a later check. The node clears the mark on disk before letting a prompt go. If the write fails it keeps holding the prompt.
+A crash after that write and before the send still leaves a gap. A terminal row then says nothing about delivery and the node may
+already have removed a conversation row, leaving the card claimed but unsent. Neither case permits an automatic retry.
+
 ### Not chosen
 
 - **Read "unspecified" as "not delivered".** A paste that failed and an agent that stopped are unspecified too, and a card nobody can be

@@ -991,6 +991,16 @@ impl Supervisor {
         })
     }
 
+    /// A hold names a live prompt only until it has left the queue. Dispatch bookkeeping can
+    /// outlive it, so a tag alone cannot prove that the adapter has not taken it.
+    pub(crate) fn adapter_still_waits(&self, id: &AgentId, tag: u64) -> bool {
+        self.adapter_sends_next(id, tag)
+            || self
+                .adapters
+                .get(id)
+                .is_some_and(|e| e.rich.queue.iter().any(|q| q.tag == tag))
+    }
+
     /// t-15678: the queued prompts, by agent and tag, that are not sent while they are named here; each stays where it waits, and what
     /// waits behind it stays behind it. Every call replaces the last one's.
     pub(crate) fn hold_prompts(&mut self, these: std::collections::BTreeSet<(AgentId, u64)>) {

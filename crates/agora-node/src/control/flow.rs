@@ -332,14 +332,31 @@ fn hold_queue(
             .collect()
     };
     let mut held = std::collections::BTreeSet::new();
+    let mut waiting = Vec::new();
     for ((tag, given), next) in queued.into_iter().zip(next) {
-        if held_back(&given) || (!next && kept.has(&given)) {
-            held.insert((given.agent, tag));
+        if held_back(&given)
+            || (!next && kept.has(&given))
+            || (next && given.shared && !kept.before_send(&given))
+        {
+            held.insert((given.agent.clone(), tag));
+            if given.shared {
+                waiting.push((tag, given));
+            }
         } else if next {
             kept.settled(&given);
         }
     }
-    ctx.sup().hold_prompts(held);
+    // A give that slipped in after the snapshot remains unmarked. A prompt already sent
+    // can still be in the dispatch table. Verify the actual queue while installing its hold,
+    // then do the disk writes outside the supervisor lock, before the next tick.
+    {
+        let mut sup = ctx.sup();
+        sup.hold_prompts(held);
+        waiting.retain(|(tag, g)| sup.adapter_still_waits(&g.agent, *tag));
+    }
+    for (_, given) in waiting {
+        kept.held_by_adapter(&given);
+    }
 }
 
 /// Whether the flow's give `g` still stands: the flow never ended here since the give began (t-15866), in force and unexpired by the
@@ -4311,6 +4328,99 @@ next = "take"
             );
             assert!(n.mesh.dispatches().is_empty(), "{name}");
         }
+    }
+
+    #[test]
+    fn not_delivered_only_after_the_queue_has_taken_the_live_prompt_in_hand() {
+        use crate::task_dispatch::{kept::Kept, DispatchAnchor, Given};
+        use agora_protocol::v1::DispatchFailureReason::{NotDelivered, Unspecified};
+        use std::sync::atomic::Ordering;
+        let w = with_agent("restart-held-adapter");
+        let (n, ctx) = (&w.n, &w.n.ctx);
+        let data = n.dir.join("data");
+        let d = n.mesh.dispatches();
+        d.kept.open(&data);
+        let send = |text: &str, task: Option<&Given>| {
+            let (_, answer) = super::super::actions::submit_to_adapter_inner(
+                ctx,
+                ctx.sup(),
+                &w.agent,
+                text,
+                Vec::new(),
+                Vec::new(),
+                |tag| {
+                    if let Some(task) = task {
+                        d.queued(tag, task.clone());
+                    }
+                },
+            );
+            answer.unwrap().0
+        };
+        let first = Given {
+            agent: w.agent.clone(),
+            task_id: "t-1".into(),
+            shared: true,
+            anchor: Some(DispatchAnchor {
+                project: P.into(),
+                revision: 1,
+                previous: None,
+            }),
+            leader: None,
+        };
+        let late = Given {
+            task_id: "t-2".into(),
+            ..first.clone()
+        };
+        let reason = |g: &Given| {
+            Kept::default()
+                .open(&data)
+                .into_iter()
+                .map(|r| r.given())
+                .find(|(task, _)| task == g)
+                .map(|(_, reason)| reason)
+        };
+        // Busy when recorded, free when actually submitted: even after a tick no queue owns this prompt.
+        d.kept.unmarked(&late, None);
+        assert!(!send("hold:busy", Some(&late)));
+        hold_queue(ctx, &n.mesh, |_| false);
+        assert_eq!(reason(&late), Some(Unspecified));
+        d.kept.settled(&late);
+        d.kept.unmarked(&first, None);
+        assert!(send("first", Some(&first)));
+        let tag = d.queued_gives()[0].0;
+        // A second give slips in while the first one's hold is being decided.
+        hold_queue(ctx, &n.mesh, |_| {
+            d.kept.unmarked(&late, None);
+            assert!(send("late", Some(&late)));
+            false
+        });
+        assert_eq!(reason(&late), Some(Unspecified));
+        assert_eq!(reason(&first), Some(NotDelivered));
+        for turn in 0..10 {
+            ctx.sup().adapter_send_failed(&w.agent, turn);
+            if ctx.sup().adapter_sends_next(&w.agent, tag) {
+                break;
+            }
+        }
+        assert!(ctx.sup().adapter_sends_next(&w.agent, tag));
+        d.kept.full.store(true, Ordering::Relaxed);
+        hold_queue(ctx, &n.mesh, |_| false);
+        assert_eq!(reason(&first), Some(NotDelivered));
+        let sends = || {
+            ctx.sup().tick(std::time::Instant::now()).iter().any(|e| {
+                matches!(e,
+            crate::supervisor::SupervisorEvent::PromptSending { tag: t, .. } if *t == tag)
+            })
+        };
+        assert!(!sends());
+        d.kept.full.store(false, Ordering::Relaxed);
+        hold_queue(ctx, &n.mesh, |_| false);
+        // Killed here, before the next tick: no claim can be retried on this evidence.
+        assert_eq!(reason(&first), None);
+        assert_eq!(reason(&late), Some(NotDelivered));
+        assert!(sends());
+        hold_queue(ctx, &n.mesh, |_| false);
+        assert_eq!(reason(&first), None);
     }
 
     /// t-15678: the prompt sent before a flow's give fails, so the give becomes the agent's turn before the next tick sends it; the card is
