@@ -24,15 +24,35 @@ const FLOW: &str = "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
     [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"hold\"\n\n\
     [[steps]]\nid = \"hold\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n";
 
+/// Serializes both tests inside this binary because `AGORA_TEST_FLOW_GIVE_PAUSE` is process-wide.
+static PAUSE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+struct ClearPauseEnv;
+
+impl Drop for ClearPauseEnv {
+    fn drop(&mut self) {
+        std::env::remove_var("AGORA_TEST_FLOW_GIVE_PAUSE");
+    }
+}
+
+fn hub_caps() -> Vec<&'static str> {
+    let mut caps = FLOW_CAPABILITIES.to_vec();
+    caps.push(agora_protocol::handshake::FLOW_STOP_TASK_V1);
+    caps.push(agora_protocol::handshake::BOARD_HISTORY_V1);
+    caps
+}
+
 #[test]
 fn a_one_card_stop_withdraws_the_untyped_prompt_and_gives_the_next_card() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
+    let _serial = PAUSE_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let home = tmp("home");
     std::fs::create_dir_all(&home).unwrap();
     let pause = home.join("pause");
     std::env::set_var("AGORA_TEST_FLOW_GIVE_PAUSE", &pause);
+    let _clear_pause = ClearPauseEnv;
     let mut hit = pause.clone().into_os_string();
     hit.push(".hit");
     let hit = PathBuf::from(hit);
@@ -42,8 +62,7 @@ fn a_one_card_stop_withdraws_the_untyped_prompt_and_gives_the_next_card() {
     let (project, ca_pem, addr) = (ground.project.as_str(), ground.ca.0.clone(), ground.addr);
     let ca_pair = ground.ca.clone();
     let db = home.join("hub.db");
-    let mut caps = FLOW_CAPABILITIES.to_vec();
-    caps.push(agora_protocol::handshake::FLOW_STOP_TASK_V1);
+    let caps = hub_caps();
     let served = serve_with(&db, &ca_pair, addr, &caps);
     ground.register_owner(&served);
     let owner = &ground.owner;
@@ -222,6 +241,8 @@ fn a_one_card_stop_withdraws_a_prompt_queued_behind_a_busy_turn() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
+    let _serial = PAUSE_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::remove_var("AGORA_TEST_FLOW_GIVE_PAUSE");
     let home = tmp("busy-home");
     std::fs::create_dir_all(&home).unwrap();
 
@@ -229,8 +250,7 @@ fn a_one_card_stop_withdraws_a_prompt_queued_behind_a_busy_turn() {
     let (project, ca_pem, addr) = (ground.project.as_str(), ground.ca.0.clone(), ground.addr);
     let ca_pair = ground.ca.clone();
     let db = home.join("hub.db");
-    let mut caps = FLOW_CAPABILITIES.to_vec();
-    caps.push(agora_protocol::handshake::FLOW_STOP_TASK_V1);
+    let caps = hub_caps();
     let served = serve_with(&db, &ca_pair, addr, &caps);
     ground.register_owner(&served);
     let owner = &ground.owner;
