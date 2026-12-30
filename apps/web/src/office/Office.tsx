@@ -1,5 +1,5 @@
 import { assignMachineColours, knownMachineIds, useMachineColours, machineColourVar } from '../net/machineColour';
-import { Fragment, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import './officeWords';
 import { MiddleEllipsis } from '../components/MiddleEllipsis';
 import { MachineDirectory } from './MachineDirectory';
@@ -237,6 +237,19 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
     setRepository(undefined);
     setInvestigation(undefined);
   }, [resetDirectory]);
+  // A search visit replaces the focused field or result, even when choosing the same place again.
+  const placeHeading = useRef<HTMLHeadingElement>(null);
+  const focusPlace = useRef(false);
+  const visitFromSearch = (location: OfficeSelection, keyboard: boolean) => {
+    focusPlace.current = keyboard;
+    visit(location);
+  };
+  useLayoutEffect(() => {
+    if (!focusPlace.current) return;
+    focusPlace.current = false;
+    placeHeading.current?.focus({ preventScroll: true });
+  }, [searchKey]);
+
   /** Fly to a machine's (or a floor's) first agent that needs you: its floor first, then its desk a beat later. */
   const focusNeedsYou = useCallback((entry: OfficeBuilding, floorId?: string) => {
     const target = needsYouTarget(entry, floorId);
@@ -947,7 +960,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
             live={link === 'live'} loadHistory={loadHistory} board={repositoryBoard} onReport={reportRepository}
             onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
-          : pane === 'campus' ? <PlaceSearch key={searchKey} places={campusPlaces} onVisit={visit} onFiltering={onFiltering} projectFilter={projectFilter}>
+          : pane === 'campus' ? <PlaceSearch key={searchKey} places={campusPlaces} onVisit={visitFromSearch} onFiltering={onFiltering} projectFilter={projectFilter}>
             <CampusOverview overview={campus} projects={projects}
             messagesToggle={directoryOnly ? messagesToggle : undefined}
             directory={<MachineDirectory buildings={project?.buildings ?? buildings} colours={colours} plan={directoryOnly}
@@ -968,7 +981,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
             }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} /></PlaceSearch>
           : pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
             selection={selection} route={route} changes={changes} names={names} now={now} doing={feedDoing} onVisit={visit} onRoute={showRoute} /> :
-          <PlaceSearch key={searchKey} places={places} onVisit={visit} onFiltering={onFiltering}>
+          <PlaceSearch key={searchKey} places={places} onVisit={visitFromSearch} onFiltering={onFiltering}>
             <div className="office-nav">
               <label>
                 <span>{t('office-machine')}</span>
@@ -987,7 +1000,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
             </div>
 
             <section className="office-section">
-              <h3>{agent ? visible(agent.name) : floor ? visible(floor.name || t('office-workspace')) : building ? visible(building.name) : t('office-directory')}</h3>
+              <h3 ref={placeHeading} tabIndex={-1}>{agent ? visible(agent.name) : floor ? visible(floor.name || t('office-workspace')) : building ? visible(building.name) : t('office-directory')}</h3>
               {!building ? (
                 <ul className="office-list">
                   {buildings.map((item) => <li key={item.id}>

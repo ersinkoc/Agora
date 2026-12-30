@@ -12,7 +12,7 @@ const PAGE = 16;
 
 export function PlaceSearch({ places, onVisit, onFiltering, projectFilter, children }: {
   places: readonly OfficePlace[];
-  onVisit: (location: OfficeSelection) => void;
+  onVisit: (location: OfficeSelection, keyboard: boolean) => void;
   onFiltering: (active: boolean) => void;
   projectFilter?: ReactNode;
   children: ReactNode;
@@ -29,11 +29,11 @@ export function PlaceSearch({ places, onVisit, onFiltering, projectFilter, child
     setFilter(filter === choice ? undefined : choice);
     setLimit(PAGE);
   };
-  const visit = (location: OfficeSelection) => {
+  const visit = (location: OfficeSelection, keyboard: boolean) => {
     setQuery('');
     setFilter(undefined);
     setLimit(PAGE);
-    onVisit(location);
+    onVisit(location, keyboard);
   };
 
   return <>
@@ -41,7 +41,7 @@ export function PlaceSearch({ places, onVisit, onFiltering, projectFilter, child
       <form className="office-search" onSubmit={(event) => {
         event.preventDefault();
         const first = matches[0];
-        if (first) visit(first.location);
+        if (first) visit(first.location, true);
       }}>
         <Icon name="search" />
         <input type="search" maxLength={128} aria-label={t('office-search')} placeholder={t('office-search-short')} value={query} onChange={(event) => {
@@ -70,7 +70,7 @@ export function PlaceSearch({ places, onVisit, onFiltering, projectFilter, child
             .filter(Boolean).join(' · ');
           return <li key={JSON.stringify(place.location)}>
             <button type="button" className="office-row office-result" title={[visible(place.name || t('office-workspace')), visible(context)].filter(Boolean).join(' · ')}
-              onClick={() => visit(place.location)}>
+              onClick={(event) => visit(place.location, event.detail === 0)}>
               {place.state ? <span className="office-dot" data-state={place.state} /> : <Icon name={place.kind === 'machine' ? 'machine' : 'folder'} />}
               <MiddleEllipsis name={place.name || t('office-workspace')} />
               {place.state && <StateBadge state={place.state} />}

@@ -212,3 +212,35 @@ it('does not split a flag emoji in a long name', () => {
   act(() => root.render(<MiddleEllipsis name="office-worker-🇹🇷1234567" />));
   expect(host.querySelector('.middle-ellipsis')?.lastElementChild?.getAttribute('data-text')).toBe('🇹🇷1234567');
 });
+
+it.each([true, false])('keeps focus on the place chosen from search by keyboard (planOnly=%s)', (planOnly) => {
+  act(() => root.render(<Office Renderer={Renderer} state={makeState('github.com/org/repo#1')} planOnly={planOnly} onOpen={() => {}} />));
+  const search = () => {
+    const input = host.querySelector<HTMLInputElement>('.office-find [type=search]')!;
+    input.focus();
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Laptop');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('.office-result')?.textContent).toContain('Laptop');
+    return input;
+  };
+  const input = search();
+  act(() => input.form!.requestSubmit());
+  const checkHeading = () => {
+    const heading = host.querySelector<HTMLElement>('.office-nav + section h3')!;
+    expect(heading.textContent).toBe('Laptop');
+    expect(document.activeElement === heading).toBe(true);
+    expect(heading.tabIndex).toBe(-1);
+  };
+  checkHeading();
+  // Choose the same place from the directory this time, using the result's keyboard click.
+  search();
+  const result = host.querySelector<HTMLButtonElement>('.office-result')!;
+  result.focus();
+  act(() => result.click());
+  checkHeading();
+  search();
+  act(() => { host.querySelector('.office-result')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
+  expect(document.activeElement).not.toBe(host.querySelector('.office-nav + section h3'));
+});

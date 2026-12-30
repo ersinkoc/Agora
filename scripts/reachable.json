@@ -432,6 +432,7 @@
     {"id": "phone.more.usage", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/usage\"]"},
     {"id": "phone.map.switch", "steps": [{"hash": "#/office"}, {"click": "[data-office-views] [role=radio]:has-text('Map')"}], "expect": ".phone-office .fleet-map-frame", "wait": 20000},
     {"id": "phone.map.plan", "steps": [{"hash": "#/office"}, {"click": "[data-office-views] [role=radio]:has-text('Plan')"}], "expect": ".phone-office .office[data-plan] .office-machine", "wait": 20000},
+    {"id": "phone.map.search-focus", "steps": [{"hash": "#/office"}, {"click": "[data-office-views] [role=radio]:has-text('Plan')"}, {"fill": ".phone-office .office-find input[type=search]", "text": "proj"}, {"waitFor": ".phone-office .office-list > li:first-child > .office-result"}, {"key": "Enter"}], "expect": ".phone-office .office-nav + section h3:focus", "wait": 20000},
     {"id": "phone.map-flat", "steps": [{"hash": "#/machines/map"}], "expect": ".phone-office .fleet-map-frame"},
     {"id": "phone.more.map", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/office\"]"},
     {"id": "phone.more.settings", "steps": [{"hash": "#/more"}], "expect": "[data-phone-more] a[data-more-row][href=\"#/device\"]"},
