@@ -10,7 +10,7 @@ import { IDLE_CHOICES, idleMinutes, setIdleMinutes, type IdleMinutes } from '../
 import { loadBarVariant, saveBarVariant } from '../shell/nav';
 import { soundPrefs } from '../net/sounds';
 import { setShowCommandNames } from '../keys/commandNames';
-import { LINE_HEIGHTS, SCROLLBACKS, setTerminalPrefs, terminalPrefs } from '../terminal/prefs';
+import { LINE_HEIGHTS, SCROLLBACKS, TERMINAL_COLOURS, setTerminalPrefs, terminalPrefs } from '../terminal/prefs';
 import { themeStore, type Mode } from '../themes/store';
 import type { Corners, Room } from '../themes/shape';
 import { AGENT_LOOK_VALUES, getAgentLook, setAgentLook, type AgentLook } from '../themes/agentLook';
@@ -71,6 +71,7 @@ export const TRANSFERS: Readonly<Record<string, Transfer<unknown>>> = {
     apply: (v) => { const c = { needsYou: v.needsYou, finished: v.finished }; soundPrefs.set(c); desktopNotifyPrefs.set(c); return true; },
   }),
   'remind-waiting': row<RemindEvery>({ read: () => attentionPrefs.remind(), valid: oneOf(REMIND_CHOICES), apply: (v) => { attentionPrefs.setRemind(v); return true; } }),
+  'terminal-colours': row({ read: () => terminalPrefs().colours, valid: oneOf(TERMINAL_COLOURS), apply: (v) => { setTerminalPrefs({ colours: v }); return true; } }),
   'line-spacing': row({ read: () => terminalPrefs().lineHeight, valid: oneOf(LINE_HEIGHTS), apply: (v) => { setTerminalPrefs({ lineHeight: v }); return true; } }),
   'terminal-history': row({ read: () => terminalPrefs().scrollback, valid: oneOf(SCROLLBACKS), apply: (v) => { setTerminalPrefs({ scrollback: v }); return true; } }),
   'copy-on-select': row<boolean>({ read: () => terminalPrefs().copyOnSelect, valid: bool, apply: (v) => { setTerminalPrefs({ copyOnSelect: v }); return true; } }),

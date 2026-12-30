@@ -95,10 +95,10 @@ export function TerminalHistory({ source, away, ended }: { source: TerminalSourc
         <span aria-live="polite">{pages.length - page} / {pages.length}</span>
         <button type="button" className="ide-chip pointer-coarse:min-h-11" disabled={!page} onClick={() => setPage(page - 1)}>{t('terminal-past-newer')}</button>
       </div>
-      <div key={page} tabIndex={0} dir="ltr" className="min-h-0 flex-1 overflow-auto rounded-m border border-edge bg-surface-0 p-3 text-xs leading-relaxed">
+      <div key={page} tabIndex={0} dir="ltr" className="min-h-0 flex-1 overflow-auto terminal-text rounded-m border border-edge p-3 text-xs leading-relaxed">
         {shown.history && <pre className="m-0 font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">{visible(shown.history)}</pre>}
         {shown.final && <>
-          <h4 className="my-1 text-xs text-muted normal-case tracking-normal">{t(screen?.alternate ? 'terminal-last-alternate' : 'terminal-last-screen')}</h4>
+          <h4 className="my-1 text-xs normal-case tracking-normal">{t(screen?.alternate ? 'terminal-last-alternate' : 'terminal-last-screen')}</h4>
           <pre data-last-screen="" className="m-0 font-mono whitespace-pre">{visible(shown.final)}</pre>
         </>}
       </div>

@@ -140,6 +140,10 @@ export const SETTINGS = {
     keywords: ['settings-search-remind-waiting'],
     default: REMIND_DEFAULT, defaultName: () => t('attention-remind-minutes', { minutes: REMIND_DEFAULT }),
   }),
+  terminalColours: terminal('colours', {
+    id: 'terminal-colours', section: 'terminal', labelKey: 'terminal-colours', descKey: 'shell-settings-terminal-colours-hint',
+    keywords: ['settings-search-terminal-colours'], defaultName: word('terminal-colours-window'),
+  }),
   lineHeight: terminal('lineHeight', {
     id: 'line-spacing', section: 'terminal', labelKey: 'terminal-line-height', descKey: 'shell-settings-row-height-hint',
     keywords: ['settings-search-line-spacing'],

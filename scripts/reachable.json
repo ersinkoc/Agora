@@ -196,6 +196,7 @@
     {"id": "settings.notifications", "steps": [{"hash": "#/settings/notifications"}], "expect": "[data-settings-section=\"notifications\"]"},
     {"id": "settings.notifications.finished", "steps": [{"hash": "#/settings/notifications"}], "expect": "[data-settings-section=\"notifications\"] .shell-settings__check:has-text(\"An agent finishes\") input:checked"},
     {"id": "settings.terminal", "steps": [{"hash": "#/settings/terminal"}], "expect": "[data-settings-section=\"terminal\"]"},
+    {"id": "settings.terminal.colours", "steps": [{"hash": "#/settings/terminal"}], "expect": "[role=radiogroup] [role=radio]:has-text('Always dark')"},
     {"id": "settings.keyboard", "steps": [{"hash": "#/settings/keyboard"}], "expect": "[data-settings-section=\"keyboard\"]"},
     {"id": "settings.sessions", "steps": [{"hash": "#/settings/sign-in"}], "expect": "#settings-sessions [data-sessions]"},
     {"id": "settings.reach-proxy", "steps": [{"hash": "#/settings/sign-in"}], "expect": "[data-reach-proxy]", "wait": 20000, "when": "the owner; with a signing device and a machine that takes it from the window (remote.proxy.v1) it is a form, else the commands to type"},

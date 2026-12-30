@@ -174,6 +174,11 @@ accent as cursor and selection, and the window's palette for the scheme. Every t
 every theme change (`agora-theme` event). The selection is drawn at 40 % over the background, fainter in a terminal not in focus,
 so text keeps its own colour on top. The terminal's frame and its search matches follow the terminal's background and text.
 
+Settings › Terminal › **Terminal colours** (also in a terminal's menu) keeps the terminals dark or light whatever the window is. They then
+take the theme you chose for that side, or Agora's own when it has none, and a program that asks for the background hears the colour
+drawn. The kept lines of a terminal are drawn in its colours too; the words and buttons around them stay the window's. The default
+is **As the window**. The choice stays in this browser.
+
 ### Chrome
 
 Every value is a word from a list or whole pixels in a range. The theme sets it on `<html>` as a data attribute (the list's own

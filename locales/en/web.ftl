@@ -1702,6 +1702,10 @@ network-terminals =
     }
 terminal-smaller = Smaller text
 terminal-larger = Larger text
+terminal-colours = Terminal colours
+terminal-colours-window = As the window
+terminal-colours-dark = Always dark
+terminal-colours-light = Always light
 terminal-line-height = Row height
 terminal-history = Lines of history kept
 terminal-readable = Make hard-to-read colours readable
@@ -5715,6 +5719,7 @@ shell-settings-flows-hint = Set up per project in Projects
 shell-settings-waiting = { $count } waiting
 shell-settings-open-page = Open this section
 shell-settings-terminal-line = How every terminal pane draws. Kept in this window.
+shell-settings-terminal-colours-hint = A program that is already running can keep the colours it chose when it started
 shell-settings-row-height-hint = 1.0 = standard
 shell-settings-history-hint = More uses more memory per pane
 shell-settings-readable-hint = Lifts text the program drew too close to its background
@@ -5972,6 +5977,7 @@ settings-search-color-scheme = theme color dark light system
 settings-search-language = browser default English Turkish
 settings-search-theme-sync = same theme across devices
 settings-search-background-notifications = alerts system notifications without names with names
+settings-search-terminal-colours = dark light theme background colors
 settings-search-line-spacing = line spacing row height text
 settings-search-terminal-history = scrollback previous lines output
 settings-search-idle-lock = inactivity timeout screen password

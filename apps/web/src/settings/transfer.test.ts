@@ -49,7 +49,7 @@ describe('the settings file', () => {
     chooseLanguage('tr');
     soundPrefs.set({ on: true, finished: false });
     attentionPrefs.setRemind(30);
-    setTerminalPrefs({ lineHeight: 1.2, scrollback: 20000, copyOnSelect: true, readable: true, gpu: true });
+    setTerminalPrefs({ lineHeight: 1.2, scrollback: 20000, copyOnSelect: true, readable: true, gpu: true, colours: 'dark' });
     setIdleMinutes(30);
     setShowCommandNames(true);
     saveBarVariant('labels');
@@ -57,7 +57,7 @@ describe('the settings file', () => {
     fresh();
     expect(terminalPrefs().lineHeight).toBe(1);
     const r = importSettings(text);
-    expect(r).toEqual({ bad: false, applied: 17, skipped: 0, notNow: [] });
+    expect(r).toEqual({ bad: false, applied: 18, skipped: 0, notNow: [] });
     expect(loadBarVariant()).toBe('labels');
     expect(themeStore.state().mode).toBe('dark');
     expect(themeStore.shape()).toMatchObject({ corners: 'sharp', room: 'compact' });
@@ -65,7 +65,7 @@ describe('the settings file', () => {
     expect(soundPrefs.get()).toMatchObject({ on: true, finished: false, needsYou: true });
     expect(desktopNotifyPrefs.get()).toMatchObject({ finished: false, needsYou: true });
     expect(attentionPrefs.remind()).toBe(30);
-    expect(terminalPrefs()).toEqual({ lineHeight: 1.2, scrollback: 20000, copyOnSelect: true, readable: true, gpu: true });
+    expect(terminalPrefs()).toEqual({ lineHeight: 1.2, scrollback: 20000, copyOnSelect: true, readable: true, gpu: true, colours: 'dark' });
     expect(idleMinutes()).toBe(30);
     expect(localStorage.getItem('ui.keys.showCommandNames')).toBe('true');
     expect(exportSettings()).toBe(text);

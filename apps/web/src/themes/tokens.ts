@@ -2,8 +2,8 @@ import { customTheme } from './custom';
 import { chooseIconSet } from '../components/iconSets';
 import { type Corners, shapeRadii } from './shape';
 import {
-  CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, TERMINAL_KEYS, type AnsiName, type CardLook, type Chrome, type FloorItem, type LookExtras,
-  type RegionName, type SyntaxKey, type TextStyle, chromeData, noExtras, regionVar, syntaxVar, terminalVar,
+  ANSI, ANSI_NAMES, CHROME_NAMES, DEFAULT_CHROME, DEFAULT_TEXT, REGIONS, REGION_PARTS, SYNTAX_KEYS, TERMINAL_KEYS, type AnsiName, type CardLook, type Chrome, type FloorItem, type LookExtras,
+  type RegionName, type SyntaxKey, type TerminalKey, TERMINAL_SIDE_VARS, type TextStyle, chromeData, noExtras, regionVar, syntaxVar, terminalVar,
 } from './look';
 import { replaceHidden } from '../net/hidden';
 import { DERIVED_FROM, deriveColours } from './derived';
@@ -406,7 +406,7 @@ export interface StyleTarget {
 }
 // Every variable a theme can set beyond the format-1 tokens (look.ts), so a theme that leaves one out removes what the one before set.
 const EXTRA_VARS = [
-  ...REGIONS.flatMap((r) => REGION_PARTS.map((p) => regionVar(r, p))), ...TERMINAL_KEYS.map(terminalVar), ...SYNTAX_KEYS.map(syntaxVar),
+  ...REGIONS.flatMap((r) => REGION_PARTS.map((p) => regionVar(r, p))), ...TERMINAL_KEYS.map(terminalVar), ...TERMINAL_SIDE_VARS, ...SYNTAX_KEYS.map(syntaxVar),
   '--pane-gap', '--line-width', '--ui-weight', '--ui-line-height',
 ];
 const CHROME_DATA = [...CHROME_NAMES.filter((n) => n !== 'pane-gap' && n !== 'line-width').map(chromeData), 'paneGaps', 'ligatures', 'lineHeight', 'weight', 'agentEntries'];
@@ -425,6 +425,17 @@ export function extraVariables(theme: Pick<Theme, 'chrome' | 'text'>, look: Look
   if (chrome['line-width'] !== DEFAULT_CHROME['line-width']) vars['--line-width'] = `${chrome['line-width']}px`;
   if (text.weight !== DEFAULT_TEXT.weight) vars['--ui-weight'] = String(text.weight);
   if (text['line-height'] !== 'normal') vars['--ui-line-height'] = String(text['line-height']);
+  return vars;
+}
+/** t-17934: every colour of a terminal drawn in `scheme` of `theme` while the window is in the other one. All of them, so nothing falls back to
+ *  the window's: what the theme's palette leaves out is what that scheme's own window would draw (terminal/palette.ts). */
+export function terminalVariables(theme: Pick<Theme, 'tokens' | 'scheme'> & Partial<Pick<Theme, 'looks'>>, scheme: Scheme): Record<string, string> {
+  const look = looksOf(theme)[scheme] ?? { tokens: theme.tokens, ...noExtras() };
+  const { tokens, terminal } = look;
+  const vars: Record<string, string> = { '--terminal-accent': tokens.accent, '--terminal-line': tokens.border, '--terminal-muted': tokens['text-muted'] };
+  const base: Partial<Record<TerminalKey, string>> = { background: tokens['surface-0'], foreground: tokens.text, cursor: tokens.accent, selection: tokens.accent };
+  ANSI_NAMES.forEach((n, i) => { base[n] = ANSI[scheme][i]; });
+  for (const k of TERMINAL_KEYS) vars[terminalVar(k)] = terminal[k] ?? base[k] ?? '';
   return vars;
 }
 export function chromeAttributes(theme: Pick<Theme, 'chrome' | 'text'>, look: LookExtras): Record<string, string> {
@@ -457,7 +468,7 @@ function holdTransitions(root: StyleTarget) {
 // Dark and Light are design/tokens.css itself: for them the page's own rules are left to work (nothing set inline), so a script
 // or the gallery that flips `data-theme` still sees both schemes. Any other theme sets its variables on the root, one by one.
 // `scheme` is the one on screen; a theme without it shows its own first scheme.
-export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'scheme'> & Partial<Pick<Theme, 'id' | 'builtIn' | 'looks' | 'chrome' | 'text'>>, scheme: Scheme = theme.scheme, corners: Corners = 'theme') {
+export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'scheme'> & Partial<Pick<Theme, 'id' | 'builtIn' | 'looks' | 'chrome' | 'text'>>, scheme: Scheme = theme.scheme, corners: Corners = 'theme', terminal: Record<string, string> = {}) {
   const looks = looksOf(theme);
   const s: Scheme = looks[scheme] ? scheme : theme.scheme;
   const kept = looks[s] ?? { tokens: theme.tokens, ...noExtras() };
@@ -490,7 +501,7 @@ export function applyTheme(root: StyleTarget, theme: Pick<Theme, 'tokens' | 'sch
     if (readable) root.style.removeProperty(key);
     else root.style.setProperty(key, '0%');
   }
-  const extra = plain ? {} : extraVariables(theme, look);
+  const extra: Record<string, string> = { ...(plain ? {} : extraVariables(theme, look)), ...terminal };
   for (const k of EXTRA_VARS) {
     const v = extra[k];
     if (v === undefined) root.style.removeProperty(k);

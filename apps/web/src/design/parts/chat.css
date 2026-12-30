@@ -43,7 +43,9 @@
 .info-cells :is([data-chip-slot], [data-chip-more], [data-chip-more] > *) { height: 100%; }
 .info-cells :is(button, [tabindex]):focus-visible { outline-offset: -2px; }
 .agent-screen { margin: var(--space-2); border: var(--line-width, 1px) solid var(--edge); border-radius: var(--radius-m);
-  background: var(--terminal-background, var(--surface-0)); }
+  background: var(--surface-0); }
+/* The terminal's ground runs to the frame only under a terminal: a conversation or the kept lines there are the window's own text. */
+.agent-screen:has(.terminal-host) { background: var(--terminal-background, var(--surface-0)); }
 @container pane-body (max-height: 30rem) {
   .agent-screen { margin: 0; border: 0; border-radius: 0; }
 }

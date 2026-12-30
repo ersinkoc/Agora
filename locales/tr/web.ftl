@@ -1628,6 +1628,10 @@ network-terminals =
     }
 terminal-smaller = Daha küçük yazı
 terminal-larger = Daha büyük yazı
+terminal-colours = Terminal renkleri
+terminal-colours-window = Pencereyle aynı
+terminal-colours-dark = Her zaman koyu
+terminal-colours-light = Her zaman açık
 terminal-line-height = Satır yüksekliği
 terminal-history = Tutulacak geçmiş satır sayısı
 terminal-readable = Okunması zor renkleri okunur yap
@@ -5343,6 +5347,7 @@ shell-settings-flows-hint = Her projenin akışı Projeler bölümünde ayarlan�
 shell-settings-waiting = { $count } bekliyor
 shell-settings-open-page = Bu bölümü aç
 shell-settings-terminal-line = Terminal bölmelerinin görünümünü ayarlayın. Ayarlar bu pencerede saklanır.
+shell-settings-terminal-colours-hint = Çalışmakta olan bir program, başlarken seçtiği renklerde kalabilir
 shell-settings-row-height-hint = 1,0 = standart
 shell-settings-history-hint = Daha uzun bir geçmiş her bölmede daha fazla bellek kullanır
 shell-settings-readable-hint = Rengi arka plana yakın olan yazıları belirginleştirir
@@ -5583,6 +5588,7 @@ settings-search-color-scheme = tema renk koyu açık sistem
 settings-search-language = tarayıcı varsayılanı İngilizce Türkçe
 settings-search-theme-sync = cihazlar arasında aynı tema eşitleme
 settings-search-background-notifications = uyarı sistem bildirimi isimli isimsiz arka plan
+settings-search-terminal-colours = koyu açık tema arka plan renk
 settings-search-line-spacing = satır aralığı satır yüksekliği metin
 settings-search-terminal-history = kaydırma geçmişi önceki satırlar çıktı
 settings-search-idle-lock = hareketsizlik zaman aşımı ekran parolası

@@ -37,7 +37,7 @@ import { lastReplyAsk } from '../net/lastReply';
 import { useSoundPrefs } from '../components/SoundSettings';
 import { canPlaySounds } from '../components/chime';
 import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
-import { LINE_HEIGHTS, MAX_SIZE, MIN_SIZE, SCROLLBACKS, setTerminalPrefs, setTerminalSize, terminalPrefs, terminalSize } from '../terminal/prefs';
+import { LINE_HEIGHTS, MAX_SIZE, MIN_SIZE, SCROLLBACKS, TERMINAL_COLOURS, setTerminalPrefs, setTerminalSize, terminalPrefs, terminalSize } from '../terminal/prefs';
 import { paneCount } from './LayoutMenu';
 import { TabStrip } from './TabStrip';
 import { useSelectionSlide } from '../components/kit/useSelectionSlide';
@@ -254,6 +254,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     return [
       { heading: t('focus-terminal'), label: t('terminal-smaller'), divider: true, disabled: size <= MIN_SIZE, run: () => setTerminalSize(size - 1) },
       { label: t('terminal-larger'), disabled: size >= MAX_SIZE, run: () => setTerminalSize(size + 1) },
+      { label: t('terminal-colours'), hint: t(`terminal-colours-${prefs.colours}`), items: TERMINAL_COLOURS.map((c) => ({ label: t(`terminal-colours-${c}`), checked: prefs.colours === c, run: () => setTerminalPrefs({ colours: c }) })) },
       { label: t('terminal-line-height'), hint: number(prefs.lineHeight, 1), items: LINE_HEIGHTS.map((h) => ({ label: number(h, 1), checked: prefs.lineHeight === h, run: () => setTerminalPrefs({ lineHeight: h }) })) },
       { label: t('terminal-history'), hint: number(prefs.scrollback), items: SCROLLBACKS.map((n) => ({ label: number(n), checked: prefs.scrollback === n, run: () => setTerminalPrefs({ scrollback: n }) })) },
       { label: t('terminal-readable'), checked: prefs.readable, run: () => setTerminalPrefs({ readable: !prefs.readable }) },

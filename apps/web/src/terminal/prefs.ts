@@ -25,11 +25,14 @@ export interface TerminalPrefs {
   /** Draw with the graphics card: box-drawing and block characters are exact (the page's text drawing leaves gaps). Opt-in until it is
    confirmed on a real scaled screen; a browser allows about sixteen graphics contexts per page. */
   gpu: boolean;
+  /** t-17934: the colours a terminal is drawn in: the window's scheme, or always the dark or the light one (themes/store.ts applies it). */
+  colours: 'window' | 'dark' | 'light';
 }
 
 export const LINE_HEIGHTS: readonly TerminalPrefs['lineHeight'][] = [1, 1.1, 1.2];
 export const SCROLLBACKS: readonly TerminalPrefs['scrollback'][] = [1000, 2000, 5000, 10000, 20000];
-export const DEFAULT_PREFS: TerminalPrefs = { lineHeight: 1, scrollback: 5000, readable: false, copyOnSelect: false, gpu: false };
+export const TERMINAL_COLOURS: readonly TerminalPrefs['colours'][] = ['window', 'dark', 'light'];
+export const DEFAULT_PREFS: TerminalPrefs = { lineHeight: 1, scrollback: 5000, readable: false, copyOnSelect: false, gpu: false, colours: 'window' };
 
 const PREFS_KEY = 'agora.terminal.prefs';
 
@@ -44,6 +47,7 @@ export function parsePrefs(raw: string | null | undefined): TerminalPrefs {
     readable: typeof o.readable === 'boolean' ? o.readable : DEFAULT_PREFS.readable,
     copyOnSelect: typeof o.copyOnSelect === 'boolean' ? o.copyOnSelect : DEFAULT_PREFS.copyOnSelect,
     gpu: typeof o.gpu === 'boolean' ? o.gpu : DEFAULT_PREFS.gpu,
+    colours: pick(o.colours, TERMINAL_COLOURS, DEFAULT_PREFS.colours),
   };
 }
 

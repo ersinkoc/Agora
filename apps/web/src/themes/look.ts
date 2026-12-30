@@ -53,6 +53,8 @@ export type TerminalKey = (typeof TERMINAL_KEYS)[number];
 export type TerminalColours = Partial<Record<TerminalKey, string>>;
 export const isTerminalKey = (n: string): n is TerminalKey => (TERMINAL_KEYS as readonly string[]).includes(n);
 export const terminalVar = (k: TerminalKey) => `--terminal-${k}`;
+/** t-17934: set only while the terminal is drawn in the other scheme than the window: that side's accent (search marks), lines and quiet text. */
+export const TERMINAL_SIDE_VARS = ['--terminal-accent', '--terminal-line', '--terminal-muted'] as const;
 // The palette a terminal uses when the theme gives none: one per scheme, every colour but the background's twin at 4.5:1 or more on
 // each built-in background of its scheme (ansi.test.ts, t-11733), and each bright apart from its normal one.
 export const ANSI: Readonly<Record<Scheme, readonly string[]>> = {

@@ -127,8 +127,8 @@ describe('terminal settings', () => {
     expect(DEFAULT_PREFS).toMatchObject({ lineHeight: 1, readable: false, copyOnSelect: false, gpu: false });
     expect(parsePrefs(undefined)).toEqual(DEFAULT_PREFS);
     expect(parsePrefs('not json')).toEqual(DEFAULT_PREFS);
-    expect(parsePrefs(JSON.stringify({ lineHeight: 1.1, scrollback: 10000, readable: true, copyOnSelect: true, gpu: true }))).toEqual({ lineHeight: 1.1, scrollback: 10000, readable: true, copyOnSelect: true, gpu: true });
-    expect(parsePrefs(JSON.stringify({ lineHeight: 3, scrollback: 7, readable: 'yes', copyOnSelect: 1, gpu: 'yes' }))).toEqual(DEFAULT_PREFS);
+    expect(parsePrefs(JSON.stringify({ lineHeight: 1.1, scrollback: 10000, readable: true, copyOnSelect: true, gpu: true, colours: 'light' }))).toEqual({ lineHeight: 1.1, scrollback: 10000, readable: true, copyOnSelect: true, gpu: true, colours: 'light' });
+    expect(parsePrefs(JSON.stringify({ lineHeight: 3, scrollback: 7, readable: 'yes', copyOnSelect: 1, gpu: 'yes', colours: 'pink' }))).toEqual(DEFAULT_PREFS);
   });
 });
 

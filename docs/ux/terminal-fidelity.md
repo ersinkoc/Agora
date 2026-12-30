@@ -106,7 +106,7 @@ Files: `apps/web/src/terminal/` (`renderer.ts`, `wheel.ts`, `links.ts`, `clipboa
   per page (with more panes the oldest lose it and go back to the page's drawing, which blanks that pane for a moment), and the
   fallback check (250 ms after start and after each resize) cannot catch a browser that settles later. What it fixes is real (see
   Rendering). Flip `DEFAULT_PREFS.gpu` in `prefs.ts` once it is confirmed.
-- Settings the user can change (browser-local, `agora.terminal.prefs`): row height, history, readable colours, copy on select, graphics
+- Settings the user can change (browser-local, `agora.terminal.prefs`): colours (as the window, always dark, always light), row height, history, readable colours, copy on select, graphics
   card (off by default). The live terminal's pane menu now lists them alongside text size
   (`layout/Workspace.tsx`, `terminalItems`). It replaced the original `TerminalSettings.tsx` popover.
 

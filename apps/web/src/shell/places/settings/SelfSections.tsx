@@ -11,7 +11,7 @@ import { PluginsDialog } from '../../../plugins/PluginsDialog';
 import { SyncedItems } from '../../../themes/SyncPanels';
 import { usePlugins } from '../../../plugins/usePlugins';
 import { isReadCapability } from '../../../plugins/capabilities';
-import { LINE_HEIGHTS, SCROLLBACKS, terminalPrefs, type TerminalPrefs } from '../../../terminal/prefs';
+import { LINE_HEIGHTS, SCROLLBACKS, TERMINAL_COLOURS, terminalPrefs, type TerminalPrefs } from '../../../terminal/prefs';
 import { SETTINGS_SECTIONS, type SettingsSection } from './sections';
 import { NotificationsSection } from './NotificationsSection';
 import { PreferenceRow, ResetSection } from '../../../settings/PreferenceRow';
@@ -28,13 +28,18 @@ export function TerminalSection() {
   const p = usePrefs();
   const decimal = new Intl.NumberFormat(lang(), { minimumFractionDigits: 1 });
   const whole = new Intl.NumberFormat(lang());
+  const colours = bindSetting(SETTINGS.terminalColours, p);
   const lineHeight = bindSetting(SETTINGS.lineHeight, p);
   const scrollback = bindSetting(SETTINGS.scrollback, p);
   const copyOnSelect = bindSetting(SETTINGS.copyOnSelect, p);
   const readable = bindSetting(SETTINGS.readable, p);
   return (
     <SettingsCard id="terminal" icon="terminal" title={t('shell-settings-terminal')} description={t('shell-settings-terminal-line')}
-      end={<ResetSection settings={[lineHeight, scrollback, copyOnSelect, readable]} />}>
+      end={<ResetSection settings={[colours, lineHeight, scrollback, copyOnSelect, readable]} />}>
+      <PreferenceRow setting={colours}>
+        {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={colours.value} onChange={colours.write}
+          items={TERMINAL_COLOURS.map((c) => ({ value: c, label: t(`terminal-colours-${c}`) }))} />}
+      </PreferenceRow>
       <PreferenceRow setting={lineHeight}>
         {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(lineHeight.value)}
           onChange={(v) => lineHeight.write(Number(v) as TerminalPrefs['lineHeight'])}

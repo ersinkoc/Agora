@@ -7,11 +7,12 @@
 // so "follow the system" can switch between, say, Sand by day and Slate by night. Another tab's change applies here at once.
 import { type ThemeData, cloneLooks, deserialise, readTheme, writeTheme } from './file';
 import { SAFE } from '../plugins/safe';
+import { terminalPrefs } from '../terminal/prefs';
 import { DEFAULT_SHAPE, SHAPE_KEY, type ShapeChoice, readShapeChoice, roomAttr } from './shape';
 import { starterNames, starterTheme, starterThemes } from './starter';
 import {
   BUILT_IN, COLOR_TOKENS, type CatalogOrigin, DEFAULT_THEME, MAX_NAME, type Scheme, type StyleTarget, type Theme, type ThemeIssue, type Tokens,
-  applyTheme, chromeOf, hasScheme, looksOf, schemesOf, textOf,
+  applyTheme, chromeOf, hasScheme, looksOf, schemesOf, terminalVariables, textOf,
 } from './tokens';
 
 export type Mode = 'system' | Scheme;
@@ -138,6 +139,7 @@ export interface ThemeStoreEnv {
   kv?: KV;
   root?: StyleTarget; // where the variables go (the page's <html>); none in a test that only checks state
   prefersLight?: () => boolean;
+  terminalColours?: () => 'window' | Scheme; // the person's choice for every terminal (terminal/prefs.ts)
   onApply?: () => void; // after the page changed (the terminals repaint)
 }
 
@@ -161,9 +163,18 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
   const byId = (id: string) => BUILT_IN.find((t) => t.id === id) ?? state.user.find((t) => t.id === id) ?? starterTheme(id);
   const scheme = (): Scheme => (state.mode !== 'system' ? state.mode : env.prefersLight?.() ? 'light' : 'dark');
   const active = (): Theme => byId(state.choice[scheme()]) ?? (BUILT_IN.find((t) => t.id === DEFAULT_THEME[scheme()]) as Theme);
+  // t-17934: a terminal that is always dark (or light) under a window of the other scheme: the theme's own other side, else the theme the
+  // person chose for that scheme.
+  const terminalSide = (): Record<string, string> | undefined => {
+    const want = env.terminalColours?.() ?? 'window';
+    if (want === 'window' || want === scheme()) return undefined;
+    const chosen = active();
+    const side = hasScheme(chosen, want) ? chosen : byId(state.choice[want]);
+    return terminalVariables(side && hasScheme(side, want) ? side : BUILT_IN.find((t) => t.id === DEFAULT_THEME[want]) as Theme, want);
+  };
   const apply = () => {
     if (env.root) {
-      applyTheme(env.root, active(), scheme(), shape.corners);
+      applyTheme(env.root, active(), scheme(), shape.corners, terminalSide());
       const density = roomAttr(shape.room);
       if (density) env.root.dataset.density = density;
     }
@@ -478,6 +489,7 @@ export const themeStore: ThemeStore = createThemeStore(browser ? {
   kv: SAFE ? undefined : storage(),
   root: document.documentElement,
   prefersLight: () => !!window.matchMedia?.(LIGHT_QUERY).matches,
+  terminalColours: () => terminalPrefs().colours,
   // The terminals repaint on this; the variables have changed by the time it fires.
   onApply: () => window.dispatchEvent(new Event('agora-theme')),
 } : {});
@@ -485,6 +497,12 @@ export const themeStore: ThemeStore = createThemeStore(browser ? {
 export function initTheme() {
   themeStore.apply();
   window.matchMedia?.(LIGHT_QUERY).addEventListener?.('change', themeStore.systemChanged);
+  let colours = terminalPrefs().colours;
+  window.addEventListener('agora-terminal-prefs', () => {
+    if (terminalPrefs().colours === colours) return;
+    colours = terminalPrefs().colours;
+    themeStore.apply();
+  });
   // Live reload: a theme edited or chosen in another tab of this browser shows here at once.
   window.addEventListener('storage', (e) => {
     if (e.key === null || e.key === MODE_KEY || e.key === CHOICE_KEY || e.key === USER_KEY || e.key === REMOVED_KEY || e.key === CHOICE_AT_KEY || e.key === SHAPE_KEY) themeStore.reload();
