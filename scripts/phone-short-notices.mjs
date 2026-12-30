@@ -38,7 +38,7 @@ export async function phoneShortNotices({ page: caller, origin, collectPageError
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const measure = () => {
           const notice = document.querySelector('[data-copy-refused]'), rect = notice.getBoundingClientRect();
-          const targets = [...document.querySelectorAll('button,a[href],input,textarea,select,[role=tab]')].filter(el => !el.closest('.window-notices') && !el.disabled);
+          const targets = [...document.querySelectorAll('button,a[href],input,textarea,select,summary,[role=tab]')].filter(el => !el.closest('.window-notices') && !el.disabled);
           const intersections = targets.flatMap(element => {
             const r = element.getBoundingClientRect();
             let visible = { left: Math.max(0, r.left), right: Math.min(innerWidth, r.right), top: Math.max(0, r.top), bottom: Math.min(innerHeight, r.bottom) };
@@ -55,8 +55,11 @@ export async function phoneShortNotices({ page: caller, origin, collectPageError
               tab: element.getAttribute('data-machine-fleet-tab'), rect: r.toJSON(), visible, overlap: { left, right, top, bottom }, point: { x, y },
               hit: hit?.outerHTML.slice(0, 250), interceptedByNotice: !!hit?.closest('[data-copy-refused]'), centerInterceptedByNotice: !!center?.closest('[data-copy-refused]') }];
           });
-          const main = document.querySelector('.page-frame main, .phone__main'), firstControl = main?.querySelector('button,a[href],input,textarea,select');
-          return { main: main?.getBoundingClientRect().toJSON(), firstControl: firstControl?.getBoundingClientRect().toJSON(),
+          const main = document.querySelector('.page-frame main, .phone__main'), firstControl = main?.querySelector('button,a[href],input,textarea,select,summary');
+          return { targetCount: targets.length, summaryCount: [...document.querySelectorAll('.machine-phone-summary > summary')].filter(el => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 && r.left < innerWidth && r.right > 0 && r.top < innerHeight && r.bottom > 0 && getComputedStyle(el).visibility !== 'hidden';
+            }).length, main: main?.getBoundingClientRect().toJSON(), firstControl: firstControl?.getBoundingClientRect().toJSON(),
             bar: document.querySelector('.page-frame__phonenav')?.getBoundingClientRect().toJSON(),
             close: notice.querySelector('button')?.getBoundingClientRect().toJSON(),
             nav: document.querySelector('[data-machine-fleet-tab]')?.closest('nav')?.getBoundingClientRect().toJSON(),
@@ -64,7 +67,8 @@ export async function phoneShortNotices({ page: caller, origin, collectPageError
             blockedCenters: intersections.filter(x => x.centerInterceptedByNotice).length, inner: innerWidth, scroll: document.documentElement.scrollWidth, scale: visualViewport?.scale };
         };
         const measurement = await page.evaluate(measure);
-        if (measurement.blocked || measurement.blockedCenters || !measurement.sameCopyNode
+        if (!measurement.targetCount || !measurement.main || !measurement.firstControl || (tab === 'health' && !measurement.summaryCount)
+          || measurement.blocked || measurement.blockedCenters || !measurement.sameCopyNode
           || measurement.close.width < 44 || measurement.close.height < 44 || measurement.scroll > width
           || Math.abs(measurement.nav.y - 72) > 1 || (measurement.bar && measurement.notice.bottom > measurement.bar.top + 1))
           throw Error(`Native notice missed bounds: ${JSON.stringify({ width, theme, tab, measurement })}`);

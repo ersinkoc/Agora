@@ -20,9 +20,16 @@ export async function machineAllState({ page: caller, origin, collectPageErrors,
       const all = language === 'tr' ? 'Tüm makineler' : 'All machines';
       if (width === 390) await page.locator('.phone__bottom').getByRole('link', { name: place, exact: true }).tap();
       else await goPlace(page, place);
+      if (width === 390) await page.locator('[data-phone-machine-list]').waitFor();
       const unfoldOffline = async () => {
-        const closed = page.locator('[data-health-group=offline] .ide-group__head button[aria-expanded=false]');
-        if (await closed.count()) await closed.click();
+        // Both actual renderers pass their rows through HealthSide/Group.
+        const list = page.locator(width === 390 ? '[data-phone-machine-list]' : '[data-machine-list]');
+        const group = list.locator('[data-health-group=offline]');
+        await group.waitFor();
+        const toggle = group.locator('.ide-group__head > button');
+        await toggle.waitFor();
+        if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+        await group.locator('.ide-group__head > button[aria-expanded=true]').waitFor();
       };
       if (width !== 390) { await page.locator('[data-machine-list]').waitFor(); await unfoldOffline(); }
       const returnAll = async () => {
@@ -32,6 +39,84 @@ export async function machineAllState({ page: caller, origin, collectPageErrors,
       };
       await page.evaluate(() => document.fonts.ready);
       if (mode === 'agents') {
+        // The compact list opens every agent in Overview. The old native disclosure still
+        // exists in the Gallery cards, and its window-owned state must remain covered there.
+        if (await page.locator('[data-phone-machine-list]').count()) {
+          phase = 'compact count opens populated Overview';
+          const id = 'laptop'; // The real demo has populated Laptop agents (a1, a3, a9, a5).
+          const row = page.locator(`[data-phone-machine-row=${JSON.stringify(id)}]`);
+          await row.waitFor();
+          await row.locator('.machine-phone-row__agents .machine-phone-row__faces > *').first().waitFor();
+          const overview = page.locator(`article[id=${JSON.stringify("machine-" + id)}][data-part=overview]`);
+          const openAgents = async () => {
+            await row.locator('.machine-phone-row__agents').tap();
+            await overview.waitFor();
+            await overview.locator('[data-agent-use] tbody .agent-use__agent, .machine-management > section > ul > li > a[href^="#/agent/"]').first().waitFor();
+          };
+          const phoneAll = async () => {
+            await page.locator('[data-phone-tab=machines]').tap();
+            await page.locator('[data-phone-machine-list]').waitFor();
+            await row.waitFor();
+          };
+          const tabsVisit = async () => {
+            await page.locator('[data-machine-fleet-tab=plans]').tap();
+            await page.locator('[data-machine-fleet-tab=plans][aria-current=page]').waitFor();
+            await page.locator('[data-machine-fleet-tab=health]').tap();
+            await page.locator('[data-phone-machine-list]').waitFor();
+          };
+          await openAgents(); await phoneAll();
+          phase = 'compact agents after Plans';
+          await tabsVisit(); await openAgents(); await phoneAll();
+          phase = 'compact agents after width switch';
+          await page.setViewportSize({ width: 1440, height: 1080 });
+          await page.locator('[data-machine-list]').waitFor();
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.locator('[data-phone-machine-list]').waitFor();
+          await openAgents(); await phoneAll();
+
+          // Boot Gallery once to load its real fixtures, then keep one window/provider
+          // while detouring through the demo, Plans and a machine's Overview.
+          phase = 'legacy Gallery agent group';
+          await page.goto(`${origin}/?demo-machines&demo-update&demo-lan#/gallery`);
+          const panelSelector = `section.theme-panel[data-theme=${JSON.stringify(theme)}]`;
+          const gallery = page.locator(panelSelector).locator('[data-machines]');
+          await gallery.waitFor();
+          const galleryId = 'machine-blackview'; // Existing Gallery agents g1/g2/g3/g4.
+          const card = gallery.locator(`article.machine-card[id=${JSON.stringify(galleryId)}]`);
+          await card.waitFor();
+          await card.locator('details > summary').first().waitFor();
+          if (await card.count() !== 1) throw Error('Gallery machine identity is ambiguous');
+          const group = card.locator('details').first();
+          const openIs = async open => {
+            await group.waitFor();
+            await page.waitForFunction(({ panelSelector, id, open }) =>
+              document.querySelector(panelSelector)?.querySelector(`[data-machines] article.machine-card[id="${CSS.escape(id)}"] details`)?.open === open,
+              { panelSelector, id: galleryId, open });
+          };
+          const detour = async () => {
+            await page.evaluate(() => { location.hash = '#/demo'; });
+            await gallery.waitFor({ state: 'detached' });
+            await phoneAll(); await tabsVisit(); await openAgents(); await phoneAll();
+            await page.evaluate(() => { location.hash = '#/gallery'; });
+            await card.waitFor();
+          };
+          await openIs(false); await group.locator('summary').tap(); await openIs(true);
+          await group.locator('ul a[href^="#/agent/"]').first().waitFor();
+          phase = 'Gallery agent group returns open';
+          await detour(); await openIs(true);
+          await page.setViewportSize({ width: 1440, height: 1080 }); await openIs(true);
+          await page.setViewportSize({ width: 390, height: 844 }); await openIs(true);
+          await onView?.({ page, mode, width, theme, language, machine: id, galleryMachine: galleryId, returnedOpen: true });
+          phase = 'Gallery explicit close persists';
+          await group.locator('summary').tap(); await openIs(false);
+          await detour(); await openIs(false);
+          phase = 'Gallery reload starts closed';
+          await group.locator('summary').tap(); await openIs(true);
+          await page.reload(); await openIs(false);
+          cases.push({ mode, width, theme, language, machine: id, compactOverview: true, plansReturn: true,
+            galleryMachine: galleryId, returnedOpen: true, explicitClose: true, widthSwitch: true, reloadClosed: true });
+          continue;
+        }
         phase = 'open phone agent group';
         const first = page.locator('article.machine-card').filter({ has: page.locator('details > summary') }).first();
         await first.waitFor();
@@ -66,6 +151,7 @@ export async function machineAllState({ page: caller, origin, collectPageErrors,
         cases.push({ mode, width, theme, language, machine: id, returnedOpen: true, explicitClose: true, widthSwitch: true, reloadClosed: true });
       } else if (mode === 'update') {
         phase = 'read held update';
+        await unfoldOffline();
         const row = page.locator(width === 390 ? '#machine-studio.machine-card' : '[data-machine-health-row=studio]');
         const line = row.locator('[data-machine-update=working]');
         await line.waitFor(); await line.scrollIntoViewIfNeeded();

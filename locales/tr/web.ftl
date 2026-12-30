@@ -6733,3 +6733,18 @@ agent-look-choose = Karakter seç…
 
 agent-head-about = Bu ajan hakkında
 agent-head-history = Konuşma geçmişi
+machine-phone-agents = { $name } üzerindeki tüm ajanlar ({ $count })
+machine-phone-start = { $name } üzerinde ajan başlat
+machine-phone-terminal = { $name } üzerinde yeni terminal
+machine-phone-online = bağlı
+machine-phone-agents-short = ajan
+machine-phone-needs = bekliyor
+machine-phone-disks = disk azalıyor
+machine-phone-permissions = { $name } izinleri: { $details }
+machine-phone-notice-page = { $name } bildirimleri: { $page }
+machine-phone-start-grants = Ajanlar { $count } projede ajan başlatabilir
+machine-phone-update-off = Kendini güncellemiyor: { $reason ->
+    [supervisor] servis olarak çalışmıyor
+    [channel] izlediği kanal farklı
+   *[other] ayar dosyası okunamıyor
+  }

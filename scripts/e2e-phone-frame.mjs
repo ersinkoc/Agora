@@ -45,6 +45,14 @@ const base = `http://127.0.0.1:${server.port}/`;
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+const touchTargets = async (buttons, what, minimum = 1) => {
+  const measured = await buttons.evaluateAll(items => items.map(el => {
+    const { width, height } = el.getBoundingClientRect();
+    return { label: el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent?.trim(), width, height };
+  }));
+  const small = measured.filter(r => r.width < 44 || r.height < 44);
+  check(measured.length >= minimum && !small.length, `${what} at least 44 px (${measured.length} targets): ${JSON.stringify(small)}`);
+};
 const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 const net = watchNetwork(browser);
 const tally = { count: () => failed, reset: (n) => { failed = n; } };
@@ -64,7 +72,7 @@ try {
     const page = await ctx.newPage();
     for (const [name, path, selector] of [
       ['safe', '?safe#/demo', '[data-safe-mode="bar"] button'],
-      ['machines', '#/machines', '.machine-colour__swatch'],
+      ['machines', '#/machines', '[data-phone-machine-row] .kit-btn:visible'],
       ['settings', '#/gallery/settings', '.kit-seg__item:has-text("Off")'],
     ]) {
       await page.goto(base + path);
@@ -76,6 +84,36 @@ try {
         .filter(r => r.width && (r.width < 43.5 || r.height < 43.5)).map(r => [r.width, r.height]));
       check(!small.length, `${name} ${width} ${scheme} touch targets at least 44 px: ${JSON.stringify(small)}`);
       if (shots) await page.screenshot({ path: join(shots, `targets-${name}-${width}-${scheme}.png`), animations: 'disabled' });
+      if (name === 'machines') {
+        const row = page.locator('[data-phone-machine-row="laptop"]');
+        for (const [action, target] of [
+          ['Manage', '.machine-card__actions > a'],
+          ['Frame colour', '[data-machine-frame-colour]'],
+          ['More', '.machine-phone-row__head > button[aria-haspopup="menu"]'],
+        ]) {
+          const button = row.locator(target);
+          check(await button.count() === 1 && await button.isVisible(), `machines ${width} ${scheme}: ${action} remains directly available`);
+          await touchTargets(button, `machines ${width} ${scheme}: ${action}`);
+        }
+        // The demo has no onStart/onNewTerminal callbacks. e2e-phone checks those real connected actions.
+        await touchTargets(buttons, `machines ${width} ${scheme}: all visible row buttons`, 3);
+        await row.locator('[data-machine-frame-colour]').tap();
+        const palette = page.getByRole('menu');
+        await palette.getByRole('menuitemradio').first().waitFor();
+        check(await palette.locator('.project-colour__swatch').count() >= 4 && await palette.getByRole('menuitemradio').count() >= 5,
+          `machines ${width} ${scheme}: the opened palette offers four colours and a custom colour`);
+        // The small swatch is decoration; the surrounding menu row takes the touch.
+        await touchTargets(palette.locator('[role^="menuitem"]'), `machines ${width} ${scheme}: opened palette buttons`, 5);
+        if (shots) await page.screenshot({ path: join(shots, `targets-machines-palette-${width}-${scheme}.png`), animations: 'disabled' });
+        await page.keyboard.press('Escape');
+        await palette.waitFor({ state: 'hidden' });
+        // Keep the original swatch-button check too, on the Settings page where those buttons still live.
+        await page.goto(base + '#/machines/laptop/settings');
+        const swatches = page.locator('.machine-colour__swatch');
+        await swatches.first().waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        await touchTargets(swatches, `machines ${width} ${scheme}: Settings swatch buttons`, 5);
+      }
     }
     await ctx.close();
   }
@@ -475,13 +513,19 @@ try {
     const numbers = await board.$$eval('[data-task-number]', (els) => els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }));
     check(numbers.length > 0 && numbers.every(([nw, nh]) => nw >= 44 && nh >= 44), `390×844: a card's task number takes a finger (${numbers.map(([nw, nh]) => `${nw}×${nh}`).join(' ')})`);
     await board.close();
-    // With Update machines… offered, the Machines intro keeps a readable width; the buttons wrap under it (`?demo-update`).
+    // With Update machines… offered, the same intro stays readable in the compact list's native summary (`?demo-update`).
     const machines = await ctx.newPage();
     await machines.goto(`${base}?demo-update#/machines`);
     await machines.waitForSelector('.machines__head', { timeout: 60000 });
     await machines.waitForTimeout(600);
-    const intro = await machines.$eval('.machines__head > p', (p) => ({ w: p.getBoundingClientRect().width, lines: Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)) }));
-    check(intro.w >= 250 && intro.lines <= 4, `390×844: the Machines intro keeps its width beside Update machines… (${Math.round(intro.w)} px, ${intro.lines} lines)`);
+    check(await machines.getByRole('button', { name: 'Update machines…', exact: true }).isVisible(), '390×844: Update machines… is offered with the compact list');
+    const summary = machines.locator('.machine-phone-summary');
+    await summary.locator('summary').tap();
+    const explanation = summary.locator(':scope > div > p');
+    await explanation.waitFor();
+    await machines.evaluate(() => document.fonts.ready);
+    const intro = await explanation.evaluate(p => ({ w: p.getBoundingClientRect().width, lines: Math.round(p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight)), text: p.textContent }));
+    check(intro.text.includes('Agents keep running') && intro.w >= 250 && intro.lines <= 4, `390×844: the Machines intro keeps its width when Update machines… is offered (${Math.round(intro.w)} px, ${intro.lines} lines)`);
     if (shots) await machines.screenshot({ path: join(shots, 'phone-machines-update-dark.png') });
     await ctx.close();
   }, tally);

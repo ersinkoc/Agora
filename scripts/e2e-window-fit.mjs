@@ -61,9 +61,55 @@ try {
       check(await fits(), `${tag} ${scale}% the flow commands fit`);
       await shot('permissions-' + scale);
     }
-    await open('#/machines', '[data-disk-level="critical"]');
-    check(await fits(), `${tag} 200% disk warning fits`);
-    await page.locator('[data-disk-level="critical"]').first().scrollIntoViewIfNeeded();
+    for (const width of [320, 390]) for (const scale of [100, 200]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.evaluate(scale => document.documentElement.style.setProperty('font-size', scale + '%', 'important'), scale);
+      await open('#/machines', '[data-phone-machine-row="build"]');
+      const diskRow = page.locator('[data-phone-machine-row="build"]');
+      const diskCounter = diskRow.locator('.machine-health-meter').filter({ hasText: /^Disk/ });
+      const diskReason = diskRow.locator('[data-kind="disk-critical"]');
+      await diskCounter.waitFor();
+      await diskReason.waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const summary = await page.locator('.hub-strip__stats').evaluate(el => {
+        const cells = [...el.querySelectorAll('.hub-stat')].map(cell => {
+          const box = cell.getBoundingClientRect();
+          const words = [...cell.querySelectorAll('.hub-stat__label, .hub-stat__value')];
+          return { x: box.x, y: box.y, width: box.width, height: box.height,
+            wordsFit: words.length === 2 && words.every(word => {
+              const r = word.getBoundingClientRect();
+              return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1
+                && r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && word.scrollWidth <= word.clientWidth + 1;
+            }) };
+        });
+        const overlap = cells.some((a, i) => cells.slice(i + 1).some(b =>
+          Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 1
+          && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 1));
+        return { cells, overlap };
+      });
+      check(summary.cells.length === 4 && !summary.overlap && summary.cells.every(cell => cell.wordsFit) && await fits(),
+        `${tag} ${width}px ${scale}% four summary counts and labels fit without overlap: ${JSON.stringify(summary)}`);
+      await diskRow.scrollIntoViewIfNeeded();
+      const counterWords = await diskCounter.innerText();
+      const reasonWords = await diskReason.innerText();
+      check(await diskCounter.isVisible() && /97/.test(counterWords), `${tag} ${width}px ${scale}% compact row shows its disk counter: ${counterWords}`);
+      check(await diskReason.isVisible() && reasonWords.includes(lang === 'tr' ? 'neredeyse dolu' : 'almost full'),
+        `${tag} ${width}px ${scale}% compact row explains its critical disk: ${reasonWords}`);
+      const rowFits = await diskRow.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const words = [...el.querySelectorAll('.machine-health-meter__words')];
+        return box.left >= -1 && box.right <= innerWidth + 1 && words.length === 3 && words.every(word => {
+          const r = word.getBoundingClientRect();
+          return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1 && word.scrollWidth <= word.clientWidth + 1;
+        });
+      });
+      check(rowFits && await fits(), `${tag} ${width}px ${scale}% compact disk row and its counters fit`);
+      await shot(`disk-list-${width}-${scale}`);
+    }
+    await open('#/machines/build', 'article[data-part="overview"] [data-disk-level="critical"]');
+    const criticalDisk = page.locator('article[data-part="overview"] [data-disk-level="critical"]').first();
+    await criticalDisk.scrollIntoViewIfNeeded();
+    check(await criticalDisk.isVisible() && await fits(), `${tag} 200% Overview disk warning fits`);
     await shot('disk');
     await page.setViewportSize({ width: 844, height: 390 });
     await open('#/projects/demo-login/tasks', '[data-phone-board] [data-task-select]');

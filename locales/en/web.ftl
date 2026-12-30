@@ -7239,3 +7239,22 @@ agent-look-choose = Choose character…
 
 agent-head-about = About this agent
 agent-head-history = Conversation history
+machine-phone-agents = All agents on { $name } ({ $count })
+machine-phone-start = Start an agent on { $name }
+machine-phone-terminal = New terminal on { $name }
+machine-phone-online = online
+machine-phone-agents-short = agents
+machine-phone-needs = need you
+machine-phone-disks = disk low
+machine-phone-permissions = Permissions on { $name }: { $details }
+machine-phone-notice-page = Notices on { $name }: { $page }
+machine-phone-start-grants =
+    { $count ->
+        [one] Agents may start agents in one project
+       *[other] Agents may start agents in { $count } projects
+    }
+machine-phone-update-off = Not self-updating: { $reason ->
+    [supervisor] not running as a service
+    [channel] following a different channel
+   *[other] settings cannot be read
+  }

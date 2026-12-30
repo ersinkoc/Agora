@@ -1,4 +1,6 @@
 import { InitialConnection } from '../net/agentLife';
+import { MachineHealthReasons, PhoneMachinesList } from './PhoneMachinesList';
+import type { MachineHealth } from '../net/machineHealth';
 import { StateAvatar } from './StateAvatar';
 import { copyOrSay } from '../net/copyRefused';
 import { MachineAgentUpdates, UpdateAllAgentsButton, type AgentUpdates } from './MachineAgentUpdates';
@@ -9,8 +11,8 @@ import { useStartGrantAccess } from '../net/startGrant';
 import { StartGrantConfirm, StartGrantDialog, StartGrantLines, startGrantItems, useMachineStartGrants, type StartGrantAsk } from './StartGrants';
 import { AutoTakeoverDialog, AutoTakeoverStrip } from './AutoTakeover';
 import { shownState } from './StateBadge';
-import { ColourSwatches } from './ColourChoice';
-import { assignMachineColours, chooseMachineColour, knownMachineIds, useMachineColours, type MachineColour } from '../net/machineColour';
+import { ColourSwatches, colourItems } from './ColourChoice';
+import { assignMachineColours, chooseMachineColour, knownMachineIds, swatchColour, useMachineColours, type MachineColour } from '../net/machineColour';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { FleetUpdate } from './FleetUpdate';
@@ -63,7 +65,11 @@ import { useMachineDisclosure } from '../shell/machineDisclosure';
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
 
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, list, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, confirmAddressFirst, agentUpdates, pauses }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, part, fleetLines = false, list, compactList, phoneHealth, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live: linkLive = true, workspaces, updates, hubMachine, rename, restart, hubCanPlainRestart = false, owner, confirmAddressFirst, agentUpdates, pauses }: {
+  /** The phone's All page keeps the existing questions here; rows navigate to the machine rather than opening inline readers. */
+  compactList?: { openMachine: (id: string, part?: MachinePart) => void; health: MachineHealth };
+  /** Shared phone readings keep a sustained CPU warning across All and Overview. */
+  phoneHealth?: MachineHealth;
   /** ADR-0166 item 6 (t-5518 step 2): the owner's updates of the agents on a machine, run from here; absent, not offered. */
   agentUpdates?: AgentUpdates;
   /** With `focus`: only this part of the machine's details, under the Machines place's own head and tabs (no card head). */
@@ -221,7 +227,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       <div className="machines-before-pairs" ref={joinLines}>
       <div className="machines__head">
         {/* t-11071: the intro keeps a readable width (16rem); the buttons wrap under it rather than squeezing it to a word a line. */}
-        {!fleetLines && <p className="muted m-0 min-w-0 flex-[1_1_16rem]">{t('machines-intro')}</p>}
+        {!fleetLines && !compactList && <p className="muted m-0 min-w-0 flex-[1_1_16rem]">{t('machines-intro')}</p>}
         {!list && fleetButton}
         {!fleetLines && agentUpdates && linkLive && <UpdateAllAgentsButton machines={all.filter((m) => m.online)} updates={agentUpdates} />}
         {canAdd && !fleetLines && <Button variant="primary" aria-expanded={adding} aria-controls="machines-add" onClick={() => (adding ? setAdding(false) : add())}><Icon name="plus" />{t('machines-add')}</Button>}
@@ -252,14 +258,26 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       {!!pairing?.cards.length && <PairCards ui={pairing} wide now={clock} aboveBoxes={aboveJoin} />}
 
       {!fleetLines && <section aria-label={t('network-hub')} className="kit-card hub-strip">
-        <BrandMark size="l" />
+        {compactList ? <details className="machine-phone-summary"><summary title={t('network-hub')}>
+          <BrandMark size="s" /><strong className="sr-only">{t('network-hub')}</strong>
+          {!initial && <span className="hub-strip__stats" role="list" data-machine-stale={linkLive ? undefined : ""}>
+            <PhoneStat value={linkLive ? <>{all.filter(m => m.online).length} <small>{t('machines-stat-of', { total: all.length })}</small></> : '—'} label={t('machines-stat-online', { total: all.length })} short={t('machine-phone-online')} />
+            <PhoneStat value={running} label={t('machines-stat-agents', { count: running })} short={t('machine-phone-agents-short')} />
+            <PhoneStat value={needs} label={t('machines-stat-needs', { count: needs })} short={t('machine-phone-needs')} needs={needs > 0} />
+            <PhoneStat value={lowDisks} label={t('machines-stat-disks', { count: lowDisks })} short={t('machine-phone-disks')} needs={lowDisks > 0} />
+          </span>}
+          <Icon name="chevron" className="machine-phone-summary__arrow" />
+        </summary>
+          <div><strong>{t('network-hub')}</strong><code dir="ltr">{hubName}</code>{totalMem > 0 && <span>{t('machines-stat-memory')}: {bytesLabel(totalMem)}</span>}<p className="m-0">{t('machines-intro')}</p></div>
+        </details> : <><BrandMark size="l" />
         <div className="grid min-w-0"><h2 className="hub-strip__name">{t('network-hub')}</h2><code dir="ltr" className="truncate text-xs text-muted">{hubName}</code></div>
-        {!initial && <dl className="hub-strip__stats" data-machine-stale={linkLive ? undefined : ""}>
-          <Stat value={linkLive ? <>{all.filter((m) => m.online).length} <small>{t('machines-stat-of', { total: all.length })}</small></> : '—'} label={t('machines-stat-online', { total: all.length })} />
-          <Stat value={running} label={t('machines-stat-agents', { count: running })} />
-          <Stat value={needs} label={t('machines-stat-needs', { count: needs })} needs={needs > 0} />
-          {totalMem > 0 && <Stat value={bytesLabel(totalMem)} label={t('machines-stat-memory')} />}
-          {lowDisks > 0 && <Stat value={lowDisks} label={t('machines-stat-disks', { count: lowDisks })} needs />}
+        </>}
+        {!compactList && !initial && <dl className="hub-strip__stats" data-machine-stale={linkLive ? undefined : ""}>
+          <Stat value={linkLive ? <>{all.filter((m) => m.online).length} <small>{t('machines-stat-of', { total: all.length })}</small></> : '—'} label={t('machines-stat-online', { total: all.length })} short={compactList ? t('machine-phone-online') : undefined} />
+          <Stat value={running} label={t('machines-stat-agents', { count: running })} short={compactList ? t('machine-phone-agents-short') : undefined} />
+          <Stat value={needs} label={t('machines-stat-needs', { count: needs })} short={compactList ? t('machine-phone-needs') : undefined} needs={needs > 0} />
+          {!compactList && totalMem > 0 && <Stat value={bytesLabel(totalMem)} label={t('machines-stat-memory')} />}
+          {(compactList || lowDisks > 0) && <Stat value={lowDisks} label={t('machines-stat-disks', { count: lowDisks })} short={compactList ? t('machine-phone-disks') : undefined} needs={lowDisks > 0} />}
         </dl>}
       </section>}
       {/* ADR-0086 step 4 (t-947 4d-4): under the summary, only when no standby machine is up to date. */}
@@ -267,7 +285,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
       <AutoTakeoverStrip machines={machines} now={now} onSet={opener => setAutoTakeover({ off: false, opener })} onOff={opener => setAutoTakeover({ off: true, opener })} />
 
     </>;
-  return <div ref={view} tabIndex={-1} className={list ? 'machines machines--list' : fleetLines ? 'machines machines--lines' : 'machines'}>
+  return <div ref={view} tabIndex={-1} className={list ? 'machines machines--list' : fleetLines ? 'machines machines--lines' : compactList ? 'machines machines--phone-list' : 'machines'}>
     <div className="machines-list-head" ref={joinHead}>{list?.head(fleetButton, canAdd ? <Button aria-expanded={adding} aria-controls={adding ? 'machines-add' : undefined} onClick={() => adding ? setAdding(false) : add()}><Icon name="plus" />{t('machines-add')}</Button> : undefined)}</div>
     {list ? <div className="machines machines--lines">{lines}</div> : lines}
     {list?.body?.((id, where) => {
@@ -300,9 +318,19 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
         {m.online && linkLive ? <div className="machine-updates-page__programs"><MachineAgentUpdates machine={m} updates={agentUpdates} /></div>
           : <p className="machine-pages__note">{t('machine-updates-page-held')}</p>}
       </section>) : <p className="machine-pages__empty">{t('machine-updates-page-unavailable')}</p>} /> : null, now)}
-    {!fleetLines && <ul className={selected ? 'm-0 grid list-none p-0' : 'machines__grid'}>
+    {!fleetLines && (compactList && !selected ? <PhoneMachinesList machines={machines} agents={agents} health={compactList.health} now={now} live={linkLive} openMachine={compactList.openMachine}
+      menu={m => contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { ...cardActions(m), onStart, onNewTerminal,
+        takeOver: takeOverItems(m, takeOver, setTakingOver) }))}
+      controls={m => <MachineListActions m={m} where="phone" acts={{ ...cardActions(m), onStart, onNewTerminal }}
+        onOpenMachine={compactList.openMachine}
+        takeOverMenu={takeOverItems(m, takeOver, setTakingOver)}
+        onForget={onForget ? opener => setForgetting({ list: [m], cleanup: false, opener }) : undefined} />}
+      more={m => <MachineMenuButton m={m} acts={{ ...cardActions(m), onStart, onNewTerminal }} takeOverMenu={takeOverItems(m, takeOver, setTakingOver)}
+        onForget={onForget ? opener => setForgetting({ list: [m], cleanup: false, opener }) : undefined} />}
+      colour={m => { const colour = frameColours.get(m.id); return colourIds.length > 1 && m.online && colour ? <FrameColour machine={m} colour={colour} compact /> : null; }}
+      notices={m => <PhoneMachineNotices machine={m} now={now} live={linkLive} openMachine={compactList.openMachine} />} /> : <ul className={selected ? 'm-0 grid list-none p-0' : 'machines__grid'}>
       {(selected ? [selected] : machines).map((m) => <li key={m.id}>
-        <MachineCard m={m} now={now} focused={focus === m.id} part={focus === m.id ? part : undefined} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={canAdd} confirmAddressFirst={confirmAddressFirst} linkLive={linkLive} hubMachineName={all.find((x) => x.id === hubHome)?.name}
+        <MachineCard m={m} health={phoneHealth} now={now} focused={focus === m.id} part={focus === m.id ? part : undefined} agents={agents.filter((a) => machineKey(a) === m.id)} keptNames={keptNames} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined} owner={canAdd} confirmAddressFirst={confirmAddressFirst} linkLive={linkLive} hubMachineName={all.find((x) => x.id === hubHome)?.name}
           onForget={onForget ? opener => setForgetting({ list: [m], cleanup: false, opener }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           {...cardActions(m)} pauses={pauses}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
@@ -310,7 +338,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
           onStartGrant={(ask, reload) => setStarting({ ask, reload })}
           held={heldGrants && revokeHeld ? { list: () => heldGrants(m.id), revoke: (g) => revokeHeld(m.id, g), live: linkLive } : undefined} />
       </li>)}
-    </ul>}
+    </ul>)}
     {/* t-5518 step 2: the machine a link chose (Settings → Agents, the palette) shows its agents' updates under the cards. */}
     {focusedOnline && agentUpdates && linkLive && (!part || part === 'updates') && <section aria-label={t('machine-section-agent-updates')} className="kit-card grid gap-2">
       <h2 className="machine-section-title">{t('machine-section-agent-updates')}</h2>
@@ -355,8 +383,16 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, p
 }
 
 // One count in the strip: the number above its name (a `dl`, so the name is said first). Only "need you" is amber, and only above zero.
-function Stat({ value, label, needs }: { value: ReactNode; label: string; needs?: boolean }) {
-  return <div className="hub-stat"><dt className={needs ? 'text-needs-you' : undefined}>{label}</dt><dd>{value}</dd></div>;
+function Stat({ value, label, needs, short }: { value: ReactNode; label: string; needs?: boolean; short?: string }) {
+  return <div className="hub-stat"><dt className={needs ? 'text-needs-you' : undefined}>{short ? <><span className="sr-only">{label}</span><span aria-hidden>{short}</span></> : label}</dt><dd>{value}</dd></div>;
+}
+
+/** Phrasing content inside the phone's native summary; the full labels stay in its accessible name. */
+function PhoneStat({ value, label, needs, short }: { value: ReactNode; label: string; needs?: boolean; short: string }) {
+  return <span className="hub-stat" role="listitem">
+    <span className={`hub-stat__label ${needs ? 'text-needs-you' : 'text-muted'}`}><span className="sr-only">{label}</span><span aria-hidden>{short}</span></span>
+    <span className="hub-stat__value font-semibold text-ink">{value}</span>
+  </span>;
 }
 
 /** What a machine's menus can do; each is offered only where the window has it. */
@@ -371,23 +407,22 @@ export interface MachineActs {
   onPause?: (opener?: HTMLElement) => void;
 }
 /** Buttons only: no grant/resource readers are mounted by an inline row. The parent owns every existing question. */
-function MachineListActions({ m, where, acts: a, onForget, takeOverMenu = [] }: { m: MachineModel; where: 'row' | 'expanded'; acts: MachineActs; onForget?: (opener: HTMLElement) => void; takeOverMenu?: MenuItem[] }) {
+function MachineListActions({ m, where, acts: a, onForget, takeOverMenu = [], onOpenMachine }: { m: MachineModel; where: 'row' | 'expanded' | 'phone'; acts: MachineActs; onForget?: (opener: HTMLElement) => void; takeOverMenu?: MenuItem[]; onOpenMachine?: (id: string) => void }) {
+  const more = <MachineMenuButton m={m} acts={a} onForget={onForget} takeOverMenu={takeOverMenu} />;
+  if (where === 'phone') return <div className="machine-card__actions">
+    <a className="kit-btn kit-btn--sm kit-btn--ghost" href={machinesHash(m.id)} aria-label={t('machine-manage-name', { name: visible(m.name) })} title={t('machine-manage-name', { name: visible(m.name) })}
+      {...contextMenu(t('machine-manage-name', { name: visible(m.name) }), () => [{ label: t('machine-manage-name', { name: visible(m.name) }), run: () => onOpenMachine?.(m.id) }])}
+      onClick={event => openPlaceLink(event, onOpenMachine ? () => onOpenMachine(m.id) : undefined)}><Icon name="chevron" /></a>
+    {m.online && a.onStart && <Button size="sm" variant="ghost" data-machine-start aria-label={t('machine-phone-start', { name: visible(m.name) })} title={t('machine-phone-start', { name: visible(m.name) })}
+      {...contextMenu(t('machine-phone-start', { name: visible(m.name) }), () => [{ label: t('machine-phone-start', { name: visible(m.name) }), run: () => a.onStart?.(m.id) }])}
+      onClick={() => a.onStart?.(m.id)}><Icon name="plus" /></Button>}
+    {m.online && a.onNewTerminal && <Button size="sm" variant="ghost" data-machine-terminal aria-label={t('machine-phone-terminal', { name: visible(m.name) })} title={t('machine-phone-terminal', { name: visible(m.name) })}
+      {...contextMenu(t('machine-phone-terminal', { name: visible(m.name) }), () => [{ label: t('machine-phone-terminal', { name: visible(m.name) }), run: () => a.onNewTerminal?.(m.id) }])}
+      onClick={() => a.onNewTerminal?.(m.id)}><Icon name="terminal" /></Button>}
+  </div>;
   if (where === 'row') return <div className="machine-list__actions">
     {m.online && a.onStart && <Tooltip text={t('machine-start-here')}><Button size="sm" data-machine-list-start onClick={() => a.onStart?.(m.id)}><Icon name="plus" /><span className="machine-list__start-label">{t('machine-start-here')}</span></Button></Tooltip>}
-    <Button size="sm" variant="ghost" aria-label={t('machine-more', { name: visible(m.name) })} aria-haspopup="menu"
-      onClick={(event) => {
-        const button = event.currentTarget;
-        const rect = button.getBoundingClientRect();
-        const items = machineMenuItems(m, { ...a,
-          onUpdate: a.onUpdate && (() => a.onUpdate?.(button)),
-          onRestart: a.onRestart && (() => a.onRestart?.(button)),
-          onPause: a.onPause && (() => a.onPause?.(button)),
-          onCleanUp: a.onCleanUp && (() => a.onCleanUp?.(button)),
-        });
-        items.push(...takeOverMenu);
-        if (!m.online && onForget) items.push({ label: t('forget-machine-action'), danger: true, run: () => onForget(button) });
-        openContextMenu(t('machine-more', { name: visible(m.name) }), items, rect.right, rect.bottom, button);
-      }}><Icon name="more" /></Button>
+    {more}
   </div>;
   return <div className="machine-list__commands">
     {m.online && a.onNewTerminal && <Button size="sm" onClick={() => a.onNewTerminal?.(m.id)}><Icon name="terminal" />{t('machine-new-terminal')}</Button>}
@@ -397,6 +432,18 @@ function MachineListActions({ m, where, acts: a, onForget, takeOverMenu = [] }: 
     {m.online && a.onCleanUp && <Button size="sm" onClick={(e) => a.onCleanUp?.(e.currentTarget)}><Icon name="stack" />{t('machine-clean-up')}</Button>}
     <a className="kit-btn kit-btn--sm" href={`${machinesHash(m.id)}/permissions`}>{t('machine-list-permissions')}<Icon name="chevron" /></a>
   </div>;
+}
+function MachineMenuButton({ m, acts: a, onForget, takeOverMenu = [] }: { m: MachineModel; acts: MachineActs; onForget?: (opener: HTMLElement) => void; takeOverMenu?: MenuItem[] }) {
+  return <Button size="sm" variant="ghost" aria-label={t('machine-more', { name: visible(m.name) })} aria-haspopup="menu" onClick={event => {
+    const button = event.currentTarget, rect = button.getBoundingClientRect();
+    const items = machineMenuItems(m, { ...a,
+      onUpdate: a.onUpdate && (() => a.onUpdate?.(button)), onRestart: a.onRestart && (() => a.onRestart?.(button)),
+      onPause: a.onPause && (() => a.onPause?.(button)), onCleanUp: a.onCleanUp && (() => a.onCleanUp?.(button)),
+    });
+    items.push(...takeOverMenu);
+    if (!m.online && onForget) items.push({ label: t('forget-machine-action'), danger: true, run: () => onForget(button) });
+    openContextMenu(t('machine-more', { name: visible(m.name) }), items, rect.right, rect.bottom, button);
+  }}><Icon name="more" /></Button>;
 }
 /** A machine card's ⋯: Copy machine ID, Agent settings, then what the window can do there (clean up, update, take over). */
 export function machineMoreItems(m: MachineModel, a: MachineActs): MenuItem[] {
@@ -428,8 +475,8 @@ export function machineMenuItems(m: MachineModel, a: MachineActs): MenuItem[] {
 export const machineRowMenu = (m: MachineModel, start?: (machine?: string) => void) =>
   contextMenu(t('machine-more', { name: visible(m.name) }), () => machineMenuItems(m, { onStart: start ? (id) => start(id) : undefined }));
 
-function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename, onRestart, onPause, pauses, owner, confirmAddressFirst, linkLive, hubMachineName }: {
-  m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
+function MachineCard({ m, health, now, focused, part, agents, keptNames, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [], onStartGrant, onRename, onRestart, onPause, pauses, owner, confirmAddressFirst, linkLive, hubMachineName }: {
+  m: MachineModel; health?: MachineHealth; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   /** One part of a focused card alone (the Machines place's tab), without the card's head. */
   part?: MachinePart;
   /** t-6183: the owner's window (it has the switch for new machines), shown how to join a machine again, and the name of the machine
@@ -496,6 +543,8 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
       {!m.hostname && m.id !== m.name && <> · <code dir="ltr">{visible(m.id)}</code></>}
     </p>}
     {focused && show('overview') && start}
+    {/* Existing fleet notice links still open Overview; keep their notices here as well as on Updates. */}
+    {health && part === 'overview' && m.online && <><RootStepNotice m={m} /><AgentNamespacesNotice m={m} /></>}
     {(show('overview') || part === 'updates') && m.pauses?.map((p) => <PausePanel key={p.id} machine={m} pause={p} agents={agents} now={now} actions={owner || p.projectId ? pauses : undefined} live={linkLive} />)}
     {/* t-15499: said while it is so, on the card and on the machine's page, and gone by itself with the older keeper's last agent. */}
     {show('overview') && keeperOlder(m) && <Callout tone="info" icon="clock" title={t('machine-keeper-older-title')}>
@@ -533,9 +582,14 @@ function MachineCard({ m, now, focused, part, agents, keptNames, share, onForget
         </MachineSection>}
       {show('overview') && <MachineSection title={t('machine-section-activity')}>
         <MachineKeptTeams kept={m.keptTeams} machine={m.name} names={keptNames} />
+        {health && m.online && linkLive && <MachineHealthReasons machine={m} health={health} />}
         <MachineGauges figures={m.machine} online={m.online} now={now} />
         {m.online && <MachineAgentUse agents={agents} figures={m.machine} now={now} href={(id) => `#/agent/${encodeURIComponent(id)}`} />}
         <MachineJobs m={m} now={now} empty agent={(id) => { const a = agents.find((x) => x.id === `${m.id}/${id}` || x.id === id /* the gallery's demo agents */); return a && { name: visible(a.name), href: `#/agent/${encodeURIComponent(a.id)}` }; }} />
+        {health && !!m.memoryBytes && <div className="machine-meter" data-phone-memory-share>
+          <div className="machine-meter__row"><span>{t('machine-memory')}</span><span>{bytesLabel(m.memoryBytes)}</span></div>
+          <div className="machine-meter__bar" role="img" aria-label={t('machine-memory-share', { percent })}><span style={{ '--share': `${percent}%` } as CSSProperties} /></div>
+        </div>}
         {m.terminalsOpen ? <p className="m-0 text-xs text-muted">{t('network-terminals', { count: m.terminalsOpen })}</p> : null}
         {m.online && agents.some((a) => !hasUseRow(a)) && <MachineAgents agents={agents.filter((a) => !hasUseRow(a))} />}
       </MachineSection>}
@@ -607,6 +661,28 @@ function MachineAgents({ agents }: { agents: readonly AgentTileModel[] }) {
 
 /** t-645 step 4: whether the machine updates itself (`update.auto`), why not when that is set, and how its latest update by itself
  *  goes. Nothing when it is not set and it never updated itself. */
+/** Existing card notices stay discoverable on a compact row, without another reader or action owner. */
+function PhoneMachineNotices({ machine: m, now, live, openMachine }: {
+  machine: MachineModel; now: number; live: boolean; openMachine: (id: string, part?: MachinePart) => void;
+}) {
+  const overview = !!(m.tunnel || m.pauses?.length || keeperOlder(m) || localNetworkHint(m, now));
+  const updates = !!(m.rootStep || (m.agentNamespaces && m.agentNamespaces.code !== 'on') || m.updateAutoOff
+    || m.notReady || (m.following && m.following.state !== 'up-to-date'));
+  return <>
+    <MachineUpdateStatus machine={m} now={now} live={live} />
+    {(overview || updates) && <div className="machine-phone-row__notices">
+      {(['overview', 'updates'] as const).filter(part => part === 'overview' ? overview : updates).map(part => {
+        const page = t(part === 'overview' ? 'machine-tab-overview' : 'machine-tab-updates');
+        const notice = part === 'updates' && m.updateAutoOff ? t('machine-phone-update-off', { reason: m.updateAutoOff }) : page;
+        const label = t('machine-phone-notice-page', { name: visible(m.name), page: notice });
+        return <Tooltip key={part} text={label}><a className="machine-phone-row__notice" href={machinePartHash(m.id, part)}
+          data-machine-notice={part} aria-label={label}
+          onClick={event => openPlaceLink(event, () => openMachine(m.id, part))}><Icon name="warn" />{notice}</a></Tooltip>;
+      })}
+    </div>}
+  </>;
+}
+
 function SelfUpdate({ m }: { m: MachineModel }) {
   const lines: string[] = [];
   const u = m.update?.byPolicy ? m.update : undefined;
@@ -628,9 +704,16 @@ function SelfUpdate({ m }: { m: MachineModel }) {
 }
 
 /** ADR-0113 amendment: the machine's frame colour on this device, one of the palette's or any other, as a row of swatches (a radio group). */
-function FrameColour({ machine, colour }: { machine: MachineModel; colour: MachineColour }) {
+function FrameColour({ machine, colour, compact = false }: { machine: MachineModel; colour: MachineColour; compact?: boolean }) {
   const label = t('machine-frame-colour', { name: visible(machine.name) });
   const chosen = machine.id in useMachineColours().machines;
+  if (compact) {
+    const items = () => colourItems({ label, colour, chosen, choose: c => chooseMachineColour(machine.id, c) });
+    return <Button size="sm" variant="ghost" className="machine-phone-colour" aria-label={label} title={label} aria-haspopup="menu" data-machine-frame-colour
+      {...contextMenu(label, items)} onClick={event => { const b = event.currentTarget, r = b.getBoundingClientRect(); openContextMenu(label, items(), r.right, r.bottom, b); }}>
+      <span aria-hidden style={{ background: swatchColour(colour) }} />
+    </Button>;
+  }
   return (
     <div className="machine-colour" role="radiogroup" aria-label={label}>
       <span className="text-xs text-muted">{t('machine-frame-colour-label')}</span>

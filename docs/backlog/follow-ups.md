@@ -600,6 +600,20 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   goes to the hub whose flow run moved on, and every leader's or person's give, is given back as unspecified. Should ADR-0169 Amendment I
   (`DISPATCH_FAILURE_REASON_NOT_DELIVERED`) be accepted, these should carry it too, so the hub, which then runs the flow, never reads them as
   refused.
+- **At 200% text a phone's machine row cuts its reason** (round 64, 2026-12-30, seen at 320 and 390 px in both engines). The one line under the
+  three figures ("/ disk almost full, 2.4 GB free") ends in an ellipsis there; the figures and counts wrap since round 64. The whole sentence
+  is on the machine's Overview.
+- **The threat model lacks a row its Turkish page cannot have yet** (2026-12-30). The website's build holds both pages to the same rows and
+  code words, and `website/` is changed only with the maintainer's word. So T174 (the pictures kept on the agent's machine) stands in
+  `docs/ux/image-paste.md` 5b, and a test in `chat/tests.rs` keeps the name `a_seed_keeps_at_most_six_well_formed_images_on_a_persons_text_entry`
+  although it covers an agent's words and tool calls too. With that word: T174 goes back to the table, the test gets its true name, and the
+  Turkish T164, which still says that no command reads an image by its id, is corrected.
+- **The website's build belongs before a round is frozen** (2026-12-30). It ran last in round 64 and found two pages that differ from their
+  Turkish ones when the tree was already under test on five machines. It takes a quarter of a minute.
+- **On a phone a coding agent's terminal changes its size at every turn** (measured 2026-12-30 on Linux, 390 x 844, 0.3.111 and round 64
+  alike). The line that says what the agent does comes when a turn begins and goes when it ends, so the terminal below loses and gets back
+  one row: 45x38 <-> 45x37, six sizes in three turns, and the agent's program draws its screen again each time. The line's place should be
+  kept from the first drawing. The test for it counts the sizes the machine saw over three turns.
 
 ## Windows (**win**)
 
@@ -611,6 +625,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   resize; none without resizes; `cmd.exe` none. Not run: the window's own input path on its own (it ends in the same pseudo-console as
   the attach), and 0.3.102's program (nothing of ours is in the loss). Nothing to mend here; the manual says it (`scripting.md`), and
   `keys_through_attach_while_it_is_resized` watches our own path. Look again with a newer Git for Windows.
+  2026-12-30, on another Windows PC with bash 5.3.20, through the phone-sized window (`cat -v` typed after 390 > 360 > 390 px, 20 tries a
+  program, in turns): 0.3.111 lost the `c` 6 times, round 64 twice. The window sent it and the machine took it each time. Half of the tries
+  waited until the size had stood still for 500 ms, and lost as many (3 and 1): the wait does not help, so the loss is the first key after a
+  resize whenever it comes, and more than the 0 to 200 ms measured above. `e2e-phone.mjs`'s row "Esc and Left from the key bar" can go
+  red by it on Windows: 2 of 2 with the web served from a folder, then 0 of 3 with each program's own web.
 
 - **An agent that restarts gets none of its shared servers when another program holds its servers' file for a moment on Windows**
   (t-15487, t-15488, t-15520 rest). `shared_items.rs` `prune_for_restart` removes the file on purpose when it cannot be written again (a

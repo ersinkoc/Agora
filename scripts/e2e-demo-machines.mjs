@@ -22,6 +22,19 @@ try {
       await page.goto(`${base}${flags}#/machines`);
       await page.waitForTimeout(800);
       await page.keyboard.press('Escape');
+      if (touch) {
+        // Compact All keeps offline machines in its initially closed group.
+        // Open the real group before asserting that the added demo machine is there.
+        const compact = page.locator('[data-phone-machine-list]');
+        await compact.waitFor();
+        const offline = compact.locator('[data-health-group=offline]');
+        await offline.waitFor();
+        const toggle = offline.locator('.ide-group__head > button');
+        await toggle.waitFor();
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false', 'a fresh phone visit starts with offline machines folded');
+        await toggle.tap();
+        await offline.locator('[data-phone-machine-row=studio]').waitFor();
+      }
       const seen = await page.getByText('Studio Mac').first().waitFor({ state: 'attached', timeout: 8000 }).then(() => true, () => false);
       if (!seen) failures.push(`${label} ${flags}: Studio Mac is not listed`);
       // What every other demo shows is still there.

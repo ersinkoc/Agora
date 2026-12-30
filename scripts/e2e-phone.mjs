@@ -145,10 +145,22 @@ try {
       const actions = page.locator('.machine-card__actions:has(> a):has(button)').first();
       await actions.waitFor();
       await page.evaluate(() => document.fonts.ready);
-      const [manage, start, terminal] = await actions.locator('a, button').evaluateAll(nodes =>
+      const compact = await actions.locator('xpath=ancestor::*[@data-phone-machine-row]').count();
+      const [manage, start, terminal] = compact ? await Promise.all([
+        actions.locator('a').first(), actions.locator('[data-machine-start]'), actions.locator('[data-machine-terminal]'),
+      ].map(node => node.evaluate(el => el.getBoundingClientRect().toJSON()))) : await actions.locator('a, button').evaluateAll(nodes =>
         nodes.map(node => node.getBoundingClientRect().toJSON()));
-      check(manage.bottom <= start.top && start.top === terminal.top && start.right <= terminal.left,
-        `${tag}: Manage above Start and New terminal on one line`);
+      if (compact) {
+        // M7c: the maintainer's compact phone row keeps all three direct actions on its second line.
+        check(manage.top === start.top && start.top === terminal.top && manage.right <= start.left && start.right <= terminal.left,
+          `${tag}: compact row keeps Manage, Start and New terminal together`);
+        for (const [action, box] of [['Manage', manage], ['Start an agent', start], ['New terminal', terminal]]) {
+          check(box.width >= 44 && box.height >= 44, `${tag}: ${action} takes at least 44 px (${box.width} x ${box.height})`);
+        }
+      } else {
+        check(manage.bottom <= start.top && start.top === terminal.top && start.right <= terminal.left,
+          `${tag}: Manage above Start and New terminal on one line`);
+      }
     }
   }
 

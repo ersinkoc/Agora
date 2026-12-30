@@ -6,6 +6,7 @@ import { actionBytes as selfUpdateActionBytes, addLine, SELF_UPDATE_CAPABILITY, 
 import { type HelperGrant } from './components/HelperGrants';
 import { NetworkView } from './components/NetworkView';
 import { usePhone } from './phone/PhoneFrame';
+import { useMachineHealth } from './shell/MachineHealth';
 import type { PauseActions } from './components/PauseAgents';
 import { machinePartHash, machinesHash } from './net/paletteExtras';
 import { MACHINE_PARTS, MACHINE_PART_KEYS, machineItem, machinesTabHash, type MachinePart, type MachinesFleetPage } from './shell/machineItem';
@@ -106,6 +107,8 @@ export function useDemoAgentUpdates(): AgentUpdates {
   return useMemo(() => ({ loadKinds, loadVersions, selfUpdates }), [loadKinds, loadVersions, selfUpdates]);
 }
 
+const NO_PHONE_MACHINES: readonly MachineModel[] = [];
+
 // `pairing`: an owner's session (requests to join are shown here in full, not floating); `onStart` / `onNewTerminal`: a live link.
 export function MachinesPage({ machines, agents = [], onBack, backLabel, onForget, focus, part = 'overview', fleetPage, onNavigate, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, live, workspaces, updates, rename, restart, hubCanPlainRestart, owner, confirmAddressFirst, agentUpdates, pauses }: { pauses?: PauseActions; agentUpdates?: AgentUpdates; rename?: (id: string, name: string) => Promise<string | undefined>;
   /** t-6183: the owner's window (the demo's too), shown how to join a machine again. */
@@ -113,6 +116,8 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
   /** S7c (t-11055): with `focus`, the machine's part the address names (`#/machines/<id>/<part>`), Overview when none. */
   part?: MachinePart; fleetPage?: MachinesFleetPage; onNavigate?: (hash: string) => void; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; backLabel?: string; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; live?: boolean; workspaces?: WorkspaceActions; updates?: UpdateActions }) {
   const phone = usePhone();
+  // Keep the CPU reading streak while moving from All to Overview; a fresh detail hook would forget the previous reading.
+  const phoneHealth = useMachineHealth(phone ? machines : NO_PHONE_MACHINES);
   const selected = machines.find((machine) => machine.id === focus);
   const all = !selected ? machineItem(focus, machines.map(m => m.id)) : undefined;
   const tab = fleetPage ?? (all?.all === 'plans' ? 'plans' : 'health');
@@ -142,6 +147,8 @@ export function MachinesPage({ machines, agents = [], onBack, backLabel, onForge
         attrs={(p) => ({ 'data-machine-part': p })} />}
       {!phone && !fleetView && tabs}
       <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} part={selected ? part : undefined} pairing={pairing} owner={owner} confirmAddressFirst={confirmAddressFirst} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} live={live} workspaces={workspaces} updates={updates} rename={rename} restart={restart} hubCanPlainRestart={hubCanPlainRestart} agentUpdates={agentUpdates} pauses={pauses}
+        phoneHealth={phone ? phoneHealth : undefined}
+        compactList={phone && !selected && all?.all === 'health' ? { openMachine: (id, part = 'overview') => visit(machinePartHash(id, part)), health: phoneHealth } : undefined}
         fleetLines={fleetView} list={fleetView ? { updates: tab === 'updates', openMachine: (id, page) => visit(machinePartHash(id, page)),
           head: (fleetAction, addAction) => <div className="machine-fleet-page__actions">{tab !== 'updates' && fleetAction}{addAction}</div>,
           body: (_, updatesBody, now = 0) => <>{!phone && tabs}<div className="machine-fleet-page__body" data-machines-tab={tab}>

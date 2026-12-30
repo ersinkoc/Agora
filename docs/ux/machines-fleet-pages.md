@@ -71,7 +71,7 @@ described as up to date.
 | Release and setup notices above All tabs | Retain their existing commands and actions; on phone the fleet tabs precede these notices |
 | Plans second and Map third in All's tab strip | Plans stays second; Jobs and Updates precede Map, now fifth; existing bodies and routes remain |
 | Machine Settings: colour dot | Same choice and visible dot, at least 24 × 24 press area with a fine pointer; existing 44 × 44 coarse target |
-| Phone Machines: cards and each machine's own tabs | Remain; the fleet tabs add Jobs, Updates and the existing Plans body; Map keeps its flat-map route |
+| Phone Machines: cards and each machine's own tabs | All now uses compact health rows; each machine's own four pages remain. Jobs, Updates and Plans retain their bodies; Map keeps its flat-map route. See [the phone inventory](machines-phone-pages.md) |
 | Shared job styling in the desktop shell stylesheet | Same rules load with the shared job view, so phone and standalone job pages also receive them |
 
 Validation for this slice must use its exact source: route and cross-machine identity regressions, job confirmation/output cases,
