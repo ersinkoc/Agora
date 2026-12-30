@@ -70,6 +70,30 @@ assert.equal(flipFile('docs/x.md', doc, [[/^docs\/x\.md$/, '']], 'docs').lines, 
 const rs = ['fn code() { say("Agora"); }', '#[cfg(test)]', 'mod tests {', '    fn t() { assert!(x.contains("Agora")); }', '}'].join('\n');
 assert.equal(flipFile('crates/a/src/lib.rs', rs, [], 'tests').text.split('\n').filter((l) => l.includes('Agora Wing')).length, 1);
 
+// The website is the maintainer's: an ordinary run leaves its pages out and says so by name; `--website` takes them along.
+const site = mkdtempSync(join(tmpdir(), 'flip-site-'));
+try {
+  const page = join(site, 'website/translations/tr/a.md');
+  mkdirSync(dirname(page), { recursive: true });
+  mkdirSync(join(site, 'docs'));
+  const put = () => { writeFileSync(page, "Agora'nın sayfası\nAgora\n"); writeFileSync(join(site, 'docs/a.md'), 'Agora\n'); };
+  const run = (...more) => spawnSync('node', [script, '--root', site, '--docs', '--write', ...more], { encoding: 'utf8' });
+  put();
+  const plain = run();
+  assert.equal(plain.status, 0, plain.stdout + plain.stderr);
+  assert.match(plain.stdout, /1 lines rewritten in 1 files.*; 2 lines under website\/ left out \(--website takes them along\)/);
+  assert.equal(readFileSync(page, 'utf8'), "Agora'nın sayfası\nAgora\n");
+  assert.equal(readFileSync(join(site, 'docs/a.md'), 'utf8'), 'Agora Wing\n');
+  put();
+  const all = run('--website');
+  assert.equal(all.status, 0, all.stdout + all.stderr);
+  assert.match(all.stdout, /3 lines rewritten in 2 files/);
+  assert.doesNotMatch(all.stdout, /left out/);
+  assert.equal(readFileSync(page, 'utf8'), "Agora Wing'in sayfası\nAgora Wing\n");
+} finally {
+  rmSync(site, { recursive: true, force: true });
+}
+
 // --- A suffix the table lacks is never guessed: the line stays as it is, and the script says so.
 const unknown = flipLine("Agora'lar yeni", 'tr');
 assert.deepEqual(unknown, { line: "Agora'lar yeni", changed: false, unknown: ['lar'] });

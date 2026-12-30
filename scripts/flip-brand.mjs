@@ -9,6 +9,8 @@
 //   node scripts/flip-brand.mjs [mode] --list    the same, with every line that would change (old and new)
 //   node scripts/flip-brand.mjs [mode] --write   rewrite the files
 //   node scripts/flip-brand.mjs [mode] --check   exit 1 when any file would change (the rule once the flip is done), 2 on an unknown suffix
+//   node scripts/flip-brand.mjs --docs --website  the website's pages along with the others: for the day of the rename (they change only on the
+//                                                maintainer's word, so an ordinary run leaves them out and says how many lines wait there)
 //   node scripts/flip-brand.mjs --root DIR       another tree (the self-test)
 //
 // English only gains the word (`Agora's` becomes `Agora Wing's`). Turkish inflects the name with an apostrophe suffix; the last vowel of "Wing"
@@ -28,7 +30,7 @@ export const TR_SUFFIX = {
   'nın': 'in', 'nız': 'iniz', 'yı': 'i', 'nızın': 'inizin', 'ya': 'e', 'da': 'de', 'nızı': 'inizi', 'nıza': 'inize', 'nızda': 'inizde',
   'nızdan': 'inizden', 'dan': 'den', 'nızınkinden': 'inizinkinden', 'nızınkini': 'inizinkini', 'nızdaki': 'inizdeki', 'nızla': 'inizle',
   'daki': 'deki', 'ını': 'ini', 'sını': 'ini', 'sı': 'i', 'ına': 'ine', 'ından': 'inden', 'ınkiyse': 'inkiyse', 'ınkiler': 'inkiler',
-  'ınkiyle': 'inkiyle',
+  'ınkiyle': 'inkiyle', 'nınsa': 'inse', 'sına': 'ine',
 };
 /** English suffix after `Agora'`. */
 export const EN_SUFFIX = { s: 's' };
@@ -174,6 +176,8 @@ export function testFiles(root) {
 /** Prose files: the manuals, guides, README files, specs; never history (ADRs, reviews, CHANGELOG, fragments) or the hand-kept plan and rules. */
 export const DOC_HISTORY = /^(docs\/(adr|reviews|backlog)\/|CHANGELOG\.md$|changelog\.d\/)/;
 export const DOC_BY_HAND = new Set(['AGENTS.md', 'CLAUDE.md', 'docs/glossary.md', 'docs/open-questions.md']);
+/** A page of the website, which an ordinary run leaves out (`--website` takes them along). */
+const ofWebsite = (p) => p.startsWith('website/');
 export function docFiles(root) {
   return walk(root, '', (p) => /\.md$/.test(p) && !DOC_HISTORY.test(p.replaceAll('\\', '/'))).map((p) => p.replaceAll('\\', '/'));
 }
@@ -221,14 +225,16 @@ function main(argv) {
   const mode = flag('--tests') ? 'tests' : flag('--docs') ? 'docs' : 'locales';
   const files = mode === 'locales' ? messageFiles(root).map(([p, l]) => [p, l]) : (mode === 'tests' ? testFiles(root) : docFiles(root)).map((p) => [p, null]);
   const skip = mode === 'locales' ? [] : skips(root);
-  let total = 0, stuck = 0, kept = 0, held = 0;
+  let total = 0, stuck = 0, kept = 0, held = 0, site = 0;
   const per = [];
   const reviews = [];
   for (const [path, lang] of files) {
     const before = readFileSync(join(root, path), 'utf8');
-    if (mode === 'docs' && DOC_BY_HAND.has(path)) {
+    const left = ofWebsite(path) && !flag('--website');
+    if (mode === 'docs' && (left || DOC_BY_HAND.has(path))) {
       const n = before.split('\n').filter((l) => /(?<![A-Za-z0-9_-])Agora(?![A-Za-z0-9_-])/.test(l.replace(/`[^`]*`/g, ''))).length;
-      if (n) { held += n; per.push(`${path} (${n}, BY HAND)`); }
+      if (left) site += n;
+      else if (n) { held += n; per.push(`${path} (${n}, BY HAND)`); }
       continue;
     }
     const r = mode === 'locales' ? flipText(before, lang) : flipFile(path, before, skip, mode);
@@ -243,7 +249,7 @@ function main(argv) {
     if (flag('--write') && r.text !== before && !r.unknown.length) writeFileSync(join(root, path), r.text);
   }
   console.log(`flip-brand ${mode}: ${total} lines ${flag('--write') ? 'rewritten' : 'would change'} in ${per.filter((p) => !p.includes('BY HAND')).length} files; ${stuck} suffixes without a rule`
-    + (mode === 'docs' ? `; ${kept} names kept as code, links or paths; ${held} lines in files kept by hand` : '')
+    + (mode === 'docs' ? `; ${kept} names kept as code, links or paths; ${held} lines in files kept by hand${site ? `; ${site} lines under website/ left out (--website takes them along)` : ''}` : '')
     + (mode === 'tests' ? `; ${reviews.length} names outside a string to look at` : ''));
   if (!flag('--write') && !flag('--check')) for (const p of per) console.log(`  ${p}`);
   if (reviews.length && !flag('--check')) { console.log('flip-brand: names in code that are not in a string (look at each):'); for (const r of reviews) console.log(`  ${r}`); }

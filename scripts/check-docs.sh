@@ -83,6 +83,16 @@ done | grep . && fail=1
 # A Rust test that starts a node hides the person's installed host program from it: read by its text, so an ignored test, one behind a
 # feature and one of another system count too.
 bash "$(dirname "$0")/check-test-agent-probes.sh" --text || fail=1
+# The script that writes the product's new name into every text knows every Turkish ending the texts hold: a new one takes a rule in its
+# table, or the day of the rename stops there (ADR-0188; the self-test was red for days with nothing running it, t-17810).
+if command -v node >/dev/null 2>&1; then
+  flip=$(node "$(dirname "$0")/test-flip-brand.mjs" 2>&1) || {
+    printf '%s\n' "$flip" | grep 'no rule for the suffix' || printf '%s\n' "$flip" | tail -20
+    echo "scripts/test-flip-brand.mjs is red (a new ending goes into TR_SUFFIX in scripts/flip-brand.mjs)"; fail=1
+  }
+else
+  echo "node is not installed: scripts/test-flip-brand.mjs was not run"
+fi
 # Every shell script keeps its executable bit in git (100755): a commit made from a temporary index that wrote each file as 100644
 # dropped it from check-docs.sh and local-ci.sh (0cc9f1cc6) and from install.sh and test-install.sh (c44429b89), and `./install.sh`
 # from a checkout then says "permission denied". Read from the index, so a commit's own index is checked before it is made.
