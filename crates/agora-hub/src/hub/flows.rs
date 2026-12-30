@@ -784,6 +784,103 @@ impl Hub {
             })
             .collect()
     }
+
+    /// ADR-0169 Amendment H decision 5 (t-17356): on reconnect after team statement and flows,
+    /// replay each stopped task whose card is still claimed on `node` for a flow still in force.
+    /// `FlowRuntime::stop_task` pushes both the task in hand and its `review_task` into `stopped()`,
+    /// so review cards waiting on a disconnected machine are replayed too.
+    /// Older nodes without `flow.stop_task.v1` receive nothing.
+    pub(super) fn flow_stopped_tasks_relay(
+        &self,
+        g: &Inner,
+        project: &str,
+        node: &str,
+    ) -> Vec<CommandRequest> {
+        if !self
+            .router
+            .has_capability(node, agora_protocol::handshake::FLOW_STOP_TASK_V1)
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (kept, flow) in self.boards.runs_of(project) {
+            if !matches!(
+                flow.runs.state(),
+                FlowState::Enabled | FlowState::BudgetSpent
+            ) {
+                continue;
+            }
+            for task_id in flow.runs.stopped() {
+                let claimed_on_node = self
+                    .boards
+                    .board_task(project, task_id)
+                    .ok()
+                    .filter(|t| t.status == agora_mesh::broker::TaskStatus::Claimed)
+                    .and_then(|t| t.owner)
+                    .and_then(|owner| g.view.agents.get(owner.as_str()))
+                    .is_some_and(|a| a.node_id == node);
+                if claimed_on_node {
+                    out.push(CommandRequest {
+                        command: Some(C::FlowStop(v1::FlowStop {
+                            project_id: project.to_string(),
+                            flow_sha256: kept.sha256.to_vec(),
+                            task_id: task_id.clone(),
+                        })),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// ADR-0169 Amendment H decisions 1-2 (t-17356): relay a one-card `FlowStop` to the machine
+    /// holding each given task (and its review task, if any), only if that machine agreed
+    /// `flow.stop_task.v1`. Best-effort; never releases the claim itself.
+    fn relay_flow_stop_tasks(
+        &self,
+        g: &Inner,
+        project: &str,
+        flow_sha256: &[u8; 32],
+        task_ids: &[String],
+    ) {
+        let mut sent = std::collections::BTreeSet::new();
+        for task_id in task_ids {
+            let Some(node) = self
+                .boards
+                .board_task(project, task_id)
+                .ok()
+                .filter(|t| t.status == agora_mesh::broker::TaskStatus::Claimed)
+                .and_then(|t| t.owner)
+                .and_then(|owner| g.view.agents.get(owner.as_str()))
+                .map(|a| a.node_id.clone())
+            else {
+                continue;
+            };
+            if !self
+                .router
+                .has_capability(&node, agora_protocol::handshake::FLOW_STOP_TASK_V1)
+            {
+                continue;
+            }
+            if !sent.insert((node.clone(), task_id.clone())) {
+                continue;
+            }
+            let req = CommandRequest {
+                command: Some(C::FlowStop(v1::FlowStop {
+                    project_id: project.to_string(),
+                    flow_sha256: flow_sha256.to_vec(),
+                    task_id: task_id.clone(),
+                })),
+                ..Default::default()
+            };
+            if let Err(e) = self.router.send_shared_flow(&node, req) {
+                crate::log_line!(
+                    "flow: {project}: one-card stop for {task_id} not relayed to {node}: {e:?}"
+                );
+            }
+        }
+    }
 }
 
 /// The relay of the kept flow `kept` of `project`: the owner's enable as signed (`enabled`), or its stop.
@@ -1308,6 +1405,14 @@ impl Hub {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&(project.to_string(), kept.sha256, stop.task_id.clone()));
+            // ADR-0169 Amendment H (t-17356): relay the one-card Stop to the holder's machine
+            // (and review task's machine, if any) only if it agreed `flow.stop_task.v1`.
+            // Never release the claim itself here.
+            let mut relay_tasks = vec![ended.task.clone()];
+            if let Some(review) = &ended.review_task {
+                relay_tasks.push(review.clone());
+            }
+            self.relay_flow_stop_tasks(g, project, &kept.sha256, &relay_tasks);
             return Ok(flow_info(project, &kept, state));
         }
         // Its run waits where it stands; the same flow enabled again goes on with it (t-6003 Q4).

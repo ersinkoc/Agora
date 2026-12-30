@@ -329,10 +329,20 @@ pub fn changes_board(tool: &str) -> bool {
         || tool == agora_mesh::awareness::LEASES_COVERING_TOOL
 }
 
+/// Cap on per-card `take_again` counters kept in memory (fail-safe epoch bump on overflow).
+const MAX_STOPPED_CARD_EPOCHS: usize = 512;
+
+/// Shared per-card `(project, task_id)` counter map bumped when `take_again` clears a stopped card.
+/// The outer `u64` is a fail-safe epoch bumped when the map is cleared at `MAX_STOPPED_CARD_EPOCHS`.
+pub(crate) type StoppedCardEpochs = std::sync::Arc<Mutex<(u64, BTreeMap<(String, String), u64>)>>;
+
 #[derive(Default)]
 pub struct Boards {
     by_project: Mutex<BTreeMap<String, Mesh>>,
     joins: Mutex<Joins>,
+    /// Per-card `(project, task_id)` generation bumped when `take_again` clears that card
+    /// (ADR-0169 Amendment H replay safety: putting one card in To do must not drop another's stop).
+    stopped_card_epochs: StoppedCardEpochs,
     /// Nodes whose process started again while this hub runs: a board restored later still names their dead agents.
     restarted: Mutex<BTreeSet<String>>,
     /// The run each agent was on each project's board as (the view's `run_since`, by project and hub-wide id): another run that
@@ -398,6 +408,24 @@ pub(crate) fn subtasks_unavailable(project: &str) -> Answer {
 impl Boards {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Per-card counter map bumped whenever a person moves that card back to To do (`take_again`).
+    pub(crate) fn stopped_card_epochs(&self) -> StoppedCardEpochs {
+        std::sync::Arc::clone(&self.stopped_card_epochs)
+    }
+
+    pub(crate) fn stopped_card_epoch(&self, project: &str, task: &str) -> (u64, u64) {
+        let g = self
+            .stopped_card_epochs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        (
+            g.0,
+            g.1.get(&(project.to_owned(), task.to_owned()))
+                .copied()
+                .unwrap_or_default(),
+        )
     }
 
     /// Makes the board's agents match the running agents of the project in `view`. An agent whose id another run now holds leaves
@@ -2561,12 +2589,25 @@ impl Boards {
         let id = mesh.edit_board(project, actor, edit, now_ms)?;
         if let Some(task) = to_do {
             let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+            let mut cleared = false;
             for flow in flows
                 .get_mut(project)
                 .into_iter()
                 .flat_map(|f| f.values_mut())
             {
-                flow.runs.take_again(&task);
+                cleared |= flow.runs.take_again(&task);
+            }
+            if cleared {
+                let mut g = self
+                    .stopped_card_epochs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                let key = (project.to_owned(), task);
+                if !g.1.contains_key(&key) && g.1.len() >= MAX_STOPPED_CARD_EPOCHS {
+                    g.1.clear();
+                    g.0 = g.0.wrapping_add(1);
+                }
+                *g.1.entry(key).or_default() += 1;
             }
         }
         mesh.pin_shared_board();

@@ -1860,6 +1860,10 @@ pub trait LeaderGives: Send + Sync {
     /// their agents are dropped and their tasks given back.
     fn flow_ended(&self, _project: &str, _sha256: &[u8]) {}
 
+    /// ADR-0169 Amendment H (t-17356): one card of the shared flow `sha256` of `project` was stopped:
+    /// drop only that card's untyped prompts for that flow, keep the flow, and release with `FlowStopped`.
+    fn flow_task_ended(&self, _project: &str, _sha256: &[u8], _task_id: &str) {}
+
     /// t-15709: every give of `project` on this node's own board that has not reached its agent is taken back and its card released
     /// there, before the board is handed over to the hub. Returns how many.
     fn take_back_project(&self, _project: &str) -> usize {

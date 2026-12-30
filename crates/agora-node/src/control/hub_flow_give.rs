@@ -51,6 +51,10 @@ pub(crate) fn hub_flow_dispatch(
     let teams = mesh.hub_statements().ok_or_else(missing)?;
     // Before the statement is read: a Stop from here on ends this give for good (t-15866).
     let flow_ends = mesh.dispatches().flow_ends(&project, &sha256);
+    // ADR-0169 Amendment H decision 6 (t-17356): same guard for a one-card Stop arriving mid-give.
+    let flow_task_ends = mesh
+        .dispatches()
+        .flow_task_ends(&project, &sha256, &d.task_id);
     // ADR-0185 step 09a: an ordinary flow is checked as ever; a pinned one in the specialist domain, with the pins the owner signed.
     // ADR-0169 Amendment D (t-11088 b4c): the flow the give names, among the flows kept; with others kept but not that one, the hub's
     // view is stale.
@@ -181,8 +185,13 @@ pub(crate) fn hub_flow_dispatch(
             anchor: claimed.anchor.clone(),
             leader: Some(tag.clone()),
         };
-        // Before its prompt goes anywhere: the flow may have been stopped, or run out, while the card was claimed.
-        if !super::flow::flow_give_stands(ctx, mesh, &given, crate::grants::now_ms()) {
+        // Before its prompt goes anywhere: the flow or this card may have been stopped, or run out, while the card was claimed.
+        if !super::flow::flow_give_stands(ctx, mesh, &given, crate::grants::now_ms())
+            || mesh
+                .dispatches()
+                .flow_task_ends(project, &sha256, &d.task_id)
+                != flow_task_ends
+        {
             mesh.give_back_with_reason(&given, v1::DispatchFailureReason::FlowStopped);
             return Err(Error::new(ErrorCode::FlowNotEnabled));
         }
@@ -209,6 +218,12 @@ pub(crate) fn hub_flow_dispatch(
     // Stopped between the look above and its prompt being held: a new start since then does not bring it back.
     if mesh.dispatches().flow_ends(&project, &sha256) != flow_ends {
         super::flow::withdraw_lapsed_flow_gives(ctx, &|| true);
+    } else if mesh
+        .dispatches()
+        .flow_task_ends(&project, &sha256, &d.task_id)
+        != flow_task_ends
+    {
+        super::flow::withdraw_flow_task_gives(ctx, &project, &sha256, &d.task_id);
     }
     Ok(ok)
 }
@@ -1093,6 +1108,73 @@ mod tests {
             .unwrap();
         assert_eq!(lapsed(&n.ctx, &|| true, NOW), 1);
         assert!(n.mesh.dispatches().is_empty());
+    }
+
+    /// ADR-0169 Amendment H decisions 3 & 6 (t-17356): a one-card Stop withdraws only that card's
+    /// untyped give, keeps the flow and other cards' gives, leaves already-typed claims alone, and
+    /// catches a stop recorded between claim and hold via `flow_task_ends`.
+    #[test]
+    fn a_one_card_stop_withdraws_only_that_untyped_give_and_leaves_typed_and_other_cards() {
+        let n = node("one-card-stop");
+        let s = flow(&n.owner, P, "b", NOW + HOUR, false);
+        keep(&n, "b", &s);
+        let sha: [u8; 32] = s.flow_sha256.as_slice().try_into().unwrap();
+        let b = AgentId::new("b");
+        let c = AgentId::new("c");
+        let hold = |agent: &AgentId, task_id: &str, flow_ends: u64| {
+            let d = n.mesh.dispatches();
+            let token = d.reserve(agent, std::time::Instant::now()).unwrap();
+            let given = crate::task_dispatch::Given {
+                agent: agent.clone(),
+                task_id: task_id.into(),
+                shared: true,
+                anchor: None,
+                leader: Some(crate::task_dispatch::LeaderTag {
+                    with_skips: true,
+                    flow_ends,
+                    project: P.into(),
+                    grant_version: 3,
+                    expires_at_ms: NOW + HOUR,
+                    flow: Some(sha),
+                    run: None,
+                }),
+            };
+            assert!(d.fill(
+                token,
+                crate::task_dispatch::Held {
+                    prompt: "p".into(),
+                    given
+                }
+            ));
+        };
+
+        // 1. Two cards waiting: stopping t-1 withdraws only t-1, keeps t-2 and the flow.
+        hold(&b, "t-1", 0);
+        hold(&c, "t-2", 0);
+        let dropped = super::super::flow::withdraw_flow_task_gives(&n.ctx, P, &sha, "t-1");
+        assert_eq!(dropped, 1);
+        assert!(n.mesh.flow_statement_kept(true, P, &sha).is_some());
+        assert!(!n.mesh.dispatches().is_empty(), "t-2 must remain waiting");
+
+        // 2. Already-typed card (no held/queued prompt, only running claim): nothing withdrawn, claim stands.
+        n.mesh.dispatches().claimed(&b, "t-typed", true);
+        let dropped_typed =
+            super::super::flow::withdraw_flow_task_gives(&n.ctx, P, &sha, "t-typed");
+        assert_eq!(dropped_typed, 0);
+        assert!(
+            n.mesh.dispatches().runs_dispatched(&b),
+            "typed claim must stay"
+        );
+
+        // 3. Decision 6: stop recorded between claim and hold is caught by the `flow_task_ends` check.
+        let before = n.mesh.dispatches().flow_task_ends(P, &sha, "t-mid");
+        hold(&b, "t-mid", 0);
+        n.mesh.dispatches().flow_task_ended(P, &sha, "t-mid");
+        assert_ne!(n.mesh.dispatches().flow_task_ends(P, &sha, "t-mid"), before);
+        assert_eq!(
+            super::super::flow::withdraw_flow_task_gives(&n.ctx, P, &sha, "t-mid"),
+            1
+        );
     }
 
     /// t-15866: the owner starts a shared project's flow again with a nearer end, or a later one, while its give waits: the give waits until

@@ -397,6 +397,12 @@ impl LeaderGives for ControlGives {
         }
     }
 
+    fn flow_task_ended(&self, project: &str, sha256: &[u8], task_id: &str) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            crate::control::withdraw_flow_task_gives(&ctx, project, sha256, task_id);
+        }
+    }
+
     fn take_back_project(&self, project: &str) -> usize {
         self.ctx.upgrade().map_or(0, |ctx| {
             crate::control::take_back_project_gives(&ctx, project)

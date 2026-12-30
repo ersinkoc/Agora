@@ -299,6 +299,11 @@ impl FlowRuns {
         Some(stopped)
     }
 
+    /// The tasks the owner stopped for this flow (ADR-0169 Amendment H decision 5).
+    pub fn stopped(&self) -> &[String] {
+        &self.stopped
+    }
+
     /// [`FlowRuntime::take_again`]: the person put `card` in To do. The flow's `take` no longer passes over it, and the run that holds it
     /// reads that too.
     pub fn take_again(&mut self, card: &str) -> bool {

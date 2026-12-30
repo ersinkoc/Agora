@@ -692,7 +692,7 @@ impl Hub {
                 self.router()
                     .has_capability(node, agora_protocol::handshake::FLOW_SPECIALISTS_V1),
             );
-            let then: Vec<CommandRequest> = if self
+            let mut then: Vec<CommandRequest> = if self
                 .router()
                 .has_capability(node, agora_protocol::handshake::FLOW_MANY_V1)
             {
@@ -705,8 +705,27 @@ impl Hub {
                     .into_iter()
                     .collect()
             };
+            let stopped_epochs = self.boards.stopped_card_epochs();
+            let replays = self.flow_stopped_tasks_relay(g, project, node);
+            let mut stopped_seen = std::collections::BTreeMap::new();
+            for req in &replays {
+                if let Some(C::FlowStop(s)) = req.command.as_ref() {
+                    stopped_seen.insert(
+                        s.task_id.clone(),
+                        self.boards.stopped_card_epoch(project, &s.task_id),
+                    );
+                }
+            }
+            then.extend(replays);
             if let Ok(answer) = self.router().send(node, request) {
-                self.await_statement_answer(node, project, statement.team_version, answer, then);
+                self.await_statement_answer_with_stops(
+                    node,
+                    project,
+                    statement.team_version,
+                    answer,
+                    then,
+                    (stopped_epochs, stopped_seen),
+                );
             }
         }
     }
@@ -797,6 +816,7 @@ impl Hub {
     /// store, a takeover that lost the last changes). At most [`MAX_WAITING_ANSWERS`] wait at once, each at most
     /// [`STATEMENT_ANSWER_WAIT`]; past that, or with no runtime (a test), the answer is left unread as before. The machine stays
     /// fail-closed: nothing here changes what it keeps.
+    #[cfg(test)]
     pub(super) fn await_statement_answer(
         &self,
         node: &str,
@@ -804,6 +824,29 @@ impl Hub {
         stated: u64,
         answer: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
         then: Vec<CommandRequest>,
+    ) {
+        let epochs = self.boards.stopped_card_epochs();
+        self.await_statement_answer_with_stops(
+            node,
+            project,
+            stated,
+            answer,
+            then,
+            (epochs, std::collections::BTreeMap::new()),
+        );
+    }
+
+    pub(super) fn await_statement_answer_with_stops(
+        &self,
+        node: &str,
+        project: &str,
+        stated: u64,
+        answer: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
+        then: Vec<CommandRequest>,
+        stopped: (
+            crate::board::StoppedCardEpochs,
+            std::collections::BTreeMap<String, (u64, u64)>,
+        ),
     ) {
         use std::sync::atomic::Ordering;
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -828,7 +871,9 @@ impl Hub {
             // ADR-0169 Amendment D: each flow in force, in the order enabled.
             if let Ok(Ok(_)) = got.as_ref() {
                 answers.send_flows(&project, &node, number, || {
-                    for request in then {
+                    let (epochs, seen) = &stopped;
+                    let epochs = epochs.lock().unwrap_or_else(|e| e.into_inner());
+                    for request in filter_fresh_stop_replays(then, &project, &epochs, seen) {
                         let _ = router.send_shared_flow(&node, request);
                     }
                 });
@@ -1052,6 +1097,36 @@ impl Hub {
     }
 }
 
+/// ADR-0169 Amendment H: decide per card right before replaying. If a person moved THIS card
+/// back to To do while the statement answer was in flight, skip only THIS card's stale
+/// one-card `FlowStop`; every other stopped card's stop still goes.
+fn filter_fresh_stop_replays(
+    then: Vec<CommandRequest>,
+    project: &str,
+    epochs: &(u64, std::collections::BTreeMap<(String, String), u64>),
+    seen: &std::collections::BTreeMap<String, (u64, u64)>,
+) -> Vec<CommandRequest> {
+    then.into_iter()
+        .filter(|request| {
+            let Some(C::FlowStop(s)) = request.command.as_ref() else {
+                return true;
+            };
+            if s.task_id.is_empty() {
+                return true;
+            }
+            let now = (
+                epochs.0,
+                epochs
+                    .1
+                    .get(&(project.to_owned(), s.task_id.clone()))
+                    .copied()
+                    .unwrap_or_default(),
+            );
+            seen.get(&s.task_id).is_none_or(|&was| now == was)
+        })
+        .collect()
+}
+
 /// ADR-0185 step 05: the flow relayed to a machine after the team statement. An ordinary flow or a stop needs `flow.shared.v1`; a pinned
 /// one needs `flow.specialists.v1` as well, and a machine without it gets no flow at all (never a stripped, ordinary one).
 fn flow_for_machine(
@@ -1067,6 +1142,32 @@ fn flow_for_machine(
 #[cfg(test)]
 mod flow_for_machine_tests {
     use super::*;
+
+    #[test]
+    fn moving_one_card_to_do_drops_only_that_cards_stale_stop_replay() {
+        let mk_stop = |task: &str| CommandRequest {
+            command: Some(C::FlowStop(v1::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: vec![1; 32],
+                task_id: task.into(),
+            })),
+            ..Default::default()
+        };
+        let mut seen = std::collections::BTreeMap::new();
+        seen.insert("t-1".to_string(), (0, 0));
+        seen.insert("t-2".to_string(), (0, 0));
+        let mut map = std::collections::BTreeMap::new();
+        // t-1 was moved back to To do while the statement answer was in flight; t-2 was not.
+        map.insert(("p".to_string(), "t-1".to_string()), 1);
+        let epochs = (0, map);
+        let out =
+            filter_fresh_stop_replays(vec![mk_stop("t-1"), mk_stop("t-2")], "p", &epochs, &seen);
+        assert_eq!(out.len(), 1);
+        match out[0].command.as_ref() {
+            Some(C::FlowStop(s)) => assert_eq!(s.task_id, "t-2"),
+            other => panic!("expected t-2 FlowStop, got {other:?}"),
+        }
+    }
 
     #[test]
     fn a_pinned_flow_goes_only_to_a_machine_that_agreed_both_words() {

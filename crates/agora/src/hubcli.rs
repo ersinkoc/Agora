@@ -63,7 +63,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // The schema step of 2026-12-29: the same.
     agora_protocol::handshake::BOARD_REVIEW_NOTE_V1,
     agora_protocol::handshake::CHAT_IMAGE_READ_V1,
-    agora_protocol::handshake::FLOW_STOP_TASK_V1,
     agora_protocol::handshake::TASK_NOT_DELIVERED_V1,
 ];
 
@@ -102,6 +101,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::FLOW_SHARED_V1,
     // ADR-0191 (t-11005): the hub ends a check no run waits on, on a node that offers it (under its policy `give_and_check`).
     agora_protocol::handshake::FLOW_CHECK_END_V1,
+    // ADR-0169 Amendment H (t-17356): the hub relays a one-card `FlowStop` only to a node that offers it (`flow = give | give_and_check`).
+    agora_protocol::handshake::FLOW_STOP_TASK_V1,
     // ADR-0173 (t-5974 step 2b): the hub keeps the latest `WorkspaceHeldChanged` per folder and tells a shared project's leader; a
     // node offers it only under its policy `workspace.held_notice`, and records the event only on a link that agreed.
     agora_protocol::handshake::WORKSPACE_HELD_NOTICE_V1,

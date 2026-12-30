@@ -939,7 +939,7 @@ that is not enough.
 ## Amendment H (Accepted 2026-12-29): the Stop of one card reaches the machine that still holds its prompt
 
 Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Proposed
-2026-12-26 by aero/agent-5 for the project leader. Not built yet.
+2026-12-26 by aero/agent-5 for the project leader. Built 2026-12-30 (t-17356).
 
 ### What happens today
 

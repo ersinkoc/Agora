@@ -961,12 +961,18 @@ impl Router {
         ) {
             return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command"));
         }
+        let need = match request.command.as_ref() {
+            Some(command_request::Command::FlowStop(s)) if !s.task_id.is_empty() => {
+                agora_protocol::handshake::FLOW_STOP_TASK_V1
+            }
+            _ => agora_protocol::handshake::FLOW_SHARED_V1,
+        };
         self.send_checked(
             node,
             request,
             agora_protocol::frame::STREAM_COMMANDS,
             false,
-            agora_protocol::handshake::FLOW_SHARED_V1,
+            need,
             None,
         )
         .map(|(reply, _)| reply)

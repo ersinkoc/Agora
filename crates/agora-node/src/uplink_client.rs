@@ -1932,6 +1932,9 @@ fn command_not_agreed(req: &CommandRequest, agreed: &[String]) -> Option<Command
     use command_request::Command;
     let needed = match req.command.as_ref()? {
         Command::FlowCheckEnd(_) => agora_protocol::handshake::FLOW_CHECK_END_V1,
+        Command::FlowStop(s) if !s.task_id.is_empty() => {
+            agora_protocol::handshake::FLOW_STOP_TASK_V1
+        }
         Command::JobCancel(_) | Command::JobTailRead(_) => agora_protocol::handshake::JOB_V1,
         _ => return None,
     };
@@ -1953,6 +1956,15 @@ fn flow_check_end_capability(
     policy: crate::daemon::FlowPolicy,
 ) -> Option<&'static str> {
     (mesh && policy.checks()).then_some(agora_protocol::handshake::FLOW_CHECK_END_V1)
+}
+
+/// ADR-0169 Amendment H (t-17356): a node that takes a shared project's flow gives reads a relayed
+/// `FlowStop` with non-empty `task_id` as a one-card stop without ending the whole flow.
+fn flow_stop_task_capability(
+    mesh: bool,
+    policy: crate::daemon::FlowPolicy,
+) -> Option<&'static str> {
+    (mesh && policy.gives()).then_some(agora_protocol::handshake::FLOW_STOP_TASK_V1)
 }
 
 /// ADR-0175 decision 5 (t-6332): every node with a mesh keeps the hub's statement of a shared project's team (`hub-teams.json`, taken
@@ -2176,6 +2188,7 @@ where
     capabilities.extend(flow_shared_capability(mesh.is_some(), offers.flow));
     capabilities.extend(flow_many_capability(mesh.is_some()));
     capabilities.extend(flow_check_end_capability(mesh.is_some(), offers.flow));
+    capabilities.extend(flow_stop_task_capability(mesh.is_some(), offers.flow));
     // t-3205 S11a: an agent here can be the target of a leader's hand-on on a shared project, which this node checks itself; offered
     // only while its policy lets leaders give at all (the policy the node started with, checked again at each probe and dispatch).
     if mesh
@@ -6238,6 +6251,62 @@ mod tests {
             &[FLOW_SHARED_V1.to_string(), FLOW_CHECK_END_V1.to_string()]
         )
         .is_none());
+        let other = CommandRequest {
+            command: Some(command_request::Command::FlowCheckRun(Default::default())),
+            ..Default::default()
+        };
+        assert!(command_not_agreed(&other, &[]).is_none());
+    }
+
+    #[test]
+    fn a_one_card_flow_stop_requires_flow_stop_task_v1() {
+        use crate::daemon::FlowPolicy::{Give, GiveAndCheck, Off};
+        use agora_protocol::handshake::{FLOW_SHARED_V1, FLOW_STOP_TASK_V1};
+        assert_eq!(flow_stop_task_capability(true, Off), None);
+        assert_eq!(
+            flow_stop_task_capability(true, Give),
+            Some(FLOW_STOP_TASK_V1)
+        );
+        assert_eq!(
+            flow_stop_task_capability(true, GiveAndCheck),
+            Some(FLOW_STOP_TASK_V1)
+        );
+        assert_eq!(flow_stop_task_capability(false, Give), None);
+
+        let one_card = CommandRequest {
+            request_id: "r-stop-1".into(),
+            command: Some(command_request::Command::FlowStop(
+                agora_protocol::v1::FlowStop {
+                    project_id: "p".into(),
+                    flow_sha256: vec![2; 32],
+                    task_id: "t-1".into(),
+                },
+            )),
+            ..Default::default()
+        };
+        assert!(command_not_agreed(&one_card, &[FLOW_SHARED_V1.to_string()]).is_some());
+        assert!(command_not_agreed(
+            &one_card,
+            &[FLOW_SHARED_V1.to_string(), FLOW_STOP_TASK_V1.to_string()]
+        )
+        .is_none());
+
+        let whole = CommandRequest {
+            request_id: "r-stop-all".into(),
+            command: Some(command_request::Command::FlowStop(
+                agora_protocol::v1::FlowStop {
+                    project_id: "p".into(),
+                    flow_sha256: vec![2; 32],
+                    task_id: String::new(),
+                },
+            )),
+            ..Default::default()
+        };
+        assert!(command_not_agreed(&whole, &[FLOW_SHARED_V1.to_string()]).is_none());
+    }
+
+    #[test]
+    fn existing_job_commands_still_refused_without_job_v1() {
         let other = CommandRequest {
             command: Some(command_request::Command::FlowCheckRun(Default::default())),
             ..Default::default()

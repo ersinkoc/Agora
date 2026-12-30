@@ -4932,3 +4932,131 @@ fn a_machine_that_takes_no_work_back_from_review_is_named_to_the_leader() {
     assert_eq!(s.status(&task), TaskStatus::Review);
     s.end();
 }
+
+/// ADR-0169 Amendment H (t-17356): a one-card `FlowStop` on a shared project relays `FlowStop`
+/// with `task_id` ONLY to machines agreeing `flow.stop_task.v1`, never releases the claim itself,
+/// and replays still-claimed stopped tasks on reconnect for capable machines only.
+#[test]
+fn a_one_card_stop_relays_only_to_capable_nodes_and_keeps_the_claim() {
+    let mut s = Stand::new(
+        "stop-task-relay",
+        &format!("{HOLD}take\"\n"),
+        &[("n1", "d1", 3)],
+        false,
+    );
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), task);
+    let sha = s.run().sha256;
+
+    // 1. Register `n1` WITHOUT `flow.stop_task.v1`: hub must NOT relay one-card FlowStop.
+    let (_reg_old, mut rx_old) = s.hub.router().register_with_capabilities(
+        "n1",
+        vec![
+            "task.dispatch".to_string(),
+            agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+        ],
+    );
+    let req = v::CommandRequest {
+        command: Some(Cmd::FlowStop(v::FlowStop {
+            project_id: "p".into(),
+            flow_sha256: sha.to_vec(),
+            task_id: task.clone(),
+        })),
+        ..Default::default()
+    };
+    s.hub
+        .shared_flow_command(&req, "owner", s.now + 1_000)
+        .unwrap()
+        .unwrap();
+    // Claim MUST stand: hub never releases the claim itself on a one-card Stop.
+    assert_eq!(s.status(&task), TaskStatus::Claimed);
+    assert!(
+        rx_old.try_recv().is_err(),
+        "older node without flow.stop_task.v1 must receive nothing"
+    );
+    // Reconnect replay for an older node must also send nothing.
+    {
+        let g = s.hub.inner.lock().unwrap();
+        assert!(s.hub.flow_stopped_tasks_relay(&g, "p", "n1").is_empty());
+    }
+
+    // 2. Re-register `n1` WITH `flow.stop_task.v1`: reconnect replay carries FlowStop { task_id }.
+    let (_reg_cap, _rx_cap) = s.hub.router().register_with_capabilities(
+        "n1",
+        vec![
+            "task.dispatch".to_string(),
+            agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+            agora_protocol::handshake::FLOW_STOP_TASK_V1.to_string(),
+        ],
+    );
+    {
+        let g = s.hub.inner.lock().unwrap();
+        let replayed = s.hub.flow_stopped_tasks_relay(&g, "p", "n1");
+        assert_eq!(replayed.len(), 1);
+        match replayed[0].command.as_ref() {
+            Some(Cmd::FlowStop(fs)) => {
+                assert_eq!(fs.project_id, "p");
+                assert_eq!(fs.flow_sha256, sha);
+                assert_eq!(fs.task_id, task);
+            }
+            other => panic!("expected FlowStop relay, got {other:?}"),
+        }
+    }
+    // Claim still stands until the machine sends its release.
+    assert_eq!(s.status(&task), TaskStatus::Claimed);
+    s.end();
+}
+
+#[test]
+fn a_one_card_stop_sends_immediately_to_a_capable_holder_machine() {
+    let mut s = Stand::new(
+        "stop-task-live",
+        &format!("{HOLD}take\"\n"),
+        &[("n1", "d1", 3)],
+        false,
+    );
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), task);
+    let sha = s.run().sha256;
+
+    let (_reg_cap, mut rx_cap) = s.hub.router().register_with_capabilities(
+        "n1",
+        vec![
+            "task.dispatch".to_string(),
+            agora_protocol::handshake::FLOW_SHARED_V1.to_string(),
+            agora_protocol::handshake::FLOW_STOP_TASK_V1.to_string(),
+        ],
+    );
+    let req = v::CommandRequest {
+        command: Some(Cmd::FlowStop(v::FlowStop {
+            project_id: "p".into(),
+            flow_sha256: sha.to_vec(),
+            task_id: task.clone(),
+        })),
+        ..Default::default()
+    };
+    s.hub
+        .shared_flow_command(&req, "owner", s.now + 1_000)
+        .unwrap()
+        .unwrap();
+    let msg = rx_cap
+        .try_recv()
+        .expect("capable holder machine must receive one-card FlowStop");
+    match msg {
+        crate::router::ToNode::Command { request, .. } => match request.command.as_ref() {
+            Some(Cmd::FlowStop(fs)) => {
+                assert_eq!(fs.project_id, "p");
+                assert_eq!(fs.flow_sha256, sha);
+                assert_eq!(fs.task_id, task);
+            }
+            other => panic!("expected FlowStop, got {other:?}"),
+        },
+        _ => panic!("expected ToNode::Command"),
+    }
+    assert_eq!(s.status(&task), TaskStatus::Claimed);
+    s.end();
+}

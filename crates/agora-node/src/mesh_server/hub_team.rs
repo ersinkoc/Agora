@@ -1416,6 +1416,31 @@ impl super::MeshServer {
                 if stop.flow_sha256.len() != 32 {
                     return Err(invalid("flow_sha256"));
                 }
+                // ADR-0169 Amendment H decision 3 (t-17356): a one-card Stop drops only that
+                // card's untyped prompts for this flow and keeps the flow in force. Bound the id
+                // and ignore stops for flows this machine does not keep.
+                if !stop.task_id.is_empty() {
+                    if stop.task_id.len() > 128 {
+                        return Err(invalid("task_id"));
+                    }
+                    let kept_flow = teams.shared_flow_by(&project, &stop.flow_sha256).is_some()
+                        || teams
+                            .shared_specialist_flow_by(&project, &stop.flow_sha256)
+                            .is_some();
+                    if kept_flow {
+                        let gives = self
+                            .leader_gives
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        if let Some(gives) = gives {
+                            gives.flow_task_ended(&project, &stop.flow_sha256, &stop.task_id);
+                        }
+                    }
+                    return Ok(v1::CommandOk {
+                        result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
+                    });
+                }
                 teams
                     .drop_flow(&project, &stop.flow_sha256)?
                     .then(|| stop.flow_sha256.clone())
@@ -2734,6 +2759,100 @@ if_false = { to = "give", tail = true, max = 1 }
         );
         mesh.take_shared_flow(&stop(&s.flow_sha256)).unwrap();
         assert_eq!(kept.kept("p").unwrap().flow, None);
+    }
+
+    /// ADR-0169 Amendment H decision 3 (t-17356): a relayed `FlowStop` with non-empty `task_id`
+    /// keeps the flow in force, calls `flow_task_ended` only (never `flow_ended`), and is idempotent.
+    #[test]
+    fn a_one_card_shared_flow_stop_keeps_the_flow_and_drops_only_that_card() {
+        #[derive(Default)]
+        struct Recorded {
+            whole: Mutex<Vec<Vec<u8>>>,
+            tasks: Mutex<Vec<(String, Vec<u8>, String)>>,
+        }
+        impl crate::mesh_server::LeaderGives for Recorded {
+            fn give(
+                &self,
+                _give: &crate::mesh_server::LeaderGive<'_>,
+            ) -> Result<serde_json::Value, Error> {
+                Err(Error::new(ErrorCode::Internal))
+            }
+            fn flow_ended(&self, _project: &str, sha256: &[u8]) {
+                self.whole.lock().unwrap().push(sha256.to_vec());
+            }
+            fn flow_task_ended(&self, project: &str, sha256: &[u8], task_id: &str) {
+                self.tasks.lock().unwrap().push((
+                    project.to_string(),
+                    sha256.to_vec(),
+                    task_id.to_string(),
+                ));
+            }
+        }
+        use v1::command_request::Command as C;
+        let d = dir("flow-task-stop");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        let kept = Arc::new(teams(&d.0));
+        mesh.set_hub_statements(kept.clone());
+        let rec = Arc::new(Recorded::default());
+        mesh.set_leader_gives(rec.clone());
+        let until = crate::grants::now_ms() + 60_000;
+        let s = flow_statement(&owner, "d1", 1, b"flow-toml", until);
+        mesh.take_team_statement(&statement(1, None)).unwrap();
+        mesh.take_shared_flow(&v1::CommandRequest {
+            command: Some(C::FlowEnable(v1::FlowEnable {
+                expected_team_version: 0,
+                statement: Some(s.clone()),
+            })),
+            ..Default::default()
+        })
+        .unwrap();
+        let one_stop = v1::CommandRequest {
+            command: Some(C::FlowStop(v1::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: s.flow_sha256.clone(),
+                task_id: "t-7".into(),
+            })),
+            ..Default::default()
+        };
+        mesh.take_shared_flow(&one_stop).unwrap();
+        mesh.take_shared_flow(&one_stop).unwrap();
+        assert!(kept.shared_flow_by("p", &s.flow_sha256).is_some());
+        assert!(rec.whole.lock().unwrap().is_empty());
+        assert_eq!(
+            *rec.tasks.lock().unwrap(),
+            vec![
+                ("p".into(), s.flow_sha256.clone(), "t-7".into()),
+                ("p".into(), s.flow_sha256.clone(), "t-7".into()),
+            ]
+        );
+        // Oversized task_id refused (bounded at 128 bytes).
+        let too_long = v1::CommandRequest {
+            command: Some(C::FlowStop(v1::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: s.flow_sha256.clone(),
+                task_id: "x".repeat(129),
+            })),
+            ..Default::default()
+        };
+        assert_eq!(
+            mesh.take_shared_flow(&too_long).unwrap_err().code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+        // One-card stop for an unknown flow is ignored (does not record or call flow_task_ended).
+        let unknown_flow = v1::CommandRequest {
+            command: Some(C::FlowStop(v1::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: vec![9; 32],
+                task_id: "t-9".into(),
+            })),
+            ..Default::default()
+        };
+        mesh.take_shared_flow(&unknown_flow).unwrap();
+        assert_eq!(rec.tasks.lock().unwrap().len(), 2);
     }
 
     /// t-15678: a shared flow's Stop, and an enable in its place, tell whoever carries out gives here that the flow ended, so its gives that

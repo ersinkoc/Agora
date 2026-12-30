@@ -205,8 +205,10 @@ The flow stays enabled, the run ends and is written durably first, and both task
 out) so its `take` passes over them, also after the same flow is enabled again, until the person puts the card in To do (t-15828: an edit
 that names To do, also where it stands there, or a Done card reopened to it; a return from Review is not one; it clears the card in every flow of the board, in
 the same write). An agent's call, a flow's own move and an edit of the title, the labels or the priority do not. Then the gives of that task not typed yet are taken back and a check out for it is ended.
-On a shared project the Stop of one card does not reach a prompt that still waits for a busy agent on its machine: to be sure, stop the
-whole flow, or take the card back from that agent (ADR-0169 Amendment H, accepted and not built yet, changes that).
+On a shared project the Stop of one card is relayed as `FlowStop` with `task_id` to the machine holding that card (and its review task,
+if any), only when that machine agreed `flow.stop_task.v1` (ADR-0169 Amendment H); the machine drops only untyped prompts for that card
+and releases them with `FLOW_STOPPED`, leaving the flow enabled and any typed prompt with its agent. Older machines without
+`flow.stop_task.v1` are sent nothing: to be sure there, stop the whole flow or take the card back from that agent.
 A card already given stays with its agent, and the flow goes on with its next task. It checks no caller, because only the node's own control socket brings it. The Stop of a shared project's flow goes to the hub, and a
 machine takes one of those only over its hub's link.
 

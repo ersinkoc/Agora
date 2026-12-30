@@ -202,7 +202,14 @@ struct State {
     running: HashMap<AgentId, BTreeSet<(String, bool)>>,
     /// How often each flow (project, hash) was stopped or replaced here since this node started.
     flow_ends: HashMap<(String, [u8; 32]), u64>,
+    /// ADR-0169 Amendment H (t-17356): how often one card of a flow was stopped here since this node started,
+    /// bounded to `MAX_FLOW_TASK_ENDS` entries with a fail-safe epoch bump when cleared.
+    flow_task_ends: HashMap<(String, [u8; 32], String), u64>,
+    flow_task_ends_epoch: u64,
 }
+
+/// Cap on per-card stop counters kept in memory (fail-safe epoch bump on overflow).
+const MAX_FLOW_TASK_ENDS: usize = 256;
 
 /// The node's dispatches that have not reached their agent yet.
 #[derive(Default)]
@@ -446,6 +453,54 @@ impl Dispatches {
         *st.flow_ends
             .entry((project.to_owned(), *sha256))
             .or_default() += 1;
+        st.flow_task_ends
+            .retain(|(p, s, _), _| p != project || s != sha256);
+    }
+
+    /// ADR-0169 Amendment H decision 6 (t-17356): `(epoch, count)` for `(project, sha256, task_id)`.
+    /// Returning the pair avoids collision when an overflow clears `count` and increments `epoch`.
+    pub(crate) fn flow_task_ends(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        task_id: &str,
+    ) -> (u64, u64) {
+        let st = self.st();
+        let key = (project.to_owned(), *sha256, task_id.to_owned());
+        (
+            st.flow_task_ends_epoch,
+            st.flow_task_ends.get(&key).copied().unwrap_or_default(),
+        )
+    }
+
+    /// ADR-0169 Amendment H decision 6 (t-17356): records a one-card Stop for `(project, sha256, task_id)`.
+    /// Strictly bounded to [`MAX_FLOW_TASK_ENDS`] entries; on overflow clears the map and bumps the
+    /// fail-safe epoch so an in-flight give never misses a stop.
+    pub(crate) fn flow_task_ended(&self, project: &str, sha256: &[u8; 32], task_id: &str) {
+        let mut st = self.st();
+        let key = (project.to_owned(), *sha256, task_id.to_owned());
+        if !st.flow_task_ends.contains_key(&key) && st.flow_task_ends.len() >= MAX_FLOW_TASK_ENDS {
+            st.flow_task_ends.clear();
+            st.flow_task_ends_epoch = st.flow_task_ends_epoch.wrapping_add(1);
+        }
+        *st.flow_task_ends.entry(key).or_default() += 1;
+    }
+
+    /// ADR-0169 Amendment H decision 3 (t-17356): withdraws only untyped prompts for `task_id`
+    /// given under a shared flow `sha256` of `project`, leaving the flow and all other cards untouched.
+    pub(crate) fn take_shared_flow_task_gives(
+        &self,
+        project: &str,
+        sha256: &[u8],
+        task_id: &str,
+    ) -> (Vec<Given>, Vec<(u64, Given)>) {
+        self.take_untyped(|g| {
+            g.shared
+                && g.task_id == task_id
+                && g.leader.as_ref().is_some_and(|t| {
+                    t.project == project && t.flow.is_some_and(|f| f.as_slice() == sha256)
+                })
+        })
     }
 
     /// t-15769: the gives in structured agents' queues made under a leader's grant that does not include an agent that acts without
@@ -1350,5 +1405,60 @@ mod tests {
         assert!(!is_input_pipe_closed(&io::Error::from(
             io::ErrorKind::Interrupted
         )));
+    }
+
+    #[test]
+    fn take_shared_flow_task_gives_only_drops_that_shared_card_and_flow_task_ends_resets() {
+        let d = Dispatches::default();
+        let sha = [9u8; 32];
+        let tag = LeaderTag {
+            project: "p".into(),
+            grant_version: 1,
+            expires_at_ms: u64::MAX,
+            with_skips: false,
+            flow: Some(sha),
+            flow_ends: 0,
+            run: None,
+        };
+        let mk = |agent: &str, task: &str, shared: bool| Given {
+            leader: Some(tag.clone()),
+            agent: AgentId::new(agent),
+            task_id: task.into(),
+            shared,
+            anchor: None,
+        };
+        d.queued(1, mk("a1", "t-1", true));
+        d.queued(2, mk("a2", "t-2", true));
+        d.queued(3, mk("a3", "t-1", false));
+
+        assert_eq!(d.flow_task_ends("p", &sha, "t-1"), (0, 0));
+        d.flow_task_ended("p", &sha, "t-1");
+        assert_eq!(d.flow_task_ends("p", &sha, "t-1"), (0, 1));
+
+        let (_held, queued) = d.take_shared_flow_task_gives("p", &sha, "t-1");
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].1.agent, AgentId::new("a1"));
+        assert!(d.runs_dispatched(&AgentId::new("a2")) || !d.is_empty());
+
+        d.flow_ended("p", &sha);
+        assert_eq!(d.flow_task_ends("p", &sha, "t-1"), (0, 0));
+
+        // Exact collision order (agent-304): card stopped once, give begins, stop arrives,
+        // then 256+ others overflow and clear the map. Returning `(epoch, count)` must NOT
+        // collide `(E+1, 0)` with `(E, 1)`.
+        d.flow_task_ended("p", &sha, "watched");
+        let at_give_start = d.flow_task_ends("p", &sha, "watched");
+        assert_eq!(at_give_start, (0, 1));
+        d.flow_task_ended("p", &sha, "watched");
+        assert_eq!(d.flow_task_ends("p", &sha, "watched"), (0, 2));
+        for i in 0..300 {
+            d.flow_task_ended("p", &sha, &format!("flood-{i}"));
+        }
+        assert!(d.st().flow_task_ends.len() <= MAX_FLOW_TASK_ENDS);
+        assert_ne!(
+            d.flow_task_ends("p", &sha, "watched"),
+            at_give_start,
+            "pair (epoch, count) must never collide with (E, 1) after overflow"
+        );
     }
 }

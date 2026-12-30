@@ -174,6 +174,27 @@ pub(crate) fn withdraw_flow_gives(ctx: &ControlContext, project: &str, sha256: &
     })
 }
 
+/// ADR-0169 Amendment H decision 3 (t-17356): a one-card Stop relayed from the hub withdraws only
+/// untyped prompts for `task_id` given under flow `sha256` of `project`, keeps the flow enabled,
+/// and gives each back with `DispatchFailureReason::FlowStopped`.
+pub(crate) fn withdraw_flow_task_gives(
+    ctx: &ControlContext,
+    project: &str,
+    sha256: &[u8],
+    task_id: &str,
+) -> usize {
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return 0;
+    };
+    if let Ok(flow) = <&[u8; 32]>::try_from(sha256) {
+        mesh.dispatches().flow_task_ended(project, flow, task_id);
+    }
+    let taken = mesh
+        .dispatches()
+        .take_shared_flow_task_gives(project, sha256, task_id);
+    super::team::give_back_untyped(ctx, mesh, taken, v1::DispatchFailureReason::FlowStopped)
+}
+
 /// t-15678: the flows' gives that have not reached their agents and no longer stand are dropped and their cards given back, so nothing
 /// is typed for a flow this machine's policy (`allowed`, read only when such a give waits) no longer lets in, whose statement the
 /// owner's device no longer vouches for, or whose run left the card. Returns how many.
