@@ -180,6 +180,17 @@ enum Held {
     PutAside,
 }
 
+/// What the rules ask of a press that has no way drawn for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Owed {
+    /// An agent gave the work back, and no way is drawn for that: Blocked, the leader told.
+    Blocked,
+    /// The person closed the flow's review: the leader is told, the work stays in Review.
+    Review,
+    /// The person took the work back, or it is done or deleted: the leader hears nothing.
+    Silence,
+}
+
 struct World<'a> {
     drawing: &'a Drawing,
     table: Table,
@@ -197,6 +208,10 @@ struct World<'a> {
     ended_at: Option<(TaskStatus, i32)>,
     /// Whether the flow's own `move` was the last to put the work where it stands.
     flow_moved: bool,
+    /// The person looks at the work themselves: they sent it to Review, or closed the review the flow asked for.
+    looks: bool,
+    /// What the leader or the board must hear of the press, once the flow is at rest again.
+    owed: Option<Owed>,
     /// The presses since the flow was at rest: each is a word, and what is drawn for it may be done once.
     words: usize,
     faults: Vec<Fault>,
@@ -269,6 +284,8 @@ impl World<'_> {
             fresh: self.fresh,
             own: self.own,
             flow_moved: self.flow_moved,
+            looks: self.looks,
+            owed: None,
             busy: false,
             acted: Vec::new(),
             ended_at: None,
@@ -497,7 +514,86 @@ impl World<'_> {
         (to == 0 || to > at || !went_back).then_some((press, to))
     }
 
+    /// Whether the wait the run stands at, or comes to from here, has a way for a card given back.
+    fn draws_a_way_back(&self) -> bool {
+        let mut at = self.at().unwrap_or(0);
+        for _ in 0..=self.drawing.len() {
+            match at.checked_sub(1).map(|i| self.drawing[i]) {
+                Some(Give(_, n) | Move(_, n) | Tell(n)) => at = n,
+                Some(Reported(_, back, _)) => return back.is_some(),
+                Some(GivenBack(..)) => return true,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// What the press owes, from where the run stands before it.
+    fn owes(&self, press: P) -> Option<Owed> {
+        let run = self.table.rt.run.as_ref().filter(|_| !self.paused())?;
+        let step = self.drawing[self.at()?.checked_sub(1)?];
+        let waits = matches!(run.phase, Phase::Waiting { .. });
+        match press {
+            // Work an agent took by itself is not in To do: it was the person's before, and is again.
+            SaysNo(WORK) | Leaves(WORK) if waits && !self.own && run.given_to == Holder::Task => {
+                matches!(step, Reported(_, None, _)).then_some(Owed::Blocked)
+            }
+            TakesBack(REVIEW) | MarksDone(REVIEW) | Deletes(REVIEW) => {
+                let asked = self.table.rt.review_task == self.card_id(REVIEW);
+                let work = self.entry(WORK).map(|e| e.status);
+                let reviewer = matches!(step, Reported(..) | GivenBack(..));
+                (waits
+                    && reviewer
+                    && asked
+                    && run.given_to == Holder::Review
+                    && work == Some(TaskStatus::Review))
+                .then_some(Owed::Review)
+            }
+            // What the flow had still to say of the word before is no answer to this one.
+            TakesBack(WORK) | MarksDone(WORK) | Deletes(WORK) if self.words > 1 => None,
+            // A way drawn for a card given back is gone whole, as signed, and may end in Blocked.
+            TakesBack(WORK) => (!self.draws_a_way_back()).then_some(Owed::Silence),
+            MarksDone(WORK) | Deletes(WORK) => Some(Owed::Silence),
+            _ => None,
+        }
+    }
+
+    /// The rules on what [`Self::owes`] said, at rest.
+    fn paid(&mut self, owed: Owed) {
+        let messages: Vec<String> = (1..=self.drawing.len())
+            .map(|s| format!("{} (task", name(s)))
+            .collect();
+        let ours = |d: &&String| {
+            !d.starts_with("run: ") && !messages.iter().any(|m| d.starts_with(m.as_str()))
+        };
+        let words: Vec<String> = self.table.did.iter().filter(ours).cloned().collect();
+        let told = words.len();
+        let (status, _, reason) = self.table.card("t-1");
+        match owed {
+            Owed::Blocked if status != TaskStatus::Open || reason.is_empty() || told != 1 => {
+                self.fault(
+                    "3 a no with no way drawn",
+                    format!("{status:?} {reason:?}, told {told}"),
+                );
+            }
+            Owed::Review if status != TaskStatus::Review || told != 1 => {
+                self.fault(
+                    "7 its review closed by the person",
+                    format!("{status:?}, told {told}"),
+                );
+            }
+            Owed::Silence if told != 0 => {
+                self.fault(
+                    "5 the leader told of the person's own press",
+                    words.join(" / "),
+                );
+            }
+            _ => {}
+        }
+    }
+
     fn press(&mut self, press: P) {
+        self.owed = self.owes(press);
         let drawn = self.way_for(press);
         let review = matches!(
             press,
@@ -521,7 +617,9 @@ impl World<'_> {
                 || press == ReopensToDo && t.mesh.board_task("p", "t-1").is_ok_and(silent);
             self.own = press == Takes;
             self.flow_moved &= matches!(press, Passes | Fails | Once);
+            self.looks &= matches!(press, Passes | Fails | Once);
         }
+        self.looks |= press == SendsToReview || self.owed == Some(Owed::Review);
         match press {
             Reports(_) => {
                 t.mesh.task_complete(&by.unwrap(), &id, "done").unwrap();
@@ -689,6 +787,11 @@ impl World<'_> {
                     }
                 }
                 if w.taken.iter().any(|t| t.why == StepWord::Taken) {
+                    let e = self.table.mesh.board_task("p", "t-1").ok();
+                    let fields = e.and_then(|e| e.fields);
+                    if fields.is_some_and(|f| f.released_by == Mesh::FLOW_RELEASER) {
+                        self.fault("4 a card the flow blocked is taken", String::new());
+                    }
                     // As a give, below.
                     self.table.did.push("run: taken".into());
                 }
@@ -731,6 +834,9 @@ impl World<'_> {
                 }
             }
             Decision::MakeReview { mut made, task, .. } => {
+                if self.looks {
+                    self.fault("6 the person looks, a review asked", String::new());
+                }
                 let now = self.table.now;
                 let id = self.table.mesh.flow_create_review("p", &task, now).unwrap();
                 made.review_task = Some(id.as_str().into());
@@ -742,6 +848,9 @@ impl World<'_> {
                     .extend(self.step_of(&self.table.flow.steps[run.step].id));
                 let to = g.candidates[0].agent.clone();
                 let work = g.task == "t-1";
+                if self.looks && !work {
+                    self.fault("6 the person looks, a review given", String::new());
+                }
                 if work {
                     if let Some(held) = self.held {
                         self.fault("1 held back, given", format!("{held:?} to {}", to.as_str()));
@@ -789,6 +898,9 @@ impl World<'_> {
                 self.table.rt.given_agent = Some(to.as_str().into());
             }
             Decision::Check(c) => {
+                if self.looks {
+                    self.fault("6 the person looks, a check sent", String::new());
+                }
                 if self.held.is_some() {
                     self.fault("1 held back, checked", String::new());
                 }
@@ -878,6 +990,9 @@ impl World<'_> {
                     format!("to {}, but {first}", name(to)),
                 );
             }
+        }
+        if let Some(owed) = self.owed.take() {
+            self.paid(owed);
         }
         self.at_rest();
         // A flow that is stopped has read none of them yet.
@@ -985,7 +1100,7 @@ impl World<'_> {
         write!(
             out,
             "{:?}{:?}{:?}{:?}",
-            (self.held, self.fresh, self.own, self.flow_moved),
+            (self.held, self.fresh, self.own, self.flow_moved, self.looks),
             rt.state,
             rt.task,
             rt.stopped
@@ -1172,6 +1287,8 @@ fn explore(d: &Drawing, review_on: bool, times: u8, length: usize, gaps: bool, o
         fresh: false,
         own: false,
         flow_moved: false,
+        looks: false,
+        owed: None,
         busy: false,
         acted: Vec::new(),
         ended_at: None,
@@ -1424,6 +1541,8 @@ fn faults_of_a_file_are_there() {
             fresh: false,
             own: false,
             flow_moved: false,
+            looks: false,
+            owed: None,
             busy: false,
             acted: Vec::new(),
             ended_at: None,

@@ -908,11 +908,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   walk reached all 506 checks. The production section-row collapse was measured and fixed separately; it does not explain the remaining
   timeout. The helper now keeps width, theme, stage and child-page state in one error line. Keep that evidence on the next occurrence;
   the cause is not established, and no retry or skipped assertion was added.
-- **The same Return given anew, unseen by the flow, is taken for the first one** (agent-69, by reading, t-17325, 2026-12-29). A Return is read; the
-  flow stands (Stop, or an older release runs for a while); the agent takes the open card by itself and reports; the person returns it again;
-  Start. The run still holds the mark of the first Return, so the card is set aside and the leader told, instead of the way drawn. Nothing is
-  lost and one press mends it; To do pressed in between is read right. Half of it is cheap: clear the mark also when the card is sent to Review.
 - **Before 0.3.112: a card whose flow took the work back says "Their output is below." with nothing below it** (t-15780, `e2e-flow.mjs`).
   `FlowRuntime::card` takes the check's output from the run's `carried` note, which is gone once the work was given again, while `last_note`
   stays. The agent gets the output with its card; the person does not see it. Mend: the card keeps the last check's output until the next
   report; then `e2e-flow.mjs` looks for it again.
+- **A second Return between two looks of a flow is not told to the leader** (t-17325, played on the mesh harness, 2026-12-30). A Return is read.
+  Before the flow looks again the agent takes the open card by itself, reports it, and the person returns it. The run still holds the mark of the
+  first Return and ends without a word; the card is in the Backlog, as after the first. To do takes it anew. After a Stop it does not happen: a
+  flow started again lets such a card go. Mending it needs one more number kept with the run, which is more than the case is worth.
