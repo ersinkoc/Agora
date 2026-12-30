@@ -1271,9 +1271,7 @@ mod tests {
     #[tokio::test]
     async fn f357_enter_ticket_limit_does_not_leak_port() {
         let net = Arc::new(PreviewNet::new(Router::new()));
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let hub = probe.local_addr().unwrap();
-        drop(probe);
+        let hub = hub_with_a_free_pool();
         net.configure(hub, test_slot(), None);
         let host = format!("localhost:{}", hub.port());
         let far = now_ms() + 600_000;
