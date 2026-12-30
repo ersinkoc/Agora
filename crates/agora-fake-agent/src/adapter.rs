@@ -686,6 +686,21 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
                     }
                 }
             }
+            // t-17692: with `--late-cancel` the turn's end is said a second before the cancel is answered.
+            "session/cancel" if std::env::args().any(|a| a == "--late-cancel") => {
+                state(out, &session, "IDLE")?;
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                reply(out, json!({}))?;
+            }
+            // t-17692: with `--held-cancel` the answer waits until a file `go.txt` appears in the agent's folder, at most 9 seconds.
+            "session/cancel" if std::env::args().any(|a| a == "--held-cancel") => {
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(9);
+                while !std::path::Path::new("go.txt").exists() && std::time::Instant::now() < end {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                reply(out, json!({}))?;
+                state(out, &session, "IDLE")?;
+            }
             "session/cancel" => {
                 reply(out, json!({}))?;
                 state(out, &session, "IDLE")?;

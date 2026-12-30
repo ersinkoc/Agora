@@ -4523,6 +4523,69 @@ fn a_picture_stays_only_with_a_message_that_was_given() {
     assert!(read(&mut c, 4));
 }
 
+/// t-17692: what waits when the person cancels a turn and drops the queue never goes out, also when the adapter says the turn's end well
+/// before it answers the cancel.
+#[test]
+fn a_dropped_queue_does_not_go_out_while_the_cancel_is_answered() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("latecancel");
+    std::fs::write(e.dir.join("manifests/fake.toml"),format!(
+        "kind = \"fake-adapter\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--turns\", \"--late-cancel\"]\n",fake_agent_path()
+    )).unwrap();
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let agent = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    let id = agora_core::AgentId::new(agent.clone());
+    let mut waits = |text: &str| {
+        let sent = c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent.clone(),
+            text: text.into(),
+            ..Default::default()
+        }));
+        matches!(ok(sent).result, Some(Ok_::AgentPrompt(p)) if p.queued)
+    };
+    let end = Instant::now() + Duration::from_secs(15);
+    while !waits("stay:open") {
+        assert!(Instant::now() < end, "no message ever waited");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for text in ["dropped one", "dropped two"] {
+        assert!(waits(text));
+    }
+    ok(c.call(Cmd::AgentCancelTurn(v1::AgentCancelTurn {
+        agent_id: agent.clone(),
+        drop_queue: true,
+    })));
+    let all = n.chat.snapshot(&id);
+    assert!(
+        all.iter()
+            .any(|e| e.code == "adapter.queue_dropped" && e.params["count"] == "3"),
+        "{all:?}"
+    );
+    // An answer to a later message: whatever went out before it was answered before it.
+    let sent = c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        agent_id: agent.clone(),
+        text: "after".into(),
+        ..Default::default()
+    }));
+    ok(sent);
+    let end = Instant::now() + Duration::from_secs(15);
+    let said = |text: &str| {
+        let all = n.chat.snapshot(&id);
+        let of_agent = |e: &&v1::ChatEntry| e.role == v1::ChatRole::Agent as i32;
+        all.iter()
+            .filter(of_agent)
+            .any(|e| e.code.is_empty() && e.text == text)
+    };
+    while !said("after") {
+        assert!(Instant::now() < end, "{:?}", n.chat.snapshot(&id));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!said("dropped one") && !said("dropped two"));
+}
+
 /// t-13863: an agent keeps the project it was started in. Its folder deleted and made again as another repository is not that agent's folder:
 /// who may look goes by the project, so nothing of the new one is shown under it.
 #[test]

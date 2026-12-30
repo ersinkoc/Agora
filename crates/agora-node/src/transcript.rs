@@ -300,8 +300,6 @@ pub struct Seed {
     pub entries: Vec<(ChatEntry, Side)>,
     pub high: u64,
     pub conversation: Option<[u8; 16]>,
-    /// t-17018: queued entries a take-up settles itself ([`crate::chat::ChatBoard`]'s `take_up`): the seed leaves them as they are.
-    pub kept: std::collections::BTreeSet<u64>,
     /// The entries the file says were taken out of the conversation again.
     pub removed: std::collections::BTreeSet<u64>,
 }
@@ -826,7 +824,6 @@ fn fold_bytes(bytes: &[u8]) -> Seed {
         }
     }
     Seed {
-        kept: Default::default(),
         removed,
         entries: by_id.into_values().collect(),
         high,

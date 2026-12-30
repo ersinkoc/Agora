@@ -453,6 +453,51 @@ fn a_prompt_taken_back_before_a_restart_is_not_sent_after_it() {
     assert!(!agent_said(&node, &id, "taken back"));
 }
 
+/// t-17692: a node killed while a cancel that drops the queue is out, right after the person typed something new: the next node sends the
+/// new prompt and nothing of what was thrown away.
+#[test]
+fn a_prompt_typed_during_a_cancel_does_not_bring_the_dropped_ones_back() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("queued-aside", &["--turns", "--held-cancel"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    assert!(!typed(&node, &id, "stay:busy"));
+    wait_for("the turn to run", || said(&node, &id, "busy"));
+    assert!(typed(&node, &id, "thrown away"));
+    let file = prompts_file(&rig, &id);
+    let holds = |text: &str| std::fs::read_to_string(&file).is_ok_and(|f| f.contains(text));
+    assert!(holds("thrown away"));
+    wait_for("the conversation's file to hold it", || {
+        std::fs::read_to_string(transcript_file(&rig, &id)).is_ok_and(|f| f.contains("thrown away"))
+    });
+    let socket = node.socket().unwrap().to_path_buf();
+    let cancel = Cmd::AgentCancelTurn(v1::AgentCancelTurn {
+        agent_id: id.clone(),
+        drop_queue: true,
+    });
+    let asked = std::thread::spawn(move || {
+        let _ = command(&socket, cancel);
+    });
+    wait_for("it to leave the file", || !holds("thrown away"));
+    assert!(typed(&node, &id, "typed after"), "the turn runs still");
+    assert!(holds("typed after") && !holds("thrown away"));
+    end_as_killed(&rig, node, &id);
+    let _ = asked.join();
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    wait_for("the answer to the new one", || {
+        agent_said(&node, &id, "typed after")
+    });
+    assert!(!agent_said(&node, &id, "thrown away"));
+    // The person reads that it was not sent, with their words.
+    assert!(chat(&node, &id)
+        .iter()
+        .any(|e| e.code == "adapter.queue_dropped" && e.text.contains("thrown away")));
+}
+
 /// t-17018: a cancel that also drops the queue, to an adapter that does not answer it: nothing is dropped, and what waits is in the file
 /// again (it had left it before the call).
 #[test]

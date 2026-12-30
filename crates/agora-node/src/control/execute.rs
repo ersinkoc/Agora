@@ -1258,25 +1258,40 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         // the turn are withdrawn and shown as cancelled; queued prompts are kept unless `drop_queue` says to throw them away.
         Cmd::AgentCancelTurn(a) => {
             let id = AgentId::new(a.agent_id.clone());
-            let call = ctx.sup().prepare_cancel_turn(&id).map_err(sup_err)?;
+            // t-17692: what waits now is what the person throws away; none of it goes out while the adapter is asked.
+            let (call, waiting) =
+                (ctx.sup().prepare_cancel_turn(&id, a.drop_queue)).map_err(sup_err)?;
             let generation = call.generation();
             // t-17018: the file of what waits goes before anything is dropped. While it cannot, nothing is: the next node would send what
             // the person took back.
             let kept = ctx.chat.kept().filter(|_| a.drop_queue);
             if let Some(kept) = &kept {
-                kept.set_aside(&id)
-                    .map_err(|e| sup_err(SupervisorError::AdapterCall("cancel", e.to_string())))?;
+                if let Err(e) = kept.set_aside(&id, &waiting) {
+                    ctx.sup().adapter_cancel_failed(&id, &waiting);
+                    return Err(sup_err(SupervisorError::AdapterCall(
+                        "cancel",
+                        e.to_string(),
+                    )));
+                }
             }
-            let cancelled = call.run().map_err(sup_err).map(|()| {
-                ctx.sup()
-                    .adapter_turn_cancelled(&id, generation, a.drop_queue)
-            });
+            let cancelled = match call.run() {
+                Ok(()) => Ok(ctx.sup().adapter_turn_cancelled(&id, generation, &waiting)),
+                Err(e) => {
+                    // Kept again before one of them may go: its send marks it in the file.
+                    if let Some(kept) = &kept {
+                        kept.aside_over(&id, &waiting);
+                    }
+                    ctx.sup().adapter_cancel_failed(&id, &waiting);
+                    Err(sup_err(e))
+                }
+            };
             // What waits still (the turn was not cancelled, or another began meanwhile) is kept again.
             if let Some(kept) = &kept {
                 if let Ok(dropped) = &cancelled {
                     if !kept.take_out(&id, dropped, false) {
                         crate::log_line!("prompts: {}: the file could not be removed", id.as_str());
                     }
+                    kept.aside_over(&id, &waiting);
                 }
                 let _ = kept.save(&id);
             }

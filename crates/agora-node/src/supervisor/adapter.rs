@@ -471,7 +471,8 @@ impl Supervisor {
         // The prompts due this tick, to agents still running; one whose agent was stopped or ended meanwhile is dropped (its entry
         // leaves with a notice), never sent.
         for (id, next) in sends {
-            let held = self.held_prompts.contains(&(id.clone(), next.0.tag));
+            let held = self.held_prompts.contains(&(id.clone(), next.0.tag))
+                || (self.adapters.get(&id)).is_some_and(|e| e.dropping.contains_key(&next.0.tag));
             match self.adapters.get_mut(&id) {
                 // t-15678: its turn has come and it may not go yet: it settles on, and is looked at again by the next tick.
                 Some(e) if held && e.running && e.adapter.is_some() => {
@@ -941,7 +942,15 @@ impl Supervisor {
     /// ADR-0090: ends an adapter agent's current turn (the adapter's `session/cancel`); the agent and its process live on. Only an
     /// adapter that declared `cancel` has this; a terminal agent has no turn to cancel. Run the call outside the lock, then
     /// [`adapter_turn_cancelled`](Self::adapter_turn_cancelled).
-    pub fn prepare_cancel_turn(&mut self, id: &AgentId) -> Result<AdapterCall, SupervisorError> {
+    ///
+    /// With `drop_queue` the second value names what waits now, which is what the person throws away: none of it goes out until
+    /// [`adapter_turn_cancelled`](Self::adapter_turn_cancelled) or [`adapter_cancel_failed`](Self::adapter_cancel_failed) is told, one of
+    /// which every caller does (t-17692).
+    pub fn prepare_cancel_turn(
+        &mut self,
+        id: &AgentId,
+        drop_queue: bool,
+    ) -> Result<(AdapterCall, Vec<u64>), SupervisorError> {
         const CAPABILITY: &str = "agent.cancel_turn";
         let Some(e) = self.adapters.get_mut(id) else {
             return Err(if self.agents.contains_key(id) {
@@ -958,7 +967,21 @@ impl Supervisor {
         }
         // t-15494: from here on the turn's end may be the cancel's, and that can be reported before the cancel's own answer is.
         e.rich.images.clear();
-        self.call_of(id, CallOp::Cancel)
+        let waiting = if drop_queue { e.waiting() } else { Vec::new() };
+        let call = self.call_of(id, CallOp::Cancel)?;
+        if let Some(e) = self.adapters.get_mut(id) {
+            for tag in &waiting {
+                *e.dropping.entry(*tag).or_default() += 1;
+            }
+        }
+        Ok((call, waiting))
+    }
+
+    /// t-17692: the cancel was not made or failed, so nothing is thrown away: `waiting` ([`Self::prepare_cancel_turn`]) may go again.
+    pub fn adapter_cancel_failed(&mut self, id: &AgentId, waiting: &[u64]) {
+        if let Some(e) = self.adapters.get_mut(id) {
+            e.drop_over(waiting);
+        }
     }
 
     /// ADR-0155 slice 2 (t-2128 S4): takes a prompt that waits behind `id`'s turn out of its queue (a leader's give whose grant ended),
@@ -968,37 +991,22 @@ impl Supervisor {
         let Some(e) = self.adapters.get_mut(id) else {
             return false;
         };
-        if e.settling.as_ref().is_some_and(|(n, _)| n.0.tag == tag) {
-            let now = Instant::now();
-            e.settling = e.rich.finish(now).map(|next| (next, now + TURN_SETTLE));
-            return true;
-        }
-        if e.rich.due.as_ref().is_some_and(|n| n.0.tag == tag) {
-            e.rich.due = e.rich.finish(Instant::now());
-            return true;
-        }
-        e.rich.unqueue(tag)
+        e.unqueue(tag, Instant::now())
     }
 
-    /// t-15678: whether the prompt with `tag` has its turn and goes out with the next tick.
+    /// t-15678: whether the prompt with `tag` has its turn and goes out with the next tick. Not one a cancel on its way holds (t-17692).
     pub(crate) fn adapter_sends_next(&self, id: &AgentId, tag: u64) -> bool {
-        self.adapters.get(id).is_some_and(|e| {
-            let settling = e.settling.as_ref().map(|(next, _)| next);
-            settling
-                .into_iter()
-                .chain(&e.rich.due)
-                .any(|n| n.0.tag == tag)
-        })
+        self.adapters
+            .get(id)
+            .is_some_and(|e| e.has_its_turn(tag) && !e.dropping.contains_key(&tag))
     }
 
     /// A hold names a live prompt only until it has left the queue. Dispatch bookkeeping can
     /// outlive it, so a tag alone cannot prove that the adapter has not taken it.
     pub(crate) fn adapter_still_waits(&self, id: &AgentId, tag: u64) -> bool {
-        self.adapter_sends_next(id, tag)
-            || self
-                .adapters
-                .get(id)
-                .is_some_and(|e| e.rich.queue.iter().any(|q| q.tag == tag))
+        self.adapters
+            .get(id)
+            .is_some_and(|e| e.has_its_turn(tag) || e.rich.queue.iter().any(|q| q.tag == tag))
     }
 
     /// t-15678: the queued prompts, by agent and tag, that are not sent while they are named here; each stays where it waits, and what
@@ -1021,32 +1029,39 @@ impl Supervisor {
         })
     }
 
-    /// ADR-0090: the adapter took the cancel. With `drop_queue` the prompts waiting behind the turn are thrown away and their tags
-    /// returned; otherwise they are kept and sent in order as the turns end. The turn is read as over after [`CANCEL_GRACE`] if the
-    /// adapter does not say so.
+    /// ADR-0090: the adapter took the cancel. The prompts named in `waiting` ([`Self::prepare_cancel_turn`]) that wait still are thrown away
+    /// and their tags returned, whatever turn it is by now (t-17692); the others are kept and sent in order as the turns end. The turn is
+    /// read as over after [`CANCEL_GRACE`] if the adapter does not say so.
     ///
     /// `generation` is the cancel call's ([`AdapterCall::generation`]): one that comes back after the adapter restarted, or after
-    /// the turn it was for ended and another began, does nothing (nothing is dropped and no clock is set on the newer turn).
+    /// the turn it was for ended and another began, sets no clock on the newer turn.
     pub fn adapter_turn_cancelled(
         &mut self,
         id: &AgentId,
         generation: u64,
-        drop_queue: bool,
+        waiting: &[u64],
     ) -> Vec<u64> {
         let now = Instant::now();
         self.adapters
             .get_mut(id)
             .map(|e| {
                 let current = generation == e.rich.generation;
-                let mut dropped = e.rich.cancelled(generation, now, drop_queue);
+                let mut dropped = Vec::new();
+                e.rich.cancelled(generation, now);
                 // P2-16: a prompt held for its settle (TURN_SETTLE) is the turn this cancel stops, and nothing of it reached the adapter:
                 // it never goes, and the next waiting prompt (if any) becomes the turn instead of leaving the queue stranded on Idle.
                 if current {
                     if let Some((next, _)) = e.settling.take() {
-                        dropped.insert(0, next.0.tag);
+                        dropped.push(next.0.tag);
                         if let Some(after) = e.rich.finish(now) {
                             e.settling = Some((after, now + TURN_SETTLE));
                         }
+                    }
+                }
+                e.drop_over(waiting);
+                for tag in waiting {
+                    if e.unqueue(*tag, now) {
+                        dropped.push(*tag);
                     }
                 }
                 dropped

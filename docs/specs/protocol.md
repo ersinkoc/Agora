@@ -2189,7 +2189,9 @@ forwards either to a node that did not offer it.
   description, input_hint }`; replaces the previous list). The hub stores and relays both and keeps the LAST of each per agent in its view (at most 64 KiB encoded, 64 options of 64 choices, 100 commands: a larger report is not kept and the one before it is dropped; gone when the agent exits, is interrupted or is forgotten). `AgentSnapshot` has no field for them (adding one needs a schema change), so a window that takes a snapshot is sent each kept report right after it, as the event the node sent, at the snapshot's `pos`; a window applies these two events, which only replace, although their position is not after its own. A window that resumes from a position gets them from the backlog as before. Only for agents the window may see.
 - **Commands.** `AgentSetConfig` (request field 106: `agent_id`, `config_id`, `value`; capability `agent.set_config`) and `AgentCancelTurn`
   (107: `agent_id`, `drop_queue`; capability `agent.cancel_turn`), both the user's own and unsigned. Distinct from `AgentStop`: cancelling
-  a turn ends no process. The hub audits and scopes them like `AgentSetModel`.
+  a turn ends no process. The hub audits and scopes them like `AgentSetModel`. With `drop_queue` what waits when the node takes the command is thrown
+  away: none of it goes out while the adapter is asked, also when the turn ends meanwhile; a prompt sent after the command waits on, and a
+  cancel that fails throws nothing away.
 - **Queued prompts.** `AgentPrompt` is unchanged. A node with `chat.rich` answers it for an agent without a terminal with
   `AgentPromptResult` (`CommandOk` field 29: `queued`, `queue_len`); a node without it, and every terminal agent, answers `empty`, read as
   sent. The node queues a prompt that arrives while the agent's turn is open (its adapter declared `turns`, a prompt was sent and no `idle`

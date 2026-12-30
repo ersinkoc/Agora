@@ -1287,13 +1287,13 @@ mod adapter_option_tests {
         };
         let generation = hold(&mut sup, 7);
         assert!(sup
-            .adapter_turn_cancelled(&id, generation - 1, true)
+            .adapter_turn_cancelled(&id, generation - 1, &[])
             .is_empty());
         assert!(
             sup.adapters[&id].settling.is_some(),
             "an older turn's cancel"
         );
-        assert_eq!(sup.adapter_turn_cancelled(&id, generation, false), vec![7]);
+        assert_eq!(sup.adapter_turn_cancelled(&id, generation, &[]), vec![7]);
         assert!(sup.adapters[&id].settling.is_none());
         assert!(matches!(sup.adapters[&id].rich.turn, Turn::Idle));
         // t-15581: cancelling a settling prompt with drop_queue=false advances the next queued prompt instead of wedging on Idle.
@@ -1308,7 +1308,7 @@ mod adapter_option_tests {
                 text: "after".into(),
                 tag: 11,
             });
-        assert_eq!(sup.adapter_turn_cancelled(&id, generation, false), vec![10]);
+        assert_eq!(sup.adapter_turn_cancelled(&id, generation, &[]), vec![10]);
         assert!(matches!(sup.adapters[&id].rich.turn, Turn::Busy { .. }));
         assert_eq!(
             sup.adapters[&id].settling.as_ref().map(|((q, _), _)| q.tag),
@@ -1316,11 +1316,11 @@ mod adapter_option_tests {
         );
         assert!(sup.adapters[&id].rich.queue.is_empty());
         let next_gen = sup.adapters[&id].rich.generation;
-        assert_eq!(sup.adapter_turn_cancelled(&id, next_gen, false), vec![11]);
+        assert_eq!(sup.adapter_turn_cancelled(&id, next_gen, &[]), vec![11]);
         assert!(sup.adapters[&id].settling.is_none());
         assert!(matches!(sup.adapters[&id].rich.turn, Turn::Idle));
         let generation = hold(&mut sup, 8);
-        assert_eq!(sup.adapter_turn_cancelled(&id, generation, true), vec![8]);
+        assert_eq!(sup.adapter_turn_cancelled(&id, generation, &[8]), vec![8]);
         hold(&mut sup, 9);
         let mut events = Vec::new();
         sup.poll_adapters(Instant::now(), &mut events, true);
@@ -1360,6 +1360,108 @@ mod adapter_option_tests {
             [(12, false)]
         );
         let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// t-17692: the prompts a cancel throws away stay where they are while the adapter is asked, whatever turn begins meanwhile, and are gone
+    /// with its answer. One typed after the cancel is not among them. After a cancel that failed they go out as before.
+    #[test]
+    fn what_a_cancel_throws_away_does_not_go_out_while_the_adapter_is_asked() {
+        let root = std::env::temp_dir().join(format!("agora-cancel-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        let cmd = vec![
+            crate::supervisor::fake_agent_bin::path(),
+            "--adapter".to_string(),
+            "--turns".to_string(),
+        ];
+        sup.register(
+            Manifest::parse(&format!(
+                "kind = \"fa\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {}\n",
+                serde_json::to_string(&cmd).unwrap()
+            ))
+            .unwrap(),
+        );
+        let t0 = Instant::now();
+        let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+        let id = sup
+            .start_in_directory(
+                &StartRequest {
+                    kind: "fa".into(),
+                    checkout: root.clone(),
+                    worktree_root: root.clone(),
+                    name: "drop".into(),
+                    base: None,
+                },
+                project,
+                t0,
+            )
+            .unwrap();
+        let mut events = Vec::new();
+        while !sup.adapters[&id].state_reported {
+            assert!(t0.elapsed() < Duration::from_secs(60), "no first state");
+            std::thread::sleep(Duration::from_millis(5));
+            sup.poll_adapters(t0, &mut events, false);
+        }
+        let going = |events: &[SupervisorEvent]| -> Vec<u64> {
+            let tags = events.iter().filter_map(|e| match e {
+                SupervisorEvent::PromptSending { tag, .. } => Some(*tag),
+                _ => None,
+            });
+            tags.collect()
+        };
+        for fails in [false, true] {
+            events.clear();
+            let e = sup.adapters.get_mut(&id).unwrap();
+            e.rich.busy(t0, true);
+            let session = e.session_id.clone();
+            for tag in [2, 3] {
+                let waits = sup.adapter_submit(&id, "wait", |_| tag).unwrap();
+                assert!(matches!(waits, Submit::Queued { .. }));
+            }
+            let (call, waiting) = sup.prepare_cancel_turn(&id, true).unwrap();
+            assert_eq!(waiting, [2, 3]);
+            // The turn ends before the cancel is answered, and the first one's turn has come long ago.
+            sup.adapters.get_mut(&id).unwrap().replayed = vec![AdapterEvent::State {
+                session_id: session,
+                state: AgentState::Idle,
+                message: String::new(),
+            }];
+            for n in 0..4 {
+                sup.poll_adapters(t0 + TURN_SETTLE * n, &mut events, false);
+            }
+            assert_eq!(going(&events), [0u64; 0], "fails={fails}");
+            assert_ne!(call.generation(), sup.adapters[&id].rich.generation);
+            assert!(matches!(
+                sup.adapter_submit(&id, "typed after", |_| 4).unwrap(),
+                Submit::Queued { .. }
+            ));
+            let dropped = if fails {
+                sup.adapter_cancel_failed(&id, &waiting);
+                Vec::new()
+            } else {
+                sup.adapter_turn_cancelled(&id, call.generation(), &waiting)
+            };
+            assert!(sup.adapters[&id].dropping.is_empty());
+            sup.poll_adapters(t0 + TURN_SETTLE * 10, &mut events, false);
+            let e = sup.adapters.get_mut(&id).unwrap();
+            let left: Vec<u64> = e.rich.queue.drain(..).map(|q| q.tag).collect();
+            if fails {
+                assert_eq!((going(&events), left), (vec![2], vec![3, 4]));
+            } else {
+                assert_eq!(dropped, [2, 3]);
+                sup.poll_adapters(Instant::now() + TURN_SETTLE * 2, &mut events, false);
+                assert_eq!((going(&events), left), (vec![4], vec![]));
+            }
+        }
+        let _ = sup.stop(&id);
+        drop(sup);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// t-15581: state transitions from an adapter while an unsent prompt sits in `TURN_SETTLE` must not mark that prompt's turn
@@ -1852,7 +1954,7 @@ mod adapter_option_tests {
 
         let mut r = sent();
         r.observe(AgentState::Working, now);
-        r.cancelled(gen(&r), now, false);
+        r.cancelled(gen(&r), now);
         assert_eq!(idle(&mut r), none, "cancelled");
 
         let mut r = sent();
@@ -2008,7 +2110,7 @@ mod adapter_option_tests {
             // Should its end never be said (the state read was an old one), the person's Stop ends the wait.
             let mut r = taken(Some(state), true);
             assert!(queued(&mut r, "a", 0).is_ok());
-            assert!(r.cancelled(r.generation, t0, false).is_empty());
+            r.cancelled(r.generation, t0);
             assert_eq!(tag(r.expire(t0 + CANCEL_GRACE)), Some(0), "{state:?}");
             // An adapter that does not report its turns is never waited for, whatever it said last.
             let r = taken(Some(state), false);
@@ -2094,19 +2196,21 @@ mod adapter_option_tests {
         r.observe(AgentState::Working, t0);
         let _ = queued(&mut r, "b", 1);
         let g = gen(&r);
-        assert!(r.cancelled(g, t0, false).is_empty(), "the queue is kept");
+        r.cancelled(g, t0);
+        assert_eq!(r.queue.len(), 1, "the queue is kept");
         assert!(r
             .expire(t0 + CANCEL_GRACE - Duration::from_millis(1))
             .is_none());
         assert_eq!(tag(r.expire(t0 + CANCEL_GRACE)), Some(1));
         // Not cancelled: never expires.
         assert!(r.expire(t0 + CANCEL_GRACE * 100).is_none());
-        // With drop_queue the tags come back and the turn is free after the grace.
+        // With the queue thrown away the turn is free after the grace.
         let mut r = AdapterRich::default();
         let _ = queued(&mut r, "a", 0);
         let _ = queued(&mut r, "b", 5);
         let _ = queued(&mut r, "c", 6);
-        assert_eq!(r.cancelled(gen(&r), t0, true), [5, 6]);
+        r.cancelled(gen(&r), t0);
+        assert!(r.unqueue(5, t0) && r.unqueue(6, t0));
         assert!(r.expire(t0 + CANCEL_GRACE).is_none());
         assert_eq!(r.turn, Turn::Idle);
         // A prompt that became the turn after a failed send, not sent yet (audit F2020): dropped with the queue, and the agent is free.
@@ -2118,7 +2222,8 @@ mod adapter_option_tests {
         let _ = queued(&mut r, "c", 6);
         let (_, next) = r.send_result(false, g0, t0);
         r.due = next;
-        assert_eq!(r.cancelled(gen(&r), t0, true), [5, 6]);
+        r.cancelled(gen(&r), t0);
+        assert!(r.unqueue(5, t0) && r.unqueue(6, t0));
         assert!(r.due.is_none());
         assert_eq!(r.turn, Turn::Idle);
         // An adapter that does end the cancelled turn (the normal case) needs no grace.
@@ -2126,7 +2231,7 @@ mod adapter_option_tests {
         let _ = queued(&mut r, "a", 0);
         r.observe(AgentState::Working, t0);
         let _ = queued(&mut r, "b", 1);
-        r.cancelled(gen(&r), t0, false);
+        r.cancelled(gen(&r), t0);
         assert_eq!(tag(r.observe(AgentState::Idle, t0)), Some(1));
     }
 
@@ -2165,7 +2270,7 @@ mod adapter_option_tests {
         r.forget();
         let _ = queued(&mut r, "b", 1);
         let _ = queued(&mut r, "c", 2);
-        assert!(r.cancelled(old, t0, true).is_empty(), "nothing is dropped");
+        r.cancelled(old, t0);
         assert_eq!(r.queue.len(), 1);
         assert!(
             r.expire(t0 + CANCEL_GRACE * 10).is_none(),
@@ -2178,7 +2283,7 @@ mod adapter_option_tests {
         let _ = queued(&mut r, "b", 1);
         let old = gen(&r);
         assert_eq!(tag(r.observe(AgentState::Idle, t0)), Some(1));
-        assert!(r.cancelled(old, t0, false).is_empty());
+        r.cancelled(old, t0);
         assert!(r.expire(t0 + CANCEL_GRACE * 10).is_none());
     }
 
@@ -2313,9 +2418,9 @@ mod adapter_option_tests {
                 tag,
             });
         }
-        assert!(r.unqueue(8));
-        assert!(!r.unqueue(8));
-        assert!(!r.unqueue(42));
+        assert!(r.unqueue(8, Instant::now()));
+        assert!(!r.unqueue(8, Instant::now()));
+        assert!(!r.unqueue(42, Instant::now()));
         assert_eq!(r.queue.iter().map(|q| q.tag).collect::<Vec<_>>(), [7, 9]);
     }
 

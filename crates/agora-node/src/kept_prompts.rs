@@ -70,6 +70,9 @@ struct Book {
     run: [u8; 16],
     prompts: Vec<Prompt>,
     ended: VecDeque<u64>,
+    /// What the person throws away while the adapter is asked ([`KeptPrompts::set_aside`]): never written, so no next node sends it. One
+    /// entry for each cancel that names a prompt.
+    aside: Vec<u64>,
 }
 
 #[derive(Default)]
@@ -125,7 +128,8 @@ impl KeptPrompts {
         let _one = lock(&slot.write);
         let bytes = {
             let b = lock(&slot.book);
-            (!b.prompts.is_empty() || !b.ended.is_empty()).then(|| encode(&b))
+            let waits = b.prompts.iter().any(|p| !b.aside.contains(&p.tag));
+            (waits || !b.ended.is_empty()).then(|| encode(&b))
         };
         let path = path(&self.dir, agent)?;
         let Some(bytes) = bytes else {
@@ -167,10 +171,12 @@ impl KeptPrompts {
         found.map(f).is_some()
     }
 
-    /// Whether `tag` is kept (as far as this node knows; the file may have failed).
+    /// Whether `tag` is kept (as far as this node knows; the file may have failed). One set aside is not.
     pub(crate) fn holds(&self, agent: &AgentId, tag: u64) -> bool {
-        self.slot(agent)
-            .is_some_and(|s| lock(&s.book).prompts.iter().any(|p| p.tag == tag))
+        self.slot(agent).is_some_and(|s| {
+            let b = lock(&s.book);
+            b.prompts.iter().any(|p| p.tag == tag) && !b.aside.contains(&tag)
+        })
     }
 
     /// `tags` wait no more: sent (`sent`, remembered for a while), or taken back. Written before the caller tells anyone; `false` when
@@ -196,14 +202,32 @@ impl KeptPrompts {
         self.save(agent).is_ok()
     }
 
-    /// The person asks to drop all that waits: the file goes first, so a failure can still be answered with nothing dropped. What waits
-    /// is written again by the next [`Self::save`].
-    pub(crate) fn set_aside(&self, agent: &AgentId) -> io::Result<()> {
+    /// The person asks to drop `tags`, which wait: they leave the file first, so a failure can still be answered with nothing dropped, and
+    /// no [`Self::save`] writes them again (t-17692: one for a prompt typed meanwhile) until [`Self::aside_over`]. An error: the file may
+    /// still name them, and they are not set aside.
+    pub(crate) fn set_aside(&self, agent: &AgentId, tags: &[u64]) -> io::Result<()> {
         let Some(slot) = self.slot(agent) else {
             return Ok(());
         };
-        let _one = lock(&slot.write);
-        remove(&path(&self.dir, agent)?)
+        lock(&slot.book).aside.extend(tags);
+        let saved = self.save(agent);
+        if saved.is_err() {
+            self.aside_over(agent, tags);
+        }
+        saved
+    }
+
+    /// The cancel that set `tags` aside is over: what of them is kept still is written by the next [`Self::save`].
+    pub(crate) fn aside_over(&self, agent: &AgentId, tags: &[u64]) {
+        let Some(slot) = self.slot(agent) else {
+            return;
+        };
+        let mut b = lock(&slot.book);
+        for tag in tags {
+            if let Some(i) = b.aside.iter().position(|t| t == tag) {
+                b.aside.swap_remove(i);
+            }
+        }
     }
 
     /// The agent's conversation is forgotten, and its prompts with it. A write on its way ends first, and a later one finds nothing.
@@ -281,6 +305,7 @@ fn encode(b: &Book) -> Vec<u8> {
     let prompts: Vec<Value> = b
         .prompts
         .iter()
+        .filter(|p| !b.aside.contains(&p.tag))
         .map(|p| {
             let images: Vec<Value> = p
                 .images
@@ -376,6 +401,7 @@ fn decode(v: &Value, images: Option<&Path>) -> Option<Book> {
         run: bytes_of(&v["run"])?,
         prompts,
         ended: ended.take(ENDED).collect(),
+        aside: Vec::new(),
     })
 }
 
@@ -489,8 +515,11 @@ mod tests {
         assert!(kept.take_out(&agent(), &[3], false));
         assert!(!data.file().exists());
         waits(&kept, prompt(4, "b"));
-        kept.set_aside(&agent()).unwrap();
+        kept.set_aside(&agent(), &[4]).unwrap();
         assert!(!data.file().exists());
+        kept.save(&agent()).unwrap();
+        assert!(!data.file().exists(), "still set aside");
+        kept.aside_over(&agent(), &[4]);
         kept.save(&agent()).unwrap();
         assert!(data.file().exists());
         kept.forget(&agent());
@@ -516,6 +545,32 @@ mod tests {
         assert_eq!(left, ["agent-1.prompts.json", "agent-2.jsonl"]);
     }
 
+    /// t-17692: a prompt typed while a cancel throws others away is written without them, so a node killed then sends only that one. Once
+    /// the cancel failed they are in the file again, in their order; two cancels are over when both are.
+    #[test]
+    fn what_is_set_aside_is_not_written_with_a_later_prompt() {
+        let data = Data::new("aside");
+        let kept = data.node();
+        waits(&kept, prompt(3, "a"));
+        waits(&kept, prompt(4, "b"));
+        let written = || {
+            let book = read(&data.file()).unwrap().unwrap();
+            book.prompts.iter().map(|p| p.tag).collect::<Vec<_>>()
+        };
+        kept.set_aside(&agent(), &[3, 4]).unwrap();
+        kept.set_aside(&agent(), &[3, 4]).unwrap();
+        waits(&kept, prompt(5, "typed after"));
+        assert_eq!(written(), [5]);
+        assert!(!kept.holds(&agent(), 3) && kept.holds(&agent(), 5));
+        kept.aside_over(&agent(), &[3, 4]);
+        kept.save(&agent()).unwrap();
+        assert_eq!(written(), [5], "the other cancel is out still");
+        kept.aside_over(&agent(), &[3, 4]);
+        kept.save(&agent()).unwrap();
+        assert_eq!(written(), [3, 4, 5]);
+        assert!(kept.holds(&agent(), 3));
+    }
+
     /// A folder where the file should be: it can be neither written nor removed, so nothing may be sent on its account.
     #[test]
     fn a_mark_that_cannot_be_written_is_an_error() {
@@ -525,7 +580,7 @@ mod tests {
         std::fs::remove_file(data.file()).unwrap();
         std::fs::create_dir_all(data.file().join("in the way")).unwrap();
         assert!(kept.going(&agent(), 3).is_err());
-        assert!(kept.set_aside(&agent()).is_err());
+        assert!(kept.set_aside(&agent(), &[3]).is_err());
         assert!(!kept.take_out(&agent(), &[3], false));
         assert_eq!(next(&data), Found::default());
     }

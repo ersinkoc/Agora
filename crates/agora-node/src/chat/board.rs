@@ -1167,13 +1167,7 @@ impl ChatBoard {
         let Some(store) = &self.store else {
             return Vec::new();
         };
-        let mut seed = store.read(agent.as_str());
-        seed.kept = found
-            .prompts
-            .iter()
-            .map(|p| p.tag)
-            .chain(found.ended.iter().copied())
-            .collect();
+        let seed = store.read(agent.as_str());
         // Read from the file before the seed: the ring keeps only its newest entries, and a prompt waits longest behind a long turn.
         let settled = Settled::of(&seed);
         // ADR-0199 Amendment C: an entry that does not wait was given; the earlier node may have ended before it kept the pictures.
@@ -1184,17 +1178,18 @@ impl ChatBoard {
             self.settle_pictures(agent, p.images.iter().map(|i| i.id).collect(), true);
         }
         let high = seed.high;
-        if seed.high == 0 && seed.conversation.is_none() {
+        let nothing = seed.high == 0 && seed.conversation.is_none();
+        if nothing {
             self.mark_taken_up(agent);
-        } else {
-            self.seed(agent, seed, now_ms);
-        }
-        if found == Found::default() {
-            return Vec::new();
+            if found == Found::default() {
+                return Vec::new();
+            }
         }
         let (waiting, done) = {
             let mut g = self.lock();
-            slot(&mut g, agent, self.wake.as_ref()).restore(found, &settled, high, now_ms)
+            let t = slot(&mut g, agent, self.wake.as_ref());
+            let filled = !nothing && t.fill(seed, now_ms);
+            t.restore(found, &settled, high, filled, now_ms)
         };
         if let Some(kept) = &self.kept {
             if !done.is_empty() && !kept.take_out(agent, &done, false) {

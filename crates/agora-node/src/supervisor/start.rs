@@ -525,6 +525,7 @@ impl Supervisor {
                                     verdict: None,
                                     refusal: Arc::default(),
                                     settling: None,
+                                    dropping: BTreeMap::new(),
                                     picked,
                                 },
                             );

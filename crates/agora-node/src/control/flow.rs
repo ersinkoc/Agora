@@ -4423,6 +4423,67 @@ next = "take"
         assert_eq!(reason(&first), None);
     }
 
+    /// t-17692 (agent-36's finding): a queued give whose turn comes while a cancel that throws the queue away is not answered yet is not sent,
+    /// so the node's next start still knows it as waiting: a node that ends just then gives its card back. After a cancel that failed it goes.
+    #[test]
+    fn a_give_a_cancel_holds_is_still_known_as_waiting() {
+        use crate::task_dispatch::{DispatchAnchor, Given};
+        let w = with_agent("cancel-holds-give");
+        let (n, ctx) = (&w.n, &w.n.ctx);
+        let d = n.mesh.dispatches();
+        d.kept.open(&n.dir.join("data"));
+        let give = Given {
+            agent: w.agent.clone(),
+            task_id: "t-1".into(),
+            shared: true,
+            anchor: Some(DispatchAnchor {
+                project: P.into(),
+                revision: 1,
+                previous: None,
+            }),
+            leader: None,
+        };
+        let send = |text: &str, give: Option<&Given>| {
+            let (_, answer) = super::super::actions::submit_to_adapter_inner(
+                ctx,
+                ctx.sup(),
+                &w.agent,
+                text,
+                Vec::new(),
+                Vec::new(),
+                |tag| {
+                    if let Some(give) = give {
+                        d.queued(tag, give.clone());
+                    }
+                },
+            );
+            answer.unwrap().0
+        };
+        assert!(!send("hold:busy", None));
+        d.kept.unmarked(&give, None);
+        assert!(send("work", Some(&give)));
+        let tag = d.queued_gives()[0].0;
+        let (_call, waiting) = ctx.sup().prepare_cancel_turn(&w.agent, true).unwrap();
+        assert_eq!(waiting, [tag]);
+        // The turn ends before the cancel is answered: the give's turn has come, and it is held.
+        for turn in 0..10 {
+            ctx.sup().adapter_send_failed(&w.agent, turn);
+        }
+        let sends = || {
+            ctx.sup().tick(std::time::Instant::now()).iter().any(|e| {
+                matches!(e, crate::supervisor::SupervisorEvent::PromptSending { tag: t, .. } if *t == tag)
+            })
+        };
+        hold_queue(ctx, &n.mesh, |_| false);
+        assert!(!sends());
+        assert!(d.kept.has(&give), "the next start gives its card back");
+        assert!(ctx.sup().adapter_still_waits(&w.agent, tag));
+        ctx.sup().adapter_cancel_failed(&w.agent, &waiting);
+        hold_queue(ctx, &n.mesh, |_| false);
+        assert!(!d.kept.has(&give), "its turn");
+        assert!(sends());
+    }
+
     /// t-15678: the prompt sent before a flow's give fails, so the give becomes the agent's turn before the next tick sends it; the card is
     /// stopped in that moment. It is taken out, nothing is sent and the card is open again.
     #[test]

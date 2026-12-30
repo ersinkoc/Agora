@@ -1646,8 +1646,13 @@ struct AdapterRich {
 }
 
 impl AdapterRich {
-    /// ADR-0155 slice 2: takes the waiting prompt with `tag` out of the queue, if it still waits there (one that became the turn is not).
-    fn unqueue(&mut self, tag: u64) -> bool {
+    /// ADR-0155 slice 2: takes the waiting prompt with `tag` out of the queue, if it still waits there or is due (nothing of it reached the
+    /// adapter; the next one waiting follows). One that went out is not taken.
+    fn unqueue(&mut self, tag: u64, now: Instant) -> bool {
+        if self.due.as_ref().is_some_and(|n| n.0.tag == tag) {
+            self.due = self.finish(now);
+            return true;
+        }
         let before = self.queue.len();
         self.queue.retain(|q| q.tag != tag);
         self.queue.len() != before
@@ -1816,27 +1821,13 @@ impl AdapterRich {
     }
 
     /// The adapter took `session/cancel` for the turn of `generation`: that turn is read as over at `now + CANCEL_GRACE` if the
-    /// adapter has not said so. With `drop_queue` the waiting prompts are returned (their tags) and forgotten. A cancel that comes
-    /// back to another turn, or to a restarted adapter, does nothing.
-    fn cancelled(&mut self, generation: u64, now: Instant, drop_queue: bool) -> Vec<u64> {
+    /// adapter has not said so. A cancel that comes back to another turn, or to a restarted adapter, does nothing.
+    fn cancelled(&mut self, generation: u64, now: Instant) {
         if generation != self.generation {
-            return Vec::new();
+            return;
         }
         if let Turn::Busy { cancel_by, .. } = &mut self.turn {
             *cancel_by = Some(now + CANCEL_GRACE);
-        }
-        if drop_queue {
-            // Audit F2020 review: a prompt that became the turn after a failed send but is not sent yet still waits: it goes too, and
-            // the turn it would have been is free at once (nothing of it reached the adapter).
-            let due = self.due.take().map(|(q, _)| q.tag);
-            if due.is_some() {
-                self.turn = Turn::Idle;
-            }
-            due.into_iter()
-                .chain(self.queue.drain(..).map(|q| q.tag))
-                .collect()
-        } else {
-            Vec::new()
         }
     }
 
@@ -1916,6 +1907,44 @@ pub fn always_by_policy(policy: SkipPermissions, confinement: Confinement) -> bo
 impl AdapterEntry {
     fn skip_policy(&self, default: SkipPermissions) -> SkipPermissions {
         self.launch.resume_skip_policy.unwrap_or(default)
+    }
+
+    /// The prompts that wait and of which nothing reached the adapter, in the order they would go.
+    fn waiting(&self) -> Vec<u64> {
+        let held = self.settling.as_ref().map(|(next, _)| next);
+        held.into_iter()
+            .chain(&self.rich.due)
+            .map(|(q, _)| q.tag)
+            .chain(self.rich.queue.iter().map(|q| q.tag))
+            .collect()
+    }
+
+    /// Takes the prompt with `tag` from where it waits, if it still does; the next one waiting follows where its turn had come.
+    fn unqueue(&mut self, tag: u64, now: Instant) -> bool {
+        if self.settling.as_ref().is_some_and(|(n, _)| n.0.tag == tag) {
+            self.settling = self.rich.finish(now).map(|next| (next, now + TURN_SETTLE));
+            return true;
+        }
+        self.rich.unqueue(tag, now)
+    }
+
+    /// Whether the prompt with `tag` is the next one: it settles or is due.
+    fn has_its_turn(&self, tag: u64) -> bool {
+        let settling = self.settling.as_ref().map(|(next, _)| next);
+        let mut next = settling.into_iter().chain(&self.rich.due);
+        next.any(|n| n.0.tag == tag)
+    }
+
+    /// The cancel that was to throw `waiting` away is over: what of them waits still may go again.
+    fn drop_over(&mut self, waiting: &[u64]) {
+        for tag in waiting {
+            if let Some(n) = self.dropping.get_mut(tag) {
+                *n -= 1;
+                if *n == 0 {
+                    self.dropping.remove(tag);
+                }
+            }
+        }
     }
 
     /// [`RichState::forget`] for this entry, and the prompt held for its settle (P2-16, [`TURN_SETTLE`]) with it: none of them goes to a
@@ -2109,6 +2138,9 @@ struct AdapterEntry {
     /// P2-16: the queued prompt that became due when a turn ended, held until [`TURN_SETTLE`] has passed, so a report the agent sent in
     /// the same burst as the turn's end (the mode it switched to) is judged first even when it is read by a later tick.
     settling: Option<(Next, Instant)>,
+    /// t-17692: the waiting prompts a cancel that is out now throws away, by tag, each with how many such cancels name it. None of them goes
+    /// out meanwhile, also when the turn's end is read before the cancel's answer.
+    dropping: BTreeMap<u64, u32>,
 }
 
 /// P2-16: how long a queued prompt waits after the turn that frees it ends. An adapter writes a turn's end and a report of what it now

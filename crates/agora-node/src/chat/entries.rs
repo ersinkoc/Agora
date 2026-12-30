@@ -248,11 +248,19 @@ impl Transcript {
     /// prompt still queued is dropped as the queue that held it ended with that node. Followers (a window that already follows a
     /// resumed agent) get the entries. False when the transcript already gave ids.
     pub(super) fn seed(&mut self, seed: Seed, now_ms: u64) -> bool {
+        let filled = self.fill(seed, now_ms);
+        if filled {
+            self.drop_waiting(&BTreeSet::new(), now_ms);
+        }
+        filled
+    }
+
+    /// [`Self::seed`] with the queued prompts as they are, for a take-up: [`Self::restore`] settles them.
+    pub(super) fn fill(&mut self, seed: Seed, now_ms: u64) -> bool {
         if self.next_id > 0 || !self.entries.is_empty() {
             return false;
         }
         self.conversation = seed.conversation.or(self.conversation);
-        let kept = seed.kept;
         // Review of #1103 (N4): what the file says is held to the live path's shapes and bounds before it is kept.
         let entries: Vec<(ChatEntry, Side)> = seed
             .entries
@@ -326,6 +334,11 @@ impl Transcript {
                 e.permission_outcome = PermissionOutcome::Cancelled as i32;
             });
         }
+        true
+    }
+
+    /// The prompts of a seeded transcript that wait and are not `kept` go, each named by a notice, which takes a new id.
+    fn drop_waiting(&mut self, kept: &BTreeSet<u64>, now_ms: u64) {
         // The queue that held them ended with the earlier node: the person did not drop them, so their words stay (F519067). A task's
         // prompt, known by its first line (the earlier node's dispatches died with it), keeps none: nobody is offered to send it again.
         let queued: Vec<(u64, bool)> = self
@@ -350,16 +363,17 @@ impl Transcript {
         if !typed.is_empty() {
             self.drop_queued(&typed, now_ms, true);
         }
-        true
     }
 
     /// t-17018: settles the prompts an earlier node kept for this very run, once the transcript was seeded from a file whose highest id is
-    /// `high`. Returns those that wait still, in order, and the ids of the others.
+    /// `high`; `filled`: it was, just now, so what else waits in it is dropped. Returns those that wait still, in order, and the ids of the
+    /// others.
     pub(super) fn restore(
         &mut self,
         found: Found,
         settled: &Settled,
         high: u64,
+        filled: bool,
         now_ms: u64,
     ) -> (Vec<Prompt>, Vec<u64>) {
         let (mut waiting, mut done) = (Vec::new(), Vec::new());
@@ -389,6 +403,12 @@ impl Transcript {
         }
         let known = found.ended.iter().copied().max().unwrap_or(0);
         self.next_id = self.next_id.max(known.min(MAX_SEEDED_ID));
+        if filled {
+            // After the ids of all that was kept: a notice under one of them would read as that prompt's entry, and it would never go.
+            let kept = found.prompts.iter().map(|p| p.tag);
+            let kept = kept.chain(found.ended.iter().copied()).collect();
+            self.drop_waiting(&kept, now_ms);
+        }
         for p in found.prompts {
             let there = self.index(p.tag).and_then(|i| self.entries.get(i));
             // Not in the ring and not settled: a long turn's entries pushed it out while it waited. It waits on, as it would have.

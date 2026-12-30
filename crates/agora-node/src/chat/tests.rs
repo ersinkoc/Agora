@@ -1444,6 +1444,36 @@ mod board_tests {
         }
     }
 
+    /// t-17692: an earlier prompt that is not kept (the person threw it away) is said dropped, and that notice takes none of the ids of those
+    /// typed in the node's last second, which the conversation's file does not have: under the id of one that waits it was read as its entry,
+    /// and the prompt was never sent.
+    #[test]
+    fn a_take_ups_notice_takes_no_id_of_a_prompt_that_waits() {
+        for sent in [false, true] {
+            let (_dir, s) = store(&format!("kept-notice-{sent}"));
+            let a = AgentId::new("a");
+            let old = ChatBoard::saving(Arc::clone(&s));
+            old.push_user(&a, "hello".into(), 1);
+            let gone = old.push_queued(&a, "thrown away".into(), 2);
+            save(&old);
+            let [one, two] = ["one", "two"].map(|t| queue_kept(&old, &a, t));
+            if sent {
+                assert!(old.kept().unwrap().take_out(&a, &[one, two], true));
+            }
+            let new = ChatBoard::saving(Arc::clone(&s));
+            let waiting = new.take_up(&a, Some([7; 16]), 10);
+            let tags: Vec<_> = waiting.iter().map(|p| p.tag).collect();
+            assert_eq!(tags, if sent { vec![] } else { vec![one, two] });
+            let shown = new.snapshot(&a);
+            let queued = shown.iter().filter(|e| e.queued).map(|e| e.entry_id);
+            assert_eq!(queued.collect::<Vec<_>>(), tags);
+            let notice = shown.iter().find(|e| e.code == QUEUE_DROPPED).unwrap();
+            assert_eq!(notice.text, "thrown away");
+            assert_eq!(notice.params["entries"], gone.to_string());
+            assert!(notice.entry_id > two, "{shown:?}");
+        }
+    }
+
     /// A prompt that waited through a turn longer than the ring: no entry of it is shown any more, and it is sent all the same.
     #[test]
     fn a_take_up_gives_back_a_prompt_whose_entry_left_the_ring_during_a_long_turn() {
@@ -1962,7 +1992,6 @@ mod board_tests {
         thought.output = "o".repeat(100_000);
         let seed = Seed {
             removed: Default::default(),
-            kept: Default::default(),
             conversation: None,
             entries: vec![
                 (bad_role, Side::default()),
@@ -2095,7 +2124,6 @@ mod board_tests {
         many.extend((0..7).map(|n| image(n * 16, "image/gif")));
         let seed = Seed {
             removed: Default::default(),
-            kept: Default::default(),
             conversation: None,
             entries: vec![
                 (e(1, ChatRole::User, ChatKind::Text, many), Side::default()),
