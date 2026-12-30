@@ -710,7 +710,20 @@ impl Dispatches {
             .into_iter()
             .map(|(a, t)| {
                 let (r, interval) = ready(&a);
-                (a, t, r, interval)
+                let shared = if r {
+                    self.st()
+                        .held
+                        .get(&a)
+                        .filter(|s| s.token == t)
+                        .and_then(|s| s.held.as_ref())
+                        .map(|h| &h.given)
+                        .filter(|g| g.shared)
+                        .cloned()
+                } else {
+                    None
+                };
+                let cleared = shared.as_ref().is_none_or(|g| self.kept.before_send(g));
+                (a, t, r && cleared, interval)
             })
             .collect();
         let due: Vec<Held> = {

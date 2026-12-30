@@ -640,3 +640,47 @@ fn a_review_that_waits_comes_before_a_new_card_of_another_slot() {
     );
     s.end();
 }
+
+/// t-17357: one machine restarted with its prompt still waiting. Only that card goes out again.
+#[test]
+fn not_delivered_retries_only_the_card_that_lost_its_prompt() {
+    let mut s = many("lost-prompt", 2, HELD, &[THREE[0], THREE[2]], &[], None);
+    for title in ["First", "Second"] {
+        s.add(title, v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    let hands = s.hands();
+    let task = &hands["n2/d2"][0];
+    let other = &hands["n1/d1"][0];
+    let other_claim = claim_of(&s, other);
+    let lost = v::DispatchFailureReason::NotDelivered;
+    for attempt in 1..=4 {
+        let claim = claim_of(&s, task);
+        assert!(done(&given_back_untyped(&s, task, claim, lost)));
+        assert!(!done(&given_back_untyped(&s, task, claim, lost)));
+        if attempt == 2 {
+            again(&mut s, None);
+        }
+        if attempt <= 3 {
+            s.settle();
+            assert_eq!(s.hands(), hands, "attempt {attempt}");
+            assert!(claim_of(&s, task) > claim);
+        } else {
+            let mut notices = Vec::new();
+            for at in 2..6 {
+                s.drive(at * 1_000);
+                notices.extend(posts(&mut s));
+            }
+            assert_eq!(why_given_back(&s, task), "blocked");
+            assert!(
+                notices
+                    .iter()
+                    .any(|(_, who, body)| who == "lead" && body.contains(task)),
+                "{notices:?}"
+            );
+        }
+        assert_eq!(claim_of(&s, other), other_claim);
+    }
+    s.end();
+}

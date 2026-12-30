@@ -58,7 +58,13 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
     let (project, ca_pem, addr) = (ground.project.as_str(), ground.ca.0.clone(), ground.addr);
     let ca_pair = ground.ca.clone();
     let db = home.join("hub.db");
-    let mut served = serve(&db, &ca_pair, addr);
+    // The node flushes pending releases on a link with board history, including on the first link after a restart.
+    let mut capabilities = FLOW_CAPABILITIES.to_vec();
+    capabilities.extend([
+        agora_protocol::handshake::BOARD_HISTORY_V1,
+        agora_protocol::handshake::TASK_NOT_DELIVERED_V1,
+    ]);
+    let mut served = serve_with(&db, &ca_pair, addr, &capabilities);
     ground.register_owner(&served);
     let machine = |name: &str, policy: &str| ground.machine(&served, name, policy);
     let owner = &ground.owner;
@@ -178,6 +184,18 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
     };
     statement.signature = owner.sign(&agora_protocol::flow::message_of(&statement));
     let sha = statement.flow_sha256.clone();
+    // t-17357: keep the terminal in its settling interval until beta restarts. The first dispatch takes the real hold slot,
+    // with its claim and receipt on disk, but cannot type. A fresh node has no such interval.
+    if agora_platform::HOLDER_BUILT {
+        let d = beta.node.mesh.dispatches();
+        let id = agora_core::AgentId::new(beta.agent.clone());
+        let later = Instant::now() + Duration::from_secs(120);
+        let token = d.reserve(&id, later).unwrap();
+        assert!(matches!(
+            d.decide(&id, token, agora_core::AgentState::Idle, false, later),
+            Some(agora_node::task_dispatch::Slot::PasteNow)
+        ));
+    }
     let enabled = served.command(
         addr,
         &ca_pem,
@@ -207,6 +225,41 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
     let waits = |task: &str| {
         std::fs::read_to_string(&untyped).is_ok_and(|s| s.contains(&format!("\"{task}\"")))
     };
+    if agora_platform::HOLDER_BUILT {
+        wait("beta holds the first prompt", || {
+            waits(&first) && served.dispatched(&first) == 1
+        });
+        drop(tools);
+        beta = beta.restart();
+        tools = Tools::open(
+            &beta
+                .node
+                .mesh
+                .socket_path(&agora_core::AgentId::new(beta.agent.clone())),
+        );
+        wait(
+            "the first card given again after beta lost the prompt",
+            || served.dispatched(&first) == 2,
+        );
+        assert_eq!(served.claims(&first), [b_key.clone(), b_key.clone()]);
+        let events = served.events();
+        assert!(events.iter().any(|e| matches!(&e.body,
+            Some(v1::event::Body::TaskHistoryRecorded(h)) if h.task_id == first
+                && h.entry.as_ref().is_some_and(|entry| entry.reason() == v1::DispatchFailureReason::NotDelivered))));
+        let queued: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.body {
+                Some(v1::event::Body::TaskDispatched(d)) if d.task_id == first => Some(d.queued),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            queued,
+            [true, false],
+            "only the second prompt could be typed"
+        );
+    }
+    let first_with_retry = if agora_platform::HOLDER_BUILT { 3 } else { 2 };
     wait("the first prompt typed", || !waits(&first));
 
     // 2. The first report fails the check. The same card is reopened and given to beta over the normal node-to-hub link. Beta's node
@@ -218,8 +271,8 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
     assert_ne!(done["isError"], true, "{done}");
     // Beta's node starts again; the developer's run goes on in the holder, so the next check is of a run this node did not start.
     if agora_platform::HOLDER_BUILT {
-        wait("the first card given a second time", || {
-            served.dispatched(&first) == 2
+        wait("the retry after the failed check typed in full", || {
+            served.dispatched(&first) == first_with_retry && !waits(&first)
         });
         drop(tools);
         beta = beta.restart();
@@ -231,7 +284,7 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
         );
     }
     wait("the failed check gives the first card back to beta", || {
-        served.dispatched(&first) == 2
+        served.dispatched(&first) == first_with_retry
             && served
                 .card("First")
                 .is_some_and(|t| !t.done && t.claimed_by_agent_id == b_key)
@@ -293,7 +346,7 @@ fn a_shared_projects_flow_gives_checks_restarts_and_stops_over_real_links() {
     // 3. The hub restarts while its give of the second card waits on beta.
     wait("the second card's give on beta", || hits() == "claim\n");
     served.end();
-    served = serve(&db, &ca_pair, addr);
+    served = serve_with(&db, &ca_pair, addr, &capabilities);
     wait("the second card given again and claimed", || {
         hits() == "claim\nclaim\n"
             && served

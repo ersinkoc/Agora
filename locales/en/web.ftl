@@ -5323,6 +5323,7 @@ board-task-history-leader-changed = Open again · leader changed
 board-task-history-flow-stopped = Open again · flow stopped
 board-task-history-expired = Open again · assignment expired
 board-task-history-refused = Open again · assignment refused
+board-task-history-not-delivered = Agora restarted before the agent was told
 board-task-history-checkpoint = Checkpoint written
 board-task-history-transferred = Handed on at its checkpoint
 board-task-history-staged = Moved between Backlog and To do

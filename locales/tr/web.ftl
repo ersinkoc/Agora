@@ -5021,6 +5021,7 @@ board-task-history-leader-changed = Yeniden açık · lider değişti
 board-task-history-flow-stopped = Yeniden açık · akış durduruldu
 board-task-history-expired = Yeniden açık · atamanın süresi doldu
 board-task-history-refused = Yeniden açık · atama reddedildi
+board-task-history-not-delivered = Ajana haber verilmeden önce Agora yeniden başladı
 board-task-history-checkpoint = Ara kayıt yazıldı
 board-task-history-transferred = Ara kaydında devredildi
 board-task-history-staged = Bekleyen ile Sıradaki arasında taşındı

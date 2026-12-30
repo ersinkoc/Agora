@@ -331,6 +331,13 @@ note.
   card stays in To do when that way gives or moves it. When it does neither (a message only) and the flow was stopped meanwhile, the flow
   enabled again lets go of the card without that message. A flow that takes from the Blocked column has no such mark, so the card is read as
   given back, as above.
+- **A restart before the prompt reaches the agent** (ADR-0169 Amendment I, t-17357). When a node starts with a prompt still in its
+  queue, it gives the card back at the original claim. On a shared board the hub records the reason in the card's history. If the
+  flow still holds that claim, it opens the card and puts the run back at the give in one commit. The same note and check output
+  go with it. The flow chooses an available agent as usual, including for a review. A stop still stands.
+  Each card gets up to three such retries in one run. Enabling the same flow again with the card still in hand keeps the count.
+  A new run starts at zero. The fourth loss follows the usual `given_back` path. A refusal or a task an agent releases gets no such retry.
+  A node or hub without `task.not_delivered.v1` keeps the previous behavior on a shared board.
 - **A shared give its machine no longer allows** (t-16033) is not read that way, because the machine says so with the give-back
   (`dispatch_failure_reason` `FLOW_STOPPED`: its policy, the agent acting without asking, or the statement's device). While the flow is
   still in force, the hub writes one commit in which the card is open and the run stands at that give again, paused (refused), and tells the

@@ -544,6 +544,7 @@ it('shows only a known return reason on a failed assignment or take-back', async
     detail: '',
     history: [
       { kind: failed, reason: changed },
+      { kind: failed, reason: agora.v1.DispatchFailureReason.DISPATCH_FAILURE_REASON_NOT_DELIVERED },
       { kind: K.TASK_HISTORY_KIND_TAKEN_BACK, reason: changed },
       { kind: failed },
       { kind: failed, reason: 99 as agora.v1.DispatchFailureReason },
@@ -554,7 +555,7 @@ it('shows only a known return reason on a failed assignment or take-back', async
   await click('Details for Task t-1');
   const labels = Array.from(document.querySelectorAll('[data-board-task-dialog] ol li strong'), el => el.textContent);
   expect(labels).toEqual([
-    'Open again · leader changed', 'Open again · leader changed',
+    'Open again · leader changed', 'Agora restarted before the agent was told', 'Open again · leader changed',
     'Assignment failed', 'Assignment failed', 'Created',
   ]);
 });

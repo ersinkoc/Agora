@@ -3387,8 +3387,8 @@ fn a_refusal_that_comes_late_does_not_undo_what_the_flow_did_since() {
 /// never reached its agent.
 #[test]
 fn a_give_made_again_carries_the_same_note() {
-    use v::DispatchFailureReason::{Expired, FlowStopped, Refused};
-    for why in [Refused, Expired, FlowStopped] {
+    use v::DispatchFailureReason::{Expired, FlowStopped, NotDelivered, Refused};
+    for why in [Refused, Expired, FlowStopped, NotDelivered] {
         let rest = format!(
             "{HOLD}review\"\n\n[[steps]]\nid = \"review\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
              returned = {{ to = \"give\", max = 2, note = \"Once more, please.\" }}\n"
@@ -3441,7 +3441,7 @@ fn a_give_made_again_carries_the_same_note() {
 #[test]
 fn work_a_check_sent_back_is_given_again_when_its_prompt_never_arrived() {
     use agora_mesh::flow_drive::Checked;
-    use v::DispatchFailureReason::{Expired, FlowStopped, Refused};
+    use v::DispatchFailureReason::{Expired, FlowStopped, NotDelivered, Refused};
     let checked = CHECK.strip_prefix("tests\"\n\n").unwrap().replace(
         "if_false = \"take\"",
         "if_false = { to = \"fix\", max = 1, note = \"The check failed.\" }",
@@ -3453,6 +3453,8 @@ fn work_a_check_sent_back_is_given_again_when_its_prompt_never_arrived() {
     // t-16992: also when the hub starts again after the give, and so no longer holds what it gave.
     for (why, restart) in [
         (Refused, false),
+        (NotDelivered, false),
+        (NotDelivered, true),
         (Expired, false),
         (FlowStopped, false),
         (Expired, true),
@@ -4792,10 +4794,20 @@ fn a_failed_check_takes_back_the_report_nobody_decided() {
 /// agent reports anew; also when the hub started again meanwhile.
 #[test]
 fn the_card_keeps_the_failed_checks_output_until_the_next_report() {
+    failed_check_output(false);
+}
+
+#[test]
+fn not_delivered_keeps_the_note_and_output_when_work_went_back() {
+    failed_check_output(true);
+}
+
+fn failed_check_output(lost: bool) {
     let note = "The tests failed. Their output is below.";
     let edge = format!("if_false = {{ to = \"give\", max = 2, note = \"{note}\", tail = true }}");
     let back = format!("{HOLD}{CHECK}").replace("if_false = \"take\"", &edge);
-    let (mut s, task, id) = checking_on(Stand::new("output-stays", &back, D2, true));
+    let (mut s, task, id) =
+        checking_on(Stand::new(&format!("output-stays-{lost}"), &back, D2, true));
     let card = |s: &Stand| {
         let (kept, flow) = s.hub.boards.flow("p").unwrap();
         let (statement, _) = agora_protocol::flow::record_parts(&kept.statement).unwrap();
@@ -4817,6 +4829,26 @@ fn the_card_keeps_the_failed_checks_output_until_the_next_report() {
     assert_eq!(card(&s), shown, "the agent works");
     again(&mut s, None);
     assert_eq!(card(&s), shown, "after a restart");
+    if lost {
+        let claim = claim_of(&s, &task);
+        let seen = s.run().run.unwrap().seen;
+        assert!(done(&given_back_untyped(
+            &s,
+            &task,
+            claim,
+            v::DispatchFailureReason::NotDelivered
+        )));
+        let run = s.run();
+        assert_eq!(run.paused_why(), "");
+        let run = run.run.unwrap();
+        assert!(run.sent_back);
+        assert_eq!(run.seen, seen);
+        assert_eq!(card(&s), shown);
+        s.drive(6_000);
+        assert_eq!(s.claimed(), task);
+        assert_eq!(card(&s), shown);
+        s.now += 2_000;
+    }
     s.drive(6_000);
     report(&s, &task);
     s.drive(7_000);
@@ -4931,6 +4963,221 @@ fn a_machine_that_takes_no_work_back_from_review_is_named_to_the_leader() {
     }
     assert!(s.sent().0.is_empty(), "no second way back");
     assert_eq!(s.status(&task), TaskStatus::Review);
+    s.end();
+}
+
+#[test]
+fn not_delivered_retries_a_review_after_the_hub_also_restarted() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"mine\"\n\n\
+         [[steps]]\nid = \"mine\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n"
+    );
+    let mut s = Stand::new("lost-review", &rest, both, true);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    let (node, agent, card) = reviewer_given(&mut s, &task);
+    s.drive(20_000);
+    let claim = claim_of(&s, &card);
+    again(&mut s, None);
+    release_lost(&s, &node, &agent, &card, claim);
+    assert_eq!(s.run().run.unwrap().step, 3);
+    assert_eq!(s.run().review_task.as_ref(), Some(&card));
+    s.end();
+}
+
+#[test]
+fn not_delivered_never_revives_a_stopped_card_or_flow() {
+    for whole in [true, false] {
+        let (mut s, task) = waits_on_its_machine(&format!("stopped-lost-{whole}"));
+        let claim = claim_of(&s, &task);
+        let sha = s.run().sha256;
+        let command = v::CommandRequest {
+            command: Some(Cmd::FlowStop(v::FlowStop {
+                project_id: "p".into(),
+                flow_sha256: sha.to_vec(),
+                task_id: if whole { String::new() } else { task.clone() },
+            })),
+            ..Default::default()
+        };
+        s.hub
+            .shared_flow_command(&command, "owner", s.now)
+            .unwrap()
+            .unwrap();
+        let _ = given_back_untyped(&s, &task, claim, v::DispatchFailureReason::NotDelivered);
+        assert_ne!(s.status(&task), TaskStatus::Claimed);
+        again(&mut s, None);
+        for at in 4..10 {
+            s.drive(at * 1_000);
+            assert!(s.sent().0.is_empty());
+        }
+        s.end();
+    }
+}
+
+#[test]
+fn not_delivered_requires_the_original_claim_and_does_not_count_a_replay() {
+    let (mut s, task) = waits_on_its_machine("lost-stale");
+    let claim = claim_of(&s, &task);
+    let lost = v::DispatchFailureReason::NotDelivered;
+    let before = s.run();
+    assert!(!done(&given_back_untyped(&s, &task, claim + 1, lost)));
+    assert_eq!(s.run(), before);
+    assert!(done(&given_back_untyped(&s, &task, claim, lost)));
+    s.drive(2_000);
+    assert_eq!(s.claimed(), task);
+    assert!(!done(&given_back_untyped(&s, &task, claim, lost)));
+    assert_eq!(s.status(&task), TaskStatus::Claimed);
+    s.drive(3_000);
+    assert!(s.sent().0.is_empty());
+    assert_eq!(
+        s.hub
+            .lock()
+            .task_history
+            .for_task("p", &task)
+            .filter(|e| e.reason() == lost)
+            .count(),
+        1
+    );
+    s.end();
+}
+
+#[test]
+fn not_delivered_uses_a_free_agent_now() {
+    let both = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new("lost-busy", &format!("{HOLD}take\"\n"), both, false);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    let holder = s.run().given_agent.unwrap();
+    let (node, agent) = holder.split_once('/').unwrap();
+    s.hub.lock().view.apply(&Event {
+        producer_id: node.into(),
+        seq: 90,
+        at_ms: s.now + 1_100,
+        body: Some(Body::AgentStateChanged(v::AgentStateChanged {
+            agent_id: agent.into(),
+            state: v::AgentState::Working as i32,
+            reported: true,
+        })),
+    });
+    let claim = claim_of(&s, &task);
+    release_lost(&s, node, agent, &task, claim);
+    s.drive(2_000);
+    assert_eq!(s.claimed(), task);
+    assert_ne!(s.run().given_agent.as_deref(), Some(holder.as_str()));
+    s.end();
+}
+
+fn release_lost(s: &Stand, node: &str, agent: &str, task: &str, claim: u64) {
+    let release = v::BoardCall {
+        from_agent: agent.into(),
+        project_id: "p".into(),
+        tool: "task_dispatch_release".into(),
+        arguments_json: format!(r#"{{"task_id":"{task}","claim_revision":"{claim}"}}"#),
+        dispatch_failure_reason: v::DispatchFailureReason::NotDelivered as i32,
+        ..Default::default()
+    };
+    assert!(done(&s.hub.board_call(node, &release, s.now + 1_500)));
+}
+
+#[test]
+fn not_delivered_cannot_rewind_an_expired_or_spent_run() {
+    for case in ["expired", "at-end", "spent"] {
+        let (mut s, task) = waits_on_its_machine(&format!("no-retry-{case}"));
+        let claim = claim_of(&s, &task);
+        if case == "spent" {
+            let mut f = s.hub.boards.runs_by("p", &s.run().sha256).unwrap();
+            f.runs.move_to(FlowState::BudgetSpent);
+            s.hub.boards.set_runs("p", f);
+        } else {
+            s.now = end_of(&s);
+            if case == "expired" {
+                s.drive(0);
+                assert_eq!(s.run().state, FlowState::Expired);
+            }
+        }
+        let before = s.run();
+        assert!(done(&given_back_untyped(
+            &s,
+            &task,
+            claim,
+            v::DispatchFailureReason::NotDelivered
+        )));
+        assert_eq!(s.run(), before, "{case}");
+        for at in 2..6 {
+            s.drive(at * 1000);
+        }
+        assert!(s.sent().0.is_empty(), "{case}");
+        assert_eq!(s.status(&task), TaskStatus::Open);
+        s.end();
+    }
+}
+
+fn waiting_review(tag: &str, review_on: bool) -> (Stand, String, String, String, String) {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n[[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    let mut s = Stand::new(tag, &rest, both, review_on);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    s.drive(1_000);
+    let (node, agent, card) = reviewer_given(&mut s, &task);
+    s.drive(20_000);
+    (s, task, node, agent, card)
+}
+
+#[test]
+fn not_delivered_respects_a_decision_on_the_work_under_a_review() {
+    for decision in [v::TaskReviewDecision::Accept, v::TaskReviewDecision::Return] {
+        for ran in [false, true] {
+            let (mut s, task, node, agent, card) =
+                waiting_review(&format!("lost-review-{decision:?}-{ran}"), true);
+            let claim = claim_of(&s, &card);
+            review(&s, &task, decision);
+            if ran {
+                s.drive(21_000);
+            }
+            let before = s.run();
+            release_lost(&s, &node, &agent, &card, claim);
+            assert_eq!(s.run(), before, "{decision:?} ran={ran}");
+            for at in 22..26 {
+                s.drive(at * 1000);
+            }
+            assert!(s.sent().0.is_empty());
+            assert!(s.run().review_task.is_none());
+            assert!(
+                s.hub
+                    .boards
+                    .board_task("p", &card)
+                    .unwrap()
+                    .fields
+                    .unwrap()
+                    .archived
+            );
+            s.end();
+        }
+    }
+}
+
+#[test]
+fn not_delivered_retries_a_review_of_reported_work_with_review_off() {
+    let (mut s, task, node, agent, card) = waiting_review("lost-review-off", false);
+    assert_eq!(s.status(&task), TaskStatus::Done);
+    let claim = claim_of(&s, &card);
+    again(&mut s, None);
+    release_lost(&s, &node, &agent, &card, claim);
+    assert_eq!(s.run().run.unwrap().step, 3);
+    assert_eq!(s.run().review_task.as_ref(), Some(&card));
     s.end();
 }
 

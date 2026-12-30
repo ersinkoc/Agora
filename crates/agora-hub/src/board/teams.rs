@@ -104,11 +104,40 @@ pub(crate) type HubFlows = std::collections::BTreeMap<[u8; 32], HubRuns>;
 /// ADR-0169 Amendment G (t-15782): a shared flow with every card it has in hand, as the board keeps it. A [`HubFlow`] is one card of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HubRuns {
+    /// Only for cards still in hand. Beside the strict runtime so older readers keep that runtime.
+    pub(crate) deliveries: std::collections::BTreeMap<String, Delivery>,
     pub(crate) runs: FlowRuns,
     pub(crate) by: String,
 }
 
+/// ADR-0169 I: the claim made by a give, and how to stand there again. No prompt or note content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Delivery {
+    pub(crate) claim: u64,
+    pub(crate) step: usize,
+    pub(crate) text: bool,
+    pub(crate) tail: bool,
+    pub(crate) again: u8,
+}
+
+impl Delivery {
+    fn read(value: &Value) -> Option<Self> {
+        Some(Self {
+            claim: value["claim"].as_u64()?,
+            step: value["step"].as_u64()?.try_into().ok()?,
+            text: value["text"].as_bool()?,
+            tail: value["tail"].as_bool()?,
+            again: value["again"].as_u64()?.try_into().ok()?,
+        })
+    }
+}
+
 impl HubRuns {
+    fn retain_held(&mut self) {
+        self.deliveries
+            .retain(|task, _| self.runs.held().any(|id| id == task));
+    }
+
     /// The runtime of the oldest card in hand, or the one without a card.
     fn oldest(&self) -> HubFlow {
         HubFlow {
@@ -121,6 +150,7 @@ impl HubRuns {
 impl From<HubFlow> for HubRuns {
     fn from(flow: HubFlow) -> Self {
         Self {
+            deliveries: Default::default(),
             runs: flow.run.into(),
             by: flow.by,
         }
@@ -192,6 +222,11 @@ fn run_json(sha256: [u8; 32], flow: Option<&HubRuns>) -> Value {
                     entry
                 })
                 .collect();
+        }
+        for (task, d) in &f.deliveries {
+            stored["deliveries"][task] = json!({
+                "claim": d.claim, "step": d.step, "text": d.text, "tail": d.tail, "again": d.again
+            });
         }
         stored["by"] = json!(f.by);
     }
@@ -332,7 +367,18 @@ fn run_of(flow: &Value, sha256: [u8; 32]) -> HubRuns {
             crate::log_line!("board.load: a flow's cards could not be read; the flow is stopped");
             fresh(FlowState::Stopped).into()
         });
-    HubRuns { runs, by }
+    let deliveries = runs
+        .held()
+        .filter_map(|task| {
+            let d = Delivery::read(flow.get("deliveries")?.get(task)?)?;
+            Some((task.clone(), d))
+        })
+        .collect();
+    HubRuns {
+        runs,
+        by,
+        deliveries,
+    }
 }
 
 /// The owner's signed grant as the protocol carries it, read from the statement the team keeps (`None` if it does not decode).
@@ -763,7 +809,8 @@ impl super::Boards {
 
     /// Sets what one of `project`'s flows has done, with every card it has in hand: a flow enabled, stopped, or put right at its load. A step
     /// of one card is [`Self::step_flow`]'s.
-    pub(crate) fn set_runs(&self, project: &str, flow: HubRuns) {
+    pub(crate) fn set_runs(&self, project: &str, mut flow: HubRuns) {
+        flow.retain_held();
         let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
         flows
             .entry(project.to_owned())
@@ -779,6 +826,17 @@ impl super::Boards {
         before: &FlowRuntime,
         after: &FlowRuntime,
     ) -> bool {
+        self.step_with_delivery(project, before, after, |_| {})
+    }
+
+    /// The delivery record and the step succeed or fail together under the same lock.
+    pub(crate) fn step_with_delivery(
+        &self,
+        project: &str,
+        before: &FlowRuntime,
+        after: &FlowRuntime,
+        update: impl FnOnce(&mut HubRuns),
+    ) -> bool {
         let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
         let kept = flows
             .get_mut(project)
@@ -789,6 +847,10 @@ impl super::Boards {
         match kept.runs.step(before, after) {
             Ok(next) => {
                 kept.runs = next;
+                update(kept);
+                if before.task != after.task || before.review_task != after.review_task {
+                    kept.retain_held();
+                }
                 true
             }
             Err(why) => {
@@ -859,6 +921,7 @@ impl super::Boards {
         let flow = self
             .runs_locked(project, &kept.sha256)
             .unwrap_or_else(|| HubRuns {
+                deliveries: Default::default(),
                 runs: FlowRuns::from(FlowRuntime {
                     state: FlowState::Stopped,
                     ..FlowRuntime::enabled(kept.sha256)
@@ -947,7 +1010,7 @@ impl super::Boards {
         self.runs_of(project)
             .into_iter()
             .flat_map(|(kept, flow)| {
-                let HubRuns { runs, by } = flow;
+                let HubRuns { runs, by, .. } = flow;
                 runs.rows().into_iter().map(move |run| {
                     let by = by.clone();
                     (kept.clone(), HubFlow { run, by })
@@ -1287,7 +1350,15 @@ mod tests {
             let runs = FlowRuns::of_cards(cards[0].clone(), &cards[1..]).unwrap();
             let by = "owner".into();
             let mut t = team_json(&with_flow, None).unwrap();
-            t["flow"] = super::flow_json(&with_flow, Some(&HubRuns { runs, by })).unwrap();
+            t["flow"] = super::flow_json(
+                &with_flow,
+                Some(&HubRuns {
+                    runs,
+                    by,
+                    deliveries: Default::default(),
+                }),
+            )
+            .unwrap();
             t
         };
         let read = |t: &Value| {
@@ -1304,6 +1375,13 @@ mod tests {
             assert_eq!(read(&stored).rows(), cards);
         }
         let two = store(&[card(1), card(2)]);
+        // t-17357: an older reader ignores delivery receipts beside the runs, even with multiple cards.
+        let mut with_receipts = two.clone();
+        with_receipts["flow"]["deliveries"] = json!({
+            "t-1": {"claim": 1, "step": 0, "text": true, "tail": false, "again": 2},
+            "t-102": {"claim": 9, "step": 1, "text": false, "tail": false, "again": 1}
+        });
+        assert_eq!(read(&with_receipts).rows(), read(&two).rows());
         for others in [
             json!("t-2"),
             json!([{ "card": { "task": "t-0" } }]),

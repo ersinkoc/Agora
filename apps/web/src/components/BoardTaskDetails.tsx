@@ -295,6 +295,7 @@ function historyLabel(kind: number, reason: number): string {
       case R.DISPATCH_FAILURE_REASON_FLOW_STOPPED: return t('board-task-history-flow-stopped');
       case R.DISPATCH_FAILURE_REASON_EXPIRED: return t('board-task-history-expired');
       case R.DISPATCH_FAILURE_REASON_REFUSED: return t('board-task-history-refused');
+      case R.DISPATCH_FAILURE_REASON_NOT_DELIVERED: return t('board-task-history-not-delivered');
     }
   }
   return t(`board-task-history-${name}`);

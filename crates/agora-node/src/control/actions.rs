@@ -302,7 +302,7 @@ pub(super) fn task_dispatch_claiming(
                                 given: given.clone(),
                             };
                             // t-15701: until its Enter is written, which a program that does not read can put off.
-                            dispatches.kept.waits(&given, run);
+                            dispatches.kept.unmarked(&given, run);
                             let (mesh, paste) = (Arc::clone(mesh), dispatches.paste());
                             // A full line takes nothing: refused as `agent.queue_full`, and the task given back below.
                             c.then(held.prompt.len(), move |c| {
@@ -347,7 +347,7 @@ pub(super) fn task_dispatch_claiming(
             }
             drop(sup);
             if waits {
-                dispatches.kept.waits(&given, run);
+                dispatches.kept.unmarked(&given, run);
             } else {
                 dispatches.kept.settled(&given);
             }

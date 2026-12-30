@@ -1927,6 +1927,19 @@ fn flow_many_capability(mesh: bool) -> Option<&'static str> {
     mesh.then_some(agora_protocol::handshake::FLOW_MANY_V1)
 }
 
+/// Adapt only the outgoing copy. A retry on a new link uses that link's agreement.
+fn dispatch_reason_for_link(call: &mut agora_protocol::v1::BoardCall, agreed: &[String]) {
+    use agora_protocol::v1::DispatchFailureReason::{NotDelivered, Unspecified};
+    if call.tool == "task_dispatch_release"
+        && call.dispatch_failure_reason() == NotDelivered
+        && !agreed
+            .iter()
+            .any(|c| c == agora_protocol::handshake::TASK_NOT_DELIVERED_V1)
+    {
+        call.dispatch_failure_reason = Unspecified as i32;
+    }
+}
+
 /// Refuse commands before local dispatch on a link that did not agree their capability.
 fn command_not_agreed(req: &CommandRequest, agreed: &[String]) -> Option<CommandResponse> {
     use command_request::Command;
@@ -2142,6 +2155,7 @@ where
         capabilities.push(agora_protocol::handshake::REMOTE_PROXY_V1);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
+        capabilities.push(agora_protocol::handshake::TASK_NOT_DELIVERED_V1);
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
         capabilities.push(agora_protocol::handshake::BOARD_EDIT_V1);
         capabilities.push(agora_protocol::handshake::BOARD_HISTORY_V1);
@@ -2646,6 +2660,7 @@ where
                 }
                 let (from_agent, to, body, refs, mut raw, done) = job.take();
                 if let Some((command_request::Command::BoardCall(call), _)) = &mut raw {
+                    dispatch_reason_for_link(call, &welcome.capabilities);
                     if call.tool == agora_mesh::mcp::TASK_RELEASE_TOOL {
                         let args = serde_json::from_str::<serde_json::Value>(&call.arguments_json).unwrap_or_default();
                         let task_id = args["task_id"].as_str().unwrap_or_default();
@@ -5586,6 +5601,28 @@ pub fn enroll(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    #[test]
+    fn not_delivered_is_only_sent_on_an_agreed_link() {
+        use agora_protocol::v1::DispatchFailureReason::{NotDelivered, Refused, Unspecified};
+        let call = agora_protocol::v1::BoardCall {
+            tool: "task_dispatch_release".into(),
+            dispatch_failure_reason: NotDelivered as i32,
+            ..Default::default()
+        };
+        let mut old = call.clone();
+        super::dispatch_reason_for_link(&mut old, &[]);
+        assert_eq!(old.dispatch_failure_reason(), Unspecified);
+        old.dispatch_failure_reason = Refused as i32;
+        super::dispatch_reason_for_link(&mut old, &[]);
+        assert_eq!(old.dispatch_failure_reason(), Refused);
+        let mut new = call.clone();
+        super::dispatch_reason_for_link(
+            &mut new,
+            &[agora_protocol::handshake::TASK_NOT_DELIVERED_V1.into()],
+        );
+        assert_eq!(new, call);
+    }
+
     use super::*;
 
     #[test]

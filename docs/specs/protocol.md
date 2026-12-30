@@ -2574,7 +2574,13 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   task back at that very claim, unless the agent runs another run by then; so does a give-back that a full disk or an unreachable hub kept
   from its board (one whose card or agent the hub does not find is given up after five such answers over ten minutes). On the machine's
   own board a flow's run stands at that give again in the same commit, so the flow gives the card once more by itself (its history says
-  `not_delivered`), at most three times for a card in one run; after that, and always on a shared board, the card counts as given back.
+  `not_delivered`), at most three times for a card in one run. After that the card counts as given back.
+  On a shared board a node that starts with a prompt still queued sends `DISPATCH_FAILURE_REASON_NOT_DELIVERED` with the release
+  only when the current link agreed on `task.not_delivered.v1`. The hub retries at the flow's own claim up to three times per card
+  in that run (ADR-0169 Amendment I). A release already waiting for the hub keeps its original reason.
+  Only a shared prompt waiting in a queue has `queued: true`. Before a held terminal paste starts, the node clears that mark
+  durably. A prompt going straight to a terminal, an interrupted paste and an older row without the mark have no such proof.
+  The node releases those claims without the new reason, even if it ended just before the first byte was typed.
   The project's leader gets one line in its inbox about a card of the machine's own board that no flow gave. When the file cannot be read
   or written the log says so and gives go on. When a row cannot be taken off, the whole file is removed: a start before the next change
   finds none of the others either, and that change writes them anew. An older node ignores the file and leaves it: after a time on an

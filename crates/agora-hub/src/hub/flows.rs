@@ -1179,11 +1179,11 @@ impl Hub {
                 o.sha256 == kept.sha256
                     && agora_protocol::flow::same_flow(&o.statement, &kept.statement)
             })
-            .map(|(o, f)| (o, f.runs.clone()));
+            .map(|(o, f)| (o, f.runs.clone(), f.deliveries.clone()));
         let mut unconfirmed = Vec::new();
-        if let Some((o, runs)) = same
+        if let Some((o, runs, _)) = same
             .as_mut()
-            .filter(|(o, _)| pins_of(&o.statement) != pins_of(&kept.statement))
+            .filter(|(o, _, _)| pins_of(&o.statement) != pins_of(&kept.statement))
         {
             let before = stored_statement(&o.statement);
             let goes_on = |rt: &FlowRuntime| {
@@ -1207,11 +1207,14 @@ impl Hub {
                 }
             });
         }
-        let mut runs = FlowRuns::enabled_again(kept.sha256, same.as_ref().map(|(_, runs)| runs));
+        let mut runs = FlowRuns::enabled_again(kept.sha256, same.as_ref().map(|(_, runs, _)| runs));
         runs.each_run(|rt| self.boards.give_again(project, &flow, rt));
         self.boards.set_runs(
             project,
             HubRuns {
+                deliveries: same
+                    .map(|(_, _, deliveries)| deliveries)
+                    .unwrap_or_default(),
                 runs,
                 by: user.to_string(),
             },
@@ -3863,7 +3866,7 @@ impl Hub {
     /// - `Refused` (t-16122: the agent could not take the prompt, its queue full): not paused. The give's answer says whether it goes to
     ///   another agent, or to this one later ([`Self::untyped_give_waits`]).
     ///
-    /// A review comes back this way only when refused: a reviewer that left it is followed by the next one (t-15675).
+    /// A review comes back this way only when refused or never delivered: a reviewer that left it is followed by the next one (t-15675).
     /// Returns the flow whose run it was, and whether it was paused.
     pub(super) fn put_at_untyped_give(
         &self,
@@ -3871,11 +3874,13 @@ impl Hub {
         task: &str,
         agent: &str,
         why: v1::DispatchFailureReason,
+        revision: u64,
         now_ms: u64,
     ) -> Option<([u8; 32], bool)> {
-        use v1::DispatchFailureReason::{FlowStopped, Refused};
+        use v1::DispatchFailureReason::{FlowStopped, NotDelivered, Refused};
         let (kept, mut flow) = self.boards.flows(project).into_iter().find(|(_, flow)| {
-            let review = why == Refused && flow.run.review_task.as_deref() == Some(task);
+            let review = matches!(why, Refused | NotDelivered)
+                && flow.run.review_task.as_deref() == Some(task);
             flow.run.state == FlowState::Enabled
                 && (flow.run.task.as_deref() == Some(task) || review)
                 && flow.run.given_agent.as_deref() == Some(agent)
@@ -3883,6 +3888,48 @@ impl Hub {
         let before = flow.run.clone();
         let read = self.flow_read(project, &kept)?;
         flow.run.run.as_ref().filter(|r| r.paused.is_none())?;
+        if why == NotDelivered {
+            let mut d = *self
+                .boards
+                .runs_by(project, &kept.sha256)?
+                .deliveries
+                .get(task)?;
+            let run = flow.run.run.as_mut()?;
+            let review = run.given_to == agora_core::flow_run::Holder::Review;
+            // The owner's decision or the deadline may precede the next pass of the runner.
+            if now_ms >= kept.expires_at_ms {
+                return None;
+            }
+            if review {
+                let work = self
+                    .boards
+                    .board_task(project, before.task.as_deref()?)
+                    .ok()?;
+                use agora_mesh::broker::TaskStatus::{Done, Review};
+                // On a board without Review the reported work is done and still its agent's; what the person marks done is nobody's.
+                let reported = work.status == Review || work.status == Done && work.owner.is_some();
+                let decided = work
+                    .review
+                    .is_some_and(|r| r.metadata.state() != v1::TaskReviewState::Pending);
+                if !reported || decided || work.fields.is_some_and(|f| f.archived) {
+                    return None;
+                }
+            }
+            if d.claim != revision
+                || d.again >= 3
+                || review != (before.review_task.as_deref() == Some(task))
+                || !run.undelivered(&read.flow, d.step, d.text, d.tail)
+            {
+                return None;
+            }
+            d.again += 1;
+            return self
+                .boards
+                .step_with_delivery(project, &before, &flow.run, |f| {
+                    f.deliveries.insert(task.to_owned(), d);
+                })
+                .then_some((kept.sha256, false));
+        }
         let gave = self.gave_from(project, agent, &flow.run);
         let run = flow.run.run.as_mut()?;
         match gave {
@@ -4172,7 +4219,31 @@ impl Hub {
             run.record_claim_revision(revision);
         }
         // The very run the give left from: the claim was let through on it ([`Self::flow_claim_holds`]), under the same lock.
-        if !self.boards.step_flow(project, &bound.before, &run) {
+        if !self
+            .boards
+            .step_with_delivery(project, &bound.before, &run, |f| {
+                let (Some(state), Some(claim)) = (&run.run, claim_revision) else {
+                    return;
+                };
+                let task = match state.given_to {
+                    agora_core::flow_run::Holder::Task => &run.task,
+                    agora_core::flow_run::Holder::Review => &run.review_task,
+                };
+                if let Some(task) = task {
+                    let again = f.deliveries.get(task).map_or(0, |d| d.again);
+                    f.deliveries.insert(
+                        task.clone(),
+                        crate::board::teams::Delivery {
+                            claim,
+                            step: state.step,
+                            again,
+                            text: bound.note.as_ref().is_some_and(|n| n.text.is_some()),
+                            tail: bound.note.as_ref().is_some_and(|n| n.tail.is_some()),
+                        },
+                    );
+                }
+            })
+        {
             return Vec::new();
         }
         let mut bodies = flow_step_bodies(project, &name, &flow.by, &bound.taken, now_ms);

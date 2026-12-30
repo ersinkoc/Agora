@@ -154,6 +154,7 @@ const boardEditing: BoardEditApi = {
         { kind: 20, actorUserId: 'Ada', actorAgentId: 'flow:bugs', text: 'give-developer · given · went back 2' },
         { kind: 20, actorUserId: 'Ada', actorAgentId: 'flow:bugs', text: 'check.the.previous.release.with.a.long.saved.step.identifier-123 · blocked · went back 2' },
         { kind: 20, actorUserId: 'Ada', actorAgentId: 'flow:bugs', text: 'future-step · future_word · went back 0' },
+        { kind: 13, reason: 5, assigneeAgentId: 'laptop/a2' },
       ] : []),
     ],
   }),

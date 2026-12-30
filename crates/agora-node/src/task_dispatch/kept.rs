@@ -7,8 +7,8 @@
 //! node killed in the tenth of a second between leaves that card claimed and not told. At the node's start each row left is given back at
 //! that very claim. A give-back its board could not take yet keeps a row too, until it is taken.
 //!
-//! The file holds no prompt. One that cannot be read or written stops neither the node nor a give: the log says so. An older node does not
-//! know the file and leaves it alone.
+//! The file holds no prompt. A held shared paste waits if its queue mark cannot be cleared durably:
+//! otherwise a restart could give the same work to a second agent after the first had begun.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -71,6 +71,9 @@ pub(crate) struct Row {
     /// The board could not take the give-back, whose reason this is (`DispatchFailureReason`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     back: Option<i32>,
+    /// Only while the prompt cannot have reached its agent. Missing on older rows and on immediate pastes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    queued: bool,
 }
 
 impl Row {
@@ -93,6 +96,7 @@ impl Row {
             flow: flow.and_then(|t| Some((t.project.clone(), hex(&t.flow?)))),
             step: None,
             back: None,
+            queued: false,
         })
     }
 
@@ -149,7 +153,11 @@ impl Row {
             }),
             leader,
         };
-        let reason = self.back.and_then(|r| r.try_into().ok());
+        let reason = if self.shared && self.waited() && self.queued {
+            Some(DispatchFailureReason::NotDelivered)
+        } else {
+            self.back.and_then(|r| r.try_into().ok())
+        };
         (given, reason.unwrap_or_default())
     }
 }
@@ -253,7 +261,17 @@ impl Kept {
 
     /// The prompt of `given`, claimed for the agent's run `run`, is about to wait for it.
     pub(crate) fn waits(&self, given: &Given, run: Option<[u8; 16]>) {
+        self.remember(given, run, true);
+    }
+
+    /// The prompt may leave immediately. A restart cannot prove that it never went out.
+    pub(crate) fn unmarked(&self, given: &Given, run: Option<[u8; 16]>) {
+        self.remember(given, run, false);
+    }
+
+    fn remember(&self, given: &Given, run: Option<[u8; 16]>, queued: bool) {
         let row = Row::of(given, run).map(|mut row| {
+            row.queued = queued && row.shared;
             let mut gave = self.gave.lock().unwrap_or_else(|e| e.into_inner());
             let this = |g: &mut (String, u64, FlowStep)| g.0 == row.task && g.1 == row.revision;
             if !row.shared {
@@ -262,6 +280,24 @@ impl Kept {
             row
         });
         self.put(row);
+    }
+
+    /// Clear the evidence before handing a held prompt to the terminal. On a failed write the
+    /// caller keeps holding it, and the next tick tries again. No supervisor or dispatch lock here.
+    pub(crate) fn before_send(&self, given: &Given) -> bool {
+        let (Some(path), Some(row)) = (self.file.get(), Row::of(given, None)) else {
+            return true;
+        };
+        let mut file = self.rows();
+        let Some(i) = file.gives.iter().position(|r| r.is(&row) && r.queued) else {
+            return true;
+        };
+        file.gives[i].queued = false;
+        if self.write(path, &file) {
+            return true;
+        }
+        file.gives[i].queued = true;
+        false
     }
 
     /// The board could not take the give-back of `given` yet.
@@ -292,11 +328,16 @@ impl Kept {
             return;
         }
         rows.gives.retain(|r| !r.is(&row));
-        if rows.gives.len() >= MAX_ROWS {
-            rows.gives.remove(0);
-        }
+        // An evicted mark may still be on disk if this write fails. Keep it in memory too,
+        // so before_send cannot let that prompt through while the mark is still there.
+        let evicted = (rows.gives.len() >= MAX_ROWS).then(|| rows.gives.remove(0));
         rows.gives.push(row);
-        self.write(file, &rows);
+        if !self.write(file, &rows) {
+            if let Some(old) = evicted.filter(|r| r.queued) {
+                rows.gives.pop();
+                rows.gives.insert(0, old);
+            }
+        }
     }
 
     /// Whether the prompt of `given` is known here as waiting.
@@ -388,6 +429,96 @@ mod tests {
         dir
     }
 
+    #[test]
+    fn a_new_queue_mark_does_not_hide_the_claim_from_the_previous_reader() {
+        let dir = dir("older-reader");
+        let task = given("t-1", 5);
+        let mut row = serde_json::to_value(Row::of(&task, None).unwrap()).unwrap();
+        row["queued"] = serde_json::json!(true);
+        std::fs::write(
+            dir.join(FILE),
+            serde_json::json!({"gives": [row]}).to_string(),
+        )
+        .unwrap();
+        let rows = Kept::default().open(&dir);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].given().0, task);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn not_delivered_is_only_for_a_shared_prompt_still_in_the_queue() {
+        use DispatchFailureReason::{NotDelivered, Refused, Unspecified};
+        let task = given("t-1", 5);
+        let mut entry = serde_json::to_value(Row::of(&task, None).unwrap()).unwrap();
+        entry.as_object_mut().unwrap().remove("queued");
+        let cause =
+            |e: &serde_json::Value| serde_json::from_value::<Row>(e.clone()).unwrap().given().1;
+        assert_eq!(cause(&entry), Unspecified, "an older row");
+        entry["queued"] = serde_json::json!(false);
+        assert_eq!(
+            cause(&entry),
+            Unspecified,
+            "a paste may already have started"
+        );
+        entry["queued"] = serde_json::json!(true);
+        assert_eq!(cause(&entry), NotDelivered);
+        entry["back"] = serde_json::json!(Refused as i32);
+        assert_eq!(cause(&entry), Refused, "an earlier refusal stands");
+    }
+
+    #[test]
+    fn not_delivered_must_be_cleared_on_disk_before_any_terminal_byte() {
+        use crate::task_dispatch::{Dispatches, Held, Seen, Slot};
+        use std::{
+            sync::atomic::Ordering,
+            time::{Duration, Instant},
+        };
+        let dir = dir("queued-to-paste");
+        let d = Dispatches::default();
+        d.kept.open(&dir);
+        let task = given("t-1", 5);
+        let agent = &task.agent;
+        let now = Instant::now();
+        let token = d.reserve(agent, now).unwrap();
+        assert_eq!(
+            d.decide(agent, token, agora_core::AgentState::Working, true, now),
+            Some(Slot::Hold)
+        );
+        d.kept.waits(&task, Some([1; 16]));
+        assert!(d.fill(
+            token,
+            Held {
+                given: task.clone(),
+                prompt: "work".into()
+            }
+        ));
+        let seen = [Seen {
+            id: agent.clone(),
+            running: true,
+            terminal: true,
+            run_id: Some([1; 16]),
+        }];
+        let reason = || Kept::default().open(&dir)[0].given().1;
+        d.kept.full.store(true, Ordering::Relaxed);
+        let ready = |_: &AgentId| (true, Duration::ZERO);
+        assert!(d
+            .tick(&seen, now, now, ready, |_| panic!("still marked on disk"))
+            .is_empty());
+        assert_eq!(reason(), DispatchFailureReason::NotDelivered);
+        d.kept.full.store(false, Ordering::Relaxed);
+        let mut typed = false;
+        let later = now + Duration::from_secs(2);
+        d.tick(&seen, later, later, ready, |_| {
+            // A restart in this gap cannot prove that the agent was never told.
+            assert_eq!(reason(), DispatchFailureReason::Unspecified);
+            typed = true;
+            true
+        });
+        assert!(typed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// What waits is known to the next start, what went out or was given back is not; a give-back the board could not take is, with its
     /// reason, whatever run the agent runs by then.
     #[test]
@@ -410,7 +541,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(
             rows[0].given(),
-            (given("t-1", 5), DispatchFailureReason::Unspecified)
+            (given("t-1", 5), DispatchFailureReason::NotDelivered)
         );
         assert!(rows[0].stands_for(Some([1; 16])) && rows[0].stands_for(None));
         assert!(!rows[0].stands_for(Some([2; 16])), "another run");
@@ -463,6 +594,28 @@ mod tests {
         assert!(kept.once_more(&[2; 32], "t-1"), "another flow");
         kept.forget_counts(|flow, _| flow == hex(&[2; 32]));
         assert!(kept.once_more(&[1; 32], "t-1"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn not_delivered_cannot_be_forgotten_by_a_failed_eviction() {
+        let dir = dir("full-eviction");
+        let kept = Kept::default();
+        kept.open(&dir);
+        let first = given("first", 1);
+        kept.waits(&first, None);
+        for n in 1..MAX_ROWS as u64 {
+            kept.rows()
+                .gives
+                .push(Row::of(&given("t", n), None).unwrap());
+        }
+        kept.full.store(true, std::sync::atomic::Ordering::Relaxed);
+        kept.waits(&given("last", 1), None);
+        assert!(!kept.before_send(&first));
+        assert_eq!(
+            Kept::default().open(&dir)[0].given().1,
+            DispatchFailureReason::NotDelivered
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
