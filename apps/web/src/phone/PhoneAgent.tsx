@@ -38,7 +38,7 @@ import { DiffDialog } from '../components/DiffDialog';
 import { FilesDialog } from '../components/FilesDialog';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
-import { Button, Callout, RoleBadge } from '../components/kit';
+import { Button, Callout, Popover, RoleBadge } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { chatHash, dockOf, needsYou, type NeedsItem } from './nav';
 import { AgentQuotaButton } from '../components/Quota';
@@ -54,15 +54,30 @@ const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) 
 
 // Keep the longest label of this turn in the same grid cell. A shorter tool or a gap then keeps the line
 // without measuring during render. The slot unmounts between turns and remounts for a different agent.
-function PhoneActivity({ doing }: { doing: string | undefined }) {
+// `whole`: over a terminal the row is one line that may be cut (t-16340). A tap then shows the words in full over the terminal, which
+// keeps its place and size; a second tap or Escape closes them. A request closes them too and stands alone: nothing may lie over its answers.
+function PhoneActivity({ doing, whole }: { doing: string | undefined; whole?: { name: string; words: string | undefined } }) {
   const [longest, setLongest] = useState(doing);
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const canOpen = !!whole;
+  useEffect(() => { if (!canOpen) setOpen(false); }, [canOpen]);
   useEffect(() => {
     if (doing && doing.length > (longest?.length ?? 0)) setLongest(doing);
   }, [doing, longest]);
-  return <span className="phone-activity min-w-0 text-ink">
+  const line = <>
     <bdi className="invisible truncate" aria-hidden="true">{visible(longest || t('activity-run-none'))}</bdi>
     {doing && <bdi className="truncate" data-phone-doing>{visible(doing)}</bdi>}
-  </span>;
+  </>;
+  if (!whole) return <span className="phone-activity min-w-0 text-ink">{line}</span>;
+  return <>
+    <button ref={button} type="button" className="phone-activity min-w-0 text-start text-ink" aria-haspopup="dialog" aria-expanded={open}
+      data-phone-activity-open="" onClick={() => setOpen((o) => !o)}>{line}</button>
+    {open && whole.words && <Popover anchor={button} align="start" label={whole.name} data-phone-activity-whole=""
+      onClose={(refocus) => { setOpen(false); if (refocus) button.current?.focus(); }}>
+      <bdi className="wrap-anywhere">{visible(whole.words)}</bdi>
+    </Popover>}
+  </>;
 }
 
 // When Next needs the room, move the same search action down beside the view buttons.
@@ -119,6 +134,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const switchable = !!agent && agent.terminal !== false && !agent.closed && !!(chatSource || source);
   const asChat = switchable && chatFor === agent?.id;
   const chatShown = agent?.terminal === false || asChat;
+  // t-16340: above a coding agent's terminal the status row keeps its place, or each turn would resize the terminal as it begins and ends.
+  // A plain shell has no turns, and an unknown kind may be one: their terminals keep the room.
+  const keepsRow = !!agent && !agent.closed && !chatShown && !!agent.kind && agent.kind !== 'shell';
   const files = agent && filesOf ? filesOf(agent) : undefined;
   const changed = agent?.filesChanged ?? 0;
   // t-15999: the agent's cards from the board, as the wide window's Tasks view.
@@ -202,8 +220,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {!agent ? <div className="grid justify-items-start gap-3 p-4">{!initial && <p className="m-0">{title}</p>}<button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
         {about === agent.id && <AboutAgent agent={agent} close={() => setAbout(undefined)} />}
-        <div className="agent-phone-status @container">
-          {agent && status && <span className="phone-subtitle text-caption text-muted" data-crowded={high && role && (doing || inTurn) ? '' : undefined}>
+        <div className="agent-phone-status @container" data-keeps-row={keepsRow ? '' : undefined}>
+          {agent && status && <span className="phone-subtitle text-caption text-muted" data-crowded={!keepsRow && high && role && (doing || inTurn) ? '' : undefined}>
             <span className="phone-identity flex min-w-0 items-center gap-2">
               <span className="flex items-center gap-2 @max-[15rem]:gap-1">
                 {high && <>
@@ -214,7 +232,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
                 {role && <RoleBadge {...role} fit={role.role === 'leader' && high ? 'row' : undefined} />}
               </span>
             </span>
-            {(doing || inTurn) && <PhoneActivity key={agent.id} doing={doing} />}
+            {(doing || inTurn) && <PhoneActivity key={agent.id} doing={doing}
+              whole={keepsRow && !mine.length ? { name: visible(agent.name), words: doing && doingOf(boards, 1000)(agent) } : undefined} />}
           </span>}
         </div>
         <HeaderWarnings restart={mine.length ? guard.restart : undefined} phone agent={agent} now={now} />

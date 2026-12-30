@@ -219,6 +219,14 @@ export function withDemoPause(machines: readonly MachineModel[], agents: readonl
       rows: its.map((a, i) => ({ agentId: a.id, state: states[i % states.length] ?? 'ready', code: '' })) }] } : {}) };
   });
 }
+/** `?demo-activity` (scripts/e2e-reachable.mjs and pictures): one more terminal agent, at work on a path too long for a phone's one line
+ *  (t-16340). It holds no task, so the line says what it does. */
+if (((): boolean => { try { return new URLSearchParams(location.search).has('demo-activity'); } catch { return false; } })()) demoAgents.push({
+  id: 'a30', name: 'claude · moss', kind: 'claude', accent: 'var(--agent-mint)', machine: 'Laptop', machineId: 'laptop', workspace: 'docs', project: 'docs', projectId: 'demo-docs',
+  state: 'working', since: Date.now() - 20_000, preview: '',
+  activity: { kind: 'edit', path: 'apps/window/src/components/settings/notifications/schedule/quiet-hours.tsx', tool: '', step: '', cut: false, sinceMs: Date.now() - 20_000 },
+});
+
 /** What the demo machines offer with `?demo-restart`: the restart, and with `&demo-holder-confined` (t-6584 step 8) that their holder
  *  keeps their confined agents through it (ADR-0160 Amendment A decision 7), so the confirm counts those as kept. */
 export function demoRestartCapabilities(): string[] {

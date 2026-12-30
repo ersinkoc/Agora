@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
-import type { BoardModel } from '../net/view';
+import type { ApprovalModel, BoardModel } from '../net/view';
 import { PhoneAgent, PhoneHome } from './Phone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -28,8 +28,8 @@ const doing = () => [...host.querySelectorAll('[data-phone-doing]')].map((el) =>
 
 const home = (agent: AgentTileModel, boards?: BoardModel[]) =>
   act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={[]} link="live" onOpen={() => undefined} boards={boards} />));
-const page = (agent: AgentTileModel, boards?: BoardModel[]) =>
-  act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[]} onOpen={() => undefined} onBack={() => undefined} boards={boards} />));
+const page = (agent: AgentTileModel, boards?: BoardModel[], approvals: ApprovalModel[] = []) =>
+  act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={approvals} onOpen={() => undefined} onBack={() => undefined} boards={boards} />));
 
 describe('the phone says what a working agent is doing (ADR-0161)', () => {
   it('on its row and its page, in the window words, while it holds no claimed task', () => {
@@ -46,6 +46,52 @@ describe('the phone says what a working agent is doing (ADR-0161)', () => {
       page(working, [board(owner)]);
       expect(doing()).toEqual([]);
     }
+  });
+
+  it('keeps the row over a coding agent\'s terminal before, during and after a turn, and never over a shell, a conversation or an ended agent', () => {
+    const { activity: _, ...gap } = working;
+    const kept = () => host.querySelector('.agent-phone-status')?.hasAttribute('data-keeps-row');
+    for (const agent of [{ ...gap, state: 'idle' as const }, working, gap, { ...gap, state: 'needs-you' as const }, { ...gap, state: 'idle' as const }]) {
+      page({ ...agent, kind: 'claude-code' });
+      expect(kept()).toBe(true);
+    }
+    for (const kind of ['shell', undefined, '']) {
+      page({ ...gap, ...(kind === undefined ? {} : { kind }) });
+      expect(kept()).toBe(false);
+    }
+    page({ ...working, kind: 'claude-code', terminal: false });
+    expect(kept()).toBe(false);
+    page({ ...gap, kind: 'claude-code', closed: true });
+    expect(kept()).toBe(false);
+  });
+
+  it('shows the whole activity over the terminal by a tap, and closes it by a second one or Escape', () => {
+    const path = `src/${'a-long-folder-name/'.repeat(6)}auth.rs`;
+    page({ ...working, kind: 'claude-code', activity: { ...working.activity!, path } });
+    expect(doing()[0]).not.toContain(path);
+    const tap = () => act(() => host.querySelector<HTMLElement>('[data-phone-activity-open]')!.click());
+    const whole = () => document.querySelector('[data-phone-activity-whole]');
+    expect(whole()).toBeNull();
+    tap();
+    expect(whole()?.textContent).toBe(`Editing ${path}`);
+    tap();
+    expect(whole()).toBeNull();
+    tap();
+    act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(whole()).toBeNull();
+    // A request that comes while they are open closes them, and none opens over its answers; after it they do not come back by themselves.
+    const at = { ...working, kind: 'claude-code', activity: { ...working.activity!, path } };
+    const ask = { id: 'm1/a1/1', node: 'm1', localId: '1', agentId: at.id, agentName: at.name, machineName: 'm1', action: 'Edit', detail: '', expiresAtMs: 0, requestedAtMs: 1 } as ApprovalModel;
+    tap();
+    expect(whole()).not.toBeNull();
+    page(at, undefined, [ask]);
+    expect(whole()).toBeNull();
+    expect(host.querySelector('[data-phone-activity-open]')).toBeNull();
+    page(at);
+    expect(whole()).toBeNull();
+    // A conversation wraps the words as before and needs no tap.
+    page({ ...working, kind: 'claude-code', terminal: false });
+    expect(host.querySelector('[data-phone-activity-open]')).toBeNull();
   });
 
   it('reserves the activity slot between updates during a turn, never for idle or ended agents', () => {

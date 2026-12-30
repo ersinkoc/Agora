@@ -76,7 +76,10 @@ try {
   let tabletPeer;
   const demoQuery = 'demo-machines&demo-renamed&demo-restart&demo-update&demo-everything&demo-release=ready';
   const step = async (s) => {
-    if (s.demoPage) {
+    if (s.demoActivity) {
+      await page.goto(`${origin}/?demo-activity#/demo`);
+      await page.locator('[data-phone-tab=agents]').waitFor();
+    } else if (s.demoPage) {
       if (!['window', 'gallery'].includes(s.demoPage)) throw new Error('unknown machine demo page');
       const hash = s.demoPage === 'gallery' ? '#/gallery' : '#/demo';
       // The gallery is prepared at window boot. Enter it as its own address, not inside the demo's in-memory navigation.

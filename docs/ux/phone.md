@@ -70,7 +70,9 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    its state ring, name, conversation search, usage and ⋯ in one row. The context ring or gauge opens usage. A context at 80% or
    above is also spelled out. The menu offers **About this agent** for the machine, folder and other details, and **Search this
    conversation**, **Your questions** and **History** for a conversation. A working or waiting agent keeps room for activity under
-   the name between updates (ADR-0161). Below 360 px with **Next** present, search moves to the start of the tools row.
+   the name between updates (ADR-0161). Over the terminal of a coding agent this is one line of a fixed height, there from the start, so a
+   turn that begins or ends never resizes the terminal; words too long for it end in an ellipsis, and a tap shows them whole over the
+   terminal (a second tap or Esc closes them). Below 360 px with **Next** present, search moves to the start of the tools row.
    In that layout Changes and Files become icons with their names in tooltips and accessibility labels. Otherwise chat agents keep both labels. Then come any requests with Allow and Deny, and the terminal or conversation for a
    chat agent. A terminal agent whose machine reads its conversation file
    (ADR-0168) has **Terminal | Conversation** first in the row above it, each half a whole touch target, with changes and files beside it as

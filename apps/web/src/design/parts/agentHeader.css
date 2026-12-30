@@ -31,7 +31,16 @@
 .phone__top [data-agent-title] { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .phone__top .agent-context-ring > span { display: none; }
 .agent-phone-status { padding-inline: var(--space-3); }
-.agent-phone-status:not(:has([data-context-high], .phone-activity, [data-team-role-badge])) { display: none; }
+.agent-phone-status:not([data-keeps-row], :has([data-context-high], .phone-activity, [data-team-role-badge])) { display: none; }
+/* Over a coding agent's terminal: one line of a fixed height from the first drawing on, whatever it says, so the terminal under it is not
+   resized when a turn begins or ends (t-16340). */
+.agent-phone-status[data-keeps-row] { flex: none; height: 1.25rem; }
+.agent-phone-status[data-keeps-row] .phone-subtitle { display: flex; flex-wrap: nowrap; height: 100%; overflow: visible; }
+.agent-phone-status[data-keeps-row] .phone-identity { display: flex; flex: none; }
+.agent-phone-status[data-keeps-row] .phone-activity { position: relative; flex: 0 1 auto; min-width: 0; }
+/* The words take a press in the empty strip under their line too. A warning that stands there lies over it and keeps its own presses. */
+.agent-phone-status[data-keeps-row] [data-phone-activity-open]::after { content: ''; position: absolute; inset: 0 0 -0.5rem; }
+.agent-phone-status[data-keeps-row] + .agent-warnings { position: relative; }
 @container pane-head (max-width: 62rem) {
   .pane-head .pane-views .pane-head__word { max-width: 0; overflow: hidden; }
   .pane-head .pane-views .pane-head__btn { gap: 0; padding-inline: var(--space-1); }

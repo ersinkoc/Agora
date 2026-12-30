@@ -164,13 +164,18 @@ describe('t-5806 a role badge wherever an agent is named', () => {
   it('t-16363: the phone\'s subtitle says itself when the warning, the role and the activity stand together', () => {
     const crowded = (over: Partial<AgentTileModel>, tokens: number) => {
       const session = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: tokens, contextWindow: 100_000 };
-      draw(<PhoneAgent agent={{ ...fleet[0]!, state: 'working', session, ...over }} agents={fleet} approvals={[]} machines={[]} boards={[]} onBack={() => {}} onOpen={() => {}} />);
+      draw(<PhoneAgent agent={{ ...fleet[0]!, terminal: false, state: 'working', session, ...over }} agents={fleet} approvals={[]} machines={[]} boards={[]} onBack={() => {}} onOpen={() => {}} />);
       const sub = host.querySelector('.phone-subtitle')!;
       const all = !!sub.querySelector('[data-context-high]') && !!sub.querySelector('[data-team-role-badge]') && !!sub.querySelector('.phone-activity');
       expect(sub.hasAttribute('data-crowded')).toBe(all);
       return all;
     };
     expect(crowded({}, 90_000)).toBe(true);
+    // Over its terminal the row is one line of a fixed height (t-16340): nothing takes a second one.
+    draw(<PhoneAgent agent={{ ...fleet[0]!, state: 'working', session: { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 90_000, contextWindow: 100_000 } }}
+      agents={fleet} approvals={[]} machines={[]} boards={[]} onBack={() => {}} onOpen={() => {}} />);
+    expect(host.querySelector('.phone-subtitle [data-context-high]')).not.toBeNull();
+    expect(host.querySelector('.phone-subtitle')!.hasAttribute('data-crowded')).toBe(false);
     expect(crowded({}, 10_000)).toBe(false);
     expect(crowded({ id: 'm1/none' }, 90_000)).toBe(false);
     expect(crowded({ state: 'idle' }, 90_000)).toBe(false);
