@@ -6,6 +6,8 @@ interface LocalReviewDecision {
   taskId: string;
   reportRevision: bigint;
   decision: 'accept' | 'return';
+  /** ADR-0125 Amendment E: the person's words with a Return. With words the bytes are v2 and end with them; without, v1 as before. */
+  returnNote?: string;
 }
 
 interface ReviewAuthorization {
@@ -14,13 +16,16 @@ interface ReviewAuthorization {
   expiresAtMs: number;
 }
 
-/** ADR-0125 Amendment A. Keep report revisions exact across the full uint64 range. */
+/** ADR-0125 Amendment A, and Amendment E for a Return with words. Keep report revisions exact across the full uint64 range. Each
+ * field's length is its UTF-8 bytes, as the node counts them. */
 export function localReviewMessage(writer: string, request: LocalReviewDecision, authorization: ReviewAuthorization): Uint8Array {
   const enc = new TextEncoder();
-  const body = [writer, request.projectId, request.taskId, String(request.reportRevision), request.decision,
-    authorization.deviceId, authorization.nonce, String(authorization.expiresAtMs)]
-    .map((field) => `${enc.encode(field).length}:${field}`).join('');
-  return enc.encode(`agora-local-task-review-v1\0${body}`);
+  const note = request.returnNote ?? '';
+  const fields = [writer, request.projectId, request.taskId, String(request.reportRevision), request.decision,
+    authorization.deviceId, authorization.nonce, String(authorization.expiresAtMs)];
+  if (note) fields.push(note);
+  const body = fields.map((field) => `${enc.encode(field).length}:${field}`).join('');
+  return enc.encode(`agora-local-task-review-${note ? 'v2' : 'v1'}\0${body}`);
 }
 
 export async function signLocalReview(device: Device, writer: string, request: LocalReviewDecision) {
@@ -38,11 +43,12 @@ export async function signLocalReview(device: Device, writer: string, request: L
 
 export async function authorizeLocalReview(device: Device, writer: string, request: agora.v1.LocalTaskReviewDecide.$Properties) {
   const { projectId, taskId, reportRevision } = request;
+  const returnNote = request.returnNote ?? '';
   const decisions = agora.v1.TaskReviewDecision;
   const decision = request.decision === decisions.TASK_REVIEW_DECISION_ACCEPT ? 'accept'
     : request.decision === decisions.TASK_REVIEW_DECISION_RETURN ? 'return' : undefined;
   const revision = BigInt(reportRevision?.toString() ?? '0');
   if (!projectId || !taskId || revision <= 0n || !decision) throw new Error('task.review_stale');
-  const authorization = await signLocalReview(device, writer, { projectId, taskId, reportRevision: revision, decision });
+  const authorization = await signLocalReview(device, writer, { projectId, taskId, reportRevision: revision, decision, returnNote });
   return { ...request, authorization };
 }

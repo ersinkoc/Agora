@@ -15,6 +15,7 @@ interface Vector {
   device: string;
   nonce: string;
   expires_at_ms: string;
+  return_note?: string;
   hex: string;
 }
 const vectors = JSON.parse(readFileSync('../../schema/fixtures/signing/local-task-review-v1.json', 'utf8')) as { cases: Vector[] };
@@ -27,6 +28,34 @@ it('signs the node-local Review vectors, including UTF-8 and wide revisions', ()
       deviceId: c.device, nonce: c.nonce, expiresAtMs: Number(c.expires_at_ms),
     })), c.name).toBe(c.hex);
   }
+});
+
+const wordVectors = JSON.parse(readFileSync('../../schema/fixtures/signing/local-task-review-v2.json', 'utf8')) as { cases: Vector[] };
+
+it('signs a Return with words as the v2 vectors say, counting UTF-8 bytes (ADR-0125 Amendment E)', () => {
+  for (const c of wordVectors.cases) {
+    expect(toHex(localReviewMessage(c.writer, {
+      projectId: c.project, taskId: c.task, reportRevision: BigInt(c.report_revision), decision: c.decision, returnNote: c.return_note,
+    }, {
+      deviceId: c.device, nonce: c.nonce, expiresAtMs: Number(c.expires_at_ms),
+    })), c.name).toBe(c.hex);
+  }
+});
+
+it('signs the words with the decision: other words, or none, do not verify', async () => {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const device = { id: 'web-1', keys, publicKeyHex: '' };
+  const request = { projectId: 'project', taskId: 't-1', reportRevision: Long.fromNumber(3, true),
+    decision: agora.v1.TaskReviewDecision.TASK_REVIEW_DECISION_RETURN, returnNote: 'Önce testi yaz.' };
+  const sent = await authorizeLocalReview(device, 'laptop', request);
+  expect(sent.returnNote).toBe('Önce testi yaz.');
+  const verifies = (returnNote?: string) => crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, keys.publicKey,
+    sent.authorization.signature as BufferSource,
+    localReviewMessage('laptop', { projectId: 'project', taskId: 't-1', reportRevision: 3n, decision: 'return', returnNote },
+      sent.authorization) as BufferSource);
+  expect(await verifies('Önce testi yaz.')).toBe(true);
+  expect(await verifies('Önce testi yaz')).toBe(false);
+  expect(await verifies(undefined)).toBe(false);
 });
 
 it('signs the chosen revision and decision with a fresh device authorization', async () => {

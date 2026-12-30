@@ -518,6 +518,10 @@ impl Row {
                 {
                     return Err(invalid());
                 }
+                // ADR-0125 Amendment E: words only with a Return, within their bounds; a store that says otherwise is not read.
+                if !agora_protocol::local_review::kept_note_ok(&metadata) {
+                    return Err(invalid());
+                }
                 let expected_reporter = (!metadata.reporting_agent_id.is_empty())
                     .then_some(metadata.reporting_agent_id.as_str());
                 let reporter_holds = self.owner.as_deref() == expected_reporter;

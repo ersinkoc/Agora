@@ -8,6 +8,7 @@ import { taskNumberOf } from './TaskNumber';
 import { safeLink } from '../terminal/links';
 import type { TaskFlowRun } from '../flows/flow';
 import { useFlowReview } from '../flows/flowReview';
+import { RETURN_NOTE_MAX_BYTES } from '../net/boardEdit';
 
 type Read = agora.v1.TaskReviewRead.$Properties;
 type Decide = agora.v1.TaskReviewDecide.$Properties;
@@ -20,7 +21,18 @@ export const BoardReviewContext = createContext<{
   readLocal?: (writer: string, request: Read) => Promise<Report>;
   decideLocal?: (writer: string, request: Decide) => Promise<void>;
   localGrantPending?: (writer: string, request: Read) => boolean;
+  /** ADR-0125 Amendment E: whether the board's writer keeps a Return's words (`board.review_note.v1`): the hub's, or a machine's own. */
+  notes?: boolean;
+  notesLocal?: (writer: string) => boolean;
 } | undefined>(undefined);
+
+/** What is wrong with a Return's words, as the writer would refuse them: too many UTF-8 bytes, or a control character other than a line
+ *  break (refused, not dropped). */
+export function returnNoteProblem(note: string): 'long' | 'control' | undefined {
+  if (new TextEncoder().encode(note).length > RETURN_NOTE_MAX_BYTES) return 'long';
+  // eslint-disable-next-line no-control-regex -- the control characters are what is looked for
+  return /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(note) ? 'control' : undefined;
+}
 
 type ReviewApi = NonNullable<ContextType<typeof BoardReviewContext>>;
 
@@ -57,6 +69,8 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   const acceptButton = useRef<HTMLButtonElement>(null);
   const returnButton = useRef<HTMLButtonElement>(null);
   const [first, setFirst] = useState<string>();
+  const [note, setNote] = useState('');
+  const noteId = useId();
   const waitsId = useId();
   const flowId = useId();
   const returnId = useId();
@@ -87,6 +101,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
     setProblem(undefined);
     setSubmitted(false);
     setFocusOn(undefined);
+    setNote('');
   }, [projectId, taskId, writer, (review.reportRevision ?? review.revision).toString(), hasApi]);
   useEffect(() => () => { reqGen.current++; busyRef.current = false; }, []);
   const afterReturn = useRef<ReviewAsk['then']>(undefined);
@@ -105,6 +120,11 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   const request = { projectId, taskId, reportRevision: review.reportRevision ?? review.revision };
   const mayDecide = !review.reviews && reviewMayDecide(api, writer, frozen);
   const awaitingGrant = !!writer && !!api.localGrantPending?.(writer, request);
+  // Amendment E item 1: a row of a list (Accept several) returns as before, with no box.
+  const takesNote = !inline && (writer ? !!api.notesLocal?.(writer) : !!api.notes);
+  // The words as typed are checked, before any trim: a tab at either end is refused, never dropped (agent-205's finding).
+  const noteProblem = takesNote ? returnNoteProblem(note) : undefined;
+  const words = takesNote ? note.trim() : '';
 
   async function read() {
     if (!api || busyRef.current) return;
@@ -127,13 +147,17 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
   async function decide(decision: Decision) {
     if (!api || !mayDecide || !report || settling || busyRef.current || submitted || awaitingGrant || review.state !== 'pending') return;
     if (waits && decision === agora.v1.TaskReviewDecision.TASK_REVIEW_DECISION_ACCEPT) return;
+    const returning = decision === agora.v1.TaskReviewDecision.TASK_REVIEW_DECISION_RETURN;
+    if (returning && noteProblem) return;
+    // Words go with a Return only, and only to a writer that keeps them.
+    const sent = returning && words ? { ...request, decision, returnNote: words } : { ...request, decision };
     const gen = ++reqGen.current;
     busyRef.current = true;
     setBusy(true);
     setProblem(undefined);
     try {
-      if (writer) await api.decideLocal?.(writer, { ...request, decision });
-      else await api.decide?.({ ...request, decision });
+      if (writer) await api.decideLocal?.(writer, sent);
+      else await api.decide?.(sent);
       if (reqGen.current === gen) setSubmitted(true);
       const then = afterReturn.current;
       afterReturn.current = undefined;
@@ -173,8 +197,17 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
           return <li key={i} dir="auto">{href ? <a href={href} target="_blank" rel="noopener noreferrer" title={href} className="text-accent underline underline-offset-2">{visible(ref)}</a> : visible(ref)}</li>;
         })}
       </ul>}
+      {mayDecide && review.state === 'pending' && takesNote && <label className="grid min-w-0 gap-1 text-caption text-muted" data-review-note="">
+        {t('board-review-return-note')}
+        <textarea value={note} rows={2} dir="auto" disabled={busy || submitted || awaitingGrant} aria-describedby={noteId}
+          aria-invalid={noteProblem ? true : undefined} className="kit-textarea min-w-0 min-h-11 w-full resize-y text-sm"
+          onChange={(event) => setNote(event.target.value)} />
+        <span id={noteId} role={noteProblem ? 'alert' : undefined}>
+          {noteProblem ? t(`board-review-return-note-${noteProblem}`) : t('board-review-return-note-hint')}
+        </span>
+      </label>}
       {mayDecide && review.state === 'pending' && <div className="flex flex-wrap gap-1">
-        <button ref={returnButton} aria-disabled={settling || undefined} aria-describedby={onReturn ? returnId : undefined} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
+        <button ref={returnButton} aria-disabled={settling || !!noteProblem || undefined} aria-describedby={[onReturn ? returnId : '', takesNote ? noteId : ''].filter(Boolean).join(' ') || undefined} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_RETURN)}>{t('board-review-return')}</button>
         <button ref={acceptButton} type="button" className="kit-btn kit-btn--primary min-h-11"
           onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant} aria-disabled={settling || waits || undefined} aria-describedby={[waits ? waitsId : '', flowNotice ? flowId : ''].filter(Boolean).join(' ') || undefined}

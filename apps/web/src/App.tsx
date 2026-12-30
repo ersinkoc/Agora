@@ -147,7 +147,7 @@ import { sessionsOf, type SessionRow } from './net/sessions';
 import { useUsageReport } from './net/useUsage';
 import { flowRows, noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, useProjectNotices, usePersonalNotices } from './net/notices';
 import { REVIEW_SET_CAPABILITY, setReview } from './net/reviewSet';
-import { BOARD_FINISH_CAPABILITY, BOARD_FINISH_SIGNED_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_REVIEW_DEPS_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, awayBoardEdit, boardEditApi, machineBoardEditApi } from './net/boardEdit';
+import { BOARD_FINISH_CAPABILITY, BOARD_FINISH_SIGNED_CAPABILITY, BOARD_HISTORY_CAPABILITY, BOARD_REVIEW_DEPS_CAPABILITY, BOARD_REVIEW_NOTE_CAPABILITY, BOARD_STAGE_CAPABILITY, TASK_READ_LOCAL_CAPABILITY, awayBoardEdit, boardEditApi, machineBoardEditApi } from './net/boardEdit';
 import { useHeldOverLink } from './net/overLink';
 import { boardNoticeApi, boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
@@ -1419,6 +1419,8 @@ export function App() {
   const readNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(TASK_READ_LOCAL_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
   // ADR-0195 (t-12065): and the machines that keep the review-dependency rule on their own board, so Accept waits there as on the hub's.
   const reviewDepsNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_REVIEW_DEPS_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
+  // ADR-0125 Amendment E (t-17355): and the machines whose own board keeps a Return's words, so the Return there offers a box for them.
+  const reviewNoteNodesKey = useMemo(() => live ? machines(live).filter((m) => m.capabilities?.includes(BOARD_REVIEW_NOTE_CAPABILITY)).map((m) => m.id).sort().join('\n') : '', [live]);
   const boardEditing = useMemo(() => {
     if (!api || link !== 'live' || (role !== 'owner' && role !== 'member')) return undefined;
     const nodes = (key: string) => new Set(key ? key.split('\n') : []);
@@ -2160,6 +2162,8 @@ export function App() {
         return response.taskReviewReport;
       },
       localGrantPending: (writer, request) => isLocalReviewGrantPending(grantAsk, writer, request),
+      notes: hubCapabilities.includes(BOARD_REVIEW_NOTE_CAPABILITY),
+      notesLocal: (writer) => reviewNoteNodesKey.split('\n').includes(writer),
       decideLocal: ownsMachines(role) && link === 'live' && device ? async (writer, request) => {
         await api.command(writer, { localTaskReviewDecide: await authorizeLocalReview(device, writer, request) });
       } : undefined,

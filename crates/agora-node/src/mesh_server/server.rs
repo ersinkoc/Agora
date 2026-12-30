@@ -5961,6 +5961,9 @@ pub(crate) fn flow_give_prompt(
             note,
             refused,
             given_back: named("flow_given_back"),
+            // ADR-0125 Amendment E: the words of the person's Return, which the hub names in its claim reply; untrusted, in a block of
+            // their own.
+            returned: named("returned_note"),
             tail,
         },
         max_bytes,

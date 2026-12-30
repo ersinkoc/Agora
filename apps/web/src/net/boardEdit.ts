@@ -14,6 +14,10 @@ export const BOARD_HISTORY_CAPABILITY = 'board.history.v1';
 export const BOARD_STAGE_CAPABILITY = 'board.stage.v1';
 /** ADR-0195: the board counts a dependency in Review as met for starting a task, not for finishing it. */
 export const BOARD_REVIEW_DEPS_CAPABILITY = 'board.review_deps.v1';
+/** ADR-0125 Amendment E: the board's writer keeps the person's words with a Return and gives them to the next agent. */
+export const BOARD_REVIEW_NOTE_CAPABILITY = 'board.review_note.v1';
+/** The most UTF-8 bytes of those words. */
+export const RETURN_NOTE_MAX_BYTES = 1024;
 /** ADR-0163 (t-6381, #1279): a machine reads a card on its own board for a window (`TaskRead` sent to it), so the card opens its details. */
 export const TASK_READ_LOCAL_CAPABILITY = 'task.read.local.v1';
 /** ADR-0163 Amendment A: the hub takes the owner's own Mark done and Send to review (`BoardTaskFinish`). */

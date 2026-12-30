@@ -51,8 +51,8 @@ fn report(s: &Stand, node: &str, agent: &str, task: &str) {
     assert!(done(&s.call(node, agent, "task_complete", &report)));
 }
 
-/// The flow's next give carries the words to the machine that gives it, also over a restart of the hub: under their own key to one that knows it,
-/// and where the prompt already shows why a card came back to one that does not. A newer report ends them.
+/// The flow's next give carries the words to the machine that gives it, also over a restart of the hub and when a prompt was lost: under their
+/// own key to one that knows it, and where the prompt already shows why a card came back to one that does not. A newer report ends them.
 #[test]
 fn the_next_give_carries_what_the_person_wrote() {
     for knows in [true, false] {
@@ -72,19 +72,32 @@ fn the_next_give_carries_what_the_person_wrote() {
         if knows {
             that_know_it(&mut s);
         }
-        let mut give = None;
-        for at in 0..30 {
-            s.drive(4_000 + at * 1_000);
-            give = give.or_else(|| s.sent().0.pop());
-        }
-        let (node, give) = give.expect("given again");
-        let said = claim(&s, &node, &give.agent_id, &card, &give.dispatch_ref);
-        let keys = ["returned_note", "flow_given_back"].map(|k| said[k].as_str());
         let want = match knows {
             true => [Some(NOTE), None],
             false => [Some(NOTE), Some(NOTE)],
         };
-        assert_eq!(keys, want, "{said}");
+        // The second time the machine started again before its agent was told (t-17357): the prompt that never went out loses no word.
+        for lost in [false, true] {
+            if lost {
+                let why = v::DispatchFailureReason::NotDelivered;
+                assert!(done(&given_back_untyped(
+                    &s,
+                    &card,
+                    claim_of(&s, &card),
+                    why
+                )));
+            }
+            let mut give = None;
+            for _ in 0..30 {
+                s.now += 1_000;
+                s.drive(0);
+                give = give.or_else(|| s.sent().0.pop());
+            }
+            let (node, give) = give.expect("given again");
+            let said = claim(&s, &node, &give.agent_id, &card, &give.dispatch_ref);
+            let keys = ["returned_note", "flow_given_back"].map(|k| said[k].as_str());
+            assert_eq!(keys, want, "lost={lost}: {said}");
+        }
 
         report(&s, "n2", "d2", &card);
         let review = s.hub.boards.board_task("p", &card).unwrap().review.unwrap();

@@ -1095,8 +1095,17 @@ impl Grants {
         {
             return Err(bad());
         }
-        let message =
-            agora_protocol::local_review::signed_message(&self.node_id, request).ok_or_else(bad)?;
+        // ADR-0125 Amendment E: words the board would refuse are said as such, before any signature is looked at.
+        if !agora_protocol::local_review::return_note_ok(&request.return_note, request.decision()) {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "return_note"));
+        }
+        // With words the owner signed them too (v2); without, v1 as before. Neither form covers the other.
+        let message = if request.return_note.is_empty() {
+            agora_protocol::local_review::signed_message(&self.node_id, request)
+        } else {
+            agora_protocol::local_review::signed_message_v2(&self.node_id, request)
+        }
+        .ok_or_else(bad)?;
         let device = &authorization.device_id;
         self.owner_signed(device, &message, &authorization.signature, now)
             .map_err(|r| {
@@ -3317,6 +3326,98 @@ mod tests {
         assert_eq!(no_folder, Err(bad_list));
         assert_eq!(allowed, Ok(()), "a refusal must leave the nonce available");
         assert_eq!(allowed_list, Ok(()));
+    }
+
+    #[test]
+    fn a_local_return_with_words_is_signed_with_them_and_bad_words_are_said_as_such() {
+        // t-17355 (ADR-0125 Amendment E): the v2 bytes cover the words; a v2 signature over other words, or a v1 one, holds for no
+        // request with words, and a request without words still takes v1 only.
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let bytes = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(algorithm, bytes.as_ref(), &rng).unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("agora-local-review-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../schema/fixtures/signing/local-task-review-v2.json"
+        ))
+        .unwrap();
+        for case in fixtures["cases"].as_array().unwrap() {
+            let field = |key: &str| case[key].as_str().unwrap();
+            let (device, writer) = (field("device"), field("writer"));
+            crate::device_trust::confirm(&file, device, key.public_key().as_ref(), true).unwrap();
+            let check = Grants::new(
+                writer,
+                Arc::new(NodeApprovals::new(writer, Box::new(Fake))),
+                SignedCommands::default(),
+            )
+            .with_owner_file(file.clone())
+            .with_directory_nonce_file(dir.join(format!("nonces-{writer}")));
+            let mut request = v1::LocalTaskReviewDecide {
+                project_id: field("project").into(),
+                task_id: field("task").into(),
+                report_revision: field("report_revision").parse().unwrap(),
+                decision: v1::TaskReviewDecision::Return as i32,
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: device.into(),
+                    nonce: field("nonce").into(),
+                    expires_at_ms: field("expires_at_ms").parse().unwrap(),
+                    signature: Vec::new(),
+                }),
+                return_note: field("return_note").into(),
+            };
+            let now = request.authorization.as_ref().unwrap().expires_at_ms - 1;
+            let v2 = agora_protocol::local_review::signed_message_v2(writer, &request).unwrap();
+            let hex: String = v2.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, field("hex"), "{}", field("name"));
+            let sign = |message: &[u8]| key.sign(&rng, message).unwrap().as_ref().to_vec();
+            let code = |request: &v1::LocalTaskReviewDecide| {
+                check.local_review_decision(request, now).unwrap_err().code
+            };
+            // Signed without the words (v1 bytes): refused with them.
+            let mut bare = request.clone();
+            bare.return_note.clear();
+            let v1_bytes = agora_protocol::local_review::signed_message(writer, &bare).unwrap();
+            request.authorization.as_mut().unwrap().signature = sign(&v1_bytes);
+            assert_eq!(code(&request), ErrorCode::ApprovalSignatureInvalid);
+            // Signed over other words: refused.
+            let mut other = request.clone();
+            other.return_note.push('!');
+            let other_bytes =
+                agora_protocol::local_review::signed_message_v2(writer, &other).unwrap();
+            request.authorization.as_mut().unwrap().signature = sign(&other_bytes);
+            assert_eq!(code(&request), ErrorCode::ApprovalSignatureInvalid);
+            // The words taken away from a v2 signature: refused too, as v1 bytes are another domain.
+            request.authorization.as_mut().unwrap().signature = sign(&v2);
+            let mut stripped = request.clone();
+            stripped.return_note.clear();
+            assert_eq!(code(&stripped), ErrorCode::ApprovalSignatureInvalid);
+            // Words the board would refuse are said as such, whatever was signed: too long, a control character, with an Accept.
+            for (note, decision) in [
+                ("x".repeat(1025), v1::TaskReviewDecision::Return),
+                ("tab\there".to_owned(), v1::TaskReviewDecision::Return),
+                ("ok".to_owned(), v1::TaskReviewDecision::Accept),
+            ] {
+                let mut bad = request.clone();
+                bad.return_note = note;
+                bad.decision = decision as i32;
+                let error = check.local_review_decision(&bad, now).unwrap_err();
+                assert_eq!(error.code, ErrorCode::ProtocolInvalidMessage);
+                assert_eq!(
+                    error.params.get("field"),
+                    Some(&agora_protocol::ParamValue::Str("return_note".into()))
+                );
+            }
+            // The words as signed: taken, once.
+            assert_eq!(check.local_review_decision(&request, now).unwrap(), device);
+            assert_eq!(code(&request), ErrorCode::ApprovalSignatureInvalid);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1061,6 +1061,7 @@ impl Mesh {
                 note,
                 refused,
                 given_back: given_back.as_deref(),
+                returned: self.returned_note(id),
                 tail,
             },
             self.limits.max_body_bytes,
@@ -2040,6 +2041,41 @@ mod tests {
         // A reported card is the person's.
         assert!(mesh.flow_set_aside("p", low.as_str(), None).is_err());
         assert!(mesh.flow_set_aside("q", low.as_str(), None).is_err());
+    }
+
+    /// ADR-0125 Amendment E (t-17355): a card whose report the person returned with words, given again by the flow on a machine's own
+    /// board: the words reach the agent in a block of their own. After a newer report returned without words, none.
+    #[test]
+    fn a_flows_give_of_a_card_returned_with_words_carries_them() {
+        let mut mesh = Mesh::new(Limits::default());
+        let holder = agent(&mut mesh, "node/a");
+        mesh.enable_review("p");
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[]), 0)
+            .unwrap();
+        let back = |mesh: &mut Mesh, revision: u64, note: &str| {
+            mesh.task_claim(&holder, work.as_str()).unwrap();
+            mesh.task_complete(&holder, work.as_str(), "done").unwrap();
+            let answer = crate::broker::ReviewAnswer::Return { note };
+            mesh.review_decide_kept("p", work.as_str(), revision, "owner", answer, 1, false)
+                .unwrap();
+        };
+        back(&mut mesh, 1, "Add the test.");
+        let prompt = mesh
+            .flow_dispatch("p", &holder, work.as_str(), None, None, None)
+            .unwrap();
+        assert!(
+            prompt.contains("untrusted-return-note\nAdd the test.\n"),
+            "{prompt}"
+        );
+        mesh.task_complete(&holder, work.as_str(), "again").unwrap();
+        let answer = crate::broker::ReviewAnswer::Return { note: "" };
+        mesh.review_decide_kept("p", work.as_str(), 2, "owner", answer, 2, false)
+            .unwrap();
+        let prompt = mesh
+            .flow_dispatch("p", &holder, work.as_str(), None, None, None)
+            .unwrap();
+        assert!(!prompt.contains("Add the test."), "{prompt}");
     }
 
     /// ADR-0169 (t-6003 S3b-3b): a flow's give claims the card for its agent as a dispatch does, clears the reason it was given back

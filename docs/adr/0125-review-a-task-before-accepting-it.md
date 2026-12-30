@@ -286,7 +286,8 @@ Forty agents changing cards: the time of a call and the writes per second before
 
 Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305): both halves, with
 the schema of half 1. Asked by the project leader for t-17069. Half 2 is built; of half 1
-the hub's part (a shared board keeps the words and gives them to the next agent). A machine's own board and the window follow.
+the hub's part (a shared board keeps the words and gives them to the next agent), and (t-17355) a machine's own board, which keeps them on
+disk with the report and offers `board.review_note.v1`, the agent's prompt, which shows them in a fenced block of their own, and the window's box.
 *Note of 2026-12-30: one more field.* The build found what item 3 of half 1 left open: the history line of a Return has no text on a shared board,
 and a machine's own board has no such line. The report itself, `TaskReview`, is the one thing on both boards that lives as long as item 7 asks. So it gets
 `string return_note = 8`, only with the state `RETURNED`. The maintainer said yes on 2026-12-30 (02:41, in the project leader's window;

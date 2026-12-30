@@ -4566,11 +4566,13 @@ impl Mesh {
             .tasks
             .get(&TaskId::new(id))
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
-        Ok(crate::dispatch::build_prompt(
+        // ADR-0125 Amendment E: what the person wrote when they returned its report goes with the card, in a block of its own.
+        Ok(crate::dispatch::build_prompt_returned(
             project,
             id,
             &rec.task.title,
             &rec.detail,
+            self.returned_note(id),
             self.limits.max_body_bytes,
         ))
     }

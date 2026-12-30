@@ -2943,7 +2943,7 @@ fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
         ErrorCode::ApprovalGrantRequired
     );
     let ctx = context(Vec::new());
-    // Amendment E: words this node cannot keep yet are refused with their decision, before its nonce is spent (the next call uses it).
+    // Amendment E: words put in after the person signed are refused with their decision, before its nonce is spent (the next call uses it).
     let Cmd::LocalTaskReviewDecide(mut words) = decide("q", 1, 2) else {
         unreachable!()
     };
@@ -2953,7 +2953,7 @@ fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
         execute::execute(&ctx, &Cmd::LocalTaskReviewDecide(words))
             .unwrap_err()
             .code,
-        ErrorCode::ProtocolCapabilityMissing
+        ErrorCode::ApprovalSignatureInvalid
     );
     assert_eq!(
         execute::execute(&ctx, &decide("q", 1, 2)).unwrap_err().code,

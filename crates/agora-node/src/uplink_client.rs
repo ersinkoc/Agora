@@ -2168,6 +2168,9 @@ where
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.has_local_boards()) {
         capabilities.push(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1);
+        // ADR-0125 Amendment E (t-17355): a person's Return of a report there takes words, kept with the report (`TaskReview.return_note`)
+        // on disk and given to the next agent that takes the card.
+        capabilities.push(agora_protocol::handshake::BOARD_REVIEW_NOTE_V1);
         // ADR-0156 slice 3 (t-3205 S5): it takes the owner's transfer of a card on those boards.
         capabilities.push(agora_protocol::handshake::TASK_TRANSFER_V1);
         // ADR-0163 (t-6186): and the owner's edits of a card there: a new card in a stage, a change, a place and a reopen.
