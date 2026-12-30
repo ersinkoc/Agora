@@ -216,6 +216,7 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
   `components/composerImages.test.tsx`; e2e `scripts/e2e-image-paste.mjs` I12 (a GIF tile, a PNG picture and its large view, tiles only after a reload) and I13 (an image alone, Amendment B).
 - **Drawn again:** the composer's unsent words and waiting images stay, per agent, for the window's connection when it is drawn again:
   the window crossing the phone width, or another agent opened and this one again (t-11898). Another agent's composer starts empty.
+  An agent that ended meanwhile shows them too, to read, not to send (t-17828).
   Nothing being sent is kept, and an image already uploaded keeps its id for the same agent. The window holds at most 6 images (each at
   most 8 MiB) per agent this way.
 - **When the page goes away** (t-13424). When the tab goes into the background or the page closes, it tries to keep drafts in

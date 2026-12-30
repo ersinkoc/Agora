@@ -318,7 +318,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const [imagesLost, setImagesLost] = useState(false);
   const lostNow = useRef(imagesLost);
   lostNow.current = imagesLost;
-  const draftSource = !agent.closed && send ? source : undefined;
+  // t-17828: an ended agent's too: its unsent words are there to read again after another page or a reload, until it runs again.
+  const draftSource = send ? source : undefined;
   const images = useComposerImages(agent.id);
   // ADR-0199 Amendment B: on a machine that takes images with no words, an image alone is a message (Send goes without words).
   const imagesAlone = !!imageTarget?.wordless && images.images.length > 0;
@@ -408,7 +409,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   }, [draftSource, agent.id, restoreImages, imagesComing, generation]);
   const reloadKey = `prompt:${agent.id}`;
   useEffect(() => {
-    if (!send || agent.closed) return;
+    if (!send) return;
     const saved = takeReloadDraft(reloadKey) as { text?: unknown; key?: unknown; images?: unknown; missingImages?: boolean; plugin?: { name?: unknown; dev?: unknown } } | undefined;
     // This composer holds its own draft now; what was kept for it as a left chat goes (t-13750), after it was taken back above.
     keepLeftDraft(reloadKey);
@@ -446,7 +447,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       return { text: textNow.current, plugin: pluginNow.current, ...(!missing && { key }), ...pictures, ...(missing && { missingImages: true }),
         ...('missingImages' in pictures && { imagesNotKept: true }) };
     });
-  }, [reloadKey, agent.closed, send, restoreImages, imagesComing]);
+  }, [reloadKey, send, restoreImages, imagesComing]);
   useEffect(draftMoved, [text, busy, images.images, images.reading, imagesLost]);
   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
   // Inside the desktop app, a file dropped on the chat of an agent on this machine goes into the message box at the caret, quoted as in

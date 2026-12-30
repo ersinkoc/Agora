@@ -50,6 +50,28 @@ describe("a chat's draft after the person left it", () => {
     expect(box().value).toBe('words of an offline chat');
   });
 
+  // t-17828: the agent ended while the person was elsewhere.
+  it('is there to read, not to send, when its agent has ended meanwhile, also after a reload', () => {
+    const a = source();
+    const ended = (src: ChatSource) => act(() => root.render(<PromptBox key="n/a" agent={{ ...agent('n/a'), closed: true }} source={src} send={async () => true} />));
+    open('n/a', a);
+    type('half a thought for a');
+    open('n/b', source());
+    ended(a);
+    expect(box()?.value).toBe('half a thought for a');
+    expect(box()?.readOnly).toBe(true);
+    expect(host.querySelector('[data-send]')).toBeNull();
+    open('n/b', source());
+    reload();
+    ended(source());
+    expect(box()?.value).toBe('half a thought for a');
+    // Running again, it is the draft it was.
+    const again = source();
+    open('n/b', source());
+    open('n/a', again);
+    expect(box()?.readOnly).toBe(false);
+  });
+
   it('is gone with the session (Lock, sign-out)', () => {
     open('n/a', source());
     type('for a');
