@@ -250,7 +250,13 @@ try {
         }
       });
     }
-    else if (s.click) await page.locator(s.click).locator('visible=true').first().click();
+    else if (s.click) {
+      await page.locator(s.click).locator('visible=true').first().click();
+      // Start reads the prompt list once. Stay in Settings until the new prompt has been published.
+      if (s.click === '#settings-shared button[type=submit]') {
+        await page.locator('#settings-shared .set-item__name').getByText('draft-check', { exact: true }).waitFor();
+      }
+    }
     else if (s.follow) {
       const link = page.locator(s.follow).locator('visible=true').first();
       const href = await link.getAttribute('href');
@@ -338,9 +344,13 @@ try {
     // A file picker opened from a button gets one 1x1 PNG by default; `fill` puts words in a text box.
     else if (s.chooseImage) {
       const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10000 }), page.locator(s.chooseImage).locator('visible=true').first().click()]);
+      const images = page.locator('form [data-composer-image]:visible');
+      const before = await images.count();
       await chooser.setFiles(Array.from({ length: s.count ?? 1 }, (_, i) => ({
         name: i ? `dot-${i}.png` : 'dot.png', mimeType: 'image/png', buffer: Buffer.from(DOT_PNG, 'base64'),
       })));
+      // The chooser returns before the composer prepares the image. Seven files test the rejection instead.
+      if ((s.count ?? 1) <= 6) await images.nth(before + (s.count ?? 1) - 1).waitFor();
     }
     // The open project taken off the person's list, as another window does it: the mark is in this browser's copy when it loads (F518664).
     else if (s.projectOffList) {
@@ -380,7 +390,19 @@ try {
     else if (s.partRecovery) await partRecovery({ page, origin, collectPageErrors, errors });
     else if (s.fill) await page.locator(s.fill).locator('visible=true').first().fill(s.folder ? proj : s.text ?? '');
     else throw new Error(`unknown step ${JSON.stringify(s)}`);
-    await page.waitForTimeout(150);
+    // Wait for two animation frames and any finite animations, with a 150 ms fallback timer.
+    // This does not signal that async work has finished. Those steps wait for their own results.
+    await page.evaluate(() => new Promise(resolve => {
+      let frames = 0, frame;
+      const done = () => { cancelAnimationFrame(frame); clearTimeout(timer); resolve(); };
+      const tick = () => {
+        if (++frames >= 2 && !document.getAnimations().some(a =>
+          a.playState === 'running' && a.effect?.getComputedTiming().endTime < Infinity)) done();
+        else frame = requestAnimationFrame(tick);
+      };
+      const timer = setTimeout(done, 150);
+      frame = requestAnimationFrame(tick);
+    }));
   };
   const closeOverlays = async () => {
     for (let i = 0; i < 3 && (await page.locator('[role="dialog"], [role="menu"]').count()); i++) await page.keyboard.press('Escape');
@@ -433,6 +455,16 @@ try {
         if (e.steps.some(s => s.copied !== undefined)) await page.evaluate(() => { window.__reachableCopy = undefined; });
         for (const s of e.steps) {
           await step(s);
+          if (s.click === 'form [data-send]') {
+            // Before the approval arrives Home can link to the agent instead of the request.
+            if (e.id === 'home.overview-needs-link-opens') {
+              await page.locator('[data-pinned-request]').getByRole('button', { name: 'Deny', exact: true }).waitFor();
+            }
+            // The next draft belongs to the running turn, after Send has cleared the previous text.
+            if (e.id === 'agent.chat-stop-while-typing') {
+              await page.locator('form:has([data-stop-turn]):not(:has([data-send])) textarea').waitFor();
+            }
+          }
           if (s.fill && s.text === 'ask') request = new URL(page.url()).hash;
         }
         if (e.expect) {
