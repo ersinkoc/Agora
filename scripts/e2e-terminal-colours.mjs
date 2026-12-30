@@ -40,10 +40,12 @@ try {
     await page.evaluate((u) => { location.hash = new URL(u).hash; }, back);
     await rows.getByText('done-painting', { exact: true }).last().waitFor();
   };
+  // The screen only: `clear` on Linux also empties the kept lines, which are read below.
+  const wipe = "printf '\\033[H\\033[2J'";
   // The answer to "what is your background" (OSC 11), as the program reads it.
   const asked = async (n) => {
     await host.locator('.xterm-helper-textarea').focus();
-    await page.keyboard.type(`clear; stty -echo raw min 0 time 100; printf '\\033]11;?\\007'; a=$(dd bs=64 count=1 2>/dev/null); stty sane; echo "answer-${n} $(printf %s "$a" | tr -d '\\033\\007')"; for i in 1 2 3 4 5 6 7; do printf '\\033[3%sm colour %s \\033[9%sm bright %s \\033[0m plain\\n' $i $i $i $i; done; echo done-painting\n`, { delay: 1 });
+    await page.keyboard.type(`${wipe}; stty -echo raw min 0 time 100; printf '\\033]11;?\\007'; a=$(dd bs=64 count=1 2>/dev/null); stty sane; echo "answer-${n} $(printf %s "$a" | tr -d '\\033\\007')"; for i in 1 2 3 4 5 6 7; do printf '\\033[3%sm colour %s \\033[9%sm bright %s \\033[0m plain\\n' $i $i $i $i; done; echo done-painting\n`, { delay: 1 });
     const line = rows.locator(':scope > div').filter({ hasText: new RegExp(`^answer-${n} .*rgb:`) });
     await line.waitFor();
     const [r] = /[0-9a-f]{4}\/[0-9a-f]{4}\/[0-9a-f]{4}/.exec(await line.innerText()) ?? [];
@@ -123,7 +125,7 @@ try {
     window.dispatchEvent(new StorageEvent('storage', { key: 'agora.terminal.prefs' }));
   }, c);
   await colours('dark');
-  await page.keyboard.type(`clear; stty -echo raw min 1 time 0; printf '\\033[?2031h\\033[?996n'; a=$(dd bs=64 count=1 2>/dev/null); printf 'asked-%s\\r\\n' "$(printf %s "$a" | tr -d '\\033')"; b=$(dd bs=64 count=1 2>/dev/null); printf '\\033[?2031l'; stty sane; echo "told-$(printf %s "$b" | tr -d '\\033')"\n`, { delay: 1 });
+  await page.keyboard.type(`${wipe}; stty -echo raw min 1 time 0; printf '\\033[?2031h\\033[?996n'; a=$(dd bs=64 count=1 2>/dev/null); printf 'asked-%s\\r\\n' "$(printf %s "$a" | tr -d '\\033')"; b=$(dd bs=64 count=1 2>/dev/null); printf '\\033[?2031l'; stty sane; echo "told-$(printf %s "$b" | tr -d '\\033')"\n`, { delay: 1 });
   const row = (text) => rows.locator(':scope > div').filter({ hasText: text });
   await row(/^asked-\[\?997;1n\s*$/).waitFor();
   await colours('light');
