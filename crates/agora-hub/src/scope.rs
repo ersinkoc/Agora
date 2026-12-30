@@ -1413,6 +1413,8 @@ impl Scope {
             C::AgentCancelTurn(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatSubscribe(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            // ADR-0199 Amendment C: whoever may read the conversation may see its pictures.
+            C::AgentImageRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatEarlierHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             // ADR-0150: whoever may watch the agent may read its last reply.
             C::AgentLastReply(c) => self.granted(self.agents.get(&q(&c.agent_id))),
@@ -3015,10 +3017,28 @@ mod tests {
                 }),
             )
         };
-        assert!(can_read("n1", "same"));
-        assert!(!can_read("n1", "other"));
-        assert!(!can_read("n2", "same"));
-        assert!(!can_read("n1", "n2/same"));
+        // ADR-0199 Amendment C: and so do its pictures.
+        let can_see = |node: &str, id: &str| {
+            s.command_allowed(
+                node,
+                &C::AgentImageRead(v1::AgentImageRead {
+                    agent_id: id.into(),
+                    ..Default::default()
+                }),
+            )
+        };
+        for (node, id, may) in [
+            ("n1", "same", true),
+            ("n1", "other", false),
+            ("n2", "same", false),
+            ("n1", "n2/same", false),
+        ] {
+            assert_eq!(
+                (can_read(node, id), can_see(node, id)),
+                (may, may),
+                "{node} {id}"
+            );
+        }
     }
 
     /// ADR-0150: the last reply follows the agent's grant, as watching it does: the person's own project's agent on that machine only.

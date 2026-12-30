@@ -32,6 +32,7 @@ mod attachments;
 pub mod browser_notice;
 pub mod cert_renew;
 pub mod chat;
+mod chat_images;
 pub mod clones;
 pub mod coalesce;
 pub mod codex_probe;

@@ -37,6 +37,8 @@ pub(super) struct Inflight {
     /// devices signed (`Scope::confine_answer`). An end is held while the machine's own grant list is read and is sent only when
     /// that list shows the grant is theirs (`Scope::may_revoke`), since a machine ends a grant by its id alone.
     pub(super) grant_check: Option<Box<GrantCheck>>,
+    /// ADR-0199 Amendment C: a piece of a conversation's picture; a connection has one open at a time.
+    pub(super) image_read: bool,
 }
 
 /// t-3777: the member's own devices, as the hub registered them, and their `GrantRevoke` waiting for the machine's grant list with
@@ -237,6 +239,7 @@ fn held_answer(
         github_prepare: None,
         rollup: None,
         grant_check: None,
+        image_read: false,
     }
 }
 
@@ -1210,6 +1213,16 @@ where
                 .with("resource", "requests")
                 .with("limit", 256_i64));
         }
+        // ADR-0199 Amendment C: each answer holds up to 512 KiB here, so a connection waits for one before it asks for the next.
+        let image_read = matches!(
+            req.command,
+            Some(command_request::Command::AgentImageRead(_))
+        );
+        if image_read && inflight.iter().any(|i| i.image_read) {
+            return Err(Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "requests")
+                .with("limit", 1_i64));
+        }
         // ADR-0088 (schema only): the hub has no preview relay yet, so a stream-opening preview command is refused as a missing
         // capability, not as a misplaced command.
         if matches!(
@@ -1313,6 +1326,7 @@ where
             github_prepare: None,
             rollup: None,
             grant_check,
+            image_read,
         })
     })();
     match outcome {

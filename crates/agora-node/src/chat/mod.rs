@@ -321,6 +321,18 @@ pub struct ChatBoard {
     reading_ended: Mutex<()>,
     /// ADR-0108: the transcript writer runs ([`crate::transcript::spawn_writer`]); when it does not, a forget removes the files itself.
     writer: AtomicBool,
+    /// ADR-0199 Amendment C: what becomes of the pictures of the prompts under way.
+    pictures: Mutex<Pictures>,
+}
+
+/// ADR-0199 Amendment C: the pictures of prompts that wait, and what the writer is to do with those that do not any more: the files are
+/// never touched under the board's lock or on the supervision tick.
+#[derive(Default)]
+struct Pictures {
+    /// By the prompt's entry: a long turn's entries may push the entry itself out of the ring.
+    waiting: HashMap<(AgentId, u64), Vec<[u8; 16]>>,
+    /// `true`: its prompt was given, the picture stays. `false`: it goes.
+    settled: Vec<(AgentId, [u8; 16], bool)>,
 }
 
 /// #1147: the board's lock. When it is let go, what the operation changed is sent to followers (`Transcript::deliver`), still under

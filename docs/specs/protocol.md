@@ -3308,8 +3308,8 @@ The node and hub negotiate `agent.attach.v1` (t-11700, t-11788). The messages ar
   order, only once the prompt was given (the entry is replaced in place with them, ADR-0090), never for a prompt taken back. No path or file
   name. No capability: an older node leaves it empty and an older client ignores it; the text is never empty because of it, except from a node that offers `chat.images_only.v1` (above). The node keeps it with the entry (ring and transcript file) and, reading the file back, keeps at most 6 well-formed
   ones on a user text entry. The hub relays it inside the conversation's frames without decoding them. A window draws its own copy of an image
-  it uploaded (memory only, by id) and elsewhere a placeholder with the type and size; it applies the same bounds before drawing. No command
-  reads an image by id, and an id in a conversation is already consumed (`attach.unknown` if named again); a viewer cannot prompt.
+  it uploaded (memory only, by id) and elsewhere a placeholder with the type and size; it applies the same bounds before drawing. An
+  id in a conversation is already consumed (`attach.unknown` if named again); a viewer cannot prompt. Reading one by id: "The agent's own pictures".
 - How a kind takes an image (ADR-0199 decision 5, the manifest's `[paste]`, docs/specs/agent-manifest.md): `AgentKind.paste_image` (17:
   `path`, `acp`, `none`, or empty when the manifest says nothing or the node is older) and `paste_image_prefix` (18: typed before a
   `path`'s quoted path, at most 8 characters of `[A-Za-z0-9@#/._-]`). No capability: an empty answer means "not said", which a window reads
@@ -3455,7 +3455,16 @@ writes and reads each part and what an older version does: [the supplement](../r
 - **The agent's own pictures** (ADR-0199 Amendment C): `AgentImageRead` (CommandRequest 245: `agent_id`, the 16-byte `attachment_id`, the piece's
   `index` from 0), under `chat.image_read.v1`, answered by `CommandOk.agent_image_read` (120, `AgentImageReadResult`: `mime`, `size`, `total`,
   `data` of at most 512 KiB). The hub sends it only to a node that offers the capability. An id that is not held, no longer held or of
-  another agent's conversation is `attach.unknown`, the three told apart nowhere. From such a node `ChatEntry.attachments` may stand on an
+  another agent's conversation is `attach.unknown`, the three told apart nowhere. An `index` past the last piece, or an id not of 16 bytes, is
+  `protocol.invalid_message` (`field`). Who may read the conversation may ask, a viewer too; on the node it counts as `chat.history` for the
+  policy. A connection has one read open at a time (`node.resource_limit`, `resource` `requests`, `limit` 1). The node keeps a copy of each
+  picture a chat agent is given in `<data>/chat-images/<agent>/<id>`: at most 64 MiB an agent, 512 MiB a machine, 1024 an agent and 30 days, the
+  oldest go first; `chat.history_days` shortens it for an agent that ended, `chat.history_max_bytes = 0` keeps none, and they go with the
+  agent when it leaves the list and with `agora history purge`. The copy is made before the message goes and stays only once the message was
+  given to the agent: refused, cancelled while it waited or given up, it is removed, and one whose node ended between goes at the next start.
+  While the message waits, those who see it can read the copy, and it counts into the bounds. Room is made when a copy is written, so in a full
+  store a message that is then refused can have let the oldest pictures go; copies that wait never go for another, and when they alone fill
+  the bound a new one is not made (the message goes all the same). The type is the node's, by the leading bytes. From such a node `ChatEntry.attachments` may stand on an
   agent's entry too.
 - **What a card reviews, in the change** (ADR-0155 Amendment C): `TaskChanged.reviews` (8), as `TaskSnapshot.reviews`, and for a machine's
   own board `LocalTaskBoardRow.reviews` (13), an id of that board. No capability.

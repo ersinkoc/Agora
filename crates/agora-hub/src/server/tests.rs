@@ -5309,6 +5309,7 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
+                image_read: false,
             }],
         )
         .await;
@@ -5378,6 +5379,7 @@ mod audit_cleanup_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            image_read: false,
         }];
         let (client, server) = tokio::io::duplex(64 * 1024);
         let accepting = tokio::spawn(async move {
@@ -5481,6 +5483,7 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
+                image_read: false,
             }];
             answer_ready(&mut conn, &mut inflight, &hub, Some(scope), &access)
                 .await
@@ -5558,6 +5561,7 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
+                image_read: false,
             }];
             answer_ready(&mut conn, &mut inflight, &hub, scope, &|| None)
                 .await
@@ -5605,6 +5609,7 @@ mod audit_cleanup_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            image_read: false,
         };
         // The newer request listed in front of an older pending one (as answer_ready's swap_remove once left them, and as a held answer
         // with a later deadline can still be).
@@ -5663,6 +5668,7 @@ mod audit_cleanup_tests {
                 github_prepare: None,
                 rollup: None,
                 grant_check: None,
+                image_read: false,
             });
         }
         let (client, server) = tokio::io::duplex(64 * 1024);
@@ -5843,6 +5849,7 @@ mod opening_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            image_read: false,
         };
         finish_unanswered(&hub, vec![item]).await;
         // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.
@@ -8655,6 +8662,7 @@ mod clone_progress_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            image_read: false,
         };
         finish_unanswered(
             &hub,
@@ -8696,6 +8704,7 @@ mod clone_progress_tests {
             github_prepare: None,
             rollup: None,
             grant_check: None,
+            image_read: false,
         }];
         let (_window, mut conn) = pair().await;
         let access = || None;

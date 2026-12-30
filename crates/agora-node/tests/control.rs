@@ -4334,6 +4334,195 @@ fn a_prompt_of_images_with_no_words_is_taken_and_one_of_nothing_is_refused() {
     assert_eq!(people.len(), 1, "{people:?}");
 }
 
+/// ADR-0199 Amendment C: a picture given to an agent is read back from its machine by whoever reads the conversation, in pieces, also once
+/// the agent ended and its upload went; one never given, another agent's and one of an agent taken off the list are the same answer.
+#[test]
+fn a_conversations_picture_is_read_back_until_its_agent_leaves_the_list() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("attr");
+    std::fs::write(e.dir.join("manifests/fake.toml"),format!(
+        "kind = \"fake-adapter\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n",fake_agent_path()
+    )).unwrap();
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let agent = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    let other = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    const PIECE: usize = 512 * 1024;
+    let mut bytes = b"GIF89a".to_vec();
+    bytes.extend((0..PIECE).map(|i| (i % 251) as u8));
+    let id = vec![7u8; 16];
+    for (index, data) in bytes.chunks(PIECE).enumerate() {
+        ok(c.call(Cmd::AgentAttach(v1::AgentAttach {
+            agent_id: agent.clone(),
+            attachment_id: id.clone(),
+            mime: "image/gif".into(),
+            index: index as u32,
+            total: 2,
+            size: bytes.len() as u64,
+            data: data.to_vec(),
+        })));
+    }
+    let read = |agent: &str, id: &[u8], index| {
+        Cmd::AgentImageRead(v1::AgentImageRead {
+            agent_id: agent.into(),
+            attachment_id: id.to_vec(),
+            index,
+        })
+    };
+    // Uploaded only: it is in no conversation yet.
+    assert_eq!(err_code(c.call(read(&agent, &id, 0))), "attach.unknown");
+    ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        agent_id: agent.clone(),
+        text: "sample".into(),
+        attachment_ids: vec![id.clone()],
+    })));
+    let whole = |c: &mut Client| {
+        let mut got = Vec::new();
+        for index in 0..2 {
+            let Some(Ok_::AgentImageRead(p)) = ok(c.call(read(&agent, &id, index))).result else {
+                panic!("no piece")
+            };
+            assert_eq!(
+                (p.mime.as_str(), p.size, p.total),
+                ("image/gif", bytes.len() as u64, 2)
+            );
+            got.extend(p.data);
+        }
+        got
+    };
+    assert!(whole(&mut c) == bytes);
+    for (agent, id) in [(&other, &id[..]), (&agent, &[8u8; 16][..])] {
+        assert_eq!(err_code(c.call(read(agent, id, 0))), "attach.unknown");
+    }
+    for wrong in [read(&agent, &id, 2), read(&agent, &id[1..], 0)] {
+        assert_eq!(err_code(c.call(wrong)), "protocol.invalid_message");
+    }
+    ok(c.call(Cmd::AgentStop(v1::AgentStop {
+        agent_id: agent.clone(),
+        stop_helpers: false,
+    })));
+    assert!(whole(&mut c) == bytes, "its agent ended");
+    ok(c.call(Cmd::AgentForget(v1::AgentForget {
+        agent_id: agent.clone(),
+    })));
+    assert_eq!(err_code(c.call(read(&agent, &id, 0))), "attach.unknown");
+}
+
+/// ADR-0199 Amendment C: the machine keeps a picture only once its message was given to the agent. A message that was refused, or was
+/// cancelled while it waited behind a turn, leaves none; one tried again after a refusal leaves one.
+#[test]
+fn a_picture_stays_only_with_a_message_that_was_given() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("given");
+    std::fs::write(e.dir.join("manifests/fake.toml"),format!(
+        "kind = \"fake-adapter\"\ndisplay_name = \"F\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--turns\"]\n",fake_agent_path()
+    )).unwrap();
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let agent = started(ok(c.call(start_cmd("fake-adapter")))).agent_id;
+    let folder = e.dir.join("data/chat-images").join(&agent);
+    // The files of the agent's pictures, sorted.
+    let files = || {
+        let all = std::fs::read_dir(&folder).into_iter().flatten();
+        let mut all: Vec<_> = all
+            .filter_map(|f| f.ok()?.file_name().into_string().ok())
+            .collect();
+        all.sort();
+        all
+    };
+    let becomes = |want: &[String]| {
+        let end = Instant::now() + Duration::from_secs(15);
+        while files() != want {
+            assert!(Instant::now() < end, "{:?}, not {want:?}", files());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let name = |id: u8| format!("{id:02x}").repeat(16);
+    let upload = |c: &mut Client, id: u8| {
+        ok(c.call(Cmd::AgentAttach(v1::AgentAttach {
+            agent_id: agent.clone(),
+            attachment_id: vec![id; 16],
+            mime: "image/gif".into(),
+            index: 0,
+            total: 1,
+            size: 7,
+            data: [b"GIF89a", &[id][..]].concat(),
+        })));
+    };
+    let prompt = |c: &mut Client, text: &str, ids: &[u8]| {
+        c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent.clone(),
+            text: text.into(),
+            attachment_ids: ids.iter().map(|id| vec![*id; 16]).collect(),
+        }))
+    };
+    // Whether the picture is read back.
+    let read = |c: &mut Client, id: u8| {
+        c.call(Cmd::AgentImageRead(v1::AgentImageRead {
+            agent_id: agent.clone(),
+            attachment_id: vec![id; 16],
+            index: 0,
+        }))
+        .expect("io")
+        .is_ok()
+    };
+    // Refused: gone when the refusal is answered. The same upload with the next message: one file.
+    upload(&mut c, 1);
+    assert!(prompt(&mut c, "prompt-error", &[1]).unwrap().is_err());
+    assert!(files().is_empty(), "{:?}", files());
+    assert!(!read(&mut c, 1));
+    ok(prompt(&mut c, "sample", &[1]));
+    assert!(read(&mut c, 1), "from the moment it was given");
+    becomes(&[name(1)]);
+
+    let queued = |r: v1::CommandOk| match r.result {
+        Some(Ok_::AgentPrompt(p)) => p.queued,
+        _ => false,
+    };
+    let cancel = |c: &mut Client, drop_queue| {
+        ok(c.call(Cmd::AgentCancelTurn(v1::AgentCancelTurn {
+            agent_id: agent.clone(),
+            drop_queue,
+        })));
+    };
+    // A turn stays open until it is cancelled. Two messages wait behind it: read while they wait, by the names of copies.
+    let end = Instant::now() + Duration::from_secs(15);
+    while !queued(ok(prompt(&mut c, "stay:open", &[]))) {
+        assert!(Instant::now() < end, "no message ever waited");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for id in [2, 3] {
+        upload(&mut c, id);
+        assert!(queued(ok(prompt(&mut c, "sample", &[id]))));
+        assert!(read(&mut c, id));
+    }
+    let waiting = |id| format!("{}.wait", name(id));
+    assert_eq!(files(), [name(1), waiting(2), waiting(3)]);
+    // The person cancels and throws them away.
+    cancel(&mut c, true);
+    becomes(&[name(1)]);
+    assert!(!read(&mut c, 2) && !read(&mut c, 3));
+
+    // One that waited and was then sent stays. The turn before it has begun (the agent said so) and is cancelled once: a cancel that comes
+    // while the next message is held before it goes would stop that message too.
+    ok(prompt(&mut c, "stay:second", &[]));
+    let id = agora_core::AgentId::new(agent.clone());
+    let end = Instant::now() + Duration::from_secs(15);
+    while !n.chat.snapshot(&id).iter().any(|e| e.text == "second") {
+        assert!(Instant::now() < end, "the second turn never began");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    upload(&mut c, 4);
+    assert!(queued(ok(prompt(&mut c, "sample", &[4]))));
+    cancel(&mut c, false);
+    becomes(&[name(1), name(4)]);
+    assert!(read(&mut c, 4));
+}
+
 /// t-13863: an agent keeps the project it was started in. Its folder deleted and made again as another repository is not that agent's folder:
 /// who may look goes by the project, so nothing of the new one is shown under it.
 #[test]

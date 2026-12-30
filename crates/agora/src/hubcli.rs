@@ -61,7 +61,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // The schema step of 2026-12-25: each leaves this list with its own build step.
     agora_protocol::handshake::REMOTE_PROXY_V1,
     // The schema step of 2026-12-29: the same.
-    agora_protocol::handshake::CHAT_IMAGE_READ_V1,
     agora_protocol::handshake::TASK_NOT_DELIVERED_V1,
 ];
 
@@ -273,6 +272,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0199 Amendment B: a prompt of images with no words goes only to a node that takes one (a node offers it from its node step on;
     // `agent_images_only_prompts_go_only_to_a_node_that_takes_them` in the hub's tests).
     agora_protocol::handshake::CHAT_IMAGES_ONLY_V1,
+    // ADR-0199 Amendment C: a piece of a conversation's picture is asked of a node that keeps them, for whoever may read the conversation.
+    agora_protocol::handshake::CHAT_IMAGE_READ_V1,
     // ADR-0210 (the hub step): a machine's pauses, kept in `NodeSnapshot.agents_pause` until they are over, its paused agents' tasks and
     // locks, and the four commands (`agora_hub::projection::pauses`, `scope`, `router`). A node offers it once an agent that has no words
     // of its own to go on with has them.
@@ -6362,6 +6363,15 @@ mod tests {
         on("vps", &State::Up);
         assert!(kept().is_none());
         assert_eq!(written.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    /// ADR-0199 Amendment C: a node offers a conversation's pictures, the hub agrees on them, and a window is told.
+    #[test]
+    fn the_pictures_of_a_conversation_are_offered_and_agreed_on() {
+        let c = agora_protocol::handshake::CHAT_IMAGE_READ_V1;
+        assert!(agora_node::uplink_client::CAPABILITIES.contains(&c));
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(agora_hub::projection::PUBLISHED_CAPABILITIES.contains(&c));
     }
 
     /// ADR-0086 Amendment D and t-3558: the hub agrees on the replica head and the group's members with a standby that offers them; no node

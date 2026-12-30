@@ -1719,10 +1719,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 result: Some(Ok_::PreviewList(v1::PreviewListResult { forwards })),
             })
         }
-        // ADR-0199 Amendment C: not offered until the node step.
-        Cmd::AgentImageRead(_) => Err(capability_missing(
-            agora_protocol::handshake::CHAT_IMAGE_READ_V1,
-        )),
+        Cmd::AgentImageRead(r) => images::read(ctx, r),
         // ADR-0119: not offered until build step 2.
         Cmd::HelperStart(_)
         | Cmd::HelperStartResult(_)

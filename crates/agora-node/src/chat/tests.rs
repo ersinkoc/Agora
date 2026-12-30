@@ -2061,7 +2061,7 @@ mod board_tests {
     }
 
     /// ADR-0199 Amendment A: what the file says goes back as it was written (a restart and a later subscriber see the same images), and
-    /// a seeded entry keeps at most 6 images, each with a 16-byte id and one of the four types, and only on a person's text entry.
+    /// a seeded entry keeps at most 6 images, each with a 16-byte id and one of the four types, and only on words or an agent's tool call.
     #[test]
     fn a_seed_keeps_at_most_six_well_formed_images_on_a_persons_text_entry() {
         let (_dir, s) = store("images");
@@ -2108,8 +2108,26 @@ mod board_tests {
                     ),
                     Side::default(),
                 ),
+                (
+                    e(
+                        3,
+                        ChatRole::Agent,
+                        ChatKind::ToolCall,
+                        vec![image(0, "image/png")],
+                    ),
+                    Side::default(),
+                ),
+                (
+                    e(
+                        4,
+                        ChatRole::Agent,
+                        ChatKind::Thought,
+                        vec![image(0, "image/png")],
+                    ),
+                    Side::default(),
+                ),
             ],
-            high: 2,
+            high: 4,
         };
         assert!(b.seed(&a, seed, 1));
         let got = b.snapshot(&a);
@@ -2120,10 +2138,10 @@ mod board_tests {
                 .collect::<Vec<_>>(),
             "the short id and the unknown type go, then the first six"
         );
-        assert!(
-            got[1].attachments.is_empty(),
-            "only a person's entry names images"
-        );
+        // ADR-0199 Amendment C: an agent's words and its tool calls may name images too, nothing else.
+        assert_eq!(got[1].attachments, vec![image(0, "image/png")]);
+        assert_eq!(got[2].attachments, vec![image(0, "image/png")]);
+        assert!(got[3].attachments.is_empty(), "a thought names no image");
     }
 
     /// Review of #1103 (B1): a resumed session's replay is shown only to an agent whose transcript holds nothing.

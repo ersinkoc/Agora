@@ -8371,6 +8371,74 @@ async fn agent_images_only_prompts_go_only_to_a_node_that_takes_them() {
     assert_eq!(response(&mut client).await.request_id, "bare");
 }
 
+/// ADR-0199 Amendment C: a viewer reads a picture of a conversation in their project, one piece at a time on a connection; an agent of
+/// another project is refused at the hub.
+#[tokio::test]
+async fn a_viewer_reads_a_conversations_pictures_one_at_a_time() {
+    use agora_hub::users::Role;
+    use agora_protocol::handshake::CHAT_IMAGE_READ_V1;
+    use command_request::Command as C;
+    let role = Arc::new(std::sync::Mutex::new(Role::Viewer));
+    let st = Arc::new(ServerState {
+        support: Support {
+            capabilities: vec![CHAT_IMAGE_READ_V1.into()],
+            ..support()
+        },
+        auth: Box::new(InOneProject(Arc::clone(&role))),
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _task) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &[CHAT_IMAGE_READ_V1]).await;
+    for (seq, body) in [
+        (1, online("n1")),
+        (2, started("a1", "mine")),
+        (3, started("a2", "theirs")),
+    ] {
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut node).await;
+    }
+    let mut viewer = dial(addr, Some("good-token")).await;
+    subscribe(&mut viewer, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut viewer).await.kind, kinds::SNAPSHOT);
+    let read = |agent: &str, index| {
+        C::AgentImageRead(v1::AgentImageRead {
+            agent_id: agent.into(),
+            attachment_id: vec![1; 16],
+            index,
+        })
+    };
+    let piece = || {
+        command_ok::Result::AgentImageRead(v1::AgentImageReadResult {
+            mime: "image/png".into(),
+            size: 3,
+            total: 1,
+            data: vec![1, 2, 3],
+        })
+    };
+    let theirs = catalog_request("theirs", "n1", read("a2", 0));
+    viewer.send(&theirs).await.unwrap();
+    assert_eq!(err_code(&response(&mut viewer).await), "auth.forbidden");
+    for (id, index) in [("first", 0), ("second", 1)] {
+        let request = catalog_request(id, "n1", read("a1", index));
+        viewer.send(&request).await.unwrap();
+    }
+    let refused = response(&mut viewer).await;
+    assert_eq!(refused.request_id, "second");
+    assert_eq!(err_code(&refused), "node.resource_limit");
+    assert_eq!(node_answers(&mut node, piece()).await, read("a1", 0));
+    let first = response(&mut viewer).await;
+    assert_eq!(first.request_id, "first");
+    assert!(format!("{first:?}").contains("image/png"));
+    // Answered: the next one goes.
+    let next = catalog_request("next", "n1", read("a1", 1));
+    viewer.send(&next).await.unwrap();
+    assert_eq!(node_answers(&mut node, piece()).await, read("a1", 1));
+    assert_eq!(response(&mut viewer).await.request_id, "next");
+}
+
 #[tokio::test]
 async fn agent_images_are_denied_to_viewers_and_never_queued_for_an_offline_node() {
     use agora_hub::users::Role;

@@ -809,9 +809,11 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::TerminalResize(_) => "terminal.resize",
         Cmd::TerminalSubscribe(_) => "terminal.subscribe",
         Cmd::ChatSubscribe(_) => "chat.subscribe",
-        Cmd::ChatHistory(_) | Cmd::ChatEarlierHistory(_) | Cmd::TaskAnchorConversationRead(_) => {
-            "chat.history"
-        }
+        // ADR-0199 Amendment C: a picture of the conversation needs what the conversation needs.
+        Cmd::ChatHistory(_)
+        | Cmd::ChatEarlierHistory(_)
+        | Cmd::TaskAnchorConversationRead(_)
+        | Cmd::AgentImageRead(_) => "chat.history",
         Cmd::FilesList(_) => "files.list",
         Cmd::FilesRead(_) => "files.read",
         Cmd::FilesWrite(_) => "files.write",
@@ -955,8 +957,6 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::JobTailRead(_) => "job.tail_read",
         // ADR-0199: one chunk of an image for an agent; answered once the node keeps attachments (the node step).
         Cmd::AgentAttach(_) => "agent.attach",
-        // ADR-0199 Amendment C: one piece of a conversation's picture; answered from the node step.
-        Cmd::AgentImageRead(_) => "agent.image_read",
         // ADR-0210: a person's pause of all agents before a restart; answered from the node step.
         Cmd::AgentsPausePreview(_) => "agents.pause_preview",
         Cmd::AgentsPause(_) => "agents.pause",

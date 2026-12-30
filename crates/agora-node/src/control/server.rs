@@ -510,7 +510,10 @@ pub(super) fn handle_request(
     // outranks output; agent-165's review). A read changes nothing, so it is not kept for an idempotency key.
     if matches!(
         cmd,
-        Cmd::ChatHistory(_) | Cmd::ChatEarlierHistory(_) | Cmd::TaskAnchorConversationRead(_)
+        Cmd::ChatHistory(_)
+            | Cmd::ChatEarlierHistory(_)
+            | Cmd::TaskAnchorConversationRead(_)
+            | Cmd::AgentImageRead(_)
     ) {
         let (page_ctx, page_writer, page_cmd, request_id) = (
             Arc::clone(ctx),

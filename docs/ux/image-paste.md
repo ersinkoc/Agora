@@ -226,6 +226,14 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
 - **Keyboard:** each remove button is in the tab order before the text box, and Backspace at the very start of the box removes the last
   image, as chips do.
 
+## 5b. Threats: the pictures kept on the agent's machine (T174)
+
+This row belongs to the threat model's table; its T164 points here.
+
+| # | Threat | Mitigation |
+|---|---|---|
+| T174 | The pictures of a conversation, kept on the agent's machine and read by a window (ADR-0199 Amendment C, `AgentImageRead`): someone outside the agent's projects reads one, a guessed id or path reads another agent's or another file, copies fill the disk, or a window asks without end | **Who:** the hub lets through only who may read that agent's conversation (`scope.rs`, a viewer included: the maintainer's decision), and records each read by agent; the node gates it as `chat.history`. **What:** the node looks under the named agent only, by 16 bytes written as hex, in a confined folder opened without following links; not held, no longer held and another agent's are one answer (`attach.unknown`); no path is taken or given back. The type is decided by the leading bytes (PNG, JPEG, GIF, WebP; never SVG). **Where:** `<data>/chat-images/<agent>/<id>`, private to the account, in no agent's read set. **How much:** 8 MiB a picture, 64 MiB and 1024 pictures an agent, 512 MiB a machine, 30 days, the oldest first; none where the policy keeps no conversation; gone when the agent leaves the list or at `agora history purge`. **Only what was given:** the copy is made before the message goes and is removed when the message is refused, cancelled while it waited or given up, and at the next start when the node ended between; until then it counts into the bounds. **Load:** pieces of at most 512 KiB, one open read a connection at the hub, one at a time read on the node, off the connection's own reader. **Residual:** in a full store a message that is then refused can have let the oldest pictures go; a picture a person sent stays on the agent's machine up to 30 days, where it went with the answer before; a secret shown in it is not found or replaced; it passes the hub in clear and is not stored there. Tests: `a_conversations_picture_is_read_back_until_its_agent_leaves_the_list` (agora-node `tests/control.rs`), `a_picture_stays_only_with_a_message_that_was_given` (same), `pictures_follow_the_policy_of_the_conversations` and `the_next_node_keeps_the_picture_of_a_message_that_was_given` (`transcript.rs`), `chat_images.rs`, `a_viewer_reads_a_conversations_pictures_one_at_a_time` (agora-hub `tests/server.rs`). |
+
 ## 6. Phone
 
 - **In the agent's ⋯ (built, step 2):** while an agent's terminal is shown, the agent's ⋯ in the top bar (`CloseAgentMenu`, after History)

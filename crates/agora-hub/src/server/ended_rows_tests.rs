@@ -40,6 +40,7 @@ fn on_its_way(id: i64) -> (tokio::sync::oneshot::Sender<v1::CommandResponse>, In
         github_prepare: None,
         rollup: None,
         grant_check: None,
+        image_read: false,
     };
     (send, item)
 }

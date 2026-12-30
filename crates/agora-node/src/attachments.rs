@@ -2,13 +2,13 @@
 use agora_platform::{ConfinedDir, EntryKind};
 use ring::digest::{Context, SHA256};
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-const CHUNK: usize = 512 * 1024;
-const IMAGE: usize = 8 * 1024 * 1024;
+pub(crate) const CHUNK: usize = 512 * 1024;
+pub(crate) const IMAGE: usize = 8 * 1024 * 1024;
 const HELD: usize = 32 * 1024 * 1024;
 // ADR-0199 bounds both count and size. Tiny inputs must not fill a directory or the pending map.
 const FILES: usize = 64;
@@ -35,7 +35,7 @@ impl From<io::Error> for Error {
 /// The types [`format_of`] decides, so a chat entry read back keeps an image only of one of them (ADR-0199 Amendment A).
 pub(crate) const TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
-fn format_of(bytes: &[u8]) -> Result<(&'static str, &'static str), Error> {
+pub(crate) fn format_of(bytes: &[u8]) -> Result<(&'static str, &'static str), Error> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Ok(("image/png", "png"))
     } else if bytes.starts_with(b"\xff\xd8\xff") {
@@ -114,7 +114,7 @@ struct Complete {
 }
 /// The most uploads remembered after their file was freed ([`Images::free`]), for a late repeat.
 const REMEMBERED: usize = 256;
-fn agent_folder(agent: &str) -> bool {
+pub(crate) fn agent_folder(agent: &str) -> bool {
     agent
         .strip_prefix("agent-")
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
@@ -122,7 +122,7 @@ fn agent_folder(agent: &str) -> bool {
 
 // Do not reset a live folder's ACL on each upload. Its agent may already hold a read grant
 // installed at launch (Windows). Only this node creates folders under its private data root.
-fn private_folder(parent: &ConfinedDir, name: &str) -> Result<ConfinedDir, Error> {
+pub(crate) fn private_folder(parent: &ConfinedDir, name: &str) -> io::Result<ConfinedDir> {
     let before = parent.entry(name.as_ref())?;
     let dir = parent.subdir(name.as_ref(), true)?;
     if before.is_none_or(|e| e.mode & 0o077 != 0) {
@@ -132,14 +132,17 @@ fn private_folder(parent: &ConfinedDir, name: &str) -> Result<ConfinedDir, Error
 }
 
 fn root(data: &Path) -> Result<ConfinedDir, Error> {
-    private_folder(&ConfinedDir::open_root(data)?, "attachments")
+    Ok(private_folder(
+        &ConfinedDir::open_root(data)?,
+        "attachments",
+    )?)
 }
 
 pub(crate) fn folder(data: &Path, agent: &str) -> Result<ConfinedDir, Error> {
     if !agent_folder(agent) {
         return Err(Error::Invalid);
     }
-    private_folder(&root(data)?, agent)
+    Ok(private_folder(&root(data)?, agent)?)
 }
 
 /// t-11636 slice 5b: [`folder`] as it is now, made by nothing (`NotFound` when it is not there), for a look at what a launch grants.
@@ -357,6 +360,16 @@ impl Images {
                 Ok(done.image.clone())
             })
             .collect()
+    }
+    /// The bytes of `image`, as this store wrote them.
+    pub(crate) fn bytes(&self, image: &Image) -> Result<Vec<u8>, Error> {
+        let name = image.path.file_name().ok_or(Error::Invalid)?;
+        let mut bytes = Vec::new();
+        self.dir
+            .open_read(name)?
+            .take(IMAGE as u64)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
     pub(crate) fn consume(&mut self, ids: &[Id], consumed: bool) {
         for id in ids {

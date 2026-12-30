@@ -600,6 +600,8 @@ pub fn viewer_may(command: &agora_protocol::v1::command_request::Command) -> boo
             | C::ChatSubscribe(_)
             | C::ChatHistory(_)
             | C::ChatEarlierHistory(_)
+            // ADR-0199 Amendment C (the maintainer, 2026-12-29): a viewer sees the pictures of a conversation too.
+            | C::AgentImageRead(_)
             // ADR-0150: the text the agent's terminal already shows.
             | C::AgentLastReply(_)
             | C::JobTailRead(_)
@@ -919,6 +921,11 @@ mod tests {
         assert!(!viewer_may(&C::AgentAccounts(v1::AgentAccounts::default())));
         // ADR-0154: nor the tool's earlier conversations.
         assert!(!viewer_may(&C::AgentSessions(v1::AgentSessions::default())));
+        // ADR-0199 Amendment C: a viewer sees a conversation's pictures and sends none.
+        assert!(viewer_may(
+            &C::AgentImageRead(v1::AgentImageRead::default())
+        ));
+        assert!(!viewer_may(&C::AgentAttach(v1::AgentAttach::default())));
         // ADR-0090: a viewer may neither change an agent's options nor cancel its turn.
         assert!(!viewer_may(&C::AgentSetConfig(
             v1::AgentSetConfig::default()

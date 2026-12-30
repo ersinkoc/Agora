@@ -81,6 +81,75 @@ pub(super) fn upload(ctx: &ControlContext, a: &v1::AgentAttach) -> Result<v1::Co
     })
 }
 
+/// ADR-0199 Amendment C: a copy of each image for the windows that read the conversation, made before the prompt goes, as the agent's own
+/// file goes once it was read. It stays only once the prompt was given ([`crate::chat::ChatBoard`] says so); see [`unstage`]. One that cannot be kept (a full disk) stops no prompt: a window then says that it is no longer kept.
+fn stage(ctx: &ControlContext, agent: &AgentId, slot: &Slot, ids: &[[u8; 16]], images: &[Image]) {
+    let store = ctx.chat.store();
+    let Some(kept) = store.as_ref().and_then(|s| s.images()) else {
+        return;
+    };
+    // A terminal agent's conversation names no image.
+    if !ctx.sup().is_adapter_agent(agent) {
+        return;
+    }
+    for (id, image) in ids.iter().zip(images) {
+        let done = slot
+            .with(|s| s.bytes(image))
+            .map_err(|_| "read")
+            .and_then(|bytes| {
+                kept.stage(agent.as_str(), id, &bytes)
+                    .map_err(|_| "written")
+            });
+        if let Err(what) = done {
+            crate::log_line!("chat images: {}: one not {what}", agent.as_str());
+        }
+    }
+}
+
+/// The prompt was not given: no copy of its images stays. Done before the refusal is answered, so a second try finds nothing on its way out.
+fn unstage(ctx: &ControlContext, agent: &AgentId, ids: &[[u8; 16]]) {
+    let store = ctx.chat.store();
+    let Some(kept) = store.as_ref().and_then(|s| s.images()) else {
+        return;
+    };
+    for id in ids {
+        if let Err(e) = kept.unstage(agent.as_str(), id) {
+            crate::log_line!("chat images: {}: {:?}", agent.as_str(), e.kind());
+        }
+    }
+}
+
+/// ADR-0199 Amendment C: one piece of a picture of the agent's conversation. Not held, no longer held and another agent's are one answer.
+pub(super) fn read(ctx: &ControlContext, r: &v1::AgentImageRead) -> Result<v1::CommandOk, Error> {
+    use crate::chat_images::Error as Kept;
+    let id: [u8; 16] = r
+        .attachment_id
+        .as_slice()
+        .try_into()
+        .map_err(|_| invalid("attachment_id"))?;
+    let unknown = || Error::new(ErrorCode::AttachUnknown);
+    let store = ctx.chat.store().ok_or_else(unknown)?;
+    let kept = store.images().ok_or_else(unknown)?;
+    let piece = kept.read(&r.agent_id, &id, r.index).map_err(|e| match e {
+        Kept::Unknown => unknown(),
+        Kept::Index => invalid("index"),
+        Kept::Io(e) => {
+            crate::log_line!("chat images: read: {:?}", e.kind());
+            Error::new(ErrorCode::Internal).with("incident_id", "agent.image_read")
+        }
+    })?;
+    Ok(v1::CommandOk {
+        result: Some(v1::command_ok::Result::AgentImageRead(
+            v1::AgentImageReadResult {
+                mime: piece.mime.into(),
+                size: piece.size,
+                total: piece.total,
+                data: piece.data,
+            },
+        )),
+    })
+}
+
 pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::CommandOk, Error> {
     let id = AgentId::new(a.agent_id.clone());
     let mut given = false;
@@ -108,6 +177,7 @@ pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::Co
             Ok(images)
         })
         .map_err(failure)?;
+    stage(ctx, &id, &slot, &ids, &images);
     // ADR-0199 Amendment A: how the person's entry names them, in the prompt's order (the type the node decided, the stored size).
     let attachments = ids
         .iter()
@@ -128,6 +198,7 @@ pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::Co
         &mut given,
     );
     if answer.is_err() && !given {
+        unstage(ctx, &id, &ids);
         let _ = slot.with(|s| {
             s.consume(&ids, false);
             Ok(())

@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// The ids of the images an entry names.
+fn picture_ids(attachments: &[ChatAttachment]) -> Vec<[u8; 16]> {
+    let ids = attachments.iter().map(|a| a.attachment_id.as_slice());
+    ids.filter_map(|id| id.try_into().ok()).collect()
+}
+
 impl ChatBoard {
     pub fn new() -> Self {
         Self::default()
@@ -56,6 +62,7 @@ impl ChatBoard {
             if let Some(kept) = &self.kept {
                 kept.forget(agent);
             }
+            self.pictures().waiting.retain(|(a, _), _| a != agent);
             let mut g = self.lock();
             g.remove(agent);
             if self.store.is_none() {
@@ -92,6 +99,47 @@ impl ChatBoard {
                     }
                 });
             let _ = done.send(removed);
+        }
+    }
+
+    fn pictures(&self) -> std::sync::MutexGuard<'_, Pictures> {
+        self.pictures.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// ADR-0199 Amendment C: the pictures `ids` were given with their prompt (`given`), or will not be.
+    fn settle_pictures(&self, agent: &AgentId, ids: Vec<[u8; 16]>, given: bool) {
+        if ids.is_empty() || self.store.is_none() {
+            return;
+        }
+        let all = ids.into_iter().map(|id| (agent.clone(), id, given));
+        self.pictures().settled.extend(all);
+        if let Some(wake) = &self.wake {
+            wake.notify();
+        }
+    }
+
+    /// [`Self::settle_pictures`] for the prompt of entry `entry_id`, which waits no more.
+    fn settle_waiting(&self, agent: &AgentId, entry_id: u64, given: bool) {
+        let ids = self.pictures().waiting.remove(&(agent.clone(), entry_id));
+        self.settle_pictures(agent, ids.unwrap_or_default(), given);
+    }
+
+    /// ADR-0199 Amendment C: keeps the pictures of the prompts given so far, and removes those of the others. Run by the writer, before the
+    /// forgets, and by [`crate::transcript::flush`].
+    pub fn run_pictures(&self) {
+        let settled = std::mem::take(&mut self.pictures().settled);
+        let Some(images) = self.store.as_ref().and_then(|s| s.images()) else {
+            return;
+        };
+        for (agent, id, given) in settled {
+            let done = if given {
+                images.settle(agent.as_str(), &id)
+            } else {
+                images.unstage(agent.as_str(), &id).map_err(Into::into)
+            };
+            if let Err(e) = done {
+                crate::log_line!("chat images: {}: {e:?}", agent.as_str());
+            }
         }
     }
 
@@ -505,8 +553,16 @@ impl ChatBoard {
         let (text, end) = cut_at(text);
         let mut e = entry(ChatRole::User, ChatKind::Text, text, at_ms);
         e.queued = true;
+        let ids = picture_ids(&attachments);
         e.attachments = attachments;
-        self.insert_cut(agent, e, end.into_iter().collect())
+        let entry_id = self.insert_cut(agent, e, end.into_iter().collect());
+        // The caller holds the supervisor's lock, so the prompt cannot leave the queue before it is known here.
+        if !ids.is_empty() {
+            self.pictures()
+                .waiting
+                .insert((agent.clone(), entry_id), ids);
+        }
+        entry_id
     }
 
     /// ADR-0199 Amendment A: the images a prompt carried, set on its entry in place (a new version of it for every follower and the
@@ -522,6 +578,7 @@ impl ChatBoard {
         if attachments.is_empty() {
             return;
         }
+        self.settle_pictures(agent, picture_ids(&attachments), true);
         let mut g = self.lock();
         let t = slot(&mut g, agent, self.wake.as_ref());
         t.modify(entry_id, now_ms, false, |e| e.attachments = attachments);
@@ -1024,6 +1081,7 @@ impl ChatBoard {
 
     /// ADR-0090: the prompt of this entry was sent (it no longer waits).
     pub fn unqueue(&self, agent: &AgentId, entry_id: u64, now_ms: u64) {
+        self.settle_waiting(agent, entry_id, true);
         if let Some(t) = self.lock().get_mut(agent) {
             t.modify(entry_id, now_ms, false, |e| e.queued = false);
         }
@@ -1072,6 +1130,9 @@ impl ChatBoard {
 
     /// t-17018: prompts that will not be sent leave the file before anyone is told, so the next node never sends one.
     fn taken_back(&self, agent: &AgentId, entry_ids: &[u64]) {
+        for id in entry_ids {
+            self.settle_waiting(agent, *id, false);
+        }
         if let Some(kept) = &self.kept {
             if !kept.take_out(agent, entry_ids, false) {
                 crate::log_line!("prompts: {}: the file could not be removed", agent.as_str());
@@ -1115,6 +1176,13 @@ impl ChatBoard {
             .collect();
         // Read from the file before the seed: the ring keeps only its newest entries, and a prompt waits longest behind a long turn.
         let settled = Settled::of(&seed);
+        // ADR-0199 Amendment C: an entry that does not wait was given; the earlier node may have ended before it kept the pictures.
+        for (e, _) in seed.entries.iter().filter(|(e, _)| !e.queued) {
+            self.settle_pictures(agent, picture_ids(&e.attachments), true);
+        }
+        for p in found.prompts.iter().filter(|p| p.going) {
+            self.settle_pictures(agent, p.images.iter().map(|i| i.id).collect(), true);
+        }
         let high = seed.high;
         if seed.high == 0 && seed.conversation.is_none() {
             self.mark_taken_up(agent);
@@ -1133,6 +1201,16 @@ impl ChatBoard {
                 crate::log_line!("prompts: {}: the file could not be removed", agent.as_str());
             }
         }
+        // ADR-0199 Amendment C: the pictures of those that wait still, before the writer's first sweep.
+        if let Some(images) = store.images() {
+            for p in waiting.iter().filter(|p| !p.images.is_empty()) {
+                let ids: Vec<[u8; 16]> = p.images.iter().map(|i| i.id).collect();
+                for id in &ids {
+                    images.expect(agent.as_str(), id);
+                }
+                self.pictures().waiting.insert((agent.clone(), p.tag), ids);
+            }
+        }
         waiting
     }
 
@@ -1147,6 +1225,7 @@ impl ChatBoard {
         waited_ms: u64,
         now_ms: u64,
     ) {
+        self.settle_waiting(agent, entry_id, true);
         let mut g = self.lock();
         let t = slot(&mut g, agent, self.wake.as_ref());
         t.modify(entry_id, now_ms, false, |e| e.queued = false);

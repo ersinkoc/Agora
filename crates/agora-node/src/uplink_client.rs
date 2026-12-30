@@ -62,6 +62,8 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0199 Amendment B: an `AgentPrompt` of images with no words is taken (the person's entry has empty text and its
     // `attachments`); a chat agent gets the image blocks alone, any other agent the quoted paths.
     agora_protocol::handshake::CHAT_IMAGES_ONLY_V1,
+    // ADR-0199 Amendment C: a window asks for a picture of a conversation (`AgentImageRead`); the node keeps a copy for it.
+    agora_protocol::handshake::CHAT_IMAGE_READ_V1,
     "chat.rich",
     "agent.set_config",
     "agent.cancel_turn",

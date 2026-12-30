@@ -309,6 +309,8 @@ pub struct Seed {
 /// The transcripts folder of one node.
 pub struct Store {
     dir: PathBuf,
+    /// ADR-0199 Amendment C: the pictures of the conversations. They go with them: by the policy, by age, when the agent leaves the list.
+    images: crate::chat_images::ChatImages,
     limits: Limits,
     secrets: Option<SecretStore>,
     /// ADR-0084: values the node passes from its own environment (a `credentials.<kind>` name it does not hold in its store).
@@ -1367,6 +1369,7 @@ impl Store {
     pub fn new(data_dir: &Path, limits: Limits, secrets: Option<SecretStore>) -> Self {
         Self {
             dir: data_dir.join(TRANSCRIPTS_DIR),
+            images: crate::chat_images::ChatImages::new(data_dir.to_path_buf()),
             limits,
             secrets,
             env_values: Vec::new(),
@@ -1391,6 +1394,11 @@ impl Store {
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The pictures of the conversations; `None` where the policy keeps no conversation.
+    pub(crate) fn images(&self) -> Option<&crate::chat_images::ChatImages> {
+        (self.limits.max_bytes > 0).then_some(&self.images)
     }
 
     pub fn limits(&self) -> Limits {
@@ -1790,6 +1798,7 @@ impl Store {
                 _ => {}
             }
         }
+        self.images.forget(agent)?;
         crate::kept_prompts::delete(&self.dir, agent)
     }
 
@@ -1805,10 +1814,10 @@ impl Store {
         now: SystemTime,
         aged: bool,
     ) -> usize {
+        let mut removed = self.sweep_images(status, now, aged);
         let Ok(dir) = std::fs::read_dir(&self.dir) else {
-            return 0;
+            return removed;
         };
-        let mut removed = 0;
         let mut found: Vec<(String, std::fs::Metadata, PathBuf)> = Vec::new();
         let me = std::process::id();
         for item in dir.flatten() {
@@ -1890,6 +1899,34 @@ impl Store {
     }
 }
 
+impl Store {
+    /// The pictures' part of [`Self::sweep`]: copies that no message waits for go, whatever the clock says; of an agent that is not kept,
+    /// those older than [`Limits::days`] go.
+    fn sweep_images(
+        &self,
+        status: &dyn Fn(&[String]) -> HashMap<String, Kept>,
+        now: SystemTime,
+        aged: bool,
+    ) -> usize {
+        let agents = self.images.agents();
+        if agents.is_empty() {
+            return 0;
+        }
+        let failed = |e: io::Error| {
+            crate::log_line!("chat images: cleaning: {:?}", e.kind());
+            0
+        };
+        let left = self.images.left_over().unwrap_or_else(failed);
+        if !(aged || self.limits.days == 0) {
+            return left;
+        }
+        let known = status(&agents);
+        let days = Duration::from_millis(self.limits.days.saturating_mul(DAY_MS));
+        let at_most = |agent: &str| (known.get(agent) != Some(&Kept::Keep)).then_some(days);
+        left + self.images.sweep(now, at_most).unwrap_or_else(failed)
+    }
+}
+
 /// What the writer asks the node for retention: for the agents whose files are there, which are kept and when the others ended.
 pub type AgentStatus = Box<dyn Fn(&[String]) -> HashMap<String, Kept> + Send>;
 
@@ -1932,10 +1969,13 @@ fn read_tail(path: &Path) -> io::Result<Seed> {
 
 /// ADR-0089 decision 3: `agora history purge`: every transcript of the node whose data folder is `data_dir`. Fine when there is none.
 pub fn purge_all(data_dir: &Path) -> io::Result<()> {
-    match std::fs::remove_dir_all(data_dir.join(TRANSCRIPTS_DIR)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    for folder in [TRANSCRIPTS_DIR, crate::chat_images::FOLDER] {
+        match std::fs::remove_dir_all(data_dir.join(folder)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 /// Wakes the writer early (64 KiB waiting, or the node stopping).
@@ -1994,6 +2034,8 @@ pub fn spawn_writer(
             let mut sweep = crate::steady_clock::AgedSweep::default();
             let mut failed: HashMap<AgentId, ()> = HashMap::new();
             while !stop.load(Ordering::Acquire) {
+                // Before the first sweep: the pictures an earlier node's messages were given with.
+                board.run_pictures();
                 if let Some(aged) = sweep.due(crate::daemon::now_ms(), SWEEP_EVERY) {
                     store.sweep(&*status, SystemTime::now(), aged);
                 }
@@ -2003,6 +2045,7 @@ pub fn spawn_writer(
                 }
                 let due = board.take_due(crate::daemon::now_ms());
                 write_batches(&board, &store, due, &mut failed);
+                board.run_pictures();
                 // ADR-0108: after the batches it took, so a batch taken before a forget never brings a removed file back.
                 board.run_forgets();
             }
@@ -2026,6 +2069,7 @@ pub fn flush(board: &crate::chat::ChatBoard) {
             let _ = store.sync(agent.as_str());
         }
     }
+    board.run_pictures();
     // ADR-0108: a forget the writer had not reached before it ended.
     board.run_forgets();
 }
@@ -3163,6 +3207,94 @@ mod tests {
             .write(&batch("b", 1, vec![text(1, "toolu_01abc")]))
             .unwrap();
         assert_eq!(store.read("b").entries[0].0.text, "toolu_01abc");
+    }
+
+    /// ADR-0199 Amendment C: a node that ended between giving a message and keeping its picture. The next one, taking the agent up, keeps
+    /// the picture an entry of the conversation names, and its sweep takes the copy that no message names.
+    #[test]
+    fn the_next_node_keeps_the_picture_of_a_message_that_was_given() {
+        let dir = temp("given");
+        let a = AgentId::new("agent-1");
+        let attachment = |id: u8| ChatAttachment {
+            attachment_id: vec![id; 16],
+            mime: "image/gif".into(),
+            size: 6,
+        };
+        let status = |names: &[String]| -> HashMap<String, Kept> {
+            names.iter().map(|n| (n.clone(), Kept::Keep)).collect()
+        };
+        let there = |s: &Store, id: u8| s.images().unwrap().read("agent-1", &[id; 16], 0).is_ok();
+        {
+            let store = Arc::new(Store::new(&dir, Limits::default(), None));
+            let board = crate::chat::ChatBoard::saving(Arc::clone(&store));
+            for id in [1, 2] {
+                let images = store.images().unwrap();
+                images.stage("agent-1", &[id; 16], b"GIF89a").unwrap();
+            }
+            let entry = board.push_user(&a, "look".into(), 1);
+            board.attach(&a, entry, vec![attachment(1)], 1);
+            for b in board.take_unsaved() {
+                store.write(&b).unwrap();
+            }
+            // It ends here: `run_pictures` never ran, and the message of the second was never given.
+        }
+        let store = Arc::new(Store::new(&dir, Limits::default(), None));
+        let board = crate::chat::ChatBoard::saving(Arc::clone(&store));
+        assert!(board.take_up(&a, None, 2).is_empty());
+        board.run_pictures();
+        // Also while the clock is not trusted.
+        assert_eq!(store.sweep(&status, SystemTime::now(), false), 1);
+        assert!(there(&store, 1) && !there(&store, 2));
+
+        // A long turn's entries push a waiting message out of the ring: its picture is known all the same.
+        for (id, given) in [(3, true), (4, false)] {
+            let images = store.images().unwrap();
+            images.stage("agent-1", &[id; 16], b"GIF89a").unwrap();
+            let tag = board.push_queued_with(&a, "wait".into(), vec![attachment(id)], 3);
+            board.retract(&a, tag);
+            if given {
+                board.unqueue(&a, tag, 4);
+            } else {
+                board.drop_queued(&a, &[tag], 4);
+            }
+            board.run_pictures();
+            assert_eq!(there(&store, id), given);
+        }
+        assert_eq!(store.sweep(&status, SystemTime::now(), true), 0);
+    }
+
+    /// ADR-0199 Amendment C: the pictures follow the policy of the conversations: none where none is kept, the days it names once an agent
+    /// ended, never by a clock that is not trusted, and all of them at a purge.
+    #[test]
+    fn pictures_follow_the_policy_of_the_conversations() {
+        let dir = temp("pictures");
+        let limits = |max_bytes| Limits { max_bytes, days: 2 };
+        assert!(Store::new(&dir, limits(0), None).images().is_none());
+        let store = Store::new(&dir, limits(1 << 20), None);
+        let images = store.images().unwrap();
+        for agent in ["agent-1", "agent-2"] {
+            images.stage(agent, &[1; 16], b"GIF89a").unwrap();
+            images.settle(agent, &[1; 16]).unwrap();
+        }
+        let status = |names: &[String]| -> HashMap<String, Kept> {
+            let running = names.iter().filter(|n| *n == "agent-1");
+            running.map(|n| (n.clone(), Kept::Keep)).collect()
+        };
+        let later = |days: u64| SystemTime::now() + Duration::from_secs(days * 24 * 3600);
+        assert_eq!(store.sweep(&status, later(3), false), 0);
+        assert_eq!(store.sweep(&status, later(3), true), 1);
+        // In the order the system lists them, which is not the names' everywhere.
+        let mut agents = images.agents();
+        agents.sort();
+        assert_eq!(agents, ["agent-1", "agent-2"], "folders stay");
+        assert!(images.read("agent-1", &[1; 16], 0).is_ok());
+        assert!(images.read("agent-2", &[1; 16], 0).is_err());
+        // Thirty days are the most, whoever runs.
+        assert_eq!(store.sweep(&status, later(31), true), 1);
+        images.stage("agent-1", &[2; 16], b"GIF89a").unwrap();
+        purge_all(&dir).unwrap();
+        assert!(images.read("agent-1", &[2; 16], 0).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

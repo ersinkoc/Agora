@@ -289,6 +289,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::AGENT_ATTACH_V1,
     // ADR-0199 Amendment B: a window lets Send go with images and no words only for an agent on a machine that takes such a prompt.
     agora_protocol::handshake::CHAT_IMAGES_ONLY_V1,
+    // ADR-0199 Amendment C: a window asks for a conversation's pictures only a machine that keeps them.
+    agora_protocol::handshake::CHAT_IMAGE_READ_V1,
     // ADR-0210: a window offers "Pause all" only for a machine that pauses its agents.
     agora_protocol::handshake::AGENTS_PAUSE_V1,
 ];
