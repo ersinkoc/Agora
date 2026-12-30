@@ -104,8 +104,8 @@ const keptLines = new WeakMap<ChatSource, { lines: ChatLine[]; trimmed: number }
 // Switching back to the terminal, opening another agent or the window crossing the phone width (t-11898: the conversation is drawn
 // again there) unmounts the composer. Only keep a person's unsent draft, its words and its waiting images, in this connection, never a
 // prepared plugin message or a submission in flight (one that then does not go is kept after all, see `go`; F518901: what the box got after
-// it, words and images, is kept, `after`, and a message that then does not go comes back before it).
-interface ComposerDraft { agent: string; text: string; images: readonly ComposerImage[]; asked?: Asked; missingImages?: boolean; after?: true }
+// it, words and images, is kept, and a message that then does not go comes back before it).
+interface ComposerDraft { agent: string; text: string; images: readonly ComposerImage[]; asked?: Asked; missingImages?: boolean }
 const composerDrafts = new WeakMap<ChatSource, ComposerDraft & { generation: number }>();
 function remembered(source: ChatSource) {
   const draft = composerDrafts.get(source);
@@ -134,6 +134,15 @@ function rememberComposer(source: ChatSource, draft: ComposerDraft, generation: 
     missingImages: draft.missingImages || (imageBytes > 0 && !holds) || undefined, imagesTooLarge: (imageBytes > 0 && !holds) || undefined,
     imageBytes: holds ? imageBytes : 0, images: holds ? (budget) => draftImages(images, budget) : undefined,
   });
+}
+
+/** A message that did not go and what the person wrote later, as one draft: the message first, never in place of the later words, and once
+ *  where they begin with it already. */
+function withLater(message: ComposerDraft, later: ComposerDraft): ComposerDraft {
+  if (!later.text.trim() && later.images.length === 0) return { ...message, missingImages: message.missingImages || later.missingImages };
+  const body = message.text.trim();
+  const text = !later.text.trim() ? message.text : !body || later.text.trimStart().startsWith(body) ? later.text : `${body}\n\n${later.text}`;
+  return { agent: later.agent, text, images: [...message.images, ...later.images.filter((i) => !message.images.includes(i))], missingImages: message.missingImages || later.missingImages };
 }
 
 /** agent-305: a cleanup that keeps nothing forgets what an earlier one kept for this chat. The cleanup also runs while the composer stays
@@ -392,21 +401,25 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (saved?.agent === agent.id && saved.missingImages) setImagesLost(true);
     if (saved?.agent === agent.id && saved.asked?.body === textNow.current.trim()) asked.current = saved.asked;
     return () => {
+      // t-17828: a message sent from this chat before the person left and came back, which did not go while this box was drawn: it waits
+      // here for the next visit, and what this box held goes under it, never over it.
+      const returned = remembered(draftSource);
+      const failed = returned?.agent === agent.id ? returned : undefined;
+      const keep = (draft: ComposerDraft) => rememberComposer(draftSource, failed ? withLater(failed, draft) : draft, generation);
       const text = pluginNow.current ? '' : textNow.current;
       // t-17782: a picture not read yet when the box is left stays behind; the draft says that one is missing.
       const missing = lostNow.current || imagesComing();
       if (!busyRef.current && (text || imagesNow.current.length > 0 || missing)) {
-        rememberComposer(draftSource, { agent: agent.id, text, images: imagesNow.current, missingImages: missing,
-          asked: sameDraft(asked.current, text, imagesNow.current) }, generation);
+        keep({ agent: agent.id, text, images: imagesNow.current, missingImages: missing, asked: sameDraft(asked.current, text, imagesNow.current) });
       } else if (busyRef.current) {
         // F518901: left while a message is on its way, what the box got after Send is the person's (`go` keeps it when the box stays):
         // words that no longer read as that message, images it did not carry. Not the message itself: its answer settles it (`keepUnsent`).
         const carried = flying.current?.images ?? [];
         const later = text.trim() !== flying.current?.body ? text : '';
         const added = imagesNow.current.filter((i) => !carried.includes(i));
-        if (later.trim() || added.length > 0 || missing) rememberComposer(draftSource, { agent: agent.id, text: later, images: added, missingImages: missing, after: true }, generation);
-        else forgetLeft(agent.id, generation);
-      } else forgetLeft(agent.id, generation);
+        if (later.trim() || added.length > 0 || missing) keep({ agent: agent.id, text: later, images: added, missingImages: missing });
+        else if (!failed) forgetLeft(agent.id, generation);
+      } else if (!failed) forgetLeft(agent.id, generation);
       asked.current = undefined;
     };
   }, [draftSource, agent.id, restoreImages, imagesComing, generation]);
@@ -739,8 +752,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     // The images go with this message: those shown at Send, to the agent shown at Send (one added while it goes waits for the next one).
     const carried = imageTarget ? images.images : [];
     // t-12566: the box is gone, or shows another agent, when the answer comes. A message that did not go is this agent's draft again.
-    // Limits: the connection holds one draft, so one already kept there stays and this message is lost; and a person already back in
-    // this chat sees the message only when they open it the next time.
+    // Limit: a person already back in this chat sees the message only when they open it the next time.
     const prepared = !!pluginNow.current;
     const again = sameDraft(asked.current, body, carried);
     const key = again?.key ?? newRequestKey();
@@ -754,11 +766,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       if (!draftSource || prepared) return;
       const kept = remembered(draftSource);
       if (!kept) rememberComposer(draftSource, { agent: agent.id, text, images: carried, asked: r === undefined ? undefined : stillAsked(r) }, generation);
-      // F518901: the words typed after Send were kept when the box was left; the message that did not go comes back before them.
-      else if (kept.after && kept.agent === agent.id) {
-        const words = !kept.text.trim() ? text : kept.text.trimStart().startsWith(body) ? kept.text : `${body}\n\n${kept.text}`;
-        rememberComposer(draftSource, { agent: agent.id, text: words, images: [...carried, ...kept.images.filter((i) => !carried.includes(i))], missingImages: kept.missingImages }, generation);
-      }
+      // F518901, t-17828: words typed after Send, here or on a later visit, were kept when the box was left; the message that did not go
+      // comes back before them.
+      else if (kept.agent === agent.id) rememberComposer(draftSource, withLater({ agent: agent.id, text, images: carried }, kept), generation);
     };
     let r: boolean | PromptResult;
     try {

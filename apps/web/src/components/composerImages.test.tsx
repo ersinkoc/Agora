@@ -655,6 +655,55 @@ describe("a chat composer's draft across a new draw", () => {
     }
   });
 
+  // t-17828: left while it was on its way, back, and other words typed before or after its answer.
+  it('keeps a message that did not go and the words typed on the next visit, whichever came first', async () => {
+    for (const answeredFirst of [true, false]) {
+      source = { connect(on) { on([], true); return { close() {} }; } };
+      const { target } = machine();
+      const { prompt, answer } = answering();
+      const fails = () => act(async () => { answer({ ok: false, code: 'agent.exited' }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+      show(target, prompt);
+      type('fix it');
+      await press();
+      leave();
+      show(target, vi.fn());
+      await settle();
+      if (answeredFirst) await fails();
+      type('something else');
+      leave();
+      if (!answeredFirst) await fails();
+      show(target, vi.fn());
+      await settle();
+      expect(box().value, `answered first: ${answeredFirst}`).toBe('fix it\n\nsomething else');
+      type('');
+      leave();
+    }
+  });
+
+  // t-17828 (agent-305): the copy kept for the visit is gone once the box took it, so its older form never comes back under the new words.
+  it('shows only the changed words of a draft that came back, was changed and left again', async () => {
+    for (const failed of [false, true]) {
+      source = { connect(on) { on([], true); return { close() {} }; } };
+      const { target } = machine();
+      const { prompt, answer } = answering();
+      show(target, prompt);
+      type('fix it');
+      if (failed) await press();
+      leave();
+      if (failed) await act(async () => { answer({ ok: false, code: 'agent.exited' }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+      show(target, vi.fn());
+      await settle();
+      expect(box().value, `failed: ${failed}`).toBe('fix it');
+      type('mend that');
+      leave();
+      show(target, vi.fn());
+      await settle();
+      expect(box().value, `failed: ${failed}`).toBe('mend that');
+      type('');
+      leave();
+    }
+  });
+
   it('keeps the words and images of a message that did not go, also when the person had left', async () => {
     const { target } = machine();
     for (const left of [false, true]) {
