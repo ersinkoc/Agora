@@ -692,8 +692,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   On the same simulated link it cut the median from 317.2 to 67.6 ms and added 5.7% to page load time.
   Repeat on a link between two machines with a measured RTT baseline. The script's direct run uses loopback.
 
+- **The checkpoint's layout test does not cover a board task** (2026-12-30, agent-36): `the_layout_of_a_filled_view_is_the_one_format_names`
+  in `replay_checkpoint.rs` fills its view from a log without one, so a new field of `TaskView` (format 17) did not move its sum. Put a task
+  into that sample, with the format's next change.
+
 ## Flaky tests (fix with a proof)
 
+- **win**: `git::tests::a_windows_diff_stops_git_at_its_time_bound_and_says_it_was_cut` is red in whole runs on WHITE (7.57 s in round 56,
+  7.14 s in round 61, against 5 s) and green alone (5 of 5 on 2026-12-29, 1.2 to 1.4 s). Whether only the machine's load makes it late, or
+  the bound itself is kept late when Git is slow to end, is not measured: say which before the test's limit is touched.
 - **The phone's Machines tabs were measured 11 px apart once** (`phone.machine-fleet.tabs-stay`, 390 light, AERO,
   2026-12-29): All at 47, Map at 36. In 100 later page states, 12,438 drawn frames, the row stood at 72 in every one, so both values came
   from another layout. The check waits now for theme and fonts on every page and prints the geometry when it is red. Cause not found.
