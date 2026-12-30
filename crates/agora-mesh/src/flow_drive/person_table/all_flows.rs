@@ -20,6 +20,7 @@
 //! - a step's `exhausted`, `go_on`, labels, a flow that takes from Blocked, and two cards at once are not drawn;
 //! - what a node or a hub does around a pass: carrying a give, a prompt that does not arrive, rates, restarts between two writes.
 use super::*;
+use agora_core::flow_run::EdgeKey;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
@@ -191,6 +192,11 @@ struct World<'a> {
     busy: bool,
     /// The steps that did something since the last press, in their order; 0 is the end of the run.
     acted: Vec<usize>,
+    /// Where the work stood when its run ended, if that was the first thing since the last press: a flow that ends a run may take the card
+    /// again at once.
+    ended_at: Option<(TaskStatus, i32)>,
+    /// Whether the flow's own `move` was the last to put the work where it stands.
+    flow_moved: bool,
     /// The presses since the flow was at rest: each is a word, and what is drawn for it may be done once.
     words: usize,
     faults: Vec<Fault>,
@@ -262,8 +268,10 @@ impl World<'_> {
             held: self.held,
             fresh: self.fresh,
             own: self.own,
+            flow_moved: self.flow_moved,
             busy: false,
             acted: Vec::new(),
+            ended_at: None,
             words: self.words,
             faults: Vec::new(),
         }
@@ -470,8 +478,22 @@ impl World<'_> {
         // A way back may be used up; then the drawing's `exhausted` counts.
         let went_back = run
             .loops
-            .keys()
-            .any(|(from, _)| self.step_of(&self.table.flow.steps[*from].id) == Some(at));
+            .iter()
+            // A mark the run keeps beside its ways back is none of them.
+            .filter(|((from, key), n)| {
+                let way = match key {
+                    EdgeKey::Next => "next",
+                    EdgeKey::GivenBack => "given_back",
+                    EdgeKey::Timeout => "timeout",
+                    EdgeKey::IfTrue => "if_true",
+                    EdgeKey::IfFalse => "if_false",
+                    EdgeKey::Returned => "returned",
+                    EdgeKey::Exhausted => return false,
+                };
+                let edges = self.table.flow.steps[*from].kind.edges();
+                **n < 0x80 && edges.iter().any(|(name, _)| name == way)
+            })
+            .any(|((from, _), _)| self.step_of(&self.table.flow.steps[*from].id) == Some(at));
         (to == 0 || to > at || !went_back).then_some((press, to))
     }
 
@@ -498,6 +520,7 @@ impl World<'_> {
             self.fresh = press == ToDo
                 || press == ReopensToDo && t.mesh.board_task("p", "t-1").is_ok_and(silent);
             self.own = press == Takes;
+            self.flow_moved &= matches!(press, Passes | Fails | Once);
         }
         match press {
             Reports(_) => {
@@ -682,11 +705,17 @@ impl World<'_> {
                             | StepWord::Messaged
                             | StepWord::Blocked
                     ) {
-                        self.acted.extend(self.step_of(&t.step_id));
+                        let step = self.step_of(&t.step_id);
+                        self.flow_moved |= matches!(step, Some(at) if at > 0 && matches!(self.drawing[at - 1], Move(..)));
+                        self.acted.extend(step);
                     }
                 }
                 self.table.rt = w.runtime;
                 if self.table.rt.run.is_none() {
+                    if self.acted.is_empty() {
+                        let (status, stage, _) = self.table.card("t-1");
+                        self.ended_at = Some((status, stage));
+                    }
                     self.acted.push(0);
                 }
             }
@@ -763,6 +792,7 @@ impl World<'_> {
     fn rest(&mut self, drawn: Option<(P, usize)>) {
         self.table.did.clear();
         self.acted.clear();
+        self.ended_at = None;
         let mut passes = 0;
         while self.pass() {
             passes += 1;
@@ -803,7 +833,14 @@ impl World<'_> {
             // Work the person sent to Review gets no check and no reviewer, and a give of the card its agent holds changes nothing.
             let work = self.entry(WORK);
             let by_hand = self.by_hand();
-            let held = work.is_some_and(|e| e.status == TaskStatus::Claimed);
+            let held = work
+                .as_ref()
+                .is_some_and(|e| e.status == TaskStatus::Claimed);
+            // An open card is the flow's to go on with while it stands in To do, where the flow took it; out of there it is the person's.
+            let in_to_do = self.ended_at == Some((TaskStatus::Open, TODO));
+            let put_out = matches!(self.ended_at, Some((TaskStatus::Open, _)))
+                && !in_to_do
+                && !self.flow_moved;
             let left_out = |s| match s {
                 Check(..) => by_hand,
                 Give(..) => by_hand || held,
@@ -813,9 +850,10 @@ impl World<'_> {
             let drawn = first.is_some_and(|f| firsts(self.drawing, to, left_out).contains(&f));
             // Paused it stands for all to see. Returned with no way that gives or moves the card, it is the person's in the Backlog.
             let theirs = first == Some(0)
-                && self.held.is_some()
+                && (self.held.is_some() || put_out)
                 && !matches!(to.checked_sub(1).map(|i| self.drawing[i]), Some(Tell(_)));
             let left = first == Some(0)
+                && in_to_do
                 && matches!(press, Leaves(WORK) | SaysNo(WORK) | TimeGoes)
                 && firsts(self.drawing, to, left_out)
                     .iter()
@@ -936,7 +974,7 @@ impl World<'_> {
         write!(
             out,
             "{:?}{:?}{:?}{:?}",
-            (self.held, self.fresh, self.own),
+            (self.held, self.fresh, self.own, self.flow_moved),
             rt.state,
             rt.task,
             rt.stopped
@@ -949,6 +987,7 @@ impl World<'_> {
         )
         .unwrap();
         let mut since = 0;
+        let seen = rt.run.as_ref().map_or(0, |r| r.seen);
         if let Some(r) = &rt.run {
             let phase = match &r.phase {
                 Phase::At => 0,
@@ -991,10 +1030,12 @@ impl World<'_> {
                 let m = &r.metadata;
                 write!(
                     out,
-                    "{}{}{}",
+                    "{}{}{}{}",
                     m.state,
                     m.reported_by_user_id,
-                    m.decided_at_ms >= since
+                    m.decided_at_ms >= since,
+                    // Whether the run knows this report: a decision on one it does not know is no word to it.
+                    m.report_revision > seen
                 )
                 .unwrap();
             }
@@ -1119,8 +1160,10 @@ fn explore(d: &Drawing, review_on: bool, times: u8, length: usize, gaps: bool, o
         held: None,
         fresh: false,
         own: false,
+        flow_moved: false,
         busy: false,
         acted: Vec::new(),
+        ended_at: None,
         words: 1,
         faults: Vec::new(),
     };
@@ -1225,14 +1268,7 @@ fn all_texts(more: usize) -> Vec<Drawing> {
 /// kinds in a flow without the steps named here too.
 fn known(d: &Drawing, rule: &str) -> bool {
     let asks = d.iter().any(|s| matches!(s, Ask(..) | Decided(_)));
-    // A `timeout` that leads to a later wait: started again there, the run stands at a give that only reported work reaches.
-    let waits = |to: usize| to > 0 && matches!(d[to - 1], Reported(..) | GivenBack(..));
-    let late = d
-        .iter()
-        .any(|s| matches!(s, Reported(_, _, Some(to)) if waits(*to)));
     match rule {
-        READ_AS_RETURN => asks || late,
-        "1 blocked, and the person had just put it in To do" => true,
         // Its own `move` is read as an agent's no by a wait after it, or as the person's Return by an ask.
         "1 given more often than drawn" => d.iter().any(|s| matches!(s, Move(..))),
         "1 taken twice for one word" => d.iter().any(|s| matches!(s, Move(false, _))),
@@ -1391,8 +1427,10 @@ fn faults_of_a_file_are_there() {
             held: None,
             fresh: false,
             own: false,
+            flow_moved: false,
             busy: false,
             acted: Vec::new(),
+            ended_at: None,
             words: 1,
             faults: Vec::new(),
         };
