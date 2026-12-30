@@ -602,6 +602,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   alike). The line that says what the agent does comes when a turn begins and goes when it ends, so the terminal below loses and gets back
   one row: 45x38 <-> 45x37, six sizes in three turns, and the agent's program draws its screen again each time. The line's place should be
   kept from the first drawing. The test for it counts the sizes the machine saw over three turns.
+- **A change of screen scale can leave the graphics card's drawing unchecked** (t-17802, by reading). When the terminal still fits the same rows and columns, xterm sends no resize. Check the canvas width again at the new scale (`checkGpu` in `apps/web/src/terminal/renderer.ts`).
 
 ## Windows (**win**)
 
