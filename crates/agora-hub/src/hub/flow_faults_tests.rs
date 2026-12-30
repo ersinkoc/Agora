@@ -5528,3 +5528,65 @@ fn a_card_handed_on_and_refused_there_is_taken_anew_once_stopped_for_and_put_in_
     assert_eq!(notices(&mut s), [handed_went(&task)]);
     s.end();
 }
+
+/// t-17752: a review give whose reviewer stops before the prompt reaches it is returned as
+/// `Refused`: the flow asks another agent of the slot instead of parking the card as Blocked.
+#[test]
+fn a_review_give_refused_after_claim_goes_to_the_next_reviewer() {
+    let three: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n1", "d3", 7), ("n2", "d2", 5)];
+    let rest = format!(
+        "{HOLD}look\"\n\n[[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"read\"\n\n\
+         [[steps]]\nid = \"read\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n"
+    );
+    let mut s = Stand::new("review-refused-next", &rest, three, true);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    let task = s.claimed();
+    let author = s.run().given_agent.unwrap();
+    let (node, first_rev, review_card) = reviewer_given(&mut s, &task);
+    let first_rev_key = format!("{node}/{first_rev}");
+    assert_ne!(first_rev_key, author);
+    let claim = claim_of(&s, &review_card);
+    assert!(done(&s.hub.board_call(
+        &node,
+        &v::BoardCall {
+            from_agent: first_rev.clone(),
+            project_id: "p".into(),
+            tool: "task_dispatch_release".into(),
+            arguments_json: format!(r#"{{"task_id":"{review_card}","claim_revision":"{claim}"}}"#),
+            dispatch_failure_reason: v::DispatchFailureReason::Refused as i32,
+            ..Default::default()
+        },
+        s.now + 15_000,
+    )));
+    assert!(
+        s.run().run.as_ref().is_none_or(|r| r.paused.is_none()),
+        "Refused review give must not pause the run"
+    );
+    assert_eq!(
+        s.run().review_task.as_deref(),
+        Some(review_card.as_str()),
+        "the review card stays the flow's"
+    );
+    let mut next_rev = None;
+    for at in 16..30 {
+        s.drive(at * 1_000);
+        let Some((n, d)) = s.sent().0.pop() else {
+            continue;
+        };
+        if d.task_id != review_card {
+            continue;
+        }
+        let key = format!("{n}/{}", d.agent_id);
+        if key == author {
+            continue;
+        }
+        next_rev = Some(key);
+        break;
+    }
+    let next_rev = next_rev.expect("another reviewer was asked for the review card");
+    assert_ne!(next_rev, first_rev_key, "must ask the next reviewer");
+    assert_eq!(why_given_back(&s, &review_card), "", "never parked Blocked");
+    s.end();
+}

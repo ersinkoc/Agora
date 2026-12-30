@@ -1780,9 +1780,10 @@ pub(crate) fn chat_event(
         }
         SupervisorEvent::PromptsDropped { agent, tags } => {
             // F519067: a dispatch prompt's task goes back to the board, so its notice keeps no words; the person's own keep theirs.
+            // t-17752: never reached the agent; give back as Refused so a shared flow asks another agent of the slot.
             chat.drop_queued_split(agent, tags, now, |t| mesh.dispatches().is_queued(agent, t));
             for g in mesh.dispatches().dropped(agent, tags) {
-                mesh.give_back(&g);
+                mesh.give_back_with_reason(&g, agora_protocol::v1::DispatchFailureReason::Refused);
             }
         }
         SupervisorEvent::OutputDropped { agent, bytes } => {
@@ -4197,5 +4198,79 @@ mod look_tests {
             took.sort();
             println!("{name}: median {:?}, worst {:?}", took[100], took[199]);
         }
+    }
+
+    /// t-17752: an agent ending with a shared-board flow prompt still queued gives it back as `Refused`.
+    #[test]
+    fn prompts_dropped_gives_queued_prompts_back_as_refused() {
+        use agora_protocol::v1::DispatchFailureReason;
+        #[derive(Default)]
+        struct Capture(Mutex<Vec<DispatchFailureReason>>);
+        impl crate::mesh_server::RemoteLink for Capture {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("unused".into()));
+            }
+            fn release_dispatch(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                reason: DispatchFailureReason,
+                done: Box<
+                    dyn FnOnce(
+                            Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>,
+                        ) + Send,
+                >,
+            ) {
+                self.0.lock().unwrap().push(reason);
+                done(Ok(crate::mesh_server::BoardReply {
+                    shared: true,
+                    result_json: "{}".into(),
+                }));
+            }
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "agora-drop-refused-{}-{}",
+            std::process::id(),
+            crate::daemon::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mesh = crate::mesh_server::MeshServer::new(&dir, agora_mesh::broker::Limits::default())
+            .unwrap();
+        let capture = Arc::new(Capture::default());
+        mesh.set_remote(capture.clone());
+        let agent = AgentId::new("a1");
+        mesh.dispatches().queued(
+            9,
+            crate::task_dispatch::Given {
+                agent: agent.clone(),
+                task_id: "t-2".into(),
+                shared: true,
+                anchor: Some(crate::task_dispatch::DispatchAnchor {
+                    project: "p".into(),
+                    revision: 4,
+                    previous: None,
+                }),
+                leader: None,
+            },
+        );
+        let chat = crate::chat::ChatBoard::new();
+        let event = SupervisorEvent::PromptsDropped {
+            agent,
+            tags: vec![9],
+        };
+        chat_event(&chat, &mesh, &event, crate::daemon::now_ms());
+        assert_eq!(
+            *capture.0.lock().unwrap(),
+            vec![DispatchFailureReason::Refused]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

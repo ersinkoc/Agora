@@ -3247,10 +3247,11 @@ pub(super) fn stopped_on_request(ctx: &ControlContext, id: &AgentId, events: &[S
                         .as_ref()
                         .is_some_and(|m| m.dispatches().is_queued(agent, t))
                 });
-            // ADR-0095: a dispatch prompt that waited in the stopped agent's queue gives its task back.
+            // ADR-0095, t-17752: a dispatch prompt that waited in the stopped agent's queue never reached it; give the task back as Refused
+            // so a shared flow asks another agent of the slot instead of parking the card as Blocked.
             if let Some(mesh) = &ctx.mesh {
                 for g in mesh.dispatches().dropped(agent, tags) {
-                    mesh.give_back(&g);
+                    mesh.give_back_with_reason(&g, v1::DispatchFailureReason::Refused);
                 }
             }
         }
@@ -3681,5 +3682,103 @@ mod found_outside_tests {
         // A program named by path is never searched for on the PATH: no hint either.
         assert_eq!(found_outside_for(false, "/opt/x/codex", probe), "");
         assert_eq!(found_outside_for(false, "tools/codex", probe), "");
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod stopped_give_back_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<v1::DispatchFailureReason>>);
+
+    impl crate::mesh_server::RemoteLink for Capture {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Err("unused".into()));
+        }
+        fn release_dispatch(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            reason: v1::DispatchFailureReason,
+            done: Box<
+                dyn FnOnce(Result<crate::mesh_server::BoardReply, crate::mesh_server::BoardError>)
+                    + Send,
+            >,
+        ) {
+            self.0.lock().unwrap().push(reason);
+            done(Ok(crate::mesh_server::BoardReply {
+                shared: true,
+                result_json: "{}".into(),
+            }));
+        }
+    }
+
+    /// t-17752: an agent stopped with a shared-board flow prompt still queued gives it back as `Refused`.
+    #[test]
+    fn stopped_on_request_gives_queued_prompts_back_as_refused() {
+        let dir = std::env::temp_dir().join(format!(
+            "agora-stop-refused-{}-{}",
+            std::process::id(),
+            crate::daemon::now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mesh = Arc::new(
+            crate::mesh_server::MeshServer::new(&dir, agora_mesh::broker::Limits::default())
+                .unwrap(),
+        );
+        let capture = Arc::new(Capture::default());
+        mesh.set_remote(capture.clone());
+        let agent = AgentId::new("a1");
+        mesh.dispatches().queued(
+            7,
+            crate::task_dispatch::Given {
+                agent: agent.clone(),
+                task_id: "t-1".into(),
+                shared: true,
+                anchor: Some(crate::task_dispatch::DispatchAnchor {
+                    project: "p".into(),
+                    revision: 3,
+                    previous: None,
+                }),
+                leader: None,
+            },
+        );
+        let sup = crate::supervisor::Supervisor::new(crate::supervisor::SupervisorConfig {
+            node: agora_core::NodeId::new("n"),
+            restart: crate::supervisor::RestartPolicy::default(),
+            terminal: crate::terminal::TerminalOptions::default(),
+            limits: crate::supervisor::NodeLimits::default(),
+        });
+        let ctx = ControlContext::new(
+            Arc::new(Mutex::new(sup)),
+            Vec::new(),
+            dir.join("worktrees"),
+            "n".into(),
+            None,
+            Some(mesh),
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        );
+        let events = [SupervisorEvent::PromptsDropped {
+            agent: agent.clone(),
+            tags: vec![7],
+        }];
+        stopped_on_request(&ctx, &agent, &events);
+        assert_eq!(
+            *capture.0.lock().unwrap(),
+            vec![v1::DispatchFailureReason::Refused]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
