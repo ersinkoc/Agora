@@ -434,6 +434,10 @@ fn a_prompt_taken_back_before_a_restart_is_not_sent_after_it() {
     assert!(typed(&node, &id, "taken back"));
     let file = prompts_file(&rig, &id);
     assert!(file.exists(), "{}", file.display());
+    // The conversation's file knows it as waiting, and the kill below loses that it was taken back: the next node says it was not sent.
+    wait_for("the conversation's file to hold it", || {
+        std::fs::read_to_string(transcript_file(&rig, &id)).is_ok_and(|f| f.contains("taken back"))
+    });
     let cancel = Cmd::AgentCancelTurn(v1::AgentCancelTurn {
         agent_id: id.clone(),
         drop_queue: true,
@@ -2320,10 +2324,11 @@ fn a_node_that_cannot_write_history_runs_its_agent_and_says_so_once() {
 }
 
 /// Whether the agent said `word` (its own entry, not the person's).
+/// The node's own notices (they carry a code) are not the agent's words: one of a prompt that was not sent holds that prompt's.
 fn agent_said(node: &Node, id: &str, word: &str) -> bool {
     chat(node, id)
         .iter()
-        .any(|e| e.text == word && e.role == v1::ChatRole::Agent as i32)
+        .any(|e| e.text == word && e.role == v1::ChatRole::Agent as i32 && e.code.is_empty())
 }
 
 /// The process id of the holder the rig's node started (a process of this test).
