@@ -48,7 +48,7 @@ export function SentImages({ images }: { images: readonly ChatImageLine[] }) {
     const picture = held?.picture ?? (kept?.state === 'here' ? kept.picture : undefined);
     // A press brings one that is large, or that did not come. Its button stays one and the same while the picture is on its way, when it is
     // there and when it is gone, so that the keyboard stays on it; it does nothing while there is nothing to ask for.
-    const waits = !!source && !held && (kept?.state === 'failed' || (kept?.state !== 'here' && !!kept?.pressed) || !comesByItself(image));
+    const waits = !!source && !held && (kept?.state === 'failed' || (kept?.state !== 'here' && !!kept?.button) || !comesByItself(image));
     const ask = waits && !source.away && (!kept || kept.state === 'failed') ? () => askPicture(source, image) : undefined;
     return { id: image.id, size, words, title: held?.name ? visible(held.name) : words, name: held?.name ?? '', thumb: held?.thumb, picture, waits, ask, away: !!source?.away, state: kept?.state, read: !!source && !held };
   });
@@ -57,7 +57,7 @@ export function SentImages({ images }: { images: readonly ChatImageLine[] }) {
     <>
       <ul ref={list} className="chat-images" aria-label={t('chat-images', { count: images.length })} data-chat-images data-single={images.length === 1 || undefined}>
         {drawn.map(({ id, size, words, title, thumb, picture, waits, ask, away, state, read }, i) => {
-          const note = state === 'gone' ? t('chat-image-gone') : state === 'failed' ? t('chat-image-failed') : waits && away ? t('agent-machine-away') : undefined;
+          const note = state === 'gone' ? t('chat-image-gone') : waits && away ? t('agent-machine-away') : state === 'failed' ? t('chat-image-failed') : undefined;
           const said = note ? `${words}. ${note}` : words;
           const tile = <span className="chat-images__tile" role={waits ? undefined : 'img'} aria-label={waits ? undefined : said} aria-busy={(!waits && state === 'loading') || undefined}><Icon name="image" className="size-4 flex-none" />{note ? <span aria-hidden className="chat-images__note">{note}</span> : size && <span aria-hidden className="tabular-nums">{ask ? t('chat-image-show-size', { size }) : size}</span>}</span>;
           return (

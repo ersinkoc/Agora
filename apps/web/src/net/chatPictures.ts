@@ -23,10 +23,11 @@ type Piece = agora.v1.AgentImageReadResult.$Properties;
 /** One conversation's pictures: `key` is its agent (`node/agentId`), `read` asks for one piece, `away` while its machine is out of reach:
  *  then none is asked for by itself, and those in view are once it is back. */
 export interface PictureSource { key: string; away?: boolean; read: (attachmentId: Uint8Array, index: number) => Promise<Piece> }
-/** `gone`: the machine no longer keeps it. `failed`: it did not come this time; a press asks again. `pressed`: the person asked for it. */
-export type PictureState = { state: 'loading' | 'gone' | 'failed'; pressed?: boolean } | { state: 'here'; picture: SentPicture };
+/** `gone`: the machine no longer keeps it. `failed`: it did not come this time; a press asks again. `button`: its box is a button
+ *  already, and stays one, so that the keyboard stays on it. `left`: it went out of view, so it is asked for by itself when it is back. */
+export type PictureState = { state: 'loading' | 'gone' | 'failed'; button?: boolean; left?: boolean } | { state: 'here'; picture: SentPicture };
 
-interface Asked { key: string; source: PictureSource; image: ChatImageLine; pressed: boolean }
+interface Asked { key: string; source: PictureSource; image: ChatImageLine; pressed: boolean; button: boolean }
 const held = new Map<string, PictureState>();
 /** Who has a picture in view: the conversation and its History may show the same one. */
 const viewers = new Map<string, Set<object>>();
@@ -100,17 +101,16 @@ async function run(): Promise<void> {
       const { key, image } = next;
       const mine = era;
       const still = () => era === mine;
-      const { pressed } = next;
-      let state: PictureState = { state: 'failed', pressed };
+      const { button } = next;
+      let state: PictureState = { state: 'failed', button: true };
       try {
         const bytes = await whole(next, still);
         const picture = bytes && still() ? await (await import('./viewImage')).sentPicture(bytes, image.mime) : undefined;
         if (picture) state = { state: 'here', picture };
       } catch (e) {
-        if (codeOf(e) === 'attach.unknown') state = { state: 'gone', pressed };
+        if (codeOf(e) === 'attach.unknown') state = { state: 'gone', button };
       }
-      // One that did not come and that nobody waits for any more is asked for anew once it is in view again.
-      if (still()) set(key, state.state === 'failed' && !next.pressed && !viewers.has(key) ? undefined : state);
+      if (still()) set(key, state.state === 'failed' && !next.pressed && !viewers.has(key) ? { ...state, left: true } : state);
     }
   } finally {
     running = false;
@@ -123,30 +123,36 @@ export function askPicture(source: PictureSource, image: ChatImageLine, viewer?:
   const key = keyOf(source, image);
   const pressed = !viewer;
   if (viewer) viewers.set(key, (viewers.get(key) ?? new Set()).add(viewer));
-  const now = held.get(key)?.state;
+  const had = held.get(key);
+  const now = had?.state;
   if (now === 'here' || now === 'gone') return;
   if (now === 'loading') {
     const waits = queue.findIndex((q) => q.key === key);
-    if (pressed && waits >= 0) { queue.unshift(...queue.splice(waits, 1).map((q) => ({ ...q, pressed }))); set(key, { state: 'loading', pressed }); }
+    if (pressed && waits >= 0) { queue.unshift(...queue.splice(waits, 1).map((q) => ({ ...q, pressed, button: true }))); set(key, { state: 'loading', button: true }); }
     return;
   }
-  if (!pressed && (now === 'failed' || !comesByItself(image))) return;
-  const asked = { key, source, image, pressed };
+  if (!pressed && ((now === 'failed' && !had?.left) || !comesByItself(image))) return;
+  const button = pressed || now === 'failed';
+  const asked = { key, source, image, pressed, button };
   if (pressed) queue.unshift(asked); else queue.push(asked);
-  set(key, { state: 'loading', pressed });
+  set(key, { state: 'loading', button });
   void run();
 }
 
-/** It went out of `viewer`'s view. Once nobody has it in view, one that still waits its turn is not asked for, and one that did not come is asked for again when it is back. */
+/** It went out of `viewer`'s view. Once nobody has it in view, one that still
+ *  waits its turn is not asked for, and one that did not come is asked for again when it is back. */
 export function leavePicture(source: PictureSource, image: ChatImageLine, viewer: object): void {
   const key = keyOf(source, image);
   const others = viewers.get(key);
   others?.delete(viewer);
   if (others?.size) return;
   viewers.delete(key);
-  if (held.get(key)?.state !== 'failed' && !queue.some((q) => q.key === key)) return;
-  queue = queue.filter((q) => q.key !== key);
-  set(key, undefined);
+  const had = held.get(key);
+  const waited = queue.some((q) => q.key === key);
+  if (had?.state !== 'failed' && !waited) return;
+  if (waited) queue = queue.filter((q) => q.key !== key);
+  // A large one waits for a press again; its box is a button without this.
+  set(key, comesByItself(image) && had?.state !== 'here' && had?.button ? { state: 'failed', button: true, left: true } : undefined);
 }
 
 /** Forgets every picture: a new session, and tests. */

@@ -151,4 +151,29 @@ describe('a picture this window did not send', () => {
     await settle();
     expect(now()).toEqual([true, true, 'true', null, 'PNG image, 600 KB. This image is no longer kept.']);
   });
+
+  it('that is small and did not come keeps the keyboard on its button while the machine goes away and comes back', async () => {
+    const { source } = pane([said(1)]);
+    let answer: { ok: (p: object) => void; no: (e: unknown) => void } | undefined;
+    source.pictures!.read = () => new Promise((ok, no) => { answer = { ok, no }; });
+    const draw = (machineAway: boolean) => act(() => root.render(<PromptBox agent={agent} send={async () => true} source={source} machineAway={machineAway} />));
+    draw(false);
+    await settle();
+    act(() => answer!.no(Object.assign(new Error('x'), { code: 'node.timeout' })));
+    await settle();
+    const button = host.querySelector<HTMLElement>('[data-show]')!;
+    act(() => button.focus());
+    const now = () => [document.activeElement === button, button.isConnected, button.getAttribute('aria-disabled'), button.getAttribute('aria-label')];
+    expect(now()).toEqual([true, true, null, 'The image could not be loaded. Show PNG image, 3 B']);
+    draw(true);
+    await settle();
+    expect(now()).toEqual([true, true, 'true', 'PNG image, 3 B. Machine away']);
+    // Back: it is asked for by itself, and the same button shows it.
+    draw(false);
+    await settle();
+    expect(now()).toEqual([true, true, 'true', 'PNG image, 3 B']);
+    act(() => answer!.ok({ mime: 'image/png', size: 3, total: 1, data: new Uint8Array(3) }));
+    await settle();
+    expect(now()).toEqual([true, true, null, 'Open PNG image, 3 B']);
+  });
 });
