@@ -1,0 +1,1 @@
+- A machine's own board now shows the assigned agent in newly recorded flow Give history lines, including after a restart. Earlier history stays readable by older versions.

@@ -401,6 +401,14 @@ after the store's commit, best effort (history is advisory): a crash in between,
 invents one; a line this release would not have written is dropped when the file is read, never the board. A window's `TaskRead` of the
 card carries them, oldest first, at most 32 a card and 4096 in all, and they go with their card. The person who enabled the flow is not
 named: the node knows the signing device, not the person. The owner's Stop of one task's run (`FlowStop.task_id`) writes its `stopped` line here too.
+New local `give` lines also name their actual recipient through the existing `TaskHistoryEntry.assignee_agent_id` (qualified as
+`node/agent`). This is captured with that give, never inferred from the card's later holder. The old history file's strict shape is
+unchanged: `local-task-board-history-agents.json` keeps this advisory information separately, joined to positions in the exact
+history snapshot. Both files keep the same retained cards and line limits. An older release ignores the additional file and can
+still read and write the board and its history; a missing, corrupt, inaccessible or mismatched additional file omits recipient names
+only. Board-only changes keep names while the history bytes remain identical; a changed history snapshot invalidates earlier metadata.
+The recipient file is written only when its content changes, and failed writes are retried at the next commit. A crash or failed write
+can lose names. Earlier lines without recorded recipients stay unnamed.
 A paused run's card also says why, as one word (`TaskFlowRun.paused_why`, Amendment E): what stopped the whole flow first, then what the
 run waits for, and for a check its machine refused the machine's reason (`confinement`, `checkout`, `start`). That reason alone is not
 part of the stored run, which an older release would refuse: a node keeps it in `local-task-board-pauses.json` beside the board's store,

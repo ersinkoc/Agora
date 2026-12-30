@@ -895,8 +895,9 @@ impl LocalBoards {
         }
         let revision = self.revision;
         let previous = before.clone();
+        let assignee = after.given_agent.clone();
         self.put_flow(project, after);
-        let undo = steps.map(|steps| self.record_steps(steps));
+        let undo = steps.map(|steps| self.record_steps_for(steps, assignee.as_deref()));
         let written = self.mutate_with_anchor(mesh, project, anchor, claim);
         let written = match written {
             // A claim always changes the board; one that did not leaves nothing to record.

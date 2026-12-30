@@ -138,6 +138,8 @@ pub(super) struct LocalBoards {
     history: history::History,
     /// The history file could not be read yet: it is not written over ([`history::keep_read`]).
     history_unread: bool,
+    /// Digest of the recipient file last read or successfully written; failures are retried.
+    history_agents_saved: Option<[u8; 32]>,
     /// ADR-0208: the requests that made a card, kept beside the store.
     requests: request_keys::RequestKeys,
     /// ADR-0155: [`TEAM_WRITER`] as this board was opened with it.
@@ -772,6 +774,7 @@ impl LocalBoards {
             flow_notices: Vec::new(),
             history: history::History::new(),
             history_unread: false,
+            history_agents_saved: None,
             team_writer: TEAM_WRITER,
             team_events: Vec::new(),
             team_restate: false,
@@ -930,7 +933,11 @@ impl LocalBoards {
                 }
                 boards.committed_rows = kept.into_iter().map(|row| (row.id.clone(), row)).collect();
                 // A flow's steps in a card's history are in a file beside the store (t-6661), read only for a card that opened.
-                let read = history::read(&boards.path, &boards.committed_rows);
+                let read = history::read(
+                    &boards.path,
+                    &boards.committed_rows,
+                    &mut boards.history_agents_saved,
+                );
                 boards.history_unread = read.is_none();
                 boards.history = read.unwrap_or_default();
                 boards.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
@@ -2117,6 +2124,7 @@ impl LocalBoards {
             &mut self.history,
             &mut self.history_unread,
             &self.committed_rows,
+            &mut self.history_agents_saved,
         );
         Ok(())
     }
@@ -2788,12 +2796,373 @@ mod tests {
             taken: &taken,
             now_ms: 8,
         });
-        history::keep(&board.path, &mut board.history, &board.committed_rows);
+        history::keep(
+            &board.path,
+            &mut board.history,
+            &board.committed_rows,
+            &mut board.history_agents_saved,
+        );
         assert!(file.exists());
         let mut gone = board.committed_rows.clone();
         gone.clear();
-        history::keep(&board.path, &mut board.history, &gone);
+        history::keep(
+            &board.path,
+            &mut board.history,
+            &gone,
+            &mut board.history_agents_saved,
+        );
         assert!(!file.exists() && board.history.is_empty());
+    }
+
+    /// A card given through the actual flow writer, with one Given history line.
+    fn given_history(name: &str) -> (Tmp, LocalBoards, Mutex<Mesh>, TaskId) {
+        given_history_in(fresh_dir(name))
+    }
+
+    fn given_history_in(dir: Tmp) -> (Tmp, LocalBoards, Mutex<Mesh>, TaskId) {
+        use agora_mesh::flow_drive::Taken;
+        use agora_mesh::flow_word::StepWord;
+        use history::StepsTaken;
+
+        let (mut board, mesh) = reopen(&dir);
+        let a = AgentId::new("a");
+        for id in ["a", "b"] {
+            mesh.lock().unwrap().register(agent_in(id, "p"));
+        }
+        let task = board
+            .mutate(&mesh, "p", |m| {
+                m.task_create(&a, "work", "", &[])
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+        let flow = b"history-recipient".to_vec();
+        let kept = crate::mesh_server::team_writer::flow_of(&agora_protocol::v1::FlowStatement {
+            project_id: "p".into(),
+            name: "triage".into(),
+            team_version: 1,
+            flow_sha256: ring::digest::digest(&ring::digest::SHA256, &flow)
+                .as_ref()
+                .to_vec(),
+            flow,
+            expires_at_ms: u64::MAX,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(board.add_flow_for_test(&mesh, "p", 0, kept.clone()));
+        let (_, before) = board.flow_by("p", &kept.sha256).unwrap();
+        let mut after = before.clone();
+        after.task = Some(task.as_str().into());
+        after.given_agent = Some("a".into());
+        let taken = [Taken {
+            task: task.as_str().into(),
+            step_id: "give".into(),
+            why: StepWord::Given,
+            went_back: 0,
+        }];
+        board
+            .give_flow_claim(
+                &mesh,
+                "p",
+                &before,
+                after,
+                None,
+                Some(&StepsTaken {
+                    flow: "triage",
+                    taken: &taken,
+                    now_ms: 77,
+                }),
+                |m| {
+                    m.task_claim(&a, task.as_str())
+                        .map_err(|e| e.to_error(&m.limits()))
+                },
+            )
+            .unwrap();
+        (dir, board, mesh, task)
+    }
+
+    /// t-17308: the actual give records its recipient, independently of the card's later owner and a restart.
+    #[test]
+    fn a_local_flow_history_keeps_the_given_agent_after_reassignment_and_restart() {
+        let (dir, mut board, mesh, task) = given_history("hist-assignee-restart");
+        let a = AgentId::new("a");
+        let b = AgentId::new("b");
+        let given = board.own_task_read("p", task.as_str()).unwrap();
+        assert_eq!(given.history.len(), 1);
+        assert_eq!(given.history[0].at_ms, 77);
+        assert_eq!(given.history[0].assignee_agent_id, "n/a");
+
+        board
+            .mutate(&mesh, "p", |m| {
+                assert!(m.task_release(&a, task.as_str()));
+                m.task_claim(&b, task.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+        assert_eq!(
+            board.committed_rows[task.as_str()].owner.as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            board.own_task_read("p", task.as_str()).unwrap().history,
+            given.history
+        );
+        drop(board);
+        drop(mesh);
+        let (board, _) = reopen(&dir);
+        assert_eq!(
+            board.own_task_read("p", task.as_str()).unwrap().history,
+            given.history
+        );
+    }
+
+    /// t-17308: an older strict reader can still read every line; missing recipient metadata never guesses from the current owner.
+    #[test]
+    fn local_flow_history_remains_readable_by_the_older_history_reader() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldLine {
+            at_ms: u64,
+            flow: String,
+            text: String,
+            #[serde(default)]
+            reopened: bool,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldCard {
+            task: String,
+            lines: Vec<OldLine>,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OldHistory {
+            history: Vec<OldCard>,
+        }
+        let (dir, board, mesh, task) = given_history("hist-assignee-legacy");
+        let bytes = std::fs::read(dir.join(history::FILE)).unwrap();
+        let old: OldHistory = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(old.history.len(), 1);
+        assert_eq!(old.history[0].task, task.as_str());
+        assert_eq!(old.history[0].lines.len(), 1);
+        let line = &old.history[0].lines[0];
+        assert_eq!((line.at_ms, line.flow.as_str()), (77, "triage"));
+        assert_eq!(line.text, "give · given · went back 0");
+        assert!(!line.reopened);
+        let _ = std::fs::remove_file(dir.join("local-task-board-history-agents.json"));
+        drop(board);
+        drop(mesh);
+        let (board, _) = reopen(&dir);
+        let read = board.own_task_read("p", task.as_str()).unwrap();
+        assert_eq!(read.history.len(), 1);
+        assert!(read.history[0].assignee_agent_id.is_empty());
+        assert_eq!(
+            board.committed_rows[task.as_str()].owner.as_deref(),
+            Some("a")
+        );
+    }
+
+    /// t-17308: corrupt or unreadable recipient metadata cannot hide a valid history or prevent its board from opening.
+    #[test]
+    fn local_flow_history_survives_corrupt_or_unreadable_recipient_metadata() {
+        for directory in [false, true] {
+            let (dir, board, mesh, task) = given_history(&format!("hist-assignee-bad-{directory}"));
+            let file = dir.join("local-task-board-history-agents.json");
+            let _ = std::fs::remove_file(&file);
+            if directory {
+                std::fs::create_dir(&file).unwrap();
+            } else {
+                std::fs::write(&file, b"{broken").unwrap();
+            }
+            drop(board);
+            drop(mesh);
+            let (board, _) = reopen(&dir);
+            let read = board.own_task_read("p", task.as_str()).unwrap();
+            assert_eq!(read.history.len(), 1);
+            assert_eq!(read.history[0].at_ms, 77);
+            assert!(read.history[0].assignee_agent_id.is_empty());
+        }
+    }
+
+    /// t-17308: a failed metadata write is advisory; the actual claim and its legacy history still commit.
+    #[test]
+    fn local_flow_history_still_commits_when_recipient_metadata_cannot_be_written() {
+        let dir = fresh_dir("hist-assignee-write-fail");
+        std::fs::create_dir(dir.join("local-task-board-history-agents.json")).unwrap();
+        let (dir, board, mesh, task) = given_history_in(dir);
+        let history = board.own_task_read("p", task.as_str()).unwrap().history;
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].assignee_agent_id, "n/a");
+        assert_eq!(
+            board.committed_rows[task.as_str()].owner.as_deref(),
+            Some("a")
+        );
+        assert!(dir.join(history::FILE).is_file());
+        drop(board);
+        drop(mesh);
+        let (board, _) = reopen(&dir);
+        let history = board.own_task_read("p", task.as_str()).unwrap().history;
+        assert_eq!(history.len(), 1);
+        assert!(history[0].assignee_agent_id.is_empty());
+        assert_eq!(
+            board.committed_rows[task.as_str()].owner.as_deref(),
+            Some("a")
+        );
+    }
+
+    /// t-17308: a board-only old write keeps the same historical identity; changed history cannot reuse it.
+    #[test]
+    fn local_flow_history_keeps_names_across_board_only_changes_but_not_changed_history() {
+        for change_history in [false, true] {
+            let (dir, board, mesh, task) =
+                given_history(&format!("hist-assignee-stale-{change_history}"));
+            let file = dir.join(if change_history { history::FILE } else { FILE });
+            let mut value: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+            if change_history {
+                value["history"][0]["lines"][0]["at_ms"] = json!(88);
+            } else {
+                let revision = value["revision"].as_u64().unwrap();
+                value["revision"] = json!(revision + 1);
+            }
+            std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
+            drop(board);
+            drop(mesh);
+            let (board, _) = reopen(&dir);
+            let read = board.own_task_read("p", task.as_str()).unwrap();
+            assert_eq!(read.history.len(), 1);
+            assert_eq!(
+                read.history[0].assignee_agent_id,
+                if change_history { "" } else { "n/a" }
+            );
+        }
+    }
+
+    /// t-17308: unrelated board commits and a restart do not rewrite an unchanged recipient file.
+    #[test]
+    fn unchanged_local_flow_recipients_are_not_written_again_even_after_restart() {
+        let (dir, mut board, mesh, task) = given_history("hist-assignee-same-write");
+        let file = dir.join("local-task-board-history-agents.json");
+        let expected = std::fs::read(&file).unwrap();
+        let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400);
+        for restart in [false, true] {
+            if restart {
+                drop(board);
+                drop(mesh);
+                let (mut reopened, reopened_mesh) = reopen(&dir);
+                reopened_mesh.lock().unwrap().register(agent_in("a", "p"));
+                std::fs::File::options()
+                    .write(true)
+                    .open(&file)
+                    .unwrap()
+                    .set_times(std::fs::FileTimes::new().set_modified(stamp))
+                    .unwrap();
+                reopened
+                    .mutate(&reopened_mesh, "p", |m| {
+                        m.task_create(&AgentId::new("a"), "another after restart", "", &[])
+                            .map_err(|e| e.to_error(&m.limits()))
+                    })
+                    .unwrap();
+                assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), stamp);
+                assert_eq!(std::fs::read(&file).unwrap(), expected);
+                assert_eq!(
+                    reopened.own_task_read("p", task.as_str()).unwrap().history[0]
+                        .assignee_agent_id,
+                    "n/a"
+                );
+                break;
+            }
+            std::fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(stamp))
+                .unwrap();
+            let before = board.revision;
+            board
+                .mutate(&mesh, "p", |m| {
+                    m.task_create(&AgentId::new("a"), "another", "", &[])
+                        .map_err(|e| e.to_error(&m.limits()))
+                })
+                .unwrap();
+            assert!(board.revision > before);
+            assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), stamp);
+            assert_eq!(std::fs::read(&file).unwrap(), expected);
+        }
+    }
+
+    /// t-17308: an advisory write failure is not remembered as successful; a later commit retries it.
+    #[test]
+    fn a_failed_local_flow_recipient_write_is_retried_on_the_next_board_commit() {
+        let dir = fresh_dir("hist-assignee-write-retry");
+        let file = dir.join("local-task-board-history-agents.json");
+        std::fs::create_dir(&file).unwrap();
+        let (dir, mut board, mesh, task) = given_history_in(dir);
+        assert!(file.is_dir());
+        assert!(board.history_agents_saved.is_none());
+        std::fs::remove_dir(&file).unwrap();
+        board
+            .mutate(&mesh, "p", |m| {
+                m.task_create(&AgentId::new("a"), "retry", "", &[])
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+        assert!(file.is_file());
+        assert!(board.history_agents_saved.is_some());
+        drop(board);
+        drop(mesh);
+        let (board, _) = reopen(&dir);
+        assert_eq!(
+            board.own_task_read("p", task.as_str()).unwrap().history[0].assignee_agent_id,
+            "n/a"
+        );
+    }
+
+    /// t-17308: a failed give restores the earlier recipient and never persists a name for a claim that did not happen.
+    #[test]
+    fn a_failed_local_flow_give_keeps_the_previous_history() {
+        use agora_mesh::flow_drive::Taken;
+        use agora_mesh::flow_word::StepWord;
+        let (dir, mut board, mesh, task) = given_history("hist-assignee-rollback");
+        let history = board.own_task_read("p", task.as_str()).unwrap().history;
+        let (kept, before) = board.flow("p").unwrap();
+        let mut after = before.clone();
+        after.given_agent = Some("b".into());
+        let taken = [Taken {
+            task: task.as_str().into(),
+            step_id: "give".into(),
+            why: StepWord::Given,
+            went_back: 0,
+        }];
+        let b = AgentId::new("b");
+        let failed = board.give_flow_claim(
+            &mesh,
+            "p",
+            &before,
+            after,
+            None,
+            Some(&history::StepsTaken {
+                flow: "triage",
+                taken: &taken,
+                now_ms: 88,
+            }),
+            |m| {
+                m.task_claim(&b, task.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))
+            },
+        );
+        assert!(failed.is_err());
+        assert_eq!(board.flow_by("p", &kept.sha256).unwrap().1, before);
+        assert_eq!(
+            board.own_task_read("p", task.as_str()).unwrap().history,
+            history
+        );
+        drop(board);
+        drop(mesh);
+        let (board, _) = reopen(&dir);
+        assert_eq!(
+            board.own_task_read("p", task.as_str()).unwrap().history,
+            history
+        );
     }
 
     /// t-6454: `change` applied to the stored row of card `id`.

@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{LocalBoards, Row};
 
+mod assignees;
+
 /// The newest lines a card keeps; the oldest go first.
 pub(super) const MAX_LINES: usize = 32;
 /// A line's text is cut at a character boundary to this many bytes (a step id is at most 64 bytes, so it is never cut in practice).
@@ -39,6 +41,9 @@ pub(in crate::mesh_server) struct Line {
     text: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     reopened: bool,
+    /// Only the separate metadata file keeps this; older strict history readers see the same line shape.
+    #[serde(skip)]
+    assignee: Option<String>,
 }
 
 /// One card's lines, oldest first, in the store.
@@ -129,17 +134,24 @@ fn file_of(store: &Path) -> std::path::PathBuf {
 
 /// The lines in the file beside `store` for the cards in `rows`. No file, or one that is not ours, is no history; `None` while the file
 /// cannot be read.
-pub(super) fn read(board: &Path, rows: &BTreeMap<String, Row>) -> Option<History> {
+pub(super) fn read(
+    board: &Path,
+    rows: &BTreeMap<String, Row>,
+    agents_saved: &mut Option<[u8; 32]>,
+) -> Option<History> {
     let bytes = crate::if_there::none_if_missing(
         agora_platform::read_small_regular_file_no_follow(&file_of(board), MAX_FILE_BYTES),
     );
     match bytes {
-        Ok(bytes) => Some(
-            bytes
-                .and_then(|bytes| serde_json::from_slice::<File>(&bytes).ok())
-                .map(|file| restore(file.history, |task| rows.contains_key(task)))
-                .unwrap_or_default(),
-        ),
+        Ok(Some(bytes)) => {
+            let Ok(file) = serde_json::from_slice::<File>(&bytes) else {
+                return Some(History::new());
+            };
+            let mut history = restore(file.history, |task| rows.contains_key(task));
+            *agents_saved = assignees::restore(board, &bytes, &mut history);
+            Some(history)
+        }
+        Ok(None) => Some(History::new()),
         // Larger than ours can be, or not a plain file: not ours.
         Err(e)
             if matches!(
@@ -163,9 +175,10 @@ pub(super) fn keep_read(
     history: &mut History,
     unread: &mut bool,
     rows: &BTreeMap<String, Row>,
+    agents_saved: &mut Option<[u8; 32]>,
 ) {
     if *unread {
-        let Some(before) = read(board, rows) else {
+        let Some(before) = read(board, rows, agents_saved) else {
             return;
         };
         for (task, mut lines) in before {
@@ -178,12 +191,17 @@ pub(super) fn keep_read(
         }
         *unread = false;
     }
-    keep(board, history, rows);
+    keep(board, history, rows, agents_saved);
 }
 
 /// After the store's commit: the lines of a card that is gone go, and the file beside `store` is written to say what is left (removed
 /// when nothing is). Best effort: a write that fails is logged, and the next commit writes again.
-pub(super) fn keep(board: &Path, history: &mut History, rows: &BTreeMap<String, Row>) {
+pub(super) fn keep(
+    board: &Path,
+    history: &mut History,
+    rows: &BTreeMap<String, Row>,
+    agents_saved: &mut Option<[u8; 32]>,
+) {
     history.retain(|task, _| rows.contains_key(task));
     let file = file_of(board);
     let stored = store(history, |task| rows.contains_key(task));
@@ -193,11 +211,17 @@ pub(super) fn keep(board: &Path, history: &mut History, rows: &BTreeMap<String, 
                 crate::log_line!("local board: history file not removed: {error}");
             }
         }
+        assignees::keep(board, &[], &[], agents_saved);
         return;
     }
-    let written = serde_json::to_vec(&File { history: stored })
+    let stored = File { history: stored };
+    let written = serde_json::to_vec(&stored)
         .map_err(std::io::Error::other)
-        .and_then(|bytes| agora_platform::write_private_durable(&file, &bytes));
+        .and_then(|bytes| {
+            agora_platform::write_private_durable(&file, &bytes)?;
+            assignees::keep(board, &bytes, &stored.history, agents_saved);
+            Ok(())
+        });
     if let Err(error) = written {
         crate::log_line!("local board: history not written: {error}");
     }
@@ -207,6 +231,15 @@ impl LocalBoards {
     /// Adds the lines of `steps` to the cards' histories, before the commit that writes them with their run. Returns what to put back
     /// ([`Self::undo_history`]) if that commit fails.
     pub(in crate::mesh_server) fn record_steps(&mut self, steps: &StepsTaken<'_>) -> Undo {
+        self.record_steps_for(steps, None)
+    }
+
+    /// The actual give's recipient, captured before the claim commits. Other steps never inherit a current holder's name.
+    pub(in crate::mesh_server) fn record_steps_for(
+        &mut self,
+        steps: &StepsTaken<'_>,
+        assignee: Option<&str>,
+    ) -> Undo {
         let mut undo = Undo::new();
         for taken in steps.taken {
             if !undo.iter().any(|(task, _)| *task == taken.task) {
@@ -220,6 +253,12 @@ impl LocalBoards {
                 flow: steps.flow.to_string(),
                 text,
                 reopened: taken.why == agora_mesh::flow_word::StepWord::Reopened,
+                assignee: match taken.why {
+                    agora_mesh::flow_word::StepWord::Given => assignee
+                        .filter(|agent| assignees::valid_agent(agent))
+                        .map(str::to_owned),
+                    _ => None,
+                },
             });
             if lines.len() > MAX_LINES {
                 lines.drain(..lines.len() - MAX_LINES);
@@ -274,7 +313,11 @@ impl LocalBoards {
                         at_ms: l.at_ms,
                         actor_user_id: String::new(),
                         actor_agent_id: format!("flow:{}", l.flow),
-                        assignee_agent_id: String::new(),
+                        assignee_agent_id: l
+                            .assignee
+                            .as_ref()
+                            .map(|agent| format!("{}/{agent}", self.node))
+                            .unwrap_or_default(),
                         text: l.text.clone(),
                     })
                     .collect()
@@ -325,6 +368,7 @@ mod tests {
             flow: "triage".into(),
             text: text.into(),
             reopened: false,
+            assignee: None,
         }
     }
 
@@ -382,15 +426,16 @@ mod tests {
         std::fs::write(&file, kept).unwrap();
         seal(&file, 0o000);
         let rows = BTreeMap::new();
-        let read_now = read(&store, &rows);
+        let mut agents_saved = None;
+        let read_now = read(&store, &rows, &mut agents_saved);
         let mut unread = read_now.is_none();
         let mut history = read_now.unwrap_or_default();
-        keep_read(&store, &mut history, &mut unread, &rows);
+        keep_read(&store, &mut history, &mut unread, &rows, &mut agents_saved);
         assert!(file.exists() && unread, "removed");
         seal(&file, 0o600);
         assert_eq!(std::fs::read(&file).unwrap(), kept);
         // Read again at the next write: with no such card left, its lines go as always.
-        keep_read(&store, &mut history, &mut unread, &rows);
+        keep_read(&store, &mut history, &mut unread, &rows, &mut agents_saved);
         assert!(!file.exists() && !unread);
         let _ = std::fs::remove_dir_all(&d);
     }
