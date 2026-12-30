@@ -8708,10 +8708,10 @@ mod server_tests {
         );
         assert_eq!(crate::inbox_kept::load(&kept_list).unwrap(), first);
 
-        // r1's resume: one token, taken once; a second launch beside it finds nothing armed.
+        // r1's resume: its launch's token, taken once (t-17901: a second launch beside it is armed too, and spent with the first).
         let r1 = AgentId::new("r1");
         let token = server.begin_kept_resume(&r1).unwrap();
-        assert_eq!(server.begin_kept_resume(&r1), None, "one launch at a time");
+        let beside = server.begin_kept_resume(&r1).unwrap();
         server.bind_handoff_run(&r1, "p", Some([9; 16]));
         server.register(notice_info("r1")).unwrap();
         // Mail that comes between the start of the run and the hand-over stays, numbered above the kept items.
@@ -8722,11 +8722,15 @@ mod server_tests {
             .send_message(&AgentId::new("s1"), "r1", "three", &[], None, now_ms())
             .unwrap();
         assert!(
-            !server.adopt_kept(&r1, token + 1, [9; 16]),
-            "another launch's token gives nothing"
+            !server.adopt_kept(&r1, beside + 1, [9; 16]),
+            "a token never given gives nothing"
         );
         assert!(server.adopt_kept(&r1, token, [9; 16]));
         assert!(!server.adopt_kept(&r1, token, [9; 16]), "taken once");
+        assert!(
+            !server.adopt_kept(&r1, beside, [9; 16]),
+            "the other launch takes nothing"
+        );
         let got = server.mesh.lock().unwrap().inbox(&r1, None, 50).unwrap();
         let bodies: Vec<&str> = got
             .iter()
@@ -9032,6 +9036,100 @@ mod server_tests {
             .map(|m| m.body.as_str())
             .collect();
         assert_eq!(bodies, ["one", "two", "three"], "all of it on the disk");
+    }
+
+    /// t-17901: two resumes of the same conversation after a full restart (the start's own round and a person's press). The one that
+    /// starts the agent takes the kept mail, whichever began first; the other, refused, gives nothing back and takes nothing (ADR-0211).
+    #[test]
+    fn the_resume_that_starts_the_agent_takes_its_kept_mail_whichever_began_first() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("kept-mail-two");
+        let data = guard.0.join("data");
+        let agents = [("r1", 1u8, true), ("s1", 3, false)];
+        let node = kept_mail_setup(&data, &guard, &agents);
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        let server = node(&["s1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| true)
+                .unwrap(),
+            0
+        );
+        server.sweep_inboxes(&ledger);
+        let r1 = AgentId::new("r1");
+        // The round began first; the person's press began beside it and starts the agent.
+        let first = server.begin_kept_resume(&r1).unwrap();
+        let won = server.begin_kept_resume(&r1);
+        assert!(won.is_some(), "a launch beside another is armed too");
+        server.bind_handoff_run(&r1, "p", Some([9; 16]));
+        server.register(notice_info("r1")).unwrap();
+        assert!(server.adopt_kept(&r1, won.unwrap(), [9; 16]));
+        // The round's launch is refused (the agent runs) and ends: it takes nothing and drops nothing.
+        assert!(!server.adopt_kept(&r1, first, [9; 16]));
+        server.end_kept_resume(&r1, first);
+        let got = server.mesh.lock().unwrap().inbox(&r1, None, 50).unwrap();
+        let bodies: Vec<&str> = got
+            .iter()
+            .filter(|m| m.kind == "message")
+            .map(|m| m.body.as_str())
+            .collect();
+        assert_eq!(bodies, ["one", "two"]);
+        assert_eq!(
+            server.drop_kept(&ledger, "n", now_ms()),
+            0,
+            "nothing is counted lost"
+        );
+    }
+
+    /// t-17901 (agent-205's order): the refused launch ends first, before the one that started the agent takes the mail. Its end gives
+    /// back only its own token: the mail is not dropped meanwhile, and the other launch takes it, once.
+    #[test]
+    fn a_refused_launch_that_ends_first_leaves_the_kept_mail_to_the_other() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let guard = TempDir::new("kept-mail-two-end");
+        let data = guard.0.join("data");
+        let agents = [("r1", 1u8, true), ("s1", 3, false)];
+        let node = kept_mail_setup(&data, &guard, &agents);
+        let ledger = crate::ledger::Ledger::open(&data, 2_000).unwrap();
+        let server = node(&["s1"]);
+        assert_eq!(
+            server
+                .plan_lost_mail(&ledger, "n", &data, now_ms(), &|_| true)
+                .unwrap(),
+            0
+        );
+        server.sweep_inboxes(&ledger);
+        let r1 = AgentId::new("r1");
+        let refused = server.begin_kept_resume(&r1).unwrap();
+        let started = server.begin_kept_resume(&r1);
+        assert!(started.is_some(), "a launch beside another is armed too");
+        server.end_kept_resume(&r1, refused);
+        // At the end of its day: only the other launch's token keeps it now (agent-205's reading).
+        let late = now_ms() + crate::inbox_kept::KEEP_MS;
+        assert_eq!(
+            server.drop_kept(&ledger, "n", late),
+            0,
+            "the other launch still holds it"
+        );
+        server.bind_handoff_run(&r1, "p", Some([9; 16]));
+        server.register(notice_info("r1")).unwrap();
+        assert!(server.adopt_kept(&r1, started.unwrap(), [9; 16]));
+        assert!(
+            !server.adopt_kept(&r1, started.unwrap(), [9; 16]),
+            "taken once"
+        );
+        assert!(!server.adopt_kept(&r1, refused, [9; 16]));
+        let got = server.mesh.lock().unwrap().inbox(&r1, None, 50).unwrap();
+        let bodies: Vec<&str> = got
+            .iter()
+            .filter(|m| m.kind == "message")
+            .map(|m| m.body.as_str())
+            .collect();
+        assert_eq!(bodies, ["one", "two"]);
     }
 
     /// ADR-0211 (agent-305's M2): a kept file that cannot be read cannot say whom to tell, so it is not dropped while it waits: it stays on

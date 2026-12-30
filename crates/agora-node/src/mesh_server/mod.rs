@@ -2488,13 +2488,14 @@ impl LostMail {
 }
 
 /// ADR-0211: the inboxes kept for agents that may resume the same conversation ([`crate::inbox_kept`]): the list and its file, and the
-/// resumes under way, each with the one token its launch was given ([`MeshServer::begin_kept_resume`]). The list, the arm and the drop
-/// are decided under this one lock, so a drop never takes a file whose resume is under way.
+/// resumes under way, each launch with the one token it was given ([`MeshServer::begin_kept_resume`]): two launches of the same agent may
+/// run side by side (t-17901), and the first that started the agent takes the mail. The list, the arm and the drop are decided under this
+/// one lock, so a drop never takes a file whose resume is under way.
 #[derive(Default)]
 pub(crate) struct KeptMail {
     path: Option<std::path::PathBuf>,
     list: Vec<crate::inbox_kept::Kept>,
-    resuming: HashMap<AgentId, u64>,
+    resuming: HashMap<AgentId, std::collections::BTreeSet<u64>>,
     next_token: u64,
 }
 

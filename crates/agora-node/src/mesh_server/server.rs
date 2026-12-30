@@ -1172,16 +1172,21 @@ impl MeshServer {
     }
 
     /// ADR-0211: a resume that continues `agent`'s conversation (never a new session) begins. When a file is kept for it, the one token
-    /// of this launch: only [`Self::adopt_kept`] with it gives the kept mail to the run the launch starts, once. `None` when nothing is
-    /// kept, or when another resume of it is already under way (that one has it).
+    /// of this launch: only [`Self::adopt_kept`] with it gives the kept mail to the run the launch starts, once. Another resume of it under
+    /// way has a token of its own (t-17901); the first of them to adopt (its start went through) spends both. `None` when nothing is kept.
     pub(crate) fn begin_kept_resume(&self, agent: &AgentId) -> Option<u64> {
         let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
-        if kept.runs_of(agent).is_empty() || kept.resuming.contains_key(agent) {
+        if kept.runs_of(agent).is_empty() {
             return None;
         }
+        // t-17901: a launch beside another is armed too. Which of them starts the agent is decided later, under the supervisor's lock,
+        // and that one takes the mail ([`Self::adopt_kept`]): the first to ask is not always the one that starts it.
         kept.next_token += 1;
         let token = kept.next_token;
-        kept.resuming.insert(agent.clone(), token);
+        kept.resuming
+            .entry(agent.clone())
+            .or_default()
+            .insert(token);
         Some(token)
     }
 
@@ -1189,8 +1194,11 @@ impl MeshServer {
     /// token is spent. The file stays kept.
     pub(crate) fn end_kept_resume(&self, agent: &AgentId, token: u64) {
         let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
-        if kept.resuming.get(agent) == Some(&token) {
-            kept.resuming.remove(agent);
+        if let Some(tokens) = kept.resuming.get_mut(agent) {
+            tokens.remove(&token);
+            if tokens.is_empty() {
+                kept.resuming.remove(agent);
+            }
         }
     }
 
@@ -1199,9 +1207,10 @@ impl MeshServer {
     /// items, and the kept read mark never marks it read (marks only rise). Spends the token; `false` when nothing was given.
     pub(crate) fn adopt_kept(&self, agent: &AgentId, token: u64, run: [u8; 16]) -> bool {
         let mut kept = self.kept_mail.lock().unwrap_or_else(|e| e.into_inner());
-        if kept.resuming.get(agent) != Some(&token) {
+        if !kept.resuming.get(agent).is_some_and(|t| t.contains(&token)) {
             return false;
         }
+        // Every launch's token is spent: one beside it that is refused later takes nothing.
         kept.resuming.remove(agent);
         let from = kept.runs_of(agent);
         // The store's lock is held until the items are in the ring: the writer's pass takes the store and then the ring, so it never
