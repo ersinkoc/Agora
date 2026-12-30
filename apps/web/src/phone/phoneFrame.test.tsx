@@ -554,3 +554,22 @@ describe("the phone's Agents", () => {
     }
   });
 });
+
+it.each(['list', 'board', 'single', 'pointer'])('keeps the restored project in reach (%s)', mode => {
+  localStorage.clear(); resetProjectList();
+  try {
+    removeProject('demo-login');
+    const boards = mode === 'single' ? demoBoards.filter(b => b.projectId === 'demo-login') : demoBoards;
+    const project = mode === 'list' || mode === 'pointer' ? '*' : 'demo-login';
+    act(() => root.render(<PhoneDetails tab="board" project={project} agents={fleet} machines={machines} boards={boards}
+      messages={[]} onOpen={() => undefined} onBack={() => undefined} bottom={<span />} />));
+    const put = host.querySelector<HTMLButtonElement>('button[aria-label*="login-fix"]')!;
+    put.focus();
+    act(() => { put.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: mode === 'pointer' ? 1 : 0 })); });
+    expect(put.isConnected).toBe(false);
+    const target = project === '*' ? [...host.querySelectorAll('button.kit-row')].find(row => row.textContent?.includes('login-fix'))
+      : host.querySelector(mode === 'single' ? 'h1' : '[data-phone-board-project]');
+    expect(target).toBeTruthy();
+    expect(document.activeElement === target).toBe(mode !== 'pointer');
+  } finally { localStorage.clear(); resetProjectList(); }
+});

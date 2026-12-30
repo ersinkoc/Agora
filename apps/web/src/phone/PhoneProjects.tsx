@@ -1,5 +1,5 @@
 import { DemoNavigation } from '../demoNavigation';
-import { useContext, useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { boardKey, projectBoard, visible, type ApprovalModel, type MachineModel } from '../net/view';
@@ -51,6 +51,9 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
 }) {
   const go = useContext(DemoNavigation);
   const list = useProjectList();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const picker = useRef<HTMLSelectElement>(null);
+  const restored = useRef<string | undefined>(undefined);
   const kept = useMemo(() => every.filter((b) => !isProjectRemoved(list, b.projectId)), [every, list]);
   const removed = useMemo(() => every.filter((b) => isProjectRemoved(list, b.projectId)), [every, list]);
   const boards = useMemo(() => [...kept, ...removed], [kept, removed]);
@@ -65,6 +68,13 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
   // The project the address names wins over the last one chosen.
   const named = project === undefined ? undefined : boardOf(project);
   const board = named ?? (picked && !(kept.length > 0 && removed.includes(picked)) ? picked : boards[0]);
+  useLayoutEffect(() => {
+    const id = restored.current;
+    restored.current = undefined;
+    if (id && board?.projectId === id && !isProjectRemoved(list, id) && document.activeElement === document.body) {
+      (picker.current ?? heading.current)?.focus();
+    }
+  }, [list, board]);
   const remember = (next: BoardModel) => {
     const others = exact.filter(id => !boards.some(b => phoneBoardId(b) === id && sameProject(b.projectId, next.projectId)));
     const now = [phoneBoardId(next), ...others].slice(0, BOARDS_KEPT);
@@ -111,9 +121,9 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
     {head && createPortal(<>
       <button type="button" className="phone-iconbtn" data-phone-projects="" onClick={() => go(phoneProjectHash(ALL_BOARDS, 'overview'))} aria-label={t('phone-back-projects')} title={t('phone-back-projects')}>
         <Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
-      <h1 className={boards.length > 1 ? 'sr-only' : 'phone-title'} title={visible(board.project)}>{visible(board.project)}</h1>
+      <h1 ref={heading} tabIndex={-1} className={boards.length > 1 ? 'sr-only' : 'phone-title'} title={visible(board.project)}>{visible(board.project)}</h1>
       {boards.length > 1 && <label className="phone-project__pick"><span className="sr-only">{t('shell-board-project')}</span>
-        <select className="appearance-none" title={visible(board.project)} value={phoneBoardId(board)} onChange={(e) => choose(boards[e.target.selectedIndex])} data-phone-board-project>
+        <select ref={picker} className="appearance-none" title={visible(board.project)} value={phoneBoardId(board)} onChange={(e) => choose(boards[e.target.selectedIndex])} data-phone-board-project>
           {kept.map(option)}
           {removed.length > 0 && <optgroup label={t('shell-board-removed')}>{removed.map(option)}</optgroup>}
         </select>
@@ -124,7 +134,10 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
     </>, head)}
     {removed.includes(board) && <div className="flex flex-wrap items-center gap-2 pb-2" data-phone-board-removed>
       <span className="min-w-0 flex-1 text-body text-muted">{t('phone-board-removed')}</span>
-      <Button onClick={() => putBackProject(board.projectId, board.project)} aria-label={t('project-put-back-named', { name: visible(board.project) })}>{t('project-put-back')}</Button>
+      <Button onClick={event => {
+        restored.current = event.detail === 0 ? board.projectId : undefined;
+        putBackProject(board.projectId, board.project);
+      }} aria-label={t('project-put-back-named', { name: visible(board.project) })}>{t('project-put-back')}</Button>
     </div>}
     <DetailTabs tabs={tabs.map((id) => ({ id, label: projectTabWord(id), settings: id === 'settings', href: phoneProjectHash(board.projectId, id), count: counts[id] }))}
       current={page} label={t('projects-tabs')} onSelect={open} attrs={(id) => ({ 'data-project-view': id })} />
@@ -143,19 +156,29 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
 export function PhoneProjectList({ boards, agents, approvals }: { boards: readonly BoardModel[]; agents: readonly AgentTileModel[]; approvals: readonly ApprovalModel[] }) {
   const go = useContext(DemoNavigation);
   const list = useProjectList();
+  // The restored row moves out of Removed. Match the project, even when two have the same name.
+  const restored = useRef<string | undefined>(undefined);
   const own = boards.filter((b) => projectBoard(boards, b.projectId) === b);
   const removed = own.filter((b) => isProjectRemoved(list, b.projectId));
   return <div className="phone-details" data-phone-project-list="">
     <div className="shell-list">
       {own.filter((b) => !removed.includes(b)).map((b) => {
         const waiting = projectNeeds({ fleet: agents, approvals }, b.projectId) + reviewOf(b);
-        return <ListRow key={b.projectId} onClick={() => go(phoneProjectHash(b.projectId, 'columns'))} leading={<Tile icon="folder" colour="violet" />} label={<b>{visible(b.project)}</b>}
+        return <ListRow key={b.projectId} onClick={() => go(phoneProjectHash(b.projectId, 'columns'))} leading={<Tile icon="folder" colour="violet" />} label={<b ref={label => {
+            if (label && restored.current === b.projectId) {
+              restored.current = undefined;
+              if (document.activeElement === document.body) label.closest('button')?.focus();
+            }
+          }}>{visible(b.project)}</b>}
           sub={t('shell-board-project-line', { count: b.tasks.length, doing: b.tasks.filter((x) => x.status === 'claimed').length })}
           meta={waiting > 0 ? <span className="kit-count kit-count--needs" title={t('project-row-waiting', { count: waiting })} aria-label={t('project-row-waiting', { count: waiting })}>{waiting}</span> : undefined} />;
       })}
       {removed.length > 0 && <ListGroup label={t('shell-board-removed')} count={removed.length} />}
       {removed.map((b) => <ListRow key={b.projectId} leading={<Icon name="folder" className="size-4 text-muted" />} label={<span className="truncate text-muted">{visible(b.project)}</span>}
-        meta={<Button className="min-h-11" onClick={() => putBackProject(b.projectId, b.project)} aria-label={t('project-put-back-named', { name: visible(b.project) })}>{t('project-put-back')}</Button>} />)}
+        meta={<Button className="min-h-11" onClick={event => {
+          restored.current = event.detail === 0 ? b.projectId : undefined;
+          putBackProject(b.projectId, b.project);
+        }} aria-label={t('project-put-back-named', { name: visible(b.project) })}>{t('project-put-back')}</Button>} />)}
     </div>
   </div>;
 }
