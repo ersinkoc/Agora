@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 
+if (process.platform === 'win32') {
+  console.log('UNSUPPORTED e2e-terminal-links: the raw-PTY Python fixture needs Unix tty/termios (exit 77).');
+  process.exit(77);
+}
+
 if (process.env.AGORA_REMOTE_ORIGIN) throw new Error('Requires disposable local stack');
 const work = mkdtempSync(join(tmpdir(), 'agt-links-'));
 const received = join(work, 'pty.bin');

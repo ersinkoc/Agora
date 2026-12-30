@@ -8,12 +8,17 @@
 //      and its Terminal and its Conversation (terminal history) both say "Shown when <machine> is back."
 //   3. The machine runs again (SIGCONT): without a reload the shell's Terminal and Conversation fill in, and the chat agent's waiting
 //      line and "Machine away" go.
-// Uses POSIX signals, so Linux and macOS only (Windows skips it, as e2e-link-silent does). Only agora-fake-agent and a shell are used;
+// Uses POSIX signals, so Linux and macOS only (Windows reports unsupported with exit 77). Only agora-fake-agent and a shell are used;
 // see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> writes machine-away-e2e-{away,back}.png, and -failed.png on a failure.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkA11y, root, startStack } from './browser-harness.mjs';
+
+if (process.platform === 'win32') {
+  console.log('UNSUPPORTED e2e-machine-away: Windows has no SIGSTOP/SIGCONT to freeze and resume the node (exit 77).');
+  process.exit(77);
+}
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -35,11 +40,6 @@ function pidOf(pattern) {
   const out = execFileSync('pgrep', ['-f', '--', pattern]).toString().trim().split('\n').filter(Boolean);
   if (out.length !== 1) throw new Error(`expected one process for ${pattern}, found ${out.length}`);
   return Number(out[0]);
-}
-
-if (process.platform === 'win32') {
-  console.log('skip: freezing a machine needs SIGSTOP');
-  process.exit(0);
 }
 
 let stack;

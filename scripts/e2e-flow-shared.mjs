@@ -28,6 +28,10 @@ import { meshRelay } from './mesh-relay.mjs';
 import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
 
 const specialist = process.env.AGORA_E2E_SPECIALISTS === '1';
+if (process.platform === 'win32' && specialist && process.env.AGORA_E2E_SPECIALIST_RESTARTS === '1') {
+  console.log('UNSUPPORTED e2e-flow-shared specialist restarts: this mode needs pgrep and Linux /proc/<pid>/cwd (exit 77).');
+  process.exit(77);
+}
 if (specialist && process.env.AGORA_REMOTE_ORIGIN) throw new Error('Use only the disposable local stack');
 const brief = 'Review the sample file.';
 let failed = 0;
@@ -75,7 +79,7 @@ try {
   // The hub stopped and started again on its own folder (the harness's own restart).
   const stackRestartHub = async () => { await stack.stopHub(); stack.startHub(...(process.env.AGORA_TEST_WEB ? [process.env.AGORA_TEST_WEB] : [])); };
   page.setDefaultTimeout(15000);
-  const fake = join(dirname(bin), 'agora-fake-agent');
+  const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
   writeFileSync(join(home, 'manifests/probe.toml'), `kind = "probe"\ndisplay_name = "probe"\nversion = "1"\nmin_engine = 1\n[adapter]\ncommand = [${JSON.stringify(fake)}, "--adapter", "--relay-session"]\n`);
   const desk = await addNode({ id: 'desk', project: deskDir, hostname: 'desk', policy: 'flow = give_and_check\n' });
   const lap = await addNode({ id: 'lap', project: lapDir, hostname: 'lap', policy: 'flow = give_and_check\n' });

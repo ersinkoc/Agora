@@ -28,6 +28,11 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
 
+if (process.platform === 'win32') {
+  console.log('UNSUPPORTED e2e-terminal-wheel: the raw-PTY Python fixture needs Unix tty/termios (exit 77).');
+  process.exit(77);
+}
+
 const probePy = join(resolve(fileURLToPath(new URL('./terminal-repaint', import.meta.url))), 'probe.py');
 const engine = process.env.E2E_ENGINE ?? 'chromium';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

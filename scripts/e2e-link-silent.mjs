@@ -5,7 +5,8 @@
 //  2. A frozen hub (SIGSTOP past the deadline): the window says "Cannot reach your Agora"; after SIGCONT the window and the machine are back.
 //  3. A killed hub (SIGKILL), started again at once on the same data and port: the window and the machine are back.
 // The times are printed; the checks have generous limits (the deadline plus a backoff). Uses POSIX signals, so it runs on Linux
-// and macOS; on Windows the freezes are skipped and only the restart runs. Only a shell agent is used. See browser-harness.mjs for
+// and macOS, with pgrep for process discovery. Windows runs the restart check only and reports the missing freeze checks with exit 77.
+// See browser-harness.mjs for
 // prerequisites (BINARY overrides target/debug/agora).
 import { execFileSync, spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -15,6 +16,9 @@ let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const posix = process.platform !== 'win32';
+if (!posix) {
+  console.log('UNSUPPORTED e2e-link-silent freezes: Windows has no SIGSTOP/SIGCONT; running the hub restart check only (exit 77 if it passes).');
+}
 // The hub's silence deadline (`NODE_SILENCE`) and the window's ping deadline (15 s + 10 s), with room for a backoff.
 const NOTICE_MS = 45_000;
 
@@ -73,13 +77,15 @@ try {
     const nodeMs = (await online('true')) ? Date.now() - t : 0;
     check(windowMs > 0 && nodeMs > 0, `after the hub runs again the window is back in ${windowMs} ms and the laptop online in ${nodeMs} ms`);
     check(running(), 'the laptop\'s agent is still running');
-  } else {
-    console.log('skip the freezes (no SIGSTOP on Windows)');
   }
 
   // 3. A killed hub, started again at once on the same data and port.
-  const hub = pidOf(`hub run --listen 127.0.0.1:${port} --hub-dir ${hubDir}`);
-  process.kill(hub, 'SIGKILL');
+  if (posix) {
+    const hub = pidOf(`hub run --listen 127.0.0.1:${port} --hub-dir ${hubDir}`);
+    process.kill(hub, 'SIGKILL');
+  } else {
+    await stack.stopHub();
+  }
   await page.getByText('Cannot reach your Agora').first().waitFor({ timeout: NOTICE_MS }).catch(() => {});
   hub2 = spawn(bin, ['hub', 'run', '--listen', `127.0.0.1:${port}`, '--hub-dir', hubDir, '--web', join(root, 'apps/web/dist')], { env: stack.env, stdio: 'ignore' });
   const up = Date.now();
@@ -94,4 +100,4 @@ try {
   hub2?.kill();
   await stack?.close();
 }
-process.exit(failed ? 1 : 0);
+process.exit(failed ? 1 : posix ? 0 : 77);

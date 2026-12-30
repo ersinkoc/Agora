@@ -6,7 +6,8 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-switch.mjs
 //   E2E_ENGINE=webkit WEBKIT=<MiniBrowser> node scripts/e2e-phone-switch.mjs
 //
-// Needs git, sh and a Chromium (CHROME=<path>, default: Playwright's cache). Uses a throw-away folder; changes nothing else.
+// Needs git and Chromium (CHROME=<path>, default: Playwright's cache). The fake ACP agent uses cmd on Windows and sh elsewhere.
+// Uses a throw-away folder; changes nothing else.
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -21,8 +22,11 @@ try {
   const { page, run, home, proj, origin, errors, bin } = stack;
   page.setDefaultTimeout(20000);
   // A chat agent (the fake one, speaking ACP), as the maintainer's set had it.
-  const fake = join(dirname(bin), 'agora-fake-agent');
-  writeFileSync(join(home, 'manifests/fake-chat.toml'), `kind = "fake-chat"\ndisplay_name = "fake-chat"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = ${JSON.stringify(['/bin/sh', '-c', `AGORA_FAKE_ACP_CONFIG=1 exec '${fake}' --acp`])} }\n`);
+  const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
+  const argv = process.platform === 'win32'
+    ? ['cmd', '/d', '/s', '/c', `set AGORA_FAKE_ACP_CONFIG=1&& "${fake}" --acp`]
+    : ['/bin/sh', '-c', `AGORA_FAKE_ACP_CONFIG=1 exec '${fake}' --acp`];
+  writeFileSync(join(home, 'manifests/fake-chat.toml'), `kind = "fake-chat"\ndisplay_name = "fake-chat"\nversion = "1"\nmin_engine = 1\n[structured]\nacp = { argv = ${JSON.stringify(argv)} }\n`);
   const agent = run(['agent', 'start', 'fake-chat', '--cwd', proj]).match(/agent-\d+/)?.[0];
   check(!!agent, `the chat agent started (${agent})`);
 
