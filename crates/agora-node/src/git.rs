@@ -167,6 +167,8 @@ pub struct GitStatus {
     pub insertions: u32,
     pub deletions: u32,
     pub head_commit: String,
+    /// t-17968: the branch checked out (`# branch.head`), empty on a detached HEAD; `None` where the read did not say it.
+    pub branch: Option<String>,
 }
 
 /// Settings that would let a repository run a program when the node reads it, switched off for every git the node runs. The node's
@@ -2361,7 +2363,7 @@ fn status_unchecked(
     else {
         return Ok(None);
     };
-    let (files_changed, head_commit) = parse_status_v2(&listed);
+    let (files_changed, head_commit, branch) = parse_status_v2(&listed);
     // With a real HEAD and no entries the tracked diff for this same pathspec and submodule
     // policy is empty. Keep the fresh, verified status above on every pass.
     if files_changed == 0 && !head_commit.is_empty() {
@@ -2370,6 +2372,7 @@ fn status_unchecked(
             insertions: 0,
             deletions: 0,
             head_commit,
+            branch,
         }));
     }
     // #941: on a branch with no commit yet there is no HEAD to count against; every tracked file is new (git's empty tree).
@@ -2400,24 +2403,33 @@ fn status_unchecked(
         insertions,
         deletions,
         head_commit,
+        branch,
     }))
 }
 
 /// Changed paths (every entry line; renames are one line, paths are quoted) and the commit (`# branch.oid`, empty on a branch with no
-/// commit yet) from `git status --porcelain=v2 --branch`.
-fn parse_status_v2(out: &str) -> (u32, String) {
+/// commit yet) and the branch (`# branch.head`, empty when HEAD is detached; `None` without the line) from
+/// `git status --porcelain=v2 --branch`.
+fn parse_status_v2(out: &str) -> (u32, String, Option<String>) {
     let mut changed = 0;
     let mut head = String::new();
+    let mut branch = None;
     for line in out.lines() {
         if let Some(oid) = line.strip_prefix("# branch.oid ") {
             if oid != "(initial)" {
                 head = oid.to_string();
             }
+        } else if let Some(name) = line.strip_prefix("# branch.head ") {
+            branch = Some(if name == "(detached)" {
+                String::new()
+            } else {
+                name.to_string()
+            });
         } else if !line.starts_with('#') && !line.is_empty() {
             changed += 1;
         }
     }
-    (changed, head)
+    (changed, head, branch)
 }
 
 /// ADR-0173 (t-5974): what one look at a shared folder finds: every path `git status --porcelain=v1 -z --untracked-files=all` lists
@@ -5768,12 +5780,43 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                    ? \"line\\nbreak.txt\"\n? u.txt\n";
         assert_eq!(
             parse_status_v2(out),
-            (4, "0123456789abcdef0123456789abcdef01234567".to_string())
+            (
+                4,
+                "0123456789abcdef0123456789abcdef01234567".to_string(),
+                Some("main".to_string())
+            )
         );
         assert_eq!(
             parse_status_v2("# branch.oid (initial)\n# branch.head main\n? a\n"),
-            (1, String::new())
+            (1, String::new(), Some("main".to_string()))
         );
+        // t-17968: a detached HEAD has no branch; a read without the line says nothing of it.
+        assert_eq!(
+            parse_status_v2("# branch.oid 0123\n# branch.head (detached)\n").2,
+            Some(String::new())
+        );
+        assert_eq!(parse_status_v2("? a\n").2, None);
+    }
+
+    /// t-17968: the status a worker reads names the branch checked out, also after a switch on the same commit and on a detached HEAD.
+    #[test]
+    fn status_names_the_branch_after_a_switch() {
+        let r = Repo::new(None);
+        let first = status(&r.dir).expect("status");
+        assert_eq!(first.branch.as_deref(), Some("main"));
+        r.git(&["switch", "-q", "-c", "other"]);
+        let same_commit = status(&r.dir).expect("status");
+        assert_eq!(same_commit.branch.as_deref(), Some("other"));
+        assert_eq!(same_commit.head_commit, first.head_commit);
+        fs::write(r.dir.join("a.txt"), "two\n").expect("write");
+        r.commit("second");
+        r.git(&["switch", "-q", "main"]);
+        assert_eq!(
+            status(&r.dir).expect("status").branch.as_deref(),
+            Some("main")
+        );
+        r.git(&["switch", "-q", "--detach", "other"]);
+        assert_eq!(status(&r.dir).expect("status").branch.as_deref(), Some(""));
     }
 
     #[test]

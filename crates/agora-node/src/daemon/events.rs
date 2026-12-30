@@ -2214,6 +2214,30 @@ impl EventSink {
         }));
     }
 
+    /// t-17968: the branch git reads in the selected folder `folder` now. When it is not the branch of the folder's registration, the
+    /// folder is registered again, as it was in every other field (its count included), with this branch: the hub and every window
+    /// show it, and a later announcement and the session ledger keep it. Nothing is recorded for a folder this node did not register,
+    /// or when the branch is the same. Whether it was recorded.
+    pub fn follow_branch(&self, folder: &Path, branch: &str) -> bool {
+        let id = format!("directory:{}", folder.to_string_lossy());
+        let again = {
+            let known = self.reported.lock().unwrap_or_else(|e| e.into_inner());
+            match known.workspaces.get(&id) {
+                Some(w) if w.branch != branch => {
+                    let mut w = w.clone();
+                    w.branch = branch.to_string();
+                    Some(w)
+                }
+                _ => None,
+            }
+        };
+        let Some(w) = again else {
+            return false;
+        };
+        self.record(Body::WorkspaceRegistered(w));
+        true
+    }
+
     pub fn git_status_changed(&self, worktree_id: &str, st: &git::GitStatus) {
         self.record(Body::GitStatusChanged(v1::GitStatusChanged {
             worktree_id: worktree_id.to_string(),

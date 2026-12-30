@@ -280,6 +280,8 @@ pub(super) struct StatusRefresh {
     // The launcher is shared by all workspaces. A failed checkout alone never pauses the others.
     next_probe: Option<Instant>,
     paused: Arc<AtomicBool>,
+    /// t-17968: whether the last [`Self::check`] read git just now; its last counts, when it rests or fails, are no news of the branch.
+    fresh: bool,
 }
 
 impl Default for StatusRefresh {
@@ -290,11 +292,17 @@ impl Default for StatusRefresh {
             resting: Default::default(),
             next_probe: None,
             paused: Default::default(),
+            fresh: false,
         }
     }
 }
 
 impl StatusRefresh {
+    /// Whether the last [`Self::check`] read git just now (t-17968).
+    fn fresh(&self) -> bool {
+        self.fresh
+    }
+
     fn retry_now(&mut self) {
         if self.paused.load(Ordering::Acquire) {
             self.next_probe = None;
@@ -340,6 +348,7 @@ impl StatusRefresh {
         bound: Duration,
         stop: &AtomicBool,
     ) -> Option<git::GitStatus> {
+        self.fresh = false;
         if self.paused.load(Ordering::Acquire)
             && self.next_probe.is_some_and(|t| Instant::now() < t)
         {
@@ -360,6 +369,7 @@ impl StatusRefresh {
         {
             Ok(Some(st)) => {
                 self.working();
+                self.fresh = true;
                 self.known.insert(path.to_path_buf(), st.clone());
                 Some(st)
             }
@@ -540,8 +550,7 @@ pub(super) fn watch_git(
     paused: Arc<AtomicBool>,
     mut post_commit: Option<crate::github::post_commit::Wake>,
 ) {
-    let mut last: std::collections::HashMap<(PathBuf, bool), (u32, u32, u32, String)> =
-        std::collections::HashMap::new();
+    let mut last: Said = std::collections::HashMap::new();
     let mut refresh = StatusRefresh {
         paused,
         ..Default::default()
@@ -606,6 +615,7 @@ pub(super) fn watch_git(
             if slow.is_some() {
                 turns.had(path, began.elapsed());
             }
+            let its = matches!(place, Place::Its);
             let st = match place {
                 Place::NoAnswer => continue,
                 Place::Another => Some(git::GitStatus {
@@ -613,6 +623,7 @@ pub(super) fn watch_git(
                     insertions: 0,
                     deletions: 0,
                     head_commit: String::new(),
+                    branch: None,
                 }),
                 Place::Its | Place::Gone => refresh.check(path, REFRESH_GIT_TIME, stop),
             };
@@ -620,6 +631,14 @@ pub(super) fn watch_git(
             let Some(st) = st else {
                 continue;
             };
+            // t-17968: a `git switch` in the terminal. Only git's answer of just now about the folder's own place says the branch, and
+            // it is looked at before the counts, which a switch on the same commit leaves as they were. A changed branch registers the
+            // folder again; the same one, a detached HEAD seen again, a rest or a failed read say nothing.
+            if directory && its && refresh.fresh() {
+                if let Some(branch) = &st.branch {
+                    follow_branch(ev, &mut last, path, branch);
+                }
+            }
             // Agents see how many files are changed in each other's workspace (`workspace_status`).
             mesh.set_files_changed(path, st.files_changed);
             let now = (
@@ -674,6 +693,22 @@ pub(super) fn watch_git(
             std::thread::park_timeout(look.saturating_duration_since(Instant::now()));
         }
     }
+}
+
+/// What the Git watcher last said of each folder: its count, lines and commit, per workspace kind (selected folder or not).
+pub(super) type Said = std::collections::HashMap<(PathBuf, bool), (u32, u32, u32, String)>;
+
+/// t-17968: `branch`, read just now in the selected folder `path`, registers the folder again when it is another than its registration's
+/// ([`EventSink::follow_branch`]). The registration carries the count the node last knew of the folder, and an announcement restated
+/// from an older copy meanwhile may have put an older one there: so after a registration the count is said again in this same pass,
+/// whatever it was. Whether the folder was registered again.
+pub(super) fn follow_branch(ev: &EventSink, last: &mut Said, path: &Path, branch: &str) -> bool {
+    if !ev.follow_branch(path, branch) {
+        return false;
+    }
+    last.remove(&(path.to_path_buf(), true));
+    last.remove(&(path.to_path_buf(), false));
+    true
 }
 
 /// The agents a node still brings back by itself, in order. Shared: a round that outlives its time goes on with it.
@@ -4138,6 +4173,7 @@ mod look_tests {
                 insertions: 0,
                 deletions: 0,
                 head_commit: String::new(),
+                branch: None,
             }))
         }
         let run = AtomicBool::new(false);

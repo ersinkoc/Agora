@@ -937,6 +937,142 @@ pub(super) mod announce_tests {
             .collect()
     }
 
+    /// t-17968: a branch switched in a selected folder registers it again, every other field (its count included) as it was; the same
+    /// branch, a folder this node did not register and a second look say nothing; the session ledger and a later announcement keep the
+    /// new branch, for each agent in the folder.
+    #[test]
+    fn a_switched_branch_registers_the_folder_again_and_is_kept() {
+        let s = sink("follow-branch");
+        let ledger = Arc::new(crate::ledger::Ledger::in_memory());
+        s.set_ledger(Arc::clone(&ledger));
+        let registered = v1::WorkspaceRegistered {
+            workspace_id: "directory:/w/p1".into(),
+            node_id: "n1".into(),
+            project_id: "p1".into(),
+            path: "/w/p1".into(),
+            git_root: "/w/p1".into(),
+            branch: "main".into(),
+            managed_worktree: false,
+            files_changed: 0,
+        };
+        s.record(Body::WorkspaceRegistered(registered.clone()));
+        for a in ["a1", "a2"] {
+            s.record(Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+                agent_id: a.into(),
+                workspace_id: "directory:/w/p1".into(),
+            }));
+            s.record(Body::AgentStarted(v1::AgentStarted {
+                agent_id: a.into(),
+                node_id: "n1".into(),
+                project_id: "p1".into(),
+                kind: "fake".into(),
+                level: 2,
+                ..Default::default()
+            }));
+        }
+        s.record(Body::WorkspaceStatusChanged(v1::WorkspaceStatusChanged {
+            workspace_id: "directory:/w/p1".into(),
+            files_changed: 3,
+            ..Default::default()
+        }));
+        let folder = std::path::Path::new("/w/p1");
+        let mark = s.next_seq() - 1;
+        assert!(!s.follow_branch(folder, "main"), "the same branch");
+        assert!(
+            !s.follow_branch(std::path::Path::new("/w/other"), "x"),
+            "not registered here"
+        );
+        assert!(said(&s, mark).is_empty());
+        assert!(s.follow_branch(folder, "feature"));
+        assert_eq!(
+            said(&s, mark),
+            vec![Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+                branch: "feature".into(),
+                files_changed: 3,
+                ..registered.clone()
+            })]
+        );
+        let mark = s.next_seq() - 1;
+        assert!(!s.follow_branch(folder, "feature"), "seen again");
+        assert!(said(&s, mark).is_empty());
+        for a in ["a1", "a2"] {
+            assert_eq!(
+                ledger.get(a).unwrap().branch,
+                "feature",
+                "{a} resumes on it"
+            );
+        }
+        // A detached HEAD has no branch.
+        assert!(s.follow_branch(folder, ""));
+        assert_eq!(ledger.get("a1").unwrap().branch, "");
+        assert!(s.follow_branch(folder, "feature"));
+        // The hub away and back: the announcement says the branch of now.
+        let mark = s.next_seq() - 1;
+        s.announce_present(&[], &[], super::super::Announce::Present);
+        let branches: Vec<String> = said(&s, mark)
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::WorkspaceRegistered(w) if w.workspace_id == "directory:/w/p1" => {
+                    Some(w.branch)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(branches, vec!["feature".to_string()]);
+    }
+
+    /// t-17968 (agent-335): an announcement restated from a copy taken before a branch repair puts the old branch and the old count back.
+    /// The next fresh read repairs the branch again from that copy, and the count is said again right after, so neither stays wrong.
+    #[test]
+    fn a_branch_repair_says_the_count_again_after_a_stale_announcement() {
+        use super::super::workers::{follow_branch, Said};
+        let s = sink("branch-stale-copy");
+        let old = v1::WorkspaceRegistered {
+            workspace_id: "directory:/w/p2".into(),
+            node_id: "n1".into(),
+            project_id: "p1".into(),
+            path: "/w/p2".into(),
+            branch: "main".into(),
+            ..Default::default()
+        };
+        s.record(Body::WorkspaceRegistered(old.clone()));
+        let folder = std::path::Path::new("/w/p2");
+        let mut last = Said::new();
+        let counted = (2, 0, 0, String::new());
+        last.insert((folder.to_path_buf(), true), counted.clone());
+        last.insert(
+            (std::path::PathBuf::from("/w/other"), true),
+            counted.clone(),
+        );
+        assert!(!follow_branch(&s, &mut last, folder, "main"));
+        assert_eq!(last.len(), 2, "nothing registered, nothing said again");
+        assert!(follow_branch(&s, &mut last, folder, "feature"));
+        assert!(
+            !last.contains_key(&(folder.to_path_buf(), true)),
+            "the count is said again"
+        );
+        assert!(
+            last.contains_key(&(std::path::PathBuf::from("/w/other"), true)),
+            "only this folder's"
+        );
+        last.insert((folder.to_path_buf(), true), counted.clone());
+        // The announcement's copy was taken before the repair: it restates main and no count.
+        s.restate(Body::WorkspaceRegistered(old));
+        let mark = s.next_seq() - 1;
+        assert!(
+            follow_branch(&s, &mut last, folder, "feature"),
+            "repaired again"
+        );
+        assert!(
+            !last.contains_key(&(folder.to_path_buf(), true)),
+            "and the count said again"
+        );
+        assert!(matches!(
+            said(&s, mark).as_slice(),
+            [Body::WorkspaceRegistered(w)] if w.branch == "feature"
+        ));
+    }
+
     /// ADR-0190 Amendment E: the count says `wake_turn` only while the run says that its last notice began a turn and that notice covered
     /// the newest direct item: a newer item, another run and an empty inbox leave it unsaid.
     #[test]

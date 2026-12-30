@@ -3336,6 +3336,17 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
                     managed: w.managed_worktree,
                 },
             );
+            // t-17968: a folder registered again with another branch (a `git switch` in its terminal): every agent of that folder
+            // resumes on that branch's name, not on the one it started with. Found by its folder, not by `bound`, which a restart of the
+            // node does not bring back: one that resumes later would announce the old branch for the folder again. Written with the
+            // next write, as a registration is.
+            let (path, branch) = (bounded(&w.path), bounded(&w.branch));
+            for e in st.entries.values_mut() {
+                if e.directory && e.folder == path && e.branch != branch {
+                    e.branch = branch.clone();
+                    st.dirty = true;
+                }
+            }
             false
         }
         Body::AgentWorkspaceBound(b) => {
@@ -6459,6 +6470,74 @@ mod tests {
             now,
         );
         l.observe(&started(id, "", ""), now);
+    }
+
+    /// t-17968: the folder registered again with another branch moves every agent bound to it to that branch, and only those, also
+    /// through a restart of the node.
+    #[test]
+    fn a_folder_registered_again_with_another_branch_moves_its_agents_and_is_kept() {
+        let dir = temp("branch-switch");
+        let l = Ledger::open(&dir, 1_000).unwrap();
+        directory_start(&l, "agent-1", "/work/a", 1_000);
+        directory_start(&l, "agent-2", "/work/a", 1_000);
+        directory_start(&l, "agent-3", "/work/b", 1_000);
+        l.flush().unwrap();
+        l.observe(
+            &Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+                workspace_id: "directory:/work/a".into(),
+                node_id: "n".into(),
+                project_id: "p".into(),
+                path: "/work/a".into(),
+                git_root: "/work/a".into(),
+                branch: "feature".into(),
+                managed_worktree: false,
+                files_changed: 0,
+            }),
+            1_100,
+        );
+        assert!(l.st().dirty, "written with the next write");
+        assert_eq!(l.get("agent-1").unwrap().branch, "feature");
+        assert_eq!(l.get("agent-2").unwrap().branch, "feature");
+        assert_eq!(l.get("agent-3").unwrap().branch, "main", "another folder");
+        l.flush().unwrap();
+        drop(l);
+        let l = Ledger::open(&dir, 2_000).unwrap();
+        assert_eq!(l.get("agent-1").unwrap().branch, "feature");
+        assert_eq!(l.get("agent-3").unwrap().branch, "main");
+    }
+
+    /// t-17968 (agent-335): after a restart of the node the folders agents were bound to are not known again, yet a switch moves every
+    /// agent of that folder, so one that resumes later does not announce the old branch for it.
+    #[test]
+    fn a_branch_switched_after_a_restart_moves_the_agents_that_have_not_resumed() {
+        let dir = temp("branch-after-restart");
+        let l = Ledger::open(&dir, 1_000).unwrap();
+        directory_start(&l, "agent-1", "/work/a", 1_000);
+        directory_start(&l, "agent-2", "/work/a", 1_000);
+        l.flush().unwrap();
+        drop(l);
+        let l = Ledger::open(&dir, 2_000).unwrap();
+        // Only agent-1 is taken up again; its folder is registered and then switched.
+        directory_start(&l, "agent-1", "/work/a", 2_000);
+        l.observe(
+            &Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+                workspace_id: "directory:/work/a".into(),
+                node_id: "n".into(),
+                project_id: "p".into(),
+                path: "/work/a".into(),
+                git_root: "/work/a".into(),
+                branch: "feature".into(),
+                managed_worktree: false,
+                files_changed: 0,
+            }),
+            2_100,
+        );
+        assert_eq!(l.get("agent-1").unwrap().branch, "feature");
+        assert_eq!(
+            l.get("agent-2").unwrap().branch,
+            "feature",
+            "not bound since the restart, and moved all the same"
+        );
     }
 
     #[test]
