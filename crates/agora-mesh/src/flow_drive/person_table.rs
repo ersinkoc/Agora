@@ -92,6 +92,8 @@ impl Table {
         let statement = v1::FlowStatement {
             name: "f".into(),
             bindings,
+            // As a signed one has it: what a card shows is read from the text.
+            flow: text.into_bytes(),
             ..Default::default()
         };
         let rt = FlowRuntime::enabled([1; 32]);
@@ -1754,6 +1756,7 @@ fn a_second_accept_of_work_sent_to_review_by_hand_counts() {
 }
 
 mod all_flows;
+mod engine;
 
 /// Amendment F, on a board with Review: a card whose work the flow has checked, and, with `reviewed`, reviewed, before it asks the person.
 fn checked(reviewed: bool) -> Table {

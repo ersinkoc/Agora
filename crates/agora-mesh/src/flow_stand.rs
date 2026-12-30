@@ -594,7 +594,6 @@ impl Standing {
     }
 
     /// A clock set back moves the times of what is owed and of the posts that are out back with it, so that nothing waits longer.
-    /// One taken before and given back after keeps its end, so it may be tried that much longer.
     fn clock(&mut self, now_ms: u64) {
         let back = std::mem::replace(&mut self.looked_ms, now_ms).saturating_sub(now_ms);
         if back == 0 {
@@ -617,6 +616,8 @@ impl Standing {
     /// Keeps `owed` for the time it has left, to be sent again `wait_ms` from now at the soonest.
     pub fn owe_after(&mut self, mut owed: Owed, now_ms: u64, wait_ms: u64) {
         self.clock(now_ms);
+        // One taken before the clock was set back lives no longer for it.
+        owed.until_ms = owed.until_ms.min(now_ms.saturating_add(OWED_MS));
         if owed.seq == 0 {
             self.last_seq += 1;
             owed.seq = self.last_seq;
@@ -1128,6 +1129,11 @@ mod tests {
         let kept = s.take_owed(now + OUT_MS);
         assert_eq!(s.posts(kept, now + OUT_MS).len(), 1, "the next post");
 
+        // One that was taken, not sent, and given back after the clock was set back.
+        let mut s = Standing::default();
+        s.owe_after(Owed::new(notice("in hand"), then), now, 0);
+        assert!(s.take_owed(now + OWED_MS).is_empty(), "its hour is over");
+
         // A longer wait asked for stays as long as it was.
         let mut s = Standing::default();
         s.owe_after(Owed::new(notice("later"), then), then, 6 * RETRY_MS);
@@ -1227,4 +1233,6 @@ mod tests {
         assert!(sent.iter().any(|o| o.id == Some(5)));
         assert!(sent.iter().any(|o| o.id == Some(6)));
     }
+
+    mod notices;
 }
