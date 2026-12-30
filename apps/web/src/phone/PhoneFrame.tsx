@@ -9,6 +9,7 @@ import { inDesktopApp } from '../net/desktopNotify';
 import { IS_MAC } from '../keys/strokes';
 import { useMoreNews } from './moreNews';
 import { PHONE_AGENTS, PHONE_DETAILS, PHONE_MORE, PHONE_QUERY, openedMoreFrom } from './nav';
+import { useRootMark } from '../design/rootMark';
 import './phone.css';
 import { PhoneNoticeSpace } from '../components/phoneNoticeContext';
 
@@ -59,6 +60,7 @@ export function PhonePlaces({ current, needs, children, link = 'live', cached, o
   const stopNativePage = useRef<(() => void) | undefined>(undefined);
   useEffect(() => () => stopNativePage.current?.(), []);
   const { height, top } = useVisibleHeight(!!current);
+  useRootMark('phone', !!current && !machines);
   // Keep the first connection visible. Once a snapshot exists, a brief reconnect (often on unlock)
   // should not move the page. A retry stays within the same interruption.
   const interrupted = !!cached && link !== 'live';

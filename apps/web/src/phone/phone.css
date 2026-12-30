@@ -8,8 +8,8 @@ body {
 
 /* The page itself never moves: its parts scroll inside it. Without this an iPhone stretches the whole page (its rubber band) when a drag
    starts where nothing scrolls, and a drag on a bar is never a scroll. Sideways scrolling and pinching stay. */
-html:has(.phone) { overflow: hidden; overscroll-behavior: none; }
-html:has(.phone) body { overscroll-behavior: none; }
+html[data-has-phone] { overflow: hidden; overscroll-behavior: none; }
+html[data-has-phone] body { overscroll-behavior: none; }
 .phone__top, .phone__bottom { touch-action: pan-x pinch-zoom; }
 /* Machines' five destinations stand below either phone frame's header, before notices or page actions. */
 .phone-machine-tabs { flex-shrink: 0; min-width: 0; padding: var(--space-6) var(--space-4) var(--space-4); }

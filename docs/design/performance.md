@@ -3576,6 +3576,23 @@ run, three runs with Chromium and one with WebKit, both builds on one machine (g
 So nothing that comes and goes with an agent writes a style on the page's root: `src/design/pickCost.test.ts` names who may, and
 `scripts/e2e-banner-clear.mjs` fails on any such write at a pick.
 
+**The root is told what it holds, it does not look for it (t-17773).** Four rules hung on the page's root with `:has()`: two for the phone,
+one for the shell and one for the banner. With such a rule the browser styles the whole page anew at every element that comes or goes
+anywhere, and since 0.3.112 a pick puts the conversation's tools in the head a step later, so it paid twice. The phone, the shell and the
+banner now mark the root themselves (`useRootMark`, `src/design/rootMark.ts`: `data-has-phone`, `data-has-shell`,
+`data-has-attention-banner`), in the same commit that draws them, so the first frame is right, and the mark goes with the last one that
+asked for it. Middle of 12 picks among 500 agents, three rounds in turn (AERO, Windows, headless Chrome 159):
+
+| Pick → frame, middle | Round 1 | Round 2 | Round 3 |
+| --- | --- | --- | --- |
+| 0.3.111 | 70 ms | 71 ms | 72 ms |
+| With the four rules | 100 ms | 93 ms | 101 ms |
+| With the marks | 40 ms | 47 ms | 46 ms |
+
+The phone's Machines → All gains less (390 px, processor slowed four times, 10 machines): 330, 301 and 352 ms became 276, 275 and 302 in one
+set of three runs; in another 497, 524 and 357 became 461, 464 and 357. The first load is the same within its spread. `pickCost.test.ts`
+fails on a rule that asks the root what it holds.
+
 **A diff of 10 000 changed lines** is drawn as a window since #511, in the review screen and in `DiffDialog` (it uses the same
 `ChangesView`): `scripts/e2e-changes-large.mjs` opens a file rewritten whole (20 000 rows), Show all and side by side with **no
 main-thread task over 50 ms** and 72 rows in the DOM.

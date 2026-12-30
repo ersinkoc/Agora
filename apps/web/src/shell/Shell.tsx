@@ -18,6 +18,7 @@ import { WindowFrame } from '../net/desktopFrame';
 import { WindowButtons } from './WindowButtons';
 import { useTopFit } from './topFit';
 import { WorkStatus } from './WorkStatus';
+import { useRootMark } from '../design/rootMark';
 import { HealthRing, HealthSide, healthSummary, useMachineHealth } from './MachineHealth';
 import { SETTINGS_FIND_INPUT, useSettingsFindShortcut } from '../settings/FindSettings';
 import { machinesOnlineWords } from '../net/counts';
@@ -89,6 +90,7 @@ export function Shell({ places, props, start, search, end, status, side = true, 
     setHealthShown(true);
     if (!now.side) now.onSide?.(true);
   }, []);
+  useRootMark('shell', !!place);
   if (!place) return null;
   const { Main } = place;
   // t-5470: a place whose second area would be empty has none (its icon then folds nothing).

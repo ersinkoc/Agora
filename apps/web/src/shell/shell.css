@@ -25,7 +25,7 @@
 }
 /* ADR-0048 Amendment D: in the Mac desktop app the window's buttons sit at the top bar's start, centred in its 44 px. The app sets the two
    variables (0 in full screen), and the shell says it places itself around them, so the app does not push the page down. */
-:root:has(.shell) { --agora-title-bar-inset: 0px; }
+:root[data-has-shell] { --agora-title-bar-inset: 0px; }
 .shell-top { padding-left: max(var(--space-4), var(--agora-traffic-lights-width, 0px)); }
 /* ADR-0048 Amendment E: in the Windows desktop app, once the app gave the page the frame, the top bar is the window's title bar. Its empty
    parts are the system's caption (WebView2 hands 'app-region: drag' to the system: move, double-click, snap, the system menu on a

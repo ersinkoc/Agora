@@ -14,6 +14,7 @@ import { InPhonePlaces, PhoneLinkRow, topDrag, useVisibleHeight } from './PhoneF
 import type { BoardModel } from '../net/view';
 import { SafeModeNote } from '../plugins/PluginsDialog';
 import { SAFE } from '../plugins/safe';
+import { useRootMark } from '../design/rootMark';
 import { agentDoing } from '../office/model';
 import { activityText } from '../net/activityText';
 
@@ -24,6 +25,7 @@ export function PhoneShell({ focusScroll = false, top, bottom, dock, children, l
   const initial = useContext(InitialConnection);
   const inPlaces = useContext(InPhonePlaces);
   const { height, top: offset } = useVisibleHeight(!inPlaces);
+  useRootMark('phone', !inPlaces);
   // Only an agent screen has a dock. It has no place bar and keeps its own footer.
   return (
     <div className={inPlaces ? 'contents' : 'phone'} style={!inPlaces && height ? { height, top: offset } : undefined}>

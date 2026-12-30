@@ -22,6 +22,10 @@ describe('what a pick may not cost', () => {
       .map((f) => relative('.', f).replaceAll('\\', '/')).sort();
     expect(writers).toEqual(Object.keys(ROOT_WRITERS).sort());
   });
+  it('no rule asks the page’s root what it holds: any element that comes or goes then styles the whole page anew (t-17659)', () => {
+    const css = files.filter((f) => f.endsWith('.css')).map(read).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css.match(/(?:html|:root)(?:\[[^\]]*\]|[.:#][\w-]+(?:\([^()]*\))?)*:has\([^{]*/g)).toBeNull();
+  });
   it('the list’s head and the phone’s subtitle ask nothing of their children with :has()', () => {
     const css = files.filter((f) => f.endsWith('.css')).map(read).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(css.match(/\.(?:agent-list-head|phone-subtitle):has\([^{]*/g)).toBeNull();
