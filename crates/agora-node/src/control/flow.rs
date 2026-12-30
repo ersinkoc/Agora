@@ -3799,12 +3799,12 @@ next = "take"
         }
     }
 
-    /// t-15678: a give kept back in a structured agent's queue, its turn already come, when that turn is cancelled, the agent is stopped or
+    /// t-15678: a give kept back in a structured agent's queue, its turn already come, when that turn is cancelled, the agent is stopped, restarted or
     /// its program ends by itself: its card is given back, never claimed with nothing sent.
     #[test]
-    fn a_kept_back_give_is_given_back_when_its_agent_is_cancelled_stopped_or_ends() {
+    fn a_kept_back_give_is_given_back_when_its_agent_is_cancelled_stopped_restarted_or_ends() {
         use crate::supervisor::SupervisorEvent as E;
-        for by in ["cancel", "stop", "end"] {
+        for by in ["cancel", "stop", "end", "restart"] {
             let w = with_agent(&format!("flow-kept-back-{by}"));
             let (n, ctx) = (&w.n, &w.n.ctx);
             let (_, sent) = super::super::actions::submit_to_adapter_inner(
@@ -3821,6 +3821,18 @@ next = "take"
             let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
             n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
             let tag = n.mesh.dispatches().queued_flow_gives()[0].0;
+            if by == "restart" {
+                let (_, typed) = super::super::actions::submit_to_adapter_inner(
+                    ctx,
+                    ctx.sup(),
+                    &w.agent,
+                    "my next message",
+                    Vec::new(),
+                    Vec::new(),
+                    |_| (),
+                );
+                assert_eq!(typed.map_err(|e| e.code), Ok((true, 2)));
+            }
             std::fs::write(n.dir.join("agent-chat").join("go.txt"), "").unwrap();
             let mut rounds = FlowRounds::default();
             let mut tick = || {
@@ -3848,6 +3860,42 @@ next = "take"
                         ..Default::default()
                     });
                     super::super::execute::execute(ctx, &c).unwrap();
+                }
+                // t-17689: the give is held for its turn, the person's message waits behind it.
+                "restart" => {
+                    for first in [true, false] {
+                        let events = ctx.sup().restart_without_exit(&w.agent);
+                        let mut dropped = false;
+                        let mut started = false;
+                        for e in &events {
+                            match e {
+                                E::PromptsDropped { agent, tags } => {
+                                    assert_eq!(agent, &w.agent);
+                                    assert!(!started && !dropped);
+                                    assert!(tags.len() == 2 && tags.contains(&tag));
+                                    dropped = true;
+                                }
+                                E::Started { agent } if agent == &w.agent => started = true,
+                                _ => {}
+                            }
+                            crate::daemon::chat_event(
+                                &ctx.chat,
+                                &n.mesh,
+                                e,
+                                crate::grants::now_ms(),
+                            );
+                        }
+                        assert!(started, "{events:?}");
+                        assert_eq!(dropped, first, "{events:?}");
+                    }
+                    let entries = ctx.chat.snapshot(&w.agent);
+                    assert!(entries.iter().all(|e| !e.queued));
+                    let kept: Vec<_> = entries
+                        .iter()
+                        .filter(|e| e.code == crate::chat::QUEUE_DROPPED && !e.text.is_empty())
+                        .map(|e| e.text.as_str())
+                        .collect();
+                    assert_eq!(kept, ["my next message"]);
                 }
                 _ => {
                     let pids = ctx.sup().running_pids();

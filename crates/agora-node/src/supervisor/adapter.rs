@@ -332,13 +332,7 @@ impl Supervisor {
                         }
                         e.running = false;
                         e.options = SessionOptions::default();
-                        let dropped = e.forget_turns();
-                        if !dropped.is_empty() {
-                            events.push(SupervisorEvent::PromptsDropped {
-                                agent: id.clone(),
-                                tags: dropped,
-                            });
-                        }
+                        e.forget_turns(events);
                         // #902: how its process ended, for the end the node reports if it gives up on it now, and (t-6430) whether it
                         // ended by itself: at most 50 ms under this lock; a held adapter's is what its output's reader heard from the
                         // holder, never a question.
@@ -684,7 +678,7 @@ impl Supervisor {
                 // What the old process reported does not carry over: a mode that skips permissions is checked against what the new
                 // one reports.
                 e.options = SessionOptions::default();
-                e.forget_turns();
+                e.forget_turns(events);
                 e.running = true;
                 e.agent.process_restarted();
                 e.state_reported = false;

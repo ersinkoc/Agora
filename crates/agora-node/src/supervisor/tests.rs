@@ -1,5 +1,23 @@
 use super::*;
 
+impl Supervisor {
+    /// t-17689: exercise the restart without a preceding exit draining the queue.
+    #[allow(clippy::unwrap_used)]
+    pub(crate) fn restart_without_exit(&mut self, agent: &AgentId) -> Vec<SupervisorEvent> {
+        let mut events = Vec::new();
+        // The adapter goes away before answering a cancel that names the waiting messages.
+        let (call, waiting) = self.prepare_cancel_turn(agent, true).unwrap();
+        let generation = call.generation();
+        drop(call);
+        self.restart_adapter(agent, Instant::now(), &mut events);
+        assert!(self.adapters[agent].dropping.is_empty());
+        assert!(self
+            .adapter_turn_cancelled(agent, generation, &waiting)
+            .is_empty());
+        events
+    }
+}
+
 /// A failed assertion must also let the fixture's child finish waiting.
 struct ReleaseFileOnDrop(PathBuf);
 

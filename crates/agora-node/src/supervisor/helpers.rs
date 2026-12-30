@@ -291,7 +291,6 @@ pub(super) fn refuse_skipping(
             });
     }
     e.options = SessionOptions::default();
-    let dropped = e.forget_turns();
     apply_state(
         &mut e.agent,
         &mut e.state_reported,
@@ -299,12 +298,7 @@ pub(super) fn refuse_skipping(
         Origin::Node,
         events,
     );
-    if !dropped.is_empty() {
-        events.push(SupervisorEvent::PromptsDropped {
-            agent: id.clone(),
-            tags: dropped,
-        });
-    }
+    e.forget_turns(events);
     events.push(SupervisorEvent::SkipRefused {
         agent: id.clone(),
         policy,

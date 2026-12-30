@@ -1947,12 +1947,19 @@ impl AdapterEntry {
         }
     }
 
-    /// [`RichState::forget`] for this entry, and the prompt held for its settle (P2-16, [`TURN_SETTLE`]) with it: none of them goes to a
-    /// restarted process. Their tags, for the notice.
-    fn forget_turns(&mut self) -> Vec<u64> {
-        let mut dropped = self.rich.forget();
-        dropped.extend(self.settling.take().map(|(next, _)| next.0.tag));
-        dropped
+    /// Return every waiting prompt, including one held for its settle (P2-16). A restart usually follows an exit that
+    /// already returned them. Without that exit the same notice gives dispatch tasks back to the board (t-17689).
+    fn forget_turns(&mut self, events: &mut Vec<SupervisorEvent>) {
+        // A late cancel has no prompt left to hold in this run.
+        self.dropping.clear();
+        let mut tags = self.rich.forget();
+        tags.extend(self.settling.take().map(|(next, _)| next.0.tag));
+        if !tags.is_empty() {
+            events.push(SupervisorEvent::PromptsDropped {
+                agent: self.agent.id.clone(),
+                tags,
+            });
+        }
     }
 
     /// ADR-0101: the adapter declared `approval_scopes`: its requests' `scopes` are read, and it never answers a single Allow with a

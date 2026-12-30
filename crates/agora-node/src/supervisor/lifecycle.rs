@@ -1920,13 +1920,7 @@ impl Supervisor {
                 &mut events,
             );
             // ADR-0090: the prompts that waited for its turn will never be sent.
-            let dropped = e.forget_turns();
-            if !dropped.is_empty() {
-                events.push(SupervisorEvent::PromptsDropped {
-                    agent: id.clone(),
-                    tags: dropped,
-                });
-            }
+            e.forget_turns(&mut events);
             events.push(SupervisorEvent::Stopped {
                 agent: id.clone(),
                 already_ended,
