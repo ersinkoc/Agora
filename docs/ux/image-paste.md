@@ -217,6 +217,9 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
 - **Drawn again:** the composer's unsent words and waiting images stay, per agent, for the window's connection when it is drawn again:
   the window crossing the phone width, or another agent opened and this one again (t-11898). Another agent's composer starts empty.
   An agent that ended meanwhile shows them too, to read, not to send (t-17828).
+  A message sent before the person left and came back, which did not go, is said above the text box with its words and **Send again**
+  (t-17861): a press puts it back into the box, before what is typed there, and the person sends it. Without a press it is in the box on
+  the next visit. An agent that ended shows the words in full, to read, without the button. Together the two keep at most 6 images; the line under the box names the ones left out.
   Nothing being sent is kept, and an image already uploaded keeps its id for the same agent. The window holds at most 6 images (each at
   most 8 MiB) per agent this way.
 - **When the page goes away** (t-13424). When the tab goes into the background or the page closes, it tries to keep drafts in

@@ -63,6 +63,7 @@ const STORES: Record<string, string> = {
   'components/PolishGallery.tsx:quotaGalleryNames': 'constant',
   'components/draftImages.ts:encoded': 'kept: WeakMap keyed by the waiting image bytes, released with the draft',
   'components/PromptBox.tsx:composerDrafts': 'kept: WeakMap by chat source: sources go with the api',
+  'components/PromptBox.tsx:drawnBoxes': 'kept: WeakMap by chat source, only the box drawn now; a message is said only while composerDrafts keeps it (draftsCleared guard)',
   'components/PromptBox.tsx:keptLines': 'kept: WeakMap by chat source',
   'components/PromptBox.tsx:MARKS': 'constant',
   'components/Quota.tsx:wordsRead': 'a cache keyed by the connection’s access, read again for a new one',

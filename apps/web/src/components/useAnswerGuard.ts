@@ -1,4 +1,4 @@
-import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, createElement, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ATTENTION_DWELL_MS } from '../net/attention';
 import type { ApprovalModel } from '../net/view';
 import { PhoneNoticeMoves } from './phoneNoticeContext';
@@ -63,6 +63,11 @@ export class AnswerHolds {
   readonly snapshot = () => this.version;
   /** Called with a request's id whenever an answer to it settles (went or failed). */
   readonly onSettle = (fn: (id: string) => void) => { this.settles.add(fn); return () => { this.settles.delete(fn); }; };
+  private readonly moves = new Set<() => void>();
+  /** Something outside the lists moved the cards on the screen (a line in the composer under them, t-17861): every guard's dwell starts
+   *  again. What is held or answered stays so. */
+  readonly moved = () => { for (const fn of [...this.moves]) fn(); };
+  readonly onMove = (fn: () => void) => { this.moves.add(fn); return () => { this.moves.delete(fn); }; };
   readonly status = (id: string): AnswerStatus => (this.sent.has(id) ? 'sent' : this.inFlight.has(id) ? 'held' : 'open');
   /** The requests that are listed now. An answer that went is forgotten once its request is not; this runs during render, so it never
    *  notifies (nothing that is drawn can show a request nobody lists). */
@@ -96,6 +101,17 @@ export function AnswerHoldsProvider({ listed, children }: { listed: readonly str
   const [holds] = useState(() => new AnswerHolds());
   holds.list(new Set(listed));
   return createElement(HoldsContext.Provider, { value: holds }, children);
+}
+
+/** Tells the window's guards that the cards moved whenever `what` changes, before the move can be seen or pressed. */
+export function useMovesCards(what: unknown): void {
+  const holds = useContext(HoldsContext);
+  const before = useRef(what);
+  useLayoutEffect(() => {
+    if (before.current === what) return;
+    before.current = what;
+    holds?.moved();
+  }, [what, holds]);
 }
 
 /** Gives everything under it these holds: what a card opens (its Review dialog) holds a request with that card's guard, also outside
@@ -142,6 +158,7 @@ export function useAnswerGuard(listed: readonly string[], layoutOf: (status: (id
   // Bottom-anchored cards can move when a phone notice arrives or leaves, while their request layout key stays the same.
   // Clear readiness synchronously through restart, before a press can reach their newly placed answers.
   useEffect(() => noticeMoves?.subscribe(restart), [noticeMoves, restart]);
+  useEffect(() => holds.onMove(restart), [holds, restart]);
   useEffect(() => {
     const seen = () => { if (document.visibilityState === 'visible') restart(); };
     window.addEventListener('focus', restart);

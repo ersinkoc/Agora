@@ -139,11 +139,14 @@ export function useComposerImages(agentKey: string) {
    *  added after them never takes a key already shown. */
   const restore = useCallback((list: readonly ComposerImage[]) => {
     gen.current++;
-    now.current = list;
+    // t-17861: a message that did not go and what was written later can hold more together than one message takes: the first stay.
+    const out = list.slice(COMPOSER_MAX_IMAGES);
+    now.current = out.length ? list.slice(0, COMPOSER_MAX_IMAGES) : list;
     seq.current = Math.max(seq.current, ...list.map((i) => i.key));
-    setImages(list);
+    setImages(now.current);
     setPending(0);
-  }, [setPending]);
+    if (out.length) { setNote('too-many'); setLeftOut(out.map((i) => ({ name: i.name, reason: 'too-many' as const }))); }
+  }, [setNote, setPending]);
 
   /** Checks and adds images, up to [`COMPOSER_MAX_IMAGES`] in all; a file refused says why and the others are still added. */
   /** `earlier`: files refused before they got here (a desktop drop's file the shell would not hand over), said as the others are. */

@@ -280,6 +280,8 @@
     {"id": "agent.list-session-no-ask", "steps": [{"hash": "#/"}, {"place": "Agents"}], "expect": "[data-agent-row] [data-no-ask=\"session\"]"},
     {"id": "agent.list-use", "steps": [{"hash": "#/"}, {"place": "Agents"}], "expect": "[data-agent-row] [data-agent-use-line]", "wait": 60000},
     {"id": "agent.list-state-ring", "steps": [{"hash": "#/"}, {"place": "Agents"}], "expect": "[data-agent-row] .state-ring[title] .kit-avatar"},
+    {"id": "agent.chat-returned", "steps": [{"returnedMessage": "#/agent/laptop%2Fagent-1"}], "expect": "form [data-returned] [data-returned-again]", "wait": 20000},
+    {"id": "agent.chat-returned-again", "steps": [{"returnedMessage": "#/agent/laptop%2Fagent-1"}, {"click": "form [data-returned-again]"}], "expect": "form:not(:has([data-returned])) [data-send]:not([disabled])", "wait": 20000},
     {"id": "agent.chat-add-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"click": "form [data-composer-more] button"}], "expect": "[role=menu] [aria-label^='Add images']"},
     {"id": "agent.chat-sent-images", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"click": "form [data-composer-more] button"}, {"chooseImage": "[role=menu] [aria-label^='Add images']"}, {"fill": "form textarea", "text": "look"}, {"click": "form [data-send]"}], "expect": "[role=log] [data-chat-image]", "wait": 20000},
     {"id": "agent.chat-image-large", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"click": "form [data-composer-more] button"}, {"chooseImage": "[role=menu] [aria-label^='Add images']"}, {"fill": "form textarea", "text": "look"}, {"click": "form [data-send]"}, {"click": "[role=log] [data-chat-image=picture] button"}], "expect": "[data-image-view] [data-image-save]", "wait": 20000},

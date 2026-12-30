@@ -13,6 +13,8 @@ import { ComposerImagesContext, type ComposerImages } from '../terminal/paneImag
 import { READ_LIMIT_MS } from './composerImages';
 import { PromptBox } from './PromptBox';
 import type { PromptResult } from './chatActions';
+import { ATTENTION_DWELL_MS } from '../net/attention';
+import { AnswerHoldsProvider, useAnswerGuard, type AnswerGuard } from './useAnswerGuard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
@@ -678,6 +680,169 @@ describe("a chat composer's draft across a new draw", () => {
       type('');
       leave();
     }
+  });
+
+  // t-17861: the person is back in the chat when the answer comes.
+  const backWhenItFails = async (result: PromptResult, typed = '', first: string[] = [], then: string[] = [], next = vi.fn(async () => ({ ok: true }))) => {
+    source = { connect(on) { on([], true); return { close() {} }; } };
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    if (first.length) await pick(...first.map(gif));
+    type('fix it');
+    await press();
+    await until(() => prompt.mock.calls.length > 0);
+    leave();
+    show(target, next);
+    await settle();
+    if (then.length) await pick(...then.map(gif));
+    if (typed) type(typed);
+    await act(async () => { answer(result); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    return { prompt, next };
+  };
+  const said = () => host.querySelector('[data-returned]');
+  const again2 = () => act(() => host.querySelector<HTMLButtonElement>('[data-returned-again]')?.click());
+
+  it('says a message that did not go in the chat open again, leaves what is typed alone, and puts it back before it on a press', async () => {
+    await backWhenItFails({ ok: false, code: 'adapter.agent_exited' }, 'something else');
+    expect(said()?.textContent).toContain('The agent stopped, so it did not get this.');
+    expect(said()?.textContent).toContain('fix it');
+    expect(box().value).toBe('something else');
+    again2();
+    expect(box().value).toBe('fix it\n\nsomething else');
+    expect(said()).toBeNull();
+    // Taken back once: the next visit has the box as it was, not the message twice.
+    leave();
+    show(machine().target, vi.fn());
+    await settle();
+    expect(box().value).toBe('fix it\n\nsomething else');
+  });
+
+  it('says it also when the agent ended and the box is empty, with the words to read and nothing to press', async () => {
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    type('fix it\nand the test');
+    await press();
+    leave();
+    show(target, vi.fn(), agent({ closed: true }));
+    await settle();
+    await act(async () => { answer({ ok: false, code: 'agent.exited' }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(said()?.textContent).toContain('fix it\nand the test');
+    expect(host.querySelector('[data-returned-again]')).toBeNull();
+    expect(host.querySelector('textarea')).toBeNull();
+  });
+
+  // agent-36: the box hides the copy among the chats left, so a reload while the line shows has to store both.
+  it.each([['something else', 'fix it\n\nsomething else'], ['', 'fix it']])('keeps it over a reload while the line shows, with "%s" in the box', async (typed, both) => {
+    for (const store of [() => { expect(saveReloadDrafts()).toBeUndefined(); }, () => { window.dispatchEvent(new Event('pagehide')); }]) {
+      clearReloadDrafts();
+      await backWhenItFails({ ok: false, code: 'agent.exited' }, typed, ['a.gif']);
+      expect(said()).not.toBeNull();
+      store();
+      const kept = JSON.parse(sessionStorage.getItem('agora.reloadDrafts.v1') ?? '{}') as Record<string, { text?: string; images?: unknown[] }>;
+      expect(kept['prompt:n1/agent-4']?.text).toBe(both);
+      expect(kept['prompt:n1/agent-4']?.images).toHaveLength(1);
+      window.dispatchEvent(new Event('pageshow'));
+      leave();
+    }
+    clearReloadDrafts();
+  });
+
+  it('shows every message that failed, also on an agent that ended', async () => {
+    const { target } = machine();
+    const one = answering(), two = answering();
+    show(target, one.prompt);
+    type('first');
+    await press();
+    leave();
+    show(target, two.prompt);
+    type('second');
+    await press();
+    leave();
+    show(target, vi.fn(), agent({ closed: true }));
+    await settle();
+    for (const { answer } of [one, two]) await act(async () => { answer({ ok: false, code: 'agent.exited' }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    for (const words of ['first', 'second']) expect(said()?.textContent).toContain(words);
+  });
+
+  it('forgets the copy among the chats left once the message is back in the box', async () => {
+    clearReloadDrafts();
+    await backWhenItFails({ ok: false, code: 'agent.exited' });
+    again2();
+    type('');
+    // Drawn without a way to send (a viewer now): the box is no longer registered, so only a copy left behind would be stored.
+    act(() => root.render(<PromptBox agent={agent()} source={source} />));
+    window.dispatchEvent(new Event('pagehide'));
+    expect(sessionStorage.getItem('agora.reloadDrafts.v1') ?? '').not.toContain('fix it');
+    window.dispatchEvent(new Event('pageshow'));
+    clearReloadDrafts();
+  });
+
+  it('sends an unanswered one again under its own key, so the agent gets it once', async () => {
+    const { prompt, next } = await backWhenItFails({ ok: false, unanswered: true });
+    expect(said()?.textContent).toContain('No answer came back');
+    again2();
+    expect(box().value).toBe('fix it');
+    await press();
+    expect((next.mock.calls as unknown[][])[0]?.[3]).toBe((prompt.mock.calls as unknown[][])[0]?.[3]);
+  });
+
+  // The leader's condition: the request pinned above the composer moves with the line, so its Allow waits again, both ways.
+  it('starts the short wait of a request above the composer again when the line comes and when it goes, and keeps the focus in the box', async () => {
+    let guard = undefined as unknown as AnswerGuard;
+    function Request() { guard = useAnswerGuard(['r1'], () => 'same request'); return <button type="button">Allow</button>; }
+    const { prompt, answer } = answering();
+    // The guard is the window's (Console, the phone's page): it stays while the person goes to another page and back.
+    const page = (open: boolean, send: typeof prompt) => act(() => root.render(<AnswerHoldsProvider listed={['r1']}><Request />
+      <ComposerImagesContext.Provider value={() => undefined}>{open && <PromptBox agent={agent()} source={source} send={send} />}</ComposerImagesContext.Provider></AnswerHoldsProvider>));
+    page(true, prompt);
+    type('fix it');
+    await press();
+    page(false, prompt);
+    page(true, vi.fn());
+    type('something else');
+    box().focus();
+    const waited = () => act(async () => { await new Promise((r) => setTimeout(r, ATTENTION_DWELL_MS + 50)); });
+    const allow = vi.fn();
+    await waited();
+    expect(guard.canAnswer('r1')).toBe(true);
+    await act(async () => { answer({ ok: false, code: 'agent.exited' }); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect(said()).not.toBeNull();
+    expect(document.activeElement).toBe(box());
+    act(() => guard.answer('r1', allow));
+    expect(allow).not.toHaveBeenCalled();
+    await waited();
+    expect(guard.canAnswer('r1')).toBe(true);
+    again2();
+    expect(said()).toBeNull();
+    expect(document.activeElement).toBe(box());
+    act(() => guard.answer('r1', allow));
+    expect(allow).not.toHaveBeenCalled();
+    await waited();
+    act(() => guard.answer('r1', allow));
+    expect(allow).toHaveBeenCalledTimes(1);
+  });
+
+  it('negative control: a message that went says nothing', async () => {
+    await backWhenItFails({ ok: true }, 'something else');
+    expect(said()).toBeNull();
+    expect(box().value).toBe('something else');
+  });
+
+  it('holds no more pictures than one message takes when both had some, and says which stayed out', async () => {
+    await backWhenItFails({ ok: false, code: 'agent.exited' }, 'and these', ['a.gif', 'b.gif', 'c.gif', 'd.gif'], ['e.gif', 'f.gif', 'g.gif', 'h.gif']);
+    expect(thumbs()).toBe(4);
+    again2();
+    expect(thumbs()).toBe(6);
+    expect(note()).toContain('g.gif, h.gif');
+    expect(note()).toContain('Up to 6 images per message.');
+  });
+
+  it('does not take a failed message as said already when a later word only begins with it', async () => {
+    await backWhenItFails({ ok: false, code: 'agent.exited' }, 'fix item three');
+    again2();
+    expect(box().value).toBe('fix it\n\nfix item three');
   });
 
   // t-17828 (agent-305): the copy kept for the visit is gone once the box took it, so its older form never comes back under the new words.
