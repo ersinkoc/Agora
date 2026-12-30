@@ -993,6 +993,8 @@ pub fn notice_text(e: &ChatEntry, t: Text<'_>) -> String {
                 ("detail", p("detail")),
             ],
         ),
+        // t-17598: a message of the agent's was longer than the bridge reads.
+        "adapter.line_too_long" => t(key!("tui-notice-line_too_long"), &[]),
         "adapter.output_dropped" => t(key!("tui-notice-output_dropped"), &[("bytes", p("bytes"))]),
         // ADR-0110 decision 6: the prompt before it was not confirmed by the agent in time.
         "adapter.no_answer" => t(

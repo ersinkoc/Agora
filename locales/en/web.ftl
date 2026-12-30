@@ -1030,6 +1030,7 @@ notice-adapter-no_answer = The agent did not confirm it got this request within 
 notice-adapter-prompt_unsure = Agora restarted while this prompt was being sent. It is not certain that the agent got it, so it was not sent again.
 notice-adapter-queue_dropped = { $count } waiting prompts were not sent: the turn was cancelled with the queue dropped, the agent ended, or a prompt could not be sent.
 notice-adapter-queue_dropped-one = A waiting prompt was not sent: the turn was cancelled with the queue dropped, the agent ended, or the prompt could not be sent.
+notice-adapter-line_too_long = One message from the agent was too large for Agora to read, so it is missing here. If it asked for permission, it was refused.
 notice-adapter-output_dropped = The agent kept running while Agora was restarting. { $bytes } bytes of what it said in that time were lost, so part of the conversation from that time may be missing.
 notice-agent-transcript_unavailable = { $reason ->
     [gone] This agent's conversation file is gone, so its chat stops here. The terminal still shows everything.

@@ -916,3 +916,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `front_door::agora_down_right_after_the_hubs_supervisor_died_lets_the_next_start_take_its_address` failed at its first start: the port
   `free_port()` had just let go was in use. Alone the file is green (39/0). What took the port was not caught. A mend chooses another port and
   starts again only when that very message comes at the first start, never for the start the test is about.
+- **A silent agent is not told after a tool step whose end was too long** (t-17598, read in the code, 2026-12-30). An ACP agent's line above the
+  limit is dropped, also when it ends a tool step. The step then counts as running until the turn ends, and `adapter.agent_silent` is said
+  only while no tool runs, so it is not said in the rest of that turn. The next turn is as before. Mend: read the step's id out of the line's
+  start, as is done for a request's id, and end that step.

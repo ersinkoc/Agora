@@ -41,6 +41,7 @@ use crate::perm::{self, Category};
 mod agent;
 mod ask;
 mod fit;
+mod long;
 mod node;
 mod redact;
 
@@ -131,7 +132,10 @@ enum Ev {
 enum Input {
     Line(Box<[u8]>),
     Gone,
+    /// A line went over [`MAX_LINE`]: said at once, since it may never end. The node's input ends here.
     TooLong,
+    /// The agent's line that was too long was read to its end and dropped; its input goes on behind it.
+    Dropped(long::Long),
 }
 
 enum Waiting {
@@ -194,7 +198,8 @@ fn decision_scope(params: &Value) -> Option<bool> {
     }
 }
 
-fn lines<R: Read + Send + 'static>(r: R, wrap: fn(Input) -> Ev, tx: SyncSender<Ev>) {
+/// Reads `r` line by line. `skips`: a line that is too long is dropped and the next one read; otherwise it ends the input.
+fn lines<R: Read + Send + 'static>(r: R, wrap: fn(Input) -> Ev, skips: bool, tx: SyncSender<Ev>) {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(r);
         let end = loop {
@@ -211,7 +216,20 @@ fn lines<R: Read + Send + 'static>(r: R, wrap: fn(Input) -> Ev, tx: SyncSender<E
                 line.pop();
             }
             if line.len() > MAX_LINE {
-                break Input::TooLong;
+                if !skips {
+                    break Input::TooLong;
+                }
+                if tx.send(wrap(Input::TooLong)).is_err() {
+                    return;
+                }
+                let (long, end) = long::skip(&mut reader, line);
+                if tx.send(wrap(Input::Dropped(long))).is_err() {
+                    return;
+                }
+                if end {
+                    break Input::Gone;
+                }
+                continue;
             }
             if tx.send(wrap(Input::Line(line.into_boxed_slice()))).is_err() {
                 return;
@@ -1610,8 +1628,8 @@ where
         }
     };
     let (tx, rx) = sync_channel(INPUT_QUEUE);
-    lines(input, Ev::Node, tx.clone());
-    lines(stdout, Ev::Agent, tx.clone());
+    lines(input, Ev::Node, false, tx.clone());
+    lines(stdout, Ev::Agent, true, tx.clone());
     let mut b = Bridge {
         out: output,
         agent: Box::new(AgentWriter::start(stdin, tx)),
@@ -1664,9 +1682,19 @@ where
                     }
                 }
                 Ok(Ev::Node(Input::Gone)) => return Ok(None),
-                Ok(Ev::Node(Input::TooLong)) => return Err(io::ErrorKind::InvalidData.into()),
+                Ok(Ev::Node(Input::TooLong | Input::Dropped(_))) => {
+                    return Err(io::ErrorKind::InvalidData.into())
+                }
                 Ok(Ev::Agent(Input::Gone)) => break None,
-                Ok(Ev::Agent(Input::TooLong)) => break Some(io::ErrorKind::InvalidData),
+                // Nothing is lost yet by ending an agent that cannot even begin.
+                Ok(Ev::Agent(Input::TooLong)) if !b.initialized => {
+                    break Some(io::ErrorKind::InvalidData)
+                }
+                Ok(Ev::Agent(Input::TooLong)) => b.silence.broken(Instant::now()),
+                Ok(Ev::Agent(Input::Dropped(long))) => {
+                    b.silence.broken(Instant::now());
+                    b.too_long(long)?;
+                }
                 Ok(Ev::Written(token, ok)) => b.written(token, ok)?,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ok(None),

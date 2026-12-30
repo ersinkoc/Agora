@@ -195,11 +195,18 @@ towards the node, so chat items, approvals, state and cancel work as for any L3 
 in `<dir>` instead of the bridge's own working folder (the worktree); the node passes it only for an ACP registry kind that starts
 through a package runner (#1150, agent-manifest.md), and the agent still gets the worktree as the session's `cwd`.
 
-Each input accepts lines up to 4 MiB, excluding the line feed. The two readers share an eight-entry queue of raw lines and
-wait for space when it fills. The bridge parses lines as it dispatches them, preserving each sender's order. Malformed JSON
-and invalid UTF-8 within the limit are ignored. A line over the limit closes that input as soon as the extra byte is detected.
-On the agent side the bridge stops the agent and uses the existing `adapter.agent_exited` reason with the current stage.
-On the node side the bridge stops the agent and exits with an invalid-input error, which the host sees as an adapter exit.
+Each input accepts lines up to 4 MiB, excluding the line feed. The two readers share an eight-entry queue of raw lines and wait
+for space when it fills. The bridge parses lines as it dispatches them, preserving each sender's order. Malformed JSON and
+invalid UTF-8 within the limit are ignored. Once the agent has answered `initialize`, a longer line of the agent's costs that
+message only (t-17598): the bridge reads it to its end and keeps nothing of it but its length, its `method` and its `id`,
+wherever they stand in it. The conversation gets the notice `adapter.line_too_long` at that place, and the next line is read as
+usual. A permission request in such a line is answered `cancelled`, any other request of the agent's with a JSON-RPC error (one
+whose `id` is longer than 256 bytes gets no answer), and an answer the bridge waits for counts as failed (`-32603`,
+`line_too_long`), so nobody waits for ever. A line that does not begin and end as a JSON object is ignored, with a `log` line;
+whether all of it is valid JSON is not checked. A tool step whose end was in such a line stays open until its turn ends. Before
+`initialize` is answered a line over the limit ends the agent at once, with the `adapter.agent_exited` reason and the stage. A line
+over the limit from the node closes that input as soon as the extra byte is detected: the bridge stops the agent and exits with
+an invalid-input error, which the host sees as an adapter exit.
 
 The bridge writes to the agent on a separate thread so it can continue dispatching updates while the agent reads a
 command. The writer holds up to 64 queued commands, and at most 8 MiB of queued bytes (one line is always accepted into an empty
@@ -362,7 +369,7 @@ The bridge never writes text for people. When something went wrong it gives a st
 | `adapter.agent_silent` | `stderr_tail` | The agent has sent nothing for 30 s during a turn, no tool of its runs, nobody is asked anything, and it wrote at least two lines to stderr in that time that name an error (`ERROR`, `FATAL`, or an HTTP status of 400 or more). An agent that keeps trying a service it cannot reach does this. At most once a turn; the turn and the state go on | a `chat/append` notice |
 | `adapter.agent_exited` | `stage` (`initialize`, `session`, `turn`, `idle`, `start`, `option`), `exit_code` (when it exited with one), `stderr_tail` | The agent's output ended. Every request the node still waits for (`initialize`, `session/start`, `session/set_option`) is answered with a JSON-RPC error whose `data` is `{code, params}` with the stage of that request. A `log` line (`LOG_LEVEL_ERROR`) and a `chat/append` notice carry the agent's stage, including `session` after successful initialization and before the first session opens. If the agent dies before opening a session, the bridge waits up to 2 s for a late request and answers it with the exit reason, using `initialize` or `session` for the corresponding request. Then the bridge exits | error `data` (`HostError::reason` on the node side), notice and `log` |
 | `adapter.agent_refused` | `stage` (`initialize`, `session`); the notice also `rpc_code` and `detail` (the agent's error message, scrubbed and cut like a stderr tail; `rpc_code` `0` and `detail` `session_id_too_long` when the agent's session id is over 1024 bytes) | The agent answered its own `initialize` or `session/new` (`session/load`) with an error (opencode 2.x: -32603 `ServiceUnavailableError` without `opencode service`) | error `data` of the node's request (`stage` only) and a `chat/append` notice |
-| `adapter.line_too_long` | `method`, `bytes` | A `chat/append` item could not be cut to fit the 4 MiB line limit (not reached while session ids are within their 1024-byte limit) and was dropped | a `log` line (`WARN`) |
+| `adapter.line_too_long` | `method`, `bytes` | A `chat/append` item could not be cut to fit the 4 MiB line limit (not reached while session ids are within their 1024-byte limit) and was dropped. Or (`method` `session/update`, `session/request_permission`, `other`, or empty for an answer) a line of the agent's was longer than the bridge reads and was left out | a `log` line (`WARN`); for the agent's line also a `chat/append` notice, unless `method` is `other` |
 | `adapter.option_refused` | `id` | The id was not one the agent offered, or the agent answered `session/set_mode` / `session/set_model` / `session/set_config_option` with an error | error `data` of `session/set_option` and `session/set_config` |
 | `adapter.restarting` | `attempt` | #902: the adapter ended on its own and the node starts it again (`attempt` of the restart budget); the node's own notice, an adapter does not send it | a `CHAT_KIND_NOTICE` entry |
 | `adapter.gave_up` | `restarts`, `exit_code` (only when known) | #902: the adapter ended on its own once more after its restart budget was spent (or could not be started again), so the node gave up on it; `restarts` is how often it was started again, `exit_code` the value of the `AgentExited` it recorded, left out when the node could not read how the last process ended (that `AgentExited` then carries 1). The node's own notice | a `CHAT_KIND_NOTICE` entry |

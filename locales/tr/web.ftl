@@ -961,6 +961,7 @@ notice-adapter-no_answer = Ajan bu isteği { $waited_ms } ms içinde aldığın�
 notice-adapter-prompt_unsure = Bu istem gönderilirken Agora yeniden başladı. Ajana ulaştığı kesin değil, bu yüzden yeniden gönderilmedi.
 notice-adapter-queue_dropped = Bekleyen { $count } istem gönderilmedi: sıra, kuyruk boşaltılarak iptal edildi, ajan sona erdi ya da bir istem gönderilemedi.
 notice-adapter-queue_dropped-one = Bekleyen bir istem gönderilmedi: sıra kuyruk atılarak iptal edildi, ajan sona erdi ya da istem gönderilemedi.
+notice-adapter-line_too_long = Ajanın bir mesajı Agora'nın okuyamayacağı kadar büyüktü, bu yüzden burada yok. İzin istediyse reddedildi.
 notice-adapter-output_dropped = Agora yeniden başlarken ajan çalışmaya devam etti. O sırada söylediklerinin { $bytes } baytı kaybedildi; bu yüzden konuşmanın o zamana ait bir kısmı eksik olabilir.
 notice-agent-transcript_unavailable = { $reason ->
     [gone] Bu ajanın konuşma dosyası artık yok, bu yüzden sohbeti burada duruyor. Terminal hâlâ her şeyi gösteriyor.

@@ -230,7 +230,7 @@ fn a_replacement_diff_preserves_line_endings_and_missing_final_newlines() {
 fn a_line_that_is_not_utf8_is_noise_not_the_end_of_the_agent() {
     let (tx, rx) = sync_channel(INPUT_QUEUE);
     let data = b"\xff\xfe noise\n{\"text\":\"\xff\"}\n{\"id\":1}\r\n{\"id\":2}".to_vec();
-    lines(std::io::Cursor::new(data), Ev::Agent, tx);
+    lines(std::io::Cursor::new(data), Ev::Agent, true, tx);
     let mut ids = Vec::new();
     loop {
         match rx.recv_timeout(Duration::from_secs(10)) {
@@ -254,7 +254,7 @@ fn the_bridge_accepts_a_full_line_and_refuses_the_next_line_before_its_newline()
     data.resize(MAX_LINE, b' ');
     data.push(b'\n');
     data.resize(data.len() + MAX_LINE + 1, b' ');
-    lines(std::io::Cursor::new(data), Ev::Node, tx);
+    lines(std::io::Cursor::new(data), Ev::Node, false, tx);
     let wait = Duration::from_secs(10);
     let Ok(Ev::Node(Input::Line(line))) = rx.recv_timeout(wait) else {
         panic!("the full line should be accepted");
@@ -316,7 +316,7 @@ fn a_burst_larger_than_the_queue_is_delivered_in_order() {
     for id in 0..count {
         assert!(writeln!(data, "{}", json!({"id": id})).is_ok());
     }
-    lines(std::io::Cursor::new(data), Ev::Agent, tx);
+    lines(std::io::Cursor::new(data), Ev::Agent, true, tx);
     let wait = Duration::from_secs(10);
     for id in 0..count {
         let Ok(Ev::Agent(Input::Line(line))) = rx.recv_timeout(wait) else {

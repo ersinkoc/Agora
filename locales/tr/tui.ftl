@@ -130,6 +130,7 @@ tui-notice-agent_exited = (ajan durdu, adım { $stage }, çıkış kodu { $exit_
 tui-notice-agent_refused = (ajan başlamayı reddetti, adım { $stage }, hata { $rpc_code }: { $detail })
 tui-notice-no_answer = (ajan bu isteği { $waited_ms } ms içinde aldığını onaylamadı; hâlâ üzerinde çalışıyor olabilir)
 tui-notice-prompt_unsure = (bu istem gönderilirken Agora yeniden başladı; ajana ulaştığı kesin değil, bu yüzden yeniden gönderilmedi)
+tui-notice-line_too_long = (ajanın bir mesajı Agora'nın okuyamayacağı kadar büyüktü, bu yüzden burada yok; izin istediyse reddedildi)
 tui-notice-output_dropped = (Agora yeniden başlarken ajan çalışmaya devam etti; çıktısının { $bytes } baytı kayboldu)
 tui-notice-restarting = (ajan beklenmedik şekilde durdu; Agora onu yeniden başlatıyor, deneme { $attempt })
 tui-notice-resumed = (devam ettirildi: konuşma burada sürüyor)

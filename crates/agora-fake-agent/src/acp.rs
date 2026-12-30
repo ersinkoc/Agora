@@ -4,6 +4,8 @@
 //! - `image-check`: with AGORA_FAKE_ACP_IMAGE, advertise image input and confirm the test GIF reached the agent.
 //! - A prompt of image blocks only, no text block (ADR-0199 Amendment B): with AGORA_FAKE_ACP_IMAGE, says `images-only:N`, N the
 //!   number of blocks, and finishes.
+//! - `long`, `long-ask`, `long-tool`, `long-end` (t-17598): one message of 5 MiB, longer than a line the bridge reads: a part of the
+//!   reply, a question (its answer is said), the end of a tool step, or the answer that ends the turn.
 //! - `ask`: sends `session/request_permission`, waits for the client's answer, says `allowed` or `denied`, and finishes the turn.
 //! - `ask-kinds K1,K2,...` (ADR-0101): asks with one option per kind (id = the kind as written, so `allow_always2` is a second
 //!   `allow_always`; name `Name of K`), says `selected:<optionId>` or `cancelled`, and finishes.
@@ -713,6 +715,52 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                             &session,
                             json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "counted"}}),
                         )?;
+                    }
+                    "long" | "long-ask" | "long-tool" | "long-end" => {
+                        let say = |text: &str| json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}});
+                        let long = "long ".repeat(1024 * 1024);
+                        update(out, &session, say("before"))?;
+                        match text.as_str() {
+                            "long" => update(out, &session, say(&long))?,
+                            "long-tool" => {
+                                for (kind, status, output) in [
+                                    ("tool_call", "in_progress", ""),
+                                    ("tool_call_update", "completed", long.as_str()),
+                                ] {
+                                    update(
+                                        out,
+                                        &session,
+                                        json!({"sessionUpdate": kind, "toolCallId": "t8", "title": "read a log",
+                                               "status": status, "rawOutput": output}),
+                                    )?;
+                                }
+                            }
+                            "long-ask" => {
+                                send(
+                                    out,
+                                    &json!({"jsonrpc": "2.0", "id": "long-1", "method": "session/request_permission", "params": {
+                                        "sessionId": session,
+                                        "toolCall": {"toolCallId": "t9", "title": "write", "rawInput": {"text": long}},
+                                        "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}]}}),
+                                )?;
+                                for l in lines.by_ref() {
+                                    let m: Value = serde_json::from_str(&l?).unwrap_or_default();
+                                    if m["id"] == "long-1" {
+                                        update(
+                                            out,
+                                            &session,
+                                            say(&m["result"]["outcome"].to_string()),
+                                        )?;
+                                        break;
+                                    }
+                                }
+                            }
+                            _ => {
+                                reply(out, json!({"stopReason": stop, "_meta": long}))?;
+                                continue;
+                            }
+                        }
+                        update(out, &session, say("after"))?;
                     }
                     "ask" => {
                         send(

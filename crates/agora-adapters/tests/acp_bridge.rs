@@ -589,6 +589,61 @@ fn an_oversized_agent_line_ends_initialize_with_the_agent_exit_reason() {
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 }
 
+/// t-17598: a message of the agent's longer than a line the bridge reads costs that message, never the session. The conversation says so
+/// at its place, an agent that asked something in it is told no, and an answer in it ends its turn as failed.
+#[test]
+fn an_oversized_agent_line_is_left_out_and_the_session_goes_on() {
+    let mut n = started();
+    // What the conversation shows of one turn: the words, and a notice as its code.
+    let said = |n: &Node, from: usize| -> Vec<String> {
+        chats(n)[from..]
+            .iter()
+            .filter_map(|p| p["text"]["text"].as_str().or(p["notice"]["code"].as_str()))
+            .map(str::to_string)
+            .collect()
+    };
+    let notice = "adapter.line_too_long";
+    assert_eq!(turn_end(&mut n, "long"), "");
+    assert_eq!(said(&n, 0), ["before", notice, "after"]);
+    let log = logs(&n);
+    let long = log
+        .iter()
+        .find(|l| l["code"] == notice)
+        .expect("a log line");
+    assert_eq!(long["params"]["method"], "session/update");
+    let bytes: u64 = long["params"]["bytes"].as_str().unwrap().parse().unwrap();
+    assert!(bytes > 5 * 1024 * 1024, "{bytes}");
+
+    let from = chats(&n).len();
+    assert_eq!(turn_end(&mut n, "long-ask"), "");
+    let refused = json!({"outcome": "cancelled"}).to_string();
+    assert_eq!(
+        said(&n, from).concat(),
+        format!("before{notice}{refused}after")
+    );
+    assert!(!n
+        .messages()
+        .iter()
+        .any(|m| m["method"] == "approval/request"));
+
+    // A tool step whose end was too long: the step was said, its end is the notice, and the turn ends as any other.
+    let from = chats(&n).len();
+    assert_eq!(turn_end(&mut n, "long-tool"), "");
+    assert_eq!(said(&n, from), ["before", notice, "after"]);
+    let steps = chats(&n)[from..]
+        .iter()
+        .filter(|p| p.get("toolCall").is_some())
+        .count();
+    assert_eq!(steps, 1);
+
+    let from = chats(&n).len();
+    assert_eq!(turn_end(&mut n, "long-end"), "adapter.turn_failed");
+    assert_eq!(said(&n, from), ["before", notice, "adapter.turn_failed"]);
+
+    // And the next one is an ordinary turn.
+    assert_eq!(turn_end(&mut n, "hello"), "");
+}
+
 #[test]
 fn an_oversized_node_line_ends_the_bridge_while_input_is_open() {
     let mut n = Node::start();

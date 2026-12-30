@@ -132,6 +132,7 @@ tui-notice-agent_exited = (the agent stopped, step { $stage }, exit code { $exit
 tui-notice-agent_refused = (the agent refused to start, step { $stage }, error { $rpc_code }: { $detail })
 tui-notice-no_answer = (the agent did not confirm it got this request within { $waited_ms } ms; it may still be working on it)
 tui-notice-prompt_unsure = (Agora restarted while this prompt was being sent; it is not certain that the agent got it, so it was not sent again)
+tui-notice-line_too_long = (one message from the agent was too large for Agora to read, so it is missing here; if it asked for permission, it was refused)
 tui-notice-output_dropped = (the agent kept running while Agora restarted; { $bytes } bytes of its output were lost)
 tui-notice-restarting = (the agent stopped unexpectedly; Agora is starting it again, attempt { $attempt })
 tui-notice-resumed = (resumed: the conversation goes on here)
