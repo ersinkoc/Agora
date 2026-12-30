@@ -514,7 +514,8 @@ behind on the team or the flow, no answer), the agent of the slot asked least of
 only through that give (S3b-3: the machine's claim with the lost reference, or an agent's own, is refused `flow.not_enabled`, and
 automatic pickup leaves it out, t-6451), so the runner gives it again. The same holds, on a machine's own board too, for a card the flow gave that is open again (given back, returned, taken back, its agent ended),
 whatever step the run stands at, until the run's next pass moves it (t-15921, t-17708), or until the check that is out for the card is
-answered. Free to claim stay: a card a run waits for without having given it, any card of a stopped or paused flow, and one the run
+answered; the owner who wants to give it to somebody else in that time uses Stop for this task first. Free to claim stay: a card
+a run waits for without having given it, any card of a stopped or paused flow, and one the run
 lets lie because an open card is no new word there: work already sent back once that is open again while its reviewer has the review, or
 that the person returned at a `wait` for a give-back with a time. The note of the edge that led to the give (and the check's tail, where
 that edge keeps it) comes back in the hub's answer to the machine's claim, for every give (t-10570, as a reopened card's did since
