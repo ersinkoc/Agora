@@ -162,7 +162,7 @@ export class XtermRenderer implements TerminalRenderer {
   private pluginScreen?: Element;
   private pluginUnderline?: HTMLSpanElement;
 
-  constructor(plugins?: PluginLinkHost) {
+  constructor(plugins?: PluginLinkHost, private readonly cellChanged?: () => void) {
     const prefs = terminalPrefs();
     this.copyOnSelect = prefs.copyOnSelect;
     this.gpu = prefs.gpu;
@@ -580,11 +580,18 @@ export class XtermRenderer implements TerminalRenderer {
     if (this.gl) return;
     try {
       const gl = new WebglAddon();
-      gl.onContextLoss(() => { gl.dispose(); if (this.gl === gl) this.gl = undefined; keepWidthsMeasured(this.term); });
+      gl.onContextLoss(() => { if (this.gl === gl) this.dropGpu(); });
       this.term.loadAddon(gl);
       this.gl = gl;
       this.checkGpu();
     } catch { this.gl = undefined; keepWidthsMeasured(this.term); }
+  }
+
+  // The page can use a different cell in exactly the same box. Neither fallback changes the user's preferences.
+  private dropGpu() {
+    if (this.listeners.signal.aborted) return;
+    this.useGpu(false);
+    this.cellChanged?.();
   }
 
   // A graphics-card canvas that is not as many device pixels wide as the page shows it (a browser or a driver that does not scale
@@ -596,7 +603,7 @@ export class XtermRenderer implements TerminalRenderer {
       const canvas = this.gl && this.term.element?.querySelector<HTMLCanvasElement>('.xterm-screen canvas:not(.xterm-link-layer)');
       if (!canvas) return;
       const want = canvas.getBoundingClientRect().width * window.devicePixelRatio;
-      if (want > 0 && canvas.width < want * 0.9) this.useGpu(false);
+      if (want > 0 && canvas.width < want * 0.9) this.dropGpu();
     }, 250);
   }
 

@@ -181,7 +181,13 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
         setPluginNote(failure ? t(`plugin-link-${failure}`) : undefined);
       },
     } : undefined;
-    const r: TerminalRenderer = new XtermRenderer(pluginMount);
+    // A renderer change or a new display scale can change the cell without resizing the pane.
+    let fitFrame: number | undefined;
+    const fitNextFrame = () => {
+      if (fitFrame !== undefined) return;
+      fitFrame = requestAnimationFrame(() => { fitFrame = undefined; sizing.viewportChanged(); });
+    };
+    const r: TerminalRenderer = new XtermRenderer(pluginMount, fitNextFrame);
     renderer.current = r;
     r.onPasteConfirm((text, decide) => {
       if (renderer.current !== r || sourceNow.current !== source || touchNow.current !== touch || pendingPaste.current) { decide(false); return; }
@@ -314,22 +320,33 @@ export function TerminalView({ source, label, dropMachine, agent, places, away, 
       live.sendInput(inputBytes(d));
     });
     sizing.viewportChanged();
-    const observer = new ResizeObserver(() => sizing.viewportChanged());
+    const observer = new ResizeObserver(() => { if (fitFrame === undefined) sizing.viewportChanged(); });
     observer.observe(el);
     const onSize = () => { r.setFontSize(terminalSize()); sizing.viewportChanged(); };
     window.addEventListener('agora-terminal-size', onSize);
     // A theme can change the terminal's font: the renderer has repainted by now (it listens first), so measure again.
     window.addEventListener('agora-theme', onSize);
-    let prefsRaf: number | undefined;
-    const onPrefs = () => {
-      r.setPrefs(terminalPrefs());
-      if (prefsRaf !== undefined) cancelAnimationFrame(prefsRaf);
-      prefsRaf = requestAnimationFrame(() => { prefsRaf = undefined; sizing.viewportChanged(); });
+    // Watch the current resolution again after every move. Some browsers only send a window resize.
+    let scale = window.devicePixelRatio;
+    const resolution = () => window.matchMedia?.(`(resolution: ${scale}dppx)`);
+    let screen = resolution();
+    const onScale = () => {
+      if (scale === window.devicePixelRatio) return;
+      scale = window.devicePixelRatio;
+      screen?.removeEventListener('change', onScale);
+      screen = resolution();
+      screen?.addEventListener('change', onScale);
+      fitNextFrame();
     };
+    screen?.addEventListener('change', onScale);
+    window.addEventListener('resize', onScale);
+    const onPrefs = () => { r.setPrefs(terminalPrefs()); fitNextFrame(); };
     window.addEventListener('agora-terminal-prefs', onPrefs);
     return () => {
       window.removeEventListener('agora-terminal-prefs', onPrefs);
-      if (prefsRaf !== undefined) cancelAnimationFrame(prefsRaf);
+      screen?.removeEventListener('change', onScale);
+      window.removeEventListener('resize', onScale);
+      if (fitFrame !== undefined) cancelAnimationFrame(fitFrame);
       window.clearTimeout(bell.current);
       window.clearTimeout(gapTimer);
       setGapNote(false);
