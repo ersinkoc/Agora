@@ -1,0 +1,1 @@
+- Hiding the side panel and typing in a terminal right after no longer moves the keyboard to the panel's icon in the middle of a word.

@@ -104,7 +104,15 @@ export function Inspector({ figuresOf, fleet = [], machines, now = Date.now(), a
   const panel = useRef<HTMLElement>(null);
   const focusPanel = useRef(false);
   // In the tab form the tab unmounts with the panel: focus goes to its icon on the rail once that is drawn.
-  const close = () => { onOpenChange(false); setTimeout(() => document.getElementById(`rail-${active}`)?.focus(), 0); };
+  // The timer can run late: a person who went on to a terminal or a field meanwhile keeps the focus there.
+  const close = () => {
+    const from = document.activeElement;
+    onOpenChange(false);
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body || at === from) document.getElementById(`rail-${active}`)?.focus();
+    }, 0);
+  };
   // From the quiet column (or folded on Home) a subject asks for the tabs: it opens that subject, never folds the column.
   const press = (id: RailTab) => { if (open && !quiet && id === active) close(); else { focusPanel.current = true; onTab(id); onOpenChange(true); onTabsAsked?.(); } };
   useEffect(() => { if (open && focusPanel.current) panel.current?.focus(); focusPanel.current = false; }, [open, active]);

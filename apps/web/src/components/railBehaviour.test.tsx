@@ -48,6 +48,17 @@ describe('the rail as a drawer', () => {
       expect(document.activeElement).toBe(icon());
     });
   }
+  it('takes no focus back from where the person went after closing it', async () => {
+    const box = document.body.appendChild(document.createElement('textarea'));
+    try {
+      act(() => root.render(<Harness onTab={() => {}} />));
+      act(() => icon().click());
+      act(() => host.querySelector<HTMLElement>('#inspector-panel button')!.click());
+      box.focus();
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(document.activeElement).toBe(box);
+    } finally { box.remove(); }
+  });
 });
 
 describe('the rail icons', () => {
