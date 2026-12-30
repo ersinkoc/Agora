@@ -1575,6 +1575,37 @@ fn a_card_put_in_to_do_is_not_blocked_for_what_was_before() {
     edit(&mut t, Edit::Reopen(reopen));
 }
 
+/// t-17325: the person takes over the work's review, and accepts the work: a `wait` drawn after that decision has no review card to hear of
+/// any more, so it reads the work. The run ends there and the leader is told; it does not stand still for good.
+#[test]
+fn a_wait_after_the_decision_does_not_stand_still_without_its_review() {
+    let steps = give("give", "d", "back")
+        + &step(
+            "back",
+            "wait",
+            "for = \"given_back\"\nnext = \"ask\"\nseconds = 60\ntimeout = { to = \"give\", max = 1 }",
+        )
+        + &step("ask", "ask", "for = \"review\"\nnext = \"last\"")
+        + &step("last", "wait", "for = \"given_back\"\nnext = \"take\"");
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    t.now += 120_000;
+    t.drive();
+    // The work's own agent cannot review it: the run waits for the owner, who starts the flow again.
+    t.start_again();
+    t.drive();
+    assert_eq!(t.at(), "ask", "{:?}", t.did);
+    t.since();
+    t.decide("t-1", true);
+    t.drive();
+    assert_eq!(t.at(), "-", "{:?}", t.did);
+    assert_eq!(t.card("t-1").0, TaskStatus::Done);
+    let told = |text: &str| t.did.iter().filter(|d| d.contains(text)).count();
+    assert_eq!(told(NO_WAY_ON_NOTICE), 1, "{:?}", t.did);
+}
+
 mod all_flows;
 
 /// Amendment F, on a board with Review: a card whose work the flow has checked, and, with `reviewed`, reviewed, before it asks the person.

@@ -1246,7 +1246,9 @@ impl Runner<'_> {
                 ) => {
                     let fact = match run.given_to {
                         Holder::Task => Some(facts.task),
-                        Holder::Review => facts.review,
+                        // t-17325: with no review card any more (the person took the review over, or decided the work while it was out)
+                        // nobody will answer for it: what the work says is all there is to read.
+                        Holder::Review => facts.review.or(Some(facts.task)),
                     };
                     // The person decided the work itself while its review was out: no reviewer is needed, whether one still writes it
                     // (t-15781), gave it back or left it, or the board closed its card with the decision.
@@ -1367,7 +1369,8 @@ impl Runner<'_> {
                                 run.refused = false;
                             }
                             (Holder::Review, WaitFor::Reported | WaitFor::GivenBack) => {
-                                run.refused = fact == Some(TaskFact::GivenBack) && run.report != 0;
+                                run.refused =
+                                    facts.review == Some(TaskFact::GivenBack) && run.report != 0;
                             }
                             _ => {}
                         }

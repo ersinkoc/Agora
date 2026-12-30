@@ -912,10 +912,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   flow stands (Stop, or an older release runs for a while); the agent takes the open card by itself and reports; the person returns it again;
   Start. The run still holds the mark of the first Return, so the card is set aside and the leader told, instead of the way drawn. Nothing is
   lost and one press mends it; To do pressed in between is read right. Half of it is cheap: clear the mark also when the card is sent to Review.
-- **Three faults of flows nobody ships** (measured on the mesh harness against round 57, which has the same, t-17210, 2026-12-29). Known by kind
+- **Two faults of flows nobody ships** (measured on the mesh harness against round 57, which has the same, t-17210, 2026-12-29). Known by kind
   in `person_table::all_flows::known`; each kind goes from there when it is mended.
   - One card is taken again and again until the tasks are used up. `give`, a `move` to To do, `take`: nothing stands between two gives.
   - A card the flow itself moved is read as given back or returned. `give`, a `move`, a `wait` or an `ask` whose way back leads to the give: it
     is given again, with no word of anybody, until the way back is used up.
-  - A `wait` drawn after the person's Accept stands still for good. `give`, `wait` for `given_back` whose `timeout` leads back, `ask`, another
-    `wait`: the report, the time, Start, the Accept.

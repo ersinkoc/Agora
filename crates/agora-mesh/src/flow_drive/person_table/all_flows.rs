@@ -1267,12 +1267,10 @@ fn all_texts(more: usize) -> Vec<Drawing> {
 /// The kinds that are known and stand in docs/backlog/follow-ups.md, for flows nobody ships (t-17210). Any other fault is red, and one of these
 /// kinds in a flow without the steps named here too.
 fn known(d: &Drawing, rule: &str) -> bool {
-    let asks = d.iter().any(|s| matches!(s, Ask(..) | Decided(_)));
     match rule {
         // Its own `move` is read as an agent's no by a wait after it, or as the person's Return by an ask.
         "1 given more often than drawn" => d.iter().any(|s| matches!(s, Move(..))),
         "1 taken twice for one word" => d.iter().any(|s| matches!(s, Move(false, _))),
-        "5 stands still with no cause" => asks,
         _ => false,
     }
 }
