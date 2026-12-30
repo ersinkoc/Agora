@@ -52,6 +52,22 @@ export const demoAgents: AgentTileModel[] = [
   { id: 'a21', name: 'codex · slate', accent: 'var(--agent-slate)', machine: 'Build server', machineId: 'build', workspace: '/srv/web', project: 'web', state: 'finished', preview: '', closed: true, interrupted: { resumable: false }, startedMs: Date.now() - 2_000_000, endedMs: Date.now() - 120_000 },
 ];
 
+/** `?demo-fleet=14` and `?demo-fleet=idle` (screenshots only, t-17929): fourteen running agents of five projects on three machines, nine at
+ *  work, four idle and one that waits for the person, or all of them idle. */
+const demoFleet = ((): string | null => { try { return new URLSearchParams(location.search).get('demo-fleet'); } catch { return null; } })();
+if (demoFleet) {
+  const kinds = ['claude', 'codex', 'gemini'], tones = ['amber', 'teal', 'violet', 'rose', 'sky', 'mint', 'slate'];
+  const places = [['laptop', 'Laptop'], ['build', 'Build server'], ['winpc', 'Windows PC']] as const;
+  const projects = [['demo-login', 'login-fix'], ['demo-api-tests', 'api-tests'], ['demo-docs', 'docs'], ['demo-ui', 'ui-polish'], ['demo-shop', 'shop']] as const;
+  demoAgents.splice(0, demoAgents.length, ...Array.from({ length: 14 }, (_, i): AgentTileModel => {
+    const tone = tones[i % 7], [machineId, machine] = places[i % 3]!, [projectId, project] = projects[i % 5]!, kind = kinds[i % 3]!;
+    const state = demoFleet === 'idle' || i % 4 === 1 ? 'idle' : i === 2 ? 'needs-you' : 'working';
+    // The demo's request is a1's, so the one that waits is a1: every count then says one.
+    return { id: i === 2 ? 'a1' : `f${i}`, name: `${kind} · ${tone}`, kind, accent: `var(--agent-${tone})`, machineId, machine, workspace: project, project, projectId, terminal: false, preview: '',
+      state, since: Date.now() - (i * 7 + 3) * 60_000 };
+  }));
+}
+
 /** `?demo-held` (screenshots only): the shared folder login-fix on the laptop has kept 3 files uncommitted for 3 hours while no agent held them, and 1
  * commit not pushed, past its machine's limit (ADR-0173, t-5974 step 3). */
 export function demoHeld(): boolean {

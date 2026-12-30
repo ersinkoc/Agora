@@ -89,6 +89,18 @@ white on it (Amendment D decision 2); a window drawn flat keeps the accent tint.
 Above Settings, the **Health** ring sums up every machine's figures and shows Machine health in the second area without changing the
 main area ([main-window.md](main-window.md), #1280).
 
+Above Health, the **ring of agents** says at a glance how many work and how many stand idle (t-17929; `shell/FleetRing.tsx`). Its parts are
+the agents that work (a full band), stand idle (a thin line) and wait for the person (a thick amber band), so they differ by more than
+colour. Under it are two numbers, working and idle, with their words where the bar has names; over 99 it says "99+". Its accessible
+name says every count, those on an away machine too. Idle is an agent that finished its turn, looked at or not; a plain shell is not
+counted (`fleetPart`, net/fleet.ts). It is grey while the link is down, and not there while no agent runs.
+
+- A press lists the agents in the second area, as Health does: idle ones first, the longest idle at the top, each with its machine,
+  project, time and last task. It stays while its agents are opened one after the other. With a project open the list can be only that project's.
+- "Open" of the notice that several agents are idle shows the same list.
+- A phone has one line with the counts under Home's requests.
+- Tests: `shell/fleetRing.test.tsx`, `net/homeQueue.test.ts`; pictures: `scripts/screenshots-agent-ring.mjs`.
+
 The frame (this bar, the top bar, the list beside the bar and the status bar) stands on the window's deep `ground`, without lines. The
 work sits on one canvas (`surface-0`) with large corners (`radius-l`), 12 px off the list and off the window's end, with a soft glow of
 the brand's two hues at its top; its cards are a step up (`surface-1`), and the right sidebar's open panel is a `side` panel on it

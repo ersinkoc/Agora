@@ -77,3 +77,18 @@ export function takePlaceRequest(): PlaceRequest | undefined {
   return p;
 }
 export const subscribePlaceRequests = (l: () => void) => { placeListeners.add(l); return () => { placeListeners.delete(l); }; };
+
+// t-17929: the list of agents by what they do, idle ones first, in the shell's second area (what the ring above Health opens), asked for
+// from outside it: the line and the notification that several agents are idle.
+let agentsWanted = false;
+const agentsListeners = new Set<() => void>();
+export function requestFleetSide() {
+  agentsWanted = true;
+  agentsListeners.forEach((l) => l());
+}
+export function takeFleetSideRequest(): boolean {
+  const w = agentsWanted;
+  agentsWanted = false;
+  return w;
+}
+export const subscribeFleetSideRequests = (l: () => void) => { agentsListeners.add(l); return () => { agentsListeners.delete(l); }; };

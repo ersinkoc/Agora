@@ -29,6 +29,7 @@ import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '..
 import { modelWords } from '../components/ModelChip';
 import { Explorer } from '../components/Explorer';
 import { projectSpread } from '../net/fleet';
+import { fleetWords, useFleetCounts } from '../shell/FleetRing';
 import { saveGroupBy, useGroupBy } from '../net/fleetPrefs';
 import { type PhoneCommon, doingOf, machineName, PhoneShell } from './PhoneScreen';
 import { type PhoneAsk, useAskGuard, TrustCallout, PhoneRequest } from './PhoneRequests';
@@ -143,6 +144,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   const doing = useMemo(() => doingOf(boards), [boards]);
   const by = useGroupBy();
   const spread = useMemo(() => projectSpread(fleet), [fleet]);
+  const counts = fleetWords(useFleetCounts(fleet));
   const needs = needsYou(approvals, fleet);
   const pairs = pairing?.cards.length ?? 0;
   // ADR-0155 Amendment B: gives that wait for the owner's OK to type, listed under the requests (so one appearing never moves them).
@@ -226,6 +228,8 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
         projects={[]} project="" onProject={() => {}} onToggle={onOpen} onCollapse={() => {}} onDismiss={(ids) => dismiss(ids)} watching={watching} doingOf={doing}
         onResume={resume} resuming={resuming} resumeError={resumeError} /></div>}
       {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} previewUnseen={previewUnseen} onOpen={onOpen} />}
+      {/* t-17929: how many work and stand idle, in one line. Under the requests, so a changed count never moves an answer. */}
+      {view === 'home' && counts && <p className="phone-fleetline" data-phone-fleet="">{link === 'live' ? counts : t('machine-health-stale', { reason: counts })}</p>}
       {view === 'home' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}
       {view === 'home' && groups.map((g) => (
         <section key={g.id} className="phone-section" aria-label={visible(g.name)}>

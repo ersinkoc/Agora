@@ -5677,6 +5677,13 @@ shell-status-needs =
         [one] { $count } needs you
        *[other] { $count } need you
     }
+# t-17929: the icon bar's ring of agents and what a press on it lists.
+fleet-idle = { $count } idle
+fleet-opens = Opens the list of agents, idle ones first
+fleet-none-idle = No agent is idle.
+fleet-away = Machine is away
+fleet-last-task = Last task: { $task }
+fleet-which = Which projects
 shell-status-needs-name =
     { $count ->
         [one] { $count } agent needs you

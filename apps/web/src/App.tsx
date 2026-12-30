@@ -199,7 +199,7 @@ import { AnswerHoldsProvider } from './components/useAnswerGuard';
 import { PhoneNoticesProvider, WindowNotices } from './components/PhoneNotices';
 import { MachineDisclosureProvider } from './shell/machineDisclosure';
 import { attentionList, type NoticeItem } from './net/fleet';
-import { requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
+import { requestFleetSide, requestPanel, requestPlace, requestProject, requestTool } from './layout/requests';
 import { homeNeedsItem } from './net/homeItem';
 import { TOOL_PANELS } from './net/paneTools';
 import { GLOBAL_PANEL_COMMANDS, panelAvailable } from './layout/panels';
@@ -1745,7 +1745,8 @@ export function App() {
   };
 
   const open = useCallback((id: string) => go(`#/agent/${encodeURIComponent(id)}`), [go]);
-  const showAgents = useCallback(() => { go('#/'); if (shellDrawn) requestPlace('home'); }, [go, shellDrawn]);
+  // The list beside the bar, with the main area as it is; the phone's Home says the same counts.
+  const showAgents = useCallback(() => { if (!shellDrawn || !atWindow) go('#/'); if (shellDrawn) requestFleetSide(); }, [go, shellDrawn, atWindow]);
   const next = useCallback(() => {
     const n = nextNeedingMe(agents, current);
     if (n) open(n.id);

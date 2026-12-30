@@ -94,7 +94,7 @@ export function MachineHealthMeters({ m, reasons = [] }: { m: MachineModel; reas
 }
 
 /** A foldable group of machines, as the Agents list's groups are: a head with its name and count, a body of rows. */
-function Group({ id, label, count, open, onFold, children, headless = false }: { id: string; label: string; count: number; open: boolean; onFold: () => void; children: ReactNode; headless?: boolean }) {
+export function SideGroup({ id, label, count, open, onFold, children, headless = false }: { id: string; label: string; count: number; open: boolean; onFold: () => void; children: ReactNode; headless?: boolean }) {
   if (count === 0) return null;
   return <section className="ide-group" data-health-group={id}>
     {!headless && <div className="ide-group__head flex items-center">
@@ -146,7 +146,7 @@ export function HealthSide({ health, machines, now, live, onOpenMachine, inMain 
     <div className={`machine-health-side${inMain ? ' machine-health-side--main' : ''}`} data-machine-health-side={inMain ? 'main' : ''}>
       {!live ? <p className="m-0 px-1 text-caption text-muted" data-health-stale="">{t('machine-health-stale-note')}</p>
         : health.reasons.length === 0 && <p className="m-0 px-1 text-caption text-muted">{healthSummary(health)}</p>}
-      <Group id="attention" label={t('machine-health-group-attention')} count={attention.length} open={!folded.has('attention')} onFold={() => fold('attention')} headless={headless}>
+      <SideGroup id="attention" label={t('machine-health-group-attention')} count={attention.length} open={!folded.has('attention')} onFold={() => fold('attention')} headless={headless}>
         {attention.map((m) => {
           const reasons = byMachine.get(m.id) ?? [];
           return row(m, <>
@@ -154,16 +154,16 @@ export function HealthSide({ health, machines, now, live, onOpenMachine, inMain 
             <MachineHealthMeters m={m} reasons={reasons} />
           </>);
         })}
-      </Group>
-      <Group id="fine" label={t('machine-health-group-fine')} count={fine.length} open={!folded.has('fine')} onFold={() => fold('fine')} headless={headless}>
+      </SideGroup>
+      <SideGroup id="fine" label={t('machine-health-group-fine')} count={fine.length} open={!folded.has('fine')} onFold={() => fold('fine')} headless={headless}>
         {fine.map((m) => row(m, <MachineHealthMeters m={m} />))}
-      </Group>
-      <Group id="missing" label={t('usage-machine-none')} count={missing.length} open={!folded.has('missing')} onFold={() => fold('missing')} headless={headless}>
+      </SideGroup>
+      <SideGroup id="missing" label={t('usage-machine-none')} count={missing.length} open={!folded.has('missing')} onFold={() => fold('missing')} headless={headless}>
         {missing.map((m) => row(m))}
-      </Group>
-      <Group id="offline" label={t('machine-health-group-offline')} count={offline.length} open={!folded.has('offline')} onFold={() => fold('offline')} headless={headless}>
+      </SideGroup>
+      <SideGroup id="offline" label={t('machine-health-group-offline')} count={offline.length} open={!folded.has('offline')} onFold={() => fold('offline')} headless={headless}>
         {offline.map((m) => row(m, m.lastSeenMs > 0 && <span className="text-caption text-muted" data-last-seen="">{t('machine-last-seen', { when: ago(m.lastSeenMs, now) })}</span>))}
-      </Group>
+      </SideGroup>
     </div>
     {/* Pinned at the area's foot, as the Agents list's "Add a project" is. */}
     {!inMain && <div className="flex-none border-t border-edge p-1">

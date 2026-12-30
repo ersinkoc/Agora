@@ -58,6 +58,12 @@ export function fleetPart(a: Pick<AgentTileModel, 'state' | 'closed' | 'away' | 
   if (a.away) return 'away';
   return a.state === 'working' ? 'working' : a.state === 'needs-you' ? 'waiting' : a.state === 'unknown' ? undefined : 'idle';
 }
+/** How many agents each part has; `working` is `workingCounts`' number, so no two counts a person reads disagree. */
+export function fleetParts(list: readonly Pick<AgentTileModel, 'state' | 'closed' | 'away' | 'kind'>[]): Record<FleetPart, number> {
+  const c: Record<FleetPart, number> = { working: 0, idle: 0, waiting: 0, away: 0 };
+  for (const a of list) { const p = fleetPart(a); if (p) c[p]++; }
+  return c;
+}
 /** The same agents in the same order, those of an away machine last. */
 export const awayLast = <A extends Pick<AgentTileModel, 'away'>>(list: readonly A[]): A[] => [...list.filter((a) => !a.away), ...list.filter((a) => a.away)];
 

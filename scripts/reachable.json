@@ -126,6 +126,7 @@
     {"id": "place.map.traffic", "steps": [{"hash": "#/office"}, {"click": ".office-messages"}], "expect": ".office-changes .office-row", "wait": 20000},
     {"id":"place.map.character-identity","steps":[{"hash":"#/settings/appearance"},{"click":"[data-settings-agent-look] [role=radio]:nth-child(2)"},{"hash":"#/office"},{"click":"[data-office-views] [role=radio]:has-text(\"3D\")"},{"click":".office-building-tag[data-online=true]"},{"pick":".office-label-mode select:has(option[value=every])","value":"every"},{"click":".office-agent-tag [data-agent-look=character]"}],"expect":".office-agent-meta","wait":20000},
     {"id": "place.settings", "steps": [{"place": "Settings"}], "expect": "main[data-place=\"settings\"]"},
+    {"id": "shell.agents-ring", "steps": [{"hash": "#/"}, {"click": ".fleet-ring"}], "expect": "[data-fleet-side] [data-fleet-row]"},
     {"id": "home.overview", "steps": [{"hash": "#/home/overview"}], "expect": "main[data-place=\"home\"]"},
     {"id": "home.needs-address", "steps": [{"hash": "#/needs"}], "expect": "main[data-place=\"home\"]"},
     {"id": "home.needs-all", "steps": [{"hash": "#/home/needs"}], "expect": "[data-home-needs-page]"},

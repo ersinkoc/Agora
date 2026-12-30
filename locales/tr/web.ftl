@@ -5320,6 +5320,13 @@ count-away = { $count } çevrimdışı
 shell-status-and-away = { $count } ajanın makinesi çevrimdışı
 shell-status-away-name = { $count } ajanın makinesi çevrimdışı
 shell-status-needs = { $count } sizi bekliyor
+# t-17929: the icon bar's ring of agents and what a press on it lists.
+fleet-idle = { $count } boşta
+fleet-opens = Ajan listesini açar, boştakiler önce
+fleet-none-idle = Boşta ajan yok.
+fleet-away = Makinesi çevrimdışı
+fleet-last-task = Son görev: { $task }
+fleet-which = Hangi projeler
 shell-status-needs-name = { $count } ajan sizi bekliyor
 shell-status-unread = { $count } okunmamış
 shell-status-unread-name = Ekip sohbetinde { $count } okunmamış mesaj

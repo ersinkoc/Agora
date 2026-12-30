@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import { HOME_NEEDS_ALL, HOME_OVERVIEW, UNREAD_SHOWN, homeDefault, homeNeedsItem, homeReviewItem, needsQueue, parseHomeItem, reviewQueue, unreadQueue, workingAgents } from './homeQueue';
-import { homeGroups, workingCounts } from './fleet';
+import { fleetParts, fleetPart, homeGroups, workingCounts } from './fleet';
 import type { PairCard } from './pairing';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from './view';
 
@@ -74,5 +74,14 @@ describe("Home's queue", () => {
     expect(workingAgents(fleet).map((a) => a.id)).toEqual(['a', 'b', 'x']);
     expect(workingCounts(fleet)).toEqual({ working: 2, away: 1 });
     expect(homeGroups(fleet).find((g) => g.key === 'working')?.agents.map((a) => a.id)).toEqual(['a', 'b', 'x']);
+  });
+
+  it('counts who stands idle, one that finished and was not looked at yet too, and never a shell, an ended or an away one (t-17929)', () => {
+    const fleet = [agent('a'), agent('b', { state: 'idle' }), agent('c', { state: 'finished' }), agent('d', { state: 'needs-you' }),
+      agent('e', { state: 'finished', closed: true }), agent('f', { state: 'idle', away: true }), agent('g', { away: true }),
+      agent('h', { state: 'idle', kind: 'shell' }), agent('i', { state: 'unknown' })];
+    expect(fleet.filter((a) => fleetPart(a) === 'idle').map((a) => a.id)).toEqual(['b', 'c']);
+    expect(fleetParts(fleet)).toEqual({ working: workingCounts(fleet).working, idle: 2, waiting: 1, away: 2 });
+    expect(fleetParts([])).toEqual({ working: 0, idle: 0, waiting: 0, away: 0 });
   });
 });

@@ -1042,7 +1042,7 @@ sign: everything it says is on screen too.
   this window saw at work came to rest, one short line says "agent-5 has finished and is idle", with the number of the card it held while it
   worked, if it held just one, and **Open**. It stands where the window's short notices stand, takes no focus, uses no amber and goes after
   8 seconds; that time runs only while the window is in front and neither the pointer nor the focus is on it. Several are one line ("3 agents
-  are idle"; Open goes Home), joined while it is on screen, and a new line comes at most once a minute.
+  are idle"; Open shows them in the list the ring of agents opens, and goes Home on a phone), joined while it is on screen, and a new line comes at most once a minute.
   - In the background the browser's notification says it instead, where the person has notifications on (its own tag, so it never replaces
     "needs you"; names only when they chose names); without notifications the line waits until they are back.
   - One that is due while the minute since the last line runs is asked the same questions again before it is said. After a computer slept the
