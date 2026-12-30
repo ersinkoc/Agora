@@ -800,7 +800,7 @@ returned it (recommended)?
 ## Amendment G (Accepted 2026-12-29): one flow carries several cards at once
 
 Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Proposed
-2026-12-26 (t-15679). Built up to step (c) of its build order (t-15782); steps (d) and (e) are not.
+2026-12-26 (t-15679). Built up to step (d) of its build order (t-15782); step (e) is not.
 
 **Why.** A flow has one card in hand (decision 2, phase a). A card that waits an hour for its reviewer stops every card behind it, whatever
 hands are free. Our own team has ten to fourteen cards in work; Amendment D's eight flows with eight labels are at most eight, and need a
@@ -877,6 +877,12 @@ that card pauses and the leader is told.
 among what needs the person for a flow that stands still. It is one card for the flow, which names each task and why, and the same after
 ten minutes without a free agent. It comes with step (e) and is read from what is sent today.
 
+*Note of 2026-12-30: how a machine counts (build step d)*. Where this text says that a machine refuses the give above `at_once`, the answer is
+"later", never a refusal for good, and the hub asks again: a machine is not told when a person takes a card out of a flow, and its agent may still be at it. So it counts the agents that
+are at work for the flow, in a turn or with a prompt on its way, on a card this machine gave them and that is not over here. A card whose
+agent rests counts for the hub only, and after a restart of the machine's program it counts from the next give on. A flow of one card is
+not counted, as before.
+
 *Note of 2026-12-30: three readings (t-15782)*. "A spent budget" in decision 6 means the tasks. The checks of the hour used up pause the card
 that asked for one; the others go on until their own check. A flow whose tasks are used up, or whose time is over, can take no more: it
 stands still as a whole when every card in hand is paused, also with room for another. And of the free agents of decision 3 the one that
@@ -909,7 +915,7 @@ refuses the one above `at_once` closes that on its machine; it is part of the bu
 ### Build order
 
 (a) The runner over a list, with `at_once` 1 only: nothing changes, every test of today stays green. (b) The stored form and the last
-release's reader against it. (a), (b) and (c) are built (t-15782): `agora_mesh::flow_runs`, `others` beside the stored run, `flow_drive::Hands`. (c) The key, the
+release's reader against it. (a) to (d) are built (t-15782): `agora_mesh::flow_runs`, `others` beside the stored run, `flow_drive::Hands`. (c) The key, the
 take rule, the busy rule; a test with three developers, two reviewers and ten cards in random order of reports, refusals, restarts: no card
 in two runs, no agent with two cards, none forgotten. (d) The node's own count. (e) Window, terminal, manual. Not before faults 1 to 4
 (t-15674 to t-15676) are on main: a fault that stops one card today would stop sixteen.

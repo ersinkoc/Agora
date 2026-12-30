@@ -60,6 +60,8 @@ With `at_once` above 1 (ADR-0169 Amendment G) each card in hand has a run of its
 - **A pause is the card's own**, and a paused card still counts as one in hand. When every card has paused and the flow can take no more (no room
   for another, its tasks used up or its time over), the leader gets one notice that names each card and why.
 - Stop for this task ends that card's run; Stop ends the flow for all of them.
+- **Each machine counts too**: a give is answered `mesh.rate_limited`, and made again later, while `at_once` other agents there are at work for
+  the flow.
 
 A program that does not know the key refuses the file (`unknown_key`). A flow in force on a hub that is put back to such a version stays
 Enabled there, gives nothing and tells nobody.

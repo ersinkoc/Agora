@@ -145,6 +145,10 @@ pub(crate) fn hub_flow_dispatch(
     if skips && !s.include_skip_permissions {
         return Err(Error::new(ErrorCode::FlowPolicyOff).with("policy", "skip_permissions"));
     }
+    if as_many_at_work(ctx, mesh, teams, s, &project, &target) {
+        // Not now: an agent may still be at a card that is no longer the flow's. The hub asks again.
+        return Err(Error::new(ErrorCode::MeshRateLimited));
+    }
     let giver = format!("flow:{}", s.name);
     if !within_rates(&giver, &project) {
         return Err(Error::new(ErrorCode::MeshRateLimited));
@@ -207,6 +211,38 @@ pub(crate) fn hub_flow_dispatch(
         super::flow::withdraw_lapsed_flow_gives(ctx, &|| true);
     }
     Ok(ok)
+}
+
+/// ADR-0169 Amendment G, build step d: whether as many agents of this machine other than `target` work on cards of the flow `s` as its owner
+/// signed at once, by this node's own records and never by the hub's word. An agent counts while its card is not over for it here and it is
+/// in a turn or has a prompt on its way; after a restart of the node it counts from its next give on. A flow of one card is as before.
+fn as_many_at_work(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    teams: &crate::mesh_server::hub_team::HubTeams,
+    s: &v1::FlowStatement,
+    project: &str,
+    target: &AgentId,
+) -> bool {
+    let at_once = agora_core::flow::parse(&s.flow).map_or(1, |flow| usize::from(flow.at_once));
+    if at_once < 2 {
+        return false;
+    }
+    let given = teams.flow_gives_of(project, &s.flow_sha256);
+    let mut others: Vec<AgentId> = mesh
+        .dispatches()
+        .shared_running()
+        .into_iter()
+        .filter(|(agent, task)| {
+            agent != target && given.iter().any(|(t, a)| t == task && a == agent.as_str())
+        })
+        .map(|(agent, _)| agent)
+        .collect();
+    others.dedup();
+    let live = ctx.sup().list();
+    others.retain(|agent| live.iter().any(|v| v.running && v.id == *agent));
+    let at_work = |agent: &&AgentId| !super::flow::free_for_a_give(ctx, mesh, agent);
+    others.iter().filter(at_work).count() >= at_once
 }
 
 /// t-15678: the give is recorded as this agent's before the card is claimed, since a check of the card runs only for the agent recorded
@@ -656,6 +692,98 @@ mod tests {
             .unwrap()
             .flow_given
             .is_empty());
+    }
+
+    /// ADR-0169 Amendment G, build step d: a machine counts for itself. With two cards at once signed and two of its agents at work for the flow,
+    /// a give to a third waits, whatever the hub thinks; not once one of the two is through, and not for a card of another flow.
+    #[test]
+    #[cfg(unix)]
+    fn a_machine_takes_no_more_cards_at_once_than_the_owner_signed() {
+        for (tag, at_once, third) in [
+            ("two", "at_once = 2\n", false),
+            ("three", "at_once = 3\n", true),
+            ("one", "", true),
+        ] {
+            let dir = dir_of(&format!("at-once-{tag}"));
+            let repo = dir.join("proj");
+            std::fs::create_dir_all(&repo).unwrap();
+            let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+            let mut sup = supervisor();
+            let manifest = "kind = \"shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n[process]\nlaunch = [\"sh\"]\n";
+            sup.register(agora_adapters::Manifest::parse(manifest).unwrap());
+            let mut agents = Vec::new();
+            for name in ["one", "two", "three"] {
+                let request = crate::supervisor::StartRequest {
+                    kind: "shell".into(),
+                    checkout: repo.clone(),
+                    worktree_root: repo.clone(),
+                    name: name.into(),
+                    base: None,
+                };
+                let at = std::time::Instant::now();
+                agents.push(
+                    sup.start_in_directory(&request, project.clone(), at)
+                        .unwrap(),
+                );
+            }
+            let project = project.to_string();
+            let n = node_with(dir, sup, repo);
+            statements(&n, &project);
+            for agent in &agents {
+                started(&n, &project, agent.as_str(), 7);
+            }
+            let mut team = team(&project, agents[0].as_str());
+            for agent in &agents[1..] {
+                let mut member = team.upserted[1].clone();
+                member.agent = Some(identity("n", agent.as_str(), 7));
+                team.upserted.push(member);
+            }
+            n.mesh.take_team_statement(&team).unwrap();
+            let text = |at_once: &str| {
+                format!(
+                "format = 1\n{at_once}name = \"triage\"\nslots = [\"developer\"]\n\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+                 [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"take\"\n"
+            )
+            };
+            let target = agents[0].as_str();
+            let signed = |at_once: &str| {
+                let s = flow(&n.owner, &project, target, NOW + HOUR, true);
+                with_flow(&n.owner, s, text(at_once).into_bytes())
+            };
+            let teams = n.mesh.hub_statements().unwrap();
+            // Whether the give got as far as the rates, which are asked last.
+            let let_in = |s: &v1::FlowStatement| {
+                let mut asked = false;
+                let mut rates = |_: &str, _: &str| {
+                    asked = true;
+                    false
+                };
+                let mut d = give(s, "developer", target);
+                d.task_id = "t-9".into();
+                let given = hub_flow_dispatch(&n.ctx, &d, NOW, true, &mut rates);
+                assert_eq!(code(given), pair("mesh.rate_limited", ""));
+                asked
+            };
+            let s = signed(at_once);
+            teams.take_flow(&s, NOW).unwrap();
+            assert!(let_in(&s), "{at_once}: nobody works for it yet");
+            let mut on_the_way = Vec::new();
+            for (agent, task) in agents[1..].iter().zip(["t-1", "t-2"]) {
+                let noted = teams.record_flow_give(&project, &s.flow_sha256, task, agent.as_str());
+                assert!(noted.unwrap());
+                n.mesh.dispatches().claimed(agent, task, true);
+                // Its prompt is on its way.
+                let now = std::time::Instant::now();
+                on_the_way.push(n.mesh.dispatches().reserve(agent, now).unwrap());
+            }
+            assert_eq!(let_in(&s), third, "{at_once}");
+            n.mesh.dispatches().task_over(&agents[1], "t-1");
+            assert!(let_in(&s), "{at_once}: one is through");
+            n.mesh.dispatches().task_over(&agents[2], "t-2");
+            for (agent, token) in agents[1..].iter().zip(on_the_way) {
+                n.mesh.dispatches().cancel(agent, token);
+            }
+        }
     }
 
     /// `s` with `bytes` as its flow, hashed and signed again by `key`.

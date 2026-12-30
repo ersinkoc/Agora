@@ -271,6 +271,18 @@ impl Dispatches {
         self.st().running.contains_key(agent)
     }
 
+    /// The tasks of the hub's shared boards that a dispatch claimed for an agent here and that are not over ([`Self::task_over`]), with it.
+    pub(crate) fn shared_running(&self) -> Vec<(AgentId, String)> {
+        let st = self.st();
+        let shared = |(agent, tasks): (&AgentId, &BTreeSet<(String, bool)>)| {
+            let tasks = tasks.iter().filter(|(_, shared)| *shared);
+            tasks
+                .map(|(task, _)| (agent.clone(), task.clone()))
+                .collect::<Vec<_>>()
+        };
+        st.running.iter().flat_map(shared).collect()
+    }
+
     /// Whether nothing is reserved, held or queued (the supervision loop then has nothing to do for dispatches).
     pub fn is_empty(&self) -> bool {
         let st = self.st();

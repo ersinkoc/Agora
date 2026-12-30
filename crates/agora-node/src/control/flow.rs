@@ -599,7 +599,7 @@ pub(crate) fn free_agents(
 
 /// Whether a prompt given to `agent` now reaches it now: a terminal agent between turns with no prompt held or just pasted, a structured
 /// agent with no turn and an empty queue; none that is to wrap up for a pause.
-fn free_for_a_give(
+pub(super) fn free_for_a_give(
     ctx: &ControlContext,
     mesh: &crate::mesh_server::MeshServer,
     agent: &AgentId,

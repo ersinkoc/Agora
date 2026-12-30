@@ -848,6 +848,14 @@ impl HubTeams {
             .then_some(g.agent)
     }
 
+    /// The gives this node recorded under the flow `sha256` of `project`, each the card and its agent. One stays here when its card is done.
+    pub(crate) fn flow_gives_of(&self, project: &str, sha256: &[u8]) -> Vec<(String, String)> {
+        let flow = hex(sha256);
+        let given = self.kept(project).map(|kept| kept.flow_given);
+        let given = given.into_iter().flatten().filter(|g| g.flow == flow);
+        given.map(|g| (g.task, g.agent)).collect()
+    }
+
     /// ADR-0169 Amendment A decision 2: records the give of card `task` to `agent` under the flow `sha256`, on disk before it returns,
     /// while `project` still keeps that flow (`None` otherwise: nothing recorded). What the record took the place of is returned, for
     /// [`Self::forget_flow_give`]. A record left by a node that ended before the claim runs nothing: the hub asks for a check of the card
