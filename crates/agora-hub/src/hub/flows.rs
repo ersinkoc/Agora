@@ -97,6 +97,8 @@ impl PendingGive {
 /// cannot take it yet, does not keep it from another agent of the slot. In memory: after a restart each is asked afresh.
 struct Asked {
     before: FlowRuntime,
+    /// The team version the owner's statement made: started again, the flow asks each one afresh.
+    enabled: u64,
     /// The note the give carries.
     note: Option<agora_core::flow_run::Note>,
     /// The run with that give in it, as it is stored with the claim ([`agora_mesh::flow_drive::Give::after`]).
@@ -123,8 +125,9 @@ struct Gave {
 }
 
 impl Asked {
-    fn new(before: &FlowRuntime) -> Self {
+    fn new(before: &FlowRuntime, enabled: u64) -> Self {
         Self {
+            enabled,
             before: before.clone(),
             note: None,
             after: None,
@@ -350,8 +353,15 @@ struct ReadFlow {
 /// The flows read, each by its project and hash.
 type ReadFlows = HashMap<(String, [u8; 32]), Arc<ReadFlow>>;
 
-/// A project's flow and task whose plan-limit wait the leader was told of.
-type SpentKey = (String, [u8; 32], String);
+/// A run of a project's flow: the project, the flow's hash and the run's task, empty for the flow with no card in hand (ADR-0169
+/// Amendment G: each card of a flow gives, checks and waits for itself).
+type RunKey = (String, [u8; 32], String);
+
+/// The key of the run `rt` in `project`.
+fn run_key(project: &str, rt: &FlowRuntime) -> RunKey {
+    let task = rt.task.clone().unwrap_or_default();
+    (project.to_string(), rt.sha256, task)
+}
 
 /// t-15842: how long the runner waits before it sends a notice again that its machine had no room for: one sender may post thirty times
 /// a minute to one machine's agents, and the hub's flows are one sender there.
@@ -371,11 +381,11 @@ pub(crate) struct NoticeSend {
 /// Lock order: the hub's lock, the boards, `pending`, `asked`. With `pending` or `asked` held neither of the first two is taken.
 #[derive(Default)]
 pub(crate) struct FlowGives {
-    /// By project and flow (ADR-0169 Amendment D: one flow's give in flight never holds another flow back).
-    pending: Mutex<HashMap<(String, [u8; 32]), PendingGive>>,
+    /// By run (ADR-0169 Amendments D and G: one card's give in flight never holds another one back).
+    pending: Mutex<HashMap<RunKey, PendingGive>>,
     /// t-15779: by machine, its link of now (the generation) and when a pass first saw it up ([`Hub::note_links`]).
     links: std::sync::Mutex<HashMap<String, (u64, u64)>>,
-    asked: Mutex<HashMap<(String, [u8; 32]), Asked>>,
+    asked: Mutex<HashMap<RunKey, Asked>>,
     sends: Mutex<Vec<FlowSend>>,
     /// S3d-4b: the checks routed since the drive last handed them on.
     checks: Mutex<Vec<CheckSend>>,
@@ -385,8 +395,8 @@ pub(crate) struct FlowGives {
     /// or limit there, as before ADR-0191).
     away: Mutex<HashMap<[u8; 16], CheckAway>>,
     /// t-15684: the answers to checks the store refused to take, by run id and with their project, taken again at each pass until they
-    /// are stored or no run waits on them. A flow has one check out at a time and an answer's tail is bounded ([`MAX_CHECK_TAIL`]), so
-    /// they are as many as the flows in force at most. In memory: after a restart the run says that its check was lost.
+    /// are stored or no run waits on them. A run has one check out at a time and an answer's tail is bounded ([`MAX_CHECK_TAIL`]), so
+    /// they are as many as the cards in hand at most. In memory: after a restart the run says that its check was lost.
     answers: Mutex<HashMap<[u8; 16], (String, agora_mesh::flow_drive::Checked)>>,
     /// t-15684: when a board of an enabled flow could last not be loaded (`None`: all are).
     load_again: Mutex<Option<u64>>,
@@ -395,7 +405,7 @@ pub(crate) struct FlowGives {
     said: Mutex<HashMap<(String, String), &'static str>>,
     /// t-6571, t-16032: the task whose give waits on plan limits each project's flow's leader was told of, and when it may be told again
     /// (`u64::MAX` once a post went). Cleared when its give goes out, when its flow stops or is started again, or when its run stops.
-    spent_told: Mutex<HashMap<SpentKey, u64>>,
+    spent_told: Mutex<HashMap<RunKey, u64>>,
     /// ADR-0176: what the runner last told of each shared flow's use.
     use_told: Mutex<agora_mesh::flow_drive::UseTold>,
     /// t-15681: which shared flows stand still, what each leader was told of it, and the notices still owed.
@@ -412,7 +422,7 @@ pub(crate) struct FlowGives {
     /// t-15681: the flows in force as [`Hub::flow_read`] read them.
     read: Mutex<ReadFlows>,
     /// t-15681: the last thing a flow could not do, so a full disk is said once, not each second; forgotten when it takes a step.
-    unwritten: Mutex<HashMap<(String, [u8; 32]), String>>,
+    unwritten: Mutex<HashMap<RunKey, String>>,
 }
 
 /// The `FLOW_STEP` history of the steps `taken` of `project`'s flow `name`, enabled by `by`, at `now_ms`.
@@ -498,7 +508,7 @@ impl FlowGives {
     #[cfg(test)]
     pub(super) fn asked_for(&self) -> Vec<[u8; 32]> {
         let asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-        asked.keys().map(|(_, sha256)| *sha256).collect()
+        asked.keys().map(|(_, sha256, _)| *sha256).collect()
     }
 }
 
@@ -531,6 +541,13 @@ fn in_a_turn(state: v1::AgentState) -> bool {
         v1::AgentState::Unspecified => AgentState::Unknown,
     }
     .in_a_turn()
+}
+
+/// Whether `rt` stands at the check `run_id`, sent and not answered.
+fn waits_on(rt: &FlowRuntime, run_id: &[u8; 16]) -> bool {
+    rt.run.as_ref().is_some_and(|r| {
+        matches!(&r.phase, agora_core::flow_run::Phase::CheckSent { run_id: out, .. } if out == run_id)
+    })
 }
 
 /// Whether a run at this step waits for a person's Review.
@@ -1106,12 +1123,15 @@ impl Hub {
         let in_force: Vec<[u8; 32]> = after.flows().iter().map(|f| f.sha256).collect();
         self.boards.retain_flows(project, &in_force);
         // So is a give one of them has on its way (agent-249's read): its claim is refused as any claim of a flow out of force is, and
-        // a check one of them has out is ended by `end_unwaited_checks`, which finds no flow waiting on it.
+        // a check one of them has out is ended by `end_unwaited_checks`, which finds no flow waiting on it. A give under this flow's
+        // earlier statement is forgotten too: its claim is refused (t-15866), and the run gives anew under the new one.
         self.flow_gives
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|(p, sha), _| p != project || in_force.contains(sha));
+            .retain(|(p, sha, _), _| {
+                p != project || (in_force.contains(sha) && *sha != kept.sha256)
+            });
         // The team's new version is said as the hub's other team changes are; the flows' changes beside it: each that left, then the
         // new one.
         let mut bodies = vec![Body::TeamChanged(crate::board::teams::delta(
@@ -1327,32 +1347,109 @@ impl Hub {
         self.load_missed_flow_boards(now_ms);
         // ADR-0169 Amendment D (t-11088 b3a): each flow in force in turn, each its own steps a pass.
         let enabled = self.boards.enabled_flows();
-        // Who was asked goes with its flow.
+        let of_enabled = |(p, sha, _): &RunKey| enabled.iter().any(|(ep, es)| ep == p && es == sha);
+        // Who was asked goes with its flow, and with its card.
         self.flow_gives
             .asked
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|flow, _| enabled.contains(flow));
+            .retain(|run, _| of_enabled(run) && self.in_hand(run));
+        self.flow_gives
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|run, _| self.in_hand(run));
         self.flow_gives
             .spent_told
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|(p, sha, _), _| enabled.iter().any(|(ep, es)| ep == p && es == sha));
+            .retain(|run, _| of_enabled(run));
         self.note_links(now_ms);
         for (project, sha256) in &enabled {
             self.settle_ended_holder(project, sha256, now_ms);
         }
         for (project, sha256) in enabled {
+            // Amendment G decision 8: one step of each card in turn, oldest first, so none starves another.
+            let mut waits = std::collections::BTreeSet::new();
             for _ in 0..STEPS_PER_PASS {
-                if !self.shared_flow_step(&project, &sha256, now_ms) {
+                let mut stepped = false;
+                for card in self.flow_lanes(&project, &sha256) {
+                    if waits.contains(&card) {
+                        continue;
+                    }
+                    if self.shared_flow_step(&project, &sha256, card.as_deref(), now_ms) {
+                        (stepped, stored) = (true, stored + 1);
+                    } else {
+                        waits.insert(card);
+                    }
+                }
+                if !stepped {
                     break;
                 }
-                stored += 1;
             }
         }
         self.tell_flow_uses(now_ms);
         self.tell_standing(now_ms);
         stored
+    }
+
+    /// What a pass steps of `project`'s flow `sha256` ([`agora_mesh::flow_runs::FlowRuns::lanes`]).
+    fn flow_lanes(&self, project: &str, sha256: &[u8; 32]) -> Vec<Option<String>> {
+        let Some((kept, _)) = self.boards.flow_by(project, sha256) else {
+            return Vec::new();
+        };
+        // One that is not read any more takes nothing; its step says why.
+        let at_once = self.flow_read(project, &kept).map_or(1, |r| r.flow.at_once);
+        let runs = self.boards.runs_by(project, sha256);
+        runs.map_or_else(Vec::new, |flow| flow.runs.lanes(at_once))
+    }
+
+    /// Whether the run `key` still has its card in hand; the lane of the next take always has.
+    fn in_hand(&self, (project, sha256, card): &RunKey) -> bool {
+        let card = Some(card.as_str()).filter(|c| !c.is_empty());
+        self.boards.flow_lane(project, sha256, card).is_some()
+    }
+
+    /// Amendment G: whose hands are free for a step of the run `rt` of `project`, whose flow reads as `flow`. `None` while no flow in force there
+    /// may have more than one card: then every flow goes on as before that amendment.
+    fn hands(
+        &self,
+        g: &Inner,
+        project: &str,
+        flow: &agora_core::flow::Flow,
+        rt: &FlowRuntime,
+    ) -> Option<agora_mesh::flow_drive::Hands> {
+        let many = self.boards.flows(project).iter().any(|(kept, _)| {
+            self.flow_read(project, kept)
+                .is_some_and(|r| r.flow.at_once > 1)
+        });
+        if !many {
+            return None;
+        }
+        let this = run_key(project, rt);
+        let on_the_way = {
+            let pending = self.flow_gives.pending.lock();
+            let pending = pending.unwrap_or_else(|e| e.into_inner());
+            let asked = self.flow_gives.asked.lock();
+            let asked = asked.unwrap_or_else(|e| e.into_inner());
+            pending
+                .iter()
+                .filter(|(run, p)| run.0 == project && **run != this && p.reference.is_some())
+                .filter_map(|(run, _)| Some((run.2.clone(), asked.get(run)?.last.clone())))
+                .collect()
+        };
+        let free = g.view.agents.iter().filter(|(_, a)| {
+            a.running
+                && !a.forgotten
+                && !in_a_turn(a.state)
+                && agora_core::same_project(&a.project_id, project)
+        });
+        let free = free.map(|(id, _)| id.clone()).collect();
+        let sha256 = &rt.sha256;
+        Some(
+            self.boards
+                .flow_hands(project, sha256, flow, on_the_way, free),
+        )
     }
 
     /// t-15779: since when each machine's link of now is up, as this hub's passes saw it: in memory only, so a hub that starts or takes over
@@ -1385,12 +1482,13 @@ impl Hub {
         if self.superseded().is_some() {
             return;
         }
-        let Some((_, flow)) = self.boards.flow_by(project, sha256) else {
+        let Some(flow) = self.boards.runs_by(project, sha256) else {
             return;
         };
-        if flow.run.run.as_ref().is_none_or(|run| run.paused.is_some()) {
-            return;
-        }
+        let runs = flow.runs.rows();
+        let going = runs
+            .iter()
+            .filter(|rt| rt.run.as_ref().is_some_and(|run| run.paused.is_none()));
         let ended = |id: &String| {
             let Some(task) = g.view.tasks.get(&format!("{project}/{id}")) else {
                 return false;
@@ -1405,8 +1503,8 @@ impl Hub {
                 && task.owner.split_once('/').is_some_and(|(n, _)| here(n))
                 && !claim_kept(&g.view, project, task, crate::server::now_ms())
         };
-        let cards = [&flow.run.task, &flow.run.review_task];
-        if !cards.into_iter().flatten().any(ended) {
+        let mut cards = going.flat_map(|rt| [&rt.task, &rt.review_task]);
+        if !cards.any(|card| card.as_ref().is_some_and(ended)) {
             return;
         }
         let Ok((key, notices)) = self.restore_board(&mut g, project, now_ms) else {
@@ -1432,13 +1530,13 @@ impl Hub {
         }
     }
 
-    /// Whether `line`, about what flow `sha256` of `project` could not do, is new since its last step.
-    fn unwritten(&self, project: &str, sha256: &[u8; 32], line: &str) -> bool {
+    /// Whether `line`, about what the run `run` could not do, is new since its last step.
+    fn unwritten(&self, run: &RunKey, line: &str) -> bool {
         self.flow_gives
             .unwritten
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert((project.to_string(), *sha256), line.to_string())
+            .insert(run.clone(), line.to_string())
             .as_deref()
             != Some(line)
     }
@@ -1485,70 +1583,99 @@ impl Hub {
         if self.superseded().is_some() {
             return;
         }
-        let lock = || {
-            self.flow_gives
-                .standing
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+        let mut in_force: Vec<RunKey> = Vec::new();
+        let of_flow = |p: &str, sha: &[u8; 32], in_force: &[RunKey]| {
+            in_force.iter().any(|(q, s, _)| q == p && s == sha)
         };
-        let mut in_force = Vec::new();
+        let of_run = |p: &str, sha: &[u8; 32], card: &str, in_force: &[RunKey]| {
+            in_force
+                .iter()
+                .any(|(q, s, c)| q == p && s == sha && c == card)
+        };
         for project in self.boards.flow_projects() {
-            for (kept, held) in self.boards.flows(&project) {
-                in_force.push((project.clone(), kept.sha256));
-                // Read only for a flow with a card in hand: a flow that waits for its next card stands for nothing.
-                if held.run.run.is_none() && held.run.state == FlowState::Enabled {
-                    lock().clear(&project, kept.sha256);
-                    continue;
-                }
-                let Some(read) = self.flow_read(&project, &kept) else {
+            for (kept, _) in self.boards.flows(&project) {
+                let Some(flow) = self.boards.runs_by(&project, &kept.sha256) else {
                     continue;
                 };
-                let (statement, flow) = (&read.statement, &read.flow);
-                let due = lock().due(&project, kept.sha256, flow, statement, &held.run, now_ms);
-                let Some(text) = due else {
-                    continue;
-                };
-                let leaders = agora_mesh::flow_drive::recipients(
-                    &self.boards.team(&project),
-                    statement,
-                    &agora_core::flow::MessageTo::Leader,
-                    Reach::Anywhere,
-                );
-                let sent = leaders
-                    .iter()
-                    .filter(|leader| {
-                        let notice = Notice {
-                            to: leader.agent.clone(),
-                            node: leader.node.clone(),
-                            flow: statement.name.clone(),
-                            task: held.run.task.clone(),
-                            text: text.clone(),
-                        };
-                        self.flow_notice(&project, &notice, Some(kept.sha256), now_ms)
-                    })
-                    .count();
-                if sent > 0 || leaders.is_empty() {
-                    lock().told(&project, kept.sha256);
-                }
+                in_force.push((project.clone(), kept.sha256, String::new()));
+                in_force.extend(flow.runs.rows().iter().map(|rt| run_key(&project, rt)));
+                self.tell_flow_standing(&project, &kept, &flow.runs, now_ms);
             }
         }
         self.flow_gives
             .read
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|(p, sha), _| in_force.iter().any(|(q, s)| q == p && s == sha));
+            .retain(|(p, sha), _| of_flow(p, sha, &in_force));
         self.flow_gives
             .untaken
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
+            .retain_flows(|p, sha, card| of_run(p, sha, card, &in_force));
         self.flow_gives
             .review_away
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
-        lock().retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
+            .retain_flows(|p, sha, card| of_run(p, sha, card, &in_force));
+        self.flow_gives
+            .standing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain_flows(|p, sha, card| of_run(p, sha, card, &in_force));
         self.send_notices(now_ms);
+    }
+
+    /// [`Self::tell_standing`] for `project`'s flow `kept`, which has `runs`.
+    fn tell_flow_standing(
+        &self,
+        project: &str,
+        kept: &KeptFlow,
+        runs: &agora_mesh::flow_runs::FlowRuns,
+        now_ms: u64,
+    ) {
+        let lock = || {
+            self.flow_gives
+                .standing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+        };
+        // Read only for a flow with a card in hand: a flow that waits for its next card stands for nothing.
+        if runs.cards() == 0 && runs.state() == FlowState::Enabled {
+            lock().clear(project, kept.sha256);
+            return;
+        }
+        let Some(read) = self.flow_read(project, kept) else {
+            return;
+        };
+        let (statement, flow) = (&read.statement, &read.flow);
+        let due = lock().due_of(project, flow, statement, runs, now_ms);
+        if due.is_empty() {
+            return;
+        }
+        let leaders = agora_mesh::flow_drive::recipients(
+            &self.boards.team(project),
+            statement,
+            &agora_core::flow::MessageTo::Leader,
+            Reach::Anywhere,
+        );
+        for (task, text) in due {
+            let sent = leaders
+                .iter()
+                .filter(|leader| {
+                    let notice = Notice {
+                        to: leader.agent.clone(),
+                        node: leader.node.clone(),
+                        flow: statement.name.clone(),
+                        task: task.clone(),
+                        text: text.clone(),
+                    };
+                    self.flow_notice(project, &notice, Some(kept.sha256), now_ms)
+                })
+                .count();
+            if sent > 0 || leaders.is_empty() {
+                lock().told(project, kept.sha256, task.as_deref());
+            }
+        }
     }
 
     /// t-6571 (t-6451's follow-up): the hub loads a shared board at its first use, and its runner walks only loaded boards, so after a
@@ -1884,14 +2011,20 @@ impl Hub {
         }
     }
 
-    /// One step of `project`'s flow of hash `sha256`, under the hub's lock: decided, made on the board, and stored with its history in
-    /// one `store_board` (the board and the run put back on a failed store). `false` when the flow waits.
-    pub(super) fn shared_flow_step(&self, project: &str, sha256: &[u8; 32], now_ms: u64) -> bool {
+    /// One step of the run of `card` in `project`'s flow of hash `sha256` (`None`: its take of a next one), under the hub's lock: decided,
+    /// made on the board, and stored with its history in one `store_board` (the board and the run put back on a failed store). `false` when the flow waits.
+    pub(super) fn shared_flow_step(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        card: Option<&str>,
+        now_ms: u64,
+    ) -> bool {
         let mut g = self.lock();
         if self.superseded().is_some() {
             return false;
         }
-        let Some((kept, before)) = self.boards.flow_by(project, sha256) else {
+        let Some((kept, before)) = self.boards.flow_lane(project, sha256, card) else {
             return false;
         };
         if before.run.state != FlowState::Enabled {
@@ -1930,12 +2063,14 @@ impl Hub {
                 .pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let key = (project.to_string(), kept.sha256);
+            let key = run_key(project, &before.run);
             match pending.get(&key) {
                 // Stale pins bypass the wait, not the entry: it stays until the pause is stored (the run then differs from the one it
                 // gave from, and a later pass removes it), so a failed store and recovered pins never dispatch a second give.
                 Some(p)
-                    if p.before == before.run && p.holds(now_ms) && now_ms < kept.expires_at_ms =>
+                    if p.before.same_run(&before.run)
+                        && p.holds(now_ms)
+                        && now_ms < kept.expires_at_ms =>
                 {
                     if !pins_stale {
                         return false;
@@ -2013,7 +2148,8 @@ impl Hub {
                 .map(|done| crate::board::teams::Stepped::Wrote(Box::new(done)))
         } else {
             let team = self.boards.team(project);
-            let held_elsewhere = self.boards.held_by_other_flows(project, &kept.sha256);
+            let held_elsewhere = self.boards.held_by_flows(project);
+            let hands = self.hands(&g, project, &flow, &before.run);
             let step = StepIn {
                 project,
                 flow: &flow,
@@ -2033,12 +2169,15 @@ impl Hub {
                 now_ms,
                 held_elsewhere: &held_elsewhere,
                 away_ms: self.reviewer_away(project, kept.sha256, &before.run, now_ms),
+                hands: hands.as_ref(),
             };
             self.boards
                 .flow_step(&g.view, project, &step, &before, &mut log)
         };
         let said = log.join("\n");
-        if stepped.is_some() || (!said.is_empty() && self.unwritten(project, &kept.sha256, &said)) {
+        if stepped.is_some()
+            || (!said.is_empty() && self.unwritten(&run_key(project, &before.run), &said))
+        {
             for line in &log {
                 crate::log_line!("{line}");
             }
@@ -2048,6 +2187,11 @@ impl Hub {
         };
         let mut out = None;
         let done = match done {
+            // Amendment G decision 4: every agent of the slot has a card; also a pinned one, whose pins hold.
+            crate::board::teams::Stepped::Give(give) if give.all_busy => {
+                self.give_waits(project, name, &give.task, "busy");
+                return false;
+            }
             // ADR-0185 step 08: a pinned give is made only to the agent the owner pinned, holding the pinned specialist revision and
             // running the pinned run now; any other state of the pins pauses the run for the owner, who confirms by enabling the flow
             // again with fresh pins. A slot the owner did not pin is given as for an ordinary flow.
@@ -2145,7 +2289,7 @@ impl Hub {
                 let line = format!(
                     "flow: shared board {project} owed notices could not be loaded; retrying step"
                 );
-                if self.unwritten(project, &kept.sha256, &line) {
+                if self.unwritten(&run_key(project, &before.run), &line) {
                     crate::log_line!("{line}");
                 }
                 return false;
@@ -2157,7 +2301,7 @@ impl Hub {
                 let line = format!(
                     "flow: shared board {project} owed notices could not be loaded; retrying step"
                 );
-                if self.unwritten(project, &kept.sha256, &line) {
+                if self.unwritten(&run_key(project, &before.run), &line) {
                     crate::log_line!("{line}");
                 }
                 return false;
@@ -2188,7 +2332,7 @@ impl Hub {
                 self.owe_notice(owed, now_ms, 0);
             }
             let line = format!("flow: shared board {project} not stored: {e:?}");
-            if self.unwritten(project, &kept.sha256, &line) {
+            if self.unwritten(&run_key(project, &before.run), &line) {
                 crate::log_line!("{line}");
             }
             return false;
@@ -2208,7 +2352,7 @@ impl Hub {
             .unwritten
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&(project.to_string(), kept.sha256));
+            .remove(&run_key(project, &before.run));
         if has_person_rows {
             if let Err(e) = crate::project_notice::flow_messages_prune(
                 self.store(),
@@ -2415,16 +2559,13 @@ impl Hub {
             away.iter()
                 .filter(|(run_id, a)| {
                     let sha256 = <[u8; 32]>::try_from(a.flow_sha256.as_slice()).ok();
-                    !sha256.and_then(|sha| self.boards.flow_by(&a.project, &sha)).is_some_and(|(kept, flow)| {
-                        flow.run.sha256 == kept.sha256
-                            && agora_mesh::flow_drive::waits_on_check(&flow.run)
-                            && flow.run.run.as_ref().is_some_and(|r| {
-                                matches!(
-                                    r.phase,
-                                    agora_core::flow_run::Phase::CheckSent { run_id: out, .. } if out == **run_id
-                                )
-                            })
-                    })
+                    let flow = sha256.and_then(|sha| self.boards.runs_by(&a.project, &sha));
+                    let waited = flow.is_some_and(|flow| {
+                        flow.runs.rows().iter().any(|rt| {
+                            agora_mesh::flow_drive::waits_on_check(rt) && waits_on(rt, run_id)
+                        })
+                    });
+                    !waited
                 })
                 .map(|(run_id, _)| *run_id)
                 .collect()
@@ -2506,11 +2647,8 @@ impl Hub {
         }
         // ADR-0169 Amendment D (t-11088 b3a): the flow whose run waits on this very check (with none, the one enabled last finds nothing
         // waiting and drops the answer, as before).
-        let waiting = self.boards.flows(project).into_iter().find(|(_, f)| {
-            f.run.run.as_ref().is_some_and(|r| {
-                matches!(r.phase, agora_core::flow_run::Phase::CheckSent { run_id: out, .. } if out == run_id)
-            })
-        });
+        let mut rows = self.boards.flows(project).into_iter();
+        let waiting = rows.find(|(_, f)| waits_on(&f.run, &run_id));
         let Some((kept, before)) = waiting.or_else(|| self.boards.flow(project)) else {
             return;
         };
@@ -2617,18 +2755,19 @@ impl Hub {
                         .untaken
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .clear(project, kept.sha256);
+                        .clear(project, kept.sha256, before.run.task.as_deref());
                 }
                 // t-15712: asked again after a while, not at every pass: each time the check is written as sent.
+                let card = before.run.task.as_deref();
                 if let Some((again_ms, (_, now))) =
-                    again_ms.zip(self.boards.flow_by(project, &kept.sha256))
+                    again_ms.zip(self.boards.flow_lane(project, &kept.sha256, card))
                 {
                     self.flow_gives
                         .pending
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .insert(
-                            (project.to_string(), kept.sha256),
+                            run_key(project, &now.run),
                             PendingGive {
                                 before: now.run,
                                 reference: None,
@@ -2991,7 +3130,7 @@ impl Hub {
     ) {
         let key = (project.to_string(), sha256, task.to_string());
         let told =
-            |told: &HashMap<SpentKey, u64>| told.get(&key).is_some_and(|again| now_ms < *again);
+            |told: &HashMap<RunKey, u64>| told.get(&key).is_some_and(|again| now_ms < *again);
         if told(
             &self
                 .flow_gives
@@ -3157,8 +3296,8 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .keys()
-            .filter(|(p, _)| p == project)
-            .map(|(_, sha)| *sha)
+            .filter(|(p, _, _)| p == project)
+            .map(|(_, sha, _)| *sha)
             .collect()
     }
 
@@ -3320,13 +3459,13 @@ impl Hub {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let asked = asked
-                .entry((project.to_string(), kept.sha256))
+                .entry(run_key(project, &before.run))
                 .and_modify(|a| {
-                    if a.before != before.run {
-                        *a = Asked::new(&before.run);
+                    if a.enabled != kept.version || !a.before.same_run(&before.run) {
+                        *a = Asked::new(&before.run, kept.version);
                     }
                 })
-                .or_insert_with(|| Asked::new(&before.run));
+                .or_insert_with(|| Asked::new(&before.run, kept.version));
             if candidates.iter().all(|c| asked.refused.contains(c)) {
                 asked.refused.clear();
             }
@@ -3416,7 +3555,7 @@ impl Hub {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(
-                        (project.to_string(), kept.sha256),
+                        run_key(project, &before.run),
                         PendingGive {
                             before: before.run.clone(),
                             reference: None,
@@ -3447,7 +3586,7 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(
-                (project.to_string(), kept.sha256),
+                run_key(project, &before.run),
                 PendingGive {
                     before: before.run.clone(),
                     reference: Some(reference.clone()),
@@ -3481,8 +3620,8 @@ impl Hub {
             .asked
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get_mut(&(project.to_string(), before.sha256))
-            .filter(|a| a.before == *before)
+            .get_mut(&run_key(project, before))
+            .filter(|a| a.before.same_run(before))
             .map(note)
     }
 
@@ -3517,7 +3656,7 @@ impl Hub {
                 .pending
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let key = (project.to_string(), before.sha256);
+            let key = run_key(project, before);
             // An answer to a give the runner no longer waits on says nothing: the give sent after it is answered for itself.
             if pending
                 .get(&key)
@@ -3562,12 +3701,10 @@ impl Hub {
         if self.superseded().is_some() {
             return;
         }
-        let Some((_, mut flow)) = self.boards.flow_by(project, &before.sha256) else {
+        let Some((_, mut flow)) = self.boards.flow_stands(project, before) else {
             return;
         };
-        if flow.run != *before {
-            return;
-        }
+        let now = flow.run.clone();
         let Some(run) = flow.run.run.as_mut().filter(|r| r.paused.is_none()) else {
             return;
         };
@@ -3602,7 +3739,7 @@ impl Hub {
                 format!(", policy {why}")
             }
         );
-        if !self.boards.step_flow(project, before, &flow.run) {
+        if !self.boards.step_flow(project, &now, &flow.run) {
             return;
         }
         if let Err(e) = self.store_board(&mut g, project, &key, Vec::new(), (&[], None), now_ms) {
@@ -3681,7 +3818,7 @@ impl Hub {
             .asked
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let asked = asked.get(&(project.to_string(), run.sha256))?;
+        let asked = asked.get(&run_key(project, run))?;
         let same = asked.last == agent
             && asked.before.task == run.task
             && asked.before.review_task == run.review_task;
@@ -3701,8 +3838,15 @@ impl Hub {
     /// t-16122: the give of the flow `sha256` whose agent could not take the prompt is asked again as its answer says. With that answer
     /// already read, or no longer waited for since the run had moved on, the agent counts as put off here: another one of the slot is asked,
     /// or this one after a while.
-    pub(super) fn untyped_give_waits(&self, project: &str, sha256: [u8; 32], now_ms: u64) {
-        let Some((_, flow)) = self.boards.flow_by(project, &sha256) else {
+    pub(super) fn untyped_give_waits(
+        &self,
+        project: &str,
+        sha256: [u8; 32],
+        task: &str,
+        now_ms: u64,
+    ) {
+        let runs = self.boards.runs_by(project, &sha256).map(|flow| flow.runs);
+        let Some(run) = runs.and_then(|runs| runs.lane_of(task)) else {
             return;
         };
         let mut pending = self
@@ -3710,17 +3854,17 @@ impl Hub {
             .pending
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let key = (project.to_string(), sha256);
-        if pending.get(&key).is_some_and(|p| p.before == flow.run) {
+        let key = run_key(project, &run);
+        if pending.get(&key).is_some_and(|p| p.before.same_run(&run)) {
             return;
         }
         let wait_ms = self
-            .note_asked(project, &flow.run, Asked::note_put_off)
+            .note_asked(project, &run, Asked::note_put_off)
             .unwrap_or(GIVE_RETRY_MS);
         pending.insert(
             key,
             PendingGive {
-                before: flow.run,
+                before: run,
                 reference: None,
                 at_ms: now_ms,
                 until_ms: now_ms + wait_ms,
@@ -3743,7 +3887,9 @@ impl Hub {
         run: &FlowRuntime,
         now_ms: u64,
     ) -> u64 {
-        let (Some(review), Some(agent)) = (&run.review_task, &run.given_agent) else {
+        let (Some(task), Some(review), Some(agent)) =
+            (&run.task, &run.review_task, &run.given_agent)
+        else {
             return 0;
         };
         let here = agent
@@ -3753,7 +3899,7 @@ impl Hub {
             .review_away
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .count(project, sha256, review, here, now_ms)
+            .count(project, sha256, (task, review), here, now_ms)
     }
 
     /// t-6269 S3b-3: whether `project`'s shared flow is about to give card `task`: enabled, its run unpaused and standing at a `give` step
@@ -3860,12 +4006,11 @@ impl Hub {
         bound.stood == agora_mesh::flow_drive::Stood::of(work.as_ref())
             && self
                 .boards
-                .flow_by(project, &bound.sha256)
+                .flow_stands(project, &bound.before)
                 .is_some_and(|(kept, flow)| {
                     kept.sha256 == bound.sha256
                         && kept.statement == bound.statement
                         && flow.run.state == FlowState::Enabled
-                        && flow.run == bound.before
                         && pinned_of(&kept.statement).is_none_or(|enable| {
                             stored_statement(&kept.statement).is_some_and(|statement| {
                                 self.pins_hold(g, project, &statement, &enable, now_ms)
@@ -3911,7 +4056,7 @@ impl Hub {
         closed: Option<&str>,
         now_ms: u64,
     ) -> Vec<Body> {
-        let Some((kept, flow)) = self.boards.flow_by(project, &bound.sha256) else {
+        let Some((kept, flow)) = self.boards.flow_stands(project, &bound.before) else {
             return Vec::new();
         };
         let name = stored_statement(&kept.statement)

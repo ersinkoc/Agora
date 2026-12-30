@@ -584,10 +584,18 @@ impl RunState {
     /// t-15712: the machine did not begin the check now and may later (it is being paused, or runs another check of that agent): the run
     /// stands at the check's step again, not paused, and the check does not count against the hour.
     pub fn check_not_begun(&mut self, used: &mut FlowUse) {
-        if matches!(self.phase, Phase::CheckSent { .. }) {
+        if let Phase::CheckSent { at_ms, .. } = self.phase {
             self.phase = Phase::At;
-            // A flow has one check out at a time, so the last one counted is it. Not looked for by `at_ms`: a sleep moves that.
-            used.checks.pop();
+            // Counted at the time it was sent. A sleep moves `at_ms`: then the last one counted goes, which is its own while the flow has
+            // one card, and one as good for the hour's number otherwise.
+            match used.checks.iter().rposition(|&t| t == at_ms) {
+                Some(i) => {
+                    used.checks.remove(i);
+                }
+                None => {
+                    used.checks.pop();
+                }
+            }
         }
     }
 
@@ -3088,6 +3096,23 @@ next = { to = "wait-developer", max = 3 }
                 .collect();
             assert!(used.is_empty(), "at {}: {used:?}", flow.steps[at].id);
         }
+    }
+
+    /// Amendment G decision 5: with several cards out a check that did not begin gives back its own place in the hour, not the last one's.
+    #[test]
+    fn a_check_that_did_not_begin_gives_back_its_own_count() {
+        let flow = template();
+        let mut run = with_review(&flow).start(&mut FlowUse::default());
+        run.phase = Phase::CheckSent {
+            run_id: ID,
+            at_ms: 10,
+        };
+        let mut used = FlowUse {
+            checks: vec![5, 10, 20],
+            ..Default::default()
+        };
+        run.check_not_begun(&mut used);
+        assert_eq!((run.phase, used.checks), (Phase::At, vec![5, 20]));
     }
 
     /// t-15681: enabled again with its card open and refused by nobody, the run gives the card again; at any other place it stands still.

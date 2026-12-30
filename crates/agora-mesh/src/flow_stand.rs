@@ -11,6 +11,7 @@ use agora_core::flow_run::Phase;
 use agora_protocol::v1::{FlowState, FlowStatement};
 
 use crate::flow_drive::{FlowRuntime, Notice};
+use crate::flow_runs::FlowRuns;
 
 /// How long a card waits for an agent before the leader is told.
 pub const UNGIVEN_MS: u64 = 10 * 60 * 1000;
@@ -56,22 +57,22 @@ pub struct Away {
 }
 
 impl Away {
-    /// How long, at `now_ms`, the machine of the agent that has `card` was away since the run of `project`'s flow began to wait for it;
-    /// `here`: whether it can be reached now.
+    /// How long, at `now_ms`, the machine of the agent that has `review` was away since the run of `task` in `project`'s flow began to wait
+    /// for it; `here`: whether it can be reached now.
     pub fn count(
         &mut self,
         project: &str,
         sha256: [u8; 32],
-        card: &str,
+        (task, review): (&str, &str),
         here: bool,
         now_ms: u64,
     ) -> u64 {
         let seen = self
             .cards
-            .entry((project.to_string(), sha256))
-            .or_insert_with(|| (card.to_string(), now_ms, 0));
-        if seen.0 != card {
-            *seen = (card.to_string(), now_ms, 0);
+            .entry(key(project, sha256, Some(task)))
+            .or_insert_with(|| (review.to_string(), now_ms, 0));
+        if seen.0 != review {
+            *seen = (review.to_string(), now_ms, 0);
         }
         let went = now_ms.saturating_sub(std::mem::replace(&mut seen.1, now_ms));
         if !here {
@@ -80,10 +81,10 @@ impl Away {
         seen.2
     }
 
-    /// Keeps only the flows in force.
-    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32]) -> bool) {
+    /// Keeps only the cards of the flows in force that are still in hand (`""` for a flow alone).
+    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32], &str) -> bool) {
         self.cards
-            .retain(|(project, sha256), _| in_force(project, sha256));
+            .retain(|(project, sha256, card), _| in_force(project, sha256, card));
     }
 }
 
@@ -115,7 +116,7 @@ impl Spaced {
         rt: &FlowRuntime,
         now_ms: u64,
     ) -> bool {
-        let key = (project.to_string(), sha256);
+        let key = key(project, sha256, rt.task.as_deref());
         let times = rt.run.as_ref().map_or(0, |run| run.times_left());
         let (Some(task), 1..) = (rt.task.as_deref(), times) else {
             self.waits.remove(&key);
@@ -139,8 +140,29 @@ impl Spaced {
 /// The cause a flow stands still for: the task, the step and the word (a pause's [`FlowRuntime::paused_why`], or `ungiven`).
 type Cause = (String, usize, &'static str);
 
-/// A project and a flow's hash.
-type Key = (String, [u8; 32]);
+impl Seen {
+    /// Whether it is to be told now; if so it is tried again after a while, until [`Standing::told`].
+    fn is_due(&mut self, now_ms: u64) -> bool {
+        // A clock set back starts the waits again rather than making them longer.
+        self.since_ms = self.since_ms.min(now_ms);
+        self.again_ms = self.again_ms.min(now_ms.saturating_add(RETRY_MS));
+        let ungiven = self.cause.2 == "ungiven";
+        let waited = !ungiven || now_ms >= self.since_ms.saturating_add(UNGIVEN_MS);
+        let due = !self.told && waited && now_ms >= self.again_ms;
+        if due {
+            self.again_ms = now_ms.saturating_add(RETRY_MS);
+        }
+        due
+    }
+}
+
+/// A project, a flow's hash and one card it has in hand (Amendment G: each stands still for itself); no card for the flow alone.
+type Key = (String, [u8; 32], String);
+
+fn key(project: &str, sha256: [u8; 32], card: Option<&str>) -> Key {
+    let card = card.unwrap_or_default().to_string();
+    (project.to_string(), sha256, card)
+}
 
 #[derive(Debug)]
 struct Seen {
@@ -149,6 +171,8 @@ struct Seen {
     enable: String,
     since_ms: u64,
     told: bool,
+    /// The cards a notice about all of them names, each with its cause: told with it.
+    names: Vec<Cause>,
     /// Tried and not sent: not before this.
     again_ms: u64,
 }
@@ -231,7 +255,7 @@ impl Untaken {
         rt: &FlowRuntime,
         now_ms: u64,
     ) -> Option<u64> {
-        let key = (project.to_string(), rt.sha256);
+        let key = key(project, rt.sha256, rt.task.as_deref());
         let fresh = || Waits {
             task: rt.task.clone(),
             enable: statement.nonce.clone(),
@@ -256,14 +280,14 @@ impl Untaken {
     }
 
     /// The machine has the flow, or nothing is asked of it any more.
-    pub fn clear(&mut self, project: &str, sha256: [u8; 32]) {
-        self.waits.remove(&(project.to_string(), sha256));
+    pub fn clear(&mut self, project: &str, sha256: [u8; 32], card: Option<&str>) {
+        self.waits.remove(&key(project, sha256, card));
     }
 
-    /// Keeps only the flows in force.
-    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32]) -> bool) {
+    /// Keeps only the cards of the flows in force that are still in hand (`""` for a flow alone).
+    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32], &str) -> bool) {
         self.waits
-            .retain(|(project, sha256), _| in_force(project, sha256));
+            .retain(|(project, sha256, card), _| in_force(project, sha256, card));
     }
 }
 
@@ -328,10 +352,60 @@ fn cause(flow: &Flow, rt: &FlowRuntime) -> Option<Cause> {
     }
 }
 
+/// The [`Cause`] word of a flow whose every card stands still; its task is then the list of them ([`all_still`]).
+const ALL: &str = "all";
+
+/// Whether a flow with cards in hand can take another one at `now_ms`: it has room, and tasks and time of those its owner allowed are left.
+fn may_take_more(flow: &Flow, statement: &FlowStatement, runs: &FlowRuns, now_ms: u64) -> bool {
+    let allowed = statement.budget.as_ref().map_or(0, |b| b.tasks);
+    let tasks = agora_core::flow_run::Budget::resolve(allowed, 0, 0).map_or(0, |b| b.tasks);
+    runs.cards() < usize::from(flow.at_once)
+        && runs.state() == FlowState::Enabled
+        && runs.used().tasks_taken < tasks
+        && now_ms < statement.expires_at_ms
+}
+
+/// Amendment G decision 6: the cards of a flow that stands still as a whole, though each paused for itself: it has several, all paused, and
+/// can take no more.
+fn stands_whole(flow: &Flow, statement: &FlowStatement, runs: &FlowRuns, now_ms: u64) -> bool {
+    runs.cards() > 1
+        && !may_take_more(flow, statement, runs, now_ms)
+        && runs
+            .rows()
+            .iter()
+            .all(|rt| !matches!(rt.paused_why(), "" | "stopped"))
+}
+
+/// Why a run is paused, in a few words, for the list of a flow's cards.
+fn in_short(why: &str) -> &'static str {
+    match why {
+        "tasks" => "the tasks its owner allowed are used up",
+        "steps" => "it has used up the steps its owner allowed",
+        "checks" => "the checks for this hour are used up",
+        "expired" => "the time its owner allowed is over",
+        "lost" => "the result of a check was lost",
+        "checkout" => "the machine could not tell which folder a check belongs to",
+        "confinement" => "the machine cannot run a check with this agent's restrictions",
+        "start" => "a check could not be started",
+        "timeout" => "a check ran past its time limit and was ended",
+        "inconsistent" => "its state does not fit its steps",
+        "untaken" => "the machine of a check did not take the flow",
+        "not_allowed" => "its agent's machine no longer lets the flow give it",
+        "earlier" => "its agent's machine did not take the work back from Review",
+        _ => "the machine or the board refused its next step",
+    }
+}
+
 /// What the leader is told: why, and what goes on from there. The leader is an agent, so the words are fixed English, as every text a
 /// flow sends to agents is.
 fn text(cause: &Cause) -> String {
     let (task, _, why) = cause;
+    if *why == ALL {
+        return format!(
+            "The flow stands still: every task it has in hand has paused, and it takes no more until one of them goes on. The person returns \
+             a task that waits in Review, stops the flow for one task, or starts the flow again, which lets them all go on. {task}"
+        );
+    }
     if task.is_empty() && *why == "expired" {
         return "The time the owner allowed the flow is over, and it takes no more tasks. It goes on when the person who started it starts \
                 it again."
@@ -394,6 +468,69 @@ fn text(cause: &Cause) -> String {
 }
 
 impl Standing {
+    /// [`Self::due`] for a flow with all its cards: what to tell and the card it is about, `None` for the one notice about them all when the
+    /// flow stands still as a whole ([`stands_whole`]). Each is confirmed with [`Self::told`].
+    pub fn due_of(
+        &mut self,
+        project: &str,
+        flow: &Flow,
+        statement: &FlowStatement,
+        runs: &FlowRuns,
+        now_ms: u64,
+    ) -> Vec<(Option<String>, String)> {
+        let sha256 = runs.sha256();
+        let whole = key(project, sha256, None);
+        if !stands_whole(flow, statement, runs, now_ms) {
+            if runs.cards() > 0 {
+                self.seen.remove(&whole);
+            }
+            let rows = runs.rows().into_iter();
+            return rows
+                .filter_map(|rt| {
+                    let text = self.due(project, sha256, flow, statement, &rt, now_ms)?;
+                    Some((rt.task, text))
+                })
+                .collect();
+        }
+        let names: Vec<Cause> = runs
+            .rows()
+            .iter()
+            .filter_map(|rt| cause(flow, rt))
+            .collect();
+        let list: Vec<String> = names
+            .iter()
+            .map(|(task, _, why)| format!("{task}: {}", in_short(why)))
+            .collect();
+        let cause = (list.join("; "), 0, ALL);
+        let seen = self.told_now(whole, cause.clone(), statement, now_ms);
+        seen.names = names;
+        let due = seen.is_due(now_ms);
+        due.then(|| (None, text(&cause))).into_iter().collect()
+    }
+
+    /// What is kept of `key`, begun anew when it stands still for another cause or under another enable.
+    fn told_now(
+        &mut self,
+        key: Key,
+        cause: Cause,
+        statement: &FlowStatement,
+        now_ms: u64,
+    ) -> &mut Seen {
+        let fresh = || Seen {
+            cause: cause.clone(),
+            enable: statement.nonce.clone(),
+            since_ms: now_ms,
+            told: false,
+            names: Vec::new(),
+            again_ms: 0,
+        };
+        let seen = self.seen.entry(key).or_insert_with(fresh);
+        if seen.cause != cause || seen.enable != statement.nonce {
+            *seen = fresh();
+        }
+        seen
+    }
+
     /// The text to tell the leader about `project`'s flow `sha256` now, if it stands still for a cause not told yet. The caller sends it
     /// and says so with [`Self::told`]; one not sent is due again after a while.
     pub fn due(
@@ -405,37 +542,35 @@ impl Standing {
         rt: &FlowRuntime,
         now_ms: u64,
     ) -> Option<String> {
-        let key = (project.to_string(), sha256);
+        let key = key(project, sha256, rt.task.as_deref());
         let Some(cause) = cause(flow, rt) else {
             self.seen.remove(&key);
             return None;
         };
-        let fresh = || Seen {
-            cause: cause.clone(),
-            enable: statement.nonce.clone(),
-            since_ms: now_ms,
-            told: false,
-            again_ms: 0,
-        };
-        let seen = self.seen.entry(key).or_insert_with(fresh);
-        if seen.cause != cause || seen.enable != statement.nonce {
-            *seen = fresh();
-        }
-        // A clock set back starts the waits again rather than making them longer.
-        seen.since_ms = seen.since_ms.min(now_ms);
-        seen.again_ms = seen.again_ms.min(now_ms.saturating_add(RETRY_MS));
-        let waited = cause.2 != "ungiven" || now_ms >= seen.since_ms.saturating_add(UNGIVEN_MS);
-        if seen.told || !waited || now_ms < seen.again_ms {
-            return None;
-        }
-        seen.again_ms = now_ms.saturating_add(RETRY_MS);
-        Some(text(&cause))
+        let seen = self.told_now(key, cause.clone(), statement, now_ms);
+        seen.is_due(now_ms).then(|| text(&cause))
     }
 
-    /// What [`Self::due`] gave for this flow was sent (or there is no leader to send it to).
-    pub fn told(&mut self, project: &str, sha256: [u8; 32]) {
-        if let Some(seen) = self.seen.get_mut(&(project.to_string(), sha256)) {
-            seen.told = true;
+    /// What [`Self::due`] gave for this run, or [`Self::due_of`] for all of the flow (no `card`), was sent (or there is no leader to send it
+    /// to).
+    pub fn told(&mut self, project: &str, sha256: [u8; 32], card: Option<&str>) {
+        let Some(seen) = self.seen.get_mut(&key(project, sha256, card)) else {
+            return;
+        };
+        seen.told = true;
+        // Each card it named is told of with it: when one of them goes on, the others are not said again one by one.
+        let (enable, since_ms) = (seen.enable.clone(), seen.since_ms);
+        for cause in std::mem::take(&mut seen.names) {
+            let key = key(project, sha256, Some(&cause.0));
+            let told = Seen {
+                cause,
+                enable: enable.clone(),
+                since_ms,
+                told: true,
+                names: Vec::new(),
+                again_ms: 0,
+            };
+            self.seen.insert(key, told);
         }
     }
 
@@ -446,16 +581,16 @@ impl Standing {
         }
     }
 
-    /// This flow holds no card, so it stands still for nothing.
+    /// This flow is enabled and waits for its next card, so the flow alone stands still for nothing.
     pub fn clear(&mut self, project: &str, sha256: [u8; 32]) {
-        let key = (project.to_string(), sha256);
+        let key = key(project, sha256, None);
         self.seen.remove(&key);
     }
 
-    /// Keeps only the flows in force.
-    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32]) -> bool) {
+    /// Keeps only the cards of the flows in force that are still in hand (`""` for a flow alone).
+    pub fn retain_flows(&mut self, mut in_force: impl FnMut(&str, &[u8; 32], &str) -> bool) {
         self.seen
-            .retain(|(project, sha256), _| in_force(project, sha256));
+            .retain(|(project, sha256, card), _| in_force(project, sha256, card));
     }
 
     /// A clock set back moves the times of what is owed and of the posts that are out back with it, so that nothing waits longer.
@@ -504,7 +639,7 @@ impl Standing {
         self.owed.retain(|o| {
             now_ms < o.until_ms
                 && o.stands.is_none_or(|sha256| {
-                    seen.get(&(o.project.clone(), sha256))
+                    seen.get(&key(&o.project, sha256, o.notice.task.as_deref()))
                         .is_some_and(|s| text(&s.cause) == o.notice.text)
                 })
         });
@@ -635,6 +770,7 @@ mod tests {
     fn by(n: u8) -> FlowStatement {
         FlowStatement {
             nonce: n.to_string(),
+            expires_at_ms: u64::MAX,
             ..Default::default()
         }
     }
@@ -685,7 +821,7 @@ mod tests {
         assert_eq!(at(9_000_000), Some(1_000), "away for long");
         assert_eq!(at(9_001_000), Some(2_000));
         assert_eq!(at(5_000), Some(1_000), "a clock set back");
-        u.clear(P, SHA);
+        u.clear(P, SHA, rt.task.as_deref());
         assert_eq!(u.again(P, &by(2), &rt, 6_000), Some(1_000));
     }
 
@@ -735,7 +871,7 @@ mod tests {
                 s.due(P, SHA, &flow, &by(1), &rt, now + RETRY_MS).is_some(),
                 "not sent: tried again"
             );
-            s.told(P, SHA);
+            s.told(P, SHA, rt.task.as_deref());
             assert_eq!(
                 s.due(P, SHA, &flow, &by(1), &rt, now + 100_000),
                 None,
@@ -754,6 +890,101 @@ mod tests {
         assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 9_000_000), None);
     }
 
+    /// Amendment G: two cards of one flow that stand still are told one by one, and neither starts the other's telling again.
+    #[test]
+    fn two_cards_of_a_flow_stand_still_each_for_itself() {
+        let (flow, mut one) = standing_at_a_give();
+        one.run.as_mut().unwrap().paused = Some(Pause::Refused);
+        let mut two = one.clone();
+        two.task = Some("t-2".into());
+        let mut s = Standing::default();
+        for (rt, card) in [(&one, "t-1"), (&two, "t-2")] {
+            let text = s.due(P, SHA, &flow, &by(1), rt, 1000).unwrap();
+            assert!(text.ends_with(card), "{text}");
+            s.told(P, SHA, Some(card));
+        }
+        for rt in [&one, &two, &one] {
+            assert_eq!(s.due(P, SHA, &flow, &by(1), rt, 900_000), None);
+        }
+        // The first ended: its card is told anew should it stand still in a later run.
+        s.retain_flows(|_, _, card| card == "t-2");
+        assert!(s.due(P, SHA, &flow, &by(1), &one, 900_000).is_some());
+        assert_eq!(s.due(P, SHA, &flow, &by(1), &two, 900_000), None);
+    }
+
+    /// Amendment G decision 6: when the last card that went on pauses too, one notice names each card and why, and no card is told of again
+    /// by itself, also after one of them went on. A flow that may still take another card has not stopped as a whole.
+    #[test]
+    fn a_flow_whose_every_card_paused_is_told_of_once_with_each_card() {
+        let (mut flow, mut one) = standing_at_a_give();
+        flow.at_once = 2;
+        let mut two = one.clone();
+        two.task = Some("t-2".into());
+        let mut s = Standing::default();
+        let due = |s: &mut Standing, flow: &Flow, rows: [&FlowRuntime; 2], now_ms| {
+            let runs = FlowRuns::of_cards(rows[0].clone(), &[rows[1].clone()]).unwrap();
+            s.due_of(P, flow, &by(1), &runs, now_ms)
+        };
+
+        one.run.as_mut().unwrap().paused = Some(Pause::StepsSpent);
+        let told = due(&mut s, &flow, [&one, &two], 1000);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert_eq!(told[0].0.as_deref(), Some("t-1"));
+        s.told(P, SHA, Some("t-1"));
+
+        two.run.as_mut().unwrap().paused = Some(Pause::Refused);
+        let mut wider = flow.clone();
+        wider.at_once = 3;
+        let apart = due(&mut Standing::default(), &wider, [&one, &two], 2000);
+        assert_eq!(apart.len(), 2, "room for a third card: {apart:?}");
+
+        let told = due(&mut s, &flow, [&one, &two], 2000);
+        let [(None, text)] = told.as_slice() else {
+            panic!("one notice about all: {told:?}");
+        };
+        assert!(text.contains("t-1: it has used up the steps"), "{text}");
+        assert!(text.contains("t-2: the machine or the board"), "{text}");
+        s.told(P, SHA, None);
+        assert_eq!(due(&mut s, &flow, [&one, &two], 900_000), []);
+
+        let mut on = one.clone();
+        on.run.as_mut().unwrap().paused = None;
+        assert_eq!(
+            due(&mut s, &flow, [&on, &two], 900_001),
+            [],
+            "t-2 was named"
+        );
+        // It pauses again: the flow stands still anew.
+        assert_eq!(due(&mut s, &flow, [&one, &two], 900_002).len(), 1);
+    }
+
+    /// Two of three cards in hand, both paused, and the owner's tasks used up: no third one comes, so the flow stands still as a whole.
+    #[test]
+    fn a_flow_with_room_and_no_tasks_left_stands_still_as_a_whole() {
+        let (mut flow, mut one) = standing_at_a_give();
+        flow.at_once = 3;
+        one.run.as_mut().unwrap().paused = Some(Pause::Refused);
+        one.used.tasks_taken = 2;
+        let mut two = one.clone();
+        two.task = Some("t-2".into());
+        let runs = FlowRuns::of_cards(one, &[two]).unwrap();
+        let mut by = by(1);
+        by.budget = Some(agora_protocol::v1::FlowBudget {
+            tasks: 2,
+            ..Default::default()
+        });
+        let told = Standing::default().due_of(P, &flow, &by, &runs, 1000);
+        assert!(matches!(told.as_slice(), [(None, _)]), "{told:?}");
+        // A task left, and its time over.
+        by.budget = None;
+        by.expires_at_ms = 1000;
+        let told = Standing::default().due_of(P, &flow, &by, &runs, 1000);
+        assert!(matches!(told.as_slice(), [(None, _)]), "{told:?}");
+        // Neither: a third card may still come, so each is told of for itself.
+        let told = Standing::default().due_of(P, &flow, &by, &runs, 999);
+        assert_eq!(told.len(), 2, "{told:?}");
+    }
+
     /// The checks of the last hour still count when the owner enables the flow again at once: it pauses again, and that is told again.
     #[test]
     fn a_flow_enabled_again_that_pauses_again_at_once_is_told_again() {
@@ -762,7 +993,7 @@ mod tests {
         rt.run.as_mut().unwrap().paused = Some(Pause::ChecksSpent);
         let text = s.due(P, SHA, &flow, &by(1), &rt, 1000).unwrap();
         assert!(text.contains("only once an hour has passed"), "{text}");
-        s.told(P, SHA);
+        s.told(P, SHA, rt.task.as_deref());
         assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 900_000), None);
         assert!(s.due(P, SHA, &flow, &by(2), &rt, 900_001).is_some());
     }
@@ -777,7 +1008,7 @@ mod tests {
         rt.move_to(FlowState::Expired);
         let text = s.due(P, SHA, &flow, &by(1), &rt, 2000).unwrap();
         assert!(text.starts_with("The time the owner allowed"), "{text}");
-        s.told(P, SHA);
+        s.told(P, SHA, rt.task.as_deref());
         assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 900_000), None);
         rt.move_to(FlowState::Stopped);
         assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 900_001), None);
@@ -798,15 +1029,18 @@ mod tests {
     #[test]
     fn the_time_a_reviewers_machine_is_away_is_counted_for_each_review_on_its_own() {
         let mut a = Away::default();
-        assert_eq!(a.count(P, SHA, "t-2", true, 1000), 0);
-        assert_eq!(a.count(P, SHA, "t-2", false, 3000), 2000);
-        assert_eq!(a.count(P, SHA, "t-2", true, 9000), 2000);
-        assert_eq!(a.count(P, SHA, "t-2", false, 9500), 2500);
+        assert_eq!(a.count(P, SHA, ("t-1", "t-2"), true, 1000), 0);
+        assert_eq!(a.count(P, SHA, ("t-1", "t-2"), false, 3000), 2000);
+        assert_eq!(a.count(P, SHA, ("t-1", "t-2"), true, 9000), 2000);
+        assert_eq!(a.count(P, SHA, ("t-1", "t-2"), false, 9500), 2500);
         // A clock set back counts nothing; the next review starts from none.
-        assert_eq!(a.count(P, SHA, "t-2", false, 100), 2500);
-        assert_eq!(a.count(P, SHA, "t-3", false, 9900), 0);
-        a.retain_flows(|_, _| false);
-        assert_eq!(a.count(P, SHA, "t-3", false, 99_000), 0);
+        assert_eq!(a.count(P, SHA, ("t-1", "t-2"), false, 100), 2500);
+        assert_eq!(a.count(P, SHA, ("t-1", "t-3"), false, 9900), 0);
+        // Amendment G: another card's review of the same flow counts for itself.
+        assert_eq!(a.count(P, SHA, ("t-7", "t-8"), false, 9900), 0);
+        assert_eq!(a.count(P, SHA, ("t-1", "t-3"), false, 10_000), 100);
+        a.retain_flows(|_, _, _| false);
+        assert_eq!(a.count(P, SHA, ("t-1", "t-3"), false, 99_000), 0);
     }
 
     #[test]
@@ -818,7 +1052,7 @@ mod tests {
         assert!(s
             .due(P, SHA, &flow, &by(1), &rt, 1000 + UNGIVEN_MS)
             .is_some());
-        s.told(P, SHA);
+        s.told(P, SHA, rt.task.as_deref());
         assert_eq!(s.due(P, SHA, &flow, &by(1), &rt, 9 * UNGIVEN_MS), None);
         // Given, then the next card waits: its own ten minutes.
         rt.task = Some("t-2".into());
@@ -930,12 +1164,13 @@ mod tests {
         let cause: Cause = ("t-1".into(), Default::default(), "blocked");
         let stands = text(&cause);
         s.seen.insert(
-            (String::new(), [1; 32]),
+            key("", [1; 32], Some("t-1")),
             Seen {
                 cause,
                 enable: String::new(),
                 since_ms: 0,
                 told: true,
+                names: Vec::new(),
                 again_ms: 0,
             },
         );

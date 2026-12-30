@@ -7,6 +7,8 @@
 //!
 //! Facts are read from the committed board, never from events or from what an agent wrote, so a restart misses none.
 
+use std::collections::BTreeSet;
+
 use agora_core::flow::{AskFor, Flow, Kind, MessageTo, MoveColumn, TakeColumn, WaitFor};
 use agora_core::flow_run::{
     Action, Budget, Done, Early, EndWhy, Facts, FlowUse, GiveTarget, Holder, Idle, Note, Pause,
@@ -17,6 +19,7 @@ use agora_core::{AgentId, NodeId, RunId};
 use agora_protocol::v1::{self, flow_role_binding::To, FlowState, TaskFlowRunState};
 
 use crate::broker::{Mesh, TaskStatus};
+use crate::flow_runs::FlowRuns;
 use crate::flow_word::StepWord;
 
 /// The reason a flow's Blocked carries (fixed text: the window shows it as the flow's, ADR-0169).
@@ -716,11 +719,72 @@ pub struct StepIn<'a> {
     pub claim_revision: Option<u64>,
     pub reach: Reach<'a>,
     pub now_ms: u64,
-    /// ADR-0169 Amendment D (t-11088): the cards the runs of the project's other flows hold, which this flow's `take` passes over (one
-    /// task, one run). Empty where the writer keeps one flow a project.
+    /// ADR-0169 Amendment D (t-11088): the cards the runs of the project's flows hold, which this flow's `take` passes over (one task, one
+    /// run); with one card at once, its own have none then.
     pub held_elsewhere: &'a [String],
     /// t-15895: how long the machine of the agent the run waits for could not be reached since the wait began, as far as the writer knows.
     pub away_ms: u64,
+    /// Amendment G: whose hands are free, on a board with a flow that may have several cards at once. `None` with one card a flow: then a
+    /// flow takes its card first and looks for a hand after.
+    pub hands: Option<&'a Hands>,
+}
+
+/// Amendment G decisions 3 and 4: the agents of a project as its flows see them before one step, by their ids on the board.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hands {
+    /// The other cards this flow has in hand.
+    pub in_hand: usize,
+    /// The slots this flow's runs wait for a hand of, one for each such run.
+    pub waits: Vec<String>,
+    /// Those with a card of one of the project's flows, as developer or as reviewer, also one on its way to them.
+    pub carry: BTreeSet<String>,
+    /// Those that run now and are not in a turn.
+    pub free: BTreeSet<String>,
+}
+
+impl Hands {
+    /// What the board in `mesh` says for a step of the flow `runs` (as `flow`): `all`, that one among them, are the project's flows in force,
+    /// `on_the_way` the cards whose give is out and the agent each went to, `free` those that run and are not in a turn.
+    pub fn of<'a>(
+        mesh: &Mesh,
+        project: &str,
+        (runs, flow): (&FlowRuns, &Flow),
+        all: impl IntoIterator<Item = &'a FlowRuns>,
+        on_the_way: impl IntoIterator<Item = (String, String)>,
+        free: BTreeSet<String>,
+    ) -> Self {
+        let (given, asked): (BTreeSet<String>, Vec<String>) = on_the_way.into_iter().unzip();
+        let held = all.into_iter().flat_map(|runs| runs.held());
+        let holders = held.filter_map(|id| holder_of(mesh, project, id));
+        let waits = runs.rows().into_iter().filter_map(|rt| {
+            // One whose give is out has found its hand.
+            rt.task.filter(|task| !given.contains(task))?;
+            let run = rt
+                .run
+                .filter(|r| r.paused.is_none() && r.phase == Phase::At)?;
+            flow.first_give(run.step).map(str::to_string)
+        });
+        Self {
+            in_hand: runs.cards(),
+            waits: waits.collect(),
+            carry: holders
+                .map(|id| id.as_str().to_string())
+                .chain(asked)
+                .collect(),
+            free,
+        }
+    }
+
+    /// Whether a card taken for `slot` would find a hand: one of `agents` more is free and holds no card than runs wait for that slot
+    /// already.
+    fn one_free(&self, mesh: &Mesh, slot: &str, agents: impl Iterator<Item = AgentId>) -> bool {
+        let waiting = self.waits.iter().filter(|s| *s == slot).count();
+        agents
+            .filter(|id| self.free.contains(id.as_str()) && !self.carry.contains(id.as_str()))
+            .filter(|id| mesh.claimed_task(id).is_none())
+            .count()
+            > waiting
+    }
 }
 
 /// A step the run took on its task, for the task's history (ADR-0169 Amendment A decision 5, `FLOW_STEP`): the step it left by a
@@ -798,6 +862,8 @@ pub struct Give {
     pub task: String,
     /// The team's agents bound to the step's slot, the ones to try first first.
     pub candidates: Vec<AgentIdentity>,
+    /// Whether there are none only because each agent of the slot has a card of the project's flows (Amendment G decision 4): the run waits.
+    pub all_busy: bool,
     /// The give step's role slot, as the flow's TOML names it (the hub's `FlowGive.slot`).
     pub slot: String,
     pub reopen: bool,
@@ -1120,6 +1186,18 @@ fn worker_of(mesh: &Mesh, project: &str, task: &str) -> Option<AgentId> {
         .filter(|_| entry.status != TaskStatus::Open && !entry.fields.is_some_and(|f| f.archived))
 }
 
+/// The agent whose work on the card `task` was sent back: it reported it, or did so last on a card open again. `None` for one an agent gave
+/// back with a reason of its own.
+fn author_of(mesh: &Mesh, project: &str, task: &str) -> Option<AgentId> {
+    worker_of(mesh, project, task).or_else(|| {
+        let entry = mesh.board_task(project, task).ok()?;
+        let gave_back = |f: &v1::TaskFields| !f.release_reason.is_empty();
+        let reported = entry.review?.metadata.reporting_agent_id;
+        (!reported.is_empty() && !entry.fields.as_ref().is_some_and(gave_back))
+            .then(|| AgentId::new(reported))
+    })
+}
+
 /// t-15681: whether `holder` has the card in the place of `given`, whom the flow gave it to: both are bound to one and the same slot of a
 /// give that leads to the run's wait. A pinned flow (ADR-0185) needs no look at its pins here: a pinned slot names exactly one agent, so nobody else is of it
 /// unless pinned to a slot of its own, and every pin is looked at before each step; a slot bound to a role is one the owner left unpinned.
@@ -1199,6 +1277,27 @@ pub fn slot_agents(
     }
 }
 
+/// [`slot_agents`] of `slot` that a give may go to: without those that have a card of the project's flows already (Amendment G decision 4),
+/// and whether it waits for one of those. While one of the slot `may` have the card, those who may not (a review's own authors) are left out
+/// too: the give waits for that one and is not refused by them.
+fn free_of_flows(
+    s: &StepIn<'_>,
+    slot: &str,
+    may: impl Fn(&AgentId) -> bool,
+) -> (Vec<AgentIdentity>, bool) {
+    let mut agents = slot_agents(s.team, s.statement, slot, s.reach);
+    let Some(hands) = s.hands else {
+        return (agents, false);
+    };
+    if agents.iter().any(|i| may(&s.reach.board_id(i))) {
+        agents.retain(|i| may(&s.reach.board_id(i)));
+    }
+    let any = !agents.is_empty();
+    agents.retain(|i| !hands.carry.contains(s.reach.board_id(i).as_str()));
+    let all_busy = any && agents.is_empty();
+    (agents, all_busy)
+}
+
 /// A role from the wire.
 pub(crate) fn role_of(value: i32) -> Option<Role> {
     match v1::TeamRole::try_from(value).ok()? {
@@ -1265,11 +1364,22 @@ fn decide_step(
     };
     match rt.run.take() {
         None => match runner.idle(&rt.used, now_ms) {
+            // Amendment G decision 6: no more is taken, and the cards in hand go on; the last of them ends the flow.
+            Idle::Paused(_) if s.hands.is_some_and(|h| h.in_hand > 0) => return None,
             Idle::Paused(p) => {
                 rt.state = flow_state_of(p)?;
                 log.push(format!("flow: {project} {name}: paused ({p:?})"));
             }
             Idle::Take { column, label } => {
+                // Amendment G decision 3: with none free the card stays in To do, where a person sees it and an agent may take it.
+                let many = s.hands.filter(|_| flow.at_once > 1);
+                if let Some((hands, slot)) = many.zip(flow.first_give(rt.used.next_take)) {
+                    let agents = slot_agents(s.team, statement, slot, s.reach);
+                    let ids = agents.iter().map(|i| s.reach.board_id(i));
+                    if !hands.one_free(mesh, slot, ids) {
+                        return None;
+                    }
+                }
                 let skip: Vec<String> =
                     rt.stopped.iter().chain(s.held_elsewhere).cloned().collect();
                 let found = mesh.flow_next_task_but(
@@ -1557,8 +1667,16 @@ fn decide_step(
                     );
                     given.seen = last_report(mesh, project, &task);
                     after.run = Some(given);
-                    let mut candidates = slot_agents(s.team, statement, &slot, s.reach);
-                    candidates.sort_by_key(|i| mesh.claimed_task(&s.reach.board_id(i)).is_some());
+                    let (mut candidates, all_busy) = free_of_flows(s, &slot, |_| true);
+                    // With several cards at once its author may have another one by now; one that is free goes on with its own work.
+                    let author = s.hands.and_then(|_| author_of(mesh, project, &task));
+                    candidates.sort_by_key(|i| {
+                        let id = s.reach.board_id(i);
+                        (
+                            mesh.claimed_task(&id).is_some(),
+                            author.as_ref() != Some(&id),
+                        )
+                    });
                     // Recorded with the claim that makes the give (the hub's and a machine's own board's history, t-6661).
                     if reopen {
                         taken.push(acted(StepWord::Reopened, &run));
@@ -1568,6 +1686,7 @@ fn decide_step(
                         stood: Stood::here(mesh, project, &task),
                         task,
                         candidates,
+                        all_busy,
                         slot,
                         reopen,
                         note,
@@ -1607,7 +1726,8 @@ fn decide_step(
                         now_ms,
                     );
                     after.run = Some(given);
-                    let mut candidates = slot_agents(s.team, statement, &slot, s.reach);
+                    let may = |id: &AgentId| mesh.check_task_claim(id, &review).is_ok();
+                    let (mut candidates, all_busy) = free_of_flows(s, &slot, may);
                     // One that held the task may not review it (the claim refuses it): the others first, and the one the review was
                     // given to before, which left it, after them (t-15675).
                     candidates.sort_by_key(|i| {
@@ -1623,6 +1743,7 @@ fn decide_step(
                         stood: Stood::here(mesh, project, &task),
                         task: review,
                         candidates,
+                        all_busy,
                         slot,
                         reopen: false,
                         note,
@@ -2149,6 +2270,7 @@ mod stop_tests {
                 now_ms: 1000,
                 held_elsewhere: &[],
                 away_ms: 0,
+                hands: None,
             };
             if goes_on {
                 // The claim's number is not known yet: the run neither follows without it nor ends; it looks again.
@@ -2291,6 +2413,7 @@ mod stop_tests {
                         now_ms: 1000,
                         held_elsewhere: &[],
                         away_ms: 0,
+                        hands: None,
                     };
                     // The step before the check is written first; what follows from it is the check, or the end.
                     let mut asked = None;
@@ -2376,6 +2499,7 @@ mod stop_tests {
             now_ms: 1000,
             held_elsewhere: &[],
             away_ms: 0,
+            hands: None,
         };
         let mut run = run_paused(None);
         run.step = 3;
@@ -2394,6 +2518,50 @@ mod stop_tests {
         };
         assert!(to(&run, "b"));
         assert!(!to(&run, "c"));
+    }
+
+    /// Amendment G decision 3: a card in hand that waits for an agent comes before a new one: only a free agent more than such cards lets the
+    /// flow take. One that is paused, whose give is out, or that an agent works on waits for nobody.
+    #[test]
+    fn a_card_that_waits_for_an_agent_comes_before_a_new_one() {
+        let flow = agora_core::flow::parse(
+            b"format = 1\nat_once = 4\nname = \"f\"\nslots = [\"d\"]\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n[[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"d\"\nnext = \"wait\"\n[[steps]]\nid = \"wait\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n",
+        )
+        .unwrap();
+        let card = |task: &str, run: RunState| {
+            let mut rt = FlowRuntime::enabled([1; 32]);
+            (rt.task, rt.run) = (Some(task.into()), Some(run));
+            rt
+        };
+        let mut works = run_paused(None);
+        works.step = 2;
+        works.phase = Phase::Waiting { since_ms: 1 };
+        let runs = FlowRuns::of_cards(
+            card("t-1", works),
+            &[
+                card("t-2", run_paused(Some(Pause::Refused))),
+                card("t-3", run_paused(None)),
+                card("t-4", run_paused(None)),
+            ],
+        )
+        .unwrap();
+        let mesh = Mesh::new(crate::broker::Limits::default());
+        let ids = |n: usize| ["a", "b", "c"].into_iter().take(n).map(AgentId::new);
+        let hands = |given: Option<(String, String)>, n: usize| {
+            let free = ids(n).map(|id| id.as_str().to_string()).collect();
+            Hands::of(&mesh, "p", (&runs, &flow), [&runs], given, free)
+        };
+        assert_eq!(hands(None, 2).waits, ["d", "d"]);
+        assert!(!hands(None, 2).one_free(&mesh, "d", ids(2)));
+        assert!(hands(None, 3).one_free(&mesh, "d", ids(3)));
+        assert!(
+            hands(None, 1).one_free(&mesh, "e", ids(1)),
+            "of another slot"
+        );
+        // One give is out to a: b is for the other card, c for a new one.
+        let out = || Some(("t-3".to_string(), "a".to_string()));
+        assert!(!hands(out(), 2).one_free(&mesh, "d", ids(2)));
+        assert!(hands(out(), 3).one_free(&mesh, "d", ids(3)));
     }
 
     /// t-15675: a flow's move to Doing leaves a card its agent holds with that agent; a move to To do takes it back, as before.
@@ -2444,6 +2612,7 @@ mod stop_tests {
                 now_ms: 1000,
                 held_elsewhere: &[],
                 away_ms: 0,
+                hands: None,
             };
             let decided = decide(&step, &rt, &mesh, &mut || Some([7; 16]), &mut Vec::new());
             let Decision::Write(w) = decided else {

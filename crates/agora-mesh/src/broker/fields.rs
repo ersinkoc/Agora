@@ -1309,6 +1309,7 @@ mod tests {
             now_ms: 1000,
             held_elsewhere: &[],
             away_ms: 0,
+            hands: None,
         };
         let mut rid = || Some([7u8; 16]);
         let mut decided = |mesh: &Mesh| {

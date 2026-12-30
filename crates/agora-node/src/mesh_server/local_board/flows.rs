@@ -21,7 +21,7 @@ pub(in crate::mesh_server) use agora_mesh::flow_drive::FlowRuntime;
 pub(in crate::mesh_server) use agora_mesh::flow_runs::FlowRuns;
 
 /// ADR-0169 Amendment D (t-11088 b4a): a project's flows in force, each with what it has done, by its hash. One task, one run: a card
-/// one flow's run holds is passed over by the others' (`held_by_other_flows`).
+/// one flow's run holds is passed over by the others' (`held_by_flows`).
 pub(in crate::mesh_server) type ProjectFlows = BTreeMap<[u8; 32], FlowRuns>;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -355,6 +355,22 @@ impl LocalBoards {
         Some((kept, runtime))
     }
 
+    /// The flow of hash `sha256` in force for `project`, with every card it has in hand.
+    pub(in crate::mesh_server) fn runs_by(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+    ) -> Option<FlowRuns> {
+        self.teams.get(project)?.flow_of(sha256)?;
+        self.flows.get(project)?.get(sha256).cloned()
+    }
+
+    /// Whether the run that `before` was read from has not moved since ([`FlowRuns::stands`]).
+    pub(in crate::mesh_server) fn flow_stands(&self, project: &str, before: &FlowRuntime) -> bool {
+        self.runs_by(project, &before.sha256)
+            .is_some_and(|runs| runs.stands(before).is_some())
+    }
+
     /// t-15709: the hashes of the flows `project` keeps on this board.
     pub(in crate::mesh_server) fn flow_hashes(&self, project: &str) -> Vec<[u8; 32]> {
         self.runs_of(project)
@@ -443,19 +459,14 @@ impl LocalBoards {
         Ok(())
     }
 
-    /// ADR-0169 Amendment D (t-11088 b4a): the cards the runs of `project`'s flows other than `sha256` hold (the task in hand and the
-    /// review task made for it), which that flow's `take` passes over: one task, one run.
-    pub(in crate::mesh_server) fn held_by_other_flows(
-        &self,
-        project: &str,
-        sha256: &[u8; 32],
-    ) -> Vec<String> {
+    /// ADR-0169 Amendment D (t-11088 b4a): the cards the runs of `project`'s flows hold (the tasks in hand and the review tasks made for
+    /// them), which every flow's `take` passes over: one task, one run.
+    pub(in crate::mesh_server) fn held_by_flows(&self, project: &str) -> Vec<String> {
         self.flows
             .get(project)
             .into_iter()
-            .flat_map(|runs| runs.iter())
-            .filter(|(sha, _)| *sha != sha256)
-            .flat_map(|(_, runs)| runs.held().cloned())
+            .flat_map(|runs| runs.values())
+            .flat_map(|runs| runs.held().cloned())
             .collect()
     }
 
@@ -653,7 +664,9 @@ impl LocalBoards {
     ) -> Result<agora_mesh::flow_drive::StoppedRun, agora_protocol::Error> {
         let not_enabled = || agora_protocol::Error::new(agora_protocol::ErrorCode::FlowNotEnabled);
         let sha256 = <[u8; 32]>::try_from(sha256).map_err(|_| not_enabled())?;
-        let Some((kept, before)) = self.flow_by(project, &sha256) else {
+        let run = self.runs_by(project, &sha256);
+        let run = run.and_then(|runs| runs.lane_of(task));
+        let Some(((kept, _), before)) = self.flow_by(project, &sha256).zip(run) else {
             return Err(not_enabled());
         };
         if before.state != FlowState::Enabled {
@@ -662,45 +675,49 @@ impl LocalBoards {
         self.end_flow_run(mesh, project, &kept, before, task, StepWord::Stopped)
     }
 
-    /// t-15713 (ADR-0185): before the pinned `flow` takes the place of the same flow with other pins at version `expected` + 1: its run
-    /// ends when the agent that has its card is not one the new pins name ([`FlowRuntime::confirmed_by`]). Written first and alone, so a
-    /// node that stops here has no run that goes on for an agent nobody confirmed. Returns the run it ended.
+    /// t-15713 (ADR-0185): before the pinned `flow` takes the place of the same flow with other pins at version `expected` + 1: a run of it
+    /// ends when the agent that has its card is not one the new pins name ([`FlowRuntime::confirmed_by`]). Each written first and alone, so
+    /// a node that stops here has no run that goes on for an agent nobody confirmed. Returns the runs it ended.
     pub(in crate::mesh_server) fn end_unconfirmed(
         &mut self,
         mesh: &Mutex<Mesh>,
         project: &str,
         expected: u64,
         flow: &KeptFlow,
-    ) -> Result<Option<agora_mesh::flow_drive::StoppedRun>, agora_protocol::Error> {
+    ) -> Result<Vec<agora_mesh::flow_drive::StoppedRun>, agora_protocol::Error> {
         use agora_protocol::flow::{record_parts, record_pins, same_flow};
         let team = self.team(project);
-        let Some((kept, before)) = self.flow_by(project, &flow.sha256) else {
-            return Ok(None);
+        let runs = self.runs_by(project, &flow.sha256);
+        let Some(((kept, _), runs)) = self.flow_by(project, &flow.sha256).zip(runs) else {
+            return Ok(Vec::new());
         };
         if team.version() != expected
             || !same_flow(&kept.statement, &flow.statement)
             || record_pins(&kept.statement) == record_pins(&flow.statement)
         {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let (Some((old, _)), Some((new, _)), Some(task)) = (
-            record_parts(&kept.statement),
-            record_parts(&flow.statement),
-            before.task.clone(),
-        ) else {
-            return Ok(None);
+        let (Some((old, _)), Some((new, _))) =
+            (record_parts(&kept.statement), record_parts(&flow.statement))
+        else {
+            return Ok(Vec::new());
         };
-        let reach = agora_mesh::flow_drive::Reach::Machine(&self.node);
-        let goes_on = {
-            let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
-            before.confirmed_by(&old, &new, &team, reach, &mesh, project)
-        };
-        if goes_on {
-            return Ok(None);
+        let mut ended = Vec::new();
+        for before in runs.rows() {
+            let Some(task) = before.task.clone() else {
+                continue;
+            };
+            let reach = agora_mesh::flow_drive::Reach::Machine(&self.node);
+            let goes_on = {
+                let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+                before.confirmed_by(&old, &new, &team, reach, &mesh, project)
+            };
+            if !goes_on {
+                let why = StepWord::AgentNotConfirmed;
+                ended.push(self.end_flow_run(mesh, project, &kept, before, &task, why)?);
+            }
         }
-        let why = StepWord::AgentNotConfirmed;
-        self.end_flow_run(mesh, project, &kept, before, &task, why)
-            .map(Some)
+        Ok(ended)
     }
 
     /// Ends the run `before` of the flow `kept` that holds `task`, and says `why` in the history of its cards.
@@ -954,11 +971,7 @@ impl LocalBoards {
         steps: Option<&StepsTaken<'_>>,
         claim: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
     ) -> Result<T, agora_protocol::Error> {
-        if self
-            .flow_by(project, &before.sha256)
-            .map(|(_, rt)| rt)
-            .as_ref()
-            != Some(before)
+        if !self.flow_stands(project, before)
             || after.sha256 != before.sha256
             || after.state != before.state
         {

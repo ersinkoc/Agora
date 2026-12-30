@@ -150,7 +150,7 @@ fn install_flow(
         }
     }
     let enabled = mesh.enable_flow(project, expected_team_version, kept.clone(), meaning)?;
-    if let Some(ended) = &enabled.ended {
+    for ended in &enabled.ended {
         take_back_task_work(ctx, mesh, project, &kept.sha256, ended);
     }
     let left = enabled.left?;
@@ -579,6 +579,22 @@ fn claim_standing(
     }
     mesh.give_back_with_reason(&given, v1::DispatchFailureReason::FlowStopped);
     Err(Error::new(ErrorCode::FlowNotEnabled))
+}
+
+/// Amendment G decision 3: the agents of `project` that run here and to which a prompt given now would go now.
+pub(crate) fn free_agents(
+    ctx: &ControlContext,
+    project: &str,
+) -> std::collections::BTreeSet<String> {
+    let Some(mesh) = ctx.mesh.as_ref() else {
+        return Default::default();
+    };
+    let list = ctx.sup().list();
+    list.iter()
+        .filter(|v| v.running && agora_core::same_project(&v.project, project))
+        .filter(|v| free_for_a_give(ctx, mesh, &v.id))
+        .map(|v| v.id.as_str().to_string())
+        .collect()
 }
 
 /// Whether a prompt given to `agent` now reaches it now: a terminal agent between turns with no prompt held or just pasted, a structured
@@ -3219,6 +3235,127 @@ next = "take"
         fn pins_hold(&self, _: &str, _: &v1::SpecialistFlowEnable) -> bool {
             true
         }
+
+        fn free_agents(&self, _: &str) -> BTreeSet<String> {
+            let n = self.node.upgrade();
+            n.map_or_else(BTreeSet::new, |n| free_agents(&n.ctx, &self.project))
+        }
+    }
+
+    /// ADR-0169 Amendment G on a machine's own board: a flow for three cards at once with two developers has two in hand, one with each. The
+    /// third stays in To do, taken by nobody, until one of them is free again.
+    #[test]
+    fn a_flow_for_several_cards_takes_one_for_each_free_agent() {
+        let text = GIVE.replace("format = 1", "format = 1\nat_once = 3");
+        let (w, agents) = with_agents_on("flow-one-each", &["one", "two"], text.into());
+        let n = &w.n;
+        w.gives
+            .chooses
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let cards: Vec<String> = ["1", "2", "3"].iter().map(|t| agent_task(n, t)).collect();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let held = || -> Vec<Option<String>> { cards.iter().map(|c| holder(n, c)).collect() };
+        // The agents are real programs: a prompt's turn takes as long as it takes.
+        let mut until = |what: &str, there: &dyn Fn(&[Option<String>]) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            loop {
+                n.ctx.sup().tick(std::time::Instant::now());
+                n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+                let held = held();
+                let mut by: Vec<&String> = held.iter().flatten().collect();
+                by.sort();
+                by.dedup();
+                assert_eq!(
+                    by.len(),
+                    held.iter().flatten().count(),
+                    "one each: {held:?}"
+                );
+                if there(&held) {
+                    return held;
+                }
+                assert!(std::time::Instant::now() < end, "{what}: {held:?}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let first = until("both have one", &|h| h[0].is_some() && h[1].is_some());
+        assert_eq!(first[2], None);
+        let runs = || -> Vec<String> {
+            let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+            let flow = &stored["flows"][0];
+            let others = flow["others"].as_array().into_iter().flatten();
+            let rows = std::iter::once(flow).chain(others);
+            rows.filter_map(|f| Some(f["task"].as_str()?.to_string()))
+                .collect()
+        };
+        assert_eq!(runs(), cards[..2], "the third is nobody's");
+
+        let one = AgentId::new(first[0].as_deref().unwrap());
+        assert!(agents.contains(&one));
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&one, &cards[0], "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        let then = until("the free one has the third", &|h| h[2].is_some());
+        assert_eq!(then[2].as_deref(), Some(one.as_str()));
+        assert_eq!(runs(), cards[1..]);
+    }
+
+    /// The same with two agents who review for each other: the review of the first one's work waits for the other, which has a card yet, and
+    /// is not refused because only its author is left.
+    #[test]
+    fn a_review_waits_for_the_other_agent_and_not_for_its_author() {
+        let steps = "at_once = 2\nname = \"give\"\nslots = [\"developer\"]\n\n\
+            [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"work\"\n\n\
+            [[steps]]\nid = \"work\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"worked\"\n\n\
+            [[steps]]\nid = \"worked\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"look\"\n\n\
+            [[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"looked\"\n\n\
+            [[steps]]\nid = \"looked\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n";
+        let text = format!("format = 1\n{steps}");
+        let (w, agents) = with_agents_on("flow-each-other", &["one", "two"], text.into());
+        let n = &w.n;
+        w.gives
+            .chooses
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let cards: Vec<String> = ["1", "2"].iter().map(|t| agent_task(n, t)).collect();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let mut pass = || {
+            n.ctx.sup().tick(std::time::Instant::now());
+            n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+            let stored = String::from_utf8(n.store().unwrap()).unwrap();
+            assert!(!stored.contains("\"paused\":\""), "{stored}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !cards.iter().all(|c| holder(n, c).is_some()) {
+            assert!(std::time::Instant::now() < end, "both have one");
+            pass();
+        }
+        let report = |card: &String| {
+            let by = AgentId::new(holder(n, card).unwrap());
+            let made = n.mesh.board_change_for_test(P, |m| {
+                m.task_complete(&by, card, "done")
+                    .map_err(|_| invalid("task"))
+            });
+            made.unwrap();
+            by
+        };
+        let author = report(&cards[0]);
+        let free = || free_agents(&n.ctx, &w.gives.project).contains(author.as_str());
+        while !free() {
+            assert!(std::time::Instant::now() < end, "its turn ends");
+            pass();
+        }
+        // The author alone is free: many looks, and the review is still nobody's.
+        (0..20).for_each(|_| pass());
+        let has = |who: &AgentId| n.mesh.mesh().lock().unwrap().claimed_task(who).is_some();
+        assert!(!has(&author));
+        report(&cards[1]);
+        while !agents.iter().all(has) {
+            assert!(std::time::Instant::now() < end, "each reviews the other's");
+            pass();
+        }
     }
 
     /// What the give reads of the running agents `ids`, in that order.
@@ -3235,6 +3372,11 @@ next = "take"
 
     /// [`with_agent`] with one structured agent of each of `kinds`, every one a developer, in that order.
     fn with_agents(tag: &str, kinds: &[&str]) -> (WithAgent, Vec<AgentId>) {
+        with_agents_on(tag, kinds, GIVE.into())
+    }
+
+    /// [`with_agents`], on the flow `text`, which is named `give`.
+    fn with_agents_on(tag: &str, kinds: &[&str], text: Vec<u8>) -> (WithAgent, Vec<AgentId>) {
         let n = led(tag);
         guarded(&n);
         let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
@@ -3245,7 +3387,7 @@ next = "take"
         let enable = signed(
             &n.owner,
             "dev-1",
-            GIVE.into(),
+            text,
             vec![role("developer", v1::TeamRole::Developer)],
             1 + kinds.len() as u64,
             |s| s.name = "give".into(),

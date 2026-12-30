@@ -5,25 +5,19 @@
 //! [`FlowRuns::step`], which finds the card by its id and puts the shared part in as a difference. So no caller holds the list, and none can
 //! store it in another order, without a card, or with another card's use of the budget written over.
 //!
-//! Open for the step that gives a flow more than one card ([`AT_ONCE`] is one until then):
-//! - A check that never began takes the LAST count back (`RunState::check_not_begun`), which may then be another card's: who counted it
-//!   must be known.
-//! - [`FlowState::BudgetSpent`] comes from the look for a next card, so with others in hand it says only that no more is taken. Who reads
-//!   the state as "the flow stands still" must not say so of a run that goes on, and [`FlowRuns::step`] must not throw a step of a card
-//!   back because another card's look moved the state between [`FlowState::Enabled`] and that.
-//! - A give or a check on its way is compared with the whole runtime it left from, the shared part included, which another card's step
-//!   changes meanwhile.
+//! With several cards in hand (`at_once` in the owner's signed file, build step c):
+//! - [`FlowState`] is the flow's. The look for a next card moves it only when no card is in hand (`flow_drive::decide`), so one that finds
+//!   the tasks used up never stops the cards still in work.
+//! - A give or a check on its way is compared with the run it left from by [`FlowRuns::stands`], never with the whole runtime: another
+//!   card's step changes the shared part meanwhile.
 
 use agora_core::flow_run::{FlowUse, RunState};
 use agora_protocol::v1::FlowState;
 
 use crate::flow_drive::{CheckRefusal, FlowRuntime, StoppedRun, MAX_STOPPED};
 
-/// How many cards a flow may have in hand. One until the owner's signed file can say another number (Amendment G build step c).
-pub const AT_ONCE: usize = 1;
-
 /// The most cards a flow may have in hand, whatever the owner's file says (Amendment G decision 1), and the most a store may name.
-pub const MAX_AT_ONCE: usize = 16;
+pub const MAX_AT_ONCE: usize = agora_core::flow::MAX_AT_ONCE as usize;
 
 /// One card of a flow and what its run has now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +40,16 @@ impl CardRun {
             review_task: rt.review_task.clone(),
             refused_why: rt.refused_why,
         })
+    }
+}
+
+impl FlowRuntime {
+    /// Whether `other` is this very run at the very same place, in a flow of the same state. What the flow used and which cards it passes over
+    /// are not compared: another card's step changes them.
+    pub fn same_run(&self, other: &Self) -> bool {
+        self.sha256 == other.sha256
+            && self.state == other.state
+            && CardRun::of(self) == CardRun::of(other)
     }
 }
 
@@ -131,6 +135,41 @@ impl FlowRuns {
         }
     }
 
+    /// What a pass of the runner steps, in this order: each card in hand, oldest first, so one that waits is not overtaken for ever, then the
+    /// take of a next one (`None`) while the flow has fewer than the `at_once` cards its owner signed.
+    pub fn lanes(&self, at_once: u8) -> Vec<Option<String>> {
+        let cards = self.cards.iter().map(|c| Some(c.task.clone()));
+        let room = self.cards.len() < usize::from(at_once).min(MAX_AT_ONCE);
+        cards.chain(room.then_some(None)).collect()
+    }
+
+    /// The runtime of the lane `card` ([`Self::lanes`]); `None` when the flow no longer has that card in hand.
+    pub fn lane_named(&self, card: Option<&str>) -> Option<FlowRuntime> {
+        match card {
+            Some(card) => self
+                .cards
+                .iter()
+                .find(|c| c.task == card)
+                .map(|c| self.lane_of_card(c)),
+            None => Some(self.free_lane()),
+        }
+    }
+
+    /// The runtime now of the run `before` was read from, while that run has not moved and the flow is in the state it was in; what the
+    /// flow's other cards did meanwhile is in it, and no hindrance.
+    pub fn stands(&self, before: &FlowRuntime) -> Option<FlowRuntime> {
+        if before.sha256 != self.sha256 || before.state != self.state {
+            return None;
+        }
+        let Some(old) = CardRun::of(before) else {
+            return Some(self.free_lane());
+        };
+        self.cards
+            .iter()
+            .find(|c| **c == old)
+            .map(|c| self.lane_of_card(c))
+    }
+
     /// The runtime of the oldest card, or the one without a card.
     pub fn oldest(&self) -> FlowRuntime {
         self.lane(0).unwrap_or_else(|| self.free_lane())
@@ -184,7 +223,7 @@ impl FlowRuns {
                 if self.position(&new.task).is_some() {
                     return Err(NotTaken::Moved);
                 }
-                if self.cards.len() >= AT_ONCE {
+                if self.cards.len() >= MAX_AT_ONCE {
                     return Err(NotTaken::Full);
                 }
                 next.cards.push(new);
@@ -204,6 +243,15 @@ impl FlowRuns {
                     }
                 }
             }
+        }
+        if after.state != before.state {
+            // The end of the flow, met at one card: the others stand still where they are, as at the owner's Stop.
+            let of_this = after.task.clone();
+            next.each_run(|rt| {
+                if rt.task != of_this {
+                    rt.move_to(after.state);
+                }
+            });
         }
         next.state = after.state;
         next.used = used_by_both(&self.used, &before.used, &after.used);
@@ -374,7 +422,7 @@ mod tests {
         }
     }
 
-    /// Two cards in hand, which no `take` makes yet ([`AT_ONCE`]).
+    /// Two cards in hand.
     fn two() -> FlowRuns {
         let mut runs = FlowRuns::enabled(SHA);
         runs.used.tasks_taken = 2;
@@ -481,6 +529,58 @@ mod tests {
         assert_eq!(left.free_lane().stopped, ["t-1"]);
     }
 
+    /// The owner's time ends at the first card that is looked at; the others wait where they stand, and all go on when it is enabled again.
+    #[test]
+    fn the_end_of_the_flow_met_at_one_card_is_for_all() {
+        let runs = two();
+        let before = runs.lane(0).unwrap();
+        let mut after = before.clone();
+        after.move_to(FlowState::Expired);
+        let ended = runs.step(&before, &after).unwrap();
+        assert_eq!(ended.state(), FlowState::Expired);
+        for rt in ended.rows() {
+            assert_eq!(rt.run.unwrap().paused, Some(Pause::Expired));
+        }
+        for rt in FlowRuns::enabled_again(SHA, Some(&ended)).rows() {
+            assert_eq!(rt.run.unwrap().paused, None);
+        }
+    }
+
+    /// Amendment G: a pass steps each card, oldest first, and then takes one more while the owner's number allows it. With one card at once
+    /// that is the card, or the take: never both.
+    #[test]
+    fn a_pass_goes_through_the_cards_and_then_takes_another() {
+        let named = |runs: &FlowRuns, at_once| -> Vec<Option<String>> { runs.lanes(at_once) };
+        let some = |id: &str| Some(id.to_string());
+        assert_eq!(named(&FlowRuns::enabled(SHA), 1), [None]);
+        let runs = two();
+        assert_eq!(named(&runs, 2), [some("t-1"), some("t-2")]);
+        assert_eq!(named(&runs, 3), [some("t-1"), some("t-2"), None]);
+        let one = FlowRuns::from(runs.lane(0).unwrap());
+        assert_eq!(named(&one, 1), [some("t-1")]);
+        assert_eq!(runs.lane_named(Some("t-2")), runs.lane(1));
+        assert_eq!(runs.lane_named(Some("t-9")), None, "a review is no lane");
+        assert_eq!(runs.lane_named(None), Some(runs.free_lane()));
+    }
+
+    /// What was read of a card stands while the card's own run does, whatever the others used meanwhile.
+    #[test]
+    fn a_card_stands_while_another_moves_on() {
+        let runs = two();
+        let (one, other) = (runs.lane(0).unwrap(), runs.lane(1).unwrap());
+        let mut moved = other.clone();
+        moved.run.as_mut().unwrap().step += 1;
+        moved.used.checks.push(77);
+        moved.stopped.push("t-4".into());
+        let next = runs.step(&other, &moved).unwrap();
+        assert_ne!(next.lane(0).unwrap(), one, "the shared part went on");
+        assert_eq!(next.stands(&one), next.lane(0));
+        assert_eq!(next.stands(&other), None);
+        let mut halted = next;
+        halted.move_to(FlowState::Stopped);
+        assert_eq!(halted.stands(&one), None);
+    }
+
     #[test]
     fn a_take_is_refused_while_the_flow_has_all_it_may() {
         let runs = FlowRuns::enabled(SHA);
@@ -489,13 +589,19 @@ mod tests {
         took.task = Some("t-1".into());
         took.run = Some(run(0));
         took.used.tasks_taken = 1;
-        let one = runs.step(&free, &took).unwrap();
-        assert_eq!(one.cards(), 1);
-        assert_eq!(one.step(&free, &took), Err(NotTaken::Moved));
-        let free = one.free_lane();
-        let mut second = free.clone();
-        second.task = Some("t-2".into());
-        assert_eq!(one.step(&free, &second), Err(NotTaken::Full));
+        let mut runs = runs.step(&free, &took).unwrap();
+        assert_eq!(runs.cards(), 1);
+        assert_eq!(runs.step(&free, &took), Err(NotTaken::Moved));
+        for n in 2..=MAX_AT_ONCE + 1 {
+            let free = runs.free_lane();
+            took.task = Some(format!("t-{n}"));
+            match runs.step(&free, &took) {
+                Ok(next) => runs = next,
+                Err(why) => assert_eq!((why, n), (NotTaken::Full, MAX_AT_ONCE + 1)),
+            }
+        }
+        assert_eq!(runs.cards(), MAX_AT_ONCE);
+        assert_eq!(runs.lanes(u8::MAX).len(), MAX_AT_ONCE, "no more take");
     }
 
     #[test]
@@ -539,6 +645,16 @@ mod tests {
         assert_eq!(runs.free_lane().stopped, ["t-2", "t-9"]);
         assert!(runs.take_again("t-2") && !runs.take_again("t-2"));
         assert_eq!(runs.free_lane().stopped, ["t-9"]);
+    }
+
+    /// t-17325's mark is the card's own: the person puts one of two cards in To do, and the other's run is as it was.
+    #[test]
+    fn a_card_put_in_to_do_marks_its_own_run() {
+        let mut runs = two();
+        let other = runs.lane(0).unwrap();
+        assert!(runs.take_again("t-2") && !runs.take_again("t-2"));
+        assert!(runs.lane(1).unwrap().run.unwrap().told_to_do());
+        assert_eq!(runs.lane(0).unwrap(), other);
     }
 
     #[test]

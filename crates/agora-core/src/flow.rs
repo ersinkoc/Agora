@@ -12,6 +12,8 @@ pub const FORMAT: i64 = 1;
 pub const MAX_BYTES: usize = 64 * 1024;
 /// At most this many steps.
 pub const MAX_STEPS: usize = 64;
+/// The most cards one flow may have in hand at once (ADR-0169 Amendment G decision 1).
+pub const MAX_AT_ONCE: u8 = 16;
 /// At most this many words in a check's `argv`.
 pub const MAX_ARGV: usize = 64;
 /// The longest a note or a message's text may be.
@@ -108,6 +110,8 @@ impl FlowError {
 pub struct Flow {
     pub name: String,
     pub slots: Vec<String>,
+    /// How many cards it may have in hand at once, 1 to [`MAX_AT_ONCE`]; one when the flow does not say (Amendment G decision 1).
+    pub at_once: u8,
     /// In order; the first is where a run starts.
     pub steps: Vec<Step>,
 }
@@ -283,6 +287,22 @@ impl Flow {
         self.steps.iter().find(|s| s.id == id)
     }
 
+    /// The slot of the first `give` a card taken at the step `take` comes to, before anything it would wait for: whose free hand that take
+    /// needs (Amendment G decision 3). `None` when a `wait`, a `check` or an `ask` stands before it, or no `give` comes.
+    pub fn first_give(&self, take: usize) -> Option<&str> {
+        let mut at = take;
+        // As many steps as there are: edges between messages may lead round.
+        for _ in 0..self.steps.len() {
+            at = match &self.steps.get(at)?.kind {
+                Kind::Take { next, .. } if at == take => next.to,
+                Kind::Move { next, .. } | Kind::Message { next, .. } => next.to,
+                Kind::Give { slot, .. } => return Some(slot),
+                _ => return None,
+            };
+        }
+        None
+    }
+
     /// The `check` step with this id, as a node runs it.
     pub fn check(&self, id: &str) -> Option<&Check> {
         match &self.step(id)?.kind {
@@ -312,7 +332,7 @@ pub fn parse(bytes: &[u8]) -> Result<Flow, FlowError> {
         .parse()
         .map_err(|_| FlowError::new(Code::NotToml, "", ""))?;
     let top = Keys::new(&doc, "");
-    top.only(&["format", "name", "slots", "steps"])?;
+    top.only(&["format", "name", "slots", "at_once", "steps"])?;
     match doc.get("format") {
         Some(toml::Value::Integer(FORMAT)) => {}
         _ => return Err(FlowError::new(Code::Format, "", "format")),
@@ -328,6 +348,9 @@ pub fn parse(bytes: &[u8]) -> Result<Flow, FlowError> {
             _ => return Err(top.invalid("slots")),
         }
     }
+    let at_once = top
+        .number("at_once", 1, i64::from(MAX_AT_ONCE))?
+        .map_or(1, |n| n as u8);
     let raw = top.array("steps")?.ok_or_else(|| top.missing("steps"))?;
     if raw.is_empty() || raw.len() > MAX_STEPS {
         return Err(top.invalid("steps"));
@@ -507,7 +530,12 @@ pub fn parse(bytes: &[u8]) -> Result<Flow, FlowError> {
             kind,
         });
     }
-    let flow = Flow { name, slots, steps };
+    let flow = Flow {
+        name,
+        slots,
+        at_once,
+        steps,
+    };
     edges_ok(&flow)?;
     reachable(&flow)?;
     Ok(flow)
@@ -1256,6 +1284,48 @@ returned = "take"
                 && !name_ok("")
                 && !name_ok("_a")
                 && !name_ok(&"a".repeat(65))
+        );
+    }
+
+    /// Amendment G decision 1: the owner signs how many cards at once, 1 to 16; a flow that does not say it has one.
+    #[test]
+    fn a_flow_says_how_many_cards_it_has_at_once() {
+        let one = around("kind = \"give\"\nslot = \"dev\"\nnext = \"end\"");
+        let with = |n: &str| one.replace("format = 1", &format!("format = 1\nat_once = {n}"));
+        assert_eq!(parse(one.as_bytes()).unwrap().at_once, 1);
+        for n in [1u8, 3, 16] {
+            assert_eq!(parse(with(&n.to_string()).as_bytes()).unwrap().at_once, n);
+        }
+        for bad in ["0", "17", "-1", "\"3\"", "3.0"] {
+            assert_eq!(
+                err(&with(bad)),
+                (Code::Invalid, String::new(), "at_once".into()),
+                "{bad}"
+            );
+        }
+    }
+
+    /// Amendment G decision 3: a take looks for a free hand of the slot its card goes to first.
+    #[test]
+    fn a_take_knows_the_slot_its_card_goes_to_first() {
+        let first = |step: &str| {
+            let f = parse(around(step).as_bytes()).unwrap();
+            f.first_give(0).map(str::to_string)
+        };
+        let give = "kind = \"give\"\nslot = \"dev\"\nnext = \"end\"";
+        assert_eq!(first(give).as_deref(), Some("dev"));
+        let told = format!(
+            "kind = \"message\"\nto = \"leader\"\ntext = \"taken\"\nnext = \"g\"\n\n[[steps]]\nid = \"g\"\n{give}"
+        );
+        assert_eq!(first(&told).as_deref(), Some("dev"));
+        let asked = format!(
+            "kind = \"wait\"\nfor = \"reported\"\nnext = \"g\"\n\n[[steps]]\nid = \"g\"\n{give}"
+        );
+        assert_eq!(first(&asked), None);
+        assert_eq!(
+            first("kind = \"move\"\ncolumn = \"blocked\"\nnext = \"end\""),
+            None,
+            "round to the next take, with no give"
         );
     }
 

@@ -25,6 +25,7 @@ UTF-8 TOML, at most 64 KiB. Unknown keys are refused, so a flow written for a la
 | `format` | integer | `1`. A later format is a new number; a parser refuses a number it does not know. |
 | `name` | string | 1 to 64 of `a-z 0-9 . _ -`, starting with a letter or digit. Equal to `FlowStatement.name`. |
 | `slots` | array of strings | The role slots the flow gives to, each a name as above, without repeats. The owner binds each to a team role or to one agent when enabling the flow (`FlowStatement.bindings`); every slot must be bound. |
+| `at_once` | integer, optional | How many cards the flow carries at once, 1 to 16; without it 1. See [Several cards at once](#several-cards-at-once). |
 | `steps` | array of tables | The steps, in order; the first one is where a run starts. 1 to 64 steps. |
 
 Every step has `id` (a name as above, unique in the flow) and `kind`. Where a step goes next is an **edge** (below).
@@ -42,6 +43,26 @@ Every step has `id` (a name as above, unique in the flow) and `kind`. Where a st
 
 A flow has no step that accepts or returns a Review, answers an approval, starts or stops an agent, changes a role or edits a task's
 text (decision 3).
+
+## Several cards at once
+
+With `at_once` above 1 (ADR-0169 Amendment G) each card in hand has a run of its own, and the runs go in turn, one step each.
+
+- **The flow takes a card only for a free hand**: fewer than `at_once` cards are in hand, and an agent of the slot of the first `give` after
+  that `take` runs, carries no card and is not in a turn. A card that waits for such an agent comes before a new one. With no `give` before
+  the next `wait` or `check` the number alone decides.
+- **An agent carries one card of the project's flows at a time**, as developer or as reviewer. A run whose slot has only busy agents waits,
+  the oldest first; after ten minutes the leader is told once. Of two flows the one enabled first goes first.
+- Work sent back goes to the agent that wrote it when that one is free, else to the next free one. A review waits for an agent of its slot that
+  did not hold the work, also while only the author is free.
+- `tasks` and `checks_per_hour` are counted over all cards, `steps_per_task` for each. A card in hand goes on when `tasks` is used up; only
+  no new one is taken.
+- **A pause is the card's own**, and a paused card still counts as one in hand. When every card has paused and the flow can take no more (no room
+  for another, its tasks used up or its time over), the leader gets one notice that names each card and why.
+- Stop for this task ends that card's run; Stop ends the flow for all of them.
+
+A program that does not know the key refuses the file (`unknown_key`). A flow in force on a hub that is put back to such a version stays
+Enabled there, gives nothing and tells nobody.
 
 ## Edges
 

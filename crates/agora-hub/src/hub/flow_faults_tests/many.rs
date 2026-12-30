@@ -1,0 +1,550 @@
+//! t-15782 (ADR-0169 Amendment G, build step c): a shared flow with several cards in hand.
+
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A developer works, a reviewer reads it; a refusal goes back to a developer.
+const REVIEWED: &str = "slots = [\"developer\", \"reviewer\"]\n\n\
+    [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"work\"\n\n\
+    [[steps]]\nid = \"work\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"worked\"\n\n\
+    [[steps]]\nid = \"worked\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"look\"\ngiven_back = \"work\"\n\n\
+    [[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"reviewer\"\nnext = \"looked\"\n\n\
+    [[steps]]\nid = \"looked\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n\
+    given_back = { to = \"work\", note = \"Read the review.\", max = 9 }\n";
+const HELD: &str = "slots = [\"developer\"]\n\n\
+    [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"work\"\n\n\
+    [[steps]]\nid = \"work\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"worked\"\n\n\
+    [[steps]]\nid = \"worked\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n";
+const THREE: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n1", "d3", 7), ("n2", "d2", 5)];
+
+/// A give the hub sent: its machine, what it says, and the run it was made from.
+struct Out {
+    node: String,
+    give: v::TaskDispatch,
+    before: agora_mesh::flow_drive::FlowRuntime,
+}
+
+/// A stand whose flow `steps` may have `at_once` cards, with `developers` and, for its slot, `reviewers`; enabled.
+fn many(
+    tag: &str,
+    at_once: u8,
+    steps: &str,
+    developers: &[(&str, &str, u8)],
+    reviewers: &[(&'static str, &'static str, u8)],
+    budget: Option<v::FlowBudget>,
+) -> Stand {
+    many_with(tag, at_once, steps, developers, reviewers, budget, false)
+}
+
+/// [`many`], on a board with Review or without.
+fn many_with(
+    tag: &str,
+    at_once: u8,
+    steps: &str,
+    developers: &[(&str, &str, u8)],
+    reviewers: &[(&'static str, &'static str, u8)],
+    budget: Option<v::FlowBudget>,
+    review_on: bool,
+) -> Stand {
+    let mut s = Stand::new(tag, "take\"\n", developers, review_on);
+    s.flow = format!("format = 1\nname = \"triage\"\nat_once = {at_once}\n{steps}").into_bytes();
+    s.budget = budget;
+    s.reviewers = reviewers.to_vec();
+    s.links.clear();
+    s.connect();
+    for (node, agent, first) in reviewers {
+        let set = v::TeamRoleSet {
+            project_id: "p".into(),
+            expected_team_version: s.hub.boards.team("p").version(),
+            agent: Some(v::TeamAgentIdentity {
+                node_id: node.to_string(),
+                agent_id: agent.to_string(),
+                first_run_id: vec![*first; 16],
+            }),
+            expected_run_id: vec![first + 100; 16],
+            change: Some(v::team_role_set::Change::Role(v::TeamRole::Reviewer as i32)),
+        };
+        let set = v::CommandRequest {
+            command: Some(Cmd::TeamRoleSet(set)),
+            ..Default::default()
+        };
+        let made = s.hub.shared_team_command(&set, "owner", s.now);
+        made.unwrap().unwrap();
+    }
+    s
+}
+
+impl Stand {
+    fn runs(&self) -> agora_mesh::flow_runs::FlowRuns {
+        let sha256 = self.hub.boards.flow("p").unwrap().0.sha256;
+        self.hub.boards.runs_by("p", &sha256).unwrap().runs
+    }
+
+    /// A pass a second later, and the gives it sent.
+    fn pass(&mut self) -> Vec<Out> {
+        self.now += 1_000;
+        self.drive(0);
+        let mut sends = self.hub.take_flow_sends();
+        let gives = self.sent().0.into_iter();
+        gives
+            .filter_map(|(node, give)| {
+                let of = |s: &flows::FlowSend| s.reference == give.dispatch_ref;
+                let at = sends.iter().position(of)?;
+                let before = sends.remove(at).before;
+                Some(Out { node, give, before })
+            })
+            .collect()
+    }
+
+    fn answer(&self, out: &Out, answer: GiveAnswer) {
+        let reference = &out.give.dispatch_ref;
+        self.hub
+            .flow_give_answered("p", reference, &out.before, answer, self.now);
+    }
+
+    /// The agent claims the card it was given; whether the board let it.
+    fn claims(&self, out: &Out) -> bool {
+        let d = &out.give;
+        let claim = format!(r#"{{"task_id":"{}"}}"#, d.task_id);
+        let a = self.call_with(
+            &out.node,
+            &d.agent_id,
+            "task_claim",
+            &claim,
+            &d.dispatch_ref,
+        );
+        done(&a)
+    }
+
+    /// Who holds which card, by the board.
+    fn hands(&self) -> BTreeMap<String, Vec<String>> {
+        let mut hands = BTreeMap::<String, Vec<String>>::new();
+        for id in self.runs().held() {
+            let card = self.hub.boards.board_task("p", id).unwrap();
+            if let (TaskStatus::Claimed, Some(owner)) = (card.status, card.owner) {
+                let of = hands.entry(owner.as_str().to_string()).or_default();
+                of.push(id.clone());
+            }
+        }
+        hands
+    }
+
+    fn says(&self, holder: &str, tool: &str, args: &str) {
+        let (node, agent) = holder.split_once('/').unwrap();
+        let a = self.call(node, agent, tool, args);
+        assert!(done(&a), "{holder} {tool} {args}: {:?}", a.verdict);
+    }
+
+    fn reports(&self, holder: &str, task: &str) {
+        let args = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+        self.says(holder, "task_complete", &args);
+    }
+
+    /// Passes until nothing more is given, each give claimed at once.
+    fn settle(&mut self) {
+        for _ in 0..6 {
+            for out in self.pass() {
+                assert!(self.claims(&out), "{}", out.give.task_id);
+                self.answer(&out, GiveAnswer::Done);
+            }
+        }
+    }
+}
+
+/// Decisions 1, 3 and 4: a card is taken for a free hand only, up to the number the owner signed; the others stay in To do, where an agent may
+/// take them itself.
+#[test]
+fn a_card_is_taken_for_a_free_hand_only() {
+    for (at_once, developers, taken) in [(1, 3, 1), (2, 3, 2), (5, 3, 3), (5, 2, 2), (5, 1, 1)] {
+        let tag = format!("hands-{at_once}-{developers}");
+        let mut s = many(&tag, at_once, HELD, &THREE[..developers], &[], None);
+        let cards: Vec<String> = (0..5)
+            .map(|n| s.add(&format!("Card {n}"), v::TaskStage::Todo))
+            .collect();
+        s.enable().unwrap();
+        s.settle();
+        assert_eq!(s.runs().cards(), taken, "{at_once} for {developers}");
+        assert_eq!(s.hands().len(), taken, "each with an agent of its own");
+        let open = cards.iter().filter(|c| s.status(c) == TaskStatus::Open);
+        assert_eq!(open.count(), 5 - taken);
+        s.end();
+    }
+}
+
+/// An agent with a card of its own is no free hand: the flow takes nothing for it, and what it took goes to nobody else.
+#[test]
+fn an_agent_with_a_card_of_its_own_is_no_free_hand() {
+    let mut s = many("own", 3, HELD, &THREE[..2], &[], None);
+    let own = s.add("Own", v::TaskStage::Unspecified);
+    let claim = format!(r#"{{"task_id":"{own}"}}"#);
+    s.says("n1/d1", "task_claim", &claim);
+    for n in 0..3 {
+        s.add(&format!("Card {n}"), v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    assert_eq!(s.hands().keys().collect::<Vec<_>>(), ["n1/d3"]);
+    assert_eq!(s.runs().cards(), 1);
+    s.end();
+}
+
+/// Decision 6: with the owner's tasks used up no more is taken, and the cards in hand go on; the flow has spent its budget with the last one.
+#[test]
+fn a_spent_budget_stops_no_card_in_hand() {
+    let budget = v::FlowBudget {
+        tasks: 2,
+        ..Default::default()
+    };
+    let mut s = many("spent", 3, HELD, THREE, &[], Some(budget));
+    for n in 0..3 {
+        s.add(&format!("Card {n}"), v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    assert_eq!(
+        (s.runs().cards(), s.runs().state()),
+        (2, FlowState::Enabled)
+    );
+    for left in [1, 0] {
+        let (holder, cards) = s.hands().pop_first().unwrap();
+        s.reports(&holder, &cards[0]);
+        s.settle();
+        assert_eq!(s.runs().cards(), left);
+        let state = match left {
+            0 => FlowState::BudgetSpent,
+            _ => FlowState::Enabled,
+        };
+        assert_eq!(s.runs().state(), state, "{left} left");
+    }
+    s.end();
+}
+
+/// Decision 8: a give on its way is waited for by its own card. What another card does meanwhile neither refuses its claim nor sends it
+/// a second time.
+#[test]
+fn a_give_on_its_way_stands_while_another_card_moves_on() {
+    let mut s = many("way", 2, HELD, &THREE[..2], &[], None);
+    for n in 0..3 {
+        s.add(&format!("Card {n}"), v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    let mut out = s.pass();
+    out.extend(s.pass());
+    assert_eq!(out.len(), 2, "two gives at once");
+    let (late, first) = (out.pop().unwrap(), out.pop().unwrap());
+    assert!(s.claims(&first));
+    s.answer(&first, GiveAnswer::Done);
+    let holder = format!("{}/{}", first.node, first.give.agent_id);
+    s.reports(&holder, &first.give.task_id);
+    for third in s.pass().into_iter().chain(s.pass()) {
+        assert_ne!(third.give.task_id, late.give.task_id, "sent once");
+        assert_eq!(third.give.agent_id, first.give.agent_id, "the free one");
+    }
+    assert!(s.claims(&late), "its run stands where it stood");
+    s.answer(&late, GiveAnswer::Done);
+    s.end();
+}
+
+/// t-17556 and t-15780 with several cards: each paused card says its own reason and shows its own check's output, also when the hub started
+/// again.
+#[test]
+fn two_paused_cards_each_say_their_own_reason_and_output() {
+    let steps = HELD.replace(
+        "next = \"take\"\n",
+        "next = \"tests\"\n\n\
+        [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\ntimeout_s = 30\nnext = \"passed\"\n\n\
+        [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\n\
+        if_false = { to = \"work\", max = 2, note = \"The tests failed.\", tail = true }\n",
+    );
+    let two = [THREE[0], THREE[2]];
+    let mut s = many("two-paused", 2, &steps, &two, &[], None);
+    for n in 0..2 {
+        s.add(&format!("Card {n}"), v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    let hands = s.hands();
+    assert_eq!(hands.len(), 2, "{hands:?}");
+    for (holder, cards) in &hands {
+        s.reports(holder, &cards[0]);
+    }
+    let mut checks = Vec::new();
+    for _ in 0..3 {
+        s.now += 1_000;
+        s.drive(0);
+        checks.extend(s.sent().1);
+    }
+    assert_eq!(checks.len(), 2);
+    for check in &checks {
+        let id = check.run_id.clone().try_into().unwrap();
+        let failed = agora_mesh::flow_drive::Checked::Ran {
+            outcome: false,
+            tail: Some(format!("{} failed", check.agent_id)),
+        };
+        s.hub.check_came_back(&id);
+        s.hub.flow_check_answered("p", id, failed, s.now);
+    }
+    // No machine allows a give of the first card any more, one after the other; the second's is refused for another reason.
+    let by: BTreeMap<_, _> = hands.iter().map(|(h, c)| (h.as_str(), &c[0])).collect();
+    let mut asked = 0;
+    for _ in 0..5 {
+        for out in s.pass() {
+            asked += 1;
+            let code = match &out.give.task_id == by["n1/d1"] {
+                true => ErrorCode::FlowPolicyOff,
+                false => ErrorCode::TaskReviewerIsAuthor,
+            };
+            s.answer(&out, GiveAnswer::Refused(code, String::new()));
+        }
+    }
+    assert_eq!(asked, 3, "the first card was offered to both");
+    let said = |why: &str, output: &str| (why.to_string(), output.to_string());
+    let want = BTreeMap::from([
+        (by["n1/d1"].clone(), said("not_allowed", "d1 failed")),
+        (by["n2/d2"].clone(), said("refused", "d2 failed")),
+    ]);
+    let shown = |s: &Stand| -> BTreeMap<String, (String, String)> {
+        let (kept, _) = s.hub.boards.flow("p").unwrap();
+        let (statement, _) = agora_protocol::flow::record_parts(&kept.statement).unwrap();
+        let rows = s.runs().rows().into_iter();
+        rows.map(|rt| {
+            let card = rt.card(&statement);
+            (rt.task.unwrap(), (card.paused_why, card.check_output))
+        })
+        .collect()
+    };
+    assert_eq!(shown(&s), want);
+    again(&mut s, None);
+    assert_eq!(shown(&s), want, "after a restart");
+    s.end();
+}
+
+/// Decision 7: the owner's Stop of one card ends that run only.
+#[test]
+fn a_stop_for_one_card_leaves_the_others() {
+    let mut s = many("stop", 2, HELD, &THREE[..2], &[], None);
+    for n in 0..2 {
+        s.add(&format!("Card {n}"), v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    let cards: Vec<String> = s.runs().held().cloned().collect();
+    let stop = v::CommandRequest {
+        command: Some(Cmd::FlowStop(v::FlowStop {
+            project_id: "p".into(),
+            flow_sha256: s.runs().sha256().to_vec(),
+            task_id: cards[1].clone(),
+        })),
+        ..Default::default()
+    };
+    let stopped = s.hub.shared_flow_command(&stop, "owner", s.now);
+    stopped.unwrap().unwrap();
+    s.settle();
+    assert_eq!(s.runs().held().collect::<Vec<_>>(), [&cards[0]]);
+    assert_eq!(s.runs().state(), FlowState::Enabled);
+    s.end();
+}
+
+/// A small generator: each seed is one order of events, the same at every run.
+struct Dice(u64);
+
+impl Dice {
+    fn under(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+}
+
+/// Three developers, two reviewers and ten cards, in a random order of claims, reports, refusals, answers that come late or never, and
+/// restarts of the hub: no card in two runs, no agent with two cards, none forgotten.
+#[test]
+fn ten_cards_in_any_order_are_each_done_once() {
+    let (mut restarts, mut refusals, mut most) = (0, 0, 0);
+    for seed in 1..=12u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let reviewers = [("n1", "r1", 9), ("n2", "r2", 11)];
+        let mut s = many(
+            &format!("ten-{seed}"),
+            6,
+            REVIEWED,
+            THREE,
+            &reviewers,
+            Some(v::FlowBudget {
+                tasks: 20,
+                ..Default::default()
+            }),
+        );
+        let cards: Vec<String> = (0..10)
+            .map(|n| s.add(&format!("Card {n}"), v::TaskStage::Todo))
+            .collect();
+        s.enable().unwrap();
+        let mut out: Vec<Out> = Vec::new();
+        let mut finished = false;
+        for _ in 0..900 {
+            out.extend(s.pass());
+            if dice.under(40) == 0 {
+                again(&mut s, None);
+                out.clear();
+                restarts += 1;
+            }
+            // Machines answer in any order, some late.
+            while !out.is_empty() && dice.under(3) > 0 {
+                let one = out.swap_remove(dice.under(out.len() as u64) as usize);
+                let answer = match dice.under(8) {
+                    0 => GiveAnswer::Wait,
+                    // Claimed, and the answer lost.
+                    1 => {
+                        s.claims(&one);
+                        continue;
+                    }
+                    _ if s.claims(&one) => GiveAnswer::Done,
+                    _ => GiveAnswer::Refused(ErrorCode::TaskReviewerIsAuthor, String::new()),
+                };
+                s.answer(&one, answer);
+            }
+            for (holder, held) in s.hands() {
+                assert_eq!(held.len(), 1, "seed {seed}: {holder} has {held:?}");
+                let reviews = holder.contains("/r");
+                match dice.under(12) {
+                    0..=2 => s.reports(&holder, &held[0]),
+                    3 if reviews => {
+                        let args = format!(r#"{{"task_id":"{}","reason":"a gap"}}"#, held[0]);
+                        s.says(&holder, "task_release", &args);
+                        refusals += 1;
+                    }
+                    _ => {}
+                }
+            }
+            let runs = s.runs();
+            let held: Vec<&String> = runs.held().collect();
+            let once: BTreeSet<&&String> = held.iter().collect();
+            assert_eq!(once.len(), held.len(), "seed {seed}: a card in two runs");
+            for rt in runs.rows() {
+                let why = rt.run.as_ref().and_then(|r| r.paused);
+                assert_eq!(why, None, "seed {seed}: {:?} stands still", rt.task);
+            }
+            assert_eq!(runs.state(), FlowState::Enabled, "seed {seed}");
+            most = most.max(runs.cards());
+            if runs.cards() == 0 && cards.iter().all(|c| s.status(c) == TaskStatus::Done) {
+                finished = true;
+                break;
+            }
+        }
+        let left: Vec<_> = cards.iter().map(|c| (c, s.status(c))).collect();
+        assert!(finished, "seed {seed}: {left:?}, {:?}", s.runs());
+        assert_eq!(s.runs().used().tasks_taken, 10, "seed {seed}: each once");
+        s.end();
+    }
+    assert!(restarts > 5 && refusals > 5, "{restarts} {refusals}");
+    assert!(most > 3, "several at once: {most}");
+}
+
+/// Two developers who also review for each other: while the other one is at a card, the only one free is the author. The review waits for
+/// the other one; nobody has refused it, and the owner has nothing to mend.
+#[test]
+fn a_review_waits_for_the_other_agent_and_is_not_refused_by_its_author() {
+    let steps = REVIEWED
+        .replace(", \"reviewer\"", "")
+        .replace("slot = \"reviewer\"", "slot = \"developer\"");
+    let mut s = many("each-other", 2, &steps, &THREE[..2], &[], None);
+    for n in 0..2 {
+        s.add(&format!("Card {n}"), v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    let hands = s.hands();
+    assert_eq!(hands.len(), 2, "{hands:?}");
+    let (author, card) = hands.iter().next().unwrap();
+    s.reports(author, &card[0]);
+    for _ in 0..4 {
+        for out in s.pass() {
+            let answer = match s.claims(&out) {
+                true => GiveAnswer::Done,
+                false => GiveAnswer::Refused(ErrorCode::TaskReviewerIsAuthor, String::new()),
+            };
+            s.answer(&out, answer);
+        }
+    }
+    let paused = |s: &Stand| -> Vec<_> {
+        let runs = s.runs().rows();
+        runs.iter()
+            .map(|r| r.run.as_ref().unwrap().paused)
+            .collect()
+    };
+    assert_eq!(paused(&s), [None, None]);
+    // The other one is done with its card: the review is theirs.
+    let (other, theirs) = hands.iter().nth(1).unwrap();
+    s.reports(other, &theirs[0]);
+    s.settle();
+    assert_eq!(paused(&s), [None, None]);
+    assert_eq!(
+        s.hands().len(),
+        2,
+        "each reviews the other's: {:?}",
+        s.hands()
+    );
+    s.end();
+}
+
+/// Work a reviewer sends back goes to the agent that wrote it when that one is free, whatever its place in the team; with it at another card,
+/// to the next free one.
+#[test]
+fn work_sent_back_goes_to_its_author_when_free() {
+    for author_free in [true, false] {
+        let reviewers = [("n1", "r1", 9)];
+        let tag = format!("author-{author_free}");
+        let mut s = many(&tag, 3, REVIEWED, &THREE[..2], &reviewers, None);
+        for n in 0..2 {
+            s.add(&format!("Card {n}"), v::TaskStage::Todo);
+        }
+        s.enable().unwrap();
+        s.settle();
+        let of = |s: &Stand, who: &str| s.hands().get(who).map(|cards| cards[0].clone());
+        let card = of(&s, "n1/d3").unwrap();
+        s.reports("n1/d3", &card);
+        s.settle();
+        let review = of(&s, "n1/r1").unwrap();
+        s.reports("n1/d1", &of(&s, "n1/d1").unwrap());
+        if !author_free {
+            let own = s.add("Own", v::TaskStage::Unspecified);
+            let claim = format!(r#"{{"task_id":"{own}"}}"#);
+            s.says("n1/d3", "task_claim", &claim);
+        }
+        let back = format!(r#"{{"task_id":"{review}","reason":"a gap"}}"#);
+        s.says("n1/r1", "task_release", &back);
+        s.settle();
+        let to = if author_free { "n1/d3" } else { "n1/d1" };
+        assert_eq!(of(&s, to), Some(card), "{:?}", s.hands());
+        s.end();
+    }
+}
+
+/// The same with work the person returns: its card is open again and names no holder.
+#[test]
+fn work_the_person_returns_goes_to_its_author_when_free() {
+    let steps = HELD.replace(
+        "next = \"take\"\n",
+        "next = \"look\"\n\n\
+        [[steps]]\nid = \"look\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
+        returned = { to = \"work\", max = 2 }\n",
+    );
+    let mut s = many_with("returned", 2, &steps, &THREE[..2], &[], None, true);
+    for n in 0..2 {
+        s.add(&format!("Card {n}"), v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    for (holder, cards) in s.hands() {
+        s.reports(&holder, &cards[0]);
+        if holder == "n1/d3" {
+            s.settle();
+            review(&s, &cards[0], v::TaskReviewDecision::Return);
+            s.settle();
+            assert_eq!(s.hands().get(&holder), Some(&cards), "{:?}", s.hands());
+        }
+    }
+    assert_eq!(s.hands().len(), 1);
+    s.end();
+}

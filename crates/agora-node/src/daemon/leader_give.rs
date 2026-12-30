@@ -163,6 +163,12 @@ impl crate::mesh_server::flow_driver::FlowGives for ControlGives {
         })
     }
 
+    fn free_agents(&self, project: &str) -> std::collections::BTreeSet<String> {
+        self.ctx.upgrade().map_or_else(Default::default, |ctx| {
+            crate::control::free_agents(&ctx, project)
+        })
+    }
+
     fn pausing(&self, project: &str, agent: &str) -> bool {
         self.ctx.upgrade().is_some_and(|ctx| {
             let sup = ctx.sup();

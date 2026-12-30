@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 use agora_core::flow::Flow;
-use agora_core::flow_run::{Note, Pause};
-use agora_core::team::AgentIdentity;
+use agora_core::flow_run::{Note, Pause, Phase};
+use agora_core::team::{AgentIdentity, KeptFlow};
 use agora_core::AgentId;
 use agora_mesh::broker::Mesh;
 use agora_mesh::flow_drive::{self, waits_on_check, CheckRefusal, Decision, Notice, Reach, StepIn};
@@ -104,6 +104,11 @@ pub(crate) trait FlowGives: Send + Sync {
         false
     }
 
+    /// Amendment G decision 3: the agents of `project` that run here and could start on a card now.
+    fn free_agents(&self, _project: &str) -> std::collections::BTreeSet<String> {
+        Default::default()
+    }
+
     /// ADR-0185 step 10: [`Self::pins_hold`] with the reason told apart: a definite mismatch, or a pinned run just not seen running now.
     fn pins_state(&self, project: &str, enable: &v1::SpecialistFlowEnable) -> PinState {
         if self.pins_hold(project, enable) {
@@ -181,11 +186,24 @@ fn seal_stale(
 /// t-15855: how long after a leader's notice of a give waiting on plan limits that reached nobody it is tried again (as the hub's).
 const SPENT_RETRY_MS: u64 = 60_000;
 
+/// Whether `rt` has a run that is not paused.
+fn goes(rt: &FlowRuntime) -> bool {
+    rt.run.as_ref().is_some_and(|r| r.paused.is_none())
+}
+
 /// ADR-0169 Amendment D (t-11088 b4a): a flow in force, by its project and hash: what the driver keeps of each run apart.
 type FlowKey = (String, [u8; 32]);
 
 fn key(project: &str, sha256: &[u8; 32]) -> FlowKey {
     (project.to_string(), *sha256)
+}
+
+/// One run of a flow: its project and hash, and the card in hand, empty for the flow with none (Amendment G).
+type RunKey = (String, [u8; 32], String);
+
+fn run_key(project: &str, rt: &FlowRuntime) -> RunKey {
+    let task = rt.task.clone().unwrap_or_default();
+    (project.to_string(), rt.sha256, task)
 }
 
 /// The flows the driver has read, by their hash: a flow's bytes never change under one hash, so each is read once. It also keeps
@@ -194,12 +212,12 @@ fn key(project: &str, sha256: &[u8; 32]) -> FlowKey {
 pub(crate) struct FlowCache {
     flows: HashMap<[u8; 32], Option<Arc<Flow>>>,
     halted: HashMap<FlowKey, FlowHalt>,
-    waiting: HashMap<FlowKey, &'static str>,
-    /// t-15855: the card whose give waits on plan limits each flow's leader was told of, and when it may be told again (`u64::MAX`: once
-    /// it was).
-    spent_told: HashMap<FlowKey, (String, u64)>,
-    /// t-15681: the last thing a flow could not write, so a full disk is said once, not each second; forgotten when it writes again.
-    unwritten: HashMap<FlowKey, String>,
+    waiting: HashMap<RunKey, &'static str>,
+    /// t-15855: the cards whose give waits on plan limits that their flow's leader was told of, and when it may be told again (`u64::MAX`:
+    /// once it was).
+    spent_told: HashMap<RunKey, u64>,
+    /// t-15681: the last thing a run could not write, so a full disk is said once, not each second; forgotten when it writes again.
+    unwritten: HashMap<RunKey, String>,
     /// ADR-0185 step 10: when a pinned run was first not seen running, by flow.
     missing: HashMap<FlowKey, (Option<PinSeal>, u64)>,
     /// t-15681: which flows stand still, what the leader was told of it, and the notices still owed.
@@ -215,12 +233,14 @@ impl FlowCache {
         self.waiting.values().copied().collect()
     }
 
-    /// Whether `line` is new for this flow since it last wrote.
-    fn unwritten(&mut self, project: &str, sha256: &[u8; 32], line: &str) -> bool {
-        self.unwritten
-            .insert(key(project, sha256), line.to_string())
-            .as_deref()
-            != Some(line)
+    /// Whether `line` is new for the run `run` since it last wrote.
+    fn unwritten(&mut self, run: RunKey, line: &str) -> bool {
+        self.unwritten.insert(run, line.to_string()).as_deref() != Some(line)
+    }
+
+    fn of_kept(&mut self, kept: &KeptFlow) -> Option<Arc<Flow>> {
+        let (statement, _) = agora_protocol::flow::record_parts(&kept.statement)?;
+        self.get(kept.sha256, &statement.flow)
     }
 
     fn get(&mut self, sha256: [u8; 32], bytes: &[u8]) -> Option<Arc<Flow>> {
@@ -352,14 +372,17 @@ impl MeshServer {
             let Some(board) = boards.as_mut() else {
                 return;
             };
-            let Some((_, before)) = board.flow_by(&project, &sha256) else {
-                continue;
-            };
-            let after = {
-                let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-                before.slept(parted_ms, &mesh, &project)
-            };
-            if let Some(after) = after {
+            for before in board
+                .runs_by(&project, &sha256)
+                .map_or(vec![], |r| r.rows())
+            {
+                let after = {
+                    let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                    before.slept(parted_ms, &mesh, &project)
+                };
+                let Some(after) = after else {
+                    continue;
+                };
                 if board
                     .write_flow(&self.mesh, &project, &before, after, None)
                     .is_err()
@@ -409,28 +432,22 @@ impl MeshServer {
             if guarded.get(&key(&project, &sha256)) == Some(&Guarded::Defer) {
                 continue;
             }
+            // Amendment G decision 8: one step of each card in turn, oldest first, so none starves another.
+            let mut waits = std::collections::BTreeSet::new();
             for _ in 0..STEPS_PER_PASS {
-                match self.flow_step(&project, &sha256, now_ms, cache) {
-                    Some(Step::Wrote(notices)) => {
-                        written += 1;
-                        if !notices.is_empty() {
-                            self.deliver_owed_flow_notices(now_ms);
-                        }
+                let mut stepped = false;
+                for card in self.flow_lanes(&project, &sha256, cache) {
+                    if waits.contains(&card) {
+                        continue;
                     }
-                    // Made with no lock of the mesh server held (the dispatch takes them).
-                    Some(Step::Give(give)) => {
-                        if !self.give_flow(*give, now_ms, cache) {
-                            break;
-                        }
-                        written += 1;
+                    if self.step_run(&project, &sha256, card.as_deref(), now_ms, cache) {
+                        (stepped, written) = (true, written + 1);
+                    } else {
+                        waits.insert(card);
                     }
-                    Some(Step::Check(check)) => {
-                        if !self.send_check(*check, cache) {
-                            break;
-                        }
-                        written += 1;
-                    }
-                    None => break,
+                }
+                if !stepped {
+                    break;
                 }
             }
         }
@@ -452,6 +469,70 @@ impl MeshServer {
             self.tell_standing(board, &shared, now_ms, cache);
         }
         written
+    }
+
+    /// What a pass steps of `project`'s flow `sha256` ([`agora_mesh::flow_runs::FlowRuns::lanes`]).
+    fn flow_lanes(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        cache: &mut FlowCache,
+    ) -> Vec<Option<String>> {
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((board, (kept, _))) = boards
+            .as_ref()
+            .filter(|b| b.has_project(project))
+            .and_then(|b| Some((b, b.flow_by(project, sha256)?)))
+        else {
+            return Vec::new();
+        };
+        let at_once = cache.of_kept(&kept).map_or(1, |flow| flow.at_once);
+        board
+            .runs_by(project, sha256)
+            .map_or_else(Vec::new, |runs| runs.lanes(at_once))
+    }
+
+    /// One step of the run of `card` in `project`'s flow `sha256` (`None`: its take of a next one); whether it wrote.
+    fn step_run(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        card: Option<&str>,
+        now_ms: u64,
+        cache: &mut FlowCache,
+    ) -> bool {
+        match self.flow_step(project, sha256, card, now_ms, cache) {
+            Some(Step::Wrote(notices)) => {
+                if !notices.is_empty() {
+                    self.deliver_owed_flow_notices(now_ms);
+                }
+                true
+            }
+            // Made with no lock of the mesh server held (the dispatch takes them).
+            Some(Step::Give(give)) => self.give_flow(*give, now_ms, cache),
+            Some(Step::Check(check)) => self.send_check(*check, cache),
+            None => false,
+        }
+    }
+
+    /// The agents free for a card of `project` ([`FlowGives::free_agents`]), asked with no lock held; `None` while no flow in force there may
+    /// have more than one card: then every flow goes on as before Amendment G.
+    fn free_hands(
+        &self,
+        project: &str,
+        cache: &mut FlowCache,
+    ) -> Option<std::collections::BTreeSet<String>> {
+        let many = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let flows = boards.as_ref()?.runs_of(project);
+            flows
+                .iter()
+                .any(|(kept, _)| cache.of_kept(kept).is_some_and(|flow| flow.at_once > 1))
+        };
+        many.then(|| {
+            let gives = self.flow_gives.get();
+            gives.map(|g| g.free_agents(project)).unwrap_or_default()
+        })
     }
 
     /// t-17166: delivers any owed flow notices from the sidecar using `flow_notice_once`, flushes the inbox store durably, and only
@@ -507,7 +588,9 @@ impl MeshServer {
         now_ms: u64,
         cache: &mut FlowCache,
     ) -> usize {
-        match self.flow_step(project, sha256, now_ms, cache) {
+        let card = self.flow_lanes(project, sha256, cache).into_iter().next();
+        let card = card.flatten();
+        match self.flow_step(project, sha256, card.as_deref(), now_ms, cache) {
             Some(Step::Wrote(notices)) => notices.len(),
             _ => 0,
         }
@@ -539,14 +622,15 @@ impl MeshServer {
         cache: &mut FlowCache,
     ) {
         let node = board.writer().to_string();
-        let mut in_force = Vec::new();
+        let mut in_force: Vec<RunKey> = Vec::new();
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
         for project in board.flow_projects() {
             if shared.contains(&project) {
                 continue;
             }
-            for (kept, rt) in board.flows_of(&project) {
-                in_force.push((project.clone(), kept.sha256));
+            for (kept, runs) in board.runs_of(&project) {
+                in_force.push((project.clone(), kept.sha256, String::new()));
+                in_force.extend(runs.rows().iter().map(|rt| run_key(&project, rt)));
                 let Some((statement, _)) = agora_protocol::flow::record_parts(&kept.statement)
                 else {
                     continue;
@@ -554,31 +638,34 @@ impl MeshServer {
                 let Some(flow) = cache.get(kept.sha256, &statement.flow) else {
                     continue;
                 };
-                let Some(text) =
-                    cache
-                        .standing
-                        .due(&project, kept.sha256, &flow, &statement, &rt, now_ms)
-                else {
+                let due = cache
+                    .standing
+                    .due_of(&project, &flow, &statement, &runs, now_ms);
+                if due.is_empty() {
                     continue;
-                };
+                }
                 let leaders = flow_drive::recipients(
                     &board.team(&project),
                     &statement,
                     &agora_core::flow::MessageTo::Leader,
                     Reach::Machine(&node),
                 );
-                let sent = leaders
-                    .iter()
-                    .filter(|l| mesh.flow_notice(&l.agent, &statement.name, &text, now_ms))
-                    .count();
-                if sent > 0 || leaders.is_empty() {
-                    cache.standing.told(&project, kept.sha256);
+                for (card, text) in due {
+                    let sent = leaders
+                        .iter()
+                        .filter(|l| mesh.flow_notice(&l.agent, &statement.name, &text, now_ms))
+                        .count();
+                    if sent > 0 || leaders.is_empty() {
+                        cache.standing.told(&project, kept.sha256, card.as_deref());
+                    }
                 }
             }
         }
-        cache
-            .standing
-            .retain_flows(|p, sha| in_force.iter().any(|(q, s)| q == p && s == sha));
+        cache.standing.retain_flows(|p, sha, card| {
+            in_force
+                .iter()
+                .any(|(q, s, c)| q == p && s == sha && c == card)
+        });
         cache.standing.pay(now_ms, |n| {
             mesh.flow_notice(&n.to, &n.flow, &n.text, now_ms)
         });
@@ -602,17 +689,16 @@ impl MeshServer {
         let flow = key(project, sha256);
         let (enable, seal) = {
             let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
-            let Some((kept, rt)) = boards
+            let Some((kept, runs)) = boards
                 .as_ref()
                 .filter(|b| b.has_project(project))
-                .and_then(|b| b.flow_by(project, sha256))
+                .and_then(|b| Some((b.flow_by(project, sha256)?.0, b.runs_by(project, sha256)?)))
             else {
                 cache.missing.remove(&flow);
                 return Guarded::Free;
             };
             let board = boards.as_ref().filter(|b| b.has_project(project));
-            let in_hand = rt.state == FlowState::Enabled
-                && rt.run.as_ref().is_some_and(|r| r.paused.is_none());
+            let in_hand = runs.state() == FlowState::Enabled && runs.rows().iter().any(goes);
             let Some(enable) = in_hand
                 .then(|| agora_protocol::flow::record_parts(&kept.statement))
                 .flatten()
@@ -650,39 +736,47 @@ impl MeshServer {
         if seal_stale(board, project, sha256, true, seal) {
             return Guarded::Defer;
         }
-        let Some((_, before)) = board.flow_by(project, sha256) else {
+        let Some(runs) = board.runs_by(project, sha256) else {
             return Guarded::Defer;
         };
-        let mut paused = before.clone();
-        let Some(run) = paused.run.as_mut().filter(|r| r.paused.is_none()) else {
+        let going: Vec<FlowRuntime> = runs.rows().into_iter().filter(goes).collect();
+        if going.is_empty() {
             return Guarded::Defer;
-        };
-        run.paused = Some(Pause::Refused);
-        if board
-            .write_flow(&self.mesh, project, &before, paused.clone(), None)
-            .is_ok()
-        {
-            cache.missing.remove(&flow);
+        }
+        for before in going {
+            let mut paused = before.clone();
+            if let Some(run) = paused.run.as_mut() {
+                run.paused = Some(Pause::Refused);
+            }
+            if board
+                .write_flow(&self.mesh, project, &before, paused.clone(), None)
+                .is_err()
+            {
+                return Guarded::Defer;
+            }
             crate::log_line!(
                 "flow: {project}: a pinned flow's pins went stale; the run waits for the owner"
             );
             self.end_left_check(project, &before, &paused);
-            return Guarded::At(pin_seal(board, project, sha256));
         }
-        Guarded::Defer
+        cache.missing.remove(&flow);
+        Guarded::At(pin_seal(board, project, sha256))
     }
 
-    /// One step of `project`'s flow `sha256`: `Some` when it wrote one or has a give to make, `None` when the flow waits.
+    /// One step of the run of `card` in `project`'s flow `sha256` (`None`: its take of a next one): `Some` when it wrote one or has a give to make, `None` when the flow waits.
     fn flow_step(
         &self,
         project: &str,
         sha256: &[u8; 32],
+        card: Option<&str>,
         now_ms: u64,
         cache: &mut FlowCache,
     ) -> Option<Step> {
+        let free = self.free_hands(project, cache);
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let board = boards.as_mut().filter(|b| b.has_project(project))?;
-        let (kept, before) = board.flow_by(project, sha256)?;
+        let (kept, _) = board.flow_by(project, sha256)?;
+        let before = board.runs_by(project, sha256)?.lane_named(card)?;
         if before.state != FlowState::Enabled {
             return None;
         }
@@ -721,7 +815,23 @@ impl MeshServer {
         let review_on = !board.without_review(project);
         let team = board.team(project);
         let node = board.writer().to_string();
-        let held_elsewhere = board.held_by_other_flows(project, sha256);
+        let held_elsewhere = board.held_by_flows(project);
+        let hands = free.and_then(|free| {
+            let all = board.runs_of(project);
+            let this = all.iter().find(|(kept, _)| kept.sha256 == *sha256)?;
+            let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            // A give is made here within its step, so none is on its way.
+            let none = std::iter::empty();
+            let all = all.iter().map(|(_, runs)| runs);
+            Some(flow_drive::Hands::of(
+                &mesh,
+                project,
+                (&this.1, &flow),
+                all,
+                none,
+                free,
+            ))
+        });
         let step = StepIn {
             project,
             flow: &flow,
@@ -746,6 +856,7 @@ impl MeshServer {
             held_elsewhere: &held_elsewhere,
             // This machine's own agents: its sleep is left out of the wait already.
             away_ms: 0,
+            hands: hands.as_ref(),
         };
         let mut new_run_id = || {
             let mut id = [0u8; 16];
@@ -781,6 +892,17 @@ impl MeshServer {
         match decision {
             Decision::Wait => None,
             // The task itself, or its review task: given outside the lock, the run that records it with its claim.
+            // Amendment G decision 4: every agent of the slot has a card; also a pinned one, whose pins hold.
+            Decision::Give(g) if g.all_busy => {
+                if cache.waiting.insert(run_key(project, &before), "busy") != Some("busy") {
+                    crate::log_line!(
+                        "flow: {project} {}: task {}: the give waits (busy)",
+                        statement.name,
+                        g.task
+                    );
+                }
+                None
+            }
             Decision::Give(g) => Some(Step::Give(Box::new(PendingGive {
                 project: project.to_string(),
                 task: g.task,
@@ -832,7 +954,7 @@ impl MeshServer {
                             "flow: {project} {name}: task {task}: no review task made ({:?})",
                             error.code
                         );
-                        if cache.unwritten(project, &before.sha256, &line) {
+                        if cache.unwritten(run_key(project, &before), &line) {
                             crate::log_line!("{line}");
                         }
                         self.give_refused_here(board, project, before, error.code)
@@ -880,7 +1002,7 @@ impl MeshServer {
                 };
                 match written {
                     Ok(()) => {
-                        cache.unwritten.remove(&key(project, sha256));
+                        cache.unwritten.remove(&run_key(project, &before));
                         self.end_left_check(project, &before, &rt);
                         // ADR-0169 Amendment B: each message step to the person, told to the hub after the commit.
                         for m in &w.to_person {
@@ -910,7 +1032,7 @@ impl MeshServer {
                             "flow: {project} {name}: step not written ({:?})",
                             error.code
                         );
-                        if cache.unwritten(project, sha256, &line) {
+                        if cache.unwritten(run_key(project, &before), &line) {
                             crate::log_line!("{line}");
                         }
                         if !refused {
@@ -935,7 +1057,10 @@ impl MeshServer {
     fn end_left_check(&self, project: &str, before: &FlowRuntime, after: &FlowRuntime) {
         if waits_on_check(before) && !waits_on_check(after) {
             if let Some(checks) = self.flow_checks.get() {
-                checks.end(project, &before.sha256, None);
+                // The other cards' checks go on.
+                for card in [&before.task, &before.review_task].into_iter().flatten() {
+                    checks.end(project, &before.sha256, Some(card));
+                }
             }
         }
     }
@@ -946,7 +1071,7 @@ impl MeshServer {
         let (project, name) = (c.project.as_str(), c.name.as_str());
         let sha256 = c.before.sha256;
         let Some(checks) = self.flow_checks.get().cloned() else {
-            if cache.waiting.insert(key(project, &sha256), "checks") != Some("checks") {
+            if cache.waiting.insert(run_key(project, &c.before), "checks") != Some("checks") {
                 crate::log_line!("flow: {project} {name}: the check waits (checks)");
             }
             return false;
@@ -957,14 +1082,14 @@ impl MeshServer {
             .get()
             .is_some_and(|gives| gives.pausing(project, &c.request.agent_id))
         {
-            if cache.waiting.insert(key(project, &sha256), "pausing") != Some("pausing") {
+            if cache.waiting.insert(run_key(project, &c.before), "pausing") != Some("pausing") {
                 crate::log_line!("flow: {project} {name}: the check waits (pausing)");
             }
             return false;
         }
         // t-15677: another flow's check of the same agent runs: this one waits for its end, never the owner.
         if checks.agent_busy(&c.request.agent_id) {
-            if cache.waiting.insert(key(project, &sha256), "busy") != Some("busy") {
+            if cache.waiting.insert(run_key(project, &c.before), "busy") != Some("busy") {
                 crate::log_line!("flow: {project} {name}: the check waits (busy)");
             }
             return false;
@@ -985,7 +1110,7 @@ impl MeshServer {
                 let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
                     return false;
                 };
-                if board.flow_by(project, &sha256).map(|(_, rt)| rt) != Some(c.before.clone())
+                if !board.flow_stands(project, &c.before)
                     || seal_stale(board, project, &sha256, true, c.seal)
                 {
                     return false;
@@ -1020,7 +1145,7 @@ impl MeshServer {
                 c.stood.still(&mesh, project, &c.after)
             };
             if !stands
-                || board.flow_by(project, &sha256).map(|(_, rt)| rt) != Some(c.before.clone())
+                || !board.flow_stands(project, &c.before)
                 || board
                     .write_flow_taken(&self.mesh, project, &c.before, c.after, None, Some(&steps))
                     .is_err()
@@ -1028,7 +1153,7 @@ impl MeshServer {
                 return false;
             }
         }
-        cache.waiting.remove(&key(project, &sha256));
+        cache.waiting.remove(&run_key(project, &c.before));
         crate::log_line!(
             "flow: {project} {name}: task {} step {}: check sent to {}",
             c.request.task_id,
@@ -1090,9 +1215,18 @@ impl MeshServer {
             let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
                 continue;
             };
-            let Some((kept, before)) = board.flow_by(project, &a.sha256) else {
+            let runs = board.runs_by(project, &a.sha256);
+            let Some(((kept, _), runs)) = board.flow_by(project, &a.sha256).zip(runs) else {
                 continue;
             };
+            // Of the run that waits on this very check; with none, any, which drops it.
+            let mut rows = runs.rows().into_iter();
+            let waits = |rt: &FlowRuntime| {
+                rt.run.as_ref().is_some_and(
+                    |r| matches!(r.phase, Phase::CheckSent { run_id, .. } if run_id == a.run_id),
+                )
+            };
+            let before = rows.find(waits).unwrap_or_else(|| runs.oldest());
             let mut rt = before.clone();
             let pinned = agora_protocol::flow::record_parts(&kept.statement)
                 .is_some_and(|(_, pins)| pins.is_some());
@@ -1280,8 +1414,10 @@ impl MeshServer {
                     claimed: &claimed,
                 });
                 if claimed.get() {
-                    cache.waiting.remove(&key(project, &g.sha256));
-                    cache.spent_told.remove(&key(project, &g.sha256));
+                    cache.waiting.remove(&run_key(project, &g.before));
+                    cache
+                        .spent_told
+                        .remove(&(project.to_string(), g.sha256, g.task.clone()));
                     match given {
                         Ok(agent) => crate::log_line!(
                             "flow: {project} {name}: task {} given to {}",
@@ -1337,7 +1473,7 @@ impl MeshServer {
                     }
                     _ => why,
                 };
-                if cache.waiting.insert(key(project, &g.sha256), why) != Some(why) {
+                if cache.waiting.insert(run_key(project, &g.before), why) != Some(why) {
                     crate::log_line!(
                         "flow: {project} {name}: task {}: the give waits ({why})",
                         g.task
@@ -1346,7 +1482,7 @@ impl MeshServer {
                 false
             }
             FlowGiveRefusal::Refused(why) => {
-                cache.waiting.remove(&key(project, &g.sha256));
+                cache.waiting.remove(&run_key(project, &g.before));
                 crate::log_line!(
                     "flow: {project} {name}: task {}: the give was refused here ({why})",
                     g.task
@@ -1355,7 +1491,7 @@ impl MeshServer {
                 let Some(board) = boards.as_mut().filter(|b| b.has_project(project)) else {
                     return false;
                 };
-                if board.flow_by(project, &g.sha256).map(|(_, rt)| rt) != Some(g.before.clone())
+                if !board.flow_stands(project, &g.before)
                     || seal_stale(board, project, &g.sha256, g.pinned.is_some(), g.seal)
                 {
                     return false;
@@ -1377,9 +1513,8 @@ impl MeshServer {
     /// t-15855: tells the leader on this machine that `g`'s give waits on plan limits, once for the card and in the hub's words; with no
     /// leader reached it is tried again [`SPENT_RETRY_MS`] later.
     fn tell_spent(&self, g: &PendingGive, now_ms: u64, cache: &mut FlowCache) {
-        let flow = key(&g.project, &g.sha256);
-        let told = cache.spent_told.get(&flow);
-        if told.is_some_and(|(task, again)| *task == g.task && now_ms < *again) {
+        let card = (g.project.clone(), g.sha256, g.task.clone());
+        if cache.spent_told.get(&card).is_some_and(|a| now_ms < *a) {
             return;
         }
         let leaders = {
@@ -1405,7 +1540,7 @@ impl MeshServer {
         } else {
             now_ms.saturating_add(SPENT_RETRY_MS)
         };
-        cache.spent_told.insert(flow, (g.task.clone(), again));
+        cache.spent_told.insert(card, again);
     }
 
     /// t-15701: `given`, a flow's give on this node's own board at `at`, never reached its agent because the node ended: its card is open
@@ -1427,7 +1562,9 @@ impl MeshServer {
         let Some(board) = boards.as_mut() else {
             return false;
         };
-        let Some((kept, before)) = board.flow_by(project, &sha256) else {
+        let run = board.runs_by(project, &sha256);
+        let run = run.and_then(|runs| runs.lane_of(task));
+        let Some(((kept, _), before)) = board.flow_by(project, &sha256).zip(run) else {
             return false;
         };
         if !board.assignment_is_current(task, anchor.revision)

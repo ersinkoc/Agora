@@ -800,7 +800,7 @@ returned it (recommended)?
 ## Amendment G (Accepted 2026-12-29): one flow carries several cards at once
 
 Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Proposed
-2026-12-26 (t-15679). Not built yet.
+2026-12-26 (t-15679). Built up to step (c) of its build order (t-15782); steps (d) and (e) are not.
 
 **Why.** A flow has one card in hand (decision 2, phase a). A card that waits an hour for its reviewer stops every card behind it, whatever
 hands are free. Our own team has ten to fourteen cards in work; Amendment D's eight flows with eight labels are at most eight, and need a
@@ -864,8 +864,23 @@ something else than written here, this record is corrected first.
 *Note of 2026-12-30: what the trial with 0.3.111 showed (t-15782)*, on stores with one, two and sixteen cards. The node opens the first and
 sets the other two aside unchanged. The hub opens all three and keeps the oldest card in the flow. Once the older hub has written the
 board, the newer one knows only the card the older one left in the flow: the other cards are no longer followed by it. They stay with their
-agents, and when those report, the person moves them on. Not shown: the signed file had no `at_once`, as the key comes with step (c), so
-that the older hub refuses such a file and tells the flow stopped is still to be tried there.
+agents, and when those report, the person moves them on.
+
+*Note of 2026-12-30: the same trial with `at_once` in the signed file (t-15782)*, one and three cards in hand. The hub of 0.3.111 refuses such a
+file when it is to be enabled. One that was in force stays Enabled there and stands still: it gives nothing, takes nothing and tells nobody,
+so what this record says above, that it is told stopped, does not hold. Agents' reports are taken by the board as ever. Back on the newer
+version the flow goes on by itself with the card the older one kept; the others are the person's, as in the first trial. By reading only: a
+machine of 0.3.111 linked to a newer hub takes the gives of such a flow, since a give does not read the text, and refuses its checks, so
+that card pauses and the leader is told.
+
+*Note of 2026-12-30: how the owner is told (decisions 3 and 6)*. The leader gets the notice; the owner's is the card the window already shows
+among what needs the person for a flow that stands still. It is one card for the flow, which names each task and why, and the same after
+ten minutes without a free agent. It comes with step (e) and is read from what is sent today.
+
+*Note of 2026-12-30: three readings (t-15782)*. "A spent budget" in decision 6 means the tasks. The checks of the hour used up pause the card
+that asked for one; the others go on until their own check. A flow whose tasks are used up, or whose time is over, can take no more: it
+stands still as a whole when every card in hand is paused, also with room for another. And of the free agents of decision 3 the one that
+wrote the work comes first when it is sent back; with it at another card the work goes to the next free one, without a wait.
 
 ### What a person sees
 
@@ -894,7 +909,7 @@ refuses the one above `at_once` closes that on its machine; it is part of the bu
 ### Build order
 
 (a) The runner over a list, with `at_once` 1 only: nothing changes, every test of today stays green. (b) The stored form and the last
-release's reader against it. (a) and (b) are built (t-15782): `agora_mesh::flow_runs`, and `others` beside the stored run. (c) The key, the
+release's reader against it. (a), (b) and (c) are built (t-15782): `agora_mesh::flow_runs`, `others` beside the stored run, `flow_drive::Hands`. (c) The key, the
 take rule, the busy rule; a test with three developers, two reviewers and ten cards in random order of reports, refusals, restarts: no card
 in two runs, no agent with two cards, none forgotten. (d) The node's own count. (e) Window, terminal, manual. Not before faults 1 to 4
 (t-15674 to t-15676) are on main: a fault that stops one card today would stop sixteen.

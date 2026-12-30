@@ -737,6 +737,7 @@ impl World<'_> {
             now_ms: t.now,
             held_elsewhere: &[],
             away_ms: 0,
+            hands: None,
         };
         let decided = decide(
             &step,

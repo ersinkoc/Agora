@@ -8,6 +8,7 @@ use agora_protocol::handshake::Support;
 use agora_protocol::v1::{self as v, command_request::Command as Cmd, FlowState};
 use agora_protocol::{Error, ErrorCode};
 
+mod many;
 mod owed;
 
 const TAKE_GIVE: &str = "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
@@ -26,6 +27,10 @@ struct Stand {
     flow: Vec<u8>,
     /// What the owner calls it.
     name: &'static str,
+    /// Its budget, as the owner signs it (`None`: the defaults).
+    budget: Option<v::FlowBudget>,
+    /// The reviewers on `n1` and `n2`, for a flow with such a slot.
+    reviewers: Vec<(&'static str, &'static str, u8)>,
     real: u64,
     now: u64,
     _runtime: tokio::runtime::Runtime,
@@ -75,6 +80,8 @@ impl Stand {
             key: crate::devices::tests::Key::new(),
             flow: format!("{TAKE_GIVE}{rest}").into_bytes(),
             name: "triage",
+            budget: None,
+            reviewers: Vec::new(),
             real,
             now,
             _runtime: runtime,
@@ -136,10 +143,12 @@ impl Stand {
             capabilities: vec![],
             required: vec![],
         };
-        for (node, agents) in [
+        for (node, mut agents) in [
             ("n1", vec![("d1", 3u8), ("d3", 7u8)]),
             ("n2", vec![("lead", 1u8), ("d2", 5u8)]),
         ] {
+            let here = self.reviewers.iter().filter(|(n, _, _)| *n == node);
+            agents.extend(here.map(|(_, agent, first)| (*agent, *first)));
             self.links
                 .push(self.hub.router().register_with_capabilities(
                     node,
@@ -210,7 +219,10 @@ impl Stand {
             "lead" => 1u8,
             "d1" => 3,
             "d3" => 7,
-            _ => 5,
+            _ => {
+                let mut reviewers = self.reviewers.iter();
+                reviewers.find(|r| r.1 == agent).map_or(5, |r| r.2)
+            }
         };
         self.hub.board_call(
             node,
@@ -230,6 +242,14 @@ impl Stand {
     /// The owner's signed statement of the flow, for the team as it is now.
     fn statement(&self) -> (u64, v::FlowStatement) {
         let version = self.hub.boards.team("p").version();
+        let role = |slot: &str, role: v::TeamRole| v::FlowRoleBinding {
+            slot: slot.into(),
+            to: Some(v::flow_role_binding::To::Role(role as i32)),
+        };
+        let mut bindings = vec![role("developer", v::TeamRole::Developer)];
+        if !self.reviewers.is_empty() {
+            bindings.push(role("reviewer", v::TeamRole::Reviewer));
+        }
         let mut s = v::FlowStatement {
             project_id: "p".into(),
             name: self.name.into(),
@@ -237,12 +257,8 @@ impl Stand {
                 .as_ref()
                 .to_vec(),
             flow: self.flow.clone(),
-            bindings: vec![v::FlowRoleBinding {
-                slot: "developer".into(),
-                to: Some(v::flow_role_binding::To::Role(
-                    v::TeamRole::Developer as i32,
-                )),
-            }],
+            bindings,
+            budget: self.budget,
             team_version: version + 1,
             issued_at_ms: self.real,
             expires_at_ms: self.real + 30 * 60 * 1000,
@@ -801,7 +817,9 @@ fn a_checks_answer_outlives_a_store_that_refuses_it() {
         other.execute_batch("DROP TRIGGER no_events;").unwrap();
         // The store writes again right behind the failed try: the run's own step does not come before the answer in hand.
         let (sha256, before) = (s.run().sha256, s.run());
-        assert!(!s.hub.shared_flow_step("p", &sha256, s.now + 501_000));
+        assert!(!s
+            .hub
+            .shared_flow_step("p", &sha256, s.run().task.as_deref(), s.now + 501_000));
         assert_eq!(s.run(), before, "it waits for its answer");
         s.drive(502_000);
         let run = s.run().run.expect("its run goes on");

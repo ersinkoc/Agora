@@ -304,7 +304,9 @@ versions never pick one up by themselves.
   the stable channel (the default) is never offered a preview and never applies one.
 - **Going back.** Install a stable release by its version (`agora update --version X.Y.Z`), and set `update.channel` back to `stable`
   (or remove the line). Let your agents read their messages first: 0.3.99 and older versions lose the unread ones behind a notice that
-  an agent's role changed or its task was handed on. Agents that run in a second keeper (`agora update` says so before it changes
+  an agent's role changed or its task was handed on. Stop a flow that carries several tasks at once first, or let it come down to one: 0.3.111
+  and older versions show it as running but give nothing and say nothing, and a machine's own board with two or more tasks in a flow cannot
+  be read there until you install the newer version again. Agents that run in a second keeper (`agora update` says so before it changes
   anything) keep running, but 0.3.101 cannot open their terminals and its `agora down --agents` does not end them. Install the newer
   version again to have them back, or end all agents with `agora down --agents` before you go back. Going back to 0.3.100 or older on the hub's machine needs no
   database backup, but there a removed device stays signed in until you end its sign-in too.

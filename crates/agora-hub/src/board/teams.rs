@@ -695,19 +695,21 @@ impl super::Boards {
         Some((team.grant()?.version, user))
     }
 
-    /// t-15681: a wait of `project`'s flow `sha256` starts `parted_ms` later, as the machine slept that long.
+    /// t-15681: the waits of `project`'s flow `sha256` start `parted_ms` later, as the machine slept that long.
     pub(crate) fn flow_slept(&self, project: &str, sha256: &[u8; 32], parted_ms: i64) {
-        let Some((_, before)) = self.flow_by(project, sha256) else {
+        let Some(runs) = self.runs_by(project, sha256) else {
             return;
         };
-        let after = {
-            let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
-            boards
-                .get(project)
-                .and_then(|mesh| before.run.slept(parted_ms, mesh, project))
-        };
-        if let Some(run) = after {
-            self.step_flow(project, &before.run, &run);
+        for before in runs.runs.rows() {
+            let after = {
+                let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+                boards
+                    .get(project)
+                    .and_then(|mesh| before.slept(parted_ms, mesh, project))
+            };
+            if let Some(run) = after {
+                self.step_flow(project, &before, &run);
+            }
         }
     }
 
@@ -882,6 +884,63 @@ impl super::Boards {
         Some((kept, flow.oldest()))
     }
 
+    /// The flow of hash `sha256` that `project`'s team keeps in force, with every card it has in hand.
+    pub(crate) fn runs_by(&self, project: &str, sha256: &[u8; 32]) -> Option<HubRuns> {
+        let team = self.team(project);
+        Some(self.with_runs(project, team.flow_of(sha256)?).1)
+    }
+
+    /// [`Self::flow_by`] for one lane of that flow ([`FlowRuns::lane_named`]): the run of the task `card`, or the flow with no card, from
+    /// which its next take is decided.
+    pub(crate) fn flow_lane(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        card: Option<&str>,
+    ) -> Option<(KeptFlow, HubFlow)> {
+        let team = self.team(project);
+        let (kept, flow) = self.with_runs(project, team.flow_of(sha256)?);
+        let run = flow.runs.lane_named(card)?;
+        Some((kept, HubFlow { run, by: flow.by }))
+    }
+
+    /// The run of `project`'s flow that `before` was read from, as it is now, while it has not moved ([`FlowRuns::stands`]).
+    pub(crate) fn flow_stands(
+        &self,
+        project: &str,
+        before: &FlowRuntime,
+    ) -> Option<(KeptFlow, HubFlow)> {
+        let team = self.team(project);
+        let (kept, flow) = self.with_runs(project, team.flow_of(&before.sha256)?);
+        let run = flow.runs.stands(before)?;
+        Some((kept, HubFlow { run, by: flow.by }))
+    }
+
+    /// Amendment G: whose hands are free for a step of `project`'s flow `sha256`, read as `flow` ([`agora_mesh::flow_drive::Hands::of`]).
+    pub(crate) fn flow_hands(
+        &self,
+        project: &str,
+        sha256: &[u8; 32],
+        flow: &agora_core::flow::Flow,
+        on_the_way: Vec<(String, String)>,
+        free: std::collections::BTreeSet<String>,
+    ) -> agora_mesh::flow_drive::Hands {
+        let all = self.runs_of(project);
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let this = all.iter().find(|(kept, _)| &kept.sha256 == sha256);
+        let (Some((_, this)), Some(mesh)) = (this, boards.get(project)) else {
+            return Default::default();
+        };
+        agora_mesh::flow_drive::Hands::of(
+            mesh,
+            project,
+            (&this.runs, flow),
+            all.iter().map(|(_, flow)| &flow.runs),
+            on_the_way,
+            free,
+        )
+    }
+
     /// ADR-0169 Amendment D (t-11088 b3a): every flow `project`'s team keeps in force, in the order enabled, each with what it has done: a
     /// row for each card it has in hand, one without a card when it has none.
     pub(crate) fn flows(&self, project: &str) -> Vec<(KeptFlow, HubFlow)> {
@@ -955,12 +1014,11 @@ impl super::Boards {
         runs
     }
 
-    /// ADR-0169 Amendment D (t-11088 b3a): the cards the runs of `project`'s flows other than `sha256` hold (the task in hand and the
-    /// review task made for it), which that flow's `take` passes over: one task, one run.
-    pub(crate) fn held_by_other_flows(&self, project: &str, sha256: &[u8; 32]) -> Vec<String> {
+    /// ADR-0169 Amendment D (t-11088 b3a): the cards the runs of `project`'s flows hold (the tasks in hand and the review tasks made for
+    /// them), which every flow's `take` passes over: one task, one run.
+    pub(crate) fn held_by_flows(&self, project: &str) -> Vec<String> {
         self.runs_of(project)
             .iter()
-            .filter(|(kept, _)| &kept.sha256 != sha256)
             .flat_map(|(_, flow)| flow.runs.held().cloned())
             .collect()
     }

@@ -39,7 +39,7 @@ fn board_error(project: &str, e: TeamWrite<TeamError>) -> Error {
 pub(crate) struct EnabledFlow {
     /// The flows that left the team for this one.
     pub(crate) left: Result<Vec<[u8; 32]>, Error>,
-    pub(crate) ended: Option<agora_mesh::flow_drive::StoppedRun>,
+    pub(crate) ended: Vec<agora_mesh::flow_drive::StoppedRun>,
 }
 
 impl MeshServer {
@@ -112,14 +112,13 @@ impl MeshServer {
         let team = board.team(project);
         let node = board.node().to_string();
         drop(boards);
-        if let (Some(run), Some((statement, _))) =
-            (&ended, agora_protocol::flow::record_parts(&flow.statement))
-        {
+        let parts = agora_protocol::flow::record_parts(&flow.statement);
+        for (run, (statement, _)) in ended.iter().zip(parts.iter().cycle()) {
             let now_ms = super::now_ms();
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             for n in agora_mesh::flow_drive::not_confirmed_notices(
                 &team,
-                &statement,
+                statement,
                 agora_mesh::flow_drive::Reach::Machine(&node),
                 &run.task,
             ) {
@@ -228,10 +227,11 @@ impl MeshServer {
         agent: &str,
     ) -> Option<Vec<u8>> {
         let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
-        let (kept, rt) = boards.as_ref()?.flow_by(project, sha256)?;
+        let board = boards.as_ref()?;
+        let (kept, _) = board.flow_by(project, sha256)?;
+        let rt = board.runs_by(project, sha256)?.lane_of(task)?;
         (rt.state == FlowState::Enabled
             && rt.run.as_ref().is_some_and(|r| r.paused.is_none())
-            && (rt.task.as_deref() == Some(task) || rt.review_task.as_deref() == Some(task))
             && rt.given_agent.as_deref() == Some(agent))
         .then_some(kept.statement)
     }

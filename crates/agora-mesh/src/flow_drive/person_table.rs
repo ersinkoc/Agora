@@ -149,6 +149,7 @@ impl Table {
             now_ms: self.now,
             held_elsewhere: &[],
             away_ms: 0,
+            hands: None,
         };
         let decided = decide(
             &step,

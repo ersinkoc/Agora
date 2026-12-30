@@ -382,7 +382,7 @@ impl Hub {
                     crate::log_line!(
                         "flow: {project}: task {task}: {agent} could not take its prompt; back at the flow's give"
                     );
-                    self.untyped_give_waits(project, sha256, now_ms);
+                    self.untyped_give_waits(project, sha256, task, now_ms);
                 }
                 (Ok(()), Some((_, false, _))) => crate::log_line!(
                     "flow: {project}: task {task}: its time was over there before its prompt went out; back at the flow's give"
