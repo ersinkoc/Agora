@@ -176,7 +176,9 @@ pub(crate) fn hub_flow_dispatch(
         let displaced = note_give(teams, &tag, &d.task_id, agent, &first_run)?;
         let claimed = mesh
             .dispatch_claim_at(project, agent, &d.task_id, reference, 0, Some(sha256))
-            .inspect_err(|e| claim_failed(teams, &tag, &d.task_id, agent, displaced, e))?;
+            .inspect_err(|e| claim_failed(teams, &tag, &d.task_id, agent, displaced, e));
+        teams.give_claimed(&tag.project, &d.task_id);
+        let claimed = claimed?;
         test_pause("record");
         let given = crate::task_dispatch::Given {
             agent: agent.clone(),

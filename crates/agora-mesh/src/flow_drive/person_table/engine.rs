@@ -395,11 +395,18 @@ fn the_time_asleep_counts_only_for_a_run_that_waits_for_its_agent() {
     assert!(t.rt.slept(500, &t.mesh, "p").is_none(), "nobody holds it");
 }
 
-/// t-15677, t-15921: while the flow is about to give a card, nobody else may claim it, and at any other time anybody may.
+/// t-15677, t-15921, t-17708: while the flow is about to give a card, or goes on with one it gave that is open again, nobody else may claim
+/// it, and at any other time anybody may. That the next pass moves every card kept so is rule 13 of `all_flows`.
 #[test]
 fn a_card_is_kept_for_the_flow_only_while_its_next_pass_gives_it() {
-    let keeps =
-        |t: &Table, rt: &FlowRuntime, id: &str| keeps_for_its_give(&t.flow, rt, id, || true);
+    let keeps = |t: &Table, rt: &FlowRuntime, id: &str| {
+        keeps_for_its_give(&t.flow, rt, &t.mesh, "p", t.review_on, id)
+    };
+    // Its agent has the card no longer.
+    let leaves = |t: &mut Table, by: &str, id: &str| {
+        assert!(!keeps(t, &t.rt, id), "held: no claim to refuse");
+        assert!(t.mesh.task_release(&AgentId::new(by), id));
+    };
     let ways = |first: &str| {
         Table::new(
             true,
@@ -422,29 +429,42 @@ fn a_card_is_kept_for_the_flow_only_while_its_next_pass_gives_it() {
         t.rt.run.as_ref().unwrap().phase,
         Phase::Given { .. }
     ));
+    leaves(&mut t, "a", "t-1");
     assert!(keeps(&t, &t.rt, "t-1"));
+    let mut t = ways("for = \"reported\"\nnext = \"take\"");
     t.drive();
+    leaves(&mut t, "a", "t-1");
     assert!(keeps(&t, &t.rt, "t-1"), "at the wait");
     let mut never = t.rt.clone();
     never.given_agent = None;
     assert!(!keeps(&t, &never, "t-1"), "the flow gave it to nobody");
-    // A wait for a give-back goes on at once; one that also waits for its time does not.
-    let mut t = ways("for = \"given_back\"\nnext = \"take\"");
-    t.drive();
-    assert!(keeps(&t, &t.rt, "t-1"));
-    let mut t = ways("for = \"given_back\"\nseconds = 600\nnext = \"take\"\ntimeout = \"take\"");
-    t.drive();
-    assert!(!keeps(&t, &t.rt, "t-1"));
-    // The review is out, not the work.
+    // t-17708: at every wait, also one that has a time as well or waits for the person's decision.
+    for on in [
+        "for = \"given_back\"\nnext = \"take\"",
+        "for = \"given_back\"\nseconds = 600\nnext = \"take\"\ntimeout = \"take\"",
+        "for = \"review_decided\"\nnext = \"take\"",
+    ] {
+        let mut t = ways(on);
+        t.drive();
+        leaves(&mut t, "a", "t-1");
+        assert!(keeps(&t, &t.rt, "t-1"), "{on}");
+    }
+    // The review is out: it, or the work once the person returns that, but no other card.
     let mut t = under_review("", "returned = \"give\"");
-    assert!(keeps(&t, &t.rt, "t-2") && !keeps(&t, &t.rt, "t-1"));
+    leaves(&mut t, "c", "t-2");
+    assert!(keeps(&t, &t.rt, "t-2") && !keeps(&t, &t.rt, "t-9"));
+    let mut t = under_review("", "returned = \"give\"");
+    t.decide("t-1", false);
+    assert!(keeps(&t, &t.rt, "t-1") && !keeps(&t, &t.rt, "t-2"));
     // At the ask, the card it gave.
     let mut asked = Table::new(
         true,
         &(give("give", "d", "ask") + &step("ask", "ask", "for = \"review\"\nnext = \"take\"")),
     );
     asked.drive();
+    leaves(&mut asked, "a", "t-1");
     assert!(keeps(&asked, &asked.rt, "t-1"));
+    let mut t = under_review("", "returned = \"give\"");
     // Returned or taken back, a card stays in To do only when it is this flow's own.
     t.report("c", "t-2");
     t.drive();

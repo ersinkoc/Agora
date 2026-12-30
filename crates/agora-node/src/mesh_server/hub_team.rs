@@ -341,11 +341,21 @@ struct ReportsOut {
     stands: bool,
 }
 
-/// The records of gives made since this node started, numbered: the last number, and each card's newest by project and card.
+/// The records of gives made since this node started, numbered: the last number, each card's newest by project and card, and the cards
+/// whose give is noted while the board has not answered its claim yet.
 #[derive(Default)]
 struct Noted {
     last: u64,
     newest: BTreeMap<(String, String), u64>,
+    claiming: BTreeSet<(String, String)>,
+}
+
+/// t-17708: the gives this node knew of at one moment ([`HubTeams::gives_seen`]). What an agent let go of then is one of these, and not a
+/// give whose claim was still on its way.
+#[derive(Clone)]
+pub(crate) struct GivesSeen {
+    last: u64,
+    claiming: BTreeSet<(String, String)>,
 }
 
 /// The hub's team statements this node kept (`None` in `projects`: the file could not be read; nothing is taken).
@@ -1169,8 +1179,86 @@ impl HubTeams {
         if noted.newest.len() >= 4 * MAX_FLOW_GIVEN {
             noted.newest.pop_first();
         }
+        noted.claiming.insert((of.clone(), task.to_owned()));
         noted.newest.insert((of, task.to_owned()), newest);
         Ok(Some(displaced))
+    }
+
+    /// The board answered the claim of the give of card `task` noted by [`Self::note_flow_give`], or never will.
+    pub(crate) fn give_claimed(&self, project: &str, task: &str) {
+        let of = agora_core::fold_project_id(project).into_owned();
+        let mut noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+        noted.claiming.remove(&(of, task.to_owned()));
+    }
+
+    /// The gives known now, for [`Self::forget_let_go`]: read when the word that an agent has a card no longer comes in, or before the
+    /// agent's own call goes out.
+    pub(crate) fn gives_seen(&self) -> GivesSeen {
+        let noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+        GivesSeen {
+            last: noted.last,
+            claiming: noted.claiming.clone(),
+        }
+    }
+
+    /// t-17708: `agent` has card `task` of a shared board no longer: the person took it back, it was `handed_on`, or the agent gave it back.
+    /// This node's give record and its note of that card for that agent go, in `project` or, where the word names none, wherever they are,
+    /// so no check of the card runs here for an agent that has nothing to do with it. Two things stay: a give made after `seen` or being
+    /// claimed at that moment, as the word is about an earlier one, and the records of a flow that checks a card given back
+    /// ([`agora_core::flow_run::checks_what_is_given_back`]), whose check runs for that very agent.
+    pub(crate) fn forget_let_go(
+        &self,
+        project: Option<&str>,
+        task: &str,
+        agent: &str,
+        handed_on: bool,
+        seen: &GivesSeen,
+    ) {
+        let project = project.map(agora_core::fold_project_id);
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(projects) = guard.as_mut() else {
+            return;
+        };
+        let mut changed = false;
+        for (of, kept) in projects.iter_mut() {
+            if project.as_ref().is_some_and(|p| p.as_ref() != of) {
+                continue;
+            }
+            let theirs = |t: &str, a: &str| t == task && a == agent;
+            if !kept.flow_given.iter().any(|g| theirs(&g.task, &g.agent))
+                && !kept.reported.iter().any(|r| theirs(&r.task, &r.agent))
+            {
+                continue;
+            }
+            let card = (of.clone(), task.to_owned());
+            let newest = {
+                let noted = self.noted.lock().unwrap_or_else(|e| e.into_inner());
+                noted.newest.get(&card).copied()
+            };
+            if seen.claiming.contains(&card) || newest.is_some_and(|n| n > seen.last) {
+                continue;
+            }
+            let checking: Vec<String> = kept_records(kept)
+                .into_iter()
+                .filter(|(_, s)| {
+                    !handed_on
+                        && agora_core::flow::parse(&s.flow)
+                            .is_ok_and(|f| agora_core::flow_run::checks_what_is_given_back(&f))
+                })
+                .map(|(_, s)| hex(&s.flow_sha256))
+                .collect();
+            let before = (kept.flow_given.len(), kept.reported.len());
+            kept.flow_given
+                .retain(|g| !theirs(&g.task, &g.agent) || checking.contains(&g.flow));
+            // A note names no flow.
+            kept.reported
+                .retain(|r| !theirs(&r.task, &r.agent) || !checking.is_empty());
+            changed |= before != (kept.flow_given.len(), kept.reported.len());
+        }
+        if changed {
+            // `write` says in the log when it fails; the change holds here and is written with the next one.
+            let _ = self.write(projects);
+        }
     }
 
     /// The newest record of card `task`'s give since this node started, if any.
@@ -1189,8 +1277,9 @@ impl HubTeams {
         task: &str,
         agent: &str,
     ) -> Result<bool, Error> {
-        self.note_flow_give(project, sha256, task, agent, "")
-            .map(|noted| noted.is_some())
+        let noted = self.note_flow_give(project, sha256, task, agent, "");
+        self.give_claimed(project, task);
+        noted.map(|noted| noted.is_some())
     }
 
     /// t-15678: the give of card `task` to `agent` under the flow `sha256` came to nothing (its claim was refused, or its prompt never went
@@ -4144,6 +4233,91 @@ if_false = { to = "give", tail = true, max = 1 }
             kept.reported
         );
         assert_eq!(kept.reported.len(), 1);
+    }
+
+    /// t-17708: a card its agent has no longer (taken back by the person, given back by the agent, handed on) leaves neither the record of
+    /// its give nor a note of an earlier report here, also after a restart. The word is about the give before it: one made since, or whose
+    /// claim was on its way as the word came in, stays, as do other agents' and other cards' records.
+    #[test]
+    fn a_card_its_agent_let_go_of_leaves_no_record_of_that_give() {
+        let d = dir("let-go");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        k_team(&t, 2);
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        t.take_flow(&one, NOW).unwrap();
+        let seven = hex(&[7; 16]);
+        let give = |task: &str| {
+            t.note_flow_give("p", &one.flow_sha256, task, "dev", &seven)
+                .unwrap()
+                .unwrap();
+        };
+        let holds = |task: &str| t.holds("p", task, "dev", &one.flow_sha256);
+        for (project, handed_on) in [(None, false), (None, true), (Some("p"), false)] {
+            assert!(t.note_report("p", "t-1", "dev", &seven));
+            for task in ["t-1", "t-2"] {
+                give(task);
+                t.give_claimed("p", task);
+            }
+            let seen = t.gives_seen();
+            t.forget_let_go(project, "t-1", "rev", handed_on, &seen);
+            t.forget_let_go(Some("other"), "t-1", "dev", handed_on, &seen);
+            assert!(holds("t-1"), "another agent's word, another project's");
+            t.forget_let_go(project, "t-1", "dev", handed_on, &seen);
+            assert!(!holds("t-1") && holds("t-2"));
+            let again = teams(&d.0);
+            assert!(!again.holds("p", "t-1", "dev", &one.flow_sha256));
+            assert!(again.holds("p", "t-2", "dev", &one.flow_sha256));
+        }
+        // The flow gives the card again while the word is on its way: before it came in, not yet claimed, and after it.
+        give("t-1");
+        let claiming = t.gives_seen();
+        t.give_claimed("p", "t-1");
+        t.forget_let_go(None, "t-1", "dev", false, &claiming);
+        assert!(holds("t-1"), "its claim was on its way");
+        let before = t.gives_seen();
+        give("t-1");
+        t.give_claimed("p", "t-1");
+        t.forget_let_go(None, "t-1", "dev", false, &before);
+        assert!(holds("t-1"), "given since");
+        t.forget_let_go(None, "t-1", "dev", false, &t.gives_seen());
+        assert!(!holds("t-1"));
+    }
+
+    /// t-17708: a flow that checks a card given back runs that check for the agent that gave it back, so its record stays. One that gives the
+    /// card again first does not.
+    #[test]
+    fn a_flow_that_checks_a_card_given_back_keeps_the_record_of_its_give() {
+        let flow = |given_back: &str| {
+            format!(
+                "format = 1\nname = \"lead-dev\"\nslots = [\"developer\"]\n\n\
+                 [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+                 [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"wait\"\n\n\
+                 [[steps]]\nid = \"wait\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tests\"\ngiven_back = {given_back}\n\n\
+                 [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\ntimeout_s = 60\nnext = \"passed\"\n\n\
+                 [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n"
+            )
+        };
+        for (way, stays) in [("\"tests\"", true), ("{ to = \"give\", max = 1 }", false)] {
+            let text = flow(way);
+            let parsed = agora_core::flow::parse(text.as_bytes());
+            assert!(parsed.is_ok(), "{way}: {:?}", parsed.err());
+            let d = dir("let-go-check");
+            let owner = key();
+            trust(&d.0, "d1", &owner);
+            let t = teams(&d.0);
+            k_team(&t, 2);
+            let one = flow_statement(&owner, "d1", 2, text.as_bytes(), NOW + 60 * 60 * 1000);
+            t.take_flow(&one, NOW).unwrap();
+            for (handed_on, stays) in [(false, stays), (true, false)] {
+                t.record_flow_give("p", &one.flow_sha256, "t-1", "dev")
+                    .unwrap();
+                t.forget_let_go(None, "t-1", "dev", handed_on, &t.gives_seen());
+                assert_eq!(!t.kept("p").unwrap().flow_given.is_empty(), stays, "{way}");
+            }
+        }
     }
 
     /// agent-69's point for 64: the owner's Stop of a card (`forget_stopped_card`) ends its run, so a check of it no longer runs for the

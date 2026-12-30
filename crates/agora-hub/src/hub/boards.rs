@@ -948,8 +948,8 @@ impl Hub {
         });
         // t-6269 S3b-3: and a card the flow is about to give is claimed only through that give (`reason` `giving`), so a claim carrying a
         // reference a hub restart lost, or an agent's or a person's own claim in the gap, cannot take it from the flow.
-        let giving =
-            flow_give.is_none() && task.is_some_and(|task| self.flow_gives_next(project, task));
+        let giving = flow_give.is_none()
+            && task.is_some_and(|task| self.flow_gives_next(&g.view, project, task));
         if giving
             || flow_give
                 .as_ref()
@@ -1828,7 +1828,7 @@ impl Hub {
                     k.strip_prefix(&format!("{project}/"))
                         // t-6451 F2671 (ADR-0169 Amendment A): a card the shared flow is about to give is claimed only through that
                         // give, never by automatic pickup.
-                        .filter(|id| !self.flow_gives_next(project, id))
+                        .filter(|id| !self.flow_gives_next(&g.view, project, id))
                         .map(|id| {
                             (
                                 agora_mesh::broker::backlog_order(t.fields.as_ref()),

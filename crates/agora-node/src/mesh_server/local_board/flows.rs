@@ -407,17 +407,16 @@ impl LocalBoards {
         project: &str,
         task: &str,
     ) -> bool {
-        let open = || {
-            mesh.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .board_task(project, task)
-                .is_ok_and(|t| t.status == agora_mesh::broker::TaskStatus::Open)
+        let review_on = !self.without_review(project);
+        let keeps = |flow: &agora_core::flow::Flow, rt: &FlowRuntime| {
+            let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            agora_mesh::flow_drive::keeps_for_its_give(flow, rt, &mesh, project, review_on, task)
         };
         self.flows_of(project).iter().any(|(kept, rt)| {
             (rt.task.as_deref() == Some(task) || rt.review_task.as_deref() == Some(task))
                 && agora_protocol::flow::record_parts(&kept.statement)
                     .and_then(|(s, _)| agora_core::flow::parse(&s.flow).ok())
-                    .is_some_and(|f| agora_mesh::flow_drive::keeps_for_its_give(&f, rt, task, open))
+                    .is_some_and(|f| keeps(&f, rt))
         })
     }
 

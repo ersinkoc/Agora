@@ -2905,7 +2905,20 @@ where
                             .capabilities
                             .iter()
                             .any(|c| c == agora_protocol::handshake::MESH_BROADCAST_V1);
+                        // t-17708: read in the link's own order, so a give the hub sends after this word is not one it speaks of.
+                        let seen = mesh
+                            .as_deref()
+                            .and_then(|m| m.hub_statements())
+                            .map(|teams| teams.gives_seen());
                         tokio::task::spawn_blocking(move || {
+                            if let (
+                                Some(mesh),
+                                Some(seen),
+                                Some(command_request::Command::MeshPost(post)),
+                            ) = (mesh.as_deref(), &seen, &req.command)
+                            {
+                                mesh.card_let_go(post, seen);
+                            }
                             let _ = tx.send(mesh_post_answer(
                                 mesh.as_deref(),
                                 grants.as_deref(),

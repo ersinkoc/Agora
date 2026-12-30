@@ -206,18 +206,27 @@ impl Links<'_> {
     }
 }
 
-/// ADR-0169 Amendment K (t-15843): an agent's own `task_complete` or `handoff` of a card of a shared project, as this node keeps a word
-/// of it: (project, task, agent, a report noted before the call went on).
+/// ADR-0169 Amendment K (t-15843): an agent's own `task_complete`, `handoff` or (t-17708) `task_release` of a card of a shared project, as
+/// this node keeps a word of it.
 struct BoardWord {
     project: String,
     task: String,
     agent: String,
-    handoff: bool,
-    noted: bool,
+    call: BoardCall,
 }
 
-/// The word this node keeps of call `text` of `s`'s agent on `project`, if it is a `task_complete` or `handoff` of a card on a shared
-/// board. A report is noted now, before the call goes on (decision 1), when an ordinary flow kept here binds the agent by its first run.
+enum BoardCall {
+    /// A report, and whether it was noted before the call went on.
+    Report {
+        noted: bool,
+    },
+    Handoff,
+    /// With the gives known before the call went on: one made after it is a new one.
+    Release(super::hub_team::GivesSeen),
+}
+
+/// The word this node keeps of call `text` of `s`'s agent on `project`, if it is a `task_complete`, `handoff` or `task_release` of a
+/// card on a shared board. A report is noted now, before the call goes on (decision 1), when an ordinary flow kept here binds the agent by its first run.
 fn shared_board_word(
     text: &str,
     project: Option<&str>,
@@ -227,7 +236,10 @@ fn shared_board_word(
     let teams = links.hub_statements.as_ref()?;
     // Only a project whose flow the hub keeps here: [`super::hub_team::HubTeams::note_report`] notes nothing for any other.
     let project = project?;
-    if !(text.contains("task_complete") || text.contains("handoff")) {
+    if !(text.contains("task_complete")
+        || text.contains("handoff")
+        || text.contains("task_release"))
+    {
         return None;
     }
     let Ok(agora_protocol::jsonrpc::Message::Request { method, params, .. }) =
@@ -235,46 +247,52 @@ fn shared_board_word(
     else {
         return None;
     };
-    let handoff = match (method.as_str(), params["name"].as_str()) {
-        ("tools/call", Some("task_complete")) => false,
-        ("tools/call", Some("handoff")) => true,
-        _ => return None,
-    };
     let task = params["arguments"]["task_id"].as_str()?.to_owned();
     let agent = s.conn.agent();
-    let noted = !handoff
-        && links
-            .identities
-            .as_ref()
-            .and_then(|ids| ids.identity(agent))
-            .is_some_and(|id| {
-                teams.note_report_run(project, &task, agent.as_str(), id.first_run.as_bytes())
-            });
+    let call = match (method.as_str(), params["name"].as_str()) {
+        ("tools/call", Some("task_complete")) => BoardCall::Report {
+            noted: links
+                .identities
+                .as_ref()
+                .and_then(|ids| ids.identity(agent))
+                .is_some_and(|id| {
+                    teams.note_report_run(project, &task, agent.as_str(), id.first_run.as_bytes())
+                }),
+        },
+        ("tools/call", Some("handoff")) => BoardCall::Handoff,
+        ("tools/call", Some(agora_mesh::mcp::TASK_RELEASE_TOOL)) => {
+            BoardCall::Release(teams.gives_seen())
+        }
+        _ => return None,
+    };
     Some(BoardWord {
         project: project.to_owned(),
         task,
         agent: agent.as_str().to_owned(),
-        handoff,
-        noted,
+        call,
     })
 }
 
 /// What the board's answer makes of `word`: a report's note goes when the board refused it or the node's own broker has the project
-/// (decision 1; with no answer it stays: the agent did say it), and a handoff the board took ends this node's records of that card for
-/// that agent (decision 5).
+/// (decision 1; with no answer it stays: the agent did say it), and a handoff or a give-back the board took ends this node's records of
+/// that card for that agent (decision 5, t-17708).
 fn settle_board_word(word: Option<&BoardWord>, seen: BoardAnswer, links: &Links<'_>) {
     let (Some(word), Some(teams)) = (word, links.hub_statements.as_ref()) else {
         return;
     };
-    match (word.handoff, seen) {
-        (true, BoardAnswer::Answered { refused: false }) => {
-            teams.forget_handed_on(&word.project, &word.task, &word.agent);
+    let (project, task, agent) = (&word.project, &word.task, &word.agent);
+    match (&word.call, seen) {
+        (BoardCall::Handoff, BoardAnswer::Answered { refused: false }) => {
+            teams.forget_handed_on(project, task, agent);
         }
-        (false, BoardAnswer::Answered { refused: false } | BoardAnswer::NoAnswer) if word.noted => {
-            teams.report_stands(&word.project, &word.task, &word.agent);
+        (BoardCall::Release(gives), BoardAnswer::Answered { refused: false }) => {
+            teams.forget_let_go(Some(project), task, agent, false, gives);
         }
-        (false, _) if word.noted => teams.forget_report(&word.project, &word.task, &word.agent),
-        _ => {}
+        (BoardCall::Handoff | BoardCall::Release(_) | BoardCall::Report { noted: false }, _) => {}
+        (_, BoardAnswer::Answered { refused: false } | BoardAnswer::NoAnswer) => {
+            teams.report_stands(project, task, agent);
+        }
+        _ => teams.forget_report(project, task, agent),
     }
 }
 

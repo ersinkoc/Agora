@@ -959,6 +959,30 @@ pub fn only_tells_of_a_give_back(flow: &Flow, at: usize) -> bool {
     matches!(given_back_way(flow, at), Ok(Some(_))) && !goes_on_taken_back(flow, at)
 }
 
+/// t-17708: whether `flow` draws a check on the way of a card given back, before it is given again: that check runs in the folder of the
+/// agent that gave it back, or from which the person took it.
+pub fn checks_what_is_given_back(flow: &Flow) -> bool {
+    let ways = flow.steps.iter().filter_map(|s| match &s.kind {
+        Kind::Wait {
+            on: WaitFor::Reported,
+            given_back,
+            ..
+        } => given_back.as_ref(),
+        Kind::Wait {
+            on: WaitFor::GivenBack,
+            next,
+            ..
+        } => Some(next),
+        _ => None,
+    });
+    reach(flow, ways.map(|way| way.to), |_, kind, _, _| {
+        !matches!(kind, Kind::Give { .. } | Kind::Take { .. })
+    })
+    .iter()
+    .zip(&flow.steps)
+    .any(|(seen, step)| *seen && matches!(step.kind, Kind::Check(_)))
+}
+
 /// [`goes_on_returned`] for a card the person takes back from its agent, by the way drawn for a card given back.
 pub fn goes_on_taken_back(flow: &Flow, at: usize) -> bool {
     let way = given_back_way(flow, at).ok().flatten();

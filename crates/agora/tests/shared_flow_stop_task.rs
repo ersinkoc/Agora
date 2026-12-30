@@ -39,6 +39,8 @@ fn hub_caps() -> Vec<&'static str> {
     let mut caps = FLOW_CAPABILITIES.to_vec();
     caps.push(agora_protocol::handshake::FLOW_STOP_TASK_V1);
     caps.push(agora_protocol::handshake::BOARD_HISTORY_V1);
+    // An agent's own give-back reaches a shared board only over a link that agreed it.
+    caps.push(agora_protocol::handshake::BOARD_EDIT_V1);
     caps
 }
 
@@ -234,6 +236,65 @@ fn a_one_card_stop_withdraws_the_untyped_prompt_and_gives_the_next_card() {
         0,
         "first card must still never be typed after second card starts"
     );
+
+    // 3. t-17708: a card the flow gave leaves no record on beta once the owner took it back, or its agent gave it back.
+    let file = home.join("beta").join("data").join("hub-teams.json");
+    let records = |task: &str| {
+        let kept: serde_json::Value = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        kept.to_string().contains(&format!("\"{task}\""))
+    };
+    assert!(!records(&second), "stopped");
+    let done = tools.call(
+        "task_complete",
+        serde_json::json!({"task_id": second, "summary": "done"}),
+    );
+    assert_ne!(done["isError"], true, "{done}");
+    let made = tools.call("task_create", serde_json::json!({ "title": "Third" }));
+    assert_ne!(made["isError"], true, "{made}");
+    wait("the third card on the shared board", || {
+        served.card("Third").is_some()
+    });
+    let third = served.card("Third").unwrap().task_id;
+    for (times, by_owner) in [(1, true), (2, false)] {
+        ok(&served.command(addr, &ca_pem, to_do(project, third.clone())));
+        wait("the third card given to beta and typed", || {
+            served.dispatched(&third) == times
+        });
+        assert!(records(&third), "its give is recorded");
+        if by_owner {
+            let read = served.command(
+                addr,
+                &ca_pem,
+                Cmd::TaskRead(v1::TaskRead {
+                    project_id: project.into(),
+                    task_id: third.clone(),
+                }),
+            );
+            let v1::command_ok::Result::TaskRead(card) = ok(&read) else {
+                panic!("not a card: {read:?}");
+            };
+            ok(&served.command(
+                addr,
+                &ca_pem,
+                Cmd::TaskTakeBack(v1::TaskTakeBack {
+                    project_id: project.into(),
+                    task_id: third.clone(),
+                    claim_revision: card.claim_revision,
+                    ..Default::default()
+                }),
+            ));
+        } else {
+            let back = tools.call(
+                "task_release",
+                serde_json::json!({"task_id": third, "reason": "no access"}),
+            );
+            assert_ne!(back["isError"], true, "{back}");
+        }
+        wait("no record of the give left on beta", || !records(&third));
+    }
 }
 
 #[test]

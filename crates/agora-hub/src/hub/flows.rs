@@ -4056,12 +4056,18 @@ impl Hub {
 
     /// t-6269 S3b-3: whether `project`'s shared flow is about to give card `task`: enabled, its run unpaused and standing at a `give` step
     /// not made yet, with that card (or its review task) in hand. Such a card is claimed only with the give's reference.
-    pub(super) fn flow_gives_next(&self, project: &str, task: &str) -> bool {
+    pub(super) fn flow_gives_next(
+        &self,
+        view: &crate::projection::View,
+        project: &str,
+        task: &str,
+    ) -> bool {
+        let review_on = view.review_projects.contains(project);
         // ADR-0169 Amendment D: any flow in force (a card is in one run only).
         self.boards
             .flows(project)
             .iter()
-            .any(|(kept, flow)| self.gives_next(project, kept, flow, task))
+            .any(|(kept, flow)| self.gives_next(project, review_on, kept, flow, task))
     }
 
     /// t-17069: whether a flow of `project` goes on with card `task` when the person returns its work
@@ -4089,6 +4095,7 @@ impl Hub {
     fn gives_next(
         &self,
         project: &str,
+        review_on: bool,
         kept: &KeptFlow,
         flow: &crate::board::teams::HubFlow,
         task: &str,
@@ -4097,14 +4104,9 @@ impl Hub {
         if rt.task.as_deref() != Some(task) && rt.review_task.as_deref() != Some(task) {
             return false;
         }
-        let open = || {
-            self.boards
-                .board_task(project, task)
-                .is_ok_and(|t| t.status == agora_mesh::broker::TaskStatus::Open)
-        };
         stored_statement(&kept.statement)
             .and_then(|s| agora_core::flow::parse(&s.flow).ok())
-            .is_some_and(|f| agora_mesh::flow_drive::keeps_for_its_give(&f, rt, task, open))
+            .is_some_and(|f| self.boards.flow_keeps(project, review_on, &f, rt, task))
     }
 
     /// Reopen only a report that came from the task assignment recorded by this flow run. On a board with Review (Amendment F) the board

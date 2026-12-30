@@ -2269,6 +2269,33 @@ impl MeshServer {
         delivered
     }
 
+    /// t-17708: the hub's shared board said with one of its two fixed notices, on the link only the hub names itself on, that an agent of
+    /// this node has a card no longer: the person took it back, or it was handed on. This node's records of that card for that agent go
+    /// ([`super::hub_team::HubTeams::forget_let_go`]); `seen` was read as the notice came in. Any other post changes nothing.
+    pub(crate) fn card_let_go(
+        &self,
+        post: &agora_protocol::v1::MeshPost,
+        seen: &super::hub_team::GivesSeen,
+    ) {
+        use agora_mesh::broker::{task_moved_body, task_taken_back_body};
+        let says = |words| {
+            hub_says(
+                &post.origin,
+                &post.from_agent,
+                &post.body,
+                &post.refs,
+                words,
+            )
+        };
+        let moved = says(task_moved_body);
+        let Some(task) = moved.or_else(|| says(task_taken_back_body)) else {
+            return;
+        };
+        if let Some(teams) = self.hub_statements() {
+            teams.forget_let_go(None, task, &post.to, moved.is_some(), seen);
+        }
+    }
+
     /// ADR-0175 decision 6 (t-6332 B3): another machine's notice about its agent (`MeshPost.node_notice`), handed on by the hub with the
     /// `origin` it wrote. Taken only on a link whose hub agreed `mesh.notice.v1` while messages may cross nodes, never from the hub
     /// itself, with no refs, post id or person, and only in the exact words of a notice ([`agora_mesh::broker::WaitNotice::parse`]);
@@ -5911,12 +5938,25 @@ fn hub_task_moved<'a>(
     body: &str,
     refs: &'a [String],
 ) -> Option<&'a str> {
+    hub_says(
+        origin,
+        from_agent,
+        body,
+        refs,
+        agora_mesh::broker::task_moved_body,
+    )
+}
+
+/// The task a fixed notice of the hub's `board` names, when it is the one with these `words`.
+fn hub_says<'a>(
+    origin: &str,
+    from_agent: &str,
+    body: &str,
+    refs: &'a [String],
+    words: fn(&str) -> String,
+) -> Option<&'a str> {
     match refs {
-        [task]
-            if origin == "hub"
-                && from_agent == "board"
-                && body == agora_mesh::broker::task_moved_body(task) =>
-        {
+        [task] if origin == "hub" && from_agent == "board" && body == words(task) => {
             Some(task.as_str())
         }
         _ => None,

@@ -447,7 +447,7 @@ impl World<'_> {
                 (TaskStatus::Open, _) => {
                     out.extend([ToDo, Backlog]);
                     let t = &self.table;
-                    let kept = keeps_for_its_give(&t.flow, &t.rt, "t-1", || true);
+                    let kept = keeps_for_its_give(&t.flow, &t.rt, &t.mesh, "p", t.review_on, "t-1");
                     if !kept && t.mesh.check_task_claim(&AgentId::new("a"), "t-1").is_ok() {
                         out.push(Takes);
                     }
@@ -892,6 +892,48 @@ impl World<'_> {
         }
     }
 
+    /// Rule 13: a card this run gave that is open again is kept from everybody else exactly while the next pass goes on with it, or a
+    /// check of it is out. One the run lets go of in that pass, or goes on with only because its time is over, may be free before.
+    /// A second drawing of the engine's decision by hand passed this with two steps and failed it with three: ask the engine.
+    fn gap(&mut self, decided: &Decision) {
+        let t = &self.table;
+        let Some(run) = t.rt.run.as_ref().filter(|r| r.paused.is_none()) else {
+            return;
+        };
+        let checks = matches!(run.phase, agora_core::flow_run::Phase::CheckSent { .. });
+        let moves = checks || !matches!(decided, Decision::Wait);
+        let (at, holder) = (self.at().map(name), run.given_to);
+        let over = match (&t.flow.steps[run.step].kind, &run.phase) {
+            (
+                agora_core::flow::Kind::Wait {
+                    seconds: Some(s), ..
+                },
+                Phase::Waiting { since_ms },
+            ) => t.now >= since_ms + u64::from(*s) * 1000,
+            _ => false,
+        };
+        for review in [WORK, REVIEW] {
+            // The work is the run's also while its review is out.
+            let handed = (holder == Holder::Review || !review) && t.rt.given_agent.is_some();
+            let ours = if review {
+                t.rt.review_task.clone()
+            } else {
+                t.rt.task.clone()
+            };
+            let id = self.card_id(review).filter(|id| Some(id) == ours.as_ref());
+            let open = |e: &crate::broker::TaskEntry| handed && e.status == TaskStatus::Open;
+            let Some(id) = id.filter(|_| self.entry(review).is_some_and(|e| open(&e))) else {
+                continue;
+            };
+            let kept = keeps_for_its_give(&t.flow, &t.rt, &t.mesh, "p", t.review_on, &id);
+            let ends = matches!(decided, Decision::Write(w) if w.runtime.run.is_none());
+            if kept != moves && !(moves && (over || ends)) {
+                let what = format!("review {review}, kept {kept}, moves {moves}, at {at:?}");
+                self.faults.push(("13 a gap in what the flow keeps", what));
+            }
+        }
+    }
+
     /// One pass, with the rules on what the flow does to the card.
     fn pass(&mut self) -> bool {
         self.table.now += 1000;
@@ -928,6 +970,7 @@ impl World<'_> {
             &mut || Some([5; 16]),
             &mut Vec::new(),
         );
+        self.gap(&decided);
         // Rule 2: what the person accepted, or an agent finished on a board without Review, is not the flow's to move.
         let decided_by_person = |w: &Self| {
             w.table.mesh.board_task("p", "t-1").is_ok_and(|e| {

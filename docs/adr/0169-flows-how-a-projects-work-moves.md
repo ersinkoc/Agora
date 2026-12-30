@@ -885,6 +885,13 @@ are at work for the flow, in a turn or with a prompt on its way, on a card this 
 agent rests counts for the hub only, and after a restart of the machine's program it counts from the next give on. A card the owner stopped (Amendment H)
 no longer counts, though its agent goes on with it: the machine drops its record of that give. A flow of one card is not counted, as before.
 
+*Note of 2026-12-30: a card its agent has no longer (t-17708)*. The record of a give goes from the machine in more cases than the note above
+says: when the agent gives the card back itself, and when the hub's fixed notice comes in that the owner took it back (Take back, Mark done, Send to
+review) or that it was handed on. From then on no check of the card runs there for that agent, and the card no longer counts among those at
+work, as after a Stop of the card. The word is about the give before it, so a give made since keeps its record. A flow that draws a
+check on the way of a card given back keeps the record too, as that check runs in the folder of the agent that had the card. The hub gains
+nothing by the notice: it can only end a record, as its relay of a Stop could already.
+
 *Note of 2026-12-30: three readings (t-15782)*. "A spent budget" in decision 6 means the tasks. The checks of the hour used up pause the card
 that asked for one; the others go on until their own check. A flow whose tasks are used up, or whose time is over, can take no more: it
 stands still as a whole when every card in hand is paused, also with room for another. And of the free agents of decision 3 the one that

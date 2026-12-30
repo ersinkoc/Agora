@@ -2480,6 +2480,21 @@ impl Boards {
             && (nodes_with(view, project).len() >= 2 || self.holds_unfinished_work(project, now_ms))
     }
 
+    /// Whether `flow`, by its run `rt`, keeps card `task` for itself ([`agora_mesh::flow_drive::keeps_for_its_give`]).
+    pub(crate) fn flow_keeps(
+        &self,
+        project: &str,
+        review_on: bool,
+        flow: &agora_core::flow::Flow,
+        rt: &agora_mesh::flow_drive::FlowRuntime,
+        task: &str,
+    ) -> bool {
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        boards.get(project).is_some_and(|mesh| {
+            agora_mesh::flow_drive::keeps_for_its_give(flow, rt, mesh, project, review_on, task)
+        })
+    }
+
     pub(crate) fn board_task(
         &self,
         project: &str,

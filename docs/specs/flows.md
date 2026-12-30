@@ -512,9 +512,11 @@ When every one is in a turn the card is given all the same: its machine takes it
 waits there behind the turn. When a machine cannot take it yet (another prompt already waits for the agent, the agent gone, the machine
 behind on the team or the flow, no answer), the agent of the slot asked least often is asked at once, and the same one again after 5 s, then after 10 s, 20 s, 40 s and each minute. The hub keeps this in memory: after a restart each is asked afresh. A hub restart forgets a give in flight with its reference; while the flow is about to give a card, it is claimed
 only through that give (S3b-3: the machine's claim with the lost reference, or an agent's own, is refused `flow.not_enabled`, and
-automatic pickup leaves it out, t-6451), so the runner gives it again. The same holds, on a machine's own board too, for a card the flow gave that is open again (given back, returned, its agent ended),
-until the run's next pass moves it (t-15921). A card a run waits for without having given it, one at a `wait` for a give-back that has a
-time as well, and any card of a stopped or paused flow stay free to claim. The note of the edge that led to the give (and the check's tail, where
+automatic pickup leaves it out, t-6451), so the runner gives it again. The same holds, on a machine's own board too, for a card the flow gave that is open again (given back, returned, taken back, its agent ended),
+whatever step the run stands at, until the run's next pass moves it (t-15921, t-17708), or until the check that is out for the card is
+answered. Free to claim stay: a card a run waits for without having given it, any card of a stopped or paused flow, and one the run
+lets lie because an open card is no new word there: work already sent back once that is open again while its reviewer has the review, or
+that the person returned at a `wait` for a give-back with a time. The note of the edge that led to the give (and the check's tail, where
 that edge keeps it) comes back in the hub's answer to the machine's claim, for every give (t-10570, as a reopened card's did since
 t-6674): the machine puts the note into the prompt only if it is one of the owner's signed edge notes of the flow in force, and the tail only
 if such an edge asks for one, as untrusted output; `TaskDispatch` itself carries neither.
@@ -525,7 +527,8 @@ for the agent it recorded giving the task to, under the flow it keeps (S3d-4a). 
 (t-15822): it counts while the new statement and the team bind that very agent on the machine. Which run of it may
 hold a pinned flow's check is judged by the owner's statement in force, at the check's start and while it runs (an
 agent it names without a pin may hold it on any run), so fresh pins confirm an
-agent that was restarted (ADR-0185, t-15835). A Stop or the end date drops it. Its result, taken once and only for that check, moves
+agent that was restarted (ADR-0185, t-15835). A Stop or the end date drops it, and so does the end of the agent's hold on the card: the agent
+gave it back, the owner took it back, or it was handed on (t-17708), unless the flow draws a check on the way of a card given back. Its result, taken once and only for that check, moves
 the run along the check's branch with the history entry `<check> · passed` or `failed`; a refusal pauses the run, refused, at the check's step, so the owner enabling the flow again sends it again; no answer
 by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost: it is never sent again
 by itself, and the owner enabling the flow again resumes it. An answer the hub's store does not take (a full disk) is kept in memory
