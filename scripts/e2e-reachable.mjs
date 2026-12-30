@@ -76,7 +76,18 @@ try {
   let tabletPeer;
   const demoQuery = 'demo-machines&demo-renamed&demo-restart&demo-update&demo-everything&demo-release=ready';
   const step = async (s) => {
-    if (s.demoActivity) {
+    if (s.demoNeeds) {
+      // Only this signed-out phone sees the extra requests. No answer is made.
+      await page.route('**/assets/fixtures-*.js', route => {
+        const original = JSON.stringify(route.request().url() + '?original');
+        return route.fulfill({ contentType: 'text/javascript', body: `
+          export * from ${original};
+          import { demoApprovals } from ${original};
+          for (let i = 2; i <= 5; i++) demoApprovals.push({ ...demoApprovals[0], id: 'demo/' + i, localId: String(i) });
+        ` });
+      }, { times: 1 });
+      await page.goto(`${origin}/?demo-needs#/demo`);
+    } else if (s.demoActivity) {
       await page.goto(`${origin}/?demo-activity#/demo`);
       await page.locator('[data-phone-tab=agents]').waitFor();
     } else if (s.demoPage) {

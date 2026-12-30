@@ -180,6 +180,32 @@ describe('phone Home', () => {
 });
 
 describe('phone Needs you and Agents', () => {
+  it.each(['request', 'agent', 'touch'])('expands Home in place and keeps keyboard focus off decision buttons (%s)', async (mode) => {
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    const many = ids.map(id => agent(id, { state: 'needs-you' }));
+    const approvals = ids.slice(0, mode === 'agent' ? 3 : 5).map(id => ask(id, 'n1/' + id));
+    const onResolve = vi.fn();
+    act(() => root.render(<PhoneHome view="home" agents={many} machines={machines} approvals={approvals}
+      onResolve={onResolve} link="live" onOpen={() => undefined} />));
+    const more = host.querySelector<HTMLButtonElement>('[data-phone-needs-unfold]')!;
+    const list = more.previousElementSibling!;
+    const before = [...list.children];
+    expect(before).toHaveLength(3);
+    more.focus();
+    act(() => { more.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: mode === 'touch' ? 1 : 0 })); });
+    await dwell();
+    expect(list.children).toHaveLength(5);
+    before.forEach((card, i) => expect(list.children[i]).toBe(card));
+    expect(onResolve).not.toHaveBeenCalled();
+    const first = list.children[3]!;
+    if (mode === 'touch') expect(first.contains(document.activeElement)).toBe(false);
+    else {
+      expect(document.activeElement === first).toBe(true);
+      expect(first.matches('button, a, [role=button]')).toBe(false);
+      expect(first.getAttribute('tabindex')).toBe('-1');
+    }
+  });
+
   it('folds more than three requests to three and "Show N more", which unfolds them in place', () => {
     const five = ['a', 'b', 'c', 'd', 'e'];
     const many = five.map((x) => agent(`m${x}`, { state: 'needs-you' }));

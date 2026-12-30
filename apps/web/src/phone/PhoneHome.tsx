@@ -5,7 +5,7 @@ import { FlowEndCards, useFlowEndCount } from '../components/FlowEndCard';
 import { GiveRefusedCards, useGiveNoticeCount } from '../components/GiveRefusedCard';
 import { PublicNames } from '../components/SignedIn';
 import { shownState } from '../components/StateBadge';
-import { useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { endedWithError, interruptedNow, type AgentTileModel, type ResumeAction } from '../model';
 import { resumeReasonKey } from '../net/directory';
@@ -125,6 +125,17 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   // Unfolded once asked, and always on #/needs (the same Home stays drawn when the address changes to it).
   const [unfoldAsked, setUnfolded] = useState(false);
   const unfolded = unfoldAsked || needsAddress;
+  // Show more removes its own button. Continue at the first new card, never on an answer.
+  const needsList = useRef<HTMLDivElement>(null);
+  const focusMore = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusMore.current) return;
+    focusMore.current = false;
+    const first = needsList.current?.children[FOLD_ASKS];
+    if (first instanceof HTMLElement && first.matches('div[tabindex="-1"], ul[tabindex="-1"]')) {
+      first.focus({ preventScroll: true });
+    }
+  }, [unfoldAsked]);
   const cleared = useSyncExternalStore(subscribeDismissed, dismissedIds, dismissedIds);
   // The public-address row above the cards moves them too (the ask guard below).
   const publicNames = useContext(PublicNames);
@@ -195,15 +206,18 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
         {/* t-4479 (the round 5 close audit, gap 5): no heading over the requests, on Home as on their own screen; the card starts the
             list, the bottom bar has the count, and "N more in Needs you" follows. The section keeps the name for a screen reader. */}
         <TrustCallout machines={distrusted} />
-        <div className="grid gap-2">
+        <div ref={needsList} className="grid gap-2">
           {listed.map((n) => n.kind === 'approval'
             // `byId` is built from these same items, so every request listed here is in it.
             ? <PhoneRequest key={n.approval.id} ask={byId.get(n.approval.id)!} guard={guard}
               onResolve={onResolve} onOpen={n.agent ? () => onOpen(n.approval.agentId) : undefined}
               onRead={() => setReading((cur) => new Set(cur).add(n.approval.id))} />
-            : <ul key={n.agent.id} className="phone-list phone-list--needs"><AgentRow agent={n.agent} doing={doing(n.agent)} onOpen={onOpen} /></ul>)}
+            : <ul key={n.agent.id} tabIndex={-1} className="phone-list phone-list--needs"><AgentRow agent={n.agent} doing={doing(n.agent)} onOpen={onOpen} /></ul>)}
         </div>
-        {rest > 0 && <button type="button" className="phone-more" data-phone-needs-unfold onClick={() => setUnfolded(true)}>{t('phone-needs-show-more', { count: rest })}</button>}
+        {rest > 0 && <button type="button" className="phone-more" data-phone-needs-unfold onClick={(event) => {
+          focusMore.current = event.detail === 0;
+          setUnfolded(true);
+        }}>{t('phone-needs-show-more', { count: rest })}</button>}
       </section>}
       {asksHere && gives > 0 && <section className="phone-section" aria-label={t('attention-title')}><div className="grid gap-2"><GiveRefusedCards /><FlowEndCards /></div></section>}
       {!initial && needsAddress && needs.length === 0 && pairs === 0 && gives === 0 && <p className="muted m-0 p-4" data-phone-needs>{t('attention-empty')}</p>}
