@@ -216,7 +216,7 @@ given again. A task that depends on one in Review can start (its card says "Wait
 its Accept stays readable and says "Accept t-N first" (ADR-0195). The terminal client's board has the same Review
 column on a Review-enabled board (without it a pending report stays in Doing): `r` (or Enter) on a Review card reads the report in a
 box (the agent's summary as plain lines, at most 40, and up to 20 references), where the owner presses `a` to accept it into Done or
-`x` to return it for changes, each a key pressed after the report is on screen. For work in a flow the key line says **return for changes**;
+`x` to return it for changes, each a key pressed after the report is on screen. Where the board keeps a Return's words (ADR-0125 Amendment E), `X` returns with them: it opens a field where every key is a word, Enter sends (with nothing typed it returns as `x` does), Esc goes back to the report, and a pasted tab, other control character or too long a text is refused as it came, not cleaned. For work in a flow the key line says **return for changes**;
 otherwise it says **return to Backlog**. A flow may follow its own return rule. Its cards also show a child's parent task and a
 parent's accepted subtasks, and under the columns the files the project's agents hold (M8.9). The owner's settings are there too:
 `m` on a Backlog card offers it to idle agents or stops offering it (ADR-0131), and `S` opens the board's settings in a box (where

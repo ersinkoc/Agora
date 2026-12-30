@@ -40,7 +40,7 @@ impl Outcome {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum TextEdit {
+pub(super) enum TextEdit {
     Insert(String),
     Erase,
     Done,
@@ -71,36 +71,108 @@ fn edit_text(
     multiline: bool,
     invalid: impl Fn(&str) -> Option<&'static str>,
 ) -> Option<String> {
-    let mut value = String::new();
-    let mut problem = None;
+    edit_text_keyed(
+        say,
+        ask,
+        (label, key!("tui-task-edit-keys")),
+        limit,
+        multiline,
+        (|_: &str| None, invalid),
+    )
+}
+
+/// The lines of [`edit_text_keyed`]'s box for `value` so far: the label, the end of the text (as much as `width` shows) with the caret,
+/// what is wrong (`problem`), and the keys.
+pub(super) fn editor_lines(
+    say: &Say,
+    (label, keys): (&'static str, &'static str),
+    value: &str,
+    problem: Option<&'static str>,
+    width: usize,
+) -> Vec<String> {
+    let tail: String = value
+        .chars()
+        .rev()
+        .take(width / 2)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let marker = if tail.len() < value.len() { "…" } else { "" };
+    let mut lines = vec![
+        say.text(label, &[]),
+        format!("{marker}{}▏", board::one_line(&tail, width)),
+    ];
+    if let Some(key) = problem {
+        lines.push(say.text(key, &[]));
+    }
+    lines.push(say.text(keys, &[]));
+    lines
+}
+
+/// The width [`editor_lines`] shows the text in, in a window `columns` wide.
+pub(super) fn editor_width(columns: u16) -> usize {
+    usize::from(columns.saturating_sub(14).max(8))
+}
+
+/// [`edit_text`] with its own line of keys under the field (`label`, `keys`). Esc answers `None`; Enter the text as typed, once `invalid`
+/// finds nothing wrong with it. `refuse` judges the text with a new piece (typed or pasted) as the piece came, before any cleaning: a
+/// piece it refuses is not put in, and its word shows (ADR-0125 Amendment E: refused, not dropped).
+pub(super) fn edit_text_keyed(
+    say: &Say,
+    ask: &mut Over<'_>,
+    labels: (&'static str, &'static str),
+    limit: usize,
+    multiline: bool,
+    (refuse, invalid): (
+        impl Fn(&str) -> Option<&'static str>,
+        impl Fn(&str) -> Option<&'static str>,
+    ),
+) -> Option<String> {
+    let mut field = Field::default();
     let mut discard = true;
     loop {
-        let width = usize::from(window_area().width.saturating_sub(14).max(8));
-        let tail: String = value
-            .chars()
-            .rev()
-            .take(width / 2)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        let marker = if tail.len() < value.len() { "…" } else { "" };
-        let mut lines = vec![
-            say.text(label, &[]),
-            format!("{marker}{}▏", board::one_line(&tail, width)),
-            say.text(key!("tui-task-edit-keys"), &[]),
-        ];
-        if let Some(key) = problem {
-            lines.insert(2, say.text(key, &[]));
-        }
+        let width = editor_width(window_area().width);
+        let lines = editor_lines(say, labels, &field.value, field.problem, width);
         ask.show(&lines);
         if std::mem::take(&mut discard) {
             ask.discard();
         }
-        for edit in ask.read(&lines, WAIT, text_edits)? {
+        let edits = ask.read(&lines, WAIT, text_edits)?;
+        if let Some(answer) = field.take(edits, limit, multiline, (&refuse, &invalid)) {
+            return answer;
+        }
+    }
+}
+
+/// The text of [`edit_text_keyed`]'s field so far, and what is wrong with it.
+#[derive(Debug, Default)]
+pub(super) struct Field {
+    pub(super) value: String,
+    pub(super) problem: Option<&'static str>,
+}
+
+impl Field {
+    /// Takes one read's `edits`. `Some(Some(text))` on an Enter that may send, `Some(None)` on Esc, `None` to draw the field again
+    /// and read on. A refused piece ends the read: its word is drawn before any later key counts, so an Enter behind it sends nothing.
+    pub(super) fn take(
+        &mut self,
+        edits: Vec<TextEdit>,
+        limit: usize,
+        multiline: bool,
+        (refuse, invalid): (
+            &impl Fn(&str) -> Option<&'static str>,
+            &impl Fn(&str) -> Option<&'static str>,
+        ),
+    ) -> Option<Option<String>> {
+        for edit in edits {
             match edit {
                 TextEdit::Insert(text) => {
                     let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                    if let Some(word) = refuse(&format!("{}{text}", self.value)) {
+                        self.problem = Some(word);
+                        return None;
+                    }
                     let text: String = text
                         .chars()
                         .filter_map(|c| match c {
@@ -110,30 +182,28 @@ fn edit_text(
                             c => Some(c),
                         })
                         .collect();
-                    if value.len() + text.len() <= limit {
-                        value.push_str(&text);
-                        problem = None;
+                    if self.value.len() + text.len() <= limit {
+                        self.value.push_str(&text);
+                        self.problem = None;
                     } else {
-                        problem = Some(key!("tui-task-input-limit"));
+                        self.problem = Some(key!("tui-task-input-limit"));
                     }
                 }
                 TextEdit::Erase => {
-                    value.pop();
-                    problem = None;
+                    self.value.pop();
+                    self.problem = None;
                 }
                 TextEdit::Done => {
-                    if problem == Some(key!("tui-task-input-limit")) {
-                        break;
+                    if self.problem == Some(key!("tui-task-input-limit")) {
+                        return None;
                     }
-                    problem = invalid(&value);
-                    if problem.is_none() {
-                        return Some(value);
-                    }
-                    break;
+                    self.problem = invalid(&self.value);
+                    return self.problem.is_none().then(|| Some(self.value.clone()));
                 }
-                TextEdit::Cancel => return None,
+                TextEdit::Cancel => return Some(None),
             }
         }
+        None
     }
 }
 

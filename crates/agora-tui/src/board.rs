@@ -2177,8 +2177,9 @@ pub fn review_read(project_id: &str, card: &Card) -> Command {
     })
 }
 
-/// ADR-0125: the owner's decision on the report `card` shows: accept it into Done, or return the task to Backlog.
-pub fn review_decide(project_id: &str, card: &Card, accept: bool) -> Command {
+/// ADR-0125: the owner's decision on the report `card` shows: accept it into Done, or return the task to Backlog, with `note`, what the
+/// person wrote for the next agent (Amendment E; `""` for none, and always with an Accept).
+pub fn review_decide(project_id: &str, card: &Card, accept: bool, note: &str) -> Command {
     use agora_protocol::v1::TaskReviewDecision;
     Command::TaskReviewDecide(agora_protocol::v1::TaskReviewDecide {
         project_id: project_id.to_string(),
@@ -2189,8 +2190,40 @@ pub fn review_decide(project_id: &str, card: &Card, accept: bool) -> Command {
         } else {
             TaskReviewDecision::Return
         } as i32,
-        return_note: String::new(),
+        return_note: if accept {
+            String::new()
+        } else {
+            note.to_string()
+        },
     })
+}
+
+/// ADR-0125 Amendment E (t-17665): whether a Return of a report on the board `writer` keeps (`""`: the hub's) takes the person's words:
+/// the hub's board when the hub agreed on `board.review_note.v1` (`hub_takes`), a machine's own board when that machine publishes it.
+/// A machine whose published words are not known yet takes none, as the window has it.
+pub fn takes_return_note(snapshot: &Snapshot, writer: &str, hub_takes: bool) -> bool {
+    if writer.is_empty() {
+        return hub_takes;
+    }
+    let word = agora_protocol::handshake::BOARD_REVIEW_NOTE_V1;
+    snapshot.nodes.iter().any(|n| {
+        n.node_id == writer
+            && n.capabilities
+                .as_ref()
+                .is_some_and(|c| c.names.iter().any(|w| w == word))
+    })
+}
+
+/// ADR-0125 Amendment E: what is wrong with the words of a Return as typed, as the board would judge them: the fluent key, or `None`.
+pub fn return_note_problem(note: &str) -> Option<&'static str> {
+    use agora_protocol::v1::TaskReviewDecision;
+    if agora_protocol::local_review::return_note_ok(note, TaskReviewDecision::Return) {
+        None
+    } else if note.len() > agora_protocol::local_review::RETURN_NOTE_MAX_BYTES {
+        Some(key!("tui-report-return-note-long"))
+    } else {
+        Some(key!("tui-report-return-note-control"))
+    }
 }
 
 /// The most lines of a report's summary, and of its references, the reader shows (the report is the agent's untrusted text).
@@ -2204,6 +2237,19 @@ pub fn review_lines(
     report: &agora_protocol::v1::TaskReviewReport,
     decide: Option<&Card>,
     waits: bool,
+    t: Text<'_>,
+) -> Vec<String> {
+    review_lines_noted(title, report, decide, waits, false, t)
+}
+
+/// [`review_lines`] whose key line also names `X`, return with words (ADR-0125 Amendment E, t-17665), when `note`: the board's keeper
+/// takes them ([`takes_return_note`]) and the owner may decide.
+pub fn review_lines_noted(
+    title: &str,
+    report: &agora_protocol::v1::TaskReviewReport,
+    decide: Option<&Card>,
+    waits: bool,
+    note: bool,
     t: Text<'_>,
 ) -> Vec<String> {
     let mut out = vec![t(
@@ -2252,13 +2298,15 @@ pub fn review_lines(
     if decide.is_some() && waits {
         out.push(t(key!("tui-report-waits"), &[]));
     }
+    let flow = decide.and_then(stoppable_run).is_some();
+    let note = note && decide.is_some();
     out.push(t(
-        if decide.and_then(stoppable_run).is_some() {
-            key!("tui-report-keys-flow")
-        } else if decide.is_some() {
-            key!("tui-report-keys")
-        } else {
-            key!("tui-report-keys-read")
+        match (flow, note) {
+            (true, true) => key!("tui-report-keys-flow-note"),
+            (true, false) => key!("tui-report-keys-flow"),
+            (false, true) => key!("tui-report-keys-note"),
+            (false, false) if decide.is_some() => key!("tui-report-keys"),
+            (false, false) => key!("tui-report-keys-read"),
         },
         &[],
     ));
@@ -3288,6 +3336,42 @@ mod tests {
         assert!(rows[1].contains("G group: Stage"));
     }
 
+    /// ADR-0125 Amendment E (t-17665): a Return asks why on the hub's board once the hub agreed on `board.review_note.v1`, and on a
+    /// machine's own board once that machine publishes it; a machine whose words are unknown or lack it takes none. The words are judged
+    /// as the board would.
+    #[test]
+    fn a_return_asks_why_only_where_the_board_keeps_the_words() {
+        let mut s = Snapshot::default();
+        assert!(takes_return_note(&s, "", true));
+        assert!(!takes_return_note(&s, "", false));
+        assert!(!takes_return_note(&s, "mac", true), "its words are unknown");
+        let node = |id: &str, words: &[&str]| NodeSnapshot {
+            node_id: id.into(),
+            capabilities: Some(agora_protocol::v1::NodeCapabilities {
+                names: words.iter().map(|w| w.to_string()).collect(),
+            }),
+            ..Default::default()
+        };
+        s.nodes = vec![
+            node("mac", &[agora_protocol::handshake::BOARD_REVIEW_NOTE_V1]),
+            node("old", &[agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1]),
+        ];
+        assert!(takes_return_note(&s, "mac", false));
+        assert!(!takes_return_note(&s, "old", true));
+        assert_eq!(return_note_problem(""), None);
+        assert_eq!(return_note_problem("Add the test.\nAnd the doc."), None);
+        assert_eq!(
+            return_note_problem(
+                &"x".repeat(agora_protocol::local_review::RETURN_NOTE_MAX_BYTES + 1)
+            ),
+            Some("tui-report-return-note-long")
+        );
+        assert_eq!(
+            return_note_problem("a\tb"),
+            Some("tui-report-return-note-control")
+        );
+    }
+
     #[test]
     fn a_report_is_read_and_decided_by_its_revision_and_shown_as_plain_bounded_lines() {
         use agora_protocol::v1::{
@@ -3316,12 +3400,15 @@ mod tests {
             (true, TaskReviewDecision::Accept),
             (false, TaskReviewDecision::Return),
         ] {
-            match review_decide("p1", card, accept) {
+            match review_decide("p1", card, accept, "Add the test.") {
                 Command::TaskReviewDecide(d) => {
                     assert_eq!(
                         (d.project_id.as_str(), d.report_revision, d.decision),
                         ("p1", 7, want as i32)
                     );
+                    // ADR-0125 Amendment E (t-17665): the words go with a Return only.
+                    let words = if accept { "" } else { "Add the test." };
+                    assert_eq!(d.return_note, words);
                 }
                 other => panic!("{other:?}"),
             }
@@ -3381,6 +3468,22 @@ mod tests {
             read_only.last().map(String::as_str),
             Some("tui-report-keys-read")
         );
+        // ADR-0125 Amendment E (t-17665): `X`, return with words, is named only where the board keeps them and the owner decides.
+        let last = |decide, note| {
+            review_lines_noted(&card.title, &report, decide, false, note, &text)
+                .last()
+                .cloned()
+        };
+        assert_eq!(
+            last(Some(card), true).as_deref(),
+            Some("tui-report-keys-note")
+        );
+        assert_eq!(last(Some(card), false).as_deref(), Some("tui-report-keys"));
+        assert_eq!(
+            last(Some(&assigned), true).as_deref(),
+            Some("tui-report-keys-flow-note")
+        );
+        assert_eq!(last(None, true).as_deref(), Some("tui-report-keys-read"));
         // A card that waits for no review names no revision.
         let mut s2 = s.clone();
         s2.tasks[0].review = None;

@@ -201,7 +201,7 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens project settings. |
 | Details | Click the card or its title, or choose **Details** in its **⋯**. It reads the task description, dependencies, and history. A dependency shows its title and number; click it to read its details. | `d` reads task details. Press `t` to take back an assignment. On a shared board, the owner can also use `t` (**Move to To do**) to return a card the flow blocked to **To do**. Confirm with `y`. |
 | Add a task | **Add task** on a shared board. | `N` on a shared board. |
-| Review | **Read report**, then **Accept** or **Return to Backlog**. The boxes and **Accept N…** accept several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns for changes. Space chooses several, `A` accepts them. |
+| Review | **Read report**, then **Accept** or **Return to Backlog**. The boxes and **Accept N…** accept several. | `r` or Enter on Review. In the report, `a` accepts and `x` returns for changes; `X` returns with words for the next agent, where the board keeps them. Space chooses several, `A` accepts them. |
 | Open recorded context | **Conversation**, **Files**, **History** in the card's **⋯**. | `c`, `f`, `h`, respectively. |
 | Close the board | On the **Tasks** page, switch tabs or open another page. If the board is in a dialog, press Esc or use its close button. | `q` or Esc. |
 

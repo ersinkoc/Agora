@@ -1363,14 +1363,26 @@ pub(super) fn review_task(
         .fields
         .as_ref()
         .is_some_and(|f| f.waits_on_review || f.waits);
-    let lines = board::review_lines(&card.title, &report, decide.then_some(card), waits, &text);
-    let accept = loop {
-        match ask.answer(&lines, Duration::from_secs(600)) {
-            Some(b'a') if decide => break true,
-            Some(b'x') if decide => break false,
-            Some(b'q' | b'n' | 0x1b | 0x7f | 3) | None => return String::new(),
-            Some(_) => {}
-        }
+    // ADR-0125 Amendment E (t-17665): `x` returns at once, with the same presses as before; where the board's keeper takes the words,
+    // `X` returns with them. In its field every key is a word; Enter sends, Esc goes back to the report with nothing sent.
+    let takes_note = decide
+        && ask.c.snapshot.as_ref().is_some_and(|s| {
+            board::takes_return_note(
+                s,
+                writer,
+                session.supports(agora_protocol::handshake::BOARD_REVIEW_NOTE_V1),
+            )
+        });
+    let lines = board::review_lines_noted(
+        &card.title,
+        &report,
+        decide.then_some(card),
+        waits,
+        takes_note,
+        &text,
+    );
+    let Some((accept, note)) = review_choice(say, ask, &lines, decide, takes_note) else {
+        return String::new();
     };
     use agora_protocol::v1::{LocalTaskReviewDecide, TaskReviewDecision};
     let local = LocalTaskReviewDecide {
@@ -1383,9 +1395,9 @@ pub(super) fn review_task(
             TaskReviewDecision::Return
         } as i32,
         authorization: None,
-        return_note: String::new(),
+        return_note: note.clone(),
     };
-    let hub = board::review_decide(&b.project_id, card, accept);
+    let hub = board::review_decide(&b.project_id, card, accept, &note);
     let response = match decide_report(say, session, ask, b, local_device.as_ref(), local, hub) {
         Decided::Done(response) => response,
         Decided::Declined => return String::new(),
@@ -1409,6 +1421,54 @@ pub(super) fn review_task(
         Err(e) => board::review_refusal_text(&e, &text),
     }
 }
+
+/// What the owner chose in a report's box (`lines`): `(true, "")` Accept, `(false, words)` Return, `None` back with nothing decided. `a`
+/// and `x` count only where the owner may `decide`, `X` only where the board `takes_note`; Esc in `X`'s field comes back to the report.
+pub(super) fn review_choice(
+    say: &Say,
+    ask: &mut Over<'_>,
+    lines: &[String],
+    decide: bool,
+    takes_note: bool,
+) -> Option<(bool, String)> {
+    loop {
+        match ask.answer(lines, Duration::from_secs(600)) {
+            Some(b'a') if decide => return Some((true, String::new())),
+            Some(b'x') if decide => return Some((false, String::new())),
+            Some(b'X') if decide && takes_note => {
+                if let Some(note) = return_note(say, ask) {
+                    return Some((false, note));
+                }
+            }
+            Some(b'q' | b'n' | 0x1b | 0x7f | 3) | None => return None,
+            Some(_) => {}
+        }
+    }
+}
+
+/// ADR-0125 Amendment E (t-17665): the words of a Return, typed in their own field. `None` on Esc: back to the report, nothing sent. A
+/// piece of text with a tab or another control character, or one that would make the words too long, is refused as it came and not put
+/// in; what was typed before stays.
+pub(super) fn return_note(say: &Say, ask: &mut Over<'_>) -> Option<String> {
+    super::board_actions::edit_text_keyed(
+        say,
+        ask,
+        RETURN_NOTE_LABELS,
+        agora_protocol::local_review::RETURN_NOTE_MAX_BYTES,
+        true,
+        (
+            agora_tui::board::return_note_problem,
+            agora_tui::board::return_note_problem,
+        ),
+    )
+    .map(|note| note.trim().to_string())
+}
+
+/// The return words' field: its label and its keys.
+pub(super) const RETURN_NOTE_LABELS: (&str, &str) = (
+    key!("tui-report-return-note-input"),
+    key!("tui-report-return-note-keys"),
+);
 
 /// ADR-0125: the report waiting on `card` at `revision`, read from its board's keeper (the hub, or a machine's own board); the line to
 /// show when it cannot be read.

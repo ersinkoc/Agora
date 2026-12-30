@@ -5346,6 +5346,192 @@ mod viewer_console_tests {
         assert!(watching_notice(&say, true, 'r').is_none());
         assert!(watching_notice(&say, false, 'x').is_none());
     }
+
+    /// t-17665 (ADR-0125 Amendment E): an Over whose keys come in `steps`, each after a pause, so every step reaches the box it is meant
+    /// for (a box sets aside the keys typed before it shows).
+    fn over_typed<T>(say: &Say, steps: Vec<Vec<u8>>, run: impl FnOnce(&mut Over<'_>) -> T) -> T {
+        let mut c = console();
+        let (tx, rx) = mpsc::channel();
+        let mut ask = Over {
+            say,
+            c: &mut c,
+            chat: None,
+            rx: &rx,
+            stale: false,
+            mouse: false,
+            drawn: None,
+        };
+        let typist = std::thread::spawn(move || {
+            for step in steps {
+                std::thread::sleep(Duration::from_millis(400));
+                for k in step {
+                    let _ = tx.send(k);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2_000));
+        });
+        let got = run(&mut ask);
+        typist.join().unwrap();
+        got
+    }
+
+    fn paste(text: &str) -> Vec<u8> {
+        [b"\x1b[200~".as_slice(), text.as_bytes(), b"\x1b[201~"].concat()
+    }
+
+    /// t-17665 (ADR-0125 Amendment E): the field a Return's words are typed in. Enter with nothing typed is an empty answer, typed words
+    /// come back as typed, Esc decides nothing, and every key is a word: `a`, `x` and `q`, the report's keys, do nothing else. A pasted
+    /// text is judged as it came: a tab or another control character, or too many bytes, is refused and not put in, and what was typed
+    /// before stays (512 two-byte letters fill the 1024 bytes; 513 do not go in).
+    #[test]
+    fn a_returns_field_takes_words_answers_an_empty_enter_and_goes_back_on_esc() {
+        let say = Say(agora_i18n::Catalog::english());
+        let answer = |keys: Vec<u8>| {
+            over_typed(&say, vec![keys], |ask| {
+                super::super::commands::return_note(&say, ask)
+            })
+        };
+        assert_eq!(answer(b"\r".to_vec()), Some(String::new()));
+        assert_eq!(
+            answer(b"Add the test.\r".to_vec()),
+            Some("Add the test.".into())
+        );
+        assert_eq!(
+            answer(b"axq\r".to_vec()),
+            Some("axq".into()),
+            "the report's keys are words here"
+        );
+        assert_eq!(answer(b"half\x1b".to_vec()), None, "Esc decides nothing");
+        // The Enter comes in a later read, once the box has drawn what the paste came to.
+        let typed_then = |first: &str, pasted: &str| {
+            over_typed(
+                &say,
+                vec![[first.as_bytes(), &paste(pasted)].concat(), b"\r".to_vec()],
+                |ask| super::super::commands::return_note(&say, ask),
+            )
+        };
+        assert_eq!(
+            typed_then("ok ", "a\tb"),
+            Some("ok".into()),
+            "a pasted tab is refused, not made a space"
+        );
+        assert_eq!(
+            typed_then("ok ", "a\u{7}b"),
+            Some("ok".into()),
+            "a pasted control character is refused, not dropped"
+        );
+        assert_eq!(
+            typed_then("", "line one\r\nline two"),
+            Some("line one\nline two".into()),
+            "a pasted line break is kept"
+        );
+        let full = "ş".repeat(512);
+        assert_eq!(
+            full.len(),
+            agora_protocol::local_review::RETURN_NOTE_MAX_BYTES
+        );
+        assert_eq!(typed_then("", &full), Some(full.clone()));
+        assert_eq!(
+            typed_then("", &"ş".repeat(513)),
+            Some(String::new()),
+            "too long: nothing goes in"
+        );
+        assert_eq!(
+            typed_then("k", &full),
+            Some("k".into()),
+            "what was typed before stays"
+        );
+    }
+
+    /// t-17665 (ADR-0125 Amendment E): a refused paste ends its read, whatever came behind it in the same read: the Enter there sends
+    /// nothing, the reason stands, and an Enter read after it sends what was typed before.
+    #[test]
+    fn an_enter_read_with_a_refused_paste_sends_nothing() {
+        use super::super::board_actions::{Field, TextEdit};
+        let check = agora_tui::board::return_note_problem;
+        let limit = agora_protocol::local_review::RETURN_NOTE_MAX_BYTES;
+        for refused in ["a\tb", "a\u{7}b", &"ş".repeat(513)] {
+            let mut field = Field::default();
+            let typed = vec![TextEdit::Insert("ok".into())];
+            assert_eq!(field.take(typed, limit, true, (&check, &check)), None);
+            let one_read = vec![TextEdit::Insert(refused.to_string()), TextEdit::Done];
+            assert_eq!(
+                field.take(one_read, limit, true, (&check, &check)),
+                None,
+                "{refused:?}"
+            );
+            assert_eq!(field.value, "ok");
+            assert!(field.problem.is_some(), "the reason is drawn");
+            let later = vec![TextEdit::Done];
+            assert_eq!(
+                field.take(later, limit, true, (&check, &check)),
+                Some(Some("ok".into()))
+            );
+        }
+    }
+
+    /// t-17665 (ADR-0125 Amendment E §1): in a report's box `x` returns at once, with the presses it always took; `X` opens the words'
+    /// field only where the board keeps words, and Esc there comes back to the report, where `x` still returns without words.
+    #[test]
+    fn a_report_returns_on_x_at_once_and_asks_why_only_on_shift_x() {
+        let say = Say(agora_i18n::Catalog::english());
+        let lines = vec!["report".to_string()];
+        let choose = |steps: Vec<&[u8]>, takes_note: bool| {
+            over_typed(
+                &say,
+                steps.into_iter().map(<[u8]>::to_vec).collect(),
+                |ask| super::super::commands::review_choice(&say, ask, &lines, true, takes_note),
+            )
+        };
+        assert_eq!(
+            choose(vec![b"x"], true),
+            Some((false, String::new())),
+            "one press, no field"
+        );
+        assert_eq!(choose(vec![b"a"], true), Some((true, String::new())));
+        assert_eq!(
+            choose(vec![b"X", b"Add the test.\r"], true),
+            Some((false, "Add the test.".into()))
+        );
+        assert_eq!(
+            choose(vec![b"X", b"half\x1b", b"x"], true),
+            Some((false, String::new())),
+            "Esc: back to the report, nothing sent"
+        );
+        assert_eq!(
+            choose(vec![b"X", b"q"], false),
+            None,
+            "no X where the board keeps no words"
+        );
+        // The field's lines keep their keys in sight on small windows, in English and Turkish.
+        for catalog in [
+            agora_i18n::Catalog::english(),
+            agora_i18n::Catalog::turkish(),
+        ] {
+            let say = Say(catalog);
+            for (cols, rows) in [(32u16, 12u16), (40, 10)] {
+                let area = Area::new(0, 0, cols, rows);
+                let width = super::super::board_actions::editor_width(cols);
+                for problem in [
+                    None,
+                    Some(key!("tui-report-return-note-long")),
+                    Some(key!("tui-report-return-note-control")),
+                ] {
+                    let lines = super::super::board_actions::editor_lines(
+                        &say,
+                        super::super::commands::RETURN_NOTE_LABELS,
+                        &"word ".repeat(80),
+                        problem,
+                        width,
+                    );
+                    assert!(
+                        agora_tui::app::dialog_fits(area, &lines),
+                        "{cols}x{rows}: {lines:#?}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// #1134 (ADR-0092): the start pickers (`s`, `f`) list a machine's installed ACP registry kinds after the hand-made ones, under an
