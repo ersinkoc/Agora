@@ -198,7 +198,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
       </section>
       <div className="flow-page-grid" data-many={many || undefined}>
         <Panel title={t('flow-steps-title')}>{flow.flow ? <FlowSteps flow={flow.flow} bindings={flow.bindings} here={here} /> : <p className="m-0 text-caption text-muted">{t(flow.known ? 'flow-steps-unknown' : 'flow-steps-unread')}</p>}</Panel>
-        <div className="grid content-start gap-3">
+        <div className="flow-page-side grid content-start gap-3">
           <Panel title={t('flow-tasks-title')}>
             {tasks.length === 0 ? <p className="m-0 text-caption text-muted">{t('flow-tasks-none')}</p> : <ul className="m-0 grid list-none p-0">
               {tasks.map((task) => {

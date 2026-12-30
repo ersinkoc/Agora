@@ -15,6 +15,14 @@ const ROOT_WRITERS: Record<string, string> = {
   'shell/toastRoom.ts': 'the shell’s right column, which stays while agents are picked',
 };
 
+/** t-17870: `.x > :last-child > :first-child` names neither the parent nor the child it means. An element put into the page's body, or
+ *  taken out of it, changes who is the last child there, and Chrome then styles everything below again. */
+function restylesThePage(selector: string): boolean {
+  const parts = selector.trim().split(/\s*>\s*|\s+/).filter(Boolean);
+  return parts.length > 1 && /^(?::(?:first|last|only|nth)-[a-z-]+(?:\([^)]*\))?|:empty)+$/.test(parts.at(-2)!)
+    && /^[*&]?(?::[a-z-]+(?:\([^)]*\))?)*$/.test(parts.at(-1)!);
+}
+
 describe('what a pick may not cost', () => {
   it('nobody but the listed files writes a style on the page’s root', () => {
     const writers = files.filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.startsWith('gen/') && !f.startsWith('themes/'))
@@ -29,5 +37,12 @@ describe('what a pick may not cost', () => {
   it('the list’s head and the phone’s subtitle ask nothing of their children with :has()', () => {
     const css = files.filter((f) => f.endsWith('.css')).map(read).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(css.match(/\.(?:agent-list-head|phone-subtitle):has\([^{]*/g)).toBeNull();
+  });
+  it('no rule finds a nameless child of a parent known only by its place: every dialog and menu then styles the whole page anew', () => {
+    expect(['.x[data-many] > :last-child > :first-child', '.x > :last-child *', '.x > .side > :first-child', '.x > :last-child > .name'].map(restylesThePage))
+      .toEqual([true, true, false, false]);
+    const bad = files.filter((f) => f.endsWith('.css')).flatMap((f) => read(f).replace(/\/\*[\s\S]*?\*\//g, '').split(/[{};]/)
+      .flatMap((head) => head.split(/,(?![^(]*\))/)).filter((one) => !one.includes('@') && restylesThePage(one)).map((one) => `${f}: ${one.trim()}`));
+    expect(bad).toEqual([]);
   });
 });

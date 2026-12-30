@@ -254,6 +254,7 @@
 .flow-hand__waiting { color: var(--state-needs-you); }
 @container (max-width: 48rem) {
   .flow-hand-title > .kit-btn { min-height: var(--tap); }
-  .flow-page-grid[data-many] > :last-child { display: contents; }
-  .flow-page-grid[data-many] > :last-child > :first-child { order: -1; }
+  .flow-page-grid[data-many] > .flow-page-side { display: contents; }
+  /* The side has its name: a bare `:last-child > :first-child` made the browser style the whole page again at every dialog (t-17870). */
+  .flow-page-grid[data-many] > .flow-page-side > :first-child { order: -1; }
 }
