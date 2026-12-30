@@ -243,3 +243,17 @@
   .flow-edit__head .flow-step__arm { flex-wrap: wrap; }
   .flow-edit__head .flow-step__arm-word { min-width: 0; }
 }
+
+.flow-hand { display: grid; gap: var(--space-2); padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-s); }
+.flow-hand__slots { display: flex; flex: 1 1 8rem; max-width: 13rem; gap: var(--space-1); }
+.flow-hand__slots > span { flex: 1; background: color-mix(in srgb, var(--text-muted) 35%, transparent); height: 0.375rem; border-radius: var(--radius-xs); }
+.flow-hand__slots > span[data-used] { background: var(--accent); }
+.flow-hand__slots > span[data-used="person"] { background: var(--state-needs-you); }
+.flow-hand__slots > span[data-used="paused"] { background: var(--text-muted); }
+.flow-hand > div + div > span { display: inline-flex; gap: var(--space-1); align-items: center; }
+.flow-hand__waiting { color: var(--state-needs-you); }
+@container (max-width: 48rem) {
+  .flow-hand-title > .kit-btn { min-height: var(--tap); }
+  .flow-page-grid[data-many] > :last-child { display: contents; }
+  .flow-page-grid[data-many] > :last-child > :first-child { order: -1; }
+}

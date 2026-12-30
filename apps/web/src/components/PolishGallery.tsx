@@ -419,6 +419,13 @@ export function PolishGallery() {
         </div>}
         <div data-polish-flow-page className="@container max-w-4xl"><FlowPage board={flowBoard} /></div>
       </FlowContext.Provider>
+      <FlowContext.Provider value={fixedFlowSource('polish-flow', AT, { flow: { ...localFlow, atOnce: 5 } })}>
+        <div data-polish-flow-hand className="@container max-w-4xl"><BoardReviewContext.Provider value={reviewDepsReview}><FlowPage phone board={{ ...flowBoard, tasks: [
+          { ...flowBoard.tasks[0]!, taskId: 't-41', title: 'Document key rotation', status: 'review', review: { state: 'pending', revision: 1 }, owner: 'Deniz', flowRun: flowRuns.get(5)! },
+          { ...flowBoard.tasks[1]!, taskId: 't-42', title: 'Check the login page', owner: 'Ada', flowRun: { ...flowRuns.get(2)!, state: 'paused', pausedWhy: 'lost' } },
+          { ...flowBoard.tasks[2]!, taskId: 't-43', title: 'Sort search results', owner: 'Mert', flowRun: flowRuns.get(2)! },
+        ] }} /></BoardReviewContext.Provider></div>
+      </FlowContext.Provider>
       <FlowContext.Provider value={localFlows}>
         <div data-polish-flow-local className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
           {/* No editing here: a signed-in window's own would give the cards Details. */}

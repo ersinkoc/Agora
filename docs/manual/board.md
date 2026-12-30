@@ -209,6 +209,11 @@ Machine grouping appears only when the project spans at least two machines. Grou
 
 ### How a flow behaves
 
+Choose **Tasks at once** in the flow editor to let the flow work on up to 16 tasks together. The default is one.
+This is separate from the total number of tasks you allow. A paused task still takes a place.
+Open **Flow** to see which tasks need you. Select the review line to read the report and decide. Use the stop button beside a
+task to stop just that run. The button at the top stops the whole flow.
+
 - By default a flow takes matching cards from **To do** in board order. Move cards created by agents there from **Backlog**.
 - A step that takes cards from **Blocked** picks up cards agents gave back with a reason.
 - If all agents for a step have reached their plan limit, the task waits. The card, the board’s flow line and the **Flow** page show the time left.

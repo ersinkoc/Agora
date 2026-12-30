@@ -6,6 +6,7 @@ import { STAGE_TODO } from '../components/boardColumns';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardModel } from '../net/view';
 import { BoardFlowLine, FlowCardStep, FlowNoteFold, FlowRunLine, TaskFlowSection, splitNote } from './FlowBoard';
+import { BoardReviewContext } from '../components/BoardReview';
 import { FlowPage } from './FlowPage';
 import { DEMO_FLOW_SHA, demoFlowRuns, fixedFlowSource } from './flowDemo';
 import { FlowContext, flowKey, type FlowSource, type ProjectFlow } from './flowSource';
@@ -31,6 +32,29 @@ const mount = (source: FlowSource, node: React.ReactNode) => {
 afterEach(() => { host?.remove(); document.body.innerHTML = ''; setLanguage('en'); });
 
 describe('a flow on the board (t-6005)', () => {
+  it('keeps the person first, reads that report in place and leaves other runs alone', async () => {
+    const source = fixedFlowSource('p', AT, { flow: { ...fixedFlowSource('p', AT).flow('p')!.flow!, atOnce: 5 } });
+    const read = vi.fn(async () => ({ summary: 'Checks are green' }));
+    const decide = vi.fn();
+    const active: BoardModel = { ...board, tasks: [
+      { ...board.tasks[0]!, flowRun: runs.get(5), status: 'review', review: { state: 'pending', revision: 3 } },
+      { ...board.tasks[1]!, flowRun: { ...runs.get(2)!, state: 'paused', pausedWhy: 'timeout' } },
+      { ...board.tasks[2]!, flowRun: runs.get(2) },
+    ] };
+    mount(source, <BoardReviewContext.Provider value={{ read, decide }}><FlowPage phone board={active} /></BoardReviewContext.Provider>);
+    const head = host.querySelector('[data-flow-hand]')!;
+    expect(head.textContent).toContain('3 tasks in the flow (at most 5 at once)');
+    expect([...head.querySelectorAll('[data-used]')].map(x => x.getAttribute('data-used'))).toEqual(['person', 'paused', 'active']);
+    expect(host.querySelector('[data-flow-pause-reason]')?.textContent).toContain('may have made changes');
+    const button = host.querySelector('.flow-task button .flow-run')!.closest('button')!;
+    await act(async () => button.click());
+    expect(read).toHaveBeenCalledWith({ projectId: 'p', taskId: 't1', reportRevision: 3 });
+    expect(host.textContent).toContain('Checks are green');
+    expect(host.textContent).toContain('Accept');
+    expect(host.textContent).toContain('Return');
+    expect(decide).not.toHaveBeenCalled();
+  });
+
   it('explains a missing label only in To do details and only when no flow can take the card by label', () => {
     const source = fixedFlowSource('p', AT);
     const task = { id: 'p/t1', title: 'Fix login', status: 'open' };

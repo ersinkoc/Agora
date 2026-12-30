@@ -34,7 +34,7 @@ export type FlowStep = { id: string } & (
 );
 export type FlowStepKind = FlowStep['kind'];
 
-export interface Flow { name: string; slots: string[]; steps: FlowStep[] }
+export interface Flow { atOnce?: number; name: string; slots: string[]; steps: FlowStep[] }
 
 /** ADR-0169 Amendment D (t-11088), as `agora_core::flow::overlap`: the first take step of `next` that could take a card a take step of one
  *  of `others` could take, the same column and the same label (without case or outer spaces) or either without one, with the other flow's name. The writer and each
@@ -180,12 +180,39 @@ export function pauseExplanation(run: TaskFlowRun): string | undefined {
 /** The first sentence of a pause's reason, which says what happened; the rest (what to do) stands on the Flow page. */
 export const firstSentence = (text: string) => text.split(/(?<=[.!?])\s/u)[0]!;
 
-/** t-17060: the task a flow in force stands still at. Its writer says the flow is enabled, but it works on one task at a time: while that
- *  run is paused it takes no other. A run of the same version that goes on says the flow does work. */
-export function pausedAt<T extends { flowRun?: TaskFlowRun }>(tasks: readonly T[], flow: { sha: string; state: string }): (T & { flowRun: TaskFlowRun }) | undefined {
+/** The board already scopes the cards to a project and writer. A review mirrors its work card. */
+export interface FlowCard {
+  flowRun?: TaskFlowRun;
+  flowReview?: boolean;
+  fields?: { archived?: boolean | null };
+  status?: string;
+}
+export function inHand<T extends FlowCard>(tasks: readonly T[], flow: { sha: string }) {
+  return tasks.filter((x): x is T & { flowRun: TaskFlowRun } =>
+    !x.flowReview && !x.fields?.archived && x.flowRun?.sha === flow.sha && x.flowRun.state !== 'ended');
+}
+
+type FlowState = { sha: string; state: string; flow?: Flow; limits?: { tasks: number }; used?: { tasks?: number }; expiresAtMs?: number };
+
+/** A pause on a single card need not stop the flow. Only a flow with no room to take another stands still. */
+export function pausedAt<T extends FlowCard>(tasks: readonly T[], flow: FlowState, now = 0) {
   if (flow.state !== 'enabled') return undefined;
-  const runs = tasks.filter((x): x is T & { flowRun: TaskFlowRun } => x.flowRun?.sha === flow.sha && x.flowRun.state !== 'ended');
-  return runs.every((x) => x.flowRun.state === 'paused') ? runs[0] : undefined;
+  const runs = inHand(tasks, flow);
+  if (!runs.length || !runs.every(x => x.flowRun.state === 'paused')) return undefined;
+  if (runs.length >= (flow.flow?.atOnce ?? 1) || (flow.expiresAtMs && now >= flow.expiresAtMs)) return runs[0];
+  const taken = flow.used?.tasks ?? tasks.filter(x => !x.flowReview && x.flowRun?.sha === flow.sha).length;
+  return taken >= (flow.limits?.tasks || 10) ? runs[0] : undefined;
+}
+
+export function handStatus(tasks: readonly FlowCard[], flow: Flow) {
+  const paused = tasks.filter(task => task.flowRun?.state === 'paused').length;
+  const waiting = tasks.filter(task => {
+    const run = task.flowRun;
+    if (run?.state !== 'waiting') return false;
+    const step = flow.steps.find(s => s.id === run.stepId);
+    return step?.kind === 'ask' || (step?.kind === 'wait' && step.on === 'review_decided' && task.status === 'review');
+  }).length;
+  return { paused, waiting };
 }
 
 /** Which plan limit a part waits for, and when it resets. */
@@ -206,7 +233,7 @@ export function runPhrase(flow: Flow | undefined, run: TaskFlowRun, bindings: re
   const title = step && flow ? t('flow-run-title', { flow: run.name, n: index + 1, step: stepSentence(flow, index, bindings).text }) : t('flow-run-title-unknown', { flow: run.name });
   if (run.state === 'paused') {
     const why = pauseExplanation(run);
-    return { text: t(run.pausedWhy === 'stopped' ? 'flow-run-stopped' : 'flow-run-paused'), tone: 'plain', icon: 'paused', title: why ? `${title}\n${why}` : title };
+    return { text: t(run.pausedWhy === 'stopped' ? 'flow-run-stopped' : (flow?.atOnce ?? 1) > 1 ? 'flow-hand-one' : 'flow-run-paused'), tone: 'plain', icon: 'paused', title: why ? `${title}\n${why}` : title };
   }
   if (run.state === 'ended') return { text: run.loopCount > 0 ? t('flow-run-ended-back', { count: run.loopCount }) : t('flow-run-ended'), tone: 'plain', icon: 'ended', title };
   if (!step || !flow) return { text: t('flow-run-in', { flow: run.name }), tone: 'plain', icon: 'take', title };

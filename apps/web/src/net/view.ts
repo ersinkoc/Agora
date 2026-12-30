@@ -22,7 +22,7 @@ const restatesCard = (b: agora.v1.TaskChanged.$Properties, card: TaskV): boolean
 /** Whether two cards' flow runs show the same. */
 const sameFlowRun = (a: TaskFlowRun | undefined, b: TaskFlowRun | undefined): boolean =>
   a === b || (!!a && !!b && a.name === b.name && a.sha === b.sha && a.stepId === b.stepId && a.loopCount === b.loopCount
-    && a.lastNote === b.lastNote && a.note === b.note && a.checkOutput === b.checkOutput && a.state === b.state);
+    && a.lastNote === b.lastNote && a.note === b.note && a.checkOutput === b.checkOutput && a.state === b.state && a.pausedWhy === b.pausedWhy);
 const withFlowRun = (r: agora.v1.TaskFlowRun.$Properties | null | undefined): { flowRun?: TaskFlowRun } => {
   const run = flowRunOf(r);
   return run ? { flowRun: run } : {};
@@ -532,7 +532,7 @@ export interface TaskV { reviews?: string; /** ADR-0049 Amendment B addendum: he
    *  write, as `taskChanged` does here) and the task's last transfer, from the snapshot or the hub's TRANSFERRED line. */
   checkpoint?: agora.v1.TaskCheckpoint.$Properties; lastTransfer?: agora.v1.TaskTransferRecord.$Properties;
   /** t-6005 S5b: the card's place in its flow, from the snapshot (`TaskSnapshot.flow_run`). */
-  flowRun?: TaskFlowRun }
+  flowAtMs?: number; flowRun?: TaskFlowRun }
 export interface LocalBoardV {
   writer: string;
   projectId: string;
@@ -540,7 +540,7 @@ export interface LocalBoardV {
   state: agora.v1.LocalTaskBoardState;
   /** t-6238: the board holds the project's team alone (Review off, ADR-0155), as its last state statement said. Never set by an older node. */
   teamOnly?: boolean;
-  tasks: Map<string, agora.v1.LocalTaskBoardRow.$Properties>;
+  tasks: Map<string, agora.v1.LocalTaskBoardRow.$Properties & { flowAtMs?: number }>;
 }
 
 function localBoardKey(writer: string, projectId: string): string {
@@ -553,7 +553,7 @@ function handedOver(v: View, writer: string, projectId: string): boolean {
 }
 
 function recordLocalBoard(
-  v: View, writer: string, change: agora.v1.LocalTaskBoardChanged.$Properties,
+  v: View, writer: string, change: agora.v1.LocalTaskBoardChanged.$Properties, atMs?: number,
 ): void {
   const projectId = change.projectId ?? '';
   const revision = BigInt(change.revision?.toString() ?? '0');
@@ -577,7 +577,7 @@ function recordLocalBoard(
   if (state === states.LOCAL_TASK_BOARD_STATE_PROMOTED) {
     board.tasks.clear();
     v.teams?.delete(teamKey(projectId, writer));
-  } else if (change.upsert?.taskId) board.tasks.set(change.upsert.taskId, change.upsert);
+  } else if (change.upsert?.taskId) board.tasks.set(change.upsert.taskId, atMs && change.upsert.flowRun ? { ...change.upsert, flowAtMs: atMs } : change.upsert);
   else if (change.removeTaskId) board.tasks.delete(change.removeTaskId);
   boards.set(key, board);
 }
@@ -1654,7 +1654,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       if (producer === 'hub' && e.taskReviewDisabled.projectId) v.reviewProjects.delete(e.taskReviewDisabled.projectId);
       break;
     case 'localTaskBoardChanged':
-      if (ev.localTaskBoardChanged) recordLocalBoard(v, producer, ev.localTaskBoardChanged);
+      if (ev.localTaskBoardChanged) recordLocalBoard(v, producer, ev.localTaskBoardChanged, num(ev.atMs));
       break;
     case 'taskReviewChanged': {
       const b = e.taskReviewChanged;
@@ -1739,8 +1739,8 @@ function applyAt(v: View, pos: number, ev: Ev): void {
       // otherwise as it stands, when only its run moved. That restatement moves the run only: the card's checkpoint and anchor stay.
       const flowRun = producer === 'hub' ? flowRunOf(b.flowRun) : before?.flowRun;
       if (producer === 'hub' && before && restatesCard(b, before) && !sameFlowRun(before.flowRun, flowRun)) {
-        const { flowRun: _old, ...rest } = before;
-        v.tasks.set(key, { ...rest, ...(flowRun ? { flowRun } : {}) });
+        const { flowRun: _old, flowAtMs: _oldTime, ...rest } = before;
+        v.tasks.set(key, { ...rest, ...(flowRun ? { flowRun, flowAtMs: num(ev.atMs) } : {}) });
         break;
       }
       const assigned = producer === 'hub' && !!ownerId && !b.done && before?.ownerId !== ownerId;
@@ -1753,7 +1753,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         // its last transfer stays.
         ...(before?.lastTransfer ? { lastTransfer: before.lastTransfer } : {}),
         // ADR-0169 Amendment A: the hub's change says where the card stands in its flow; a machine's never moves a shared card's run.
-        ...(flowRun ? { flowRun } : {}) });
+        ...(flowRun ? { flowRun, flowAtMs: producer === 'hub' ? num(ev.atMs) : before?.flowAtMs } : {}) });
       break;
     }
     case 'taskCheckpointChanged': {
@@ -2323,6 +2323,9 @@ export interface BoardTaskModel {
   lastTransfer?: agora.v1.TaskTransferRecord.$Properties;
   /** ADR-0169 decision 7 (t-6005): the task's place in a flow (`TaskSnapshot.flow_run`); absent when it is in none. */
   flowRun?: TaskFlowRun;
+  /** The review carries a copy of the work card's run, even before either report. */
+  flowReview?: boolean;
+  flowAtMs?: number;
 }
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number; /** t-3339: the holder's agent id (the Office matches its close-up by it). */ holderId?: string }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
@@ -2488,7 +2491,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     projectBoard.tasks.push({ fields: t.fields, historyPos: t.historyPos, ownerSince: owner?.since, claimAt: t.anchor ? num(t.anchor.capturedAtMs) : undefined,
       ownerReportedState: ownerAgent ? uiState(ownerAgent.state) : undefined, ownerEnded: owner?.closed && !owner.interrupted, ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), ...(owner && !t.done ? { ownerTile: owner } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId || t.ownerHidden ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ...(t.ownerHidden && !t.ownerId ? { ownerHidden: true } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
       ...(t.fields?.waitsOnArchived ? { waitsOnArchived: true } : {}), ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}),
-      ...(t.checkpoint && t.ownerId && !t.done ? { checkpoint: t.checkpoint } : {}), ...(t.lastTransfer ? { lastTransfer: t.lastTransfer } : {}), ...(t.flowRun ? { flowRun: t.flowRun } : {}) });
+      ...(t.checkpoint && t.ownerId && !t.done ? { checkpoint: t.checkpoint } : {}), ...(t.lastTransfer ? { lastTransfer: t.lastTransfer } : {}), ...(t.flowRun ? { flowRun: t.flowRun, ...(t.flowAtMs ? { flowAtMs: t.flowAtMs } : {}), ...(t.reviews && t.fields?.createdBy === 'flow' ? { flowReview: true } : {}) } : {}) });
   }
   // A lease belongs to its holder's project.
   for (const l of v.leases.values()) {
@@ -2546,6 +2549,8 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
         // A row from the snapshot is the TaskSnapshot itself (its flow run there); one from LocalTaskBoardChanged carries its own
         // (`LocalTaskBoardRow.flow_run`, t-6003 S3b-3c).
         ...withFlowRun(row.flowRun),
+        ...(row.flowAtMs ? { flowAtMs: row.flowAtMs } : {}),
+        ...(row.flowRun && row.reviews && row.fields?.createdBy === 'flow' ? { flowReview: true } : {}),
       });
     }
     localModels.push({

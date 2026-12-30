@@ -148,7 +148,7 @@ export function notifyText(items: readonly NoticeItem[], how: NotifyMode): Notif
   const first = items[0];
   // t-15686: a flow is no agent, so a list that holds one is worded without that word; the flow's name stays in the window.
   if (items.some((x) => x.kind === 'flow')) {
-    const id = items.length > 1 ? 'attention-banner' : first?.kind === 'flow' && first.end.over ? 'notify-body-flow-over' : 'notify-body-flow-soon';
+    const id = items.length > 1 ? 'attention-banner' : first?.kind === 'flow' && first.end.unassigned !== undefined ? 'notify-body-flow-give' : first?.kind === 'flow' && first.end.over ? 'notify-body-flow-over' : 'notify-body-flow-soon';
     return { ...generic, body: { id, params: { count: items.length } } };
   }
   if (how !== 'named' || items.length !== 1 || !first || first.kind === 'pair') return generic;

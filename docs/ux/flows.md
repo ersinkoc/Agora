@@ -220,7 +220,13 @@ no card opens over the window for it. A window opened after the end, for a flow 
 
 ## When it stands still at a task (t-17060)
 
-A flow works on one task at a time. While that task's run is paused (a refused step, a check whose result was lost), its writer still says
+With **Tasks at once** above one, the board and Flow page count the work cards of this version, including paused ones.
+Review cards that mirror the work and ended runs add nothing. The page shows places in use, then tasks waiting for the person
+and paused tasks, separately from the total budget. On a phone the tasks precede the steps. Each has its own Stop after the
+reason and a pending report opens in place. The owner sees one notice when every card has paused and no further task fits,
+and a notice per task waiting ten minutes for an agent at a give step. A wait for a report or the person does not qualify.
+
+By default a flow works on one task at a time. While that task's run is paused (a refused step, a check whose result was lost), its writer still says
 the flow is enabled, but it takes nothing else. So the line of the board, the list of several flows and the Flow page say **Paused**, not
 **Running**. The board's line has the task's name and what happened, one sentence, never cut: "“*task*”: A step was refused or could not finish.", with
 **Set up again…** as the main button. The Flow page says "It stopped at “*task*” and takes no other task.", the whole reason, and

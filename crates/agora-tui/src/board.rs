@@ -367,6 +367,9 @@ impl Board {
                 flow_wait::run_waits_for(s, board, (run, in_review), quotas, now_ms, t)
             });
         }
+        if flows.iter().any(|r| r.several()) {
+            self.flow = flow_line_read(s, project, writer, &flows, Some(now_ms), t);
+        }
         if let Some(line) = &mut self.flow {
             for part in flow_wait::parts_at_limit(s, board, quotas, now_ms, t) {
                 line.push_str(" · ");
@@ -963,7 +966,15 @@ pub fn board_for_writer(
         options: options.clone(),
         held,
         held_total,
-        flow: flow_line(s, project_id, writer, t),
+        // A snapshot has no clock. The live board supplies it in say_flow_waits.
+        flow: flow_line_read(
+            s,
+            project_id,
+            writer,
+            &flow_wait::read_flows(s, project_id, writer),
+            None,
+            t,
+        ),
         flow_stop_targets: flow_stop_targets(s, project_id, writer),
         may_choose: false,
         choosing: None,
@@ -1035,7 +1046,20 @@ const FLOW_MANY_MAX: usize = 96;
 /// The board's flow line (ADR-0169 decision 7 and Amendment D, the web board's `BoardFlowLine`): with two or more active flows it lists
 /// their count and names (cut at the end when long so the count stays visible); with one flow it shows its state and budget use (hourly
 /// checks only while enabled or out of budget, and unset budget values resolved to the engine defaults).
+#[cfg(test)]
 fn flow_line(s: &Snapshot, project_id: &str, writer: Option<&str>, t: Text<'_>) -> Option<String> {
+    let parsed = flow_wait::read_flows(s, project_id, writer);
+    flow_line_read(s, project_id, writer, &parsed, None, t)
+}
+
+fn flow_line_read(
+    s: &Snapshot,
+    project_id: &str,
+    writer: Option<&str>,
+    parsed: &[flow_wait::Read<'_>],
+    now: Option<u64>,
+    t: Text<'_>,
+) -> Option<String> {
     use agora_protocol::v1::FlowState;
     let all = flows_in_force(s, project_id, writer);
     let state_key = |state: FlowState| match state {
@@ -1061,7 +1085,7 @@ fn flow_line(s: &Snapshot, project_id: &str, writer: Option<&str>, t: Text<'_>) 
         let mut reasons = Vec::new();
         for change in active.iter().filter_map(|f| f.change.as_ref()) {
             let name = one_line(&change.name, NAME_MAX);
-            if let Some((state, why)) = flow_wait::interruption(s, change, writer, t) {
+            if let Some((state, why)) = flow_wait::interruption(s, change, writer, parsed, now, t) {
                 interrupted.push(format!("{state} · {name}"));
                 if let Some(why) = why {
                     reasons.push(format!("{name} · {why}"));
@@ -1093,7 +1117,7 @@ fn flow_line(s: &Snapshot, project_id: &str, writer: Option<&str>, t: Text<'_>) 
     }
     let in_force = active.first().copied().or_else(|| all.first().copied())?;
     let change = in_force.change.as_ref()?;
-    let interruption = flow_wait::interruption(s, change, writer, t);
+    let interruption = flow_wait::interruption(s, change, writer, parsed, now, t);
     let (key, state, why) = match interruption {
         Some((state, why)) => (key!("tui-board-flow-interrupted"), state, why),
         None => (

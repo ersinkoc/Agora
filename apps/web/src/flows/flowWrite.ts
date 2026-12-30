@@ -101,6 +101,7 @@ function stepLines(flow: Flow, step: FlowStep): [string, string][] {
 /** The flow as TOML text, in the one canonical form above. */
 export function writeFlow(flow: Flow): string {
   let out = `format = 1\nname = ${tomlString(flow.name)}\n`;
+  if (flow.atOnce !== undefined && flow.atOnce !== 1) out += `at_once = ${flow.atOnce}\n`;
   if (flow.slots.length > 0) out += `slots = [${flow.slots.map(tomlString).join(', ')}]\n`;
   for (const step of flow.steps) {
     out += `\n[[steps]]\nid = ${tomlString(step.id)}\nkind = ${tomlString(step.kind)}\n`;

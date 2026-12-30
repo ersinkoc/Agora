@@ -89,38 +89,153 @@ fn part<'a>(
         .collect()
 }
 
+/// Work in hand on this board. A second report on the same work mirrors its run.
+fn hand(
+    s: &Snapshot,
+    change: &FlowChanged,
+    writer: Option<&str>,
+    parsed: &[Read<'_>],
+    now: Option<u64>,
+    t: Text<'_>,
+) -> Option<(bool, Option<String>)> {
+    let read = parsed
+        .iter()
+        .find(|r| r.change.flow_sha256 == change.flow_sha256);
+    let max = read.map_or(1, |r| r.flow.at_once);
+    let mut count = 0_i64;
+    let mut paused = 0_i64;
+    let mut person = 0_i64;
+    let mut first_reason = None;
+    for card in &s.tasks {
+        let Some(run) = &card.flow_run else { continue };
+        if run.flow_sha256 != change.flow_sha256
+            || run.state() == TaskFlowRunState::Ended
+            || card.local_board_node_id != writer.unwrap_or_default()
+            || !agora_core::same_project(&card.project_id, &change.project_id)
+            || card
+                .fields
+                .as_ref()
+                .is_some_and(|f| f.archived || (f.created_by == "flow" && card.reviews.is_some()))
+        {
+            continue;
+        }
+        count += 1;
+        if run.state() == TaskFlowRunState::Paused {
+            paused += 1;
+            if max == 1 && paused == 1 {
+                first_reason = super::tasks::flow_pause_key(&run.paused_why);
+            }
+        } else if run.state() == TaskFlowRunState::Waiting {
+            if let Some(step) =
+                read.and_then(|r| r.flow.steps.iter().find(|step| step.id == run.step_id))
+            {
+                if matches!(step.kind, Kind::Ask { .. })
+                    || (matches!(
+                        step.kind,
+                        Kind::Wait {
+                            on: WaitFor::ReviewDecided,
+                            ..
+                        }
+                    ) && card
+                        .review
+                        .as_ref()
+                        .is_some_and(|r| r.state() == agora_protocol::v1::TaskReviewState::Pending))
+                {
+                    person += 1;
+                }
+            }
+        }
+    }
+    if max == 1 {
+        if count == 0 || count != paused {
+            return None;
+        }
+        return Some((true, first_reason.map(|key| t(key, &[]))));
+    }
+    let st = change.statement.as_ref()?;
+    let limit = st
+        .budget
+        .as_ref()
+        .map(|b| b.tasks)
+        .filter(|n| *n > 0)
+        .unwrap_or(agora_core::flow_run::DEFAULT_TASKS);
+    let taken = s
+        .flows
+        .iter()
+        .find(|f| {
+            f.local_board_node_id == writer.unwrap_or_default() && f.change.as_ref() == Some(change)
+        })
+        .and_then(|f| f.r#use.as_ref())
+        .map_or(0, |u| u.tasks_taken);
+    let full = count >= i64::from(max)
+        || taken >= limit
+        || (st.expires_at_ms > 0 && now.is_some_and(|at| at >= st.expires_at_ms));
+    let mut parts = vec![t(
+        key!("tui-flow-hand"),
+        &[
+            ("count", Arg::Num(count)),
+            ("max", Arg::Num(i64::from(max))),
+        ],
+    )];
+    if person > 0 {
+        parts.push(t(key!("tui-flow-hand-you"), &[("count", Arg::Num(person))]));
+    }
+    // When the whole flow is paused the state already says so. Individual
+    // reasons stay with each card in its details, not on the board line.
+    let paused_all = count > 0 && paused == count && full;
+    if paused > 0 && !paused_all {
+        parts.push(if paused == count && count > 1 {
+            t(key!("tui-flow-hand-all"), &[])
+        } else {
+            t(key!("tui-flow-hand-paused"), &[("count", Arg::Num(paused))])
+        });
+    }
+    Some((paused_all, Some(parts.join(" · "))))
+}
+
 /// As in the window's pausedAt and liveFlowSource.standsStill. An absent
 /// trust list in a snapshot is unknown, never evidence of a refusal.
 pub(super) fn interruption(
     s: &Snapshot,
     change: &FlowChanged,
     writer: Option<&str>,
+    parsed: &[Read<'_>],
+    now: Option<u64>,
     t: Text<'_>,
 ) -> Option<(String, Option<String>)> {
     if change.state() != FlowState::Enabled {
         return None;
     }
-    let mut runs = s
-        .tasks
+    let Some((paused, hint)) = hand(s, change, writer, parsed, now, t) else {
+        return untrusted(s, change, writer, t);
+    };
+    let (mut state, why) = if paused {
+        (t(key!("tui-task-flow-state-paused"), &[]), None)
+    } else {
+        untrusted(s, change, writer, t)
+            .unwrap_or_else(|| (t(key!("tui-board-flow-running"), &[]), None))
+    };
+    if parsed
         .iter()
-        .filter(|card| {
-            card.local_board_node_id == writer.unwrap_or_default()
-                && agora_core::same_project(&card.project_id, &change.project_id)
-                && !card.fields.as_ref().is_some_and(|f| f.archived)
-        })
-        .filter_map(|card| card.flow_run.as_ref())
-        .filter(|run| {
-            run.flow_sha256 == change.flow_sha256 && run.state() != TaskFlowRunState::Ended
-        });
-    if let Some(first) = runs.next() {
-        if first.state() == TaskFlowRunState::Paused
-            && runs.all(|run| run.state() == TaskFlowRunState::Paused)
-        {
-            let why = super::tasks::flow_pause_key(&first.paused_why).map(|key| t(key, &[]));
-            return Some((t(key!("tui-task-flow-state-paused"), &[]), why));
+        .any(|r| r.change.flow_sha256 == change.flow_sha256 && r.several())
+    {
+        // Put occupancy before even a long name so a narrow terminal keeps it.
+        if let Some(counts) = hint {
+            state.push_str(" · ");
+            state.push_str(&counts);
         }
+        Some((state, why))
+    } else {
+        Some((state, hint))
     }
+}
 
+fn untrusted(
+    s: &Snapshot,
+    change: &FlowChanged,
+    writer: Option<&str>,
+    t: Text<'_>,
+) -> Option<(String, Option<String>)> {
     let st = change.statement.as_ref()?;
     if st.flow.is_empty() || st.signer_device_id.is_empty() {
         return None;
@@ -204,6 +319,12 @@ pub struct Read<'a> {
     change: &'a FlowChanged,
     st: &'a FlowStatement,
     flow: Flow,
+}
+
+impl Read<'_> {
+    pub(super) fn several(&self) -> bool {
+        self.flow.at_once > 1
+    }
 }
 
 /// The flows in force on a board that this client was told whole and can read.
@@ -430,6 +551,82 @@ mod tests {
             "{both}"
         );
         assert!(both.find("Standing still").unwrap() < both.find("Running").unwrap());
+    }
+
+    #[test]
+    fn hand_distinguishes_a_paused_card_from_a_full_pause() {
+        use agora_protocol::v1::TaskSnapshot;
+        let mut s = snapshot(vec![], &format!("at_once = 5\n{TOML}"));
+        let card = TaskSnapshot {
+            task_id: "t-1".into(),
+            project_id: "p".into(),
+            flow_run: Some(run("tests", TaskFlowRunState::Paused)),
+            ..Default::default()
+        };
+        let catalog = agora_i18n::Catalog::english();
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+        let line = |s: &Snapshot| super::super::flow_line(s, "p", None, &text).unwrap();
+        s.tasks = vec![card.clone()];
+        assert!(line(&s).contains("Running"));
+        s.tasks.push(TaskSnapshot {
+            task_id: "t-2".into(),
+            flow_run: Some(run("review", TaskFlowRunState::Waiting)),
+            ..card.clone()
+        });
+        let two = line(&s);
+        assert!(
+            two.contains("2/5 at once · 1 waiting for you · 1 paused"),
+            "{two}"
+        );
+        for (locale, expected) in [
+            ("en", "2/5 at once · 1 waiting for you · 1 paused"),
+            ("tr", "Aynı anda 2/5 · 1 sizi bekliyor · 1 duraklatıldı"),
+        ] {
+            let language = agora_i18n::Catalog::for_locale(locale);
+            let say = |id: &str, args: &[(&str, Arg)]| language.render(id, args).unwrap();
+            let b = super::super::board(&s, "p", &[], &say);
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 14)).unwrap();
+            terminal
+                .draw(|f| super::super::draw_board(f, &b, 0, "", "", &say, false))
+                .unwrap();
+            let shown = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.symbol())
+                .collect::<String>();
+            assert!(shown.contains(expected), "{shown}");
+        }
+        s.tasks = (1..=5)
+            .map(|id| TaskSnapshot {
+                task_id: format!("t-{id}"),
+                ..card.clone()
+            })
+            .collect();
+        assert!(line(&s).contains("Paused · 5/5 at once"));
+        s.tasks.truncate(1);
+        let change = s.flows[0].change.as_mut().unwrap();
+        change.name = "long-name".repeat(7);
+        change.statement.as_mut().unwrap().expires_at_ms = NOW;
+        s.tasks[0].flow_run.as_mut().unwrap().paused_why = "timeout".into();
+        let timed = |s: &Snapshot, now| {
+            let parsed = read_flows(s, "p", None);
+            super::super::flow_line_read(s, "p", None, &parsed, Some(now), &text).unwrap()
+        };
+        assert!(timed(&s, NOW - 1).contains("Running · 1/5 at once · 1 paused"));
+        let expired = timed(&s, NOW);
+        assert_eq!(expired.matches("Paused").count(), 1);
+        assert!(expired.contains("Paused · 1/5 at once"));
+        assert!(!expired.contains("may have made changes"));
+        s.flows[0].r#use = Some(agora_protocol::v1::FlowUse {
+            tasks_taken: agora_core::flow_run::DEFAULT_TASKS,
+            ..Default::default()
+        });
+        let spent = timed(&s, NOW - 1);
+        assert_eq!(spent.matches("Paused").count(), 1);
+        assert!(spent.contains("Paused · 1/5 at once"));
     }
 
     #[test]

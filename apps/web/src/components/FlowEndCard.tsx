@@ -8,6 +8,7 @@ import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
 import { resetShortText } from '../net/quota';
+import type { BoardEditApi } from '../net/boardEdit';
 import type { BoardModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -25,12 +26,32 @@ export const FlowEnds = createContext<FlowEndsUi>({ ends: [], onOpen: () => {} }
 export const useFlowEndCount = (): number => useContext(FlowEnds).ends.length;
 
 /** The ends to tell now, looked at again when the next stage comes (each minute at most apart: a computer that slept wakes up late). */
-export function useFlowEnds(source: FlowSource | undefined, boards: readonly BoardModel[]): readonly FlowEnd[] {
+export function useFlowEnds(source: FlowSource | undefined, boards: readonly BoardModel[], api?: BoardEditApi): readonly FlowEnd[] {
   const later = useSyncExternalStore(flowEndsLater.subscribe, flowEndsLater.get, flowEndsLater.get);
+  const [history, setHistory] = useState(new Map<string, number>());
+  const pending = useRef(new Map<string, object>());
   const [tick, setTick] = useState(0);
   const now = source?.now ?? hubNow();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the clock is read when a stage comes (`tick`) or what it is read against changes
-  const { ends, nextAt } = useMemo(() => flowEnds(source, boards, now, later), [source, boards, later, tick]);
+  const { ends, nextAt, reads } = useMemo(() => flowEnds(source, boards, now, later, history), [source, boards, later, tick, history]);
+  // One read on joining a waiting card. A reply for a card that moved on is no longer its clock.
+  useEffect(() => {
+    const active = pending.current;
+    const keys = new Set(reads?.map(r => r.key));
+    for (const key of active.keys()) if (!keys.has(key)) active.delete(key);
+    if ([...history.keys()].some(key => !keys.has(key))) setHistory(old => new Map([...old].filter(([key]) => keys.has(key))));
+    for (const { key, project, writer, task } of reads ?? []) {
+      const read = (writer ? api?.machine?.(writer) : api)?.read;
+      if (!read || active.has(key)) continue;
+      const token = {};
+      active.set(key, token);
+      const joined = hubNow();
+      const remember = (time: number) => {
+        if (active.get(key) === token) setHistory(old => new Map(old).set(key, time || joined));
+      };
+      void read(project, task).then(result => remember((result.history ?? []).reduce((last, row) => Math.max(last, Number(row.atMs ?? 0)), 0)), () => remember(joined));
+    }
+  }, [reads, api, history]);
   useEffect(() => {
     if (nextAt === undefined || source?.now !== undefined) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -48,20 +69,22 @@ export function useFlowEnds(source: FlowSource | undefined, boards: readonly Boa
 }
 
 export const flowEndTitle = (e: FlowEnd, now: number): string =>
-  t(e.paused ? 'flow-end-paused' : e.over ? 'flow-end-over' : 'flow-end-soon', { name: visible(e.name), time: resetShortText(e.endsAtMs, now) });
+  t(e.unassigned !== undefined ? 'flow-give-wait' : e.paused ? 'flow-end-paused' : e.over ? 'flow-end-over' : 'flow-end-soon', { name: visible(e.name), time: resetShortText(e.endsAtMs, now) });
 
 /** Every end, one small card each: in Home's list, on the page of every request, in the side panel and on the phone's Home. It is a hint, so
  *  its ground is quiet with the amber icon; full amber only once tasks wait in a flow that has ended, or that stands still. */
 export function FlowEndCards() {
   const { ends, onOpen } = useContext(FlowEnds);
   const now = hubNow();
-  return <>{ends.map((e) => <section key={e.key} data-flow-end={e.paused ? 'paused' : e.over ? 'over' : 'soon'} aria-label={flowEndTitle(e, now)}
+  return <>{ends.map((e) => <section key={e.key} data-flow-end={e.unassigned !== undefined ? 'give' : e.paused ? 'paused' : e.over ? 'over' : 'soon'} aria-label={flowEndTitle(e, now)}
     className={`flex min-w-0 gap-2 rounded-m border px-3 py-2 text-ink ${e.paused || (e.over && e.tasks > 0) ? 'border-needs-you/60 bg-tint-needs' : 'border-line bg-surface-1'}`}>
     <Icon name="flow" className="mt-0.5 size-4 flex-none text-needs-you" />
     <div className="min-w-0 flex-1">
       <p className="m-0 text-sm font-medium wrap-anywhere">{flowEndTitle(e, now)}</p>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span className="text-caption text-muted">{e.paused ? t('flow-line-task-paused', { title: visibleText(e.paused.task) }) : t(e.over ? 'flow-end-over-line' : 'flow-end-soon-line', { count: e.tasks })}</span>
+        {e.unassigned !== undefined ? <span className="wrap-anywhere text-caption">{visibleText(e.unassigned)}</span> : e.pausedTasks ? <ul className="m-0 grid min-w-0 list-none gap-1 p-0 text-caption text-muted">{e.pausedTasks.map(task =>
+          <li key={task.id} className="wrap-anywhere"><b dir="auto">{visibleText(task.title)}</b>{task.why && ' · ' + task.why}</li>)}</ul> :
+        <span className="text-caption text-muted">{e.paused ? t('flow-line-task-paused', { title: visibleText(e.paused.task) }) : t(e.over ? 'flow-end-over-line' : 'flow-end-soon-line', { count: e.tasks })}</span>}
         <span className="flex gap-1">
           <Button size="sm" onClick={() => onOpen(e)}>{t('flow-end-open')}</Button>
           <Button size="sm" variant="ghost" onClick={() => flowEndsLater.add(e.key)}>{t('attention-later')}</Button>

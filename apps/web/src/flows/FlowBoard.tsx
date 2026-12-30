@@ -13,7 +13,7 @@ import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
 import { useMinute } from '../net/minute';
 import type { PlanWait } from '../net/flowPlan';
-import { blockedByFlow, firstSentence, pausedAt, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type Distrust, type TaskFlowRun } from './flow';
+import { blockedByFlow, firstSentence, inHand, handStatus, pausedAt, pauseExplanation, planLimitSentence, runPhrase, slotWord, stepSentence, type Distrust, type FlowCard, type TaskFlowRun } from './flow';
 import { SetupFlowButton } from './SetupFlowButton';
 import { STEP_ICON } from './FlowSteps';
 import { flowOfRun, useProjectFlow, type FlowSource, type FlowState, type ProjectFlow } from './flowSource';
@@ -34,9 +34,9 @@ export function FlowStatePill({ state: said, paused, still }: { state: FlowState
 }
 
 /** Older writers omit usage. Count their cards only while in force, before the writer releases them. */
-export function tasksTaken(tasks: readonly { flowRun?: TaskFlowRun }[], flow: ProjectFlow): number | undefined {
+export function tasksTaken(tasks: readonly FlowCard[], flow: ProjectFlow): number | undefined {
   if (!flowInForce(flow)) return undefined;
-  return tasks.filter((task) => task.flowRun?.sha === flow.sha).length;
+  return tasks.filter((task) => !task.flowReview && task.flowRun?.sha === flow.sha).length;
 }
 
 /** The facts one by one, most needed first: the board's line drops them from the end when it is narrow (until, then the checks). */
@@ -224,7 +224,7 @@ export const flowInForce = (f: ProjectFlow): boolean => f.state === 'enabled' ||
 
 /** The board's flow line: the flow in force, or the one that just ended, over the columns. With several in force (ADR-0169 Amendment D)
  *  it names them, each with its state, and Open: each is stopped on the Flow page. */
-export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | undefined; tasks: readonly { title?: string; flowRun?: TaskFlowRun }[]; onOpen: () => void }) {
+export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | undefined; tasks: readonly (FlowCard & { title?: string })[]; onOpen: () => void }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
   const flowControl = useRef<HTMLButtonElement>(null);
   const many = flows.filter(flowInForce);
@@ -232,15 +232,15 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   const waits = source ? many.map((f) => planFacts(f, planWaits(source, f, now), now)) : [];
   useMinute(waits.some((w) => w.length > 0));
   if (source && many.length > 1) {
-    const paused = many.some((f) => f.state === 'budget_spent' || pausedAt(tasks, f));
-    const distrust = untrustedLines(source, many.filter((f) => !pausedAt(tasks, f)));
+    const paused = many.some((f) => f.state === 'budget_spent' || pausedAt(tasks, f, now));
+    const distrust = untrustedLines(source, many.filter((f) => !pausedAt(tasks, f, now)));
     return <div className={`flow-line flow-line--many ${paused ? 'flow-line--paused' : ''}`} data-flow-line="many" data-flow-untrusted={distrust.length > 0 ? '' : undefined}>
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main flow-line__main--many">
         <b className="flow-line__name">{t('flow-line-many', { count: many.length })}</b>
         {many.map((f, i) => <span key={f.sha} className="flow-line__fact inline-flex min-w-0 flex-wrap items-center gap-x-1" data-flow-line-flow={f.sha} title={waits[i]?.join(' · ') || undefined}>
           <span className="truncate">{f.name}</span><FlowTold flow={f} among={many} />
-          <FlowStatePill state={f.state} paused={!!pausedAt(tasks, f)} still={source.standsStill?.(f)} /></span>)}
+          <FlowStatePill state={f.state} paused={!!pausedAt(tasks, f, now)} still={source.standsStill?.(f)} />{handLine(tasks, f)}</span>)}
       </span>
       <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
       {distrust.map((line) => <span key={line} className="flow-line__whole" data-flow-line-untrusted="">{line}</span>)}
@@ -249,17 +249,18 @@ export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | un
   if (!source || !flow || flow.state === 'replaced') return null;
   const running = flow.state === 'enabled';
   const taken = tasksTaken(tasks, flow);
-  const still = pausedAt(tasks, flow);
+  const still = pausedAt(tasks, flow, now);
   const why = still && pauseExplanation(still.flowRun);
   const distrust = running && !still ? untrustedLine(source, flow) : undefined;
-  const parts = distrust ? [distrust] : still ? [why ? t('flow-line-task-why', { title: visibleText(still.title ?? ''), reason: firstSentence(why) }) : t('flow-line-task-paused', { title: visibleText(still.title ?? '') })] : running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
+  const hand = handLine(tasks, flow);
+  const parts = hand ? [hand, ...(distrust ? [distrust] : running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)])] : distrust ? [distrust] : still ? [why ? t('flow-line-task-why', { title: visibleText(still.title ?? ''), reason: firstSentence(why) }) : t('flow-line-task-paused', { title: visibleText(still.title ?? '') })] : running ? [...waits.flat(), ...flowFactParts(flow, now, taken)] : [flowEndLine(flow, now)];
   const facts = parts.join(' · ');
   const full = flowAtLimit(flow, taken);
   const paused = flow.state === 'budget_spent' || !!still;
   return <>
     {running && flow.specialists && source.specialistsOffered?.(flow.key) &&
       <Suspense fallback={null}><SpecialistNotice source={source} flow={flow} /></Suspense>}
-    <div className={`flow-line ${paused ? 'flow-line--paused' : ''} ${still || distrust ? 'flow-line--still' : ''}`} data-flow-line={flow.state} data-flow-paused={still ? '' : undefined} data-flow-untrusted={distrust ? '' : undefined}>
+    <div className={`flow-line ${paused ? 'flow-line--paused' : ''} ${still || distrust || hand ? 'flow-line--still' : ''}`} data-flow-line={flow.state} data-flow-paused={still ? '' : undefined} data-flow-untrusted={distrust ? '' : undefined}>
       <Icon name={paused ? 'warn' : 'flow'} className={`size-4 flex-none ${paused ? 'text-needs-you' : 'text-muted'}`} />
       <span className="flow-line__main">
         <b className="flow-line__name">{t('flow-line-name', { name: flow.name })}</b>
@@ -449,4 +450,13 @@ function missingLabel(flows: readonly ProjectFlow[], labels: readonly string[]):
   const names = [...wanted.values()];
   if (names.length === 1) return t('flow-missing-label', { label: names[0]! });
   if (names.length > 1) return t('flow-missing-labels', { labels: names.join(', ') });
+}
+
+function handLine(tasks: readonly FlowCard[], flow: ProjectFlow): string | undefined {
+  const max = flow.flow?.atOnce ?? 1;
+  if (!flow.flow || max <= 1) return undefined;
+  const cards = inHand(tasks, flow);
+  const { paused, waiting } = handStatus(cards, flow.flow);
+  return [t('flow-hand-count', { count: cards.length, max }), waiting && t('flow-hand-you', { count: waiting }),
+    paused && (paused === cards.length ? t(paused === 1 ? 'flow-hand-one' : 'flow-hand-all') : t('flow-hand-paused', { count: paused }))].filter(Boolean).join(' · ');
 }

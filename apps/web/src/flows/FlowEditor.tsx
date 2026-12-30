@@ -9,7 +9,7 @@ import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { Menu } from '../layout/Menu';
 import { commandLine, isBackEdge, loopMax, slotWord, stepSentence, type Flow, type FlowBinding, type FlowEdge, type FlowStep, type FlowStepKind } from './flow';
-import { connect, edgeAt, edgeKeysOf, insert, moveStep, needsTextEdit, remove, setEdge, setStep, type EdgeKey, type EdgePath, type Edited, type NewStep } from './flowEdit';
+import { connect, edgeAt, edgeKeysOf, insert, moveStep, needsTextEdit, remove, setEdge, setStep, settle, type EdgeKey, type EdgePath, type Edited, type NewStep } from './flowEdit';
 import { arcPath, arcsOf, arrowPath, capYPositions, LANES, rowAt, slotAt } from './flowGutter';
 import { MAX_LOOP, type FlowError } from './flowRead';
 import { STEP_ICON } from './FlowSteps';
@@ -203,6 +203,12 @@ export function FlowEditor({ flow, text, bindings, takeMatches, disabled, onChan
 
   return (
     <div className="flow-edit" data-flow-editor="" style={{ paddingLeft: gl, paddingRight: gr }}>
+      <label className="mb-2 flex flex-wrap items-center gap-2 text-sm">{t('flow-at-once')}
+        <select className={FIELD_CLASS} data-flow-at-once="" value={flow.atOnce ?? 1} disabled={locked}
+          onChange={event => apply(settle({ ...flow, atOnce: Number(event.target.value) }))}>
+          {Array.from({ length: 16 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+        </select>
+      </label>
       {textOnly && <p className="flow-replace m-0 mb-2" data-flow-edit-text-required="">{t('flow-edit-text-required')}</p>}
       {commented && !agreed && (
         <p className="flow-replace m-0 mb-2" data-flow-edit-comments="">

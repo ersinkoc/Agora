@@ -280,10 +280,11 @@ function read(input: Uint8Array): Flow {
   try { doc = parseToml(text, { integersAsBigInt: true }) as Table; } catch { return refuse('not_toml', '', ''); }
   if (!integersInI64(doc)) return refuse('not_toml', '', '');
   const top = new Keys(doc, '');
-  top.only(['format', 'name', 'slots', 'steps']);
+  top.only(['format', 'name', 'slots', 'steps', 'at_once']);
   if (doc.format !== FORMAT) refuse('format', '', 'format');
   const name = top.string('name') ?? top.missing('name');
   if (!nameOk(name)) top.invalid('name');
+  const atOnce = top.number('at_once', 1, 16) ?? 1;
   const slots: string[] = [];
   for (const v of top.array('slots') ?? []) {
     if (isString(v) && nameOk(v) && !slots.includes(v)) slots.push(v); else top.invalid('slots');
@@ -386,7 +387,7 @@ function read(input: Uint8Array): Flow {
         k.invalid('kind');
     }
   }
-  const flow: Flow = { name, slots, steps };
+  const flow: Flow = { name, slots, steps, ...(atOnce > 1 ? { atOnce } : {}) };
   edgesOk(flow);
   reachable(flow);
   return flow;

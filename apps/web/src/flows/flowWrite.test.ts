@@ -17,6 +17,19 @@ const again = (text: string): Flow => flowOf(enc.encode(text));
 
 // t-6175: the visual editor writes the flow back as TOML; the node signs and reads exactly those bytes.
 describe('writeFlow', () => {
+  it('keeps the original signature for one task, and round trips several', () => {
+    const original = writeFlow(again(LEAD_DEV_REVIEW_TOML));
+    expect(writeFlow(again('at_once = 1\n' + original))).toBe(original);
+    for (const atOnce of [2, 5, 16]) {
+      const flow = again('at_once = ' + atOnce + '\n' + original);
+      expect(flow.atOnce).toBe(atOnce);
+      expect(again(writeFlow(flow))).toEqual(flow);
+    }
+    for (const value of ['0', '17', '"3"', '3.0']) {
+      expect(readFlow(enc.encode('at_once = ' + value + '\n' + original))).toEqual({ ok: false, error: { code: 'invalid', at: '', key: 'at_once' } });
+    }
+  });
+
   it('writes every fixture flow so it reads back as the same flow, in one stable form', () => {
     const flows = readdirSync(DIR).filter((f) => f.endsWith('.toml') && !f.startsWith('err-')).sort();
     expect(flows.length).toBeGreaterThanOrEqual(3);

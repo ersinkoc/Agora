@@ -6034,6 +6034,11 @@ flow-pause-tasks = This flow reached its task limit. To continue, the owner must
 flow-pause-steps = This task reached its step limit. To continue, the owner must set up the same flow again. They can raise the limit then.
 flow-pause-checks = This flow reached its hourly check limit. It won’t resume on its own. The owner can set up the same flow again after an hour or raise the limit during setup to continue sooner.
 flow-pause-expired = This flow’s time ran out. The owner can choose a duration and start the same flow again.
+flow-pause-untaken = The machine did not accept the flow after several attempts. The check did not start.
+flow-pause-not_allowed = The machine no longer allows the flow to give work to this agent.
+flow-pause-earlier = The machine did not take work back from review. It may be running an earlier version.
+flow-pause-timeout = The check ran out of time and was stopped. It may have made changes.
+flow-at-once = Tasks at once
 flow-pause-lost = The machine did not report the result of a check. When the owner starts the same flow again, it repeats that check.
 flow-pause-stopped = The flow was stopped. The owner can start it again to continue.
 flow-pause-inconsistent = The flow and its card no longer match. The owner should check the card first. They can then stop the flow for this task or set up the same flow again.
@@ -6129,6 +6134,8 @@ flow-end-over-line = { $count ->
    *[other] { $count } tasks wait in it.
 }
 flow-end-open = Open flow
+flow-give-wait = Flow { $name } has waited ten minutes for a free agent.
+notify-body-flow-give = A task is waiting for a free agent
 flow-end-paused = The flow { $name } is paused
 notify-body-flow-soon = A flow ends soon
 notify-body-flow-over = A flow has ended
@@ -6189,6 +6196,14 @@ flow-machines-title = Machines
 flow-machines-own = Open Manage to see how to set a machine’s permission.
 flow-use-of = { $used } of { $limit }
 flow-use-up-to = up to { $limit }
+flow-hand-count = { $count ->
+    [one] One task in the flow (at most { $max } at once)
+   *[other] { $count } tasks in the flow (at most { $max } at once)
+    }
+flow-hand-you = { $count } waiting for you
+flow-hand-paused = { $count } paused
+flow-hand-all = All paused
+flow-hand-one = Paused
 flow-use-tasks = Tasks taken
 flow-use-checks = Checks this hour
 flow-use-steps = Steps a task

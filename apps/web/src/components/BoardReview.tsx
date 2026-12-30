@@ -46,8 +46,9 @@ export function reviewMayDecide(api: ReviewApi | undefined, writer: string | und
  *  (Backlog). The person still decides with that button; `n` grows with each request. */
 export type ReviewAsk = { decision: 'accept' | 'return'; n: number; /** ADR-0163: what follows a Return this ask led to (To do's stage). */ then?: () => Promise<void> };
 
-export function BoardReview({ projectId, taskId, review, writer, frozen, ask, inline, waits, blockedBy, flowKey, flowRun }: {
+export function BoardReview({ projectId, taskId, review, writer, frozen, ask, inline, waits, blockedBy, flowKey, flowRun, readLabel }: {
   projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean; ask?: ReviewAsk;
+  readLabel?: React.ReactNode;
   flowKey?: string;
   flowRun?: TaskFlowRun;
   /** t-10701: read in a list's row (Accept several): no rule above it, and a small Read report. */
@@ -116,7 +117,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
     (focusOn === 'accept' ? acceptButton : returnButton).current?.focus();
     setFocusOn(undefined);
   }, [report, focusOn]);
-  if (!api || (writer && !api.readLocal)) return null;
+  if (!api || (writer && !api.readLocal)) return readLabel ?? null;
   const request = { projectId, taskId, reportRevision: review.reportRevision ?? review.revision };
   const mayDecide = !review.reviews && reviewMayDecide(api, writer, frozen);
   const awaitingGrant = !!writer && !!api.localGrantPending?.(writer, request);
@@ -187,7 +188,7 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
         : t('board-review-accept-first-any')}
     </p>}
     {!report && <button type="button" className={`kit-btn kit-btn--ghost w-fit ${inline ? 'kit-btn--sm -ms-2' : 'min-h-11'}`} disabled={busy}
-      onClick={() => void read()}>{t('board-review-read')}</button>}
+      onClick={() => void read()}>{readLabel ?? t('board-review-read')}</button>}
     {report && <>
       <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto">{visible(report.summary ?? '')}</p>
       {!!report.refs?.length && <ul className="m-0 grid gap-1 break-all ps-4 text-xs text-muted">

@@ -162,6 +162,11 @@ Klasör etiketinde yolun son bölümü görünür. Tam yolu görmek için işare
 Alt görevden üst göreve geçebilir, tutulan dosya sayısını genişletip yolları görebilirsiniz.
 Terminal istemcisi kartları tek satırda gösterir. Seçili kartın altında tutulan en fazla üç yol ve kalanların sayısı görünür.
 
+Akış düzenleyicisinde **Aynı anda en fazla** seçeneğiyle akışın aynı anda kaç görev üzerinde çalışacağını belirleyin.
+Başlangıçta bir görev seçilidir. Bu sayıyı 16’ya kadar artırabilirsiniz. Toplam görev sınırı ayrıdır. Duraklatılan görev de yer tutar.
+**Akış** sayfasında inceleme bekleyen satırı seçerek raporu okuyup karar verebilirsiniz. Tek bir görevi durdurmak için o görevdeki
+düğmeyi kullanın. Üstteki düğme akışın tamamını durdurur.
+
 **Akış kur** penceresinde **Aşağıda başka adımlar var** yazısını görürseniz aşağı kaydırın. Çok büyük bir sayı
 girdiyseniz akışı açmadan önce küçültün. Tekrarlanabilen bir denetimde son denemeden sonra görevin nereye gideceğini
 **Hakları bitince** alanından seçin.

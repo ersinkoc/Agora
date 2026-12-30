@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // t-15686: a flow's end is told to its owner two hours before it (half its time for a short one) and when it has come: when, to whom, how
 // often, and what the card does.
+import { readFileSync } from 'node:fs';
 import { act, useContext } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -72,6 +73,54 @@ describe('when a flow is told about', () => {
 describe('a flow that stands still at a paused task (t-17060)', () => {
   const paused = (over: object = {}) => ({ id: 'p/t-1', title: 'Fix the bill', flowRun: { sha: 'aa', state: 'paused', stepId: 'c', name: 'bugs', loopCount: 0, pausedWhy: 'refused', ...over } });
   const on = (tasks: object[], now = T0 + MIN, later?: ReadonlySet<string>, f = flow(24)) => flowEnds(source([f]), [{ ...board, tasks } as unknown as BoardModel], now, later);
+  it('counts work once and only tells a full pause, regardless of board order', () => {
+    const f = flow(24, { flow: { name: 'bugs', steps: [], slots: [], atOnce: 5 } });
+    const cards = Array.from({ length: 5 }, (_, i) => ({ ...paused(), id: 'p/' + i }));
+    const first = cards.slice(0, 1);
+    expect(on(first, undefined, undefined, f).ends).toEqual([]);
+    expect(on([...cards.slice(0, 4), { ...paused(), flowReview: true }, { ...paused(), fields: { archived: true } }], undefined, undefined, f).ends).toEqual([]);
+    expect(on([...cards.slice(0, 4), paused({ state: 'running' })], undefined, undefined, f).ends).toEqual([]);
+    expect(on(first, undefined, undefined, { ...f, used: { tasks: f.limits.tasks } }).ends).toHaveLength(1);
+    const all = on(cards, undefined, undefined, f).ends;
+    expect(all).toMatchObject([{ tasks: 5 }]);
+    const later = new Set([all[0]!.key]);
+    expect(on([...cards].reverse(), undefined, later, f).ends).toEqual([]);
+    expect(on([...cards.slice(0, 4), { ...paused({ pausedWhy: 'lost' }), id: 'p/4' }], undefined, later, f).ends).toHaveLength(1);
+  });
+  it('waits ten minutes at a give, from the change or the latest known history, never at an ask', () => {
+    const f = flow(24, { flow: { name: 'bugs', steps: [{ id: 'c', kind: 'give', slot: 'dev', next: { to: 0 } }], slots: ['dev'], atOnce: 5 } });
+    const waiting = { ...paused({ state: 'waiting' }), taskId: 't-1' };
+    const live = [{ ...waiting, flowAtMs: T0 }];
+    expect(on(live, T0 + 10 * MIN - 1, undefined, f)).toEqual({ ends: [], nextAt: T0 + 10 * MIN });
+    const due = on(live, T0 + 10 * MIN, undefined, f).ends;
+    expect(due).toMatchObject([{ unassigned: waiting.title }]);
+    expect(on(live, T0 + 11 * MIN, new Set([due[0]!.key]), f).ends).toEqual([]);
+    const reload = on([waiting], T0 + 11 * MIN, undefined, f);
+    expect(reload.ends).toEqual([]);
+    expect(reload.reads).toMatchObject([{ task: 't-1' }]);
+    const snapshot = { ...board, tasks: [waiting] } as unknown as BoardModel;
+    expect(flowEnds(source([f]), [snapshot], T0 + 11 * MIN, undefined, new Map([[reload.reads![0]!.key, T0]])).ends).toEqual(due);
+    expect(on(live, T0 + 11 * MIN, undefined, { ...f, flow: { ...f.flow!, steps: [{ id: 'c', kind: 'ask', on: 'review', next: { to: 0 } }] } }).ends).toEqual([]);
+    expect(on(live, T0 + 11 * MIN, undefined, { ...f, state: 'stopped' }).ends).toEqual([]);
+  });
+  it('keeps owner stops silent and reports the mixed refusal once even after a reorder', () => {
+    const f = flow(24, { flow: { name: 'bugs', steps: [], slots: [], atOnce: 2 } });
+    const first = paused({ pausedWhy: 'stopped' });
+    const other = { ...first, id: 'p/t-2' };
+    expect(on([first, other], undefined, undefined, f).ends).toEqual([]);
+    const mix = [first, { ...other, flowRun: paused().flowRun }];
+    const alerts = on(mix, undefined, undefined, f).ends;
+    expect(alerts).toMatchObject([{ tasks: 2, pausedTasks: [{ id: 'p/t-1' }, { id: 'p/t-2' }] }]);
+    expect(on(mix.reverse(), undefined, new Set([alerts[0]!.key]), f).ends).toEqual([]);
+  });
+  it('uses the same default as agora_core::flow_run::Budget::resolve for zero tasks', () => {
+    const engine = readFileSync('../../crates/agora-core/src/flow_run.rs', 'utf8');
+    const tasks = Number(/pub const DEFAULT_TASKS: u32 = (\d+);/.exec(engine)?.[1]);
+    expect(tasks).toBe(DEFAULT_LIMITS.tasks);
+    const f = flow(24, { flow: { name: 'bugs', steps: [], slots: [], atOnce: 5 }, limits: { ...DEFAULT_LIMITS, tasks: 0 } });
+    expect(on([paused()], undefined, undefined, { ...f, used: { tasks: tasks - 1 } }).ends).toEqual([]);
+    expect(on([paused()], undefined, undefined, { ...f, used: { tasks } }).ends).toHaveLength(1);
+  });
   it('is told once, with its task and why, and without a sound', () => {
     const [e] = on([paused()]).ends;
     expect(e).toMatchObject({ over: false, sinceMs: 0, paused: { task: 'Fix the bill', why: 'refused' } });

@@ -1761,7 +1761,7 @@ export function App() {
   }), [giveNoticeList, api, signHere, owner, link, grants.ask]);
   // What needs the person (the one list the console, the panel and the phone bar show), for the attention layer's card, banner and notice.
   // t-15686: the owner's flows that end soon or have ended come last: nothing is answered on them.
-  const flowEndList = useFlowEnds(flowSource, boardList);
+  const flowEndList = useFlowEnds(flowSource, boardList, boardEditing);
   const [flowAsked, setFlowAsked] = useState<FlowEndsUi['asked']>();
   const flowEndsUi = useMemo<FlowEndsUi>(() => ({ ends: flowEndList, asked: flowAsked, onLanded: () => setFlowAsked(undefined), onOpen: (end) => {
     const { projectId } = end;

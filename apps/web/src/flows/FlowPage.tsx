@@ -2,6 +2,9 @@
 // limits and Stop, its steps with how many tasks are at each, the tasks in it, who does each part and which machines take part; or, with
 // none, what a flow does and who sets one up.
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { BoardReview } from '../components/BoardReview';
+import { BoardEditContext } from '../components/boardContexts';
+import { waitsForReview } from '../net/boardEdit';
 import { FlowEnds } from '../components/FlowEndCard';
 import { Icon } from '../components/Icon';
 import { machineFlowPermissionLabel } from '../components/MachineFlow';
@@ -14,8 +17,8 @@ import { visibleText } from '../net/untrustedText';
 import { machinesHash } from '../net/paletteExtras';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { useMinute } from '../net/minute';
-import { pausedAt, pauseExplanation, planLimitSentence, slotWord, type FlowBinding } from './flow';
-import { FlowRunLine, FlowStatePill, StopFlowButton, flowAtLimit, flowEndLine, flowFactParts, flowInForce, FlowTold, planFacts, planWaits, tasksTaken, untrustedLine } from './FlowBoard';
+import { inHand, handStatus, pausedAt, pauseExplanation, planLimitSentence, slotWord, type FlowBinding } from './flow';
+import { FlowRunLine, FlowStatePill, StopFlowButton, StopTaskFlow, flowAtLimit, flowEndLine, flowFactParts, flowInForce, FlowTold, planFacts, planWaits, tasksTaken, untrustedLine } from './FlowBoard';
 import { FlowSteps } from './FlowSteps';
 import { SetupFlowButton } from './SetupFlowButton';
 import { flowKey, useProjectFlow, type ProjectFlow } from './flowSource';
@@ -24,7 +27,7 @@ import './flows.css';
 
 /** The tasks of the board in a run of this flow version, not ended. */
 export function tasksInFlow(board: BoardModel, flow: ProjectFlow): BoardTaskModel[] {
-  return board.tasks.filter((task) => task.flowRun?.sha === flow.sha && task.flowRun.state !== 'ended');
+  return inHand(board.tasks, flow);
 }
 
 /** One limit and how much of it is used; `full` (a running flow at this limit, t-6579) takes the warning tone and says so. */
@@ -62,7 +65,7 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
       const checks = f.used?.checksThisHour;
       return <li key={f.sha} className="flow-row flow-list__row" data-flow-list-row={f.sha} data-chosen={f.sha === chosen ? '' : undefined}>
         <button type="button" className="flow-list__choose grid min-w-0 flex-1 text-start" aria-pressed={f.sha === chosen} onClick={() => onChoose(f.sha)}>
-          <span className={`flex min-w-0 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere' : 'truncate'}>{f.name}</b><FlowTold flow={f} among={flows} /><FlowStatePill state={f.state} paused={!!pausedAt(board.tasks, f)} still={source.standsStill?.(f)} /></span>
+          <span className={`flex min-w-0 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere' : 'truncate'}>{f.name}</b><FlowTold flow={f} among={flows} /><FlowStatePill state={f.state} paused={!!pausedAt(board.tasks, f, now)} still={source.standsStill?.(f)} /></span>
           <span className="min-w-0 text-caption text-muted" title={facts.join(' · ')}>
             <span className="flow-list__facts block truncate">{facts.join(' · ')}</span>
             {/* A touch window cannot rely on the title. Give the hourly limit the first of two lines. */}
@@ -84,6 +87,8 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
 /** The Flow page. On a phone (`phone`; docs/ux/flows.md "Phone") Stop
  *  takes the whole width. */
 export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; phone?: boolean; onOpenBoard?: () => void }) {
+  const editing = useContext(BoardEditContext);
+  const api = board.writer ? editing?.machine?.(board.writer.id) : editing;
   const content = useRef<HTMLDivElement>(null);
   const fallbackFocus = () => content.current;
   const key = flowKey(board);
@@ -127,6 +132,9 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   }
   const now = clock;
   const tasks = tasksInFlow(board, flow);
+  const max = flow.flow?.atOnce ?? 1;
+  const many = max > 1;
+  const { paused, waiting } = many && flow.flow ? handStatus(tasks, flow.flow) : { paused: 0, waiting: 0 };
   const takes = new Map(flow.flow?.steps.flatMap((step) => step.kind === 'take' && step.column === 'todo' ? [[step.label?.trim().toLowerCase(), step] as const] : []) ?? []);
   const emptyTakes = flow.state === 'enabled' ? [...takes.values()].flatMap((step) => {
     const count = source.backlogTasks?.(key, step.label);
@@ -135,7 +143,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   const here = new Map<string, number>();
   for (const task of tasks) if (task.flowRun) here.set(task.flowRun.stepId, (here.get(task.flowRun.stepId) ?? 0) + 1);
   const full = flowAtLimit(flow, tasksTaken(board.tasks, flow));
-  const still = pausedAt(board.tasks, flow);
+  const still = pausedAt(board.tasks, flow, now);
   const distrust = untrustedLine(source, flow);
   const stillWhy = still && pauseExplanation(still.flowRun);
   return (
@@ -158,7 +166,18 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
           </>}
           {flow.state !== 'enabled' && `${flow.known ? ' ' : ''}${flowEndLine(flow, now)}`}
         </p>
-        {still && <p className="m-0 wrap-anywhere text-sm" data-flow-still="">{[t('flow-line-task-paused', { title: visibleText(still.title) }), stillWhy, owner ? t('flow-paused-next') : undefined].filter(Boolean).join(' ')}</p>}
+        {many && <div className="flow-hand" data-flow-hand="">
+          <div className="flex flex-wrap items-center gap-2">
+            <b className="text-sm">{t('flow-hand-count', { count: tasks.length, max })}</b>
+            <span className="flow-hand__slots" aria-hidden="true">{Array.from({ length: max }, (_, i) =>
+              <span key={i} data-used={i >= tasks.length ? undefined : i < waiting ? 'person' : i < waiting + paused ? 'paused' : 'active'} />)}</span>
+          </div>
+          {(waiting > 0 || paused > 0) && <div className="flex flex-wrap gap-x-4 gap-y-1 text-caption">
+            {waiting > 0 && <span className="flow-hand__waiting"><Icon name="person" className="size-4" />{t('flow-hand-you', { count: waiting })}</span>}
+            {paused > 0 && <span><Icon name="stopCircle" className="size-4" />{paused === tasks.length ? t(paused === 1 ? 'flow-hand-one' : 'flow-hand-all') : t('flow-hand-paused', { count: paused })}</span>}
+          </div>}
+        </div>}
+        {still && !many && <p className="m-0 wrap-anywhere text-sm" data-flow-still="">{[t('flow-line-task-paused', { title: visibleText(still.title) }), stillWhy, owner ? t('flow-paused-next') : undefined].filter(Boolean).join(' ')}</p>}
         {distrust && <Callout tone="info" icon="lock" title={distrust}>
           <p className="m-0" data-flow-untrusted="">{t('flow-untrusted-next')}</p>
           <a className="kit-btn kit-btn--sm mt-2 w-fit" href="#/device">{t('device-link')}</a>
@@ -177,18 +196,28 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
         </div>}
         {phone && <StopFlowButton source={source} flow={flow} fallbackFocus={fallbackFocus} size="md" wide />}
       </section>
-      <div className="flow-page-grid">
+      <div className="flow-page-grid" data-many={many || undefined}>
         <Panel title={t('flow-steps-title')}>{flow.flow ? <FlowSteps flow={flow.flow} bindings={flow.bindings} here={here} /> : <p className="m-0 text-caption text-muted">{t(flow.known ? 'flow-steps-unknown' : 'flow-steps-unread')}</p>}</Panel>
         <div className="grid content-start gap-3">
           <Panel title={t('flow-tasks-title')}>
             {tasks.length === 0 ? <p className="m-0 text-caption text-muted">{t('flow-tasks-none')}</p> : <ul className="m-0 grid list-none p-0">
               {tasks.map((task) => {
-                const why = phone && task.flowRun && pauseExplanation(task.flowRun);
+                const why = (phone || many) && task.flowRun && pauseExplanation(task.flowRun);
+                const line = task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} inReview={task.status === 'review' && !task.review?.reviews} ownerId={task.ownerId} />;
+                const stop = many && <StopTaskFlow flowKey={key} task={task} fallbackFocus={fallbackFocus} />;
                 return <li key={task.id} className="flow-task">
-                  <b className="truncate" dir="auto" title={visibleText(task.title)}>{visibleText(task.title)}</b>
+                  {many ? <div className="flow-hand-title flex flex-wrap items-center gap-2">
+                    <b className="min-w-0 flex-1 basis-44 wrap-anywhere" dir="auto"><span className="text-caption text-muted">{task.taskId && visible(task.taskId) + ' · '}</span>{visibleText(task.title)}</b>
+                    {!phone && stop}
+                  </div> : <b className="truncate" dir="auto" title={visibleText(task.title)}>{visibleText(task.title)}</b>}
                   <span className="flex min-w-0 items-center gap-2 text-caption text-muted">{task.owner && <span className="truncate">{visible(task.owner)}</span>}</span>
-                  {task.flowRun && <FlowRunLine flowKey={key} run={task.flowRun} inReview={task.status === 'review' && !task.review?.reviews} ownerId={task.ownerId} />}
+                  {many && task.taskId && task.review?.state === 'pending' && task.flowRun?.state === 'waiting'
+                    ? <BoardReview key={JSON.stringify([key, task.taskId, String(task.review.reportRevision ?? task.review.revision)])}
+                        projectId={board.projectId} taskId={task.taskId} review={task.review} writer={board.writer?.id} frozen={board.frozen}
+                        waits={waitsForReview(task.fields, api)} flowKey={key} flowRun={task.flowRun} readLabel={line} />
+                    : line}
                   {why && <span className="wrap-anywhere text-caption text-muted" data-flow-pause-reason="">{why}</span>}
+                  {phone && stop && <div className="flow-hand-title">{stop}</div>}
                 </li>;
               })}
             </ul>}
