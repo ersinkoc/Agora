@@ -606,11 +606,13 @@ impl Seen {
             .iter()
             .rev()
             .find(|(k, _)| k == id)
-            .and_then(|(_, v)| *v);
+            .map(|(_, v)| *v);
         Some(match decision {
-            Some(true) => key!("tui-approval-answered-allowed"),
-            Some(false) => key!("tui-approval-answered-denied"),
-            None => key!("tui-approval-answered"),
+            Some(Some(true)) => key!("tui-approval-answered-allowed"),
+            Some(Some(false)) => key!("tui-approval-answered-denied"),
+            Some(None) => key!("tui-approval-answered"),
+            // Another answer may still be on its way. Only this answer's refusal is known.
+            None => key!("tui-approval-not-taken"),
         })
     }
 
@@ -5473,8 +5475,12 @@ mod late_answer_tests {
             seen.late_answer("two/ap-1", &error),
             Some("tui-approval-answered-denied")
         );
-        for id in ["one/ap-2", "three/ap-1", "unknown/ap-1"] {
-            assert_eq!(seen.late_answer(id, &error), Some("tui-approval-answered"));
+        assert_eq!(
+            seen.late_answer("three/ap-1", &error),
+            Some("tui-approval-answered")
+        );
+        for id in ["one/ap-2", "unknown/ap-1"] {
+            assert_eq!(seen.late_answer(id, &error), Some("tui-approval-not-taken"));
         }
         error.code = "approval.signature_invalid".into();
         assert_eq!(seen.late_answer("one/ap-1", &error), None);

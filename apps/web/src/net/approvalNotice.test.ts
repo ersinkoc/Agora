@@ -24,6 +24,13 @@ describe('the notice for an answer nobody confirmed (F518533)', () => {
     expect(noticeOver(n, [{ id: 'n1/p1' }, { id: 'n1/p2' }])).toBe(false);
     expect(noticeOver(n, [{ id: 'n1/p2' }])).toBe(true);
   });
+  it('keeps an adapter timeout notice only while its own request is open', () => {
+    const n = approvalNotice(new CommandError('adapter.no_answer'), false, 'n1/p1');
+    expect(noticeWords(n)).toBe(t('approval-no-answer'));
+    expect(noticeOver(n, [{ id: 'n1/p1' }])).toBe(false);
+    expect(noticeOver(n, [{ id: 'n2/p1' }, { id: 'n1/p2' }])).toBe(true);
+    expect(noticeOver(n, [])).toBe(true);
+  });
   it('leaves an answer that never left this window, and one the machine refused, as they were', () => {
     const unsent = approvalNotice(new CommandError('node.offline'), false, 'n1/p1');
     // t-13602: this window's own link was closed before the answer left: it says so, and that the answer was not taken.
@@ -39,11 +46,14 @@ describe('the notice for an answer that came second (F518660)', () => {
   it('says what became of the request, as its machine said', () => {
     const n = approvalNotice(gone(), false, 'n1/p1');
     expect(n.answered).toEqual({ node: 'n1', id: 'p1' });
+    expect(noticeWords(n)).toBe(t('approval-not-taken'));
     const by = (how: 'allowed' | 'denied' | 'ended') => answeredKey(n, new Map([['n1', new Map([['p1', how]])], ['n2', new Map([['p1', 'denied' as const]])]]));
     expect(by('allowed')).toBe('approval-answered-allowed');
     expect(by('denied')).toBe('approval-answered-denied');
     expect(by('ended')).toBe('approval-answered');
-    expect(answeredKey(n, undefined)).toBe('approval-answered');
+    // A different window may still be waiting for delivery. Only the refusal of our answer is known.
+    expect(answeredKey(n, undefined)).toBe('approval-not-taken');
+    expect(answeredKey(n, new Map([['n2', new Map([['p1', 'allowed' as const]])]]))).toBe('approval-not-taken');
   });
   it('does not say who answered: a second tap after this window\'s own answer whose confirmation was lost gets the same refusal', () => {
     const first = approvalNotice(new CommandError('node.offline', {}, true), false, 'n1/p1');

@@ -104,6 +104,7 @@ tui-device-card =
     It will be trusted where this terminal is trusted: { $machines }
     Press y to approve it with this terminal's key, any other key to cancel.
 tui-device-approved = Approved { $name }. Each machine checks your confirmation before showing the device as trusted.
+tui-approval-not-taken = Your answer was not taken.
 tui-approval-answered-allowed = That request was already answered: it was allowed. This answer changed nothing.
 tui-approval-answered-denied = That request was already answered: it was denied. This answer changed nothing.
 tui-approval-answered = That request was already answered or has ended. This answer changed nothing.

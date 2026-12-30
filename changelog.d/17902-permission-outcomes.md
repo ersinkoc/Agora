@@ -1,0 +1,1 @@
+- If two windows answer a permission request, the second says what happened only once the machine confirms it. A reminder to answer again disappears with the request. Stopping a turn no longer reports a cancellation for an answer that already reached the agent.

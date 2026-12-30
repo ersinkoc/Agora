@@ -14,6 +14,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   take-up makes again (`restore`, `entries.rs` around 404–420), is not made again there, and a conversation with nothing else waiting is not
   read at all. The person then sees no word of that prompt.
 
+- **Check a turn stopped before delivery starts** (t-17902, 2026-12-30). A decision can leave the queue just before a turn stops and enter `flight_begin` just after. Verify whether a timeout can restore that request. The stop tracks calls that have begun.
+
+- **An interrupted permission request can have an unknown outcome** (t-17902, 2026-12-30). If the agent got the answer just before the machine stopped, the saved conversation can still say pending. Restoring it as cancelled says too much. Older windows show an unspecified outcome as pending with a link to the request. Plan a capability and a schema addition for an unknown outcome before changing recovery.
+
 - **Starting an agent in an existing worktree is described but refused** (t-17846, from reading, 2026-12-30). `AgentStart.worktree_id` in `schema/agora/v1/commands.proto` says a nonempty ID reuses a worktree, but `Cmd::AgentStart` in `crates/agora-node/src/control/execute.rs` refuses it with `agent.start.existing_worktree`. Decide whether to implement reuse or correct the published comment; a schema change needs the maintainer's explicit OK.
 
 - **Machines list navigation still needs a performance fix** (t-16340, 2026-12-29, AERO). The unlanded fast-v4 guard restricts row

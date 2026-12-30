@@ -204,14 +204,14 @@ export function approvalFailureKey(code: string | undefined): string {
 export interface Notice { key: string; refusal?: unknown;
   /** t-13602: the name of the machine the answer was for, put in front of the machine's own words. */
   machine?: string;
-  /** F518533: the request whose answer was lost on the way. The list of open requests is the truth about it, so once the request is gone
+  /** F518533: the request whose answer was lost on the way or timed out at the adapter. The list of open requests is the truth about it, so once the request is gone
    *  from there the notice is over (`noticeOver`). */
   request?: string;
-  /** F518660: the machine no longer had this request: it was answered in another window first, or it ended. The words say which
-   *  (`answeredKey`), from what the machine said about it. */
+  /** F518660: the machine could not take this answer. Another answer can still be on its way. Only a recorded outcome
+   *  tells us how the request ended (`answeredKey`). */
   answered?: { node: string; id: string } }
 
-/** Whether the machine refused an answer because it has no such request open (any more). */
+/** The machine had no matching request available to answer at that instant. */
 const isGone = (error: unknown): boolean => {
   const e = error as { code?: string; params?: Record<string, string> } | undefined;
   return e?.code === 'protocol.invalid_message' && e.params?.field === 'approval_id';
@@ -221,16 +221,25 @@ const isGone = (error: unknown): boolean => {
  *  answer counted. */
 export const answeredKey = (notice: Notice, resolved: ReadonlyMap<string, ReadonlyMap<string, 'allowed' | 'denied' | 'ended'>> | undefined): string => {
   const how = notice.answered && resolved?.get(notice.answered.node)?.get(notice.answered.id);
+  if (how === undefined) return 'approval-not-taken';
   return how === 'allowed' ? 'approval-answered-allowed' : how === 'denied' ? 'approval-answered-denied' : 'approval-answered';
 };
 
 /** The notice for a refused answer (`ApprovalResolve`): `timed` as for `remoteStartFailureKey`. */
-export const approvalNotice = (error: unknown, timed: boolean, request?: string, machine?: string): Notice => request !== undefined && answerLost(error as { code?: string; unanswered?: boolean })
-  ? { key: 'approval-unanswered', request }
-  : request !== undefined && isGone(error) ? { key: 'approval-answered', answered: { node: request.slice(0, request.indexOf('/')), id: request.slice(request.indexOf('/') + 1) } }
-  : ({ key: remoteStartFailureKey(refusalCode(error, 'ApprovalResolve'), timed), refusal: error, ...(machine ? { machine } : {}) });
+export function approvalNotice(error: unknown, timed: boolean, request?: string, machine?: string): Notice {
+  if (request !== undefined && answerLost(error as { code?: string; unanswered?: boolean })) return { key: 'approval-unanswered', request };
+  if (request !== undefined && isGone(error)) {
+    const slash = request.indexOf('/');
+    return { key: 'approval-not-taken', answered: { node: request.slice(0, slash), id: request.slice(slash + 1) } };
+  }
+  const key = remoteStartFailureKey(refusalCode(error, 'ApprovalResolve'), timed);
+  const notice: Notice = { key, refusal: error, ...(machine ? { machine } : {}) };
+  // Only the adapter timeout says the request is still open. Retire that advice with the card.
+  if (key === 'approval-no-answer' && request !== undefined) notice.request = request;
+  return notice;
+}
 
-/** Whether what `notice` says is over: nobody could say whether the answer arrived, and the request is no longer open. */
+/** Whether what `notice` says is over: a notice tied to an open request ends when that request leaves the list. */
 export const noticeOver = (notice: Notice | undefined, open: readonly { id: string }[]): boolean =>
   notice?.request !== undefined && !open.some((a) => a.id === notice.request);
 

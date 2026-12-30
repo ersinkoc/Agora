@@ -1461,9 +1461,10 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     return Err(sup_err(e));
                 }
             };
-            let may_watch = approvals.flight_begin(&id);
-            // `gave_up`: this call is followed by its thread; `kept`: the card was put back (None: not, or an answer was recorded).
-            let (mut gave_up, mut kept): (bool, Option<bool>) = (false, None);
+            use crate::approvals::PutBack;
+            let may_watch = approvals.flight_begin(&id, &agent);
+            // A followed call settles its own late reply, even after its turn has stopped.
+            let (mut gave_up, mut kept) = (false, PutBack::Closed);
             let delivered = if may_watch {
                 let late_wait =
                     Duration::from_millis(resolution.request.expires_ms.saturating_sub(now))
@@ -1540,11 +1541,11 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             }
             // A kept card whose agent's run ended during the wait would never be cancelled by that end (it was not in the queue
             // then): it is ended here, unless an answer took it first.
-            if kept == Some(true)
+            let ended = kept == PutBack::Waiting
                 && !run.is_some_and(|run| ctx.sup().runs(&agent, run))
                 && approvals.take_pending(&id)
-                && approvals.flight_ended(&id)
-            {
+                && approvals.flight_ended(&id);
+            if kept == PutBack::Cancel || ended {
                 settle.cancelled();
             }
             Err(sup_err(e))
