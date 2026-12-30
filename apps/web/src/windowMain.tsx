@@ -2,6 +2,7 @@
 // heard the safe-mode key and drawn the theme and the language; a browser with no session signed in on the entry's own screen first.
 import { initThemeSync } from './themes/sync';
 import { initAgentNamesSync } from './net/agentNamesSync';
+import { initAgentLooksSync } from './net/agentLooksSync';
 import { initReadMarksSync } from './net/readMarks';
 import { initFrameColoursSync } from './net/frameColoursSync';
 import { initProjectsSync } from './net/projectsSync';
@@ -38,6 +39,7 @@ function demoOf(session: boolean): Promise<unknown> {
 export function startWindow(): void {
   initThemeSync();
   initAgentNamesSync();
+  initAgentLooksSync();
   initFrameColoursSync();
   initProjectsSync();
   initPresetsSync();

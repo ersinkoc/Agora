@@ -64,7 +64,7 @@ export default function AgentLookDialog({ target, close }: { target: AgentLookTa
           else setSaveIssue(agentLooksWriteIssue() ?? 'unavailable');
         }}>
           <Dialog.Title className="kit-dialog__title">{t('look-choice-title', { name: visible(target.name) })}</Dialog.Title>
-          <Dialog.Description id={`${id}-scope`} className="agent-choice-note">{t('look-choice-local')}</Dialog.Description>
+          <Dialog.Description id={`${id}-scope`} className="agent-choice-note" data-agent-choice-scope="">{t('look-choice-scope')}</Dialog.Description>
           <div className="agent-choice-preview" style={{ '--avatar': target.accent } as CSSProperties}>
             <span className="agent-choice-sizes" aria-hidden>{(['s', 'm', 'l'] as const).map(size => <AgentAvatar key={size} size={size} kind={target.kind} accent={target.accent} choice={draft} />)}</span>
             <span className={!general && mode === 'emoji' ? 'sr-only' : undefined} role="status" aria-live="polite">{label}</span>

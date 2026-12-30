@@ -1,5 +1,5 @@
 look-choice-title = { $name } için karakter seç
-look-choice-local = Yalnızca bu tarayıcıda saklanır.
+look-choice-scope = Bu ajanın size özel görünümü.
 look-choice-character = Karakter
 look-choice-emoji = Emoji
 look-choice-mode = Bu ajanı göster

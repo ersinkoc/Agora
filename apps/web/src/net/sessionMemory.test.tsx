@@ -81,7 +81,7 @@ const STORES: Record<string, string> = {
   'net/accountWords.ts:frozen': 'kept: protects a newer storage format',
   'net/accountWords.ts:version': 'kept: counter',
   'net/agentNames.ts:current': 'kept: synced per hub (agentNamesSync)',
-  'net/agentLooks.ts:current': 'this browser’s preference: closed local appearance IDs, never sent to the hub',
+  'net/agentLooks.ts:current': 'kept: per-person synced appearance IDs (agentLooksSync)',
   'net/agentLooks.ts:writeIssue': 'this tab’s UI state: the last local appearance write error',
   'net/agentNames.ts:version': 'kept: counter',
   'net/approval.ts:deviceGen': 'kept: approvals: left as it is',

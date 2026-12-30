@@ -1,5 +1,5 @@
 look-choice-title = Choose a character for { $name }
-look-choice-local = Kept only in this browser.
+look-choice-scope = Your view of this agent.
 look-choice-character = Character
 look-choice-emoji = Emoji
 look-choice-mode = Show this agent as

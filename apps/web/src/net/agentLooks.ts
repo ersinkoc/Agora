@@ -1,4 +1,4 @@
-// Personal appearance, first step: browser only. No UserSettings request or hub key (ADR-0140's proposed amendment is not built).
+// Personal appearance: a browser cache backed by this person's opaque agent_looks value (ADR-0140 Amendment A).
 // Only closed choice IDs are applied. Unknown safe IDs are retained for a newer window; newer cache formats are not overwritten.
 import { useSyncExternalStore } from 'react';
 import { isAgentChoice, type AgentChoice } from '../characters/choiceIds';
@@ -13,8 +13,9 @@ export interface LookEntry { id: string; at: number; [key: string]: unknown }
 interface Cache { looks: Map<string, LookEntry>; extra: Record<string, unknown>; issue?: LookIssue }
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const safeId = (id: unknown): id is string => typeof id === 'string' && (id === '' || /^(character|emoji):[a-z][a-z0-9-]{0,40}$/.test(id));
-const trim = (items: Map<string, LookEntry>) => items.size <= MAX_AGENT_LOOKS ? items
+export const trimAgentLooks = (items: Map<string, LookEntry>) => items.size <= MAX_AGENT_LOOKS ? items
   : new Map([...items].sort((a, b) => b[1].at - a[1].at || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).slice(0, MAX_AGENT_LOOKS));
+const trim = trimAgentLooks;
 
 export function readAgentLooks(raw: unknown): Cache {
   const empty: Cache = { looks: new Map(), extra: {} };
@@ -34,7 +35,8 @@ export function readAgentLooks(raw: unknown): Cache {
   return { looks: trim(looks), extra };
 }
 
-const tab = tabList(AGENT_LOOKS_KEY);
+export const agentLooksTab = tabList(AGENT_LOOKS_KEY);
+const tab = agentLooksTab;
 let current: Cache | undefined;
 let writeIssue: LookIssue | undefined;
 const listeners = new Set<() => void>();
@@ -69,7 +71,6 @@ export function setAgentChoice(agent: string, id: AgentChoice | '', kv: KV | und
   if (!agent || agent.length > 321 || (id !== '' && !isAgentChoice(id)) || !Number.isSafeInteger(at) || at < 0) { writeIssue = 'unavailable'; return false; }
   const held = latest(kv);
   if (held.issue) { writeIssue = held.issue; return false; }
-  if (!id && !held.looks.has(agent)) return true;
   const looks = new Map(held.looks); looks.set(agent, { id, at });
   const next = trim(looks);
   if (!next.has(agent)) { writeIssue = 'unavailable'; return false; }
@@ -86,6 +87,21 @@ export function useAgentChoice(agent?: string): AgentChoice | undefined {
   return useSyncExternalStore(agent ? subscribe : noSubscribe, () => agent ? agentChoiceOf(agent) : undefined, () => undefined);
 }
 export const agentLooksSnapshot = () => load().looks as ReadonlyMap<string, LookEntry>;
+/** Sync reads check another tab's bytes, while ordinary avatar renders keep their primitive cached snapshot. */
+export const latestAgentLooks = (kv: KV | undefined = storage()) => latest(kv).looks as ReadonlyMap<string, LookEntry>;
+export const agentLooksReadIssue = readIssue;
+export const subscribeAgentLooks = subscribe;
+/** Applies a settled list; a different person's tag replaces local metadata as well as entries. */
+export function applyAgentLooks(items: ReadonlyMap<string, LookEntry>, kv: KV | undefined = storage(), replacePerson = false): boolean {
+  const held: Cache = replacePerson ? { looks: new Map(), extra: {} } : latest(kv);
+  if (held.issue) { writeIssue = held.issue; return false; }
+  let text: string;
+  try { text = JSON.stringify({ ...held.extra, v: 1, looks: Object.fromEntries(items) }); }
+  catch { writeIssue = 'unavailable'; return false; }
+  const next = readAgentLooks(text);
+  if (next.issue) { writeIssue = next.issue; return false; }
+  current = next; writeIssue = undefined; tab.write(kv, text); emit(); return true;
+}
 /** Test reset; ordinary readers keep a stable primitive snapshot and do not read storage on every render. */
 export function resetAgentLooks(): void { current = undefined; writeIssue = undefined; emit(); }
 if (typeof window !== 'undefined') window.addEventListener('storage', event => { if (event.key === AGENT_LOOKS_KEY || event.key === null) latest(storage()); });

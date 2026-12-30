@@ -1,5 +1,5 @@
 // Keeping one of a person's keyed lists the same on all their devices through the hub's opaque `UserSettings` value (ADR-0113 decision 6):
-// the agent names (ADR-0140, `agentNamesSync.ts`) and the project list (ADR-0157, `projectsSync.ts`). The hub keeps one value per person and
+// the agent names/looks (ADR-0140, `agentNamesSync.ts`, `agentLooksSync.ts`) and the project list (ADR-0157, `projectsSync.ts`). The hub keeps one value per person and
 // key and never reads it; this window writes it and checks every entry in it again on load.
 //
 // Merging, on every read: by entry, the later `at` wins, the hub's on a tie (two devices never write their own over each other's); a time
@@ -20,7 +20,7 @@ export const isObject = (v: unknown): v is Raw => typeof v === 'object' && v !==
 
 /** What a read of the hub's value found: its entries and the fields this window does not know, written back as they were. */
 export interface Remote<E> { items: Map<string, E>; extra?: Raw }
-export type Read<E> = { ok: true; remote: Remote<E> } | { ok: false; newer: true };
+export type Read<E> = { ok: true; remote: Remote<E> } | { ok: false; newer: true } | { ok: false; tooLarge: true };
 
 /** One keyed list: how its value is read, written and merged. All pure. */
 export interface KeyedCodec<E> {
@@ -37,7 +37,15 @@ export interface KeyedCodec<E> {
 
 type KV = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 /** Where the list is kept in this browser (a stand-in in tests). */
-export interface ListStore<E> { snapshot(): ReadonlyMap<string, E>; apply(items: ReadonlyMap<string, E>): void; subscribe(cb: () => void): () => void }
+export interface ListStore<E> {
+  snapshot(): ReadonlyMap<string, E>;
+  apply(items: ReadonlyMap<string, E>): void | boolean;
+  /** A known different person must not inherit previous-person metadata or a protected previous-person cache. */
+  replace?(items: ReadonlyMap<string, E>): void | boolean;
+  /** A protected local format can be tagged/read from the hub, but cannot be merged or overwritten for the same person. */
+  blocked?(): 'newer' | 'too-large' | undefined;
+  subscribe(cb: () => void): () => void;
+}
 export interface SyncEnv<E> {
   store: ListStore<E>;
   kv?: KV;
@@ -79,8 +87,9 @@ export function createKeyedSync<E>(codec: KeyedCodec<E>, env: SyncEnv<E>) {
   const clearTimer = env.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
   const debounceMs = env.debounceMs ?? DEBOUNCE_MS;
   const now = env.now ?? hubNow;
-  const readTag = () => { try { return env.kv?.getItem(codec.tagKey) ?? undefined; } catch { return undefined; } };
-  const writeTag = (tag: string) => { try { env.kv?.setItem(codec.tagKey, tag); } catch { /* holds for this visit */ } };
+  let visitTag: string | undefined;
+  const readTag = () => { try { return env.kv?.getItem(codec.tagKey) ?? visitTag; } catch { return visitTag; } };
+  const writeTag = (tag: string) => { visitTag = tag; try { env.kv?.setItem(codec.tagKey, tag); } catch { /* holds for this visit */ } };
   let foreign = false;
   let mine: string | undefined;
   let paused = false;
@@ -112,10 +121,16 @@ export function createKeyedSync<E>(codec: KeyedCodec<E>, env: SyncEnv<E>) {
     const replace = foreign;
     foreign = false;
     const here = replace ? new Map<string, E>() : env.store.snapshot();
+    // A snapshot can discover a protected or readable cache before that tab's storage event arrives.
+    const blocked = env.store.blocked?.();
+    if (blocked && !replace) { status = blocked; return; }
     const merged = codec.merge(here, remote, now() + CLOCK_SLACK_MS);
-    if (replace || !codec.same(env.store.snapshot(), merged)) {
+    if (replace || !codec.same(here, merged)) {
       applying = true;
-      try { env.store.apply(merged); } finally { applying = false; }
+      try {
+        const applied = replace && env.store.replace ? env.store.replace(merged) : env.store.apply(merged);
+        if (applied === false) { status = env.store.blocked?.() ?? 'error'; return; }
+      } finally { applying = false; }
     }
     const text = JSON.stringify(codec.value(merged, remote.extra));
     if (text === remoteText) { status = 'synced'; return; }
@@ -128,7 +143,7 @@ export function createKeyedSync<E>(codec: KeyedCodec<E>, env: SyncEnv<E>) {
       remoteText = text;
       const again = codec.read(text);
       remote = again.ok ? again.remote : remote;
-      status = 'synced';
+      status = env.store.blocked?.() ?? 'synced';
     } catch (e) {
       if (gen !== attachGen) return;
       const code = codeOf(e);
@@ -151,11 +166,6 @@ export function createKeyedSync<E>(codec: KeyedCodec<E>, env: SyncEnv<E>) {
     if (!active() || !ask || pauseIfClaimed() || gen !== attachGen) return;
     const raw = r?.value;
     const text = raw && ArrayBuffer.isView(raw) ? new TextDecoder().decode(raw) : '';
-    const read = codec.read(text);
-    if (!read.ok) { remote = undefined; status = 'newer'; return; }
-    version = num(r?.version);
-    remoteText = text;
-    remote = read.remote;
     const tag = typeof r?.tag === 'string' && r.tag ? r.tag : 'untagged';
     if (pauseIfClaimed()) return;
     if (mine === undefined) {
@@ -164,12 +174,26 @@ export function createKeyedSync<E>(codec: KeyedCodec<E>, env: SyncEnv<E>) {
       writeTag(tag);
     }
     mine = tag;
+    const read = codec.read(text);
+    if (!read.ok) {
+      if (foreign && env.store.replace) {
+        applying = true;
+        try { env.store.replace(new Map()); } finally { applying = false; }
+        foreign = false;
+      }
+      remote = undefined; status = 'tooLarge' in read ? 'too-large' : 'newer'; return;
+    }
+    version = num(r?.version);
+    remoteText = text;
+    remote = read.remote;
     await push(attempt, gen);
   }
 
   const changed = () => {
     if (applying || !active() || pauseIfClaimed()) return;
     if (timer !== undefined) clearTimer(timer);
+    const blocked = env.store.blocked?.();
+    if (blocked) { timer = undefined; status = blocked; return; }
     timer = setTimer(() => { timer = undefined; void run(() => (remote ? push(0) : pull())); }, debounceMs);
   };
   env.store.subscribe(changed);

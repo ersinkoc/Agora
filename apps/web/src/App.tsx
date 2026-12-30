@@ -166,6 +166,7 @@ import { BOUND_PREVIEW_FEEDBACK } from './net/previewFeedback';
 import { floatingPairsOf } from './app/overlayOrder';
 import { themeSync } from './themes/sync';
 import { agentNamesSync } from './net/agentNamesSync';
+import { agentLooksSync } from './net/agentLooksSync';
 import { readMarksSync } from './net/readMarks';
 import { attachFrameColours, frameColoursSync } from './net/frameColoursSync';
 import { projectsSync } from './net/projectsSync';
@@ -1159,6 +1160,7 @@ export function App() {
   useEffect(() => { themeSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   // ADR-0140: the names the person gave agents, kept the same on their devices the same way.
   useEffect(() => { agentNamesSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
+  useEffect(() => { agentLooksSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   // ADR-0113 (frame colours): the colours chosen for machines and projects, the fifth settings key, on the same terms and under the same
   // switch as the themes (off: nothing is read or written).
   useEffect(() => { attachFrameColours(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
@@ -1171,7 +1173,7 @@ export function App() {
   // t-13484: what the person has read, on the same terms.
   useEffect(() => { readMarksSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   useEffect(() => {
-    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); } };
+    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); void agentLooksSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); } };
     // (A link that drops and comes back reads again too: below.)
     document.addEventListener('visibilitychange', back);
     // What was read (t-13484) also when the window only gains or loses the focus: a desk's window stays in view while the person reads on
@@ -1184,7 +1186,7 @@ export function App() {
   // Only a return: the first time the link is live, the sign-in read above runs.
   const linkWas = useRef<'never' | 'live' | 'down'>('never');
   useEffect(() => {
-    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); void readMarksSync.refresh(); }
+    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void agentLooksSync.refresh(); void frameColoursSync.refresh(); void projectsSync.refresh(); void presetsSync.refresh(); void accountsSync.refresh(); void readMarksSync.refresh(); }
     if (link === 'live') linkWas.current = 'live';
     else if (linkWas.current === 'live') linkWas.current = 'down';
   }, [link, viewed]);

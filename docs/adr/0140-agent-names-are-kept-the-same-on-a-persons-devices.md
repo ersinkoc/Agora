@@ -43,8 +43,7 @@ with a closed set of keys that is `themes` today. The locally kept names already
 ## Amendment A (Accepted 2026-12-29): an agent's own character or emoji
 
 Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305), with its hub key
-and the `settings.proto` comment. Not built yet: the picker keeps its choices in this browser and says so. It changes no accepted name
-format.
+and the `settings.proto` comment. It changes no accepted name format.
 
 1. **A separate `agent_looks` key beside `agent_names`.** Use the existing per-person `UserSettings` route, with ADR-0113's byte limit,
    version, stale-write retry, tag isolation, shared write budget and key-only audit. The hub keeps opaque bytes. Do not put choices
@@ -66,6 +65,8 @@ format.
    The build adds its own person-tag key; reuse the existing keyed-settings sync engine. An older hub that refuses the key or command leaves the choice
    in this browser without a warning. Safe mode does not synchronize it. Choices affect only this person's windows, across the
    list, tabs, conversation, board and Office; they do not change the agent's kind, name, state, colour, terminal or mesh identity.
+   A window reads a change at sign-in, when it becomes visible or gains focus, or when its connection returns. If two devices stay
+   visible and focused without one of those events, the other keeps its last read. There is no continuous polling or change notification.
 5. **The build.** Extend the hub's accepted-key list and its tests, the `settings.proto` key-list comment and
    protocol documentation, and add a new golden write fixture without changing old fixtures. Test simultaneous edits, removals, unknown IDs, newer formats, person changes and older hubs.
    The picker uses the approved UI with two-line long names, space below the emoji grid, keyboard help after keyboard use, and a

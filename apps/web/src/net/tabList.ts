@@ -12,9 +12,9 @@ export function tabList(key: string) {
     return sync?.status() !== 'paused';
   };
   return {
-    watch(owner: TabOwner, refresh: () => void) {
+    watch(owner: TabOwner, refresh?: () => void) {
       sync = owner;
-      window.addEventListener('storage', e => { if (e.key === key) refresh(); });
+      if (refresh) window.addEventListener('storage', e => { if (e.key === key) refresh(); });
     },
     read(kv: Reader | undefined) {
       if (sync?.status() === 'paused') return;
