@@ -1,6 +1,7 @@
 // What an agent without a terminal says, as the node streams it (`chat.subscribe`, ADR-0038). The text was written by a model or
 // a person: it is shown as plain text, never as HTML.
 import { agora } from '../gen/agora.js';
+import type { PictureSource } from './chatPictures';
 import { idHex } from './sentImages';
 
 // ADR-0090: a tool call and a plan are ONE entry that the node sends again, with the same id, each time it changes; the fields below are
@@ -42,6 +43,8 @@ export interface ChatSource {
   /** ADR-0089 decision 4 (M3.3): the entries older than `beforeId` from the node's transcript, oldest first, and whether older ones
    *  remain. Absent where nothing older can be asked for (a demo, a gallery). */
   older?(beforeId: number): Promise<{ lines: ChatLine[]; more: boolean }>;
+  /** ADR-0199 Amendment C: the pictures its entries name; asked of a machine that offers `chat.image_read.v1` only. */
+  pictures?: PictureSource;
 }
 
 /** Whether an entry is the first a conversation can hold, so nothing older can be asked for: a chat agent's ids start at 1, and a

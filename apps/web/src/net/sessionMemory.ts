@@ -17,6 +17,7 @@ import { forgetGiveSupport, giveAsk } from './give';
 import { resetHandOns } from './handingOn';
 import { resetInstalls } from './installing';
 import { lastReplyAsk } from './lastReply';
+import { forgetPictures } from './chatPictures';
 import { forgetSent } from './sentImages';
 import { forgetSkipCapable } from './skipApproval';
 import { forgetRoleStarts } from './teamStart';
@@ -47,6 +48,7 @@ export const SESSION_RESETS: readonly { reset: () => void; late: boolean }[] = [
   // F518909: their machines' account labels, the thumbnails of the images they sent, the agents they started for a role.
   { reset: forgetSeenAccounts, late: true },
   { reset: forgetSent, late: true },
+  { reset: forgetPictures, late: true },
   { reset: forgetRoleStarts, late: true },
   { reset: clearInstructions, late: true },
 ];

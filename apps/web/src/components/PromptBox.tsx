@@ -50,6 +50,7 @@ import { useLinkHint } from './LinkHint';
 import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote, type DropRefusal } from '../net/desktopDrop';
 import { isolated } from './pairChoice';
 import { ComposerImagesContext } from '../terminal/paneImages';
+import { PictureSourceContext } from './ChatImages';
 import { COMPOSER_MAX_IMAGES, composerNoteWords, useComposerImages, type ComposerImage } from './composerImages';
 import { ComposerImageRow } from './ComposerImageRow';
 import { onFontsLoaded } from '../design/fontsLoaded';
@@ -987,6 +988,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
 
   const olderNow = held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && !machineAway ? { state: past, load: loadOlder } : undefined;
 
+  // ADR-0199 Amendment C: always mounted, so that a machine that begins or ends offering its pictures costs no draft and no focus.
+  const kept = agent.chatPictures ? source?.pictures : undefined;
+  const picturesAway = machineAway || !!stale;
+  const pictures = useMemo(() => kept && { ...kept, away: picturesAway }, [kept, picturesAway]);
+
   const tools = (
         <div className="ms-auto flex items-center gap-1.5">
           {header === undefined && usage && <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />}
@@ -996,6 +1002,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         </div>
   );
   return (
+    <PictureSourceContext.Provider value={pictures}>
     <div ref={pane} data-chat-pane="" className="flex h-full min-h-0 flex-col bg-surface-0">
       {/* Keyed by the agent: another agent on screen gets a fresh bar, so nothing left open carries over; usage updates keep it. */}
       {bar ? header !== undefined ? header.slot && createPortal(tools, header.slot) : <div className="@container flex flex-none flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-1.5" data-chat-header>
@@ -1206,5 +1213,6 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       </form>
       </div>
     </div>
+    </PictureSourceContext.Provider>
   );
 }

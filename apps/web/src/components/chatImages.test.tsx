@@ -6,7 +6,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { setLanguage } from '../i18n';
 import { addPicture, forgetSent, idHex, rememberSent } from '../net/sentImages';
 import type { ChatImageLine } from '../net/chat';
-import { SentImages } from './ChatImages';
+import { forgetPictures } from '../net/chatPictures';
+import { PictureSourceContext, SentImages } from './ChatImages';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -14,7 +15,7 @@ let host: HTMLElement;
 let root: Root;
 // Loaded here first, so a busy run's slow import never outlasts a test's wait.
 beforeAll(async () => { await import('./ImageView'); });
-beforeEach(() => { setLanguage('en'); forgetSent(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+beforeEach(() => { setLanguage('en'); forgetSent(); forgetPictures(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 
 const id = (n: number) => Uint8Array.from({ length: 16 }, () => n);
@@ -103,6 +104,30 @@ describe('the pictures of a sent message', () => {
     await press(opens()[0]!);
     expect(view()?.querySelector('img')?.getAttribute('src')).toBe(small(1));
     expect(view()!.querySelector('[data-image-save]')).toBeNull();
+  });
+
+  it('kept on the machine of the agent come once they are in view, and the others wait for a press or say why they are missing', async () => {
+    let see = (_: boolean) => {};
+    vi.stubGlobal('IntersectionObserver', class { constructor(cb: (e: { isIntersecting: boolean }[]) => void) { see = (on) => cb([{ isIntersecting: on }]); } observe() {} disconnect() {} });
+    vi.stubGlobal('createImageBitmap', undefined);
+    const asked: number[] = [];
+    const read = async (attachmentId: Uint8Array) => { asked.push(attachmentId[0]!); throw Object.assign(new Error('x'), { code: attachmentId[0] === 1 ? 'attach.unknown' : 'node.offline' }); };
+    const big = { ...line(3), size: 3 * 1024 * 1024 };
+    const draw = () => act(() => root.render(<PictureSourceContext.Provider value={{ key: 'n/a', read }}><SentImages images={[line(1), line(2), big]} /></PictureSourceContext.Provider>));
+    draw();
+    expect(asked).toEqual([]);
+    // Each has its box before it comes.
+    expect(host.querySelectorAll('[data-chat-image-read]')).toHaveLength(3);
+    const buttons = () => opens().map((b) => b.getAttribute('aria-label'));
+    expect(buttons()).toEqual(['Show PNG image, 3.0 MB']);
+    act(() => see(true));
+    await settle();
+    expect(asked).toEqual([1, 2]);
+    expect(host.querySelector('[data-chat-image-state="gone"] [role=img]')?.getAttribute('aria-label')).toBe('PNG image, 240 KB. This image is no longer kept.');
+    expect(buttons()).toEqual(['The image could not be loaded. Show PNG image, 240 KB', 'Show PNG image, 3.0 MB']);
+    await press(opens()[1]!);
+    expect(asked).toEqual([1, 2, 3]);
+    vi.unstubAllGlobals();
   });
 
   it('closes when the session ends under it', async () => {

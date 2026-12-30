@@ -99,9 +99,14 @@
 /* ADR-0199 Amendment B: images with no words under them end the bubble, so no gap is left for words. */
 .chat-images:last-child { margin-bottom: 0; }
 .chat-images__item { flex: none; inline-size: 3.5rem; block-size: 3.5rem; }
-.chat-images__item[data-chat-image="picture"] { inline-size: 7.5rem; block-size: 7.5rem; max-inline-size: 100%; }
-.chat-images[data-single] > [data-chat-image="picture"] { inline-size: auto; block-size: auto; }
+/* One read from the agent's machine has its box from the start, so that nothing moves when it comes. */
+.chat-images__item[data-chat-image="picture"], .chat-images__item[data-chat-image-read] { inline-size: 7.5rem; block-size: 7.5rem; max-inline-size: 100%; }
+/* Alone, on a window with the room: a screenshot can be told from another. */
+@media (min-width: 700px) { .chat-images[data-single] > [data-chat-image-read] { inline-size: 15rem; block-size: 10rem; } }
+.chat-images[data-single] > [data-chat-image="picture"]:not([data-chat-image-read]) { inline-size: auto; block-size: auto; }
 .chat-images__open { display: block; inline-size: 100%; block-size: 100%; padding: 0; overflow: hidden; cursor: zoom-in; border: 1px solid var(--person-entries-line, var(--line-accent)); border-radius: var(--radius-s); background: var(--surface-2); }
+.chat-images__open[data-show] { cursor: pointer; }
+.chat-images__open[aria-disabled] { cursor: default; }
 .chat-images__open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .chat-images__picture { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
 /* One picture: its own shape, from the component. A tiny one still gives a finger something to press; a very long one is whole, with room beside it. */
@@ -120,6 +125,8 @@
 .chat-images__thumb { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; border: 1px solid var(--person-entries-line, var(--line-accent)); border-radius: var(--radius-s); background: var(--surface-2); }
 .chat-images__tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); inline-size: 100%; block-size: 100%;
   border: 1px solid var(--person-entries-line, var(--line-accent)); border-radius: var(--radius-s); background: var(--surface-1); color: var(--text-muted); font-size: var(--text-12); }
+.chat-images__open > .chat-images__tile { border: 0; border-radius: 0; }
+.chat-images__note { max-inline-size: 100%; padding-inline: var(--space-1); overflow-wrap: anywhere; text-align: center; line-height: 1.3; }
 .composer-images__remove { position: absolute; inset-block-start: -0.375rem; inset-inline-end: -0.375rem; display: grid; place-items: center; inline-size: 1.25rem; block-size: 1.25rem;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); color: var(--text); box-shadow: var(--shadow); }
 .composer-images__remove:hover { background: var(--surface-2); }

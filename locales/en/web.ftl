@@ -3658,6 +3658,11 @@ chat-image = { $kind } image, { $size }
 chat-image-type = { $kind } image
 # $what: "PNG image, 240 KB"
 chat-image-open = Open { $what }
+# ADR-0199 Amendment C: a picture this window did not send, read from the agent's machine. $what: "PNG image, 3 MB"; $size: "2.6 MB"
+chat-image-show = Show { $what }
+chat-image-show-size = Show, { $size }
+chat-image-gone = This image is no longer kept.
+chat-image-failed = The image could not be loaded.
 chat-image-save = Save image
 chat-image-close = Close
 chat-image-previous = Previous image

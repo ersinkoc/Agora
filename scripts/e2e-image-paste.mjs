@@ -19,7 +19,7 @@
 //       is pasted; the file on the node holds no GPS, no comment and no camera data, keeps the orientation, and its scan byte for byte.
 //   I12 (ADR-0199 Amendment A, t-16000) the sent message's bubble names its images: this window's picture, or a tile with the size; a
 //       press opens the picture large, Escape closes it and the keyboard is back on it; after a
-//       reload, tiles only (the window keeps no picture).
+//       reload the pictures come from the agent's machine (Amendment C), and one that cannot be drawn says so.
 //   I13 (ADR-0199 Amendment B) on a node that offers chat.images_only.v1, an image alone is a message: Send goes with no words, the fake
 //       ACP agent gets the image block and no text block ("images-only:1"), and the bubble is the image only: no line of words, no Copy.
 //   I14 (local Linux, t-12335) a WrongStack-shaped prompt: a kind with the shipped wrongstack.toml's own `[paste]`, its submitted line read
@@ -486,11 +486,18 @@ try {
       await page.screenshot({ path: join(shots, `image-paste-e2e-bubble-${theme}.png`) });
     }
   }
-  // Another window (here: this one after a reload) never had the pictures: both messages show tiles, from what the node named.
+  // Another window (here: this one after a reload) never had the pictures: it reads them from the agent's machine (ADR-0199 Amendment C).
+  // The GIF's bytes draw no picture, so its box says so and offers to try again.
   await page.reload();
-  const tilesBack = await page.locator('[role=log] [data-chat-image]').nth(1).waitFor({ timeout: 15000 }).then(() => true, () => false);
+  const pictureBack = await page.locator('[role=log] [data-chat-image="picture"] img').first().waitFor({ timeout: 20000 }).then(() => true, () => false);
+  const undrawn = await page.locator('[role=log] [data-chat-image-state="failed"] button[data-show]').first().waitFor({ timeout: 10000 }).then(() => true, () => false);
   const kinds = await page.locator('[role=log] [data-chat-image]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chat-image')));
-  check(tilesBack && kinds.length === 2 && kinds.every((k) => k === 'tile'), `I12 after a reload both bubbles show tiles: the window keeps no picture (${kinds.join(',')})`);
+  check(pictureBack && undrawn && kinds.join() === 'tile,picture', `I12 after a reload the picture is read from the machine, and one that cannot be drawn says so (${kinds.join(',')})`);
+  await page.locator('[role=log] [data-chat-image="picture"] button').first().click();
+  const largeAgain = await large.waitFor({ timeout: 10000 }).then(() => true, () => false);
+  check(largeAgain && (await page.locator('[data-image-view] [data-image-save]').count()) === 1, 'I12 and it opens large, with Save image');
+  await page.keyboard.press('Escape');
+  await large.waitFor({ state: 'detached', timeout: 10000 }).catch(() => {});
   // I13 (ADR-0199 Amendment B): an image alone, with no words, on a node that takes one.
   const aloneChooser = await pickImages();
   await aloneChooser.setFiles({ name: 'alone.gif', mimeType: 'image/gif', buffer: GIF });

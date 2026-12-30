@@ -188,21 +188,28 @@ a Shell, a closed agent and a viewer's window get no button. A window never sets
   text entry (`chatLine` in `net/chat.ts`).
 - **The picture:** only the window that sent the message has it, remembered by upload id when the image is uploaded (`net/sentImages.ts`,
   memory only, the last 60). It is drawn beside the sending (`net/viewImage.ts`), so it never holds up the message; until then the composer's
-  thumbnail stands there. Its name is the file's (the title) and its words say the type and size ("PNG image, 240 KB"). Nothing is ever
-  fetched by id: an id names nothing that can be read.
+  thumbnail stands there. Its name is the file's (the title) and its words say the type and size ("PNG image, 240 KB").
 - **Large (t-16000):** a press on a picture opens it over the window (`components/ImageView.tsx`), as large as fits. Escape, Close and a press
   beside it close it, and the keyboard is back on the picture. The arrow keys and two buttons go through the pictures of the same message
   ("2 of 3"). **Save image** saves the copy the window holds: the image as it was sent up to 1 MiB, a larger one drawn again smaller, a
   moving GIF over that as one still picture. The window holds at most 24 MiB of these; past it the oldest open as their small copy, with
   nothing to save.
-- **Elsewhere** (another window, a phone, a reload, an image the browser could not draw): a 56 px tile, an image icon and the
+- **Elsewhere** (another window, a phone, a reload; ADR-0199 Amendment C): where the agent's machine offers `chat.image_read.v1`, a picture
+  in view is read from it by itself, one at a time (`net/chatPictures.ts`), and opens large as above. One over 512 KB is a tile that a press
+  loads ("Show, 3.0 MB" in it, "Show PNG image, 3.0 MB" as its name). Each has its box from the start, so one that comes late moves nothing
+  the person reads: a 120 px square, and 240 by 160 px for one alone in its message in a window of 700 px and more, where it is shown whole.
+  One that did not come says "The image could not be loaded." and a press asks again. One past its keeping (30 days, 64 MB an agent, 512 MB a
+  machine, or the agent left the list) says "This image is no longer kept." While the machine is away nothing is asked for and
+  the press says "Machine away", what was drawn stays, and the rest comes once it is back. The button keeps the keyboard from the press on. A picture whose size is not the one the conversation said is not read
+  further. The window holds the last 60 in memory, at most 24 MiB of large copies, and forgets them with the session.
+- **A machine that keeps none, or an image the browser could not draw:** a 56 px tile, an image icon and the
   size, its name "PNG image, 240 KB"; it does not open. The list is named "2 images sent with this message".
 - **Copy** copies the words only.
 - **Images with no words (ADR-0199 Amendment B, built):** for an agent whose machine offers `chat.images_only.v1` (and `agent.attach.v1`),
   Send goes with an image alone and the "Add a message" line is not shown; spaces alone are no words, so the message goes with empty text.
   Such a bubble is its images only: no empty line under them, no Copy, waiting or not (`UserText`). For any other agent Send still waits
   for words, as before. The terminal client says "You: 2 images (PNG · 240 KB, JPEG · 1.1 MB)" (`tui-chat-images`).
-- **Tests:** `net/chat.test.ts`, `net/sentImages.test.ts`, `net/viewImage.test.ts`, `components/chatImages.test.tsx`, `components/chatLog.test.tsx`,
+- **Tests:** `net/chat.test.ts`, `net/sentImages.test.ts`, `net/viewImage.test.ts`, `net/chatPictures.test.ts`, `components/chatImages.test.tsx`, `components/chatLog.test.tsx`,
   `components/composerImages.test.tsx`; e2e `scripts/e2e-image-paste.mjs` I12 (a GIF tile, a PNG picture and its large view, tiles only after a reload) and I13 (an image alone, Amendment B).
 - **Drawn again:** the composer's unsent words and waiting images stay, per agent, for the window's connection when it is drawn again:
   the window crossing the phone width, or another agent opened and this one again (t-11898). Another agent's composer starts empty.

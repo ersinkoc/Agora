@@ -33,6 +33,9 @@ export type ResumePermissionReason = 'policy_forbids' | 'restore_disabled' | 'op
 
 export interface AgentTileModel {
   chatEarlierHistory?: boolean;
+  /** ADR-0199 Amendment C: its machine keeps the conversation's pictures for the windows that may read it; also while it is away, so that
+   *  what was drawn stays as it is. */
+  chatPictures?: boolean;
   id: string;
   name: string; // generated short name, e.g. "claude · amber"
   autoName?: string; // the generated name, when the person gave the agent one of their own (net/agentNames.ts)

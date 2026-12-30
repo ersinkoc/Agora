@@ -771,6 +771,10 @@ export function connectLive(o: LiveOptions): Live {
       },
     }),
     chat: (node, agentId) => ({
+      pictures: {
+        key: `${node}/${agentId}`,
+        read: async (attachmentId, index) => (await request(STREAM_COMMANDS, node, { agentImageRead: { agentId, attachmentId, index } })).agentImageRead ?? {},
+      },
       async earlier(beforeId, archiveVersion) {
         const ok = await request(STREAM_COMMANDS, node, { chatEarlierHistory: { agentId, beforeEntryId: beforeId, limit: 100, archiveVersion } });
         const page = ok.chatHistory;

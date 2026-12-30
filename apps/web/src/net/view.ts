@@ -1,6 +1,7 @@
 // The client's copy of the hub's view (crates/agora-hub/src/projection.rs): built from a Snapshot, then advanced by
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
+import { CHAT_IMAGE_READ_CAPABILITY } from './chatPictures';
 import { AGENTS_PAUSE_CAPABILITY, pauseOf, withPause, type PauseEnd, type PauseV } from './agentsPause';
 import { agentSurface, type Surface } from './agentSurface';
 import type { PastMessage } from './everyone';
@@ -1913,6 +1914,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
         chatSession: !!(a.session?.modes.length || a.session?.models.length), kindRuns: kindRuns?.(a.nodeId, a.kind), kind: a.kind }),
         !a.running && !v.withTerminal.has(id)),
       ...(node?.online && node.capabilities?.includes('chat.history.earlier.v1') ? { chatEarlierHistory: true } : {}),
+      ...(node?.capabilities?.includes(CHAT_IMAGE_READ_CAPABILITY) ? { chatPictures: true } : {}),
       branch: branch ? visible(branch) : undefined,
       filesChanged: selected?.filesChanged ?? wt?.filesChanged ?? 0,
       changesMark: selected ? selected.changesMark : wt?.changesMark,
