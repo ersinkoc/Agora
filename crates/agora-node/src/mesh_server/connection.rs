@@ -206,6 +206,78 @@ impl Links<'_> {
     }
 }
 
+/// ADR-0169 Amendment K (t-15843): an agent's own `task_complete` or `handoff` of a card of a shared project, as this node keeps a word
+/// of it: (project, task, agent, a report noted before the call went on).
+struct BoardWord {
+    project: String,
+    task: String,
+    agent: String,
+    handoff: bool,
+    noted: bool,
+}
+
+/// The word this node keeps of call `text` of `s`'s agent on `project`, if it is a `task_complete` or `handoff` of a card on a shared
+/// board. A report is noted now, before the call goes on (decision 1), when an ordinary flow kept here binds the agent by its first run.
+fn shared_board_word(
+    text: &str,
+    project: Option<&str>,
+    s: &Session<'_>,
+    links: &Links<'_>,
+) -> Option<BoardWord> {
+    let teams = links.hub_statements.as_ref()?;
+    // Only a project whose flow the hub keeps here: [`super::hub_team::HubTeams::note_report`] notes nothing for any other.
+    let project = project?;
+    if !(text.contains("task_complete") || text.contains("handoff")) {
+        return None;
+    }
+    let Ok(agora_protocol::jsonrpc::Message::Request { method, params, .. }) =
+        agora_protocol::jsonrpc::parse_line(text)
+    else {
+        return None;
+    };
+    let handoff = match (method.as_str(), params["name"].as_str()) {
+        ("tools/call", Some("task_complete")) => false,
+        ("tools/call", Some("handoff")) => true,
+        _ => return None,
+    };
+    let task = params["arguments"]["task_id"].as_str()?.to_owned();
+    let agent = s.conn.agent();
+    let noted = !handoff
+        && links
+            .identities
+            .as_ref()
+            .and_then(|ids| ids.identity(agent))
+            .is_some_and(|id| {
+                teams.note_report_run(project, &task, agent.as_str(), id.first_run.as_bytes())
+            });
+    Some(BoardWord {
+        project: project.to_owned(),
+        task,
+        agent: agent.as_str().to_owned(),
+        handoff,
+        noted,
+    })
+}
+
+/// What the board's answer makes of `word`: a report's note goes when the board refused it or the node's own broker has the project
+/// (decision 1; with no answer it stays: the agent did say it), and a handoff the board took ends this node's records of that card for
+/// that agent (decision 5).
+fn settle_board_word(word: Option<&BoardWord>, seen: BoardAnswer, links: &Links<'_>) {
+    let (Some(word), Some(teams)) = (word, links.hub_statements.as_ref()) else {
+        return;
+    };
+    match (word.handoff, seen) {
+        (true, BoardAnswer::Answered { refused: false }) => {
+            teams.forget_handed_on(&word.project, &word.task, &word.agent);
+        }
+        (false, BoardAnswer::Answered { refused: false } | BoardAnswer::NoAnswer) if word.noted => {
+            teams.report_stands(&word.project, &word.task, &word.agent);
+        }
+        (false, _) if word.noted => teams.forget_report(&word.project, &word.task, &word.agent),
+        _ => {}
+    }
+}
+
 /// The task a `task_complete`, `task_release` or `handoff` call names (ADR-0147 Amendment C point 2).
 fn task_end_call(text: &str) -> Option<String> {
     // Most calls name none of the three: they are not parsed again.
@@ -1115,7 +1187,10 @@ fn route_inner(
     // A shared project's tasks, leases and handoffs are decided on the hub's board (ADR-0039).
     let began = Instant::now();
     let mut pause = Duration::from_millis(50);
-    while let Some(msg) = board_reply_with_team(
+    // ADR-0169 Amendment K (t-15843): this node's own record of what its agent says of a card on a shared board.
+    let board_word = shared_board_word(text, project.as_deref(), s, links);
+    let seen = std::cell::Cell::new(BoardAnswer::NotAsked);
+    while let Some(msg) = board_reply_seen(
         &s.conn,
         text,
         mesh,
@@ -1123,19 +1198,23 @@ fn route_inner(
         shares,
         links.renewals,
         links.team_hub,
+        Some(&seen),
     ) {
         // t-15731: an agent's first call can reach the hub before the news of its start. The refused call changed nothing there, so it
         // is asked again for a moment, while this very run goes on.
         if s.start_heard || !caller_unknown(&msg, s.conn.agent()) {
             s.start_heard |= answered_well(&msg);
+            settle_board_word(board_word.as_ref(), seen.get(), links);
             return Step::Reply(msg);
         }
         if began.elapsed() >= START_WAIT || !start_awaited(s, links, pause) {
             s.start_heard = true;
+            settle_board_word(board_word.as_ref(), seen.get(), links);
             return Step::Reply(msg);
         }
         pause *= 2;
     }
+    settle_board_word(board_word.as_ref(), seen.get(), links);
     let sent_at_ms = mono_ms();
     let local_request = (local_durable && s.conn.initialized())
         .then(|| agora_protocol::jsonrpc::parse_line(text).ok())

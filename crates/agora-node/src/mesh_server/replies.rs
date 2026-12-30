@@ -204,8 +204,26 @@ pub(super) fn board_reply(
     board_reply_with_team(conn, line, mesh, remote, shares, renewals, &off)
 }
 
+/// How the hub's board answered a call [`board_reply_seen`] sent it (ADR-0169 Amendment K: a report's note stays only where the board
+/// took it or did not answer).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum BoardAnswer {
+    /// The call was not sent to the hub's board.
+    #[default]
+    NotAsked,
+    /// The board answered for a shared project: `refused` when its answer is a tool error.
+    Answered { refused: bool },
+    /// The hub refused the call itself.
+    Refused,
+    /// The hub said the project is not shared: the node's own broker has it.
+    NotShared,
+    /// No answer came (the link was down, or the wait ran out).
+    NoAnswer,
+}
+
 /// [`board_reply`], with ADR-0155's team tools of a shared project going to the hub's board while `team_hub` says it answers them
-/// (t-3069).
+/// (t-3069). The endpoint asks [`board_reply_seen`], which also says how the board answered.
+#[cfg(test)]
 pub(super) fn board_reply_with_team(
     conn: &McpConnection,
     line: &str,
@@ -215,6 +233,24 @@ pub(super) fn board_reply_with_team(
     renewals: &LeaseRenewals,
     team_hub: &std::sync::atomic::AtomicU8,
 ) -> Option<Message> {
+    board_reply_seen(conn, line, mesh, remote, shares, renewals, team_hub, None)
+}
+
+/// [`board_reply_with_team`], saying in `seen` how the hub's board answered.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn board_reply_seen(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    shares: &Shares,
+    renewals: &LeaseRenewals,
+    team_hub: &std::sync::atomic::AtomicU8,
+    seen: Option<&std::cell::Cell<BoardAnswer>>,
+) -> Option<Message> {
+    if let Some(seen) = seen {
+        seen.set(BoardAnswer::NotAsked);
+    }
     if !conn.initialized() {
         return None;
     }
@@ -415,6 +451,18 @@ pub(super) fn board_reply_with_team(
         }),
     );
     let answer = rx.recv_timeout(BOARD_WAIT);
+    if let Some(seen) = seen {
+        seen.set(match &answer {
+            Ok(Ok(r)) if r.shared && !probe => BoardAnswer::Answered {
+                refused: serde_json::from_str::<Value>(&r.result_json)
+                    .map_or(true, |result| result["isError"] != false),
+            },
+            Ok(Ok(r)) if r.shared => BoardAnswer::NoAnswer,
+            Ok(Ok(_)) => BoardAnswer::NotShared,
+            Ok(Err(BoardError::Hub(_))) => BoardAnswer::Refused,
+            Ok(Err(BoardError::Link(_))) | Err(_) => BoardAnswer::NoAnswer,
+        });
+    }
     // A release the board settled (done, or the lease is gone) forgets the renewal and the id. One it did not decide (no answer, the
     // board busy) is not renewed again (the agent wants it gone; at worst it ends at its TTL), but the id is kept, so the agent's
     // next try still reaches the board's lease. "Not shared" leaves it to the node's own broker.

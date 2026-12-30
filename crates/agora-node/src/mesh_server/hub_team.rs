@@ -93,6 +93,20 @@ pub(crate) struct Kept {
     /// dropped with the flow. At most [`MAX_FLOW_GIVEN`], the oldest forgotten first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flow_given: Vec<FlowGiven>,
+    /// ADR-0169 Amendment K (t-15843): each card an agent of this node reported itself through this node (`task_complete`), while an
+    /// ordinary flow kept here binds that agent. A list of its own, so reports never push a give record out; at most [`MAX_REPORTED`],
+    /// the oldest forgotten first. A node before it drops the list when it reads the file (no field of it means anything else to it),
+    /// and refuses such a check as it always did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reported: Vec<Reported>,
+}
+
+/// ADR-0169 Amendment K: card `task` reported by `agent` of this node, first run `first_run` (hex), itself, through this node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Reported {
+    pub task: String,
+    pub agent: String,
+    pub first_run: String,
 }
 
 /// One member of a kept statement's team, as the statement said it.
@@ -208,6 +222,36 @@ fn has_pins(record: &[u8]) -> bool {
 /// The most gives of one kept flow remembered.
 pub(crate) const MAX_FLOW_GIVEN: usize = 256;
 
+/// ADR-0169 Amendment K decision 6: the most cards a project remembers its agents reported.
+pub(crate) const MAX_REPORTED: usize = 64;
+
+/// Whether an ordinary (not pinned) flow among `records` binds `agent` of `node`, first run `first_run`, to one of its slots, by the
+/// team `members` kept with it; with `flow`, only that flow (its hash) counts (Amendment K decision 2).
+fn ordinary_binds(
+    records: &[(Vec<u8>, v1::FlowStatement)],
+    members: &[KeptMember],
+    flow: Option<&[u8]>,
+    node: &str,
+    agent: &str,
+    first_run: &str,
+) -> bool {
+    records.iter().any(|(record, s)| {
+        !has_pins(record)
+            && flow.is_none_or(|f| s.flow_sha256.as_slice() == f)
+            && s.bindings
+                .iter()
+                .any(|b| bound_to_slot(s, members, &b.slot, node, agent, first_run))
+    })
+}
+
+/// Amendment K decision 6: a project's notes end with the last ordinary flow that binds their agent.
+fn prune_reported(kept: &mut Kept, node: &str) {
+    let records = kept_records(kept);
+    let members = kept.members.clone();
+    kept.reported
+        .retain(|r| ordinary_binds(&records, &members, None, node, &r.agent, &r.first_run));
+}
+
 /// ADR-0169 Amendment D: the most ended flows a project remembers ([`Kept::ended`]), four times the flows in force.
 pub(crate) const MAX_ENDED: usize = agora_core::team::MAX_FLOWS * 4;
 
@@ -289,6 +333,14 @@ fn encode_projects(projects: &BTreeMap<String, Kept>) -> serde_json::Result<Vec<
     })
 }
 
+/// ADR-0169 Amendment K: the reports of one card by one agent that are out to the hub's board.
+struct ReportsOut {
+    /// How many are out.
+    out: u32,
+    /// The note stands without them.
+    stands: bool,
+}
+
 /// The records of gives made since this node started, numbered: the last number, and each card's newest by project and card.
 #[derive(Default)]
 struct Noted {
@@ -306,6 +358,10 @@ pub(crate) struct HubTeams {
     /// Which record of a card's give is its newest ([`Self::note_flow_give`]), by project and card: a give-back the hub answers late
     /// forgets none made since.
     noted: Mutex<Noted>,
+    /// ADR-0169 Amendment K: the agents' reports of a card on their way to the hub's board, by (project, card, agent): how many are out,
+    /// and whether the note stands on its own (an earlier report the board took or did not answer, or one kept from before this start).
+    /// A refusal undoes only what no other report of that card and agent holds up.
+    reports_out: Mutex<BTreeMap<(String, String, String), ReportsOut>>,
     /// The last refusal for a lower version said in the log, per project: `(kept, stated)`, so a hub that restates the same
     /// statement at every Welcome is said once (t-2128 S7b).
     said: Mutex<BTreeMap<String, (u64, u64)>>,
@@ -445,6 +501,7 @@ impl HubTeams {
                 .collect(),
             projects: Mutex::new(projects),
             noted: Default::default(),
+            reports_out: Default::default(),
             said: Mutex::new(BTreeMap::new()),
             in_order: Default::default(),
             #[cfg(test)]
@@ -684,6 +741,7 @@ impl HubTeams {
             g.carried = true;
         }
         set_records(&mut after, next_records);
+        prune_reported(&mut after, self.grants.node_id());
         let mut next = projects.clone();
         next.insert(project, after);
         self.write(&next)?;
@@ -739,6 +797,7 @@ impl HubTeams {
                 .filter(|(_, k)| k.flow_sha256.as_slice() != sha256)
                 .collect(),
         );
+        prune_reported(&mut after, self.grants.node_id());
         let mut next = projects.clone();
         next.insert(project, after);
         self.write(&next)?;
@@ -846,6 +905,203 @@ impl HubTeams {
             |slot: &str| bound_to_slot(s, &kept.members, slot, node, &g.agent, &g.first_run);
         (!g.carried || has_pins(record) == g.by_pins && s.bindings.iter().any(|b| bound(&b.slot)))
             .then_some(g.agent)
+    }
+
+    /// ADR-0169 Amendment A decision 4 with Amendment K (t-15843): whether `agent` of this node is the holder a check of card `task` of
+    /// `project` under the kept flow `flow` (its hash) runs for. The give records first: the record of that card names that agent, as
+    /// [`Self::flow_given_to`] judges it. Without one for that card and that agent, the agent's own report counts when that
+    /// very flow, kept and not pinned, binds the agent by the first run the report was noted with. Never the hub's word.
+    pub(crate) fn holds(&self, project: &str, task: &str, agent: &str, flow: &[u8]) -> bool {
+        let Some(kept) = self.kept(project) else {
+            return false;
+        };
+        // The give records first, judged as before Amendment K.
+        if kept
+            .flow_given
+            .iter()
+            .any(|g| g.task == task && g.agent == agent)
+        {
+            return self.flow_given_to(project, task).as_deref() == Some(agent);
+        }
+        let records = kept_records(&kept);
+        let node = self.grants.node_id();
+        kept.reported.iter().any(|r| {
+            r.task == task
+                && r.agent == agent
+                && ordinary_binds(
+                    &records,
+                    &kept.members,
+                    Some(flow),
+                    node,
+                    agent,
+                    &r.first_run,
+                )
+        })
+    }
+
+    /// ADR-0169 Amendment K decision 1 (t-15843): `agent` of this node, first run `first_run` (hex), reports card `task` of `project`
+    /// itself: noted on disk before the call goes on, while an ordinary flow kept here binds that agent by that run (`false` otherwise:
+    /// nothing noted). A note of the same card and agent goes first; past [`MAX_REPORTED`] the oldest. A disk that does not take it notes
+    /// nothing, and the call goes on as it did before.
+    pub(crate) fn note_report(
+        &self,
+        project: &str,
+        task: &str,
+        agent: &str,
+        first_run: &str,
+    ) -> bool {
+        let project = agora_core::fold_project_id(project).into_owned();
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(projects) = guard.as_mut() else {
+            return false;
+        };
+        let Some(before) = projects.get(&project) else {
+            return false;
+        };
+        let node = self.grants.node_id();
+        if !ordinary_binds(
+            &kept_records(before),
+            &before.members,
+            None,
+            node,
+            agent,
+            first_run,
+        ) {
+            return false;
+        }
+        let had = before
+            .reported
+            .iter()
+            .any(|r| r.task == task && r.agent == agent);
+        let mut after = before.clone();
+        after
+            .reported
+            .retain(|r| !(r.task == task && r.agent == agent));
+        if after.reported.len() >= MAX_REPORTED {
+            after.reported.remove(0);
+        }
+        after.reported.push(Reported {
+            task: task.to_owned(),
+            agent: agent.to_owned(),
+            first_run: first_run.to_owned(),
+        });
+        let key = (project.clone(), task.to_owned(), agent.to_owned());
+        let mut next = projects.clone();
+        next.insert(project, after);
+        if self.write(&next).is_err() {
+            return false;
+        }
+        *projects = next;
+        let mut out = self.reports_out.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = out.entry(key).or_insert(ReportsOut {
+            out: 0,
+            stands: had,
+        });
+        entry.out += 1;
+        true
+    }
+
+    /// [`Self::note_report`] with the first run as this node keeps it.
+    pub(crate) fn note_report_run(
+        &self,
+        project: &str,
+        task: &str,
+        agent: &str,
+        first_run: &[u8],
+    ) -> bool {
+        self.note_report(project, task, agent, &hex(first_run))
+    }
+
+    /// Amendment K decision 1: the board took `agent`'s report of card `task` of `project` noted by [`Self::note_report`], or did not answer
+    /// it (the agent did say it): the note stands, whatever another report of it gets.
+    pub(crate) fn report_stands(&self, project: &str, task: &str, agent: &str) {
+        self.settle_report(project, task, agent, true);
+    }
+
+    /// Amendment K decision 1: the board refused `agent`'s report of card `task` of `project` noted by [`Self::note_report`]. Only what this
+    /// very report wrote goes: the note stays when an earlier report of the card by that agent was taken or not answered, or another is
+    /// still out.
+    pub(crate) fn forget_report(&self, project: &str, task: &str, agent: &str) {
+        self.forget_report_between(project, task, agent, || {});
+    }
+
+    /// [`Self::forget_report`], running `between` after the settling and before the removal. The projects lock is held over both, as
+    /// [`Self::note_report`] holds it (and takes `reports_out` inside it): another report of the card noted in between would find the note
+    /// still there and count on it, and then lose it (agent-69's finding).
+    fn forget_report_between(
+        &self,
+        project: &str,
+        task: &str,
+        agent: &str,
+        between: impl FnOnce(),
+    ) {
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        let gone = self.settle_report(project, task, agent, false);
+        between();
+        if gone {
+            self.forget_of_in(&mut guard, project, task, agent, false);
+        }
+    }
+
+    /// Settles one report out of card `task` by `agent`; whether nothing holds its note up any more.
+    fn settle_report(&self, project: &str, task: &str, agent: &str, stands: bool) -> bool {
+        let key = (
+            agora_core::fold_project_id(project).into_owned(),
+            task.to_owned(),
+            agent.to_owned(),
+        );
+        let mut out = self.reports_out.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = out.get_mut(&key) else {
+            return false;
+        };
+        entry.out = entry.out.saturating_sub(1);
+        entry.stands |= stands;
+        let alone = entry.out == 0;
+        let gone = alone && !entry.stands;
+        if alone {
+            out.remove(&key);
+        }
+        gone
+    }
+
+    /// Amendment K decision 5: the board took `agent`'s own `handoff` of card `task` of `project`: this node's give record and its note
+    /// of that card for that agent go, so a check of it no longer runs for that agent here.
+    pub(crate) fn forget_handed_on(&self, project: &str, task: &str, agent: &str) {
+        self.forget_of(project, task, agent, true);
+    }
+
+    fn forget_of(&self, project: &str, task: &str, agent: &str, gives: bool) {
+        let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
+        self.forget_of_in(&mut guard, project, task, agent, gives);
+    }
+
+    /// [`Self::forget_of`] under the projects lock the caller holds.
+    fn forget_of_in(
+        &self,
+        guard: &mut std::sync::MutexGuard<'_, Option<BTreeMap<String, Kept>>>,
+        project: &str,
+        task: &str,
+        agent: &str,
+        gives: bool,
+    ) {
+        let project = agora_core::fold_project_id(project).into_owned();
+        let Some(kept) = guard.as_mut().and_then(|p| p.get_mut(&project)) else {
+            return;
+        };
+        let before = (kept.reported.len(), kept.flow_given.len());
+        kept.reported
+            .retain(|r| !(r.task == task && r.agent == agent));
+        if gives {
+            kept.flow_given
+                .retain(|g| !(g.task == task && g.agent == agent));
+        }
+        if before == (kept.reported.len(), kept.flow_given.len()) {
+            return;
+        }
+        if let Some(projects) = guard.as_ref() {
+            // `write` says in the log when it fails; the change holds here and is written with the next one.
+            let _ = self.write(projects);
+        }
     }
 
     /// The gives this node recorded under the flow `sha256` of `project`, each the card and its agent. One stays here when its card is done.
@@ -975,7 +1231,8 @@ impl HubTeams {
 
     /// The owner stopped card `task` for the flow `sha256` (ADR-0169 Amendment H): who has it works on, no longer for the flow. So the
     /// record of its give goes: the agent does not count among those at work for the flow (Amendment G, build step d), and no check of the card
-    /// runs here. Given again, it is recorded anew. A disk that does not take it: as [`Self::forget_flow_give`].
+    /// runs here. Given again, it is recorded anew. An agent's own report of the card goes with it (Amendment K), unless another ordinary
+    /// flow kept here binds that agent. A disk that does not take it: as [`Self::forget_flow_give`].
     pub(crate) fn forget_stopped_card(&self, project: &str, sha256: &[u8], task: &str) {
         let project = agora_core::fold_project_id(project).into_owned();
         let mut guard = self.projects.lock().unwrap_or_else(|e| e.into_inner());
@@ -988,7 +1245,18 @@ impl HubTeams {
         let (flow, before) = (hex(sha256), kept.flow_given.len());
         kept.flow_given
             .retain(|g| !(g.task == task && g.flow == flow));
-        if kept.flow_given.len() < before {
+        // ADR-0169 Amendment K (t-15843): an agent's own report of that card is no longer a holder's record for this flow's checks. The
+        // note names no flow, so it stays only while another ordinary flow kept here binds its agent by its first run.
+        let others: Vec<_> = kept_records(kept)
+            .into_iter()
+            .filter(|(_, s)| s.flow_sha256.as_slice() != sha256)
+            .collect();
+        let (node, notes) = (self.grants.node_id(), kept.reported.len());
+        let members = kept.members.clone();
+        kept.reported.retain(|r| {
+            r.task != task || ordinary_binds(&others, &members, None, node, &r.agent, &r.first_run)
+        });
+        if kept.flow_given.len() < before || kept.reported.len() < notes {
             // `write` says in the log when it fails.
             let _ = self.write(projects);
         }
@@ -3724,5 +3992,447 @@ if_false = { to = "give", tail = true, max = 1 }
         assert_eq!(hub.0.lock().unwrap().len(), 1);
         mesh.hub_disconnected();
         assert!(!a.lists());
+    }
+
+    /// t-15843 (ADR-0169 Amendment K): a team of `dev` (Developer, first run 7) and `rev` (Reviewer, first run 9) on node `n`.
+    fn k_team(t: &HubTeams, version: u64) {
+        let mut s = statement(version, None);
+        for (agent, first, role) in [
+            ("dev", 7, v1::TeamRole::Developer),
+            ("rev", 9, v1::TeamRole::Reviewer),
+        ] {
+            s.upserted.push(v1::TeamMember {
+                agent: Some(v1::TeamAgentIdentity {
+                    node_id: "n".into(),
+                    agent_id: agent.into(),
+                    first_run_id: vec![first; 16],
+                }),
+                role: role as i32,
+                ..Default::default()
+            });
+        }
+        t.take(&s, NOW).unwrap();
+    }
+
+    /// A flow added beside those in force (Amendment D) whose one slot is bound to the Reviewer role.
+    fn k_reviewers_flow(owner: &EcdsaKeyPair, version: u64, hour: u64) -> v1::FlowStatement {
+        let mut s = flow_statement(owner, "d1", version, b"two", hour);
+        s.bindings = vec![v1::FlowRoleBinding {
+            slot: "reviewer".into(),
+            to: Some(v1::flow_role_binding::To::Role(
+                v1::TeamRole::Reviewer as i32,
+            )),
+        }];
+        s.signature = owner
+            .sign(
+                &ring::rand::SystemRandom::new(),
+                &agora_protocol::flow::message_v2_of(&s),
+            )
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        s
+    }
+
+    /// Amendment K decisions 1, 2 and 6: an agent's own report of a card counts for a check of it only under the very flow the check
+    /// names, while that flow, kept and ordinary, binds the agent by the first run the report was noted with; never for another agent, an
+    /// agent bound by no flow, or another first run. The notes are kept on disk and outlive a restart.
+    #[test]
+    fn a_report_counts_for_a_check_only_under_the_named_flow_that_binds_its_agent() {
+        let d = dir("k-reported");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        k_team(&t, 2);
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        t.take_flow(&one, NOW).unwrap();
+        let (seven, nine) = (hex(&[7; 16]), hex(&[9; 16]));
+        assert!(
+            !t.holds("p", "t-1", "dev", &one.flow_sha256),
+            "nothing given, nothing reported"
+        );
+        assert!(t.note_report("p", "t-1", "dev", &seven));
+        assert!(t.holds("p", "t-1", "dev", &one.flow_sha256));
+        assert!(
+            !t.holds("p", "t-1", "rev", &one.flow_sha256),
+            "another agent reported nothing"
+        );
+        assert!(
+            !t.note_report("p", "t-1", "rev", &nine),
+            "bound by no flow kept: nothing noted"
+        );
+        assert!(
+            !t.note_report("p", "t-2", "dev", &hex(&[8; 16])),
+            "another first run: nothing noted"
+        );
+        assert!(
+            !t.note_report("q", "t-1", "dev", &seven),
+            "a project whose flow is not kept here"
+        );
+        // Two flows kept: the agent bound only in the first; a check naming the second is refused.
+        k_team(&t, 3);
+        let two = k_reviewers_flow(&owner, 3, hour);
+        assert!(t.take_flow(&two, NOW).unwrap().is_empty());
+        assert!(
+            !t.holds("p", "t-1", "dev", &two.flow_sha256),
+            "the check's flow does not bind dev"
+        );
+        assert!(t.holds("p", "t-1", "dev", &one.flow_sha256));
+        assert!(t.note_report("p", "t-3", "rev", &nine));
+        assert!(t.holds("p", "t-3", "rev", &two.flow_sha256));
+        assert!(!t.holds("p", "t-3", "rev", &one.flow_sha256));
+        // On disk: a restart keeps them.
+        let again = teams(&d.0);
+        assert!(again.holds("p", "t-1", "dev", &one.flow_sha256));
+        assert!(again.holds("p", "t-3", "rev", &two.flow_sha256));
+        // A report the board refused leaves no note.
+        t.forget_report("p", "t-1", "dev");
+        assert!(!t.holds("p", "t-1", "dev", &one.flow_sha256));
+        assert!(!teams(&d.0).holds("p", "t-1", "dev", &one.flow_sha256));
+    }
+
+    /// Amendment K decisions 5 and 6: notes are a list of their own (64 a project, the oldest first out), so reports never push a give
+    /// record out; a handoff the board took ends the record and the note of that card for that agent; the notes of an agent end with the
+    /// last ordinary flow that binds it.
+    #[test]
+    fn reports_push_out_no_give_and_end_with_the_handoff_or_the_last_binding_flow() {
+        let d = dir("k-bounds");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        k_team(&t, 2);
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        t.take_flow(&one, NOW).unwrap();
+        k_team(&t, 3);
+        let two = k_reviewers_flow(&owner, 3, hour);
+        t.take_flow(&two, NOW).unwrap();
+        let seven = hex(&[7; 16]);
+        t.note_flow_give("p", &one.flow_sha256, "t-given", "dev", &seven)
+            .unwrap()
+            .unwrap();
+        for i in 0..=MAX_REPORTED {
+            assert!(t.note_report("p", &format!("t-r{i}"), "dev", &seven));
+        }
+        assert!(t.note_report("p", "t-rev", "rev", &hex(&[9; 16])));
+        let kept = t.kept("p").unwrap();
+        assert_eq!(kept.reported.len(), MAX_REPORTED);
+        assert!(
+            kept.reported
+                .iter()
+                .all(|r| r.task != "t-r0" && r.task != "t-r1"),
+            "the oldest went first"
+        );
+        assert_eq!(
+            t.flow_given_to("p", "t-given").as_deref(),
+            Some("dev"),
+            "65 reports push out no give"
+        );
+        assert!(t.holds("p", "t-given", "dev", &one.flow_sha256));
+        // The board took dev's own handoff of the card: no check of it for dev here any more.
+        assert!(t.note_report("p", "t-given", "dev", &seven));
+        t.forget_handed_on("p", "t-given", "dev");
+        assert_eq!(t.flow_given_to("p", "t-given"), None);
+        assert!(!t.holds("p", "t-given", "dev", &one.flow_sha256));
+        // The flow that binds dev stops: dev's notes go, rev's stay with the flow that binds it.
+        assert!(t.drop_flow("p", &one.flow_sha256).unwrap());
+        let kept = teams(&d.0).kept("p").unwrap();
+        assert!(
+            kept.reported.iter().all(|r| r.agent == "rev"),
+            "{:?}",
+            kept.reported
+        );
+        assert_eq!(kept.reported.len(), 1);
+    }
+
+    /// agent-69's point for 64: the owner's Stop of a card (`forget_stopped_card`) ends its run, so a check of it no longer runs for the
+    /// agent that reported it here; also after a restart. The note names no flow: while another ordinary flow kept here binds that agent,
+    /// it stays.
+    #[test]
+    fn a_stopped_cards_note_goes_unless_another_ordinary_flow_binds_its_agent() {
+        let d = dir("k-stopped");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        k_team(&t, 2);
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        t.take_flow(&one, NOW).unwrap();
+        let seven = hex(&[7; 16]);
+        assert!(t.note_report("p", "t-a", "dev", &seven));
+        assert!(t.holds("p", "t-a", "dev", &one.flow_sha256));
+        t.forget_stopped_card("p", &one.flow_sha256, "t-a");
+        assert!(
+            !t.holds("p", "t-a", "dev", &one.flow_sha256),
+            "its check is refused"
+        );
+        assert!(
+            !teams(&d.0).holds("p", "t-a", "dev", &one.flow_sha256),
+            "after a restart too"
+        );
+        // A second ordinary flow binds dev: the note of a card stopped under the first stays.
+        k_team(&t, 3);
+        let other = flow_statement(&owner, "d1", 3, b"other", hour);
+        t.take_flow(&other, NOW).unwrap();
+        assert!(t.note_report("p", "t-b", "dev", &seven));
+        t.forget_stopped_card("p", &one.flow_sha256, "t-b");
+        assert!(t.holds("p", "t-b", "dev", &other.flow_sha256));
+    }
+
+    /// Amendment K decision 3: never for a pinned flow; the agent it names reported a card it was not given.
+    #[test]
+    fn a_pinned_flow_takes_no_report_for_its_check() {
+        let d = dir("k-pinned");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams_of(&d.0, "n2");
+        let mut s = statement(3, None);
+        s.upserted.push(v1::TeamMember {
+            agent: Some(v1::TeamAgentIdentity {
+                node_id: "n2".into(),
+                agent_id: "dev".into(),
+                first_run_id: vec![1; 16],
+            }),
+            role: v1::TeamRole::Developer as i32,
+            ..Default::default()
+        });
+        t.take(&s, NOW).unwrap();
+        let hour = NOW + 60 * 60 * 1000;
+        let enable = pinned_enable(&owner, "d1", 2, b"one", hour, 7, false);
+        t.take_specialist_flow(&enable, NOW).unwrap();
+        let sha = enable.statement.unwrap().flow_sha256;
+        assert!(!t.note_report("p", "t-1", "dev", &hex(&[1; 16])));
+        assert!(!t.holds("p", "t-1", "dev", &sha));
+        assert!(t.kept("p").unwrap().reported.is_empty());
+    }
+
+    /// Amendment K decisions 1 and 5 through an agent's own endpoint: its `task_complete` of a card of a shared project is noted before
+    /// the call goes on; the note stays when the board took it or did not answer, and goes when the board refused it; a `handoff` the board
+    /// took ends this node's give record and note of that card for that agent.
+    #[test]
+    fn an_agents_own_report_is_noted_through_its_endpoint_unless_the_board_refuses_it() {
+        use crate::mesh_server::{BoardError, BoardReply, RemoteLink};
+        use agora_core::AgentId;
+        use agora_mesh::broker::AgentInfo;
+        use serde_json::{json, Value};
+        use std::io::{BufRead, BufReader};
+        struct Ledger;
+        impl crate::mesh_server::AgentIdentities for Ledger {
+            fn identity(&self, agent: &AgentId) -> Option<agora_core::team::AgentIdentity> {
+                Some(agora_core::team::AgentIdentity {
+                    node: agora_core::NodeId::new("n"),
+                    agent: agent.clone(),
+                    first_run: agora_core::RunId::new([7; 16]),
+                })
+            }
+        }
+        /// The hub's board: answers each call as the test set it.
+        struct Hub(Mutex<Result<BoardReply, BoardError>>);
+        impl RemoteLink for Hub {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("node.offline".into()));
+            }
+            fn board(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                done(self.0.lock().unwrap().clone());
+            }
+        }
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let d = dir("k-endpoint");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        mesh.set_agent_identities(Arc::new(Ledger));
+        let teams_kept = Arc::new(teams(&d.0));
+        mesh.set_hub_statements(teams_kept.clone());
+        let ok = |answer: Value| -> Result<BoardReply, BoardError> {
+            Ok(BoardReply {
+                shared: true,
+                result_json: agora_mesh::mcp::ok_tool_result(&answer).to_string(),
+            })
+        };
+        let hub = Arc::new(Hub(Mutex::new(ok(json!({"ok": true})))));
+        mesh.set_remote(hub.clone());
+        mesh.mark_shared_for_test("p");
+        k_team(&teams_kept, 2);
+        let hour = NOW + 60 * 60 * 1000;
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        teams_kept.take_flow(&one, NOW).unwrap();
+        let sock = mesh
+            .register(AgentInfo {
+                id: AgentId::new("dev"),
+                node: "n".into(),
+                project: "p".into(),
+                kind: "fixture".into(),
+                label: "dev".into(),
+                worktree: String::new(),
+                state: "working".into(),
+            })
+            .unwrap();
+        let w = agora_platform::local_connect(&sock).unwrap();
+        let r = w.try_clone().unwrap();
+        r.set_read_timeout(Some(std::time::Duration::from_secs(30)))
+            .unwrap();
+        let mut r = BufReader::new(r);
+        let mut w = w;
+        let mut rpc = |method: &str, params: Value| -> Value {
+            crate::mesh_server::send_line(
+                &mut w,
+                &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string(),
+            )
+            .unwrap();
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap()
+        };
+        rpc("initialize", json!({"protocolVersion": "2025-06-18"}));
+        let mut report = |task: &str, answer: Result<BoardReply, BoardError>| {
+            *hub.0.lock().unwrap() = answer;
+            rpc(
+                "tools/call",
+                json!({"name": "task_complete", "arguments": {"task_id": task, "summary": "done", "refs": []}}),
+            )
+        };
+        let holds = |task: &str| mesh.flow_holder_is("p", task, "dev", &one.flow_sha256);
+        report("t-1", ok(json!({"ok": true})));
+        assert!(holds("t-1"), "the board took it");
+        let refused = agora_mesh::mcp::protocol_error_result(&Error::new(ErrorCode::TaskNotOwner));
+        report(
+            "t-2",
+            Ok(BoardReply {
+                shared: true,
+                result_json: refused.to_string(),
+            }),
+        );
+        assert!(!holds("t-2"), "the board refused it as a tool error");
+        report(
+            "t-3",
+            Err(BoardError::Hub(Error::new(ErrorCode::TaskNotOwner))),
+        );
+        assert!(!holds("t-3"), "the hub refused it");
+        report("t-4", Err(BoardError::Link("node.offline")));
+        assert!(holds("t-4"), "no answer: the agent did say it");
+        // A second report of a card whose first the board took, or did not answer, is refused: the first one's note stays.
+        for (task, first) in [
+            ("t-6", ok(json!({"ok": true}))),
+            ("t-7", Err(BoardError::Link("node.offline"))),
+        ] {
+            report(task, first);
+            report(
+                task,
+                Ok(BoardReply {
+                    shared: true,
+                    result_json: refused.to_string(),
+                }),
+            );
+            assert!(
+                holds(task),
+                "{task}: a refusal undoes only what its own report wrote"
+            );
+            report(
+                task,
+                Err(BoardError::Hub(Error::new(ErrorCode::TaskNotOwner))),
+            );
+            assert!(holds(task), "{task}");
+        }
+        // dev hands t-1 on, and the board takes it: no check of it for dev here any more.
+        teams_kept
+            .note_flow_give("p", &one.flow_sha256, "t-5", "dev", &hex(&[7; 16]))
+            .unwrap()
+            .unwrap();
+        *hub.0.lock().unwrap() = ok(json!({"ok": true}));
+        for task in ["t-1", "t-5"] {
+            rpc(
+                "tools/call",
+                json!({"name": "handoff", "arguments": {"to": "n/rev", "task_id": task, "summary": "yours", "refs": []}}),
+            );
+            assert!(!holds(task), "{task}");
+        }
+        assert_eq!(teams_kept.flow_given_to("p", "t-5"), None);
+    }
+
+    /// Amendment K decision 1, as agent-305 asked: two reports of one card by one agent at once, one taken and one refused, in either
+    /// order: the note is there at the end; both refused: it is gone; one kept from before this start stands on its own.
+    #[test]
+    fn a_refused_report_undoes_only_what_no_other_report_of_the_card_holds_up() {
+        let d = dir("k-concurrent");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        k_team(&t, 2);
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        t.take_flow(&one, NOW).unwrap();
+        let seven = hex(&[7; 16]);
+        let holds = |t: &HubTeams, task: &str| t.holds("p", task, "dev", &one.flow_sha256);
+        // Taken first, refused second.
+        assert!(t.note_report("p", "t-a", "dev", &seven));
+        assert!(t.note_report("p", "t-a", "dev", &seven));
+        t.report_stands("p", "t-a", "dev");
+        t.forget_report("p", "t-a", "dev");
+        assert!(holds(&t, "t-a"));
+        // Refused first, taken second.
+        assert!(t.note_report("p", "t-b", "dev", &seven));
+        assert!(t.note_report("p", "t-b", "dev", &seven));
+        t.forget_report("p", "t-b", "dev");
+        assert!(holds(&t, "t-b"), "the other report is still out");
+        t.report_stands("p", "t-b", "dev");
+        assert!(holds(&t, "t-b"));
+        // Both refused: nothing stands.
+        assert!(t.note_report("p", "t-c", "dev", &seven));
+        assert!(t.note_report("p", "t-c", "dev", &seven));
+        t.forget_report("p", "t-c", "dev");
+        t.forget_report("p", "t-c", "dev");
+        assert!(!holds(&t, "t-c"));
+        // A note kept from before a restart stands on its own: a refused report after the restart leaves it.
+        let again = teams(&d.0);
+        assert!(again.note_report("p", "t-a", "dev", &seven));
+        again.forget_report("p", "t-a", "dev");
+        assert!(holds(&again, "t-a"));
+    }
+
+    /// agent-69's finding: a second report of the card noted while a refused one is undone (after its settling, before its removal) is
+    /// noted on its own, after the removal, and stands once the board takes it. It waits for the lock the undoing holds.
+    #[test]
+    fn a_report_noted_while_a_refused_one_is_undone_stands_on_its_own() {
+        let d = dir("k-between");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let t = teams(&d.0);
+        let hour = NOW + 60 * 60 * 1000;
+        k_team(&t, 2);
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        t.take_flow(&one, NOW).unwrap();
+        let seven = hex(&[7; 16]);
+        assert!(t.note_report("p", "t-a", "dev", &seven));
+        std::thread::scope(|s| {
+            let mut second = None;
+            t.forget_report_between("p", "t-a", "dev", || {
+                second = Some(s.spawn(|| t.note_report("p", "t-a", "dev", &seven)));
+                // Long enough for the second report to reach the lock, or the gap if there were one.
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            });
+            assert!(second.map(|h| h.join().unwrap()).unwrap_or(false));
+        });
+        t.report_stands("p", "t-a", "dev");
+        assert!(t.holds("p", "t-a", "dev", &one.flow_sha256));
     }
 }

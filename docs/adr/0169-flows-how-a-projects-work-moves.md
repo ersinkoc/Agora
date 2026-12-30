@@ -216,7 +216,8 @@ team and the owner's devices; it lacks three things a node needs to check the hu
    bound to `slot` in the statement and running in the project; an agent that skips permissions only with `include_skip_permissions`;
    and the gate as for any routed command (`approval.grant_required` where typing is gated: an enabled flow is not a person's typing
    grant). A dispatch carrying it with `leader_give`, `leader_transfer` or a non-zero `replace_claim_revision` is refused. The node
-   records each flow give it delivered (task, agent, flow) as long as the flow is kept: that record is the holder of decision 4.
+   records each flow give it delivered (task, agent, flow) as long as the flow is kept: that record is the holder of decision 4, or the
+   agent's own report is (Amendment K).
 3. **A node opts in to a shared project's flows: the capability `flow.shared.v1`.** Offered by a node whose policy `flow` is `give` or
    `give_and_check` and that understands decisions 1, 2 and 4. The hub relays a shared project's `FlowEnable`/`FlowStop`, a flow give
    and a `FlowCheckRun` only to a node that agreed on it, so a node of an older release, which would read a `flow_give` it does not
@@ -224,7 +225,8 @@ team and the owner's devices; it lacks three things a node needs to check the hu
 4. **A shared project's check is for the holder the node itself recorded.** The hub sends `FlowCheckRun` (unchanged) to the holder's
    machine. The node takes it as today (T136), with its two node-board sources replaced for a shared project: the flow in force is the
    statement it keeps (decision 1), and the holder is its own record of the flow give it delivered for that task to that agent under that
-   flow (decision 2), never the hub's word. A hub cannot aim a check at an agent the flow did not give the task to.
+   flow (decision 2), or its own record that this agent, bound to a slot of that flow, reported the task (Amendment K), never the hub's
+   word. A hub cannot aim a check at an agent that neither got the task from the flow nor reported it itself.
 5. **Q1: `TaskHistoryKind.TASK_HISTORY_KIND_FLOW_STEP = 20`** (approved 2026-12-11). The writer records each step it took on the task:
    the actor `flow:<name>`, for the person who enabled it, and the text "<step> · <why> · went back <n>", where why is the check's outcome
    or the board fact (decision 7's audit). A node's own board writes it too.
@@ -1053,7 +1055,8 @@ already have removed a conversation row, leaving the card claimed but unsent. Ne
 ## Amendment K (Accepted 2026-12-29): a machine knows a card handed on to its agent by that agent's own report
 
 Status: Accepted 2026-12-29 (the maintainer chose it in the project leader's dialog, about 21:13, as recommended; relayed by agent-305). Asked in
-t-15843 (2026-12-27). Not built yet.
+t-15843 (2026-12-27). Built (t-15843): the notes are the list `reported` beside the give records in `hub-teams.json`, which a node before
+it drops on reading and so refuses such a check as before; the holder look takes the check's flow by its hash.
 
 ### Today
 

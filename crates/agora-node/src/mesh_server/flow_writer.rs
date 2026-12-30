@@ -253,6 +253,25 @@ impl MeshServer {
         Some(agora_protocol::flow::record_parts(&kept.statement)?.0)
     }
 
+    /// ADR-0169 Amendment K (t-15843): whether `agent` is the holder a check of `task_id` of `project` under the flow `flow` (its hash)
+    /// runs for. A shared project asks this node's own records ([`super::hub_team::HubTeams::holds`]): the give, or the agent's own report
+    /// under that very flow; a project this node's board writes asks the board, as [`Self::flow_task_holder`] does.
+    pub(crate) fn flow_holder_is(
+        &self,
+        project: &str,
+        task_id: &str,
+        agent: &str,
+        flow: &[u8],
+    ) -> bool {
+        if self.hub_writes_team(project) {
+            return self
+                .hub_statements()
+                .is_some_and(|teams| teams.holds(project, task_id, agent, flow));
+        }
+        self.flow_task_holder(project, task_id)
+            .is_some_and(|held| held.as_str() == agent)
+    }
+
     /// ADR-0169 (t-6003): the agent of this node's board that holds `task_id` of `project`, or reported it with no decision yet (S3b-3c:
     /// a check after a `wait` for the report runs in that agent's checkout), for a node's own checks (t-6004 S4b's `holder`). On a board
     /// without Review the report finishes the task: then it is the agent that reported it, while the check of the run that gave it the

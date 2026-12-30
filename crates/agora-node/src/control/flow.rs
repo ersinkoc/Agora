@@ -6061,7 +6061,7 @@ next = "take"
         Arc<std::sync::atomic::AtomicBool>,
         Arc<std::sync::atomic::AtomicBool>,
     ) {
-        checking_while(tag, line, Box::new(|_, _, _| true))
+        checking_while(tag, line, Box::new(|_, _, _, _| true))
     }
 
     /// [`checking`], with what a running check's holder is asked.
@@ -6134,7 +6134,7 @@ next = "take"
                 }),
                 in_force: n.mesh.flows_in_force(),
                 vouched: Box::new(move |s, now| grants.flow_statement_vouched(s, now)),
-                holder: Box::new(move |agent, project, task| {
+                holder: Box::new(move |agent, project, task, _flow| {
                     let held = mesh
                         .upgrade()
                         .and_then(|m| m.flow_task_holder(project, task))
@@ -6194,7 +6194,7 @@ next = "take"
             let (n, gives, _, _, _) = checking_on(
                 without_review("flow-take-back-fix"),
                 line,
-                Box::new(|_, _, _| true),
+                Box::new(|_, _, _, _| true),
             );
             let task = agent_task(&n, "work");
             put_in_to_do(&n, &task);
@@ -6372,7 +6372,7 @@ next = "take"
         let (n, _, checks, _, _) = checking_while(
             "flow-check-lost",
             line,
-            Box::new(move |_, _, _| asked.load(std::sync::atomic::Ordering::SeqCst)),
+            Box::new(move |_, _, _, _| asked.load(std::sync::atomic::Ordering::SeqCst)),
         );
         let task = agent_task(&n, "work");
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
@@ -6402,7 +6402,7 @@ next = "take"
         };
         for outcome in [BoardJoinOutcome::Refused, BoardJoinOutcome::Accepted] {
             let tag = format!("flow-hand-over-check-{}", outcome as i32);
-            let (n, _, checks, _, _) = checking_while(&tag, line, Box::new(|_, _, _| true));
+            let (n, _, checks, _, _) = checking_while(&tag, line, Box::new(|_, _, _, _| true));
             let task = agent_task(&n, "work");
             let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
             drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
@@ -6469,7 +6469,7 @@ next = "take"
     #[test]
     fn a_check_runs_on_a_board_without_review() {
         let n = without_review("flow-check-no-review");
-        let (n, _, checks, _, _) = checking_on(n, "exit 0", Box::new(|_, _, _| true));
+        let (n, _, checks, _, _) = checking_on(n, "exit 0", Box::new(|_, _, _, _| true));
         let task = agent_task(&n, "work");
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
         drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
@@ -6501,7 +6501,7 @@ next = "take"
         };
         for case in ["archived", "open", "again", "other", "stopped"] {
             let n = without_review(&format!("flow-check-names-{case}"));
-            let (n, _, checks, _, _) = checking_on(n, line, Box::new(|_, _, _| true));
+            let (n, _, checks, _, _) = checking_on(n, line, Box::new(|_, _, _, _| true));
             let task = agent_task(&n, "work");
             let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
             drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
@@ -6561,7 +6561,7 @@ next = "take"
     #[test]
     fn a_run_paused_at_a_finished_cards_check_goes_on_when_enabled_again() {
         let n = without_review("flow-check-paused-before");
-        let (n, _, _, on, _) = checking_on(n, "exit 0", Box::new(|_, _, _| true));
+        let (n, _, _, on, _) = checking_on(n, "exit 0", Box::new(|_, _, _, _| true));
         let task = agent_task(&n, "work");
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
         drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
@@ -6791,7 +6791,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                     Some(m) => m.vouch_flow(&vouching, s, now),
                     None => grants.flow_statement_vouched(s, now),
                 }),
-                holder: Box::new(move |agent, project, task| {
+                holder: Box::new(move |agent, project, task, _flow| {
                     let m = mesh.upgrade().ok_or("checkout")?;
                     let held = m.flow_task_holder(project, task).ok_or("checkout")?;
                     if held.as_str() != agent
@@ -6806,7 +6806,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                         run: Some([7; 16]),
                     })
                 }),
-                holds: Box::new(|_, _, _| true),
+                holds: Box::new(|_, _, _, _| true),
                 spend: Box::new(|_, _| Ok(())),
                 redact: Box::new(|t| t.to_string()),
                 path: std::env::var_os("PATH"),

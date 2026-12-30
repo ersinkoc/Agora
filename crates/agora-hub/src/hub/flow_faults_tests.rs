@@ -5308,3 +5308,223 @@ fn a_one_card_stop_sends_immediately_to_a_capable_holder_machine() {
     assert_eq!(s.status(&task), TaskStatus::Claimed);
     s.end();
 }
+
+/// The rest of a flow after its give, for [`handed_on_and_refused`]: the report, a check, the person's word when `ask`, and a word to the
+/// leader once a card went all the way.
+fn handed_on_flow(ask: bool) -> String {
+    let after = if ask { "decide" } else { "tell" };
+    let decide = if ask {
+        "[[steps]]\nid = \"decide\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"tell\"\n\n"
+    } else {
+        ""
+    };
+    format!(
+        "{HOLD}tests\"\n\n[[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\ntimeout_s = 30\nnext = \"passed\"\n\n\
+         [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"{after}\"\nif_false = \"take\"\n\n{decide}\
+         [[steps]]\nid = \"tell\"\nkind = \"message\"\nto = \"leader\"\ntext = \"A card went all the way.\"\nnext = \"take\"\n"
+    )
+}
+
+/// The flow's word to the leader once `task` went all the way.
+fn handed_went(task: &str) -> String {
+    format!("[flow triage] A card went all the way. (task {task})")
+}
+
+fn handed_on_notice(task: &str) -> String {
+    format!(
+        "[flow triage] The flow has paused at a task, because the machine could not tell which folder a check belongs to. If the task was \
+         handed on to another agent, starting the flow again does not help by itself: the person first accepts or returns the task in \
+         Review and then starts the flow again, or stops the flow for this task and then moves the task to To do. Otherwise it goes on \
+         when the person who started it starts it again: {task}"
+    )
+}
+
+/// Row 13 of the flow acceptance, inside the slot, where the new agent's machine keeps no record of the card (ADR-0169 Amendment K: an
+/// agent's report it could not note, or a machine older than Amendment K): the card given to one developer is handed on to the other,
+/// on the other machine, who reports it; the check goes to that agent and its machine refuses it (`checkout`). The run pauses with that
+/// word, the leader hears why once, and no other check or give goes out. The card and the stand.
+fn handed_on_and_refused(tag: &str, ask: bool) -> (Stand, String) {
+    use agora_mesh::flow_drive::Checked;
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = Stand::new(tag, &handed_on_flow(ask), both, ask);
+    let task = s.add("One", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    s.claimed();
+    s.drive(1_000);
+    let first = s.run().given_agent.unwrap();
+    let other = if first == "n1/d1" { "n2/d2" } else { "n1/d1" };
+    let hand = format!(r#"{{"to":"{other}","task_id":"{task}","summary":"half done"}}"#);
+    let (node, agent) = first.split_once('/').unwrap();
+    assert!(done(&s.call(node, agent, "handoff", &hand)));
+    let (node, agent) = other.split_once('/').unwrap();
+    let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+    assert!(done(&s.call(node, agent, "task_complete", &report)));
+    s.drive(2_000);
+    s.drive(3_000);
+    let (gives, checks) = s.sent();
+    assert!(gives.is_empty(), "{gives:?}");
+    assert_eq!(checks.len(), 1, "one check");
+    assert_eq!(checks[0].agent_id, agent, "for the agent that reported it");
+    let id = checks[0].run_id.clone().try_into().unwrap();
+    s.hub.check_came_back(&id);
+    let refused = Checked::refused(Some("checkout"));
+    s.hub.flow_check_answered("p", id, refused, s.now + 4_000);
+    s.drive(5_000);
+    assert_eq!(s.run().paused_why(), "checkout", "{tag}: the pause");
+    assert_eq!(
+        notices(&mut s),
+        [handed_on_notice(&task)],
+        "{tag}: told once"
+    );
+    for at in [6_000, 30_000, 60_000] {
+        s.drive(at);
+    }
+    let (gives, checks) = s.sent();
+    assert!(
+        gives.is_empty() && checks.is_empty(),
+        "{tag}: nothing more out"
+    );
+    assert_eq!(s.run().paused_why(), "checkout", "{tag}: still paused");
+    assert!(notices(&mut s).is_empty(), "{tag}: told once only");
+    (s, task)
+}
+
+/// The flow's words to the leader since the last look (as [`spent_notices`] takes them).
+fn notices(s: &mut Stand) -> Vec<String> {
+    spent_notices(s)
+}
+
+/// The card given anew after a way out: claimed, reported by its agent, its check run and passed. The check's agent.
+fn given_anew_and_checked(s: &mut Stand, task: &str, at: u64) -> String {
+    use agora_mesh::flow_drive::Checked;
+    s.drive(at);
+    assert_eq!(s.claimed(), task, "given anew");
+    s.drive(at + 1_000);
+    let author = s.run().given_agent.unwrap();
+    let (node, agent) = author.split_once('/').unwrap();
+    let report = format!(r#"{{"task_id":"{task}","summary":"again"}}"#);
+    assert!(done(&s.call(node, agent, "task_complete", &report)));
+    s.drive(at + 2_000);
+    let (_, checks) = s.sent();
+    assert_eq!(checks.len(), 1, "its check");
+    assert_eq!(checks[0].agent_id, agent);
+    let id = checks[0].run_id.clone().try_into().unwrap();
+    s.hub.check_came_back(&id);
+    let passed = Checked::Ran {
+        outcome: true,
+        tail: None,
+    };
+    s.hub
+        .flow_check_answered("p", id, passed, s.now + at + 3_000);
+    s.drive(at + 4_000);
+    author
+}
+
+/// The way out the notice names first, accepted: the person accepts the work in Review and starts the flow again; it goes on past the
+/// check to the person's word, which it has, and the leader hears the card went all the way. (Row `inside-yes` of the flow acceptance,
+/// moved here when Amendment K made the new agent's own report count, t-15843.)
+#[test]
+fn a_card_handed_on_and_refused_there_goes_on_once_the_person_accepts_it() {
+    let (mut s, task) = handed_on_and_refused("handed-yes", true);
+    review(&s, &task, v::TaskReviewDecision::Accept);
+    s.enable().unwrap();
+    for at in [10_000, 11_000, 12_000] {
+        s.drive(at);
+    }
+    // Read before `sent`, which takes everything the machines were sent.
+    assert_eq!(notices(&mut s), [handed_went(&task)]);
+    let (gives, checks) = s.sent();
+    assert!(
+        gives.is_empty() && checks.is_empty(),
+        "no new give, no check"
+    );
+    assert_eq!(s.status(&task), TaskStatus::Done);
+    assert!(s.run().paused_why().is_empty());
+    let steps: Vec<String> = s
+        .hub
+        .lock()
+        .task_history
+        .for_task("p", &task)
+        .filter(|line| line.kind() == v::TaskHistoryKind::FlowStep)
+        .map(|line| line.text.clone())
+        .collect();
+    let after = steps
+        .iter()
+        .skip_while(|t| !t.starts_with("hold · reported"));
+    let after: Vec<&str> = after.skip(1).map(String::as_str).collect();
+    assert_eq!(
+        after,
+        [
+            "tests · review_accepted · went back 0",
+            "tests · decided_before · went back 0",
+            "tell · messaged · went back 0",
+            "tell · next · went back 0"
+        ],
+        "past the check, to the person's word and the leader: {steps:?}"
+    );
+    s.end();
+}
+
+/// The way out the notice names first, returned: the person returns the work, puts the card in To do and starts the flow again; it gives
+/// the card anew, its check passes, the person accepts it and it went all the way. (Row `inside-no` of the flow acceptance, moved here
+/// with `inside-yes`.)
+#[test]
+fn a_card_handed_on_and_refused_there_is_given_anew_once_the_person_returns_it() {
+    let (mut s, task) = handed_on_and_refused("handed-no", true);
+    review(&s, &task, v::TaskReviewDecision::Return);
+    let to_do = v::board_edit::Edit::Change(v::BoardTaskChange {
+        task_id: task.clone(),
+        stage: Some(v::TaskStage::Todo as i32),
+        ..Default::default()
+    });
+    board_edit(&s, to_do);
+    s.enable().unwrap();
+    given_anew_and_checked(&mut s, &task, 10_000);
+    let run = s.run().run.expect("at the person's word");
+    assert_eq!(s.run().task.as_deref(), Some(task.as_str()));
+    assert!(run.paused.is_none(), "{run:?}");
+    let decide = v::TaskReviewDecide {
+        project_id: "p".into(),
+        task_id: task.clone(),
+        report_revision: 2,
+        decision: v::TaskReviewDecision::Accept as i32,
+        return_note: String::new(),
+    };
+    s.hub.task_review_decide("owner", &decide, s.now).unwrap();
+    s.drive(20_000);
+    s.drive(21_000);
+    assert_eq!(notices(&mut s), [handed_went(&task)]);
+    assert_eq!(s.status(&task), TaskStatus::Done);
+    s.end();
+}
+
+/// The other way out the notice names: the person stops the flow for this card and moves it to To do; the flow takes it as a new one,
+/// its check passes, and it went all the way. (Row `inside` of the flow acceptance before Amendment K, t-15843; that row now shows the
+/// check run for the new agent.)
+#[test]
+fn a_card_handed_on_and_refused_there_is_taken_anew_once_stopped_for_and_put_in_to_do() {
+    let (mut s, task) = handed_on_and_refused("handed-stop", false);
+    let sha256 = s.run().sha256;
+    let stop_for = v::CommandRequest {
+        command: Some(Cmd::FlowStop(v::FlowStop {
+            project_id: "p".into(),
+            flow_sha256: sha256.to_vec(),
+            task_id: task.clone(),
+        })),
+        ..Default::default()
+    };
+    s.hub
+        .shared_flow_command(&stop_for, "owner", s.now)
+        .unwrap()
+        .unwrap();
+    let reopen = v::board_edit::Edit::Reopen(v::BoardTaskReopen {
+        task_id: task.clone(),
+        stage: v::TaskStage::Todo as i32,
+    });
+    board_edit(&s, reopen);
+    given_anew_and_checked(&mut s, &task, 10_000);
+    s.drive(20_000);
+    assert_eq!(notices(&mut s), [handed_went(&task)]);
+    s.end();
+}

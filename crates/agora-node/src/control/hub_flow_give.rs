@@ -876,7 +876,7 @@ mod tests {
                     policy: Box::new(|| "give_and_check"),
                     in_force: n.mesh.flows_in_force(),
                     vouched: Box::new(move |s, now| grants.flow_statement_vouched(s, now)),
-                    holder: Box::new(move |agent, project, task| {
+                    holder: Box::new(move |agent, project, task, _flow| {
                         let held = mesh
                             .upgrade()
                             .and_then(|m| m.flow_task_holder(project, task))
@@ -891,7 +891,7 @@ mod tests {
                             run: Some([7; 16]),
                         })
                     }),
-                    holds: Box::new(|_, _, _| true),
+                    holds: Box::new(|_, _, _, _| true),
                     spend: Box::new(|_, _| Ok(())),
                     redact: Box::new(|t| t.to_string()),
                     path: std::env::var_os("PATH"),
@@ -980,6 +980,128 @@ mod tests {
         );
     }
 
+    /// ADR-0169 Amendment K (t-15843): the flow gave card `t-1` to agent `a` of this node; `a` handed it on to `b`, bound to the same slot,
+    /// and `b` reported it itself through this node. The hub's check of the card then runs for `b` (before Amendment K it was refused as
+    /// `checkout`, and the run paused). After the board took `a`'s handoff a check for `a` is refused; handed back and reported by `a`, it
+    /// runs for `a` again.
+    #[test]
+    fn a_shared_flows_check_runs_for_the_agent_that_reported_the_card_it_was_handed() {
+        let n = node("k-handed");
+        let argv = if cfg!(windows) {
+            r#"["cmd", "/C", "exit 0"]"#
+        } else {
+            r#"["sh", "-c", "exit 0"]"#
+        };
+        let bytes = format!(
+            "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
+             [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
+             [[steps]]\nid = \"give\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"tests\"\n\n\
+             [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = {argv}\ntimeout_s = 60\nnext = \"passed\"\n\n\
+             [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n"
+        )
+        .into_bytes();
+        let s = with_flow(&n.owner, flow(&n.owner, P, "a", NOW + HOUR, false), bytes);
+        // Both agents are developers of the team the hub stated: a (first run 7) and b (first run 8).
+        let mut statement = team(P, "a");
+        statement.upserted.push(v1::TeamMember {
+            agent: Some(identity("n", "b", 8)),
+            role: v1::TeamRole::Developer as i32,
+            bound_run_id: Vec::new(),
+        });
+        n.mesh.take_team_statement(&statement).unwrap();
+        let teams = n.mesh.hub_statements().unwrap();
+        teams.take_flow(&s, NOW).unwrap();
+        let checkout = n.dir.join("checkout");
+        std::fs::create_dir_all(&checkout).unwrap();
+        let (mesh, grants) = (Arc::downgrade(&n.mesh), Arc::clone(&n.grants));
+        n.mesh
+            .set_flow_checks(Arc::new(crate::flow_checks::FlowChecks::new(
+                crate::flow_checks::Sources {
+                    policy: Box::new(|| "give_and_check"),
+                    in_force: n.mesh.flows_in_force(),
+                    vouched: Box::new(move |s, now| grants.flow_statement_vouched(s, now)),
+                    // As the node's own (daemon/node.rs): the holder is judged by this node's records, for the check's flow.
+                    holder: Box::new(move |agent, project, task, flow| {
+                        if !mesh
+                            .upgrade()
+                            .is_some_and(|m| m.flow_holder_is(project, task, agent, flow))
+                        {
+                            return Err("checkout");
+                        }
+                        Ok(crate::flow_checks::Holder {
+                            checkout: checkout.clone(),
+                            sandbox: None,
+                            git_file: None,
+                            run: Some([7; 16]),
+                        })
+                    }),
+                    holds: Box::new(|_, _, _, _| true),
+                    spend: Box::new(|_, _| Ok(())),
+                    redact: Box::new(|t| t.to_string()),
+                    path: std::env::var_os("PATH"),
+                    home: std::env::var_os("HOME"),
+                },
+                crate::grants::now_ms,
+            )));
+        let run = |agent: &str, id: u8| {
+            let req = v1::CommandRequest {
+                command: Some(Cmd::FlowCheckRun(v1::FlowCheckRun {
+                    project_id: P.into(),
+                    flow_sha256: s.flow_sha256.clone(),
+                    step_id: "tests".into(),
+                    task_id: "t-1".into(),
+                    agent_id: agent.into(),
+                    run_id: vec![id; 16],
+                    statement: Some(s.clone()),
+                })),
+                ..Default::default()
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            n.mesh
+                .take_shared_flow_check(&req, Box::new(move |r| tx.send(r).unwrap()))
+                .map(|()| rx)
+        };
+        let passes = |agent: &str, id: u8| {
+            let answer = run(agent, id)
+                .unwrap_or_else(|e| panic!("{agent}: {e:?}"))
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                (answer.run_id, answer.outcome),
+                (vec![id; 16], true),
+                "{agent}"
+            );
+        };
+        let refused = |agent: &str, id: u8| {
+            let e = run(agent, id).expect_err(agent);
+            assert_eq!(
+                (e.code.as_str(), e.params.get("reason")),
+                (
+                    "flow.check_refused",
+                    Some(&agora_protocol::ParamValue::Str("checkout".into()))
+                ),
+                "{agent}"
+            );
+        };
+        teams
+            .note_flow_give(P, &s.flow_sha256, "t-1", "a", &hex(&[7; 16]))
+            .unwrap()
+            .unwrap();
+        passes("a", 1);
+        refused("b", 2);
+        // b reported the card it was handed, itself, through this node.
+        assert!(teams.note_report(P, "t-1", "b", &hex(&[8; 16])));
+        passes("b", 3);
+        // The board took a's handoff: no check of the card for a here any more.
+        teams.forget_handed_on(P, "t-1", "a");
+        refused("a", 4);
+        passes("b", 5);
+        // Handed back to a, which reports it: the check runs in a's place again.
+        assert!(teams.note_report(P, "t-1", "a", &hex(&[7; 16])));
+        passes("a", 6);
+    }
+
     /// ADR-0191 (t-11005): the hub's `FlowCheckEnd` for a shared project ends exactly the check it asked for, with no answer (so never a
     /// pass), and is answered with an empty `CommandOk`; one for a project whose team the hub does not write is refused, and one for
     /// another run leaves the check running.
@@ -1011,7 +1133,7 @@ mod tests {
                 policy: Box::new(|| "give_and_check"),
                 in_force: n.mesh.flows_in_force(),
                 vouched: Box::new(move |s, now| grants.flow_statement_vouched(s, now)),
-                holder: Box::new(move |_, _, _| {
+                holder: Box::new(move |_, _, _, _| {
                     Ok(crate::flow_checks::Holder {
                         checkout: checkout.clone(),
                         sandbox: None,
@@ -1019,7 +1141,7 @@ mod tests {
                         run: Some([7; 16]),
                     })
                 }),
-                holds: Box::new(|_, _, _| true),
+                holds: Box::new(|_, _, _, _| true),
                 spend: Box::new(|_, _| Ok(())),
                 redact: Box::new(|t| t.to_string()),
                 path: std::env::var_os("PATH"),
@@ -1503,7 +1625,7 @@ mod tests {
                         Some(m) => m.vouch_flow(&vouch_grants, s, now),
                         None => grants.flow_statement_vouched(s, now),
                     }),
-                    holder: Box::new(move |agent, project, task| {
+                    holder: Box::new(move |agent, project, task, _flow| {
                         let m = mesh.upgrade().ok_or("checkout")?;
                         let held = m.flow_task_holder(project, task).ok_or("checkout")?;
                         let run = [now_running.load(std::sync::atomic::Ordering::SeqCst); 16];
@@ -1519,7 +1641,7 @@ mod tests {
                             run: Some([7; 16]),
                         })
                     }),
-                    holds: Box::new(|_, _, _| true),
+                    holds: Box::new(|_, _, _, _| true),
                     spend: Box::new(|_, _| Ok(())),
                     redact: Box::new(|t| t.to_string()),
                     path: std::env::var_os("PATH"),
@@ -1631,7 +1753,7 @@ mod tests {
                         Some(m) => m.vouch_flow(&grants, s, now),
                         None => grants.flow_statement_vouched(s, now),
                     }),
-                    holder: Box::new(move |agent, project, task| {
+                    holder: Box::new(move |agent, project, task, _flow| {
                         if !at_the_start(agent, project, task) {
                             return Err("checkout");
                         }
@@ -1642,7 +1764,7 @@ mod tests {
                             run: Some([7; 16]),
                         })
                     }),
-                    holds: Box::new(move |agent, project, task| holds(agent, project, task)),
+                    holds: Box::new(move |agent, project, task, _flow| holds(agent, project, task)),
                     spend: Box::new(|_, _| Ok(())),
                     redact: Box::new(|t| t.to_string()),
                     path: std::env::var_os("PATH"),
@@ -2142,7 +2264,7 @@ mod tests {
                         policy: Box::new(|| "give_and_check"),
                         in_force: n.mesh.flows_in_force(),
                         vouched: Box::new(move |s, now| grants.flow_statement_vouched(s, now)),
-                        holder: Box::new(move |agent, project, task| {
+                        holder: Box::new(move |agent, project, task, _flow| {
                             let held = mesh
                                 .upgrade()
                                 .and_then(|m| m.flow_task_holder(project, task))
@@ -2157,7 +2279,7 @@ mod tests {
                                 run: Some([7; 16]),
                             })
                         }),
-                        holds: Box::new(|_, _, _| true),
+                        holds: Box::new(|_, _, _, _| true),
                         spend: Box::new(|_, _| Ok(())),
                         redact: Box::new(|t| t.to_string()),
                         path: std::env::var_os("PATH"),

@@ -413,10 +413,12 @@ pub struct Holder {
 pub type InForce = Box<dyn Fn(&str, &[u8]) -> Option<(u64, v1::FlowStatement)> + Send + Sync>;
 /// Whether the owner's device still vouches for a kept statement at a time.
 pub type Vouched = Box<dyn Fn(&v1::FlowStatement, u64) -> Result<(), Error> + Send + Sync>;
-/// The task's holder: (agent, project, task), or the reason it is not one (`checkout`, `confinement`).
-pub type HolderOf = Box<dyn Fn(&str, &str, &str) -> Result<Holder, &'static str> + Send + Sync>;
-/// Whether the task's holder still holds it: (agent, project, task).
-pub type HoldsOf = Box<dyn Fn(&str, &str, &str) -> bool + Send + Sync>;
+/// The task's holder: (agent, project, task, the check's flow by its hash), or the reason it is not one (`checkout`, `confinement`).
+/// ADR-0169 Amendment K: the flow, since an agent's own report of a card counts only when the check's very flow binds it.
+pub type HolderOf =
+    Box<dyn Fn(&str, &str, &str, &[u8]) -> Result<Holder, &'static str> + Send + Sync>;
+/// Whether the task's holder still holds it: (agent, project, task, the check's flow by its hash).
+pub type HoldsOf = Box<dyn Fn(&str, &str, &str, &[u8]) -> bool + Send + Sync>;
 /// Spends a run id until a time: its refusal when it was spent before (`replayed`) or cannot be kept (`node.resource_limit`).
 pub type Spend = Box<dyn Fn(&[u8], u64) -> Result<(), Error> + Send + Sync>;
 
@@ -709,7 +711,13 @@ impl FlowChecks {
             .ok()
             .and_then(|f| f.check(&req.step_id).cloned())
             .ok_or_else(|| refused("step"))?;
-        let holder = (src.holder)(&req.agent_id, &req.project_id, &req.task_id).map_err(refused)?;
+        let holder = (src.holder)(
+            &req.agent_id,
+            &req.project_id,
+            &req.task_id,
+            &req.flow_sha256,
+        )
+        .map_err(refused)?;
         let stop = Arc::new(AtomicBool::new(false));
         {
             let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
@@ -765,6 +773,7 @@ impl FlowChecks {
         let (sources, running) = (self.sources.clone(), self.running.clone());
         let (agent, run_id) = (req.agent_id.clone(), req.run_id.clone());
         let (project, task) = (req.project_id.clone(), req.task_id.clone());
+        let flow = req.flow_sha256.clone();
         let clock = self.now;
         let (flow_project, flow_sha256) = (req.project_id.clone(), req.flow_sha256.clone());
         let started = std::thread::Builder::new()
@@ -780,6 +789,7 @@ impl FlowChecks {
                     let (sources, stop, over) = (sources.clone(), stop.clone(), finished.0.clone());
                     let stopped_why = stopped_why.clone();
                     let (agent, project, task) = (agent.clone(), project.clone(), task.clone());
+                    let flow = flow.clone();
                     // A watcher that cannot start leaves the check as it was before: it runs to its end or its limit.
                     let _ = std::thread::Builder::new()
                         .name("agora-flow-check-holder".into())
@@ -828,7 +838,7 @@ impl FlowChecks {
                                     stop_by_watch(&stop, &stopped_why, WatchStop::Policy(policy));
                                     break;
                                 }
-                                misses = if (sources.holds)(&agent, &project, &task) {
+                                misses = if (sources.holds)(&agent, &project, &task, &flow) {
                                     0
                                 } else {
                                     misses + 1
@@ -850,7 +860,7 @@ impl FlowChecks {
                     running,
                     agent: agent.clone(),
                 };
-                let ended = match (sources.holder)(&agent, &project, &task) {
+                let ended = match (sources.holder)(&agent, &project, &task, &flow) {
                     // Its flow was stopped or replaced meanwhile: nothing is answered.
                     _ if stop.load(Ordering::SeqCst) => Ended::Stopped,
                     Ok(now) if now.run.is_some() && now.run == holder.run => {
@@ -1884,7 +1894,7 @@ mod tests {
                         Err(Error::new(ErrorCode::ApprovalSignatureInvalid))
                     }
                 }),
-                holder: Box::new(move |agent, project, task| {
+                holder: Box::new(move |agent, project, task, _flow| {
                     if let Some((came, go)) = g.lock().unwrap().take() {
                         came.send(()).unwrap();
                         go.recv().unwrap();
@@ -1908,7 +1918,7 @@ mod tests {
                         run: (run != 0).then_some([run; 16]),
                     })
                 }),
-                holds: Box::new(move |agent, project, task| {
+                holds: Box::new(move |agent, project, task, _flow| {
                     let missed = m2
                         .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                         .is_ok();

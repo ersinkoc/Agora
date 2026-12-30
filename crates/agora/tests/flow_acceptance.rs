@@ -732,27 +732,6 @@ impl<'a> Row<'a> {
         }));
     }
 
-    /// The owner stops the flow for one card.
-    fn stop_for(&self, task: &str) {
-        let flow_sha256 = self.flow_now().unwrap().1;
-        self.command(Cmd::FlowStop(v1::FlowStop {
-            project_id: self.project.into(),
-            flow_sha256,
-            task_id: task.into(),
-        }));
-    }
-
-    /// The owner puts a done card back in To do.
-    fn reopen(&self, task: &str) {
-        self.command(Cmd::BoardEdit(v1::BoardEdit {
-            project_id: self.project.into(),
-            edit: Some(v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
-                task_id: task.into(),
-                stage: v1::TaskStage::Todo as i32,
-            })),
-        }));
-    }
-
     /// The person puts the open card `task` in To do.
     fn to_do(&self, task: &str) {
         self.command(Cmd::BoardEdit(v1::BoardEdit {
@@ -1036,41 +1015,40 @@ impl<'a> Row<'a> {
         });
     }
 
-    /// The developer that got `task` hands it to the other one, who reports it; the flow asks that one's machine for the check and pauses.
-    fn handed_on_and_paused(&mut self, task: &str) {
+    /// The developer that got `task` hands it to the other one, on the other machine, who reports it. Under ADR-0169 Amendment K (t-15843)
+    /// that agent's own report counts there as the holder's record: the flow's check runs once, in that agent's folder, and none runs in
+    /// the first one's. Says who has the card. (Before Amendment K the other machine refused the check and the flow paused. Where no
+    /// report of the new agent is noted that pause stands, and the hub's tests show it and its ways out, `a_card_handed_on_and_refused_…`
+    /// in `agora-hub`'s `flow_faults_tests.rs`: the rows `inside-yes` and `inside-no` moved there.)
+    fn handed_on_and_checked(&mut self, task: &str) -> &'static str {
         let first = self.given_to(task, &["dev", "dev2"]);
         let other = if first == "dev" { "dev2" } else { "dev" };
         let before = self.checks_run();
         self.hand_on(first, other, task);
         self.hand(other).report(task);
-        wait(&format!("{}: the pause", self.name), || {
-            self.task(task)
-                .flow_run
-                .is_some_and(|r| r.paused_why == "checkout")
-        });
-        // The leader hears it before anybody does something about it.
-        let notice = handed_on_notice(task);
         wait(
-            &format!("{}: the leader told of the pause", self.name),
-            || self.hand("lead").flow_notices().contains(&notice),
+            &format!("{}: the check after the hand-on", self.name),
+            || self.checks_run() > before,
         );
-        assert_eq!(self.checks_run(), before, "no check in either folder");
-    }
-
-    /// The flow gives `task` once more and it goes the plain way.
-    fn done_after_all(&mut self, task: &str) {
-        const DEVS: &[&str] = &["dev", "dev2"];
-        wait(&format!("{}: given anew", self.name), || {
-            let task = self.task(task);
-            !task.done && DEVS.iter().any(|d| self.key(d) == task.claimed_by_agent_id)
-        });
-        let who = self.task(task).claimed_by_agent_id;
-        let who = *DEVS.iter().find(|d| self.key(d) == who).unwrap();
-        let nth = self.hands[who].prompts(task).len().max(1);
-        self.typed(who, task, nth);
-        self.hand(who).report(task);
-        let review = self.asked(task, 1);
-        self.hand("rev").report(&review);
+        let ran = std::fs::read_to_string(&self.checks).unwrap_or_default();
+        let ran: Vec<&str> = ran.lines().skip(before).collect();
+        let same = |line: &str, name: &str| {
+            let a = std::fs::canonicalize(line).unwrap_or_else(|_| line.into());
+            let b = self.folder(name);
+            a == std::fs::canonicalize(&b).unwrap_or(b)
+        };
+        assert_eq!(ran.len(), 1, "{}: one check: {ran:?}", self.name);
+        assert!(
+            same(ran[0], other),
+            "{}: in the new holder's folder: {ran:?}",
+            self.name
+        );
+        assert!(
+            !same(ran[0], first),
+            "{}: not in the first one's: {ran:?}",
+            self.name
+        );
+        other
     }
 
     /// Whether the last step in the history of `task` ended its run, as it does for a card that is gone.
@@ -1580,72 +1558,21 @@ fn the_checks_are_spent(world: &World) -> Row<'_> {
     row
 }
 
-/// Row 13, inside the slot: the developer hands the card to the other developer, on the other machine. The run goes on with that one, but
-/// its machine has no give of the card and refuses the check (t-15843; ADR-0169 Amendment A decision 4), so the flow pauses and says what
-/// helps. No check runs, least of all in the first developer's folder. `out` is one of the ways out it names.
-fn handed_on<'w>(
-    world: &'w World,
-    name: &'static str,
-    review: bool,
-    out: fn(&mut Row<'w>, &str),
-) -> Row<'w> {
+/// Row 13, inside the slot, as ADR-0169 Amendment K (t-15843) changed it: the developer hands the card to the other developer, on the
+/// other machine, who reports it. That agent's own report counts there as the holder's record, so the check runs once, in its folder,
+/// and the card goes all the way. (This row paused before Amendment K and took the way out by Stop and To do.)
+fn handed_on_then_checked(world: &World) -> Row<'_> {
     let mut agents = AGENTS.to_vec();
     agents.push(("dev2", "beta", TeamRole::Developer));
-    let mut row = Row::new(world, name, &agents);
-    if review {
-        row.review(true);
-        row.enable(PLAIN);
-    } else {
-        row.enable(&without_review());
-    }
+    let mut row = Row::new(world, "inside", &agents);
+    row.enable(&without_review());
     let card = row.add("One");
-    row.handed_on_and_paused(&card);
-    out(&mut row, &card);
-    row.leader_hears(&[&handed_on_notice(&card), ALL_THE_WAY]);
+    row.handed_on_and_checked(&card);
+    let review = row.asked(&card, 1);
+    row.hand("rev").report(&review);
+    row.leader_hears(&[ALL_THE_WAY]);
     row.closing_look();
     row
-}
-
-fn handed_on_notice(card: &str) -> String {
-    format!(
-        "[flow accept] The flow has paused at a task, because the machine could not tell which folder a check belongs to. If the task was \
-         handed on to another agent, starting the flow again does not help by itself: the person first accepts or returns the task in \
-         Review and then starts the flow again, or stops the flow for this task and then moves the task to To do. Otherwise it goes on \
-         when the person who started it starts it again: {card}"
-    )
-}
-
-/// The way out: Stop for this task, then To do. The flow takes the card as a new one.
-fn handed_on_then_todo(world: &World) -> Row<'_> {
-    handed_on(world, "inside", false, |row, card| {
-        row.stop_for(card);
-        row.reopen(card);
-        row.done_after_all(card);
-    })
-}
-
-/// The way out: the person accepts the work, and starts the flow again: it goes on past the check and the review.
-fn handed_on_then_accepted(world: &World) -> Row<'_> {
-    handed_on(world, "inside-yes", true, |row, card| {
-        row.decide(card, v1::TaskReviewDecision::Accept);
-        row.enable(PLAIN);
-    })
-}
-
-/// The way out: the person returns the work to To do, and starts the flow again: it gives the card anew.
-fn handed_on_then_returned(world: &World) -> Row<'_> {
-    handed_on(world, "inside-no", true, |row, card| {
-        row.decide(card, v1::TaskReviewDecision::Return);
-        row.to_do(card);
-        row.enable(PLAIN);
-        row.done_after_all(card);
-        wait("the person asked", || {
-            row.task(card)
-                .flow_run
-                .is_some_and(|r| r.step_id == "decide")
-        });
-        row.decide(card, v1::TaskReviewDecision::Accept);
-    })
 }
 
 /// Row 13, outside the slot: the developer hands the card to the leader: the run ends, the leader hears it once, the card goes on with
@@ -1789,13 +1716,14 @@ fn two_flows_by_label(world: &World) -> Row<'_> {
 }
 
 /// The long row: five cards in one project, one after the other: one plain, one its review gives back, one that fails its check, one
-/// handed on to the other developer and stopped for (t-15843), one archived while its review is out.
+/// handed on to the other developer and checked in that one's folder (ADR-0169 Amendment K, t-15843: before it, the flow paused and the
+/// row stopped it for that card), one archived while its review is out.
 fn five_cards(world: &World) -> Row<'_> {
     const DEVS: &[&str] = &["dev", "dev2"];
     let mut agents = AGENTS.to_vec();
     agents.push(("dev2", "beta", TeamRole::Developer));
     let mut row = Row::new(world, "five", &agents);
-    row.checks_end(&[0, 0, 0, 1, 0, 0]);
+    row.checks_end(&[0, 0, 0, 1, 0, 0, 0]);
     row.enable(&without_review());
     let cards: Vec<String> = ["Plain", "Back", "Fails", "Handed", "Archived"]
         .iter()
@@ -1830,8 +1758,10 @@ fn five_cards(world: &World) -> Row<'_> {
     row.hand("rev").report(&review);
     all(&mut row, 3);
 
-    row.handed_on_and_paused(&cards[3]);
-    row.stop_for(&cards[3]);
+    row.handed_on_and_checked(&cards[3]);
+    let review = row.asked(&cards[3], 1);
+    row.hand("rev").report(&review);
+    all(&mut row, 4);
 
     let who = row.given_to(&cards[4], DEVS);
     row.hand(who).report(&cards[4]);
@@ -1841,12 +1771,7 @@ fn five_cards(world: &World) -> Row<'_> {
         row.task_is_out_of_the_flow(&cards[4])
     });
     row.hand("rev").report(&review);
-    row.leader_hears(&[
-        ALL_THE_WAY,
-        ALL_THE_WAY,
-        ALL_THE_WAY,
-        &handed_on_notice(&cards[3]),
-    ]);
+    row.leader_hears(&[ALL_THE_WAY, ALL_THE_WAY, ALL_THE_WAY, ALL_THE_WAY]);
     row.closing_look();
     row
 }
@@ -2101,7 +2026,7 @@ const ROWS: &[(&str, Body)] = &[
     ("returns", the_person_returns_early),
     ("archived", the_card_is_archived),
     ("budget", the_budget_is_spent),
-    ("inside", handed_on_then_todo),
+    ("inside", handed_on_then_checked),
     ("outside", handed_on_to_somebody_else),
     ("ended", the_developer_ends),
     ("restarted", the_named_agent_is_restarted),
@@ -2121,8 +2046,6 @@ const ALONE: &[(&str, Body)] = &[
     ("hub", the_hub_is_away),
     // These take nothing away. All leaders above are on one machine, which takes at most 30 messages of flows a minute (t-15842).
     ("checks", the_checks_are_spent),
-    ("inside-yes", handed_on_then_accepted),
-    ("inside-no", handed_on_then_returned),
 ];
 
 #[test]

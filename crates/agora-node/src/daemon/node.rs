@@ -1143,15 +1143,16 @@ impl Node {
                         Some(m) => m.vouch_flow(&vouching, s, now),
                         None => vouching.flow_statement_vouched(s, now),
                     }),
-                    holder: Box::new(move |agent, project, task| {
-                        // The board's holder first, with the mesh's lock let go before the supervisor's is taken.
-                        let held = holder_mesh
+                    holder: Box::new(move |agent, project, task, flow| {
+                        // The board's holder first (ADR-0169 Amendment K: or, on a shared board, the agent that reported the card itself
+                        // while the check's very flow binds it), with the mesh's lock let go before the supervisor's is taken.
+                        if !holder_mesh
                             .upgrade()
-                            .and_then(|m| m.flow_task_holder(project, task))
-                            .ok_or("checkout")?;
-                        if held.as_str() != agent {
+                            .is_some_and(|m| m.flow_holder_is(project, task, agent, flow))
+                        {
                             return Err("checkout");
                         }
+                        let held = agora_core::AgentId::new(agent);
                         // Amendment E: a run taken up from the holder has its level in the session ledger, asked before the
                         // supervisor's lock is taken.
                         let ledger_level = check_ledger.launched_level(held.as_str());
@@ -1207,16 +1208,14 @@ impl Node {
                     // (`holds_pinned_run`, tested in mesh_server/hub_team.rs), so the common case is never ended here. The supervisor's lock is held
                     // for the `list()` clone only, never across the mesh's looks. The watcher ends a check after several misses in a row. A project
                     // whose board changes hands during a check (`flow_task_holder` reads the other board) may also end it: that is a new writer.
-                    holds: Box::new(move |agent, project, task| {
+                    holds: Box::new(move |agent, project, task, flow| {
                         let Some(m) = holds_mesh.upgrade() else {
                             return false;
                         };
-                        let Some(held) = m.flow_task_holder(project, task) else {
-                            return false;
-                        };
-                        if held.as_str() != agent {
+                        if !m.flow_holder_is(project, task, agent, flow) {
                             return false;
                         }
+                        let held = agora_core::AgentId::new(agent);
                         let run = holds_sup
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
