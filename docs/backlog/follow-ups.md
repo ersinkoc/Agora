@@ -50,12 +50,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A check after the review waits for the owner when fresh pins name another developer while the review is out** (t-15835, from reading,
   2026-12-27). The run goes on, but the machine gave the card to the old developer, whom the new pins do not name, so it refuses the check
   at each start. The way out: Stop for this task, then To do.
-- **A check put off takes back the last one counted** (`RunState::check_not_begun`, t-15712). Right while a flow has one check out at a
-  time; with several cards a flow it must know which check was put off.
-- **A shared board cannot call one give back** (t-15781, **decision**, from reading, 2026-12-27). Once the hub has sent a flow's give to a machine and it
-  waits there untyped, the person's decision on the work, like the owner's Stop of one task, does not reach it: the agent still gets that
-  prompt. No message of `flow.proto` names one give to take back; a new one needs the maintainer's yes (one more reason for ADR-0169
-  Amendment H). A machine's own board takes it back.
+- **A shared board cannot call one give back except on one-card Stop** (t-15781, **decision**, updated 2026-12-30). The owner's Stop
+  of one task now reaches machines agreeing `flow.stop_task.v1` and withdraws its untyped prompt (ADR-0169 Amendment H, t-17356,
+  `adb118423`). Other decisions on the work (and older nodes without `flow.stop_task.v1`) still do not reach an untyped prompt waiting
+  on another machine; a new message of `flow.proto` would need the maintainer's yes. A machine's own board takes it back.
 - **rusqlite 0.44 with SQLite 3.55.0 is ready and waits** (t-15583, decided 2026-12-26): a first .0 release of 2026-12-07 under the store
   that holds everything, and its notes name nothing we miss in 3.54.1. The first of these opens it again: SQLite 3.55.1, a security notice
   on 3.54.1, or 1 March 2027. The patch is on the card and on the Mac (`~/.cache/agt36/t15583/36-rusqlite.patch`, sha256
@@ -728,7 +726,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`scripts/e2e-agent-use.mjs` was red once** (blackview, 2026-12-29), beside three other browser scripts: "the agent's pane head says what
   it uses" did not come within its 60 s, while the list's card and the machine's page had their figures. 10 of 10 green after it, five
   alone and four at the same time among them. Cause not found.
-- **`job_node_end`'s `a_killed_nodes_jobs_leave_nothing_running_once_a_node_starts` was red once** (`job_node_end.rs:342`, blackview,
+- **`job_node_end`'s `a_killed_nodes_jobs_leave_nothing_running_once_a_node_starts` was red once** (`job_node_end.rs:382`, blackview,
   2026-12-29), at load about 2: 2 s after the kill the job's plain child still ran. One path to exactly that was found and mended (t-17318:
   the watcher left before a slowly ending node was gone), but not shown to be the cause of that run. A second sighting reopens it.
 - **`jobs::left::tests::a_member_of_a_gone_jobs_session_is_ended_only_when_proven` was red once** (`agora-node/src/jobs/left.rs:746`,
@@ -924,11 +922,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   confined test agent writes its own there. The variable is not simply moved: the nodes of one user look in that folder whether another
   still uses a shared folder's entry (`line_in_use_elsewhere`), so a test that cannot see the person's agents could take back one they
   need. If reading shows that a test's agent never gets the same line as a person's, `scratch_home` may move it.
-- **On a shared board a flow's message to the leader is lost if the hub ends right after the step's commit** (from reading, t-15677,
-  updated t-17166, 2026-12-29). A machine's own board keeps owed notices beside its store (`local_board::flow_notices`, bounded to 256)
-  until the inbox flush succeeds — note that an entry whose flow moved on while its reader was away is dropped on restart (what is kept
-  is the word of a flow's last step). On a shared board, the hub still retries only from memory (`hub/flows.rs`,
-  `self.flow_gives.standing`).
+- **A flow's owed notice whose flow moved on while its reader was away is dropped on restart** (t-15677, updated t-17166, t-17238,
+  2026-12-30). On a machine's own board, owed notices are kept beside the store (`local_board::flow_notices`, bounded to 256) until the
+  inbox flush succeeds, dropping only entries whose flow moved on (what is kept is the word of a flow's last step). On a shared board,
+  the hub now persists owed notices in `flow.owed_notices` (`hub/flows.rs`, `flow_owed::OwedMirror`, t-17238).
 - **A press that the short wait swallows says nothing** (measured 2026-12-28, Chrome and WebKit). Allow and Deny do nothing for a moment after
   a card moved or the person came back to the window (`useAnswerGuard`), so the first click into a window that was not in front only brings
   it back. The buttons are drawn as off meanwhile, but nothing says "press again". A few quiet words would change what an approval says, so
