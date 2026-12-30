@@ -575,9 +575,23 @@ pub(crate) fn resume_all(
         let Some(busy) = ledger.get(&e.agent_id).as_ref().and_then(waits) else {
             continue;
         };
+        // t-17901: the owner may have forbidden it since the machine started (ADR-0210 section 5): the file is read again before each.
+        if what.by_itself && forbidden_now(ledger) {
+            // Operational log: the id.
+            crate::log_line!(
+                "pause {id}: going on by themselves is off now; the rest wait for a person"
+            );
+            return;
+        }
         // The try is on disk before the start: a machine that fails in the middle does not try the same agent at every start.
         if what.by_itself {
-            let write = || ledger.go_on_once(&e.agent_id, id, crate::daemon::now_ms());
+            // Read again before each write too: a write that is tried again may meet the owner's "off" (agent-205's reading).
+            let write = || {
+                if forbidden_now(ledger) {
+                    return Ok(false);
+                }
+                ledger.go_on_once(&e.agent_id, id, crate::daemon::now_ms())
+            };
             match patience.until_written(ctx, write) {
                 Ok(true) => {}
                 Ok(false) => continue,
@@ -612,6 +626,15 @@ pub(crate) fn go_on_by_themselves(
     let due = |p: &&crate::ledger::Pause| boot.is_some_and(|b| goes_on(p, b));
     let pauses = paused.iter().filter_map(crate::ledger::Entry::paused);
     pauses.filter(due).map(|p| p.id.clone()).collect()
+}
+
+/// Whether the owner's policy file forbids paused agents to go on by themselves, as it reads now.
+fn forbidden_now(ledger: &crate::ledger::Ledger) -> bool {
+    ledger.data_dir().is_some_and(|dir| {
+        crate::daemon::read_policy(&dir.join(crate::daemon::POLICY_FILE))
+            .resume
+            .no_after_pause
+    })
 }
 
 fn goes_on(p: &crate::ledger::Pause, boot: &str) -> bool {

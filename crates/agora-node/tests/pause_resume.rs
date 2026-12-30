@@ -673,6 +673,29 @@ fn the_policy_keeps_paused_agents_waiting_after_a_restart_of_the_machine() {
     assert!(entry.paused().unwrap().go_on, "nothing was tried");
 }
 
+/// t-17901: the owner turns going on by themselves off while the machine is bringing its agents back. The groups not begun yet wait for
+/// a person, as they would have with the line there at the start.
+#[test]
+fn the_policy_written_while_agents_go_on_keeps_the_next_group_waiting() {
+    if !supported() {
+        return;
+    }
+    let mut env = Env::new("go-on-off-later");
+    let all: Vec<String> = (0..=AUTO_RESUME_MAX)
+        .map(|_| env.launch("probe", "work"))
+        .collect();
+    env.pause_to(true);
+    env.restart_machine();
+    let (last, group) = all.split_last().unwrap();
+    wait("the first group", || group.iter().all(|a| env.runs(a)));
+    let policy = env.root.join("data").join(agora_node::daemon::POLICY_FILE);
+    std::fs::write(&policy, "resume.after_pause = off\n").unwrap();
+    std::thread::sleep(AUTO_RESUME_GAP + Duration::from_secs(3));
+    assert!(!env.runs(last), "the next group waits for a person");
+    let entry = env.node().ledger.get(last).unwrap();
+    assert!(entry.paused().unwrap().go_on, "it was not tried");
+}
+
 /// The machine was not restarted after all: the node still holds the ended runs.
 #[test]
 fn paused_agents_come_back_on_the_same_node_too_and_the_pause_is_over() {
