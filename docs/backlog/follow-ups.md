@@ -713,6 +713,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **win**: On WHITE (2026-12-30, `2300ab85c173`), the first full walk stopped at `scripts/e2e-reachable.mjs:609`
+  after 401 checks. After the other node restarted, `task_create` on the original node timed out at 15 s. The next
+  `task_claim` had no task id. The exact error was
+  `claimed task: [{"rpcError":{"message":"timeout"}},{"error":{"error":{"code":"protocol.invalid_message","params":{"field":"arguments_json"}}}}]`.
+  The next full walk passed 541/541. All 15 later `REACH_ONLY=phone.project.task-holder` runs passed with unchanged limits.
+  Across 30 claim sessions, initialization took 50–84 ms, creation 2–5 ms and claiming 106–247 ms. The cause is unknown.
+  `scripts/mesh-relay.mjs` does not check the answer to `initialize`, so a relay that never came up can look like a timeout
+  of the first tool. Keep the failed run’s node and hub logs and relay timings on recurrence.
 - **win**: On WHITE (2026-12-30, tree `90c4f63e2f14`), `apps/web/src/net/clearReloadDrafts.test.ts`
   exceeded 5 s in the full web run while checking that sign-in forgets drafts without loading the draft store.
   The first isolated run also timed out (5,011 ms, 1 of 2 passed). The second passed both at the original timeout.
