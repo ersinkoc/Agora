@@ -204,7 +204,8 @@
 [data-head-view='project'] > .pane-head__turn { border-radius: var(--radius-full); }
 .pane-head__who:hover .pane-head__where { color: var(--text); }
 .pane-head__names { display: grid; min-width: 0; line-height: 1.25; }
-.pane-head__name { display: flex; min-width: 0; align-items: baseline; gap: var(--space-1); font-size: var(--text-body); font-weight: 600; color: var(--text); }
+.pane-head__name, .pane-head__project { font-size: var(--text-body); font-weight: 600; color: var(--text); }
+.pane-head__name { display: flex; min-width: 0; align-items: baseline; gap: var(--space-1); }
 .pane-head__where { display: flex; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); white-space: nowrap; }
 .pane-head__machine { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* ADR-0113 amendment, t-15766: the machine's frame colour, a small mark before the machine's name; a card too small for the name has it
@@ -287,24 +288,21 @@
    the card's own room and no more: its two lines (28 px at 1.1 and 12 px at 1.2) are under the card's least height without the block
    padding it gives up, so neither the card nor the terminal under it moves. The machine gives way first, then the agent's name; the
    project's name is cut last, and smaller in a narrow card so more of it is read. */
-.pane-head:has(> [data-head-view='project']) { padding-block: 0; }
 /* In project-first view the whole card takes its project's colour as a soft tint with a hairline, as a state's tint does (ADR-0102): the project is
    known before its name is read, also where a narrow card has no room for it. A project without a colour (ADR-0113: one project alone, or
    a folder outside any) keeps the plain card. */
 .pane-head[data-project-tint] { background: color-mix(in oklab, var(--project) var(--project-strength), var(--surface-1)); border-color: color-mix(in oklab, var(--project) var(--line), var(--surface-1)); }
-.pane-head__project { display: flex; min-width: 0; align-items: center; gap: var(--space-2); font-size: var(--text-display); font-weight: 700; line-height: 1.1; letter-spacing: -0.01em; color: var(--text); }
-/* The name's box clips what is past its width; its own line is too tight for a g's tail, so it has that much more below. */
-.pane-head__project > bdi { padding-block-end: 0.2em; margin-block-end: -0.2em; }
-[data-head-view='project'] .pane-head__where { line-height: 1.2; }
+.pane-head__project { display: flex; min-width: 0; align-items: center; gap: var(--space-1); }
+[data-head-view='project'] .pane-head__where { line-height: 1.25; }
 [data-head-view='project'] .pane-head__where > * + *::before { content: '·'; margin-inline: var(--space-1); }
 .pane-head__agent { display: flex; flex: 0 10000 auto; min-width: 0; align-items: baseline; gap: var(--space-1); font-weight: 600; color: var(--text); }
 .pane-head__word-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pane-head__turn > .state-ring:not(.state-ring--s) { width: 2rem; height: 2rem; margin: 0; }
 .pane-head__turn > .state-ring:not(.state-ring--s) > .kit-avatar { width: 1.5rem; height: 1.5rem; }
-@container pane-head (max-width: 28rem) { .pane-head__project { font-size: var(--text-20); gap: var(--space-1); } }
+@container pane-head (max-width: 28rem) { .pane-head__project { gap: var(--space-1); } }
 /* In the narrowest card the project's name has the room alone: the folder icon and the agent's name go (its tooltip keeps them). */
 @container pane-head (max-width: 22rem) {
-  .pane-head__project { font-size: var(--text-title); line-height: 1.25; }
+  .pane-head__project { line-height: 1.25; }
   .pane-head__project > :not(bdi), .pane-head__agent { display: none; }
   .pane-head__who[data-head-view='project'] { gap: var(--space-1); }
   [data-head-view='project'] .pane-head__where > .pane-head__word-state::before { content: none; }

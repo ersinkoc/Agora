@@ -351,13 +351,13 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           onClick={(e) => { setHeadView(byProject ? 'agent' : 'project'); if (e.detail > 0) e.currentTarget.closest<HTMLElement>('[data-pane]')?.focus({ preventScroll: true }); }}
           {...(folded && f ? { 'data-pane-label': '', ...mergeHandlers(tabMenu(p, f), dragProps(p)) } : {})}>
           <button type="button" className="pane-head__turn" data-head-turn="" aria-pressed={byProject} aria-label={t('pane-head-turn')} onMouseDown={(e) => e.preventDefault()}>
-            <StateAvatar agent={a} size={byProject ? 'm' : 's'} />
+            <StateAvatar agent={a} size="s" />
           </button>
           <span className="sr-only">{stateWord}</span>
           {machineMark(true)}
           {byProject ? <>
             <span className="pane-head__names">
-              <span className="pane-head__project"><ProjectFolder colour={colour} className="size-5" /><bdi className="truncate" data-pane-who-folder="">{project}</bdi></span>
+              <span className="pane-head__project"><ProjectFolder colour={colour} className="size-4" /><bdi className="truncate" data-pane-who-folder="">{project}</bdi></span>
               <span className="pane-head__where" data-pane-who-where=""><span className="pane-head__agent">{agentName}</span>
                 {a.machine && <span className="pane-head__machine" data-pane-who-machine="">{machineMark()}{visibleText(a.machine)}</span>}
                 <span className="pane-head__word-state" data-pane-who-state="" aria-hidden>{stateWord}</span></span>

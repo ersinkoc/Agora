@@ -3,7 +3,6 @@
 .pane-head[data-pane-head] .pane-head__names { display: flex; align-items: center; gap: var(--space-2); }
 .pane-head[data-pane-head] .pane-head__where:has(.pane-head__folder), .pane-head[data-pane-head] .pane-head__machine { display: none; }
 .pane-head[data-pane-head] .pane-head__machine-mark--side { display: block; }
-.pane-head[data-pane-head] .pane-head__project { font-size: var(--text-title); }
 .pane-head[data-pane-head] .pane-head__name { white-space: nowrap; }
 .pane-head :is([data-pane-restart], [data-pane-stop]) { gap: 0; padding-inline: var(--space-2); }
 .pane-head :is([data-pane-restart], [data-pane-stop]) .pane-head__word { max-width: 0; overflow: hidden; }

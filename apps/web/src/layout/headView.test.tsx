@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // An agent pane's head card has two views in the same room: the agent first (as it was), or its project first in large type, so a command
 // does not go to the wrong project. A click on the name turns every pane's card, and the choice is kept on the device.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -126,6 +128,25 @@ describe("a pane's head card, project first", () => {
     draw([agent('a', { terminal: false })]);
     expect(who('a').querySelector('[data-pane-who-state]')).not.toBeNull();
     expect(who('a').querySelector('.state-ring')).not.toBeNull();
+  });
+
+  it('uses the same font size, weight, avatar size, and row padding in both header views (t-17928)', () => {
+    draw([agent('a'), agent('b')]);
+    expect(who('a').querySelector('.state-ring--s')).not.toBeNull();
+    act(() => who('a').click());
+    expect(who('a').querySelector('.state-ring--s')).not.toBeNull();
+    expect(who('a').querySelector('[data-project-colour] svg')?.getAttribute('class')).toContain('size-4');
+
+    const webRoot = resolve(import.meta.dirname, '..');
+    const panes = readFileSync(resolve(webRoot, 'design/parts/panes.css'), 'utf8');
+    const header = readFileSync(resolve(webRoot, 'design/parts/agentHeader.css'), 'utf8');
+    const shell = readFileSync(resolve(webRoot, 'shell/shell.css'), 'utf8');
+    expect(panes).toContain('.pane-head__name, .pane-head__project { font-size: var(--text-body); font-weight: 600; color: var(--text); }');
+    expect(panes).not.toContain('font-size: var(--text-display)');
+    expect(panes).not.toContain('font-size: var(--text-20); gap: var(--space-1);');
+    expect(panes).not.toContain("has(> [data-head-view='project']) { padding-block: 0; }");
+    expect(header).not.toContain('.pane-head__project { font-size: var(--text-title); }');
+    expect(shell).toContain('.shell-main :is(.pane-head__name, .pane-head__project) { font-size: var(--text-16); }');
   });
 
   it("keeps the state's own mark in a bar's card, for the widths where the ring gives way to the name", () => {
