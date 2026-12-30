@@ -142,6 +142,7 @@ type Cause = (String, usize, &'static str);
 /// A refused check whose machine never took the flow, in what the leader is told; the card says `refused`.
 const UNTAKEN: &str = "untaken";
 const NOT_ALLOWED: &str = "not_allowed";
+const EARLIER: &str = "earlier";
 
 /// A project and a flow's hash.
 type Key = (String, [u8; 32]);
@@ -279,6 +280,7 @@ pub struct Standing {
     untaken: std::collections::BTreeSet<Key>,
     /// t-16033: the flows paused because the machine of a give no longer allowed it.
     not_allowed: std::collections::BTreeSet<Key>,
+    earlier: std::collections::BTreeSet<Key>,
     owed: Vec<Owed>,
     /// t-16565: the agents a post is out to, and since when: what is said meanwhile goes in one post after it.
     out: BTreeMap<Reader, u64>,
@@ -370,6 +372,14 @@ fn text(cause: &Cause) -> String {
                  goes on when the person who started it starts it again: {task}"
             )
         }
+        EARLIER => {
+            return format!(
+                "The flow has paused at a task that waits in Review: its check or its review failed, but its agent's machine did not take \
+                 the work back from there. It may run an earlier version of {name}. The person updates {name} on that machine, or returns \
+                 the task themselves. Then the person who started the flow starts it again: {task}",
+                name = agora_core::brand::NAME
+            )
+        }
         "tasks" => "it has used up the tasks its owner allowed",
         "steps" => "this task has used up the steps its owner allowed",
         "expired" => "the time its owner allowed is over",
@@ -407,14 +417,18 @@ impl Standing {
             self.seen.remove(&key);
             self.untaken.remove(&key);
             self.not_allowed.remove(&key);
+            self.earlier.remove(&key);
             return None;
         };
         if cause.2 != "refused" {
             self.not_allowed.remove(&key);
+            self.earlier.remove(&key);
         } else if self.untaken.contains(&key) {
             cause.2 = UNTAKEN;
         } else if self.not_allowed.contains(&key) {
             cause.2 = NOT_ALLOWED;
+        } else if self.earlier.contains(&key) {
+            cause.2 = EARLIER;
         }
         let fresh = || Seen {
             cause: cause.clone(),
@@ -461,12 +475,19 @@ impl Standing {
         self.not_allowed.insert((project.to_string(), sha256));
     }
 
+    /// Amendment F: the run was paused as refused because the machine of its give does not know that a flow may take work back from
+    /// Review: the leader is told that.
+    pub fn earlier(&mut self, project: &str, sha256: [u8; 32]) {
+        self.earlier.insert((project.to_string(), sha256));
+    }
+
     /// This flow holds no card, so it stands still for nothing.
     pub fn clear(&mut self, project: &str, sha256: [u8; 32]) {
         let key = (project.to_string(), sha256);
         self.seen.remove(&key);
         self.untaken.remove(&key);
         self.not_allowed.remove(&key);
+        self.earlier.remove(&key);
     }
 
     /// Keeps only the flows in force.
@@ -476,6 +497,8 @@ impl Standing {
         self.untaken
             .retain(|(project, sha256)| in_force(project, sha256));
         self.not_allowed
+            .retain(|(project, sha256)| in_force(project, sha256));
+        self.earlier
             .retain(|(project, sha256)| in_force(project, sha256));
     }
 
@@ -623,6 +646,7 @@ mod tests {
             budget: Budget::resolve(0, 0, 0).unwrap(),
             expires_at_ms: u64::MAX,
             sends_reported_back: false,
+            takes_report_back: false,
         }
         .start(&mut FlowUse::default());
         let mut rt = FlowRuntime::enabled(SHA);

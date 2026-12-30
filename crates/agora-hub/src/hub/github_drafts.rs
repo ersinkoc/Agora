@@ -133,6 +133,20 @@ impl Hub {
         Ok(None)
     }
 
+    /// ADR-0169 Amendment F: whether a draft made from the report of `task` waits for the owner. One that cannot be read counts as waiting:
+    /// no flow takes that report back.
+    pub(super) fn github_draft_waits(&self, project: &str, task: &str) -> bool {
+        crate::store::project_setting_key(&*self.store, "github.drafts.", project)
+            .and_then(|key| self.store.setting(&key))
+            .map_or(true, |stored| {
+                stored.is_some_and(|bytes| {
+                    ProjectGitHubDraftQueue::decode(bytes.as_slice()).map_or(true, |queue| {
+                        queue.drafts.iter().any(|d| d.investigation_task_id == task)
+                    })
+                })
+            })
+    }
+
     fn read_github_drafts(
         &self,
         key: &str,

@@ -6,28 +6,27 @@
 //! stored form in it, which holds when each check of the last hour was sent, so what is left of an earlier pause never speaks for a later
 //! one. Written after the store's commit, best effort: a crash between the two, a damaged file or an entry of another pause costs the
 //! word only, and the card says `refused`, which is true.
+//!
+//! [`REPORTS`] is the same for each run in hand and the report it went on from (Amendment F): what is lost there costs that a no takes no
+//! report back, and the run pauses, as it did before. A file of its own, since a release with the first one refuses a field more in it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use agora_core::flow_run::Pause;
 use agora_mesh::flow_drive::CheckRefusal;
-use serde::{Deserialize, Serialize};
 
-use super::flows::{self, ProjectFlows, StoredFlow};
+use super::flows::{self, FlowRuntime, ProjectFlows, StoredFlow};
 
 /// The file's name, beside the board's store.
 pub(super) const FILE: &str = "local-task-board-pauses.json";
+/// The file of the runs' reports.
+pub(super) const REPORTS: &str = "local-task-board-reports.json";
 /// The file is read up to this many bytes; a larger one is no file of ours (an entry is about 100 bytes, one for each paused flow).
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
-/// The digest of a paused flow's stored form, in hex, to the reason's word.
+/// The digest of a flow's stored form, in hex, to the word kept of it.
 pub(super) type Reasons = BTreeMap<String, String>;
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    refused: Reasons,
-}
 
 fn digest(flow: &StoredFlow) -> Option<String> {
     let bytes = serde_json::to_vec(flow).ok()?;
@@ -35,70 +34,96 @@ fn digest(flow: &StoredFlow) -> Option<String> {
     Some(hash.as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// What the file holds for `flows` now: an entry for each run paused over a refused check whose reason is known.
-fn of(flows: &BTreeMap<String, ProjectFlows>) -> Reasons {
-    if !flows
-        .values()
-        .flat_map(BTreeMap::values)
-        .any(|rt| why(rt).is_some())
-    {
-        return Reasons::new();
-    }
-    flows
-        .values()
-        .flat_map(BTreeMap::values)
-        .zip(flows::store(flows))
-        .filter_map(|(rt, stored)| Some((digest(&stored)?, why(rt)?.word().to_owned())))
-        .collect()
+/// One of the files: its name and field, what it says of a run, and how that goes back on it.
+pub(super) struct Beside {
+    file: &'static str,
+    /// The one field in it.
+    field: &'static str,
+    said: fn(&FlowRuntime) -> Option<String>,
+    read: fn(&mut FlowRuntime, &str),
 }
 
-fn why(rt: &flows::FlowRuntime) -> Option<CheckRefusal> {
-    (rt.run.as_ref()?.paused == Some(agora_core::flow_run::Pause::Refused))
-        .then_some(rt.refused_why)
-        .flatten()
-}
-
-/// Puts the reasons the file beside `store` holds on the paused runs they are of. Returns what the file holds, for [`keep`].
-pub(super) fn restore(store: &Path, flows: &mut BTreeMap<String, ProjectFlows>) -> Option<Reasons> {
-    let path = store.with_file_name(FILE);
-    let held = match agora_platform::read_small_regular_file_no_follow(&path, MAX_FILE_BYTES) {
-        Ok(bytes) => serde_json::from_slice::<File>(&bytes).ok()?.refused,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Reasons::new(),
-        Err(_) => return None,
-    };
-    let stored = flows::store(flows);
-    for (rt, stored) in flows
-        .values_mut()
-        .flat_map(BTreeMap::values_mut)
-        .zip(stored)
-    {
-        let paused = rt.run.as_ref().and_then(|r| r.paused);
-        if paused == Some(agora_core::flow_run::Pause::Refused) {
-            rt.refused_why = digest(&stored)
-                .and_then(|d| held.get(&d))
-                .and_then(|w| CheckRefusal::of(w));
+pub(super) const WHY_REFUSED: Beside = Beside {
+    file: FILE,
+    field: "refused",
+    said: |rt| {
+        let paused = rt.run.as_ref()?.paused == Some(Pause::Refused);
+        let why = rt.refused_why.filter(|_| paused)?;
+        Some(why.word().to_owned())
+    },
+    read: |rt, word| {
+        if rt.run.as_ref().and_then(|run| run.paused) == Some(Pause::Refused) {
+            rt.refused_why = CheckRefusal::of(word);
         }
-    }
-    Some(held)
-}
+    },
+};
 
-/// After a commit of `store`: the file says what `flows` hold now, written only when that changed (`held`, what it holds; `None` when that
-/// is not known). A write that fails is tried again at the next commit.
-pub(super) fn keep(
-    store: &Path,
-    flows: &BTreeMap<String, ProjectFlows>,
-    held: &mut Option<Reasons>,
-) {
-    let now = of(flows);
-    if held.as_ref() == Some(&now) {
-        return;
+pub(super) const OF_REPORTS: Beside = Beside {
+    file: REPORTS,
+    field: "reports",
+    said: FlowRuntime::said_of_report,
+    read: FlowRuntime::read_of_report,
+};
+
+impl Beside {
+    /// What the file holds for `flows` now: an entry for each run there is a word of.
+    fn of(&self, flows: &BTreeMap<String, ProjectFlows>) -> Reasons {
+        let runs = || flows.values().flat_map(BTreeMap::values);
+        if !runs().any(|rt| (self.said)(rt).is_some()) {
+            return Reasons::new();
+        }
+        runs()
+            .zip(flows::store(flows))
+            .filter_map(|(rt, stored)| Some(((self.said)(rt)?, digest(&stored)?)))
+            .map(|(said, digest)| (digest, said))
+            .collect()
     }
-    let file = File { refused: now };
-    let Ok(bytes) = serde_json::to_vec(&file) else {
-        return;
-    };
-    match agora_platform::write_private_durable(&store.with_file_name(FILE), &bytes) {
-        Ok(()) => *held = Some(file.refused),
-        Err(e) => crate::log_line!("flow: why a flow is paused could not be kept: {e}"),
+
+    /// Puts what the file beside `store` holds on the runs it is of. Returns what the file holds, for [`Self::keep`].
+    pub(super) fn restore(
+        &self,
+        store: &Path,
+        flows: &mut BTreeMap<String, ProjectFlows>,
+    ) -> Option<Reasons> {
+        let path = store.with_file_name(self.file);
+        let held = match agora_platform::read_small_regular_file_no_follow(&path, MAX_FILE_BYTES) {
+            Ok(bytes) => serde_json::from_slice::<BTreeMap<String, Reasons>>(&bytes)
+                .ok()?
+                .remove(self.field)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Reasons::new(),
+            Err(_) => return None,
+        };
+        if held.is_empty() {
+            return Some(held);
+        }
+        let stored = flows::store(flows);
+        let runs = flows.values_mut().flat_map(BTreeMap::values_mut);
+        for (rt, stored) in runs.zip(stored) {
+            if let Some(said) = digest(&stored).and_then(|d| held.get(&d)) {
+                (self.read)(rt, said);
+            }
+        }
+        Some(held)
+    }
+
+    /// After a commit of `store`: the file says what `flows` hold now, written only when that changed (`held`, what it holds; `None` when
+    /// that is not known). A write that fails is tried again at the next commit.
+    pub(super) fn keep(
+        &self,
+        store: &Path,
+        flows: &BTreeMap<String, ProjectFlows>,
+        held: &mut Option<Reasons>,
+    ) {
+        let now = self.of(flows);
+        if held.as_ref() == Some(&now) {
+            return;
+        }
+        let Ok(bytes) = serde_json::to_vec(&BTreeMap::from([(self.field, &now)])) else {
+            return;
+        };
+        match agora_platform::write_private_durable(&store.with_file_name(self.file), &bytes) {
+            Ok(()) => *held = Some(now),
+            Err(e) => crate::log_line!("flow: {} could not be kept: {e}", self.file),
+        }
     }
 }

@@ -1183,6 +1183,21 @@ impl<'a> Row<'a> {
         self.leader_hears(&[&text]);
     }
 
+    /// The person is asked about the second report of `task`, accepts it, and the leader hears the end once.
+    fn accepted_at_the_end(&mut self, task: &str) {
+        wait(&format!("{}: the person asked", self.name), || {
+            self.task(task)
+                .flow_run
+                .is_some_and(|r| r.step_id == "decide")
+        });
+        let report = self.task(task).review.unwrap();
+        assert_eq!(report.report_revision, 2, "{report:?}");
+        self.decide(task, v1::TaskReviewDecision::Accept);
+        self.leader_hears(&[ALL_THE_WAY]);
+        self.hub_knows(|| self.task(task).done);
+        assert!(self.task(task).done);
+    }
+
     /// The look every row ends with, once the flow has nothing left to do; taken again when all rows are through.
     fn closing_look(&mut self) {
         // The leader hears the end from the board's machine, the hub a moment later: its copy of the runs is looked at once it has them.
@@ -1253,7 +1268,7 @@ impl<'a> Row<'a> {
 /// The machine whose own board the rows `own-…` are on; all their agents run there.
 const OWN: &str = "alpha";
 /// The rows on that board with Review on.
-const OWN_WITH_REVIEW: &[&str] = &["own-plain"];
+const OWN_WITH_REVIEW: &[&str] = &["own-plain", "own-fails-review", "own-back-review"];
 
 const AGENTS: &[(&str, &str, TeamRole)] = &[
     ("lead", "beta", TeamRole::Leader),
@@ -1349,17 +1364,46 @@ fn the_check_fails(world: &World) -> Row<'_> {
     row
 }
 
-/// Row 3 on a board with Review: work in Review is the person's, so after a failed check the run waits for the owner and the leader hears
-/// it once. ADR-0169 Amendment F (proposed) would change this row.
-fn the_check_fails_with_review_on(world: &World) -> Row<'_> {
-    let mut row = Row::new(world, "fails-review", AGENTS);
+/// Row 3 on a board with Review (ADR-0169 Amendment F): the failed check takes the report back, and the person is asked once, about the
+/// next one.
+fn the_check_fails_with_review_on<'a>(world: &'a World, name: &'static str) -> Row<'a> {
+    let mut row = Row::new(world, name, AGENTS);
     row.review(true);
-    row.checks_end(&[1]);
+    row.checks_end(&[1, 0]);
     row.enable(PLAIN);
     let card = row.add("One");
     row.typed("dev", &card, 1);
     row.hand("dev").report(&card);
-    row.pauses_once(&card, REFUSED);
+    let again = row.typed("dev", &card, 2);
+    assert!(again.contains("The tests failed."), "{again}");
+    assert!(again.contains("check 1"), "{again}");
+    row.hand("dev").report(&card);
+    let review = row.asked(&card, 1);
+    row.hand("rev").report(&review);
+    row.accepted_at_the_end(&card);
+    row.closing_look();
+    row
+}
+
+/// Row 2 on a board with Review (Amendment F): the reviewer's reason goes back with the report it was asked about.
+fn the_reviewer_gives_it_back_with_review_on<'a>(world: &'a World, name: &'static str) -> Row<'a> {
+    let mut row = Row::new(world, name, AGENTS);
+    row.review(true);
+    row.enable(PLAIN);
+    let card = row.add("One");
+    let first = row.work_and_ask(&card, 1);
+    let reason = "the second line of a.txt is missing";
+    row.hand("rev").call(
+        "task_release",
+        serde_json::json!({"task_id": first, "reason": reason}),
+    );
+    let again = row.typed("dev", &card, 2);
+    assert!(again.contains(reason), "{again}");
+    row.hand("dev").report(&card);
+    let second = row.asked(&card, 2);
+    assert_ne!(first, second);
+    row.hand("rev").report(&second);
+    row.accepted_at_the_end(&card);
     row.closing_look();
     row
 }
@@ -2035,7 +2079,18 @@ const ROWS: &[(&str, Body)] = &[
     ("plain", the_plain_way),
     ("back", the_reviewer_gives_it_back),
     ("fails", the_check_fails),
-    ("fails-review", the_check_fails_with_review_on),
+    ("fails-review", |w| {
+        the_check_fails_with_review_on(w, "fails-review")
+    }),
+    ("back-review", |w| {
+        the_reviewer_gives_it_back_with_review_on(w, "back-review")
+    }),
+    ("own-fails-review", |w| {
+        the_check_fails_with_review_on(w, "own-fails-review")
+    }),
+    ("own-back-review", |w| {
+        the_reviewer_gives_it_back_with_review_on(w, "own-back-review")
+    }),
     ("author", nobody_else_may_review),
     ("busy", the_other_reviewer_is_busy),
     ("own-plain", |w| the_plain_way_on(w, "own-plain")),

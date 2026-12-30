@@ -1986,6 +1986,30 @@ impl Boards {
             .map_err(|e| e.to_error(&mesh.limits()))
     }
 
+    /// ADR-0169 Amendment F: [`Mesh::flow_report`] on `project`'s board.
+    pub(crate) fn flow_report(&self, project: &str, task: &str) -> Option<u64> {
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        boards.get(project)?.flow_report(project, task)
+    }
+
+    /// ADR-0169 Amendment F: [`Mesh::flow_send_back`] on `project`'s board.
+    pub(crate) fn flow_send_back(
+        &self,
+        project: &str,
+        task: &str,
+        report: u64,
+        flow: &str,
+        now_ms: u64,
+    ) -> Result<Vec<Body>, Error> {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let mesh = boards
+            .get_mut(project)
+            .ok_or_else(|| Error::new(ErrorCode::TaskNotFound).with("task_id", task))?;
+        mesh.flow_send_back(project, task, report, flow, now_ms)
+            .map_err(|e| e.to_error(&mesh.limits()))?;
+        Ok(mesh.take_events())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn review_decide(
         &self,

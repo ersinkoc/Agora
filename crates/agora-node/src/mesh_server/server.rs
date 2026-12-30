@@ -4308,7 +4308,8 @@ impl MeshServer {
         };
         let status = task.get("status").and_then(Value::as_str);
         // Only a signed shared flow's referenced claim may ask the hub to reopen a reported card. The hub rechecks its ownership.
-        let retry = flow.is_some() && dispatch.is_some() && status == Some("done");
+        let reported = matches!(status, Some("done" | "review"));
+        let retry = flow.is_some() && dispatch.is_some() && reported;
         if status != Some(wanted) && !retry {
             return Err(
                 agora_mesh::broker::MeshError::TaskNotOpen(task_id.to_string()).to_error(&limits),

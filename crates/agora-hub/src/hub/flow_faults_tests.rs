@@ -512,7 +512,10 @@ fn checking(tag: &str) -> (Stand, String, [u8; 16]) {
 }
 
 fn checking_with(tag: &str, rest: &str) -> (Stand, String, [u8; 16]) {
-    let mut s = Stand::new(tag, rest, D2, false);
+    checking_on(Stand::new(tag, rest, D2, false))
+}
+
+fn checking_on(mut s: Stand) -> (Stand, String, [u8; 16]) {
     let task = s.add("First", v::TaskStage::Todo);
     s.enable().unwrap();
     s.drive(0);
@@ -4610,5 +4613,167 @@ fn owed_notice_corrupt_row_resets_cleanly_on_load() {
         }
         _ => panic!("expected clean empty envelope after corrupt reset"),
     }
+    s.end();
+}
+
+/// ADR-0169 Amendment F: on a board with Review a check that failed takes its report back, over a restart of the hub too. A person's word on
+/// it that comes first stands, and one on the report that went back is refused; a report whose GitHub draft waits for the owner stays.
+#[test]
+fn a_failed_check_takes_back_the_report_nobody_decided() {
+    use prost::Message;
+    let back = format!("{HOLD}{CHECK}").replace(
+        "if_false = \"take\"",
+        "if_false = { to = \"give\", max = 1 }",
+    );
+    let decide = |s: &Stand, task: &str, decision: v::TaskReviewDecision| {
+        let decide = v::TaskReviewDecide {
+            project_id: "p".into(),
+            task_id: task.into(),
+            report_revision: 1,
+            decision: decision as i32,
+            return_note: String::new(),
+        };
+        s.hub.task_review_decide("owner", &decide, s.now)
+    };
+    let decided = |s: &Stand, task: &str| {
+        let review = s.hub.boards.board_task("p", task).unwrap().review.unwrap();
+        (review.metadata.state(), review.metadata.reviewer_id)
+    };
+    use v::TaskReviewDecision::{Accept, Return};
+    for case in ["goes", "restart", "accept", "return", "draft"] {
+        let (mut s, task, id) = checking_on(Stand::new(&format!("back-{case}"), &back, D2, true));
+        if case == "draft" {
+            let queue = v::ProjectGitHubDraftQueue {
+                drafts: vec![v::GitHubActionDraft {
+                    investigation_task_id: task.clone(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            s.hub
+                .store()
+                .set_setting("github.drafts.p", &queue.encode_to_vec())
+                .unwrap();
+        }
+        let failed = agora_mesh::flow_drive::Checked::Ran {
+            outcome: false,
+            tail: None,
+        };
+        s.hub.check_came_back(&id);
+        s.hub.flow_check_answered("p", id, failed, s.now + 3_000);
+        if case == "restart" {
+            again(&mut s, None);
+        }
+        assert_eq!(s.run().said_of_report().as_deref(), Some("1 refused"));
+        s.drive(4_000);
+        if case == "draft" {
+            assert!(s.sent().0.is_empty());
+            assert_eq!(s.run().paused_why(), "refused");
+            assert_eq!(s.status(&task), TaskStatus::Review);
+            s.end();
+            continue;
+        }
+        if let Some(word) = [("accept", Accept), ("return", Return)]
+            .iter()
+            .find(|(name, _)| *name == case)
+        {
+            // The give is on its way to the machine when the person decides: the claim is refused, and their word stands.
+            decide(&s, &task, word.1).unwrap();
+            let (gives, _) = s.sent();
+            let (node, d) = &gives[0];
+            let claim = format!(r#"{{"task_id":"{task}"}}"#);
+            let a = s.call_with(node, &d.agent_id, "task_claim", &claim, &d.dispatch_ref);
+            assert!(!done(&a), "{case}: {:?}", a.verdict);
+            assert_eq!(decided(&s, &task).1, "owner", "{case}");
+            s.end();
+            continue;
+        }
+        assert_eq!(s.status(&task), TaskStatus::Review, "until it is claimed");
+        assert_eq!(s.claimed(), task);
+        assert_eq!(s.status(&task), TaskStatus::Claimed);
+        let by_flow = (v::TaskReviewState::Returned, "flow:triage".to_owned());
+        assert_eq!(decided(&s, &task), by_flow);
+        for word in [Accept, Return] {
+            assert!(decide(&s, &task, word).is_err(), "{case}: it went back");
+        }
+        assert_eq!(decided(&s, &task), by_flow);
+        let kinds: Vec<v::TaskHistoryKind> = s
+            .hub
+            .lock()
+            .task_history
+            .for_task("p", &task)
+            .map(|line| line.kind())
+            .collect();
+        assert!(kinds.contains(&v::TaskHistoryKind::Reopened), "{kinds:?}");
+        assert!(!kinds.contains(&v::TaskHistoryKind::Returned), "{kinds:?}");
+        s.drive(5_000);
+        report(&s, &task);
+        let review = s.hub.boards.board_task("p", &task).unwrap().review.unwrap();
+        assert_eq!(review.metadata.report_revision, 2);
+        s.end();
+    }
+}
+
+/// Amendment F: a machine of an earlier release does not claim a card in Review. The report stays with the person, the run pauses at the
+/// give and the leader hears why, once. Started again after the update, the same way back is made, and counted once: it was drawn once.
+#[test]
+fn a_machine_that_takes_no_work_back_from_review_is_named_to_the_leader() {
+    let back = format!("{HOLD}{CHECK}").replace(
+        "if_false = \"take\"",
+        "if_false = { to = \"give\", max = 1 }",
+    );
+    let stand = Stand::new("earlier-machine", &back, D2, true);
+    let (mut s, task, id) = checking_on(stand);
+    let failed = agora_mesh::flow_drive::Checked::Ran {
+        outcome: false,
+        tail: None,
+    };
+    s.hub.check_came_back(&id);
+    s.hub
+        .flow_check_answered("p", id, failed.clone(), s.now + 3_000);
+    s.drive(4_000);
+    let (gives, _) = s.sent();
+    assert_eq!(gives.len(), 1);
+    let refused = GiveAnswer::Refused(ErrorCode::TaskNotOpen, String::new());
+    let before = s.run();
+    s.hub.flow_give_answered(
+        "p",
+        &gives[0].1.dispatch_ref,
+        &before,
+        refused,
+        s.now + 5_000,
+    );
+    assert_eq!(s.run().paused_why(), "refused");
+    assert_eq!(s.status(&task), TaskStatus::Review);
+    posts(&mut s);
+    let mut told = Vec::new();
+    for at in 6..90 {
+        s.drive(at * 1_000);
+        told.extend(posts(&mut s));
+    }
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!((told[0].0, told[0].1.as_str()), ("n2", "lead"));
+    assert!(
+        told[0].2.contains("may run an earlier version of"),
+        "{told:?}"
+    );
+    s.now += 100_000;
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), task, "given again");
+    assert_eq!(s.run().run.unwrap().loop_count, 1);
+    // The next report fails too: the drawn way back is used up, so this one stays with the person.
+    s.drive(1_000);
+    report(&s, &task);
+    s.drive(2_000);
+    let (_, checks) = s.sent();
+    let id = checks[0].run_id.clone().try_into().unwrap();
+    s.hub.check_came_back(&id);
+    s.hub.flow_check_answered("p", id, failed, s.now + 3_000);
+    for at in 4..20 {
+        s.drive(at * 1_000);
+    }
+    assert!(s.sent().0.is_empty(), "no second way back");
+    assert_eq!(s.status(&task), TaskStatus::Review);
     s.end();
 }

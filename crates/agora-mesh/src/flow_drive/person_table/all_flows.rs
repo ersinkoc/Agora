@@ -599,10 +599,7 @@ impl World<'_> {
             expires_at_ms: u64::MAX,
             team: &t.team,
             review_on: t.review_on,
-            reopen_reported: !t.review_on
-                && entry
-                    .as_ref()
-                    .is_some_and(|e| e.status == TaskStatus::Done && e.owner.is_some()),
+            reopen_reported: entry.as_ref().is_some_and(super::reported),
             claim_revision: entry.filter(|e| e.owner.is_some()).map(|_| 7),
             reach: Reach::Machine("n"),
             now_ms: t.now,
@@ -715,7 +712,9 @@ impl World<'_> {
                     self.busy = true;
                     return false;
                 }
-                let theirs = work && decided_by_person(self);
+                // A report nobody decided goes back after a no to it (Amendment F); the board refuses to take any other.
+                let sent_back = g.reopen && self.table.review_on;
+                let theirs = work && !sent_back && decided_by_person(self);
                 self.fresh &= !work;
                 self.own &= !work;
                 // What was sent before says nothing of this give.
@@ -723,13 +722,7 @@ impl World<'_> {
                 self.table.did.push(what.into());
                 let t = &mut self.table;
                 if g.reopen {
-                    let reopen = Edit::Reopen(BoardTaskReopen {
-                        task_id: g.task.clone(),
-                        stage: TODO,
-                    });
-                    t.mesh
-                        .edit_board("p", Mesh::FLOW_RELEASER, reopen, t.now)
-                        .unwrap();
+                    t.reopen(&g.task);
                 }
                 let refused =
                     t.rt.review_task
@@ -926,7 +919,12 @@ impl World<'_> {
             run.lose_check();
         }
         let stored = crate::flow_store::store_runtime(&self.table.rt);
-        if crate::flow_store::restore_runtime([1; 32], self.table.rt.state, stored) != Some(kept) {
+        let mut read = crate::flow_store::restore_runtime([1; 32], self.table.rt.state, stored);
+        // What the board keeps beside it.
+        if let (Some(rt), Some(said)) = (&mut read, self.table.rt.said_of_report()) {
+            rt.read_of_report(&said);
+        }
+        if read != Some(kept) {
             self.fault("6 read back otherwise", String::new());
         }
     }

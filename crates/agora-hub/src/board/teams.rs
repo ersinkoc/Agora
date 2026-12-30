@@ -156,6 +156,10 @@ fn run_json(sha256: [u8; 32], flow: Option<&HubFlow>) -> Value {
         }) {
             stored["refused_why"] = json!(why.word());
         }
+        // Amendment F: beside the run for the same reason.
+        if let Some(said) = f.run.said_of_report() {
+            stored["report"] = json!(said);
+        }
         stored["by"] = json!(f.by);
     }
     stored
@@ -249,6 +253,9 @@ fn run_of(flow: &Value, sha256: [u8; 32]) -> HubFlow {
             .get("refused_why")
             .and_then(Value::as_str)
             .and_then(agora_mesh::flow_drive::CheckRefusal::of);
+    }
+    if let Some(said) = flow.get("report").and_then(Value::as_str) {
+        run.read_of_report(said);
     }
     HubFlow { run, by }
 }
@@ -1244,6 +1251,7 @@ mod tests {
                 budget: agora_core::flow_run::Budget::resolve(0, 0, 0).unwrap(),
                 expires_at_ms: u64::MAX,
                 sends_reported_back: false,
+                takes_report_back: false,
             };
             waiting.run.run = Some(runner.start(&mut waiting.run.used));
             let store = |f: &HubFlow| {

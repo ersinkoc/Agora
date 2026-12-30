@@ -933,6 +933,8 @@ impl Mesh {
 
     /// ADR-0169 (t-6003 Q9): the actor a flow's move names as the one that gave a card back.
     pub const FLOW_RELEASER: &'static str = "flow";
+    /// ADR-0169 Amendment F: what stands before a flow's name where a report says who returned it. A person's id has no colon.
+    pub const FLOW_DECIDER: &'static str = "flow:";
 
     /// ADR-0169 (t-6003 Q9): the next card a flow's `take` picks, by the board's order ([`backlog_order`]: the place a person gave it,
     /// then the higher priority, then the older): open, not archived, not a review task, every dependency done, carrying `label` when one
@@ -1025,6 +1027,42 @@ impl Mesh {
             }
         }
         self.task_changed(&id);
+        self.emit_task_fields(&id);
+        Ok(())
+    }
+
+    /// ADR-0169 Amendment F: the number of the report on `task` that a flow may take back: an agent's, which waits for the person. `None`
+    /// for one a person sent to Review themselves, for that of a subtask, whose parent waits for it, and when no report waits.
+    pub fn flow_report(&self, project: &str, task: &str) -> Option<u64> {
+        let row = self.board_row(project, &TaskId::new(task)).ok()?;
+        let report = row.review.as_ref()?;
+        let theirs = report.metadata.state() == agora_protocol::v1::TaskReviewState::Pending
+            && report.metadata.reported_by_user_id.is_empty();
+        let outside = row.parent_task_id.is_some() || report.parent.is_some();
+        (theirs && !outside && !row.is_archived()).then_some(report.metadata.report_revision)
+    }
+
+    /// ADR-0169 Amendment F: `flow` takes the report `revision` on `task` back, to give the task again: a check of the flow failed, or the
+    /// reviewer it asked said no. Only the report [`Self::flow_report`] names, which has that number: a newer one stays where it is. The
+    /// report is closed as returned by the flow, so no older press fits the next one, and with it the review of it the flow made. The card
+    /// is open in To do, for the give that follows in the same write.
+    pub fn flow_send_back(
+        &mut self,
+        project: &str,
+        task: &str,
+        revision: u64,
+        flow: &str,
+        now_ms: u64,
+    ) -> Result<(), super::MeshError> {
+        let id = TaskId::new(task);
+        if self.flow_report(project, task) != Some(revision) {
+            return Err(super::MeshError::TaskReviewStale(task.into()));
+        }
+        let by = format!("{}{flow}", Self::FLOW_DECIDER);
+        self.review_decide_kept(project, task, revision, &by, false, now_ms, true)?;
+        if let Some(row) = self.tasks.get_mut(&id) {
+            row.fields.get_or_insert_with(TaskFields::default).stage = TaskStage::Todo as i32;
+        }
         self.emit_task_fields(&id);
         Ok(())
     }
@@ -2095,6 +2133,153 @@ mod tests {
             prompt.contains("look at the colours") && !prompt.contains("a review of task"),
             "{prompt}"
         );
+    }
+
+    /// The work `t-1`, reported by `node/a`, and the review a flow made of it, held by `node/b`.
+    fn reported_and_out_for_review() -> (Mesh, AgentId, AgentId, TaskId, TaskId) {
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let author = agent(&mut mesh, "node/a");
+        let reviewer = agent(&mut mesh, "node/b");
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[]), 0)
+            .unwrap();
+        mesh.task_claim(&author, work.as_str()).unwrap();
+        mesh.task_complete(&author, work.as_str(), "first").unwrap();
+        let review = mesh.flow_create_review("p", work.as_str(), 2).unwrap();
+        mesh.flow_dispatch("p", &reviewer, review.as_str(), None, None, None)
+            .unwrap();
+        mesh.take_events();
+        (mesh, author, reviewer, work, review)
+    }
+
+    #[test]
+    fn a_flow_takes_back_only_the_report_it_read_and_nobody_decided() {
+        use agora_protocol::v1::TaskReviewState;
+        let (mut mesh, author, _, work, _) = reported_and_out_for_review();
+        let id = work.as_str();
+        // Another number, another project: nothing moves, nothing is said.
+        for (project, revision) in [("p", 2), ("p", 0), ("q", 1)] {
+            assert!(mesh
+                .flow_send_back(project, id, revision, "ship", 5)
+                .is_err());
+            assert!(mesh.take_events().is_empty());
+        }
+        mesh.flow_send_back("p", id, 1, "ship", 5).unwrap();
+        let row = &mesh.tasks[&work];
+        assert_eq!(row.task.state(), &TaskState::Open);
+        assert_eq!(row.summary.as_deref(), Some("first"));
+        let report = &row.review.as_ref().unwrap().metadata;
+        assert_eq!(report.state(), TaskReviewState::Returned);
+        assert_eq!(report.reviewer_id, "flow:ship");
+        assert_eq!(stage_of(&mesh, &work), TaskStage::Todo as i32);
+        // Once; and the person's press on what they saw comes too late.
+        assert!(mesh.flow_send_back("p", id, 1, "ship", 6).is_err());
+        assert!(mesh.review_decide("p", id, 1, "owner", true, 6).is_err());
+        assert!(mesh.review_decide("p", id, 1, "owner", false, 6).is_err());
+        // The next report has the next number, so an old press or an old take-back fits it no more.
+        mesh.task_claim(&author, id).unwrap();
+        mesh.task_complete(&author, id, "second").unwrap();
+        assert_eq!(
+            mesh.tasks[&work]
+                .review
+                .as_ref()
+                .unwrap()
+                .metadata
+                .report_revision,
+            2
+        );
+        assert!(mesh.review_decide("p", id, 1, "owner", true, 7).is_err());
+        assert!(mesh.flow_send_back("p", id, 1, "ship", 7).is_err());
+        mesh.review_decide("p", id, 2, "owner", true, 8).unwrap();
+        assert!(mesh.flow_send_back("p", id, 2, "ship", 9).is_err());
+    }
+
+    #[test]
+    fn a_flow_takes_back_nothing_a_person_decided_sent_or_a_parent_waits_for() {
+        for accept in [true, false] {
+            let (mut mesh, _, _, work, _) = reported_and_out_for_review();
+            mesh.review_decide("p", work.as_str(), 1, "owner", accept, 4)
+                .unwrap();
+            mesh.take_events();
+            assert!(mesh
+                .flow_send_back("p", work.as_str(), 1, "ship", 5)
+                .is_err());
+            assert!(mesh.take_events().is_empty());
+        }
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let a = agent(&mut mesh, "node/a");
+        let sent = mesh
+            .edit_board("p", "owner", new_task("sent", &[]), 0)
+            .unwrap();
+        let finish = Edit::Finish(agora_protocol::v1::BoardTaskFinish {
+            task_id: sent.as_str().to_owned(),
+            target: agora_protocol::v1::TaskFinishTarget::Review as i32,
+            ..Default::default()
+        });
+        mesh.edit_board("p", "owner", finish, 1).unwrap();
+        assert!(mesh
+            .flow_send_back("p", sent.as_str(), 1, "ship", 5)
+            .is_err());
+        let parent = mesh.task_create(&a, "parent", "", &[]).unwrap();
+        let child = mesh
+            .task_create_subtask(&a, "child", "", &[], parent.as_str())
+            .unwrap();
+        mesh.task_claim(&a, child.as_str()).unwrap();
+        mesh.task_complete(&a, child.as_str(), "done").unwrap();
+        assert!(mesh
+            .flow_send_back("p", child.as_str(), 1, "ship", 5)
+            .is_err());
+        assert!(matches!(
+            mesh.tasks[&child].task.state(),
+            TaskState::Review(_)
+        ));
+    }
+
+    /// The review of a report that goes back: reported, it is closed with it; refused, it stays for the give that takes its reason along.
+    #[test]
+    fn a_report_the_flow_takes_back_closes_its_review() {
+        let (mut mesh, _, reviewer, work, review) = reported_and_out_for_review();
+        mesh.task_complete(&reviewer, review.as_str(), "fine")
+            .unwrap();
+        mesh.flow_send_back("p", work.as_str(), 1, "ship", 5)
+            .unwrap();
+        assert!(matches!(
+            mesh.tasks[&review].task.state(),
+            TaskState::Done(_)
+        ));
+
+        let (mut mesh, _, reviewer, work, review) = reported_and_out_for_review();
+        mesh.give_back(&reviewer, review.as_str(), "no test")
+            .unwrap();
+        mesh.flow_send_back("p", work.as_str(), 1, "ship", 5)
+            .unwrap();
+        assert_eq!(
+            mesh.flow_refused_review("p", review.as_str(), work.as_str())
+                .as_deref(),
+            Some("no test")
+        );
+    }
+
+    /// ADR-0195: an agent that started on the report keeps its card, which waits again.
+    #[test]
+    fn a_dependent_card_keeps_its_claim_when_the_flow_takes_the_report_back() {
+        let (mut mesh, _, reviewer, work, review) = reported_and_out_for_review();
+        mesh.task_complete(&reviewer, review.as_str(), "fine")
+            .unwrap();
+        let next = mesh
+            .edit_board("p", "owner", new_task("next", &[work.as_str()]), 3)
+            .unwrap();
+        mesh.task_claim(&reviewer, next.as_str()).unwrap();
+        mesh.take_events();
+        mesh.flow_send_back("p", work.as_str(), 1, "ship", 5)
+            .unwrap();
+        assert_eq!(
+            mesh.tasks[&next].task.state(),
+            &TaskState::Claimed(reviewer.clone())
+        );
+        assert_eq!(sent_waits(&mesh.take_events(), &next), Some(true));
     }
 
     #[test]

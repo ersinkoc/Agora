@@ -1092,25 +1092,32 @@ impl Hub {
         }
         let reopening = task.zip(flow_give.as_ref().filter(|bound| bound.reopen));
         if let Some((task, bound)) = reopening {
-            let reopened = if self.flow_report_is_current(&g.view, project, task, &bound.before) {
-                self.boards.edit_board(
-                    &g.view,
-                    project,
-                    "flow",
-                    v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
-                        task_id: task.to_owned(),
-                        stage: v1::TaskStage::Todo as i32,
-                    }),
-                    now_ms,
-                )
-            } else {
+            let reopened = if !self.flow_report_is_current(&g.view, project, task, &bound.before) {
                 Err(
                     agora_protocol::Error::new(agora_protocol::ErrorCode::TaskNotOpen)
                         .with("task_id", task),
                 )
+            } else if g.view.review_projects.contains(project) {
+                let report = bound.before.run.as_ref().map_or(0, |run| run.report);
+                let name = self.flow_name(project, bound).unwrap_or_default();
+                self.boards
+                    .flow_send_back(project, task, report, &name, now_ms)
+            } else {
+                self.boards
+                    .edit_board(
+                        &g.view,
+                        project,
+                        "flow",
+                        v1::board_edit::Edit::Reopen(v1::BoardTaskReopen {
+                            task_id: task.to_owned(),
+                            stage: v1::TaskStage::Todo as i32,
+                        }),
+                        now_ms,
+                    )
+                    .map(|(_, events)| events)
             };
             match reopened {
-                Ok((_, mut events)) => replacement_events.append(&mut events),
+                Ok(mut events) => replacement_events.append(&mut events),
                 Err(error) => {
                     if let Some(board) = before {
                         self.boards.restore(project, board);

@@ -505,6 +505,14 @@ impl Hub {
                                 .unwrap_or_default(),
                         ),
                         TaskReviewState::Accepted => (Kind::Accepted, String::new()),
+                        // ADR-0169 Amendment F: a flow took it back, which its own REOPENED line says; no person returned anything.
+                        TaskReviewState::Returned
+                            if review
+                                .reviewer_id
+                                .starts_with(agora_mesh::broker::Mesh::FLOW_DECIDER) =>
+                        {
+                            continue
+                        }
                         TaskReviewState::Returned => (Kind::Returned, String::new()),
                         TaskReviewState::Unspecified => continue,
                     };

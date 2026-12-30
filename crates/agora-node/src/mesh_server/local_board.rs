@@ -132,6 +132,8 @@ pub(super) struct LocalBoards {
     flow_runs: BTreeMap<String, agora_protocol::v1::TaskFlowRun>,
     /// Amendment E: what the file of the paused runs' reasons holds ([`pauses`]); `None` when that is not known.
     pauses: Option<pauses::Reasons>,
+    /// Amendment F: what the file of the runs' reports holds; `None` when that is not known.
+    reports: Option<pauses::Reasons>,
     /// t-17166: owed flow notices kept beside the store until flushed to the recipients' inboxes.
     flow_notices: Vec<flow_notices::OwedNotice>,
     /// t-6661: the steps a flow took on each card, by task id ([`history`]), as last written.
@@ -771,6 +773,7 @@ impl LocalBoards {
             flows: BTreeMap::new(),
             flow_runs: BTreeMap::new(),
             pauses: Some(pauses::Reasons::new()),
+            reports: Some(pauses::Reasons::new()),
             flow_notices: Vec::new(),
             history: history::History::new(),
             history_unread: false,
@@ -885,7 +888,8 @@ impl LocalBoards {
                     return Err(invalid());
                 }
                 boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
-                boards.pauses = pauses::restore(&boards.path, &mut boards.flows);
+                boards.pauses = pauses::WHY_REFUSED.restore(&boards.path, &mut boards.flows);
+                boards.reports = pauses::OF_REPORTS.restore(&boards.path, &mut boards.flows);
                 boards.flow_notices = flow_notices::restore(&boards.path, &stored.flows);
                 boards.flow_runs = boards.flow_runs_now();
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
@@ -1663,15 +1667,29 @@ impl LocalBoards {
             .and_then(|row| row.assignment_revision)
     }
 
-    /// The same claim this run assigned produced the card's report, on a board without Review.
+    #[cfg(test)]
+    pub(super) fn said_of_reports(&self, project: &str) -> Vec<String> {
+        let flows = self.flows.get(project);
+        flows
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .filter_map(flows::FlowRuntime::said_of_report)
+            .collect()
+    }
+
+    /// The same claim this run assigned produced the card's report. In Review the board keeps no claim number: the report's own number
+    /// says which it is (Amendment F, [`Mesh::flow_send_back`]).
     pub(super) fn flow_report_is_current(&self, project: &str, task: &str, revision: u64) -> bool {
-        self.without_review(project)
-            && self.committed_rows.get(task).is_some_and(|row| {
-                row.project == project
-                    && row.state == State::Done
-                    && row.owner.is_some()
-                    && row.assignment_revision == Some(revision)
-            })
+        let review_on = !self.without_review(project);
+        self.committed_rows.get(task).is_some_and(|row| {
+            row.project == project
+                && row.owner.is_some()
+                && if review_on {
+                    row.state == State::Review
+                } else {
+                    row.state == State::Done && row.assignment_revision == Some(revision)
+                }
+        })
     }
 
     fn commit_project(
@@ -2110,7 +2128,8 @@ impl LocalBoards {
         self.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
         self.revision = revision;
         self.note_flow_runs();
-        pauses::keep(&self.path, &self.flows, &mut self.pauses);
+        pauses::WHY_REFUSED.keep(&self.path, &self.flows, &mut self.pauses);
+        pauses::OF_REPORTS.keep(&self.path, &self.flows, &mut self.reports);
         self.row_bytes = row_sizes.values().sum();
         self.row_sizes = row_sizes;
         self.committed_rows = stored

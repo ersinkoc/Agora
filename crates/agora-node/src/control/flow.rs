@@ -4550,11 +4550,18 @@ next = "take"
             slot: "reviewer".into(),
             to: Some(To::Agent(who("a", 1))),
         };
-        // A board without Review: with it, a report waits for the person and a flow gives that card to nobody.
-        let n = node_with("flow-reviewers-no", &BTreeSet::new());
-        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
-            .unwrap();
-        let (n, gives) = reviewing_on(n, reviewer, &back);
+        // Amendment F: also on a board with Review, where the report waits for the person until that no.
+        for on in [
+            without_review("flow-reviewers-no"),
+            led("flow-reviewers-no-review"),
+        ] {
+            a_reviewers_no(on, reviewer.clone(), &back);
+        }
+    }
+
+    fn a_reviewers_no(n: Node, reviewer: v1::FlowRoleBinding, back: &str) {
+        let review_on = n.mesh.flow_board_review(P) == Some(true);
+        let (n, gives) = reviewing_on(n, reviewer, back);
         let task = agent_task(&n, "work");
         let review_of = |n: &Node| {
             let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
@@ -4584,6 +4591,8 @@ next = "take"
             .unwrap();
         n.mesh.drive_flows(now + 2000, &mut cache);
         assert_eq!(holder(&n, &task).as_deref(), Some("b"), "the work is back");
+        let returned = task_of(&n, &task).review.map(|r| r.metadata.reviewer_id);
+        assert_eq!(returned, review_on.then(|| "flow:reviewed".to_owned()));
         let prompt = gives.prompts.lock().unwrap()[2].clone();
         assert!(
             prompt.contains("Changes asked.")
@@ -7711,8 +7720,8 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
     }
 
     /// ADR-0169 decision 4 (t-6003 S3b-3c): once the developer reported the task, the check runs in its checkout. Passing, the run
-    /// goes on (the leader told); failing, its tail is kept with the run, and the back edge to a reported task waits for the owner (Q7(b)
-    /// is off). Each check is written as sent before it runs.
+    /// goes on (the leader told); failing, its tail is kept with the run and goes back to the developer with the work (Amendment F). Each check
+    /// is written as sent before it runs.
     #[test]
     fn a_flows_check_runs_where_the_reported_work_is_and_its_outcome_picks_the_way() {
         let pass = if cfg!(windows) {
@@ -7731,20 +7740,60 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             flow_notices(&n, "a"),
             vec![format!("[flow checked] Passed. (task {first})")]
         );
-        // The next task fails its check: the tail is kept, and the run waits for the owner at the give.
+        // The next task fails its check: the tail goes along with the work.
         std::fs::remove_file(n.dir.join("checkout").join("pass")).unwrap();
         let second = agent_task(&n, "second");
         drive_until(&n, &mut cache, |f| {
             f["task"] == second.as_str() && f["given_agent"] == "b"
         });
         report(&n, &second);
-        let flow = drive_until(&n, &mut cache, |f| f["run"]["paused"] == "refused");
+        let flow = drive_until(&n, &mut cache, |_| gives.prompts.lock().unwrap().len() == 3);
         assert!(
             flow["run"]["tail"].as_str().unwrap().contains("boom"),
             "{flow}"
         );
         assert_eq!(flow["run"]["loop_count"], 1);
-        assert_eq!(gives.prompts.lock().unwrap().len(), 2);
+        assert!(flow["run"].get("paused").is_none(), "{flow}");
+        let prompt = gives.prompts.lock().unwrap()[2].clone();
+        assert!(
+            prompt.contains("The tests failed.") && prompt.contains("boom"),
+            "{prompt}"
+        );
+    }
+
+    /// Amendment F decision 4: the person accepts or returns the report between the flow's decision to take it back and its write: their
+    /// word stands, and the developer does not get the card for the failed check.
+    #[test]
+    fn the_persons_word_just_before_a_failed_check_takes_the_report_back_stands() {
+        for accept in [true, false] {
+            let (n, gives, ..) = checking(&format!("flow-fails-decided-{accept}"), "exit 1");
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+            report(&n, &task);
+            drive_until(&n, &mut cache, |f| {
+                f["run"]["phase"]["kind"] == "check_sent"
+            });
+            let (mesh, id) = (Arc::clone(&n.mesh), task.clone());
+            *gives.between.lock().unwrap() = Some(Box::new(move || {
+                mesh.board_change_for_test(P, |m| {
+                    m.review_decide(P, &id, 1, "dev-1", accept, crate::grants::now_ms())
+                        .map_err(|_| invalid("task"))
+                })
+                .unwrap();
+            }));
+            drive_until(&n, &mut cache, |f| {
+                f["run"].is_null() || f["task"].is_null()
+            });
+            let review = task_of(&n, &task).review.unwrap().metadata;
+            assert_eq!(review.reviewer_id, "dev-1", "accept: {accept}");
+            assert_eq!(review.report_revision, 1);
+            assert_eq!(gives.prompts.lock().unwrap().len(), 1, "accept: {accept}");
+            assert!(
+                gives.between.lock().unwrap().is_none(),
+                "it came in between"
+            );
+        }
     }
 
     /// t-15843: on a machine's own board the developer hands its card to another one of the slot, which reports it before the flow looks:
@@ -7805,6 +7854,57 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert_eq!(flow["run"]["phase"]["kind"], "at");
         assert_eq!(checks.running(), 0);
         assert_eq!(n.mesh.drive_flows(crate::grants::now_ms(), &mut cache), 0);
+    }
+
+    /// Amendment F: a check that failed takes its report back on a board with Review, once its developer is free. What the run knows of
+    /// the report is kept beside the store through a restart until then; without that file it is not known, and no report is taken.
+    #[test]
+    fn a_failed_check_takes_the_report_back_on_a_board_with_review() {
+        let (n, gives, ..) = checking("flow-fails-review", "exit 1");
+        let data = n.dir.join("data");
+        let beside = data.join("local-task-board-reports.json");
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        // Its developer is busy, so the way back waits.
+        let busy = crate::mesh_server::flow_driver::FlowGiveRefusal::Wait("busy");
+        *gives.refusal.lock().unwrap() = Some(busy);
+        let flow = drive_until(&n, &mut cache, |f| f["run"]["sent_back"] == true);
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(gives.prompts.lock().unwrap().len(), 1, "{flow}");
+        assert!(
+            !flow.to_string().contains("refused"),
+            "nothing new in the store: {flow}"
+        );
+        assert_eq!(n.mesh.said_of_reports_for_test(P), vec!["1 refused"]);
+        let after_a_restart = |tag: &str| {
+            let again = crate::mesh_server::MeshServer::new(
+                &n.dir.join(tag),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap();
+            again.open_local_boards(&data, "n", &BTreeSet::from([P.to_string()]));
+            again.said_of_reports_for_test(P)
+        };
+        assert_eq!(after_a_restart("r1"), vec!["1 refused"]);
+        let kept = std::fs::read(&beside).unwrap();
+        std::fs::write(&beside, b"{").unwrap();
+        assert!(after_a_restart("r2").is_empty());
+        std::fs::remove_file(&beside).unwrap();
+        assert!(after_a_restart("r3").is_empty());
+        std::fs::write(&beside, kept).unwrap();
+        // Free again: the work goes back to it, and the next report has the next number.
+        *gives.refusal.lock().unwrap() = None;
+        drive_until(&n, &mut cache, |_| gives.prompts.lock().unwrap().len() == 2);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        assert!(n.mesh.said_of_reports_for_test(P).is_empty());
+        let review = task_of(&n, &task).review.unwrap().metadata;
+        assert_eq!(review.reviewer_id, "flow:checked");
+        assert_eq!(review.state(), v1::TaskReviewState::Returned);
+        report(&n, &task);
+        let review = task_of(&n, &task).review.unwrap().metadata;
+        assert_eq!(review.report_revision, 2);
     }
 
     fn fail_one_answer_write(n: &Node, cache: &mut crate::mesh_server::flow_driver::FlowCache) {

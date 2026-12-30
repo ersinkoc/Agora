@@ -315,6 +315,11 @@ pub struct RunState {
     pub given_to: Holder,
     /// The board revision of this run's last claim of the original task, when its writer records it.
     pub task_claim_revision: Option<u64>,
+    /// Amendment F: the number of the report the run went on from at the wait for its task; 0 for none, or not known.
+    pub report: u64,
+    /// Amendment F: the last answer about that report was a no: a check of the flow failed, or its reviewer gave the review back. Never without a
+    /// number.
+    pub refused: bool,
 }
 
 /// t-15895: how long a review may be with its agent before the leader is told that nobody reported it.
@@ -566,6 +571,8 @@ impl RunState {
             sent_back: false,
             given_to: Holder::Task,
             task_claim_revision: None,
+            report: 0,
+            refused: false,
         }
     }
 }
@@ -600,11 +607,17 @@ pub enum TaskFact {
 pub struct Facts {
     pub task: TaskFact,
     pub review: Option<TaskFact>,
+    /// Amendment F: the number of the report that waits for the person in the task's Review; 0 when none does.
+    pub report: u64,
 }
 
 impl Facts {
     pub fn task(task: TaskFact) -> Self {
-        Self { task, review: None }
+        Self {
+            task,
+            review: None,
+            report: 0,
+        }
     }
 }
 
@@ -696,6 +709,8 @@ pub struct Runner<'a> {
     pub expires_at_ms: u64,
     /// t-6003 Q7(b), the maintainer's call: a back edge may put a reported task back to open before the person is asked.
     pub sends_reported_back: bool,
+    /// Amendment F, on a board with Review: the pending report may be taken back once a check or the reviewer said no to it.
+    pub takes_report_back: bool,
 }
 
 /// t-15681: the owner enabled `flow` again while the card `run` waits for lay open, given back by nobody: its give never reached an
@@ -876,13 +891,15 @@ impl Runner<'_> {
         )
     }
 
-    /// What a give at the run's step gives, the task's board fact being `task`: `None` when the flow may not (a reported task sent back
-    /// along a back edge, without [`Self::sends_reported_back`]).
-    pub fn give_target(&self, run: &RunState, task: TaskFact) -> Option<GiveTarget> {
-        match task {
-            TaskFact::Reported if self.sent_back_here(run) => self
-                .sends_reported_back
-                .then_some(GiveTarget::Task { reopen: true }),
+    /// What a give at the run's step gives, the board's facts being `facts`: `None` when the flow may not (a reported task sent back
+    /// along a back edge, without [`Self::sends_reported_back`] or a no to the very report the run went on from).
+    pub fn give_target(&self, run: &RunState, facts: Facts) -> Option<GiveTarget> {
+        match facts.task {
+            TaskFact::Reported if self.sent_back_here(run) => {
+                let refused = run.refused && run.report != 0 && run.report == facts.report;
+                (self.sends_reported_back || self.takes_report_back && refused)
+                    .then_some(GiveTarget::Task { reopen: true })
+            }
             TaskFact::Reported => Some(GiveTarget::Review),
             _ => Some(GiveTarget::Task { reopen: false }),
         }
@@ -1170,7 +1187,7 @@ impl Runner<'_> {
                     }
                 }
                 (Kind::Give { slot, .. }, Phase::At) => {
-                    let Some(target) = self.give_target(run, facts.task) else {
+                    let Some(target) = self.give_target(run, facts) else {
                         return self.pause(run, Pause::Refused);
                     };
                     return Action::Give {
@@ -1310,6 +1327,22 @@ impl Runner<'_> {
                             continue;
                         }
                     }
+                    // Amendment F: which report the run goes on from, and whether the reviewer it asked said no to it.
+                    if taken.is_some() {
+                        match (run.given_to, on) {
+                            (Holder::Task, WaitFor::Reported) => {
+                                run.report = match fact {
+                                    Some(TaskFact::Reported) => facts.report,
+                                    _ => 0,
+                                };
+                                run.refused = false;
+                            }
+                            (Holder::Review, WaitFor::Reported | WaitFor::GivenBack) => {
+                                run.refused = fact == Some(TaskFact::GivenBack) && run.report != 0;
+                            }
+                            _ => {}
+                        }
+                    }
                     match taken {
                         Some((key, Some(edge))) => {
                             self.follow(run, used, at, key, edge);
@@ -1434,6 +1467,10 @@ impl Runner<'_> {
                 };
                 run.carried = None;
                 run.sent_back = false;
+                run.refused = false;
+                if to == Holder::Task {
+                    run.report = 0;
+                }
                 run.given_to = to;
                 run.loops.retain(|(_, key), n| !is_read(*key, *n));
             }
@@ -1478,6 +1515,7 @@ impl Runner<'_> {
             return true;
         };
         run.tail = tail;
+        run.refused = !outcome && run.report != 0;
         // The check's own edge to its branch goes through the same `follow` as every other edge, so a back edge's loop budget
         // (`max`, `exhausted`) applies to it too and its note travels on. When the budget is used up the run blocks here, before
         // the branch, and the branch's own way is not taken.
@@ -1652,6 +1690,7 @@ next = "take"
             budget: Budget::resolve(0, 0, 0).unwrap(),
             expires_at_ms: NOW + 24 * HOUR_MS,
             sends_reported_back: true,
+            takes_report_back: false,
         }
     }
 
@@ -1734,6 +1773,7 @@ next = "take"
         let reviewing = |review| Facts {
             task: TaskFact::Reported,
             review: Some(review),
+            report: 0,
         };
         assert_eq!(
             r.advance(&mut run, reviewing(TaskFact::Held), &mut used, NOW),
@@ -2003,6 +2043,138 @@ next = "tests-passed"
         }
     }
 
+    /// Amendment F, on a board with Review: only a no to the very report the run went on from takes it back.
+    #[test]
+    fn a_failed_check_takes_back_the_report_it_judged_and_no_other() {
+        let flow = template();
+        let r = Runner {
+            sends_reported_back: false,
+            takes_report_back: true,
+            ..runner(&flow)
+        };
+        let reported = |report| Facts {
+            report,
+            ..task(TaskFact::Reported)
+        };
+        for (report, now, passed, takes) in [
+            (3, 3, false, true),
+            // A newer report, one whose number is not known, and one the board says nothing of.
+            (3, 4, false, false),
+            (0, 0, false, false),
+            (3, 0, false, false),
+        ] {
+            let mut used = FlowUse::default();
+            let mut run = at_the_check(&r, &mut used);
+            run.report = report;
+            assert!(r.check_result(&mut run, ID, passed, None, &mut used));
+            assert_eq!(run.refused, report != 0);
+            let action = r.advance(&mut run, reported(now), &mut used, NOW);
+            if takes {
+                assert!(
+                    matches!(
+                        action,
+                        Action::Give {
+                            target: GiveTarget::Task { reopen: true },
+                            ..
+                        }
+                    ),
+                    "{action:?}"
+                );
+                r.complete(
+                    &mut run,
+                    Done::Given {
+                        claim_revision: 9,
+                        to: Holder::Task,
+                    },
+                    &mut used,
+                    NOW,
+                );
+                assert_eq!((run.report, run.refused), (0, false));
+            } else {
+                assert_eq!(action, Action::Paused(Pause::Refused), "{report} {now}");
+            }
+        }
+        // A lost or refused check said nothing about the work.
+        let mut used = FlowUse::default();
+        let mut run = at_the_check(&r, &mut used);
+        run.report = 3;
+        run.lose_check();
+        assert!(!run.refused);
+    }
+
+    /// Amendment F: a reviewer's no counts the same whether the flow waits for its report or for the review being given back; a reviewer
+    /// that ended without a word said none.
+    #[test]
+    fn a_reviewers_no_takes_the_report_back_at_either_wait() {
+        let start = "format = 1\nname = \"f\"\nslots = [\"dev\", \"rev\"]\n\n[[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"work\"\n\n\
+             [[steps]]\nid = \"work\"\nkind = \"give\"\nslot = \"dev\"\nnext = \"done\"\n\n\
+             [[steps]]\nid = \"done\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"look\"\n\n\
+             [[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"rev\"\nnext = \"read\"\n\n\
+             [[steps]]\nid = \"read\"\nkind = \"wait\"\n";
+        for (wait, answer, takes) in [
+            (
+                "for = \"reported\"\nnext = \"take\"\ngiven_back = { to = \"work\", max = 1 }\n",
+                TaskFact::GivenBack,
+                true,
+            ),
+            (
+                "for = \"given_back\"\nnext = { to = \"work\", max = 1 }\n",
+                TaskFact::GivenBack,
+                true,
+            ),
+            (
+                "for = \"given_back\"\nnext = { to = \"work\", max = 1 }\n",
+                TaskFact::Left,
+                false,
+            ),
+        ] {
+            let flow = parse(format!("{start}{wait}").as_bytes()).unwrap();
+            let r = Runner {
+                sends_reported_back: false,
+                takes_report_back: true,
+                ..runner(&flow)
+            };
+            let mut used = FlowUse::default();
+            let mut run = r.start(&mut used);
+            let mut facts = task(TaskFact::Open);
+            r.advance(&mut run, facts, &mut used, NOW);
+            r.complete(&mut run, done_given(Holder::Task), &mut used, NOW);
+            r.advance(&mut run, task(TaskFact::Held), &mut used, NOW);
+            facts = Facts {
+                report: 1,
+                ..task(TaskFact::Reported)
+            };
+            r.advance(&mut run, facts, &mut used, NOW);
+            r.complete(&mut run, done_given(Holder::Review), &mut used, NOW);
+            facts.review = Some(TaskFact::Held);
+            r.advance(&mut run, facts, &mut used, NOW);
+            facts.review = Some(answer);
+            let mut action = r.advance(&mut run, facts, &mut used, NOW);
+            // A review its agent left is given to others first (t-15675).
+            for _ in 0..REVIEW_RETRIES {
+                if !matches!(
+                    action,
+                    Action::Give {
+                        target: GiveTarget::Review,
+                        ..
+                    }
+                ) {
+                    break;
+                }
+                r.complete(&mut run, done_given(Holder::Review), &mut used, NOW);
+                action = r.advance(&mut run, facts, &mut used, NOW);
+            }
+            let taken = matches!(
+                action,
+                Action::Give {
+                    target: GiveTarget::Task { reopen: true },
+                    ..
+                }
+            );
+            assert_eq!(taken, takes, "{wait}{answer:?}: {action:?}");
+        }
+    }
+
     #[test]
     fn without_the_maintainers_word_a_reported_task_sent_back_pauses_instead_of_reopening() {
         let flow = template();
@@ -2179,11 +2351,12 @@ next = "tests-passed"
     ) -> (Action, Vec<(GiveTarget, Option<String>)>) {
         let r = Runner {
             sends_reported_back: !review_on,
+            takes_report_back: review_on,
             ..runner(flow)
         };
         let mut used = FlowUse::default();
         let mut run = r.start(&mut used);
-        let (mut facts, mut gives) = (task(TaskFact::Open), Vec::new());
+        let (mut facts, mut gives, mut reports) = (task(TaskFact::Open), Vec::new(), 0);
         let (mut now, mut red, mut late, mut returns) = (NOW, way.red, way.late, way.returns);
         for _ in 0..200 {
             let action = r.advance(&mut run, facts, &mut used, now);
@@ -2202,7 +2375,7 @@ next = "tests-passed"
                 Action::Wait { until_ms } => match (&flow.steps[run.step].kind, run.given_to) {
                     (Kind::Ask { .. }, _) if returns > 0 => {
                         returns -= 1;
-                        facts.task = TaskFact::ReviewReturned;
+                        facts = task(TaskFact::ReviewReturned);
                     }
                     (Kind::Ask { .. }, _) => facts.task = way.person,
                     (_, Holder::Review) => facts.review = Some(way.reviewer),
@@ -2211,7 +2384,11 @@ next = "tests-passed"
                             late -= 1;
                             now = *until;
                         }
-                        _ => facts.task = TaskFact::Reported,
+                        _ => {
+                            reports += 1;
+                            facts.task = TaskFact::Reported;
+                            facts.report = if review_on { reports } else { 0 };
+                        }
                     },
                 },
                 Action::Check { .. } => {
@@ -2451,16 +2628,31 @@ next = "tests-passed"
                             ..accepted
                         },
                     );
-                    if review_on {
-                        // t-15674: with Review on, a failed check cannot take the report back until ADR-0169 Amendment F is accepted. The
-                        // run then stops for its owner. This is the one way out still missing, and the test that will say so.
-                        assert_eq!(end, Action::Paused(Pause::Refused), "{name:?}: red once");
-                        assert_eq!(never, Action::Paused(Pause::Refused), "{name:?}: red");
-                    } else {
-                        assert_eq!(end, Action::End(EndWhy::Next), "{name:?}: red once");
-                        assert_eq!(once.len(), gives + 1, "{name:?}: red once");
-                        assert_eq!(never, Action::BlockAndTell, "{name:?}: red for good");
-                    }
+                    // ADR-0169 Amendment F: with Review on too, a failed check takes its report back.
+                    assert_eq!(end, Action::End(EndWhy::Next), "{name:?}: red once");
+                    assert_eq!(once.len(), gives + 1, "{name:?}: red once");
+                    assert_eq!(never, Action::BlockAndTell, "{name:?}: red for good");
+                    // The check's way back and the person's lead to the same give, and each has its own count (t-15780): used up to
+                    // the end, neither takes from the other.
+                    let red = flow.steps.iter().find_map(|s| match &s.kind {
+                        Kind::Branch { if_false, .. } => if_false.max,
+                        _ => None,
+                    });
+                    let red = usize::from(red.unwrap());
+                    let both = Way {
+                        red,
+                        returns: if review_on { 2 } else { 0 },
+                        ..accepted
+                    };
+                    let (end, made) = walk(flow, review_on, both);
+                    assert_eq!(end, Action::End(EndWhy::Next), "{name:?}: {both:?}");
+                    assert_eq!(made.len(), gives * (both.returns + 1) + red, "{name:?}");
+                    let one_more = Way {
+                        red: red + 1,
+                        ..both
+                    };
+                    let (end, _) = walk(flow, review_on, one_more);
+                    assert_eq!(end, Action::BlockAndTell, "{name:?}: {one_more:?}");
                 }
             }
         }
@@ -2668,6 +2860,7 @@ next = { to = "wait-developer", max = 3 }
                 let facts = |task, review| Facts {
                     task,
                     review: Some(review),
+                    report: 0,
                 };
                 let held = facts(TaskFact::Reported, TaskFact::Held);
                 assert!(matches!(
@@ -2694,6 +2887,7 @@ next = { to = "wait-developer", max = 3 }
         let reviewing = |review| Facts {
             task: TaskFact::Reported,
             review: Some(review),
+            report: 0,
         };
         let mut used = FlowUse::default();
         let mut run = at_the_check(&r, &mut used);
@@ -3431,6 +3625,7 @@ next = "take"
             Facts {
                 task: TaskFact::Reported,
                 review: Some(TaskFact::Held),
+                report: 0,
             },
             &mut used,
             NOW,
@@ -3442,6 +3637,7 @@ next = "take"
             Facts {
                 task: TaskFact::Reported,
                 review: Some(TaskFact::Gone),
+                report: 0,
             },
             &mut used,
             NOW + 100,

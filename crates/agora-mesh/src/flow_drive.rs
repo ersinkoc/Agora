@@ -131,6 +131,8 @@ pub struct FlowRuntime {
     pub refused_why: Option<CheckRefusal>,
 }
 
+const REFUSED: &str = " refused";
+
 /// The most stopped tasks a flow's run keeps ([`FlowRuntime::stopped`]); the oldest goes first.
 pub const MAX_STOPPED: usize = 64;
 
@@ -159,6 +161,26 @@ pub enum ChecksWork<'a> {
 }
 
 impl FlowRuntime {
+    /// Amendment F: what the run knows of the report it went on from, for the board to keep beside the stored run, which an older release
+    /// refuses with a field it does not know: its number, with ` refused` behind it once a check or the reviewer said no. `None` for a
+    /// run that knows of none.
+    pub fn said_of_report(&self) -> Option<String> {
+        let run = self.run.as_ref().filter(|run| run.report != 0)?;
+        let word = if run.refused { REFUSED } else { "" };
+        Some(format!("{}{word}", run.report))
+    }
+
+    /// Puts [`Self::said_of_report`] back on the run read with it. One that is not such a text is no word: the card is then not taken back.
+    pub fn read_of_report(&mut self, said: &str) {
+        let (number, refused) = match said.strip_suffix(REFUSED) {
+            Some(number) => (number, true),
+            None => (said, false),
+        };
+        if let (Some(run), Ok(number)) = (self.run.as_mut(), number.parse()) {
+            (run.report, run.refused) = (number, refused);
+        }
+    }
+
     /// A flow just enabled: nothing used, no task in hand.
     pub fn enabled(sha256: [u8; 32]) -> Self {
         Self {
@@ -551,6 +573,7 @@ pub fn check_answered(
                 budget: Budget::resolve(b.tasks, b.steps_per_task, b.checks_per_hour)?,
                 expires_at_ms,
                 sends_reported_back: false,
+                takes_report_back: false,
             };
             let entry = Taken {
                 task,
@@ -648,7 +671,7 @@ pub struct StepIn<'a> {
     pub team: &'a TeamState,
     /// Whether the board has Review (ADR-0163).
     pub review_on: bool,
-    /// The writer matched the completed card to this run's original assignment.
+    /// The writer matched the reported card to this run's original assignment, and nothing outside the board waits for that report.
     pub reopen_reported: bool,
     /// t-15681: the board's number for the claim that holds the task in hand now, or that it was reported under (t-15843), so a run
     /// follows its card to an agent of the same slot; `None` when nobody holds or reported it.
@@ -911,7 +934,9 @@ fn returned_at(card: &crate::broker::TaskEntry, since_ms: u64) -> bool {
             .as_ref()
             .is_none_or(|f| f.release_reason.is_empty())
         && card.review.as_ref().is_some_and(|r| {
+            // Not one a flow took back itself (Amendment F): the person said nothing.
             r.metadata.state() == v1::TaskReviewState::Returned
+                && !r.metadata.reviewer_id.starts_with(Mesh::FLOW_DECIDER)
                 && r.metadata.decided_at_ms >= since_ms
         })
 }
@@ -1178,6 +1203,7 @@ fn decide_step(
         budget,
         expires_at_ms: s.expires_at_ms,
         sends_reported_back: !s.review_on && s.reopen_reported,
+        takes_report_back: s.review_on && s.reopen_reported,
     };
     let mut rt = before.clone();
     let mut set_aside = None;
@@ -1338,6 +1364,7 @@ fn decide_step(
                             fact => fact,
                         }
                     }),
+                    report: mesh.flow_report(project, &task).unwrap_or_default(),
                 }
             };
             let step_id = id_of(run.step);
@@ -1952,6 +1979,7 @@ mod stop_tests {
             budget: Budget::resolve(0, 0, 0).unwrap(),
             expires_at_ms: u64::MAX,
             sends_reported_back: false,
+            takes_report_back: false,
         };
         let mut run = runner.start(&mut FlowUse::default());
         run.paused = why;

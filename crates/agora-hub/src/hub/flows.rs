@@ -3551,6 +3551,22 @@ impl Hub {
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }
+        // Amendment F: this hub would still take the report back, so the machine said it: most likely one of an earlier release, which claims
+        // no card in Review (or its copy of the board is behind).
+        let work = before
+            .task
+            .as_deref()
+            .filter(|_| code == ErrorCode::TaskNotOpen && g.view.review_projects.contains(project));
+        if work.is_some_and(|task| {
+            self.flow_report_is_current(&g.view, project, task, before)
+                && self.boards.flow_report(project, task) == before.run.as_ref().map(|r| r.report)
+        }) {
+            self.flow_gives
+                .standing
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .earlier(project, before.sha256);
+        }
         let checkpoint = self.boards.checkpoint(project);
         crate::log_line!(
             "flow: {project}: the give was refused there ({code:?}{}); the run waits for the owner",
@@ -3767,7 +3783,8 @@ impl Hub {
             .is_some_and(|f| agora_mesh::flow_drive::keeps_for_its_give(&f, rt, task, open))
     }
 
-    /// Reopen only a report that came from the task assignment recorded by this flow run.
+    /// Reopen only a report that came from the task assignment recorded by this flow run. On a board with Review (Amendment F) the board
+    /// then asks for the report's number too; a report whose GitHub draft waits for the owner stays.
     pub(super) fn flow_report_is_current(
         &self,
         view: &crate::projection::View,
@@ -3775,16 +3792,26 @@ impl Hub {
         task: &str,
         flow: &FlowRuntime,
     ) -> bool {
-        !view.review_projects.contains(project)
-            && flow
-                .run
-                .as_ref()
-                .and_then(|run| run.task_claim_revision)
-                .is_some_and(|revision| {
-                    view.tasks
-                        .get(&format!("{project}/{task}"))
-                        .is_some_and(|row| row.done && row.assignment_revision == Some(revision))
-                })
+        let review_on = view.review_projects.contains(project);
+        let current = flow
+            .run
+            .as_ref()
+            .filter(|run| !review_on || run.report != 0)
+            .and_then(|run| run.task_claim_revision)
+            .is_some_and(|revision| {
+                view.tasks
+                    .get(&format!("{project}/{task}"))
+                    .is_some_and(|row| {
+                        (review_on || row.done) && row.assignment_revision == Some(revision)
+                    })
+            });
+        // The draft is looked for only where a no may take the report back: the run got one, or its reviewer may still say it.
+        let may_go_back = || {
+            flow.run.as_ref().is_some_and(|run| {
+                run.refused || run.given_to == agora_core::flow_run::Holder::Review
+            }) && !self.github_draft_waits(project, task)
+        };
+        current && (!review_on || may_go_back())
     }
 
     /// S3d-3b: whether a claim carrying a flow's give reference bound to `bound` may go on, under the hub's lock: the flow it gave under
@@ -3822,6 +3849,16 @@ impl Hub {
                 })
     }
 
+    /// The name of the flow of the give `bound`.
+    pub(super) fn flow_name(
+        &self,
+        project: &str,
+        bound: &crate::dispatch_ref::FlowBound,
+    ) -> Option<String> {
+        let (kept, _) = self.boards.flow_by(project, &bound.sha256)?;
+        Some(stored_statement(&kept.statement)?.name)
+    }
+
     /// t-17069: whether the flow of the give `bound`, by its name, was the last one to have the card before this run
     /// ([`agora_mesh::flow_drive::had_it_last`]); `lines` is the card's history, the newest first.
     pub(super) fn flow_had_it_last<'a>(
@@ -3830,12 +3867,7 @@ impl Hub {
         bound: &crate::dispatch_ref::FlowBound,
         lines: impl Iterator<Item = &'a v1::TaskHistoryEntry>,
     ) -> bool {
-        let Some(name) = self
-            .boards
-            .flow_by(project, &bound.sha256)
-            .and_then(|(kept, _)| stored_statement(&kept.statement))
-            .map(|s| s.name)
-        else {
+        let Some(name) = self.flow_name(project, bound) else {
             return false;
         };
         let lines = lines.map(|e| (e.actor_agent_id.as_str(), e.text.as_str()));

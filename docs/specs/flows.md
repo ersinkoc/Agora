@@ -359,7 +359,22 @@ note.
   second; one still open and given back by no one is given again at the next give of that step. The `wait` after it reads the review
   task's report. On a machine's board without Review, a back edge can reopen the reported task and give it again if that
   task was last assigned by this run (t-6674). The board commits the reopen, claim and run together and records a REOPENED line
-  for the flow. A card in Review stays with the person and the run pauses at the give.
+  for the flow.
+- With Review on, a report waits for the person, and a back edge takes it back only after a no to that very report (ADR-0169 Amendment F,
+  t-15780): a check of the flow that failed, or the agent that held the review card this run made gave it back with a reason. A check that was
+  refused or lost, a reviewer whose session ended, a reminder and time running out are no such no. In the commit of the give the board looks
+  again: the report still waits for the person, it has the number the run went on from, and nothing outside the card waits for it (it is no
+  subtask's, and no GitHub draft made from it waits for the owner); on a shared board the report's assignment is the run's claim too. If one
+  of these does not hold, the card stays in Review and the run pauses at the give, refused, and the leader is told. The report is closed as
+  returned by `flow:<name>`, never with a person's name, and reads nowhere as the person's Return; the review card made for it is closed with
+  it. A press on the old report (Accept or Return) is then refused, `task.review_stale`; one that came first stands, and the flow reads it.
+  A card another agent started on that report keeps its agent and shows that it waits again. Once the loop's `max` is used up, the last
+  report stays with the person.
+- The number of the report, and whether it got a no, is kept beside the stored run, since an earlier release refuses a run with a field it does
+  not know: a machine's own board in the file `local-task-board-reports.json`, a shared board in the flow's entry (`report`). Where it is missing
+  the card is not taken back. On a shared board the agent's machine must be new enough too: an earlier release refuses to claim a card in
+  Review (`task.not_open`). Another agent of the slot is asked then; with none left the run pauses at the give, refused, as before, and the leader is
+  told that this machine may run an earlier version.
 - A review that stays with its agent for two hours without a report is told to the project's leader once, with the reviewer and both tasks
   (t-15895). Nothing is taken away and the run waits on. The time this machine sleeps does not count, nor, on a shared board, the time the
   hub's own machine sleeps or the reviewer's machine is not connected (that last count starts again with the hub). That it was told is
@@ -429,9 +444,9 @@ task's history, kind `FLOW_STEP` (decision 5): the actor is the person who enabl
 (`taken`, `moved`, `messaged`, `blocked`) or how the run ended (`next`, `returned`, `task_gone`, …). A spent budget or the expiry is
 recorded as `FlowChanged` with no person, and the machines are told it as a stop. A `message` goes to the team's agent on its machine
 as a mesh post from `flow` (`[flow <name>] <text>`), best effort; one to the person is kept in the hub's log. When a back edge
-returns to a give on a shared board without Review, the hub compares the report's assignment with the run's claim and
-reopens the card in the same commit as the receiving machine's claim. The machine carries the signed edge note and labels the
-check tail as untrusted output. The hub records REOPENED for the flow in that commit.
+returns to a give on a shared board, the hub compares the report's assignment with the run's claim, with Review on the report's number
+too (above), and reopens the card in the same commit as the receiving machine's claim. The machine carries the signed edge note and labels the
+check tail as untrusted output. The hub records REOPENED for the flow in that commit, and no RETURNED line, which is a person's.
 
 A give (S3d-3b) goes to the first agent bound to the step's slot (a role's members in the team's order, those holding no card on the
 shared board first, t-6624) that runs now, under that identity, on a machine that agreed on

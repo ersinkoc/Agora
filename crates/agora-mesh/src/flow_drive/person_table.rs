@@ -121,10 +121,7 @@ impl Table {
             expires_at_ms: u64::MAX,
             team: &self.team,
             review_on: self.review_on,
-            reopen_reported: !self.review_on
-                && entry
-                    .as_ref()
-                    .is_some_and(|e| e.status == TaskStatus::Done && e.owner.is_some()),
+            reopen_reported: entry.as_ref().is_some_and(reported),
             claim_revision: entry.filter(|e| e.owner.is_some()).map(|_| 7),
             reach: Reach::Machine("n"),
             now_ms: self.now,
@@ -164,13 +161,7 @@ impl Table {
             Decision::Give(g) => {
                 let to = g.candidates[0].agent.clone();
                 if g.reopen {
-                    let reopen = Edit::Reopen(BoardTaskReopen {
-                        task_id: g.task.clone(),
-                        stage: TODO,
-                    });
-                    self.mesh
-                        .edit_board("p", Mesh::FLOW_RELEASER, reopen, self.now)
-                        .unwrap();
+                    self.reopen(&g.task);
                 }
                 self.rt = g.after;
                 match self.mesh.flow_dispatch("p", &to, &g.task, None, None, None) {
@@ -188,6 +179,24 @@ impl Table {
             }
         }
         true
+    }
+
+    /// Reported work the flow sends back is open again, as both boards write it in the commit of the give.
+    fn reopen(&mut self, task: &str) {
+        if self.review_on {
+            let report = self.rt.run.as_ref().unwrap().report;
+            return self
+                .mesh
+                .flow_send_back("p", task, report, "f", self.now)
+                .unwrap();
+        }
+        let reopen = Edit::Reopen(BoardTaskReopen {
+            task_id: task.into(),
+            stage: TODO,
+        });
+        self.mesh
+            .edit_board("p", Mesh::FLOW_RELEASER, reopen, self.now)
+            .unwrap();
     }
 
     fn drive(&mut self) -> &mut Self {
@@ -284,6 +293,11 @@ impl Table {
     fn since(&mut self) {
         self.did.clear();
     }
+}
+
+/// Whether an agent reported the card: the writer matched it to the run's assignment.
+fn reported(e: &crate::broker::TaskEntry) -> bool {
+    matches!(e.status, TaskStatus::Done | TaskStatus::Review) && e.owner.is_some()
 }
 
 fn step(id: &str, kind: &str, rest: &str) -> String {
@@ -1442,3 +1456,128 @@ fn a_card_put_in_to_do_after_a_read_return_is_taken_anew() {
 }
 
 mod all_flows;
+
+/// Amendment F, on a board with Review: a card whose work the flow has checked, and, with `reviewed`, reviewed, before it asks the person.
+fn checked(reviewed: bool) -> Table {
+    let back = "{ to = \"give\", max = 2, note = \"again\" }";
+    let mut steps = give("give", "d", "wait") + &wait("wait", "next = \"tests\"");
+    steps += &step("tests", "check", "argv = [\"true\"]\nnext = \"result\"");
+    let passed = if reviewed { "look" } else { "ask" };
+    steps += &step(
+        "result",
+        "branch",
+        &format!("if_true = \"{passed}\"\nif_false = {back}"),
+    );
+    if reviewed {
+        steps += &give("look", "r", "read");
+        steps += &wait("read", &format!("next = \"ask\"\ngiven_back = {back}"));
+    }
+    steps += &step("ask", "ask", "for = \"review\"\nnext = \"tell\"");
+    let mut t = Table::new(true, &(steps + LAST));
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    assert_eq!(
+        (t.at(), t.rt.run.as_ref().unwrap().report),
+        ("tests".into(), 1)
+    );
+    t
+}
+
+fn decided(t: &Table, id: &str) -> (u64, v1::TaskReviewState, String) {
+    let review = t.mesh.board_task("p", id).unwrap().review.unwrap().metadata;
+    (review.report_revision, review.state(), review.reviewer_id)
+}
+
+#[test]
+fn a_failed_check_sends_the_report_back_until_the_loop_is_used_up() {
+    let mut t = checked(false);
+    for round in 1..=2 {
+        t.since();
+        t.answer(false);
+        t.drive();
+        assert!(t.did.contains(&"gave t-1 to a".into()), "{:?}", t.did);
+        assert_eq!(t.card("t-1").0, TaskStatus::Claimed);
+        let by_flow = (round, v1::TaskReviewState::Returned, "flow:f".to_owned());
+        assert_eq!(decided(&t, "t-1"), by_flow);
+        t.report("a", "t-1");
+        t.drive();
+        assert_eq!(t.rt.run.as_ref().unwrap().report, round + 1);
+    }
+    // The third no: the last report stays for the person, and the leader hears it once.
+    t.since();
+    t.answer(false);
+    t.drive();
+    assert_eq!((t.card("t-1").0, t.at()), (TaskStatus::Review, "-".into()));
+    assert_eq!(decided(&t, "t-1").1, v1::TaskReviewState::Pending);
+    let told = t.did.iter().filter(|d| d.starts_with("told")).count();
+    assert_eq!(told, 1, "{:?}", t.did);
+}
+
+#[test]
+fn a_reviewers_no_sends_the_report_back_and_its_silence_does_not() {
+    let mut t = checked(true);
+    t.answer(true);
+    t.drive();
+    let reviewer = t.holder("t-2").unwrap();
+    t.since();
+    t.mesh
+        .give_back(&reviewer, "t-2", "a test is missing")
+        .unwrap();
+    t.drive();
+    assert!(t.did.contains(&"gave t-1 to a".into()), "{:?}", t.did);
+    assert_eq!(decided(&t, "t-1").2, "flow:f");
+    // The next report has the next number, a check and a review of its own, and the person is asked once.
+    t.report("a", "t-1");
+    t.drive();
+    t.answer(true);
+    t.drive();
+    let review = t.rt.review_task.clone().unwrap();
+    assert_ne!(review, "t-2");
+    let reviewer = t.holder(&review).unwrap();
+    t.report(reviewer.as_str(), &review);
+    t.drive();
+    assert_eq!(
+        (t.at(), t.card("t-1").0),
+        ("ask".into(), TaskStatus::Review)
+    );
+    assert_eq!(decided(&t, "t-1").0, 2);
+
+    // Its session ended: the review is given again, and the work stays where it is.
+    let mut t = checked(true);
+    t.answer(true);
+    t.drive();
+    t.mesh.task_release(&reviewer, "t-2");
+    t.drive();
+    assert_eq!(
+        (t.at(), t.card("t-1").0),
+        ("read".into(), TaskStatus::Review)
+    );
+    assert_eq!(decided(&t, "t-1").1, v1::TaskReviewState::Pending);
+}
+
+/// The report the check judged is not there any more, or the run does not know which it was: the card stays, and the run waits.
+#[test]
+fn a_no_takes_back_no_report_but_its_own() {
+    let mut newer = checked(false);
+    newer.decide("t-1", false);
+    newer.mesh.task_claim(&AgentId::new("a"), "t-1").unwrap();
+    newer.report("a", "t-1");
+    let mut unknown = checked(false);
+    unknown.rt.run.as_mut().unwrap().report = 0;
+    for (what, mut t) in [("newer", newer), ("unknown", unknown)] {
+        t.answer(false);
+        t.drive();
+        assert_eq!(t.at(), "give paused Refused", "{what}");
+        assert_eq!(t.card("t-1").0, TaskStatus::Review, "{what}");
+        assert_eq!(decided(&t, "t-1").1, v1::TaskReviewState::Pending, "{what}");
+    }
+    // The person's own word, just before the check answers, stands.
+    for accept in [true, false] {
+        let mut t = checked(false);
+        t.decide("t-1", accept);
+        t.answer(false);
+        t.drive();
+        assert_eq!(decided(&t, "t-1").2, "owner");
+    }
+}

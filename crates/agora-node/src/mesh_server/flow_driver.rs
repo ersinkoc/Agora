@@ -1556,7 +1556,11 @@ impl MeshServer {
             Some(&edit),
             Some(&steps),
             |m| {
-                if g.reopen {
+                if g.reopen && m.review_enabled(project) {
+                    let report = g.before.run.as_ref().map_or(0, |run| run.report);
+                    m.flow_send_back(project, task, report, &g.statement.name, g.now_ms)
+                        .map_err(|e| e.to_error(&limits))?;
+                } else if g.reopen {
                     m.edit_board(
                         project,
                         "flow",
@@ -1631,6 +1635,15 @@ impl MeshServer {
 
 #[cfg(test)]
 impl MeshServer {
+    /// What the runs of `project`'s flows know of the report they went on from.
+    pub(crate) fn said_of_reports_for_test(&self, project: &str) -> Vec<String> {
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .as_ref()
+            .map(|b| b.said_of_reports(project))
+            .unwrap_or_default()
+    }
+
     /// A change to `project`'s cards through the board's own commit, as an agent's tool call makes one.
     pub(crate) fn board_change_for_test<T>(
         &self,
