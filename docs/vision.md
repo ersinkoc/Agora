@@ -55,10 +55,11 @@ with agents that can coordinate with each other.
 ## Users
 
 - **Solo developer** with a laptop and a few servers: runs the hub locally or on a VPS.
-- **Team**: shared hub, multiple users, policies and audit (later phase).
+- **Team** (available today): a shared hub with separate sign-ins, owner/member/viewer roles, access to granted projects,
+  and an audit of who did what. Each node still applies its own policy and device trust.
 - **Cloud** (later): hosted hub, with nodes on the customer's own machines.
 
-The model treats a solo user as a team of one so that the team and cloud modes do not require a rewrite.
+The model treats a solo user as a team of one; solo and team deployments use the same domain model.
 
 ## Product principles
 
