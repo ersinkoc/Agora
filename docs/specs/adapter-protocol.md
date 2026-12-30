@@ -107,7 +107,10 @@ declared `chat.cuts`; from any other it ignores the field and keeps the behaviou
   `waited_ms`); any other failure of these two calls (the adapter exited without a reason, or answered with an error that carries
   none or another code) is `internal`, with `incident_id` `agent.prompt` or `approval.resolve` (#1150). An L3 adapter may send
   `adapter.agent_exited` for these calls; the ACP bridge does not: it answers a node's `session/prompt` as soon as it has passed it to
-  the agent, so an ACP agent that exits during its turn is reported by the notice and the `log` line, not as the prompt's error.
+  the agent, so an ACP agent that exits during its turn is reported by the notice and the `log` line, not as the prompt's error. For a
+  shared flow's dispatched prompt, only `adapter.busy`, `adapter.image_unavailable`, or `adapter.agent_exited` with `params.stage`
+  `"start"` promises that not one word reached the agent (`Refused`); every other `session/prompt` error (including one without a code
+  or `adapter.agent_exited` with another stage) leaves delivery unknown so the card stops for a person.
   ADR-0110 decision 6, after `adapter.no_answer`: a decision keeps its approval card pending (it can be answered again with a new
   signature: the same signed answer is refused, so a hub cannot replay it). The node keeps following that answer's call until the
   request expires (at most 30 minutes; one such call per request and 32 per node, past which the card is cancelled as before), and

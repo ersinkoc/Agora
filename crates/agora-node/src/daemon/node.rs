@@ -2323,7 +2323,11 @@ impl Node {
                                 |h| deliver_held(&sup, &mesh, h),
                             );
                             for g in &back {
-                                mesh.give_back(g);
+                                // t-17766: never typed; Refused puts a shared flow back at its give (leader told after 10 min, 1 try/min).
+                                mesh.give_back_with_reason(
+                                    g,
+                                    agora_protocol::v1::DispatchFailureReason::Refused,
+                                );
                             }
                         }
                         // ADR-0147: an idle agent with unread mesh messages is told so, once a second at most; the notice is

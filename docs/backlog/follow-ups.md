@@ -585,12 +585,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Who may wake an idle agent is set only in a file** (2026-12-25). `mesh.wake_terminal = off | leader | any` is a line of the node policy,
   read when the node starts; the window neither shows it nor offers to change it, so a person whose agents stay asleep cannot see why.
   Showing it needs a field in the node's snapshot, and changing it from the window is a policy change the node must check itself (ADR-0020).
-- **A failed send of a shared-board flow give still returns `Unspecified`** (t-17752, 2026-12-30). Three sites that know nothing was typed
-  (`control/actions.rs:407`, `daemon/node.rs:2326`, `daemon/workers.rs:1765`) still call `mesh.give_back` (`Unspecified`), which parks the
-  card as `Blocked` (`agora-mesh/src/flow_drive.rs:1044`). They were not switched to `Refused` because `hub/flows.rs:154-166`
-  (`note_put_off` / `untyped_give_waits`) only backs off (`GIVE_RETRY_MS = 5_000` to `GIVE_RETRY_MAX_MS = 60_000`) with no retry count cap.
-  Add a cap before switching them. (The earlier `t-15709` hand-over row is gone: a hand-over does not carry flows to the hub,
-  `mesh_server/server.rs:3601`.)
+- **On a machine's own board, a queued flow task dropped when its agent stops leaves no `NotDelivered` history line** (t-17752,
+  2026-12-30). `dispatch_release_for` writes that history line only for `NotDelivered` (restart-lost prompts, t-17734), so a stopped
+  agent's queued task on a local board still goes the way of an ordinary give-back.
 - **At 200% text a phone's machine row cuts its reason** (round 64, 2026-12-30, seen at 320 and 390 px in both engines). The one line under the
   three figures ("/ disk almost full, 2.4 GB free") ends in an ellipsis there; the figures and counts wrap since round 64. The whole sentence
   is on the machine's Overview.

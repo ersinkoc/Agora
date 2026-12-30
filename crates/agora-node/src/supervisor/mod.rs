@@ -461,12 +461,14 @@ pub enum SupervisorEvent {
         agent: AgentId,
         tag: u64,
     },
-    /// ADR-0090: a prompt that waited behind a turn was sent (`sent`), or could not be (the adapter refused it). `tag` is what the
-    /// caller gave when it queued it (the id of its chat entry).
+    /// ADR-0090: a prompt that waited behind a turn was sent (`sent`), or could not be. `tag` is what the caller gave when it queued
+    /// it (the id of its chat entry). `refused` (t-17766): true when `sent` is false and not one word certainly reached the adapter;
+    /// false when `sent` is true or when nobody knows whether the adapter received the line (`Exited`/`Io` after write).
     PromptDequeued {
         agent: AgentId,
         tag: u64,
         sent: bool,
+        refused: bool,
     },
     /// ADR-0110 decision 6: a prompt that waited behind a turn was sent and its adapter did not answer within the wait
     /// (`adapter.no_answer`): it may hold the prompt, so the prompt stays in the conversation, marked as not confirmed. Counts as
@@ -603,9 +605,21 @@ impl AdapterCall {
         self.run_for(ADAPTER_CALL_WAIT, None)
     }
 
-    /// t-17018: [`Self::run`] for a queued prompt. `never` is set when its line was certainly never written, as the node had let the adapter go.
-    fn run_queued(self, never: &std::cell::Cell<bool>) -> Result<(), SupervisorError> {
-        self.run_for(ADAPTER_CALL_WAIT, Some(never))
+    /// t-17766: [`Self::run`] for a prompt, also reporting whether a failure certainly left nothing with the adapter.
+    pub fn run_prompt(self) -> (Result<(), SupervisorError>, bool) {
+        let refused = std::cell::Cell::new(false);
+        let r = self.run_for_prompt(ADAPTER_CALL_WAIT, None, Some(&refused));
+        (r, refused.get())
+    }
+
+    /// t-17018: [`Self::run`] for a queued prompt. `never` is set when its line was certainly never written, as the node had let the
+    /// adapter go. `refused` (t-17766) is set when a failure certainly left nothing with the adapter.
+    fn run_queued(
+        self,
+        never: &std::cell::Cell<bool>,
+        refused: &std::cell::Cell<bool>,
+    ) -> Result<(), SupervisorError> {
+        self.run_for_prompt(ADAPTER_CALL_WAIT, Some(never), Some(refused))
     }
 
     /// ADR-0110 decision 6: [`run`](Self::run) for the answer to an approval request, whose adapter may answer after the node's wait.
@@ -710,6 +724,15 @@ impl AdapterCall {
         wait: Duration,
         never: Option<&std::cell::Cell<bool>>,
     ) -> Result<(), SupervisorError> {
+        self.run_for_prompt(wait, never, None)
+    }
+
+    fn run_for_prompt(
+        self,
+        wait: Duration,
+        never: Option<&std::cell::Cell<bool>>,
+        refused: Option<&std::cell::Cell<bool>>,
+    ) -> Result<(), SupervisorError> {
         let given = |r: Result<(), HostError>| match r {
             Err(HostError::Detached) => Ok(()),
             other => other,
@@ -729,6 +752,9 @@ impl AdapterCall {
                 .map_err(|e| {
                     if let (HostError::Exited, Some(said)) = (&e, never) {
                         said.set(self.caller.never_given());
+                    }
+                    if let Some(said) = refused {
+                        said.set(prompt_error_refused(&e, self.caller.never_given()));
                     }
                     // P2-16: the node stopped the agent for what it has in use while this prompt waited: said as that refusal.
                     match (&e, self.refusal.get()) {
@@ -773,6 +799,31 @@ pub enum Submit {
     Send(AdapterCall),
     /// A turn runs: it waits, with this many waiting in all (this one included).
     Queued { queue_len: usize },
+}
+
+/// t-17766: true only when a failed `session/prompt` certainly left not one word with the agent (`Refused`);
+/// false when nobody knows (`Unspecified`). For `Rpc`, only codes that answer before the agent has the prompt
+/// count: `adapter.busy`, `adapter.image_unavailable`, or `adapter.agent_exited` with `params.stage == "start"`.
+fn prompt_error_refused(e: &HostError, never_given: bool) -> bool {
+    match e {
+        HostError::Busy | HostError::InputRefused(_) => true,
+        HostError::Exited => never_given,
+        HostError::Rpc { .. } => {
+            matches!(
+                e.reason(),
+                Some(("adapter.busy" | "adapter.image_unavailable", _))
+            ) || matches!(
+                e.reason(),
+                Some(("adapter.agent_exited", params))
+                    if params.get("stage").and_then(serde_json::Value::as_str) == Some("start")
+            )
+        }
+        HostError::Io(_)
+        | HostError::Timeout
+        | HostError::Detached
+        | HostError::BadResponse(_)
+        | HostError::StartTooLarge => false,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1577,9 +1628,12 @@ type SentResults = Arc<Mutex<Vec<(AgentId, u64, SendOutcome, u64)>>>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SendOutcome {
     Sent,
+    /// t-17766: failed and nobody knows whether the line reached the adapter (`Exited`/`Io` after write).
     NotSent,
     /// t-17018: its line was never written, as the node had let the adapter go: it waits for the next node.
     NotGiven,
+    /// t-17766: certainly never written or refused before running (`Busy`, `InputRefused`, `Rpc`, no caller, unmarked, no thread).
+    Refused,
     /// ADR-0110: its adapter did not answer within the wait; it may hold the prompt.
     NoAnswer {
         kind: String,
@@ -2862,6 +2916,48 @@ mod refused_place_tests {
     }
 
     /// The refusal's parameters: `where` always, `path` only inside the agent's folder.
+    #[test]
+    fn prompt_error_refused_names_only_certain_pre_delivery_errors() {
+        let rpc = |data| HostError::Rpc { code: -32000, data };
+        assert!(prompt_error_refused(&HostError::Busy, false));
+        assert!(prompt_error_refused(&HostError::Exited, true));
+        assert!(!prompt_error_refused(&HostError::Exited, false));
+        assert!(!prompt_error_refused(&HostError::Timeout, false));
+        assert!(!prompt_error_refused(
+            &HostError::Io(std::io::Error::other("broken")),
+            false
+        ));
+        assert!(prompt_error_refused(
+            &rpc(Some(serde_json::json!({"code": "adapter.busy"}))),
+            false
+        ));
+        assert!(prompt_error_refused(
+            &rpc(Some(
+                serde_json::json!({"code": "adapter.image_unavailable"})
+            )),
+            false
+        ));
+        assert!(prompt_error_refused(
+            &rpc(Some(serde_json::json!({
+                "code": "adapter.agent_exited",
+                "params": {"stage": "start"}
+            }))),
+            false
+        ));
+        assert!(!prompt_error_refused(
+            &rpc(Some(serde_json::json!({
+                "code": "adapter.agent_exited",
+                "params": {"stage": "turn"}
+            }))),
+            false
+        ));
+        assert!(!prompt_error_refused(
+            &rpc(Some(serde_json::json!({"code": "adapter.other"}))),
+            false
+        ));
+        assert!(!prompt_error_refused(&rpc(None), false));
+    }
+
     #[test]
     fn a_refusal_sends_where_and_a_path_only_from_inside() {
         let params = |place: RefusedPlace| {

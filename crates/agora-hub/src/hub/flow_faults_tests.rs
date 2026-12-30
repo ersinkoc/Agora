@@ -5590,3 +5590,80 @@ fn a_review_give_refused_after_claim_goes_to_the_next_reviewer() {
     assert_eq!(why_given_back(&s, &review_card), "", "never parked Blocked");
     s.end();
 }
+
+/// t-17766: one agent, every send refused as `Refused` over 11 minutes: the leader is told once
+/// (after 10 minutes), the card stays open and is never parked `Blocked`, and retries settle at
+/// no more than one a minute.
+#[test]
+fn a_give_refused_every_time_tells_the_leader_once_and_settles_at_one_a_minute() {
+    let mut s = Stand::new("refused-eleven-min", &format!("{HOLD}take\"\n"), D2, false);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    posts(&mut s); // ignore role-change notices from enable()
+    let mut asked: Vec<u64> = Vec::new();
+    let mut told: Vec<(&'static str, String, String)> = Vec::new();
+    for at in 0..=660 {
+        s.drive(at * 1_000);
+        // Drain both dispatches and leader notices in one pass so neither drops the other.
+        let mut gives = Vec::new();
+        for (i, (_, rx)) in s.links.iter_mut().enumerate() {
+            while let Ok(item) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = item {
+                    match request.command {
+                        Some(Cmd::TaskDispatch(d)) => {
+                            gives.push((format!("n{}", i % 2 + 1), d));
+                        }
+                        Some(Cmd::MeshPost(p)) => {
+                            told.push((["n1", "n2"][i % 2], p.to, p.body));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        for (node, d) in gives {
+            asked.push(at);
+            let before = s.run();
+            let now = s.now + at * 1_000;
+            let args = format!(r#"{{"task_id":"{task}"}}"#);
+            let a = s.call_with(&node, &d.agent_id, "task_claim", &args, &d.dispatch_ref);
+            assert!(done(&a), "{:?}", a.verdict);
+            let claim = claim_of(&s, &task);
+            assert!(done(&s.hub.board_call(
+                &node,
+                &v::BoardCall {
+                    from_agent: d.agent_id.clone(),
+                    project_id: "p".into(),
+                    tool: "task_dispatch_release".into(),
+                    arguments_json: format!(r#"{{"task_id":"{task}","claim_revision":"{claim}"}}"#),
+                    dispatch_failure_reason: v::DispatchFailureReason::Refused as i32,
+                    ..Default::default()
+                },
+                now,
+            )));
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::Wait, now);
+        }
+    }
+    assert_eq!(s.status(&task), TaskStatus::Open, "never parked Blocked");
+    assert_eq!(why_given_back(&s, &task), "", "no Blocked reason written");
+    assert_eq!(
+        s.run().run.and_then(|r| r.paused),
+        None,
+        "patient waiting flow must not pause as refused"
+    );
+    assert_eq!(told.len(), 1, "leader must be told once: {told:?}");
+    assert_eq!(told[0].1, "lead", "must tell the leader: {told:?}");
+    assert!(
+        told[0].2.contains("ten minutes"),
+        "expected ten-minute wait notice: {told:?}"
+    );
+    let late: Vec<u64> = asked.iter().copied().filter(|&t| t >= 300).collect();
+    assert!(late.len() >= 3, "expected settled retries: {asked:?}");
+    let gaps: Vec<u64> = late.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(
+        gaps.iter().all(|&g| g >= 60),
+        "retries must settle at >= 60 s apart: gaps={gaps:?}, asked={asked:?}"
+    );
+    s.end();
+}

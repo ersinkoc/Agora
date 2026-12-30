@@ -1,1 +1,2 @@
-- When an agent stops or ends while a task from a shared flow is still waiting in its queue, the flow now gives that task to another agent instead of moving it to **Blocked**.
+- When an agent stops or ends while a task from a shared flow is waiting in its queue, the flow now gives it to another agent
+  instead of moving it to **Blocked**.

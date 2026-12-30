@@ -335,6 +335,10 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
                     send(out, &json!({"jsonrpc": "2.0", "id": id, "error": error}))?;
                     continue;
                 }
+                // t-17766: exit right after reading the prompt line, before answering, so the node gets Exited with never_given false.
+                if text == "crash-before-reply" {
+                    std::process::exit(3);
+                }
                 reply(out, json!({}))?;
                 match text {
                     "cwd" => note(

@@ -362,7 +362,7 @@ pub(super) fn begin_send(
         }
     };
     let Some(caller) = caller else {
-        return push(sent, wake.as_ref(), SendOutcome::NotSent);
+        return push(sent, wake.as_ref(), SendOutcome::Refused);
     };
     let call = AdapterCall {
         caller,
@@ -384,11 +384,11 @@ pub(super) fn begin_send(
             // t-17018: on this thread, so no tick waits for the disk: marked before its line is written. One that can be marked nowhere is
             // not sent, as the next node could send it again.
             let marked = kept.as_ref().map_or(Ok(()), |k| k.going(&agent, tag));
-            let never = std::cell::Cell::new(false);
-            let outcome = match marked.map(|()| call.run_queued(&never)) {
+            let (never, refused) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+            let outcome = match marked.map(|()| call.run_queued(&never, &refused)) {
                 Err(e) => {
                     crate::log_line!("prompts: {}: not marked, not sent: {e}", agent.as_str());
-                    SendOutcome::NotSent
+                    SendOutcome::Refused
                 }
                 Ok(Ok(())) => SendOutcome::Sent,
                 Ok(Err(e)) => {
@@ -402,6 +402,7 @@ pub(super) fn begin_send(
                             ..
                         } => SendOutcome::NoAnswer { kind, waited_ms },
                         _ if never.get() => SendOutcome::NotGiven,
+                        _ if refused.get() => SendOutcome::Refused,
                         _ => SendOutcome::NotSent,
                     }
                 }
@@ -421,7 +422,7 @@ pub(super) fn begin_send(
             }
         });
     if spawned.is_err() {
-        push(sent, wake.as_ref(), SendOutcome::NotSent);
+        push(sent, wake.as_ref(), SendOutcome::Refused);
     }
 }
 

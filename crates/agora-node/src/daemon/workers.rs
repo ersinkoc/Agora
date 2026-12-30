@@ -1751,7 +1751,12 @@ pub(crate) fn chat_event(
             chat.sending(agent, *tag, crate::daemon::now_ms());
         }
         // ADR-0090: a queued prompt went out (or could not), or was lost with its adapter.
-        SupervisorEvent::PromptDequeued { agent, tag, sent } => {
+        SupervisorEvent::PromptDequeued {
+            agent,
+            tag,
+            sent,
+            refused,
+        } => {
             if *sent {
                 chat.unqueue(agent, *tag, now);
             } else {
@@ -1760,9 +1765,17 @@ pub(crate) fn chat_event(
                     mesh.dispatches().is_queued(agent, t)
                 });
             }
-            // ADR-0095: a dispatch prompt that could not be sent gives its task back.
+            // ADR-0095, t-17766: only when not one word reached the agent is the task given back as Refused; when the adapter
+            // or its link ended after the line was written (`refused` false), it stays Unspecified so a person looks first.
             if let Some(g) = mesh.dispatches().dequeued(agent, *tag, *sent) {
-                mesh.give_back(&g);
+                if *refused {
+                    mesh.give_back_with_reason(
+                        &g,
+                        agora_protocol::v1::DispatchFailureReason::Refused,
+                    );
+                } else {
+                    mesh.give_back(&g);
+                }
             }
         }
         // ADR-0110 decision 6: a queued prompt whose adapter did not answer in time stays, marked as not confirmed. A dispatch prompt

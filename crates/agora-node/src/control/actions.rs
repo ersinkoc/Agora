@@ -26,9 +26,31 @@ pub(super) fn submit_to_adapter(
     submit_to_adapter_inner(ctx, sup, id, text, Vec::new(), Vec::new(), on_queued).1
 }
 
+/// t-17766: whether a prompt submission reached the adapter, certainly did not, or nobody knows (`Exited`/`Io` after write).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptDelivery {
+    Delivered,
+    Refused,
+    Unknown,
+}
+
 /// `attachments` names `images` in the person's entry (ADR-0199 Amendment A), set only once the prompt was given: from the start for
 /// a queued prompt, and in place after the call for one sent now (never for one taken back, whose ids the caller releases).
 pub(super) fn submit_to_adapter_inner(
+    ctx: &ControlContext,
+    sup: MutexGuard<'_, Supervisor>,
+    id: &AgentId,
+    text: &str,
+    images: Vec<crate::attachments::Image>,
+    attachments: Vec<v1::ChatAttachment>,
+    on_queued: impl FnOnce(u64),
+) -> (bool, Result<(bool, usize), Error>) {
+    let (delivery, res) =
+        submit_to_adapter_with_state(ctx, sup, id, text, images, attachments, on_queued);
+    (delivery == PromptDelivery::Delivered, res)
+}
+
+fn submit_to_adapter_with_state(
     ctx: &ControlContext,
     mut sup: MutexGuard<'_, Supervisor>,
     id: &AgentId,
@@ -36,7 +58,7 @@ pub(super) fn submit_to_adapter_inner(
     images: Vec<crate::attachments::Image>,
     attachments: Vec<v1::ChatAttachment>,
     on_queued: impl FnOnce(u64),
-) -> (bool, Result<(bool, usize), Error>) {
+) -> (PromptDelivery, Result<(bool, usize), Error>) {
     let now = crate::daemon::now_ms();
     let queued_attachments = attachments.clone();
     let submitted = sup
@@ -51,25 +73,26 @@ pub(super) fn submit_to_adapter_inner(
     drop(sup);
     let submitted = match submitted {
         Ok(s) => s,
-        Err(e) => return (false, Err(e)),
+        Err(e) => return (PromptDelivery::Refused, Err(e)),
     };
     match submitted {
-        Submit::Queued { queue_len } => (true, Ok((true, queue_len))),
+        Submit::Queued { queue_len } => (PromptDelivery::Delivered, Ok((true, queue_len))),
         Submit::Send(call) => {
             // The user's entry is in the conversation BEFORE the agent can answer, so a fast agent's first chunk never comes ahead
             // of the prompt it answers. A prompt that did not go out is taken back.
             let generation = call.generation();
             let entry = ctx.chat.push_user(id, text.to_string(), now);
-            match call.run() {
+            let (res, refused) = call.run_prompt();
+            match res {
                 Ok(()) => {
                     ctx.chat
                         .attach(id, entry, attachments, crate::daemon::now_ms());
-                    (true, Ok((false, 0)))
+                    (PromptDelivery::Delivered, Ok((false, 0)))
                 }
                 Err(e) => {
                     // ADR-0110 decision 6: a prompt the adapter did not answer in time may be held by it: it stays, marked as not
                     // confirmed. Any other failure takes it back.
-                    let delivered = if let crate::supervisor::SupervisorError::NoAnswer {
+                    let delivery = if let crate::supervisor::SupervisorError::NoAnswer {
                         kind,
                         waited_ms,
                         given: true,
@@ -81,13 +104,17 @@ pub(super) fn submit_to_adapter_inner(
                         // The agent may hold it: given, so its images are consumed for good and named.
                         ctx.chat
                             .attach(id, entry, attachments, crate::daemon::now_ms());
-                        true
+                        PromptDelivery::Delivered
                     } else {
                         ctx.chat.retract(id, entry);
-                        false
+                        if refused {
+                            PromptDelivery::Refused
+                        } else {
+                            PromptDelivery::Unknown
+                        }
                     };
                     ctx.sup().adapter_send_failed(id, generation);
-                    (delivered, Err(sup_err(e)))
+                    (delivery, Err(sup_err(e)))
                 }
             }
         }
@@ -252,7 +279,7 @@ pub(super) fn task_dispatch_claiming(
             .progress
             .record(&id, run, &given.task_id, false, Instant::now());
     }
-    let (delivered, sent) = if let Some(token) = token {
+    let (delivery, sent) = if let Some(token) = token {
         // Decided now, after the claim (which may have waited for the hub), from its live screen read now (never the paced
         // detection's last result): a turn that began meanwhile, or a screen no rule names, gets the prompt held, not pasted over it.
         // ADR-0147 (review F3): a notice being typed into it counts as a turn: the prompt is held, never pasted into its box.
@@ -274,7 +301,7 @@ pub(super) fn task_dispatch_claiming(
             }
         };
         (
-            false,
+            PromptDelivery::Refused,
             match slot {
                 // The reservation went with the agent (it stopped meanwhile).
                 None => Err(gone()),
@@ -361,9 +388,9 @@ pub(super) fn task_dispatch_claiming(
             );
         }
         if run_moved(&sup, &id, pinned_run) {
-            (false, Err(unknown()))
+            (PromptDelivery::Refused, Err(unknown()))
         } else {
-            submit_to_adapter_inner(
+            submit_to_adapter_with_state(
                 ctx,
                 sup,
                 &id,
@@ -396,15 +423,17 @@ pub(super) fn task_dispatch_claiming(
             // Audit F369: a prompt the adapter took before its answer timed out keeps the task with that agent (it is likely working on
             // it; giving it back would invite a second agent to the same work, and the claim still ends with that run). It is recorded
             // as dispatched, so the record matches the board; the error says only that no answer came in time.
-            if delivered {
-                record(false);
-            } else if matches!(
-                e.code,
-                ErrorCode::AgentQueueFull | ErrorCode::ProtocolCapabilityMissing
-            ) {
-                mesh.give_back_with_reason(&given, v1::DispatchFailureReason::Refused);
-            } else {
-                mesh.give_back(&given);
+            match delivery {
+                PromptDelivery::Delivered => record(false),
+                PromptDelivery::Refused => {
+                    // t-17766: not one word reached the agent; Refused puts a shared flow back at its give (leader told after 10 min, 1 try/min).
+                    mesh.give_back_with_reason(&given, v1::DispatchFailureReason::Refused);
+                }
+                PromptDelivery::Unknown => {
+                    // t-17766: the adapter or its link ended after the line was written (or an I/O error left it unknown);
+                    // keep Unspecified so the card stops for a person instead of handing half-changed files to another agent.
+                    mesh.give_back(&given);
+                }
             }
             return Err(e);
         }

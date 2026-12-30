@@ -3349,6 +3349,50 @@ fn a_prompt_never_given_to_a_full_adapter_input_is_taken_back() {
     );
 }
 
+/// t-17766: an adapter that exits after reading the prompt line leaves nobody knowing whether it ran the prompt,
+/// so `run_prompt` reports `refused == false` (the task stays `Unspecified` / `Blocked` for a person).
+#[test]
+fn a_prompt_whose_adapter_exits_on_reading_is_not_refused() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let (_e, n, _c, agent, _asked) = asked_over_control("prompt-crash-read", "ask", &[]);
+    let call = n
+        .supervisor
+        .lock()
+        .unwrap()
+        .prepare_prompt(&agent, "crash-before-reply", false)
+        .unwrap();
+    let (res, refused) = call.run_prompt();
+    assert!(res.is_err(), "adapter exited before answering");
+    assert!(
+        !refused,
+        "exit after write must not be reported as Refused: {res:?}"
+    );
+}
+
+/// t-17766: a prompt that finds its adapter's input full was certainly never written, so `run_prompt` reports `refused == true`.
+#[test]
+fn a_prompt_never_written_to_a_full_adapter_input_is_refused() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let (e, n, _c, agent, _asked) = asked_over_control("prompt-full-refused", "ask-deaf", &[]);
+    fill_adapter_input(&e, &n, &agent);
+    let call = n
+        .supervisor
+        .lock()
+        .unwrap()
+        .prepare_prompt(&agent, "never given", false)
+        .unwrap();
+    let (res, refused) = call.run_prompt();
+    assert!(res.is_err(), "input was full");
+    assert!(
+        refused,
+        "full input was never written, must be Refused: {res:?}"
+    );
+}
+
 /// ADR-0110 decision 6: a prompt the adapter does not answer within the node's wait stays in the conversation (the adapter may hold
 /// it), marked as not confirmed by a notice `adapter.no_answer` that names its entry.
 #[test]

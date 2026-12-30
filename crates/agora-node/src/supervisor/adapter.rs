@@ -97,6 +97,7 @@ impl Supervisor {
                 Some(e) => e.rich.send_result(ok, generation, now),
                 None => (ok, None),
             };
+            let refused = matches!(outcome, SendOutcome::Refused | SendOutcome::NotGiven);
             events.push(match outcome {
                 SendOutcome::NoAnswer { kind, waited_ms } => SupervisorEvent::PromptUnconfirmed {
                     agent: id.clone(),
@@ -108,6 +109,7 @@ impl Supervisor {
                     agent: id.clone(),
                     tag,
                     sent: was_sent,
+                    refused: !was_sent && refused,
                 },
             });
             if let Some(next) = next.filter(|_| !letting_go) {
