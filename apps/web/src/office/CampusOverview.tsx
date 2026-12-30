@@ -99,9 +99,8 @@ export function CampusOverview({ directory, messagesToggle, overview, removedPro
   const projectList = useProjectList();
   // t-4478: while the sidebar holds the requests no card opens here, so one open closes.
   const openCard = !inSidebar && !!answering && needsYou.some((entry) => entry.location.agent === answering) && !!ask?.(answering);
-  // t-3145: while this list is on screen, the window's "N things need you" banner is a copy of it for what it draws (each row's agent and
-  // the requests drawn for it; the rows past "Show more" are not drawn), and is hidden when that is all it counts (needsPanel). Off screen
-  // (a narrow Office scrolled away, or stacked under a tall stage) it does not count.
+  // t-3145: says which items this list draws while it is on screen (needsPanel): each row's agent and the requests drawn for it, not the
+  // rows past "Show more", and nothing while it is scrolled off screen.
   const [needsExpanded, setNeedsExpanded] = useState(false);
   const [needsInView, setNeedsInView] = useState(false);
   const hasNeeds = needsYou.length > 0;
@@ -111,7 +110,7 @@ export function CampusOverview({ directory, messagesToggle, overview, removedPro
     const seen = new IntersectionObserver((entries) => { for (const entry of entries) setNeedsInView(entry.isIntersecting); });
     seen.observe(section);
     return () => seen.disconnect();
-    // The list comes and goes with the sidebar too (t-4478); its one line is no copy of the banner.
+    // The list comes and goes with the sidebar too (t-4478); its one line draws no item.
   }, [hasNeeds, !!inSidebar]);
   const drawnKeys = (needsExpanded ? needsYou : needsYou.slice(0, NEEDS_ROWS)).flatMap(({ location }) =>
     location.agent ? [location.agent, ...(requestIds?.(location.agent) ?? [])] : []).join('\n');

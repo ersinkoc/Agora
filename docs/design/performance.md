@@ -3581,7 +3581,7 @@ one for the shell and one for the banner. With such a rule the browser styles th
 anywhere, and since 0.3.112 a pick puts the conversation's tools in the head a step later, so it paid twice. The phone, the shell and the
 banner now mark the root themselves (`useRootMark`, `src/design/rootMark.ts`: `data-has-phone`, `data-has-shell`,
 `data-has-attention-banner`), in the same commit that draws them, so the first frame is right, and the mark goes with the last one that
-asked for it. Middle of 12 picks among 500 agents, three rounds in turn (AERO, Windows, headless Chrome 159):
+asked for it. (The banner's rule and mark are gone since: the Office never has the banner over it, t-17923.) Middle of 12 picks among 500 agents, three rounds in turn (AERO, Windows, headless Chrome 159):
 
 | Pick → frame, middle | Round 1 | Round 2 | Round 3 |
 | --- | --- | --- | --- |

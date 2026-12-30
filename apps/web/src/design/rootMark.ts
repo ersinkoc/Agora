@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react';
 
 // What the page's root has to know is there. A rule that asks it with `:root:has(...)` makes the browser style the whole page anew at
 // every element that comes or goes anywhere, so with 500 agents picking one took twice as long (t-17659). The part says it itself.
-export type RootMark = 'phone' | 'shell' | 'attention-banner';
+export type RootMark = 'phone' | 'shell';
 
 const held = new Map<RootMark, number>();
 

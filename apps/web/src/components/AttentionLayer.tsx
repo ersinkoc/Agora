@@ -28,7 +28,6 @@ import type { StartChoice } from './StartApproval';
 import { ApprovalTrustNotice } from './TrustHint';
 import { ShareHolds, useAnswerGuard, useAnswerHolds } from './useAnswerGuard';
 import { RequestWaiting } from './RequestWaiting';
-import { useRootMark } from '../design/rootMark';
 
 // "Needs you" must never be invisible (docs/ux/main-window.md): the list, the counts and the tab stay where they are; this layer adds, by
 // this device's choice, a card over the window and a notification while the window is in the background. It holds only memory: what was
@@ -290,7 +289,6 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
     return result;
   } : undefined;
   const showBanner = !phone && !quiet && mode !== 'off' && !active && !listShown && counted.length > 0;
-  useRootMark('attention-banner', showBanner);
   return (
     <>
       {quiet && !phone && mode !== 'off' && <ShellNotice items={items} stale={stale} />}
