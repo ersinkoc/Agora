@@ -19,6 +19,8 @@
 //                  lin's node is NODE, and nothing is updated; --to is what `agora update --check` finds. It may stand without --from
 //   --flow         signed flows stand across the update instead of the usual checks (`flowAcross` below): on the shared board and on
 //                  one machine's own board, a card in an agent's hand, one at its reviewer, one waiting for the person and one given back
+//                  to the flow. While lin is older: one card's Stop, a flow with several cards, one with a check, a Return with
+//                  words. Both new: a reviewer's no, a Return with words. And the way back with several cards in hand
 //   --keep         keeps the scratch folders (they are kept after a failure too)
 // AGORA_FAKE_AGENT names another fake agent (default target/debug/agora-fake-agent). Exit 1 when one check is false.
 //
@@ -264,7 +266,7 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
       fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(`${dir}/.agent-project.json`, `${JSON.stringify({ project_id: project })}\n`);
       for (const a of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'init']]) execFileSync('git', ['-C', dir, ...a], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     }
-    if (flow) fs.writeFileSync(`${home}/data/policy`, `flow = give\n${id === 'desk' ? `board.local_review = id:${SOLO}\n` : ''}`);
+    if (flow) fs.writeFileSync(`${home}/data/policy`, `flow = give_and_check\n${id === 'desk' ? `board.local_review = id:${SOLO}\n` : ''}`);
     const kind = (k, s) => fs.writeFileSync(`${home}/manifests/${k}.toml`, `kind = "${k}"\ndisplay_name = "Rehearsal ${k}"\nversion = "1"\nmin_engine = 1\n${s}\n`);
     fs.writeFileSync(`${W}/up.toml`, '[[frame]]\ntext = "up\\n"\ndelay_ms = 6000000\n');
     kind('peer', `[process]\nlaunch = ["${P}/agora-fake-agent${EXE}", "--script", "${W}/up.toml", "--relay"]\n[mcp]\nmethod = "cli_flag"\npath = ".agora-mcp.json"\nformat = "json"\nflag = ["--mcp-config", "{config_file}"]`);
@@ -272,6 +274,9 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     kind('turns', `[adapter]\ncommand = ["${P}/agora-fake-agent${EXE}", "--adapter", "--turns"]`); // a prompt behind its turn waits at the node
     kind('part', `[adapter]\ncommand = ["${P}/agora-fake-agent${EXE}", "--adapter", "--relay-session"]`); // a flow's agents: prompted, and with tools of their own
     kind('tick', `[process]\nlaunch = ${JSON.stringify([...TICKER.by, `${P}/${TICKER.file}`, `${W}/tick-${id}`])}`);
+    // One that takes pictures with a prompt.
+    { const by = `${P}/agora-fake-agent${EXE}`, argv = WIN ? [`${process.env.SystemRoot}\\System32\\cmd.exe`, '/d', '/c', `set AGORA_FAKE_ACP_IMAGE=1&& ${by.replaceAll('/', '\\')} --acp`] : ['/bin/sh', '-c', `AGORA_FAKE_ACP_IMAGE=1 exec ${by} --acp`];
+      fs.writeFileSync(`${home}/manifests/pictures.toml`, `kind = "pictures"\ndisplay_name = "Rehearsal pictures"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify(argv)} }\n[paste]\nimage = "acp"\n`); }
     const conf = (r) => fs.writeFileSync(`${home}/machine.toml`, `roles = ${r}\nui = "none"\nhub_listen = "127.0.0.1:${PORT}"\nhub_dir = "${home}/hub"\nnode_projects = ["${proj}"${id === 'desk' ? `, "${W}/p-solo"` : ''}]\nresume = "auto"\n`); conf(roles);
     const m = { id, home, proj, env, service, program, services: {} };
     m.agora = (...a) => run(prog, a, env);
@@ -348,6 +353,18 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     // By the address's hash only: the window is never reloaded.
     const see = async (m, k) => { await page.evaluate((h) => { location.hash = h; }, `#/agent/${encodeURIComponent(`${m.id}/${a[k]}`)}`); await sleep(1500); return `${await rows()} ${await page.locator('body').innerText()}`; };
     const ticks = (s) => [...s.matchAll(/tick (\d+)/g)].map((x) => +x[1]);
+    // A picture sent in a conversation, seen after a reload (t-16000): the machine that keeps it gives it when it can, else its place stays.
+    const pictured = async (m, name, knows) => {
+      a.pictures = await m.start('pictures'); await sleep(2000); await see(m, 'pictures'); await page.reload(); /* the window of the version its hub runs now */ await sleep(3000);
+      const address = page.getByRole('dialog', { name: "Confirm your Agora's address" }); if (await address.count()) await address.getByRole('button', { name: 'Confirm', exact: true }).click(); await page.waitForSelector('form textarea:visible', { timeout: 30000 });
+      const png = Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 320; c.height = 200; const g = c.getContext('2d'); g.fillStyle = '#2a7'; g.fillRect(0, 0, 320, 200); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
+      await page.locator('form [data-composer-more] button').click(); const add = page.locator("[role=menu] [aria-label^='Add images']"); const [chosen] = await Promise.all([page.waitForEvent('filechooser', { timeout: 15000 }), add.click({ timeout: 15000 })]).catch(async (e) => { await page.screenshot({ path: `${W}/broken.png` }); console.log(`NOTE  the menu: ${(await page.locator('[role=menu]').allInnerTexts()).join(' | ')}`); throw e; }); await chosen.setFiles([{ name: 'shot.png', mimeType: 'image/png', buffer: png }]);
+      await page.locator('[data-composer-image]').first().waitFor({ timeout: 15000 }).catch(async (e) => { await page.screenshot({ path: `${W}/broken.png` }); console.log(`NOTE  the message box: ${(await page.locator('form:visible').last().innerText()).replace(/\s+/g, ' ')}`); throw e; }); const box = page.locator('form textarea:visible').last(); await box.fill('see-this-picture'); await box.press('Enter');
+      const shown = () => page.locator('[role=log]:visible [data-chat-image]').evaluateAll((l) => l.map((x) => `${x.dataset.chatImage}/${x.dataset.chatImageState ?? '-'}`)); await until(async () => (await shown()).length, 20);
+      await page.reload(); await page.waitForSelector('[role=log]', { timeout: 30000 }); const want = knows ? 'picture' : 'tile'; await until(async () => (await shown())[0]?.startsWith(want), 20); await sleep(1500); const l = await shown();
+      check(`${name}: after a reload a picture sent to an agent on ${m.id} ${knows ? 'is there again' : 'keeps its place without the picture'}`, l.length === 1 && l[0].startsWith(want), l.join(' ')); check(`${name}: its conversation shows no error`, !await page.locator('[role=log]:visible [role=alert]').count());
+      await page.screenshot({ path: `${W}/${name.replace(/\W+/g, '-')}-picture.png` }); await m.agora('agent', 'stop', a.pictures); await sleep(2000); delete a.pictures;
+    };
     const look = async (name) => {
       for (const [k, m, w] of [['chat', desk, 'hello-before'], ['busy', desk, 'STARTED'], ['lc', lin, 'hello-lin']]) {
         const s = await until(async () => { const t = await see(m, k); return t.includes(w) && t; }, 12); check(`${name}: the conversation of ${m.id}'s ${k} is there`, !!s, s ?? await see(m, k));
@@ -553,6 +570,7 @@ class Hub {
       console.log(`TIME  the hub's port closed for ${gaps.join(', ')} ms`); console.log(`TIME  the window without a connection for ${off.join(', ')} ms`); check('mixed: the open window is connected again by itself', !shut && off.length > 0);
       const before = +read(`${W}/tick-desk`); await node(desk, 'mixed');
       same('mixed'); await wake(first, a.p0, 'mixed'); await messages('mixed'); await look('mixed'); check('mixed: the program in the terminal went on', +read(`${W}/tick-desk`) > before); await clean(desk, 'mixed'); await clean(lin, 'mixed');
+      if (!newer('0.3.112', NEW)) await pictured(lin, 'mixed', !newer('0.3.112', OLD));
       // The 48 that two of them had read and their node forgot: the window's number does not count them.
       await page.evaluate(() => { location.hash = '#/agents'; }); const unreadIn = async () => +/(\d+) unread/.exec((await page.locator('body').innerText()).split('\n').reverse().join('\n'))?.[1];
       const number = await until(async () => { const n = await unreadIn(); return n < 24 && `${n}`; }, 10); check(`mixed: the window's number of unread messages counts none of them (${number ?? await unreadIn()})`, !!number);
@@ -561,6 +579,7 @@ class Hub {
       console.log('\n######## lin follows');
       const second = await hold(lin, 'lp'); await update(lin); await node(lin, 'both new');
       same('both new'); await wake(second, `lin/${a.lp}`, 'both new'); await messages('both new'); await clean(lin, 'both new'); await look('both new');
+      if (!newer('0.3.112', NEW)) await pictured(lin, 'both new', true);
       fs.writeFileSync(`${desk.proj}/go.txt`, 'yes'); // the turn held since before the update may end
       const ended = await until(async () => { const t = await see(desk, 'busy'); return t.includes('FINISHED') && t; }, 20); check('the turn that ran over the update ends', !!ended);
       await desk.agora('agent', 'prompt', a.chat, 'hello-after'); check('a chat answers after the update', !!await until(async () => ((await see(desk, 'chat')).match(/hello-after/g) ?? []).length > 1, 15));
@@ -672,14 +691,19 @@ class Hub {
       console.log(`NOTE  the agents after going back:\n${(await desk.agora('agent', 'list')).out}\n${(await lin.agora('agent', 'list')).out}`);
     };
     // --flow: what a person's signed flows (ADR-0169) had under way when the update came. Four on each of two boards, the one both
-    // machines share (its hub runs them) and one that desk alone keeps; each has one card, standing at another place.
+    // machines share (its hub runs them) and one that desk alone keeps; each has one card, standing at another place. The shared board has
+    // a fifth, `lone`, whose one agent is on lin: it goes on while lin is older than the hub, and one of its cards is stopped then.
+    // Two more start on the way: `many` (several cards at once) under the new hub, `again` (a reviewer's no) on two new machines;
+    // `tested` (several cards and a check) is tried on lin while it is older, and stopped.
     const flowAcross = async () => {
       const flat = (x) => (typeof x === 'string' ? x : JSON.stringify(x) ?? '').replace(/\s+/g, ' ');
       const step = (id, kind, rest) => `[[steps]]\nid = "${id}"\nkind = "${kind}"\n${rest}\n`;
-      const text = (name) => `format = 1\nname = "${name}"\nslots = ["developer"${name === 'read' ? ', "reviewer"' : ''}]\n\n${[
-        step('take', 'take', `column = "todo"\nlabel = "${name}"\nnext = "give"`), step('give', 'give', 'slot = "developer"\nnext = "wait"'),
-        step('wait', 'wait', `for = "reported"\nnext = "${name === 'read' ? 'give-reader' : 'ask'}"`),
-        ...(name === 'read' ? [step('give-reader', 'give', 'slot = "reviewer"\nnext = "wait-reader"'), step('wait-reader', 'wait', 'for = "reported"\nnext = "ask"')] : []),
+      const HANDS = 3, TASKS = { many: 10, lone: 10 }, /* the tasks a flow may take, where the setup's own three are too few */ reads = (name) => name === 'read' || name === 'again', slot = (name) => (name === 'lone' || name === 'tested' ? 'communications' : 'developer');
+      const text = (name) => `format = 1\nname = "${name}"\n${name === 'many' || name === 'tested' ? `at_once = ${HANDS}\n` : ''}slots = ["${slot(name)}"${reads(name) ? ', "reviewer"' : ''}]\n\n${[
+        step('take', 'take', `column = "todo"\nlabel = "${name}"\nnext = "give"`), step('give', 'give', `slot = "${slot(name)}"\nnext = "wait"`),
+        step('wait', 'wait', `for = "reported"\nnext = "${reads(name) ? 'give-reader' : name === 'tested' ? 'check' : 'ask'}"`),
+        ...(name === 'tested' ? [step('check', 'check', 'argv = ["git", "--version"]\nnext = "branch"'), step('branch', 'branch', 'if_true = "ask"\nif_false = { to = "give", note = "The check failed.", max = 1 }')] : []),
+        ...(reads(name) ? [step('give-reader', 'give', 'slot = "reviewer"\nnext = "wait-reader"'), step('wait-reader', 'wait', `for = "reported"\nnext = "ask"${name === 'again' ? '\ngiven_back = { to = "give", note = "The reviewer said no.", max = 2 }' : ''}`)] : []),
         step('ask', 'ask', 'for = "review"\nnext = "tell"'), step('tell', 'message', `to = "leader"\ntext = "The ${name} card passed."\nnext = "take"`)].join('\n')}`;
       const NAMES = ['held', 'read', 'asked', 'back'];
       const boards = [{ id: PROJECT, name: 'shared', where: [[desk, desk.proj], [lin, lin.proj]] }, { id: SOLO, name: 'own', where: [[desk, `${W}/p-solo`], [desk, `${W}/p-solo`]] }];
@@ -702,15 +726,15 @@ class Hub {
       };
       const flowPage = async (b) => { await boardOf(b); await page.locator('[data-project-tab="flow"]').waitFor({ timeout: 30000 }); await page.locator('[data-project-tab="flow"]').click(); const f = page.locator('[data-flow-page]').first(); await f.waitFor(); await sleep(1000); return f; };
       const setup = page.locator('[data-flow-setup]'), why = async () => flat(await setup.locator('[data-flow-setup-reason]').innerText().catch(() => ''));
-      const enable = async (b, name, first) => {
+      const enable = async (b, name, first, when = 'before') => {
         const f = await flowPage(b); if (first) await f.locator('[data-flow-setup-open]').click(); else { const add = page.getByRole('button', { name: 'Add a flow…', exact: true }).first(); await add.waitFor({ timeout: 30000 }); await add.click(); }
         await setup.waitFor();
         const on = setup.locator('[data-flow-review-on]'); await sleep(1000);
-        if (await on.count()) { await on.click(); await page.locator('[data-review-confirm="on"] [data-review-confirm-go]').click(); await until(async () => !await on.count(), 15); await page.keyboard.press('Escape'); await setup.waitFor({ state: 'detached' }).catch(() => {}); return enable(b, name, first); }
+        if (await on.count()) { await on.click(); await page.locator('[data-review-confirm="on"] [data-review-confirm-go]').click(); await until(async () => !await on.count(), 15); await page.keyboard.press('Escape'); await setup.waitFor({ state: 'detached' }).catch(() => {}); return enable(b, name, first, when); }
         await setup.locator('[data-flow-edit-text]').first().click(); const area = setup.locator('[data-flow-text]'); await area.waitFor(); await area.fill(text(name)); await setup.locator('[data-flow-edit-text]').first().click();
-        const start = setup.locator('[data-flow-start]'); await until(async () => !await start.isDisabled(), 15); if (await start.isDisabled()) throw new Error(`${b.name}: ${name} cannot be started: ${await why()}`);
+        if (TASKS[name]) await setup.locator('[data-flow-limit="tasks"]').selectOption(String(TASKS[name])); const start = setup.locator('[data-flow-start]'); await until(async () => !await start.isDisabled(), 15); if (await start.isDisabled()) throw new Error(`${b.name}: ${name} cannot be started: ${await why()}`);
         await start.click(); await page.locator('[data-flow-sign-confirm] [data-flow-sign-go]').click(); await setup.waitFor({ state: 'detached', timeout: 30000 }).catch(() => {});
-        check(`before: the ${b.name} board takes the signed flow ${name}`, !await setup.count(), await setup.innerText().catch(() => ''));
+        check(`${when}: the ${b.name} board takes the signed flow ${name}`, !await setup.count(), await setup.innerText().catch(() => ''));
       };
       const card = (id) => page.locator(`[data-task-id$='/${id}']:visible, [data-task-id$='"${id}"]']:visible`).first(); // the shared board: project/card; a machine's own: JSON
       const toDo = async (b, id) => {
@@ -722,23 +746,94 @@ class Hub {
         const yes = c.getByRole('button', { name: 'Accept', exact: true }), there = await until(async () => await yes.count() && !await yes.first().isDisabled(), 30); if (there) await yes.first().click();
         check(`${name}: the person's Accept takes the card to Done`, !!there && !!await until(async () => (await task(b, id)).status === 'done', 30), flat(await task(b, id)));
       };
-      const inForce = async (b, name) => { const f = await flowPage(b), rows = page.locator('[data-flow-list-row]'); await until(async () => await rows.count() === 4, 20); const shown = (await rows.allInnerTexts()).map(flat); check(`${name}: the ${b.name} board shows its four flows in force`, await f.getAttribute('data-flow-page') === 'enabled' && NAMES.every((n) => shown.some((x) => x.includes(n))), shown.join(' | ')); await page.screenshot({ path: `${W}/${name.replace(/\W+/g, '-')}-${b.name}-flows.png` }); };
+      const inForce = async (b, name) => { const f = await flowPage(b), rows = page.locator('[data-flow-list-row]'); await until(async () => await rows.count() === b.names.length, 20); const shown = (await rows.allInnerTexts()).map(flat); check(`${name}: the ${b.name} board shows its ${b.names.length} flows in force`, await f.getAttribute('data-flow-page') === 'enabled' && b.names.every((n) => shown.some((x) => x.includes(n))), shown.join(' | ')); await page.screenshot({ path: `${W}/${name.replace(/\W+/g, '-')}-${b.name}-flows.png` }); };
       const given = async (b, id, name, not) => { const t = await until(async () => { const x = await task(b, id); return x.status === 'claimed' && x.owner && x; }, 60); const h = t && holder(b, t.owner); check(`${name}: the flow gives the card to one of its agents`, !!h && h !== not, flat(await task(b, id))); return h; };
       const report = async (b, h, id, name) => { const x = h ? await ask(h, 'task_complete', { task_id: id, summary: 'done' }) : 'nobody holds it'; check(`${name}: its agent reports it`, !/error|refused|not_/.test(flat(x)), flat(x)); return until(async () => (await task(b, id)).status === 'review', 30); };
+
+      const newCard = async (b, title, label) => { const id = (await ask(b.leader, 'task_create', { title: `${b.name}-${title}.`, labels: [label] })).task_id; await toDo(b, id); return id; };
+      const reload = async () => { await page.reload(); await page.locator('nav.shell-bar').waitFor({ timeout: 30000 }); await sleep(2000); };
+      // The cards of `many` that are in an agent's hand, and who has them.
+      const inHand = async (b, ids) => { const l = []; for (const id of ids) { const t = await task(b, id); if (t.status === 'claimed' && t.owner) l.push({ id, h: holder(b, t.owner), owner: t.owner }); } return l; };
+      const several = async (b, name, prefix) => {
+        const ids = []; for (let i = 1; i <= HANDS + 1; i++) ids.push(await newCard(b, `${prefix}-${i}`, 'many'));
+        await until(async () => (await inHand(b, ids)).length >= HANDS, 60); await sleep(6000); const l = await inHand(b, ids);
+        check(`${name}: the flow of ${HANDS} cards at once has ${HANDS} in hand, each at another agent, and one waits`, l.length === HANDS && new Set(l.map((x) => x.owner)).size === HANDS, flat(l.map((x) => [x.id, x.owner])));
+        return { ids, l };
+      };
+      const flowWords = async (b, name) => { const f = await flowPage(b); const words = flat(await f.innerText()); console.log(`NOTE  ${name}: the Flow page (${await f.getAttribute('data-flow-page')}): ${words.slice(0, 2500)}`); await page.screenshot({ path: `${W}/${name.replace(/\W+/g, '-')}-flow-page.png` }); return words; };
+      // The person returns a report with words (ADR-0125 Amendment E): the board keeps them, and the next agent's prompt has them when its
+      // machine knows them; an older one gives the card without them.
+      const heard = (words) => [desk, lin].flatMap((m) => { const d = `${m.home}/data/transcripts`; return fs.existsSync(d) ? fs.readdirSync(d).map((x) => read(`${d}/${x}`).split(words).length - 1) : []; }).reduce((x, y) => x + y, 0);
+      const sendBack = async (b, id, words, name) => {
+        await boardOf(b); const c = card(id); await c.waitFor({ timeout: 30000 }); const report = c.getByRole('button', { name: 'Read report', exact: true }); if (await report.count()) await report.first().click();
+        const box = c.locator('[data-review-note] textarea'), there = !!await until(async () => await box.count(), 30); check(`${name}: the person can say why it goes back`, there, await c.innerText()); if (there) await box.first().fill(words);
+        const no = c.getByRole('button', { name: 'Return to Backlog', exact: true }); await until(async () => await no.getAttribute('aria-disabled') !== 'true', 10); await no.click();
+        check(`${name}: the Return is taken`, !!await until(async () => (await task(b, id)).status === 'open', 30), flat(await task(b, id)));
+      };
+      const returned = async (b, label, name, knows) => {
+        const words = `why-${b.name}-${label}-${knows ? 'new' : 'old'}`, id = await newCard(b, `${label}-said-${knows ? 'new' : 'old'}`, label);
+        await report(b, await given(b, id, name), id, name); await sendBack(b, id, words, name); await toDo(b, id); const h = await given(b, id, `${name}, after the Return`); await sleep(3000);
+        const n = heard(words); if (knows) check(`${name}: the next prompt has the person's words`, n >= 1, `${n}`); else console.log(`NOTE  ${name}: the person's words are ${n ? '' : 'not '}in the prompt on lin, which runs ${OLD}`);
+        await report(b, h, id, `${name}, second time`); await accept(b, id, `${name}, second time`);
+      };
+      // The flows lin was told are over. A machine older than `flow.stop_task.v1` reads the Stop of one card as the whole flow's.
+      const overOnLin = () => { const l = []; const walk = (x) => { if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) { if (k === 'ended') l.push(v); else walk(v); } }; const text = read(`${lin.home}/data/hub-teams.json`); if (!text) throw new Error("lin keeps no team file"); walk(JSON.parse(text)); return JSON.stringify(l); };
+      // While lin is older than the hub: its running flow goes on, one card of it is stopped, and a flow of several cards starts.
+      const whileOlder = async (b) => {
+        const at = (n) => `mixed, ${b.name} ${n}`, one = b.had.lone; check(`${at('lone')}: its agent is on lin`, one?.m === lin);
+        await report(b, one, b.cards.lone, at('lone')); await accept(b, b.cards.lone, at('lone'));
+        const second = await newCard(b, 'lone-2', 'lone'); check(`${at('lone')}: the flow goes on with its next card`, await given(b, second, at('lone, second card')) === one);
+        const over = overOnLin(); await boardOf(b); await card(second).getByRole('button', { name: /^Details for / }).first().click();
+        const stop = page.getByRole('dialog').first().locator('[data-flow-stop="task"]'); await stop.first().waitFor({ timeout: 30000 }); await stop.first().click();
+        const sure = page.getByRole('dialog').getByRole('button', { name: /^Stop/ }).last(); await sure.waitFor(); await sure.click(); await sleep(4000);
+        check(`${at('lone')}: one card's Stop is taken`, !await page.getByRole('dialog').first().locator('[role=alert]').count(), await page.getByRole('dialog').first().innerText().catch(() => '')); await page.keyboard.press('Escape');
+        check(`${at('lone')}: lin, which knows no Stop of one card, is not sent one: no flow ended there`, overOnLin() === over, `${over} -> ${overOnLin()}`);
+        const kept = await task(b, second); check(`${at('lone')}: the stopped card stays with its agent`, kept.status === 'claimed' && holder(b, kept.owner) === one, flat(kept));
+        await report(b, one, second, at('lone, stopped card'));
+        const third = await newCard(b, 'lone-3', 'lone'); check(`${at('lone')}: and lin still takes the flow's next card`, await given(b, third, at('lone, third card')) === one);
+        await inForce(b, 'mixed'); await enable(b, 'many', false, 'mixed'); b.names.push('many');
+        const m = await several(b, at('many'), 'many'), there = m.l.filter((x) => x.h?.m === lin), words = await flowWords(b, at('many')); check(`${at('many')}: the Flow page has words`, words.length > 0);
+        console.log(`NOTE  ${at('many')}: ${there.length} of ${m.l.length} cards are on lin, which runs ${OLD}`);
+        // All of them end here, so the hands are free for what follows.
+        for (let i = 0; i < m.ids.length; i++) { const id = m.ids[i]; const h = await given(b, id, at(`many, card ${i + 1}`)); await report(b, h, id, at(`many, card ${i + 1}`)); await accept(b, id, at(`many, card ${i + 1}`)); }
+        // ADR-0169 Amendment G: an older machine takes such a flow's gives and refuses its checks: the card pauses with a word, the leader is told.
+        await report(b, one, third, at('lone, third card')); await accept(b, third, at('lone, third card'));
+        await returned(b, 'lone', at('a Return with words'), false);
+        await enable(b, 'tested', false, 'mixed'); const t = await newCard(b, 'tested', 'tested'); check(`${at('tested')}: lin takes the give`, await given(b, t, at('tested')) === one);
+        await ask(b.leader, 'inbox'); await report(b, one, t, at('tested')); await sleep(15000);
+        await boardOf(b); await card(t).getByRole('button', { name: /^Details for / }).first().click(); const box = page.getByRole('dialog').first(), why = box.locator('[data-flow-pause-reason]');
+        const word = await until(async () => await why.count() && flat(await why.first().innerText()), 30); check(`${at('tested')}: the check is refused on lin and the card says why it paused`, !!word, flat(await box.innerText().catch(() => ''))); console.log(`NOTE  ${at('tested')}: the card says: ${word}`);
+        await page.screenshot({ path: `${W}/mixed-tested-card.png` }); await page.keyboard.press('Escape');
+        const told = await until(async () => { const l = flat(await ask(b.leader, 'inbox')); return new RegExp(`${t}\\b`).test(l) && l; }, 30); check(`${at('tested')}: the leader is told of it`, !!told, flat(await ask(b.leader, 'inbox'))); console.log(`NOTE  ${at('tested')}: the leader's inbox: ${String(told).slice(-1200)}`);
+        await flowPage(b); const row = page.locator('[data-flow-list-row]').filter({ hasText: 'tested' }); await row.first().locator('[data-flow-stop="flow"]').first().click();
+        const yes = page.getByRole('dialog').getByRole('button', { name: /^Stop/ }).last(); await yes.waitFor(); await yes.click(); await sleep(4000); console.log(`NOTE  ${at('tested')}: after its Stop: ${flat(await page.locator('[data-flow-list-row]').allInnerTexts())}`);
+        await sleep(3000); b.stood = await standing(b); b.prompted = Object.fromEntries(NAMES.map((n) => [n, prompts(`${b.name}-${n}.`)]));
+      };
+      // Both new: the reviewer's no brings the work back to an agent without the person (t-15780), then the work passes.
+      const saidNo = async (b) => {
+        const at = `both new, ${b.name} again`; await enable(b, 'again', false, 'both new'); b.names.push('again');
+        const id = await newCard(b, 'again', 'again'), title = `${b.name}-again.`; await report(b, await given(b, id, at), id, at);
+        const look = (not) => until(async () => { const l = await ask(b.leader, 'task_list'); return l.find?.((t) => t.task_id !== id && t.task_id !== not && t.title === title && t.status === 'claimed' && t.owner); }, 60);
+        const first = await look(); check(`${at}: the work is at its reviewer`, holder(b, first?.owner)?.role === 'reviewer', flat(first)); if (!first) return;
+        await ask(holder(b, first.owner), 'task_release', { task_id: first.task_id, reason: 'no-tests-there.' });
+        const h = await given(b, id, `${at}, after the reviewer's no`); await report(b, h, id, `${at}, second time`);
+        const second = await look(first.task_id); check(`${at}: the second report is reviewed anew`, holder(b, second?.owner)?.role === 'reviewer', flat(second)); if (!second) return;
+        await ask(holder(b, second.owner), 'task_complete', { task_id: second.task_id, summary: 'looks right' }); await sleep(3000); await accept(b, id, at);
+      };
 
       // The machines take this window's signature, as `agora node trust` asks a person to do it.
       await page.evaluate(() => { location.hash = '#/device/device'; }); await page.waitForSelector('.codebox'); const key = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
       for (const m of [desk, lin]) { const x = await m.agora('node', 'trust', key[3], key[4]); check(`before: ${m.id} trusts the window's key`, x.code === 0, x.out); }
       const address = page.getByRole('dialog', { name: "Confirm your Agora's address" }); if (await address.waitFor({ timeout: 10000 }).then(() => true, () => false)) await address.getByRole('button', { name: 'Confirm', exact: true }).click();
       for (const b of boards) {
-        b.people = []; for (const [role, i] of [['lead', 0], ['developer', 0], ['developer', 1], ['developer', 0], ['developer', 1], ['reviewer', 1]]) { const [m, cwd] = b.where[i]; b.people.push({ role, m, a: await m.start('part', cwd) }); }
+        b.names = b.name === 'shared' ? [...NAMES, 'lone'] : [...NAMES]; b.people = []; for (const [role, i] of [['lead', 0], ['developer', 0], ['developer', 1], ['developer', 0], ['developer', 1], ['reviewer', 1], ...(b.name === 'shared' ? [['communications', 1]] : [])]) { const [m, cwd] = b.where[i]; b.people.push({ role, m, a: await m.start('part', cwd) }); }
         b.leader = b.people[0]; await sleep(1500); let version = 0;
         for (const x of b.people) { const who = `${x.m.id}/${x.a}`, y = await (x.role === 'lead' ? team('lead', `id:${b.id}`, who) : team('role', `id:${b.id}`, who, x.role)); version++; await until(async () => +/^version\t(\d+)/m.exec((await team('show', `id:${b.id}`)).out)?.[1] >= version, 15); if (y.code) throw new Error(y.out); }
-        for (const [i, n] of NAMES.entries()) await enable(b, n, i === 0);
+        for (const [i, n] of b.names.entries()) await enable(b, n, i === 0);
         await inForce(b, 'before'); b.cards = {};
-        for (const n of NAMES) b.cards[n] = (await ask(b.leader, 'task_create', { title: `${b.name}-${n}.`, labels: [n] })).task_id;
-        for (const n of NAMES) await toDo(b, b.cards[n]);
-        b.had = {}; for (const n of NAMES) b.had[n] = await given(b, b.cards[n], `before, ${b.name} ${n}`);
+        for (const n of b.names) b.cards[n] = (await ask(b.leader, 'task_create', { title: `${b.name}-${n}.`, labels: [n] })).task_id;
+        for (const n of b.names) await toDo(b, b.cards[n]);
+        b.had = {}; for (const n of b.names) b.had[n] = await given(b, b.cards[n], `before, ${b.name} ${n}`);
         await report(b, b.had.asked, b.cards.asked, `before, ${b.name} asked`); await report(b, b.had.read, b.cards.read, `before, ${b.name} read`);
         console.log(`NOTE  given back: ${flat(await ask(b.had.back, 'task_release', { task_id: b.cards.back, reason: 'needs-a-key.' }))}`);
         b.review = await until(async () => { const l = await ask(b.leader, 'task_list'); return l.find?.((t) => t.task_id !== b.cards.read && t.title === `${b.name}-read.` && t.owner); }, 60);
@@ -756,8 +851,9 @@ class Hub {
       console.log(`\n######## desk: the hub, then its node; lin stays on ${OLD}`);
       await update(desk); const at = Date.now(); await desk.restart('hub'); check(`mixed: desk's hub runs ${NEW}`, await desk.runs('hub', NEW, at)); await until(listening, 120); await until(() => !shut, 40); await sleep(4000);
       await node(desk, 'mixed'); await sleep(8000); same('mixed'); for (const b of boards) await asBefore(b, 'mixed');
+      await reload(); await whileOlder(boards[0]);
       console.log('\n######## lin follows'); await update(lin); await node(lin, 'both new'); await sleep(8000); same('both new'); for (const b of boards) await asBefore(b, 'both new');
-      await page.reload(); await page.locator('nav.shell-bar').waitFor({ timeout: 30000 }); await sleep(2000);
+      await reload();
       for (const b of boards) {
         await inForce(b, 'both new'); const at = (n) => `both new, ${b.name} ${n}`;
         { const l = flat(await ask(b.had.held, 'inbox')); check(`${at('held')}: a message left unread is there once`, l.split(`${b.name}-unread.`).length === 2, l); }
@@ -765,6 +861,7 @@ class Hub {
         { const x = await ask(holder(b, b.review.owner), 'task_complete', { task_id: b.review.task_id, summary: 'looks right' }); check(`${at('read')}: the reviewer reports`, !/error|refused/.test(flat(x)), flat(x)); await sleep(3000); await accept(b, b.cards.read, at('read')); }
         await accept(b, b.cards.asked, at('asked'));
         await boardOf(b); await card(b.cards.back).getByRole('button', { name: 'Give back to the flow', exact: true }).click(); const again = await given(b, b.cards.back, at('back')); if (await report(b, again, b.cards.back, at('back'))) await accept(b, b.cards.back, at('back'));
+        await saidNo(b); await returned(b, b.name === 'shared' ? 'lone' : 'asked', at('a Return with words'), true);
         // Every flow goes on to its next card; this one is held over the way back to the old version.
         const next = (await ask(b.leader, 'task_create', { title: `${b.name}-next.`, labels: ['held'] })).task_id; await toDo(b, next); b.next = { id: next, h: await given(b, next, at('the next card')) };
         const passed = (l, n) => l.filter((m) => m.includes(`The ${n} card passed.`)).length;
@@ -773,15 +870,18 @@ class Hub {
         // A read answers with messages read before too: each counts once, by its id.
         const notes = [...new Map([...b.told.matchAll(/"body":"((?:[^"\\]|\\.)*)".*?"message_id":"(m-\d+)"/g)].map((m) => [m[2], m[1]])).values()];
         console.log(`NOTE  ${b.name}'s leader has ${notes.length} messages: ${notes.join(' | ').slice(0, 3000)}`);
-        for (const n of NAMES) check(`${at(n)}: the leader is told once that the card passed`, passed(notes, n) === 1, notes.join(' | '));
+        for (const n of NAMES) check(`${at(n)}: the leader is told once for each card that passed`, passed(notes, n) === (n === 'asked' && b.name === 'own' ? 2 : 1), notes.join(' | ')); // `asked` had a second card there, returned with words
         check(`${at('back')}: the leader is told once why the card was set aside`, notes.filter((m) => (m.includes('moved this task to Blocked') || m.includes('set this task aside')) && new RegExp(`${b.cards.back}\\b`).test(m)).length === 1, notes.join(' | '));
       }
+      const shared = boards[0]; shared.many = await several(shared, 'both new, shared many', 'late');
       if (back && OLD !== NEW) {
         console.log(`\n######## back to ${OLD}, with cards the new version's flows gave`); await sleep(3000); for (const b of boards) { b.stood = await standing(b); }
         for (const m of [lin, desk]) { const u = await m.typed('update', '--version', OLD); check(`back: ${m.id}: agora update --version ${OLD} is taken`, u.code === 0, u.out); }
         { const t = Date.now(); await desk.restart('hub'); check(`back: desk's hub runs ${OLD}`, await desk.runs('hub', OLD, t)); await until(listening, 60); } await node(desk, 'back', OLD); await node(lin, 'back', OLD); await sleep(8000); same('back');
-        await page.reload(); await page.locator('nav.shell-bar').waitFor({ timeout: 30000 }); await sleep(2000);
-        for (const b of boards) { const now = await standing(b), o = Object.keys(b.stood).filter((k) => b.stood[k] !== now[k]); check(`back: every card of the ${b.name} board stands as before`, !o.length, o.map((k) => `${b.stood[k]} -> ${now[k]}`).join(' ; ')); await report(b, b.next.h, b.next.id, `back, ${b.name}`); await accept(b, b.next.id, `back, ${b.name}`); }
+        await reload(); await flowWords(shared, 'back, shared many');
+        // An older hub knows one card a flow: the others stay with their agents and are the person's.
+        for (const [i, x] of shared.many.l.entries()) { const t = await task(shared, x.id), n = `back, shared many, card ${i + 1}`; check(`${n}: it is still in its agent's hand`, t.status === 'claimed' && t.owner === x.owner, flat(t)); await report(shared, x.h, x.id, n); await accept(shared, x.id, n); }
+        for (const b of boards) { const now = await standing(b), o = Object.keys(b.stood).filter((k) => !(b.many?.ids ?? []).includes(k) && b.stood[k] !== now[k]); check(`back: every card of the ${b.name} board stands as before`, !o.length, o.map((k) => `${b.stood[k]} -> ${now[k]}`).join(' ; ')); await report(b, b.next.h, b.next.id, `back, ${b.name}`); await accept(b, b.next.id, `back, ${b.name}`); }
       }
       for (const f of ['desk-hub', 'desk-node', 'lin-node']) { const l = logOf(f).split('\n').filter((x) => /panicked|corrupt/i.test(x)); check(`${f}: no panic in its log`, !l.length, l.join('\n')); }
     };

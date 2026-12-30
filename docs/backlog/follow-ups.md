@@ -958,3 +958,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   limit is dropped, also when it ends a tool step. The step then counts as running until the turn ends, and `adapter.agent_silent` is said
   only while no tool runs, so it is not said in the rest of that turn. The next turn is as before. Mend: read the step's id out of the line's
   start, as is done for a request's id, and end that step.
+- **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
+  check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
+  or could not finish …") and the leader is told, but neither says that updating the machine is the way on.
