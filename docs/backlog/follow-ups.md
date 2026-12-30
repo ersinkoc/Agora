@@ -980,3 +980,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
   check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
   or could not finish …") and the leader is told, but neither says that updating the machine is the way on.
+- **The lists that hide the attention banner look unused** (t-17923, read in the code, 2026-12-30). The Office's "Needs you" list and the
+  side panel tell `net/needsPanel.ts` what they show, and `AttentionLayer` hides the banner while they show all it counts. Both are drawn
+  only in the window's layout, where the banner is never drawn, or on a phone, which has none. Check that by eye, then take out the module,
+  its two callers and its tests together.
