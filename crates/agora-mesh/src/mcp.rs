@@ -1994,7 +1994,14 @@ impl McpConnection {
                 let Some(t) = str_arg(&args, "task_id") else {
                     return bad();
                 };
-                done(mesh.task_claim(me, t).map(|()| json!({"ok": true})))
+                done(mesh.task_claim(me, t).map(|()| {
+                    let mut answer = json!({"ok": true});
+                    // ADR-0125 Amendment E: why the work came back, a person's text under a key of its own.
+                    if let Some(note) = mesh.returned_note(t) {
+                        answer["returned_note"] = json!(agora_core::text::visible(note));
+                    }
+                    answer
+                }))
             }
             "task_complete" => {
                 let (Some(t), Some(summary), Some(refs)) = (

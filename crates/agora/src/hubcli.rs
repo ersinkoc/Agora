@@ -61,7 +61,6 @@ const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     // The schema step of 2026-12-25: each leaves this list with its own build step.
     agora_protocol::handshake::REMOTE_PROXY_V1,
     // The schema step of 2026-12-29: the same.
-    agora_protocol::handshake::BOARD_REVIEW_NOTE_V1,
     agora_protocol::handshake::CHAT_IMAGE_READ_V1,
     agora_protocol::handshake::TASK_NOT_DELIVERED_V1,
 ];
@@ -79,6 +78,10 @@ const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
 /// that no node offers (only the hub or clients use it) is not covered by that check: give it a test of its own.
 const HUB_CAPABILITIES: &[&str] = &[
+    // ADR-0125 Amendment E: the hub keeps a Return's words on a shared board, and sends them with a decision about a machine's own board only
+    // to a machine that takes them (a node offers it from its node step). A claim's answer carries them under a key of their own to such
+    // a machine, and to any other where its prompt already shows a card's earlier text.
+    agora_protocol::handshake::BOARD_REVIEW_NOTE_V1,
     // ADR-0169 Amendment D (t-11088 b3c): the hub's shared boards keep several flows, and a window that asks sees each
     // (`Subscribe.many_flows`); the hub adds or replaces one of them only where every machine online with the project's agents agreed,
     // and gives another flow than the one enabled last only to a machine that agreed (a node offers it from its node step, b4).

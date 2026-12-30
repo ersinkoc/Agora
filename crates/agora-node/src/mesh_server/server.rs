@@ -578,6 +578,12 @@ impl MeshServer {
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let boards = boards.as_mut().ok_or_else(|| board_unavailable(&project))?;
         let kept = !accept && boards.flow_keeps_returned(&project, &req.task_id);
+        let answer = match accept {
+            true => agora_mesh::broker::ReviewAnswer::Accept,
+            false => agora_mesh::broker::ReviewAnswer::Return {
+                note: &req.return_note,
+            },
+        };
         // t-6485 (F2700): a decision the store could not read back is refused, never written.
         boards.mutate_readable(&self.mesh, &project, |candidate| {
             candidate
@@ -586,7 +592,7 @@ impl MeshServer {
                     &req.task_id,
                     req.report_revision,
                     reviewer,
-                    accept,
+                    answer,
                     at,
                     kept,
                 )

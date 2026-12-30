@@ -1,6 +1,6 @@
 //! Canonical bytes of a device's decision on a node-local Review report (ADR-0125 Amendment A), and of a Return with words (Amendment E).
 
-use crate::v1::{LocalTaskReviewDecide, TaskReviewDecision};
+use crate::v1::{LocalTaskReviewDecide, TaskReview, TaskReviewDecision, TaskReviewState};
 
 /// The most bytes of UTF-8 a person's words with a Return may have (ADR-0125 Amendment E).
 pub const RETURN_NOTE_MAX_BYTES: usize = 1024;
@@ -12,6 +12,13 @@ pub fn return_note_ok(note: &str, decision: TaskReviewDecision) -> bool {
         || (decision == TaskReviewDecision::Return
             && note.len() <= RETURN_NOTE_MAX_BYTES
             && !note.chars().any(|c| c.is_control() && c != '\n'))
+}
+
+/// May a kept report hold its `return_note`? Only one that was returned, within the bounds of [`return_note_ok`].
+pub fn kept_note_ok(review: &TaskReview) -> bool {
+    let returned = review.state() == TaskReviewState::Returned;
+    review.return_note.is_empty()
+        || (returned && return_note_ok(&review.return_note, TaskReviewDecision::Return))
 }
 
 /// Encodes the writer, project, task, revision, decision and authorization identity.

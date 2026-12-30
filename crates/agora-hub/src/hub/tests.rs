@@ -12719,11 +12719,11 @@ pub(super) mod hub_tests {
         };
         submit(&hub, "giver", "first report");
         let key = format!("p/{task}");
-        // ADR-0125 Amendment E: words this hub cannot keep yet are refused with their decision, not dropped from it.
-        let mut words = decide(1, TaskReviewDecision::Return);
+        // ADR-0125 Amendment E: words that do not go with a decision are refused with it, not dropped from it.
+        let mut words = decide(1, TaskReviewDecision::Accept);
         words.return_note = "The test for an empty list is missing.".into();
         let e = hub.task_review_decide("owner", &words, 15).unwrap_err();
-        assert_eq!(e.code, agora_protocol::ErrorCode::ProtocolCapabilityMissing);
+        assert_eq!(e.code, agora_protocol::ErrorCode::ProtocolInvalidMessage);
         assert!(!hub.view().0.tasks[&key].done);
         assert_eq!(
             hub.view().0.task_reviews.get(&key).map(|r| r.state()),

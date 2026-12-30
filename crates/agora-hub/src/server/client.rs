@@ -131,6 +131,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::BOARD_FINISH_SIGNED_V1.to_owned());
+    // ADR-0125 Amendment E: this hub keeps the words of a Return on a shared board, and passes one for a machine's own board on only to a
+    // machine that takes them (`Router::send`).
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::BOARD_REVIEW_NOTE_V1.to_owned());
     // ADR-0155 (t-2125 slice 2b-3b): every window reads the teams of the boards it sees; only the unscoped owner changes one
     // (`dispatch::route`).
     welcome

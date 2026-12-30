@@ -1494,6 +1494,19 @@ impl Hub {
                     if let Some(checkpoint) = handed_on {
                         answer["checkpoint"] = checkpoint;
                     }
+                    // ADR-0125 Amendment E: what the person wrote with the Return. A machine that does not know the key leaves it out of a
+                    // give's prompt, so for one it also goes where that prompt already shows why a card came back, unless a newer reason
+                    // stands there.
+                    if let Some(note) = task.and_then(|t| self.boards.returned_note(project, t)) {
+                        answer["returned_note"] = serde_json::json!(note);
+                        let known = agora_protocol::handshake::BOARD_REVIEW_NOTE_V1;
+                        let older = !self.router.has_capability(node, known);
+                        if older && flow_give.is_some() {
+                            given_back.get_or_insert(note);
+                        } else if older && earlier_note.is_none() {
+                            answer["earlier_note"] = serde_json::json!(note);
+                        }
+                    }
                     if let Some(note) = flow_give.as_ref().and_then(|bound| bound.note.as_ref()) {
                         answer["flow_note"] = serde_json::json!(note.text);
                         answer["flow_check_tail"] = serde_json::json!(note.tail);

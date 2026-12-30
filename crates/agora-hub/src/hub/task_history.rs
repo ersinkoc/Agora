@@ -513,7 +513,7 @@ impl Hub {
                         {
                             continue
                         }
-                        TaskReviewState::Returned => (Kind::Returned, String::new()),
+                        TaskReviewState::Returned => (Kind::Returned, review.return_note.clone()),
                         TaskReviewState::Unspecified => continue,
                     };
                     rows.push(history(

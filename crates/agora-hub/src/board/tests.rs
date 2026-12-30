@@ -1225,8 +1225,12 @@ mod board_tests {
         mesh.take_events();
         boards.by_project.lock().unwrap().insert("p".into(), mesh);
 
+        let answer = match accept {
+            true => agora_mesh::broker::ReviewAnswer::Accept,
+            false => agora_mesh::broker::ReviewAnswer::Return { note: "" },
+        };
         let events = boards
-            .review_decide("p", work.as_str(), 1, "person", accept, 10, false)
+            .review_decide("p", work.as_str(), 1, "person", answer, 10, false)
             .unwrap();
         for (task, done) in [(&work, accept), (&review, true)] {
             assert!(events.iter().any(|event| matches!(

@@ -119,6 +119,7 @@ fn entry(
             };
             if !valid_state
                 || metadata.report_revision == 0
+                || !agora_protocol::local_review::kept_note_ok(metadata)
                 || !valid_id(&metadata.reporting_agent_id)
                 || metadata.reviewer_id.len() > 256
                 || metadata.reviewer_id.chars().any(char::is_control)
@@ -461,6 +462,12 @@ mod tests {
             entry(row, "one", "p", Limits::default(), &view, &mapping).is_some()
         };
         assert!(joins(&row));
+        // ADR-0125 Amendment E: the person's words come along, within their bounds.
+        for (note, taken) in [("again, please", true), ("a\u{7}", false)] {
+            row.review.as_mut().unwrap().return_note = note.into();
+            assert_eq!(joins(&row), taken, "{note:?}");
+        }
+        row.review.as_mut().unwrap().return_note.clear();
         row.state = BoardJoinTaskState::Review as i32;
         assert!(!joins(&row));
     }

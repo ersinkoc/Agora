@@ -457,6 +457,8 @@ impl Scope {
     fn redact_review(&self, review: &mut v1::TaskReview, project: &str) {
         if !self.board_agent_visible(&review.reporting_agent_id, project) {
             review.reporting_agent_id.clear();
+            // The person's words go with the report's text, which `task_review_read` keeps from this window then (ADR-0125 Amendment E).
+            review.return_note.clear();
         }
     }
 
@@ -2912,6 +2914,7 @@ mod tests {
                 task_id: "t-2".into(),
                 review: Some(v1::TaskReview {
                     reporting_agent_id: "beta/b".into(),
+                    return_note: "what the person wrote".into(),
                     ..Default::default()
                 }),
             }),
@@ -2920,7 +2923,8 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(r.review.unwrap().reporting_agent_id, "");
+        let r = r.review.unwrap();
+        assert_eq!((r.reporting_agent_id, r.return_note), Default::default());
         let linked = ev(
             hub,
             Body::TaskParentLinked(v1::TaskParentLinked {

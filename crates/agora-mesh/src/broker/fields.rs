@@ -1008,7 +1008,8 @@ impl Mesh {
             return Err(super::MeshError::TaskReviewStale(task.into()));
         }
         let by = format!("{}{flow}", Self::FLOW_DECIDER);
-        self.review_decide_kept(project, task, revision, &by, false, now_ms, true)?;
+        let back = super::ReviewAnswer::Return { note: "" };
+        self.review_decide_kept(project, task, revision, &by, back, now_ms, true)?;
         if let Some(row) = self.tasks.get_mut(&id) {
             row.fields.get_or_insert_with(TaskFields::default).stage = TaskStage::Todo as i32;
         }

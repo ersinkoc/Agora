@@ -290,8 +290,12 @@ impl Table {
             .unwrap()
             .metadata
             .report_revision;
+        let answer = match accept {
+            true => crate::broker::ReviewAnswer::Accept,
+            false => crate::broker::ReviewAnswer::Return { note: "" },
+        };
         self.mesh
-            .review_decide_kept("p", id, rev, "owner", accept, self.now, kept)
+            .review_decide_kept("p", id, rev, "owner", answer, self.now, kept)
             .unwrap();
     }
 

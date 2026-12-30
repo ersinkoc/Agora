@@ -3440,7 +3440,10 @@ writes and reads each part and what an older version does: [the supplement](../r
   (`protocol.capability_missing`): they are never dropped in silence. For a node's own board the signature covers them, see "Node-local Review".
   They are kept with the returned report, in `TaskReview.return_note` (8, added 2026-12-30), under the same bounds and only while its state is
   `RETURNED`; a newer report takes their place. Untrusted text, never in a log; who may not read the report's text gets it empty. An older
-  release leaves the field out when it writes the report again: only the words are gone.
+  release leaves the field out when it writes the report again: only the words are gone. A `task_claim` of that card says them in its
+  answer as `returned_note`. To a machine that did not offer `board.review_note.v1` the answer to a give has them where that machine's prompt
+  already shows a card's earlier text: `flow_given_back` for a flow's give, `earlier_note` for another, unless a newer text stands there.
+  The hub states the capability to its windows and agrees on it since then; a machine offers it with its own step.
 - **The agent's own pictures** (ADR-0199 Amendment C): `AgentImageRead` (CommandRequest 245: `agent_id`, the 16-byte `attachment_id`, the piece's
   `index` from 0), under `chat.image_read.v1`, answered by `CommandOk.agent_image_read` (120, `AgentImageReadResult`: `mime`, `size`, `total`,
   `data` of at most 512 KiB). The hub sends it only to a node that offers the capability. An id that is not held, no longer held or of

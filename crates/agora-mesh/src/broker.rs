@@ -812,6 +812,16 @@ pub struct ReviewReport {
     pub parent: Option<ReviewParent>,
 }
 
+/// A person's answer to a report, or a flow's that takes its work back.
+#[derive(Clone, Copy)]
+pub enum ReviewAnswer<'a> {
+    Accept,
+    /// With what the person wrote for the next agent, or `""`.
+    Return {
+        note: &'a str,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskEntry {
     pub id: TaskId,
@@ -4923,10 +4933,23 @@ impl Mesh {
         accept: bool,
         now_ms: u64,
     ) -> Result<(), MeshError> {
-        self.review_decide_kept(project, id, revision, reviewer, accept, now_ms, false)
+        let answer = match accept {
+            true => ReviewAnswer::Accept,
+            false => ReviewAnswer::Return { note: "" },
+        };
+        self.review_decide_kept(project, id, revision, reviewer, answer, now_ms, false)
     }
 
-    /// [`Self::review_decide`]; a returned task goes to the Backlog unless a flow keeps it (`kept`, [`crate::flow_drive::keeps_returned`]).
+    /// The person's words with the Return that sent `id`'s work back, while no newer report took that one's place (ADR-0125 Amendment E).
+    /// Another person's text: untrusted, like a card's description.
+    pub fn returned_note(&self, id: &str) -> Option<&str> {
+        let report = &self.tasks.get(&TaskId::new(id))?.review.as_ref()?.metadata;
+        (report.state() == TaskReviewState::Returned && !report.return_note.is_empty())
+            .then_some(report.return_note.as_str())
+    }
+
+    /// [`Self::review_decide`] with the words of a Return, which the caller held to [`agora_protocol::local_review::return_note_ok`]; a
+    /// returned task goes to the Backlog unless a flow keeps it (`kept`, [`crate::flow_drive::keeps_returned`]).
     #[allow(clippy::too_many_arguments)]
     pub fn review_decide_kept(
         &mut self,
@@ -4934,10 +4957,14 @@ impl Mesh {
         id: &str,
         revision: u64,
         reviewer: &str,
-        accept: bool,
+        answer: ReviewAnswer<'_>,
         now_ms: u64,
         kept: bool,
     ) -> Result<(), MeshError> {
+        let (accept, note) = match answer {
+            ReviewAnswer::Accept => (true, ""),
+            ReviewAnswer::Return { note } => (false, note),
+        };
         let tid = TaskId::new(id);
         // ADR-0195: a task started on a dependency that waited in Review is accepted only once that dependency is done.
         if accept {
@@ -4965,7 +4992,14 @@ impl Mesh {
             TaskReviewState::Returned
         };
         match review.metadata.state() {
-            state if state == decided && review.metadata.reviewer_id == reviewer => return Ok(()),
+            // The same answer again; one with other words is another answer, and the first one stands.
+            state
+                if state == decided
+                    && review.metadata.reviewer_id == reviewer
+                    && review.metadata.return_note == note =>
+            {
+                return Ok(())
+            }
             TaskReviewState::Pending => {}
             _ => return Err(stale()),
         }
@@ -4973,6 +5007,7 @@ impl Mesh {
         review.metadata.state = decided as i32;
         review.metadata.reviewer_id = reviewer.to_string();
         review.metadata.decided_at_ms = now_ms;
+        review.metadata.return_note = note.to_string();
         let decision = review.metadata.clone();
         if !accept {
             // An agent's reason still on the card is older than the report this answers: it is no agent's no any more (t-17210).

@@ -671,13 +671,15 @@ impl Hub {
                 return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "decision"))
             }
         };
-        // ADR-0125 Amendment E: this hub cannot keep the words of a Return yet, and it takes no decision whose words it would drop.
-        if !decision.return_note.is_empty() {
-            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with(
-                "capability",
-                agora_protocol::handshake::BOARD_REVIEW_NOTE_V1,
-            ));
+        // ADR-0125 Amendment E: the words of a Return are kept with the report, within their bounds or not at all.
+        let note = decision.return_note.as_str();
+        if !agora_protocol::local_review::return_note_ok(note, decision.decision()) {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "return_note"));
         }
+        let answer = match accept {
+            true => agora_mesh::broker::ReviewAnswer::Accept,
+            false => agora_mesh::broker::ReviewAnswer::Return { note },
+        };
         let project = agora_core::fold_project_id(&decision.project_id);
         let mut g = self.lock();
         Self::review_available(&g, &project, &decision.task_id, decision.report_revision)?;
@@ -704,7 +706,7 @@ impl Hub {
             &decision.task_id,
             decision.report_revision,
             reviewer,
-            accept,
+            answer,
             now_ms,
             !accept && self.flow_keeps_returned(&project, &decision.task_id),
         )?;

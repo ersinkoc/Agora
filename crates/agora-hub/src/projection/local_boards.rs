@@ -79,6 +79,7 @@ fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
             review.report_revision != 0
                 && matches!(TaskReviewState::try_from(review.state), Ok(state) if state != TaskReviewState::Unspecified)
                 && reporter_ok
+                && agora_protocol::local_review::kept_note_ok(review)
                 && review.reported_by_user_id.len() <= 256
                 && !review.reported_by_user_id.chars().any(char::is_control)
                 && review.reviewer_id.len() <= 256

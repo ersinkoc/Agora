@@ -265,8 +265,13 @@ fn review_json(report: &ReviewReport) -> Value {
 
 fn stored_review(value: &Value) -> Option<ReviewReport> {
     let bytes = serde_json::from_value::<Vec<u8>>(value["metadata"].clone()).ok()?;
+    let mut metadata = TaskReview::decode(bytes.as_slice()).ok()?;
+    // Words past their bounds are left out, and the board is read all the same.
+    if !agora_protocol::local_review::kept_note_ok(&metadata) {
+        metadata.return_note.clear();
+    }
     Some(ReviewReport {
-        metadata: TaskReview::decode(bytes.as_slice()).ok()?,
+        metadata,
         refs: serde_json::from_value(value["refs"].clone()).ok()?,
         parent: crate::task_notice::parse_parent(&value["parent"]),
     })
@@ -2038,6 +2043,13 @@ impl Boards {
         Ok(mesh.take_events())
     }
 
+    /// [`agora_mesh::broker::Mesh::returned_note`] of `task`.
+    pub(crate) fn returned_note(&self, project: &str, task: &str) -> Option<String> {
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let note = boards.get(project)?.returned_note(task)?;
+        Some(agora_core::text::visible(note))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn review_decide(
         &self,
@@ -2045,7 +2057,7 @@ impl Boards {
         task: &str,
         revision: u64,
         reviewer: &str,
-        accept: bool,
+        answer: agora_mesh::broker::ReviewAnswer<'_>,
         now_ms: u64,
         kept: bool,
     ) -> Result<Vec<Body>, Error> {
@@ -2053,7 +2065,7 @@ impl Boards {
         let mesh = boards
             .get_mut(project)
             .ok_or_else(|| Error::new(ErrorCode::TaskNotFound).with("task_id", task))?;
-        mesh.review_decide_kept(project, task, revision, reviewer, accept, now_ms, kept)
+        mesh.review_decide_kept(project, task, revision, reviewer, answer, now_ms, kept)
             .map_err(|e| e.to_error(&mesh.limits()))?;
         Ok(mesh.take_events())
     }

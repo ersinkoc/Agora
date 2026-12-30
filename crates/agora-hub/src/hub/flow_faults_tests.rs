@@ -10,6 +10,7 @@ use agora_protocol::{Error, ErrorCode};
 
 mod many;
 mod owed;
+mod returned;
 
 const TAKE_GIVE: &str = "format = 1\nname = \"triage\"\nslots = [\"developer\"]\n\n\
     [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"give\"\n\n\
