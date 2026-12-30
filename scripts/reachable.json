@@ -31,6 +31,7 @@
   ],
   "demoPhone": [
     {"id": "demo.phone.agents", "steps": [{"click": "[data-phone-tab=agents]"}], "expect": ".phone-agents [data-agent-row]"},
+    {"id": "demo.phone.preview-news", "steps": [{"click": "[data-phone-tab=agents]"}, {"click": ".phone-agents [data-agent-row='a1']"}, {"waitFor": "[data-phone-preview][aria-label*='5173'] .ide-iconbtn__dot"}, {"back": true}], "expect": "[data-phone-tab=agents][aria-current=page]"},
     {"id": "demo.phone.agent-back", "steps": [{"click": "[data-phone-tab=agents]"}, {"click": ".phone-agents [data-agent-row]"}, {"waitFor": ".phone__top [data-agent-title][title]"}, {"back": true}], "expect": "[data-phone-tab=agents][aria-current=page]"},
     {"id": "demo.phone.reload", "steps": [{"click": "[data-phone-tab=projects]"}, {"reload": true}], "expect": "[data-phone-board]"},
     {"id": "demo.phone.flow-board", "steps": [{"phoneFlowDemo": true}, {"click": "[data-phone-tab=projects]"}, {"click": "[data-phone-board] [data-project-view=flow]"}, {"tapTarget": "[data-phone-flow] [data-flow-no-todo] button:text-is('Open board')"}], "expect": "[data-phone-board] [data-board-frame] .flow-line__name:has-text('approval')"},

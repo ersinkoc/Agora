@@ -26,7 +26,7 @@ import { ContextHigh } from '../components/SessionBar';
 import { useCloseAsk } from '../net/closeAgent';
 import { noMailWhy, showsNoMail, showsWakesOnMail } from '../components/NoMailChip';
 import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
-import { previewItems } from '../components/PreviewNotice';
+import { previewItems, previewNoticeOf, previewWords } from '../components/PreviewNotice';
 import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { BrowserNotice } from '../components/BrowserNotice';
 import { showsUnread, wakeDetails } from '../components/UnreadChip';
@@ -174,6 +174,8 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
     onClick={() => searchAsk.ask(agent.id)}><Icon name="search" className="size-4" /></button>;
   const guard = useAskGuard(asks, stale, [headerFacts(agent), !!next, searchInTools, high, !!role, !!(doing || inTurn), notice ?? '', !!agent?.closed, !!agent && closing?.id === agent.id && closing.where === 'pane', changed > 0 && !!loadDiff, !!files, distrusted]);
   const initial = useContext(InitialConnection);
+  const suggestions = onPreview && agent && !agent.closed ? previewNoticeOf(previews?.state, agent.id) : [];
+  const previewLabel = suggestions[0] ? t('preview-panel') + ' · ' + previewWords(suggestions[0], suggestions.length).announcement : t('preview-panel');
   const title = agent ? visible(agent.name) : t(initial ? 'layout-panel-agent' : 'focus-not-found');
   return (
     <PhoneShell label={title}
@@ -185,7 +187,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {!searchInTools && search}
         {agent && <AgentQuotaButton agent={agent} stale={stale || awayMachine?.online === false} cpuCount={machines.find(m => m.id === agent.machineId)?.machine?.cpuCount ?? 0} className="phone-iconbtn" />}
         {agent && <CloseAgentMenu agent={agent} first={[
-          ...(!agent.closed ? previewItems(agent.id, previews?.state, previews?.actions, onPreview, node => machines.find(m => m.id === node)?.name ?? node) : []),
+          ...(!agent.closed ? previewItems(agent.id, previews?.state, previews?.actions, onPreview, node => machines.find(m => m.id === node)?.name ?? node, suggestions) : []),
           aboutItem(() => setAbout(agent.id)),
         ]} history={canSearch}
           {...(takesImages ? { images: () => imagePick.current?.click() } : {})}
@@ -236,7 +238,10 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
               onClick={() => setShown('tasks')}><Icon name="board" className="size-4" />{openTasks > 0 && <span aria-hidden className={`pane-head__count${taskNeeds ? ' pane-head__count--needs' : ''}`}>{openTasks}</span>}</Button>}
             {/* S7a (ADR-0024 Amendment C): Clipboard and Preview sit in an agent's screen, as icon buttons with their words as names. */}
             {onClipboard && <Button size="sm" className="phone-tools__icon" data-phone-clipboard aria-label={t('clipboard-tab')} title={t('clipboard-tab')} onClick={onClipboard}><Icon name="copy" className="size-4" /></Button>}
-            {onPreview && <Button size="sm" className="phone-tools__icon" data-phone-preview aria-label={t('preview-panel')} title={t('preview-panel')} onClick={onPreview}><Icon name="monitor" className="size-4" /></Button>}
+            {onPreview && <Button size="sm" className="phone-tools__icon" data-phone-preview aria-label={previewLabel} title={previewLabel} onClick={onPreview}>
+              <Icon name="monitor" className="size-4" />
+              {suggestions.length > 0 && <span className="ide-iconbtn__dot" aria-hidden />}
+            </Button>}
           </div>
         )}
         {mine.length > 0 && <div className="phone-asks"><TrustCallout machines={distrusted} />{asks.map((a) => <PhoneRequest key={a.approval.id} ask={a} guard={guard} onResolve={onResolve} onFold={folds ? (folded) => unfold(a.approval.id, !folded) : undefined} />)}</div>}

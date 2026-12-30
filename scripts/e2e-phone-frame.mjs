@@ -244,6 +244,16 @@ try {
           await page.waitForSelector('.phone-tools [data-phone-clipboard]', { timeout: 60000 }).catch(() => {});
           const tools = await page.evaluate(() => [...document.querySelectorAll('.phone-tools [data-phone-clipboard], .phone-tools [data-phone-preview]')].map((b) => { const r = b.getBoundingClientRect(); return [b.getAttribute('aria-label'), Math.round(r.width), Math.round(r.height)]; }));
           check(tools.length >= 1 && tools[0][0] === 'Clipboard' && tools.every(([, w, h]) => w >= 44 && h >= 44), `${tag}: an agent's screen has the Clipboard (and Preview where offered), a finger wide (${tools.map((x) => x.join(' ')).join(', ')})`);
+          const preview = '.phone-tools [data-phone-preview]';
+          check(await page.locator(preview + '[aria-label*="5173"] .ide-iconbtn__dot').count() === 1,
+            `${tag}: the Preview button marks this agent's new suggestion and names the port`);
+          if (shots) await page.screenshot({ path: join(shots, `phone-preview-${scheme}.png`) });
+          const other = await ctx.newPage();
+          await other.goto(base + '#/agent/a2');
+          await other.waitForSelector(preview);
+          check(await other.locator(preview).getAttribute('aria-label') === 'Preview' && await other.locator(preview + ' .ide-iconbtn__dot').count() === 0,
+            `${tag}: another agent has a plain Preview button`);
+          await other.close();
           if (tools.length) {
             await page.locator('.phone-tools [data-phone-clipboard]').click();
             await page.waitForTimeout(400);

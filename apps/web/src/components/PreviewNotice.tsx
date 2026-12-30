@@ -48,8 +48,7 @@ export function focusPreviewWhenShown(frames = 30): void {
 }
 
 export function previewItems(id: string, state: PreviewState | undefined, actions: PreviewActions | undefined,
-  show: (() => void) | undefined, machine: (node: string) => string): MenuItem[] {
-  const said = previewNoticeOf(state, id);
+  show: (() => void) | undefined, machine: (node: string) => string, said = previewNoticeOf(state, id)): MenuItem[] {
   const first = said[0];
   if (!show || !first) return [];
   const port = String(first.port);
@@ -58,6 +57,16 @@ export function previewItems(id: string, state: PreviewState | undefined, action
   if (dismiss) items.push({ label: said.length > 1 ? t('preview-notice-dismiss-all', { count: said.length })
     : t('preview-suggestion-dismiss-port', { port, machine: visible(machine(first.node)) }), run: () => said.forEach(dismiss) });
   return items;
+}
+
+export function previewWords(first: PreviewSuggestion, count: number) {
+  const port = String(first.port);
+  // The agent's own words stay on the Preview pane's card: the line is short, and the note is the agent's (untrusted) text. In a narrow
+  // header the icon stays in view, with the full announcement in its accessible name.
+  const words = t(first.note ? 'preview-notice-said' : 'preview-notice-started', { port });
+  const more = count > 1 ? t('preview-notice-more', { count: count - 1 }) : '';
+  const announcement = more ? `${words} ${more}` : words;
+  return { words, more, announcement };
 }
 
 export function PreviewNotice({ agentId, state, actions, machineName, onPreview, className = '', compact }: {
@@ -74,11 +83,7 @@ export function PreviewNotice({ agentId, state, actions, machineName, onPreview,
   const first = said[0];
   if (!first || !onPreview) return null;
   const port = String(first.port);
-  // The agent's own words stay on the Preview pane's card: the line is short, and the note is the agent's (untrusted) text. In a narrow
-  // header the icon stays in view, with the full announcement in its accessible name.
-  const words = t(first.note ? 'preview-notice-said' : 'preview-notice-started', { port });
-  const more = said.length > 1 ? t('preview-notice-more', { count: said.length - 1 }) : '';
-  const announcement = more ? `${words} ${more}` : words;
+  const { words, more, announcement } = previewWords(first, said.length);
   if (compact) return <button type="button" className="agent-head-preview ide-chip" data-preview-notice={port}
     title={announcement} aria-label={t('preview-notice-open') + ' · ' + announcement}
     onClick={() => { onPreview(); focusPreviewWhenShown(); }}>
