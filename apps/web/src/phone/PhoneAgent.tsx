@@ -1,3 +1,6 @@
+import { AboutAgent, aboutItem, HeaderWarnings, headerFacts } from '../components/AgentHeader';
+import { StateAvatar } from '../components/StateAvatar';
+import { searchAsk } from '../net/historyAsk';
 import { DemoNavigation } from '../demoNavigation';
 import { InitialConnection } from '../net/agentLife';
 import { canResume } from '../components/EndedActions';
@@ -6,11 +9,11 @@ import { fadeTools } from '../components/kit/scrollFade';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { TerminalHistory } from '../components/TerminalHistory';
 import { shownState } from '../components/StateBadge';
-import { Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import type { ActionResult } from '../net/refusal';
 import { t } from '../i18n';
-import { endedWithError, machineKey, type AgentTileModel, type ResumeAction } from '../model';
+import { machineKey, type AgentTileModel, type ResumeAction } from '../model';
 import { visible, type ApprovalModel } from '../net/view';
 import { demoSource, type TerminalSource } from '../terminal/source';
 import { PaneImagesContext, giveImages } from '../terminal/paneImages';
@@ -21,15 +24,12 @@ import { CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
 import { contextPercent, CONTEXT_WARN_PERCENT } from '../components/sessionChoice';
 import { ContextHigh } from '../components/SessionBar';
 import { useCloseAsk } from '../net/closeAgent';
-import { NoAskBadge } from '../components/NoAskBadge';
 import { noMailWhy, showsNoMail, showsWakesOnMail } from '../components/NoMailChip';
 import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
-import { PreviewNotice } from '../components/PreviewNotice';
+import { previewItems } from '../components/PreviewNotice';
 import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { BrowserNotice } from '../components/BrowserNotice';
 import { showsUnread, wakeDetails } from '../components/UnreadChip';
-import { AsksLessChip } from '../components/AllowAlways';
-import { RunsInsideChip } from '../components/RunsInside';
 import { TerminalChatSwitch } from '../components/TerminalChatSwitch';
 import { PromptBox } from '../components/PromptBox';
 import type { PromptSend } from '../components/chatActions';
@@ -38,7 +38,7 @@ import { DiffDialog } from '../components/DiffDialog';
 import { FilesDialog } from '../components/FilesDialog';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
-import { Button, Callout, RoleBadge, StatusPill } from '../components/kit';
+import { Button, Callout, RoleBadge } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { chatHash, dockOf, needsYou, type NeedsItem } from './nav';
 import { AgentQuotaButton } from '../components/Quota';
@@ -63,6 +63,15 @@ function PhoneActivity({ doing }: { doing: string | undefined }) {
     <bdi className="invisible truncate" aria-hidden="true">{visible(longest || t('activity-run-none'))}</bdi>
     {doing && <bdi className="truncate" data-phone-doing>{visible(doing)}</bdi>}
   </span>;
+}
+
+// When Next needs the room, move the same search action down beside the view buttons.
+const smallPhone = () => typeof window !== 'undefined' ? window.matchMedia?.('(width < 22.5rem)') : undefined;
+const below360 = () => !!smallPhone()?.matches;
+function watchWidth(changed: () => void) {
+  const match = smallPhone();
+  match?.addEventListener?.('change', changed);
+  return () => match?.removeEventListener?.('change', changed);
 }
 
 // One agent: Back, its name and state, what it asks, then its terminal (with the key bar) or its conversation.
@@ -97,6 +106,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const [now] = useState(() => Date.now());
   const helpers = agent ? agents.filter((c) => c.parentId === agent.id && !c.closed).length : 0;
   // t-11062: the agent's team role under its name, beside its state (the leader's in its word; the others' as their icon on a phone).
+  const [about, setAbout] = useState<string>();
   const role = useAgentRoles().get(agent?.id ?? '');
   const doing = useMemo(() => (agent ? doingOf(boards)(agent) : undefined), [agent, boards]);
   const [shown, setShown] = useState<'changes' | 'files' | 'tasks' | undefined>();
@@ -156,7 +166,13 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
   // Everything above the cards that can move them: the notice, the close confirmation (open or not), the tools row and the trust callout.
   const closing = useCloseAsk();
-  const guard = useAskGuard(asks, stale, [notice ?? '', !!agent?.closed, !!agent && closing?.id === agent.id && closing.where === 'pane', changed > 0 && !!loadDiff, !!files, distrusted]);
+  const canSearch = agent && !agent.closed && (agent.terminal === false || asChat && (!!chatSource || !source));
+  const small = useSyncExternalStore(watchWidth, below360, () => false);
+  const searchInTools = small && !!next && !!canSearch;
+  const compact = switchable || searchInTools;
+  const search = canSearch && <button type="button" className="phone-iconbtn" data-phone-find="" aria-label={t('chat-find-open')}
+    onClick={() => searchAsk.ask(agent.id)}><Icon name="search" className="size-4" /></button>;
+  const guard = useAskGuard(asks, stale, [headerFacts(agent), !!next, searchInTools, high, !!role, !!(doing || inTurn), notice ?? '', !!agent?.closed, !!agent && closing?.id === agent.id && closing.where === 'pane', changed > 0 && !!loadDiff, !!files, distrusted]);
   const initial = useContext(InitialConnection);
   const title = agent ? visible(agent.name) : t(initial ? 'layout-panel-agent' : 'focus-not-found');
   return (
@@ -164,33 +180,14 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
       dock={agent && dock && !agent.closed && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
       top={<>
         <button type="button" className="phone-iconbtn" onClick={readingLast ? () => setOutputFor(undefined) : onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
-        <div className="@container min-w-0 flex-1">
-          <h1 className="phone-title">{title}</h1>
-          {/* t-11614 slice 2 (M6): the phone draws no chat bar, so every agent's state is said here, a chat agent's too; and a context
-              nearly full (where the meter turns, CONTEXT_WARN_PERCENT) is said after it, since that is when it matters at a glance.
-              t-12619: let the activity wrap as a unit. During gaps in a turn keep its space without
-              announcing it. Idle and ended agents need only the state line. */}
-          {agent && status && <span className="phone-subtitle text-caption text-muted" data-crowded={high && role && (doing || inTurn) ? '' : undefined}>
-            <span className="phone-identity flex min-w-0 items-center gap-2">
-              <span className="flex items-center gap-2 @max-[15rem]:gap-1">
-                <StatusPill state={status.state} label={status.short} failed={endedWithError(agent)} />
-                {high && <>
-                  <span className="@max-[15rem]:sr-only"><ContextHigh session={agent.session} /></span>
-                  <span className="text-risk tabular-nums @min-[15rem]:hidden" aria-hidden="true"
-                    title={t('context-high', { percent })}>{t('quota-percent', { percent })}</span>
-                </>}
-                {role && <RoleBadge {...role} fit={role.role === 'leader' && high ? 'row' : undefined} />}
-              </span>
-              <span className="truncate" data-phone-machine>{visible(agent.machine)}</span>
-            </span>
-            {(doing || inTurn) && <PhoneActivity key={agent.id} doing={doing} />}
-          </span>}
-        </div>
-        {agent && <NoAskBadge agent={agent} />}
-        {agent && <RunsInsideChip agent={agent} />}
-        {agent && <AsksLessChip agent={agent} />}
-        {agent && <AgentQuotaButton agent={agent} className="phone-iconbtn" />}
-        {agent && <CloseAgentMenu agent={agent} history={!agent.closed && (agent.terminal === false || (asChat && (!!chatSource || !source)))}
+        {agent && <StateAvatar agent={agent} size="s" say />}
+        <h1 title={agent && visible(agent.machine)} className="phone-title min-w-0 flex-1" data-agent-title="">{title}</h1>
+        {!searchInTools && search}
+        {agent && <AgentQuotaButton agent={agent} stale={stale || awayMachine?.online === false} cpuCount={machines.find(m => m.id === agent.machineId)?.machine?.cpuCount ?? 0} className="phone-iconbtn" />}
+        {agent && <CloseAgentMenu agent={agent} first={[
+          ...(!agent.closed ? previewItems(agent.id, previews?.state, previews?.actions, onPreview, node => machines.find(m => m.id === node)?.name ?? node) : []),
+          aboutItem(() => setAbout(agent.id)),
+        ]} history={canSearch}
           {...(takesImages ? { images: () => imagePick.current?.click() } : {})}
           {...(!chatShown && showsUnread(agent) ? { mail: { id: 'unread', label: t('agent-unread', { count: agent.unreadMessages ?? 0 }), under: unreadWhy(agent), icon: 'chat' as const, run: () => { go(chatHash(agent.id)); } } } : {})} />}
         {/* t-12184: on a phone held upright (480 px and under) Next is its arrow and count, so the agent's name keeps its room; its
@@ -202,19 +199,37 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {!agent ? <div className="grid justify-items-start gap-3 p-4">{!initial && <p className="m-0">{title}</p>}<button type="button" className="button" onClick={onBack}>{t('phone-back')}</button></div> : <>
+        {about === agent.id && <AboutAgent agent={agent} close={() => setAbout(undefined)} />}
+        <div className="agent-phone-status @container">
+          {agent && status && <span className="phone-subtitle text-caption text-muted" data-crowded={high && role && (doing || inTurn) ? '' : undefined}>
+            <span className="phone-identity flex min-w-0 items-center gap-2">
+              <span className="flex items-center gap-2 @max-[15rem]:gap-1">
+                {high && <>
+                  <span className="@max-[15rem]:sr-only"><ContextHigh session={agent.session} /></span>
+                  <span className="text-risk tabular-nums @min-[15rem]:hidden" aria-hidden="true"
+                    title={t('context-high', { percent })}>{t('quota-percent', { percent })}</span>
+                </>}
+                {role && <RoleBadge {...role} fit={role.role === 'leader' && high ? 'row' : undefined} />}
+              </span>
+            </span>
+            {(doing || inTurn) && <PhoneActivity key={agent.id} doing={doing} />}
+          </span>}
+        </div>
+        <HeaderWarnings restart={mine.length ? guard.restart : undefined} phone agent={agent} now={now} />
         <CloseConfirm agent={agent} where="pane" />
         {/* The picker the agent's ⋯ Send an image opens: outside the menu, so it is still there once the menu has closed. */}
         {takesImages && <input ref={imagePick} type="file" hidden multiple accept="image/png,image/jpeg,image/gif,image/webp" data-phone-image-pick
           onChange={(e) => { const picked = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ''; if (picked.length > 0) giveImages(agent.id, picked); }} />}
-        {!agent.closed && (changed > 0 && loadDiff || files || switchable || boards || onClipboard || onPreview) && (
+        {!agent.closed && (changed > 0 && loadDiff || files || switchable || boards || onClipboard || onPreview || searchInTools) && (
           // Beside the Terminal | Conversation switch the row stays one row on a phone: changes and files become icon buttons (the
           // changes' count kept), their words in the label and the tooltip.
-          <div ref={switchable ? fadeTools : undefined} className={`phone-tools${switchable ? ' phone-tools--compact' : ''}`}>
+          <div ref={compact ? fadeTools : undefined} className={`phone-tools${compact ? ' phone-tools--compact' : ''}`}>
+            {searchInTools && search}
             {switchable && <TerminalChatSwitch view={asChat ? 'chat' : 'terminal'} onView={(v) => setChatFor(v === 'chat' ? agent.id : undefined)} />}
-            {changed > 0 && loadDiff && (switchable
+            {changed > 0 && loadDiff && (compact
               ? <Button size="sm" className="phone-tools__icon" aria-label={t('changes-files', { count: changed })} title={t('changes-files', { count: changed })} onClick={() => setShown('changes')}><Icon name="diff" className="size-4" />{changed}</Button>
               : <Button size="sm" onClick={() => setShown('changes')}><Icon name="diff" className="size-4" />{t('changes-files', { count: changed })}</Button>)}
-            {files && (switchable
+            {files && (compact
               ? <Button size="sm" className="phone-tools__icon" aria-label={t('console-files')} title={t('console-files')} onClick={() => setShown('files')}><Icon name="files" className="size-4" /></Button>
               : <Button size="sm" onClick={() => setShown('files')}><Icon name="files" className="size-4" />{t('console-files')}</Button>)}
             {boards && <Button size="sm" className="phone-tools__icon" data-phone-tasks aria-label={openTasks ? t('agent-tasks-open', { count: openTasks }) : t('agent-tasks')} title={openTasks ? t('agent-tasks-open', { count: openTasks }) : t('agent-tasks')}
@@ -228,9 +243,6 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {/* t-6496: how mail reaches it and what it may start without asking, as the full-size view shows them. Below the request cards, so a
             line that comes in later never moves an answer under a finger. */}
         <PhoneMail agent={agent} unread={chatShown} />
-        {/* t-10944: a server the agent started, below the requests as the mail line is. */}
-        {!agent.closed && <PreviewNotice agentId={agent.id} state={previews?.state} actions={previews?.actions} onPreview={onPreview}
-          machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} className="border-t phone-note" />}
         {/* ADR-0196 (B): an address a program of the agent asked to open, as the full-size view says it. */}
         {!agent.closed && <OpenUrlNotice agentId={agent.id} agentName={visible(agent.name)} state={previews?.state} actions={previews?.actions} onPreview={onPreview} className="border-t phone-note" />}
         {/* ADR-0196 (D2): a real browser in the agent's tree on its machine, as the full-size view says it. */}

@@ -27,7 +27,7 @@ export const showsNoAsk = (a: WarningAgent) => a.closed ? !!a.skipsPermissions :
 // it is shown as one plain short line.
 // `look="tag"`: the chat composer's sign beside Mode, a red-tinted square as tall as the menus next to it (app.css `.no-ask--tag`); the
 // same sign, name, tooltip and behaviour, only drawn on the danger tint.
-export function NoAskBadge({ agent, nested, bare, session, approved, cause, look = 'chip' }: { agent: WarningAgent; nested?: boolean; bare?: boolean; session?: boolean; approved?: boolean; cause?: string; look?: 'chip' | 'tag' }) {
+export function NoAskBadge({ agent, words, nested, bare, session, approved, cause, look = 'chip' }: { agent: WarningAgent; words?: boolean; nested?: boolean; bare?: boolean; session?: boolean; approved?: boolean; cause?: string; look?: 'chip' | 'tag' }) {
   if (!showsNoAsk(agent)) {
     const reason = agent.resumePermissionReason;
     if (!reason) return null;
@@ -36,7 +36,7 @@ export function NoAskBadge({ agent, nested, bare, session, approved, cause, look
       restore_disabled: 'agent-resume-permission-off',
       option_unavailable: 'agent-resume-permission-unavailable',
     } as const;
-    return <Badge full={t(key[reason])} nested={!!nested} bare={!!bare} look="chip" kind="resume-asking" />;
+    return <Badge words={words} full={t(key[reason])} nested={!!nested} bare={!!bare} look="chip" kind="resume-asking" />;
   }
   // `session` (ADR-0090 Amendment A): it runs so after a switch and holds until it ends or is switched back. "With your approval" is said only when
   // this window saw that exact value approved (`approved`); after a restart, a resume or the agent's own switch it says only what is so.
@@ -44,10 +44,10 @@ export function NoAskBadge({ agent, nested, bare, session, approved, cause, look
   const why = t(switched ? (approved ? 'agent-does-not-ask-session-explain' : 'agent-does-not-ask-session-neutral-explain') : 'agent-does-not-ask-explain');
   const shown = cause ? plain(cause, 64) : '';
   const full = `${t('agent-does-not-ask')}: ${why}${shown ? `. ${t('agent-does-not-ask-cause', { value: shown })}` : ''}`;
-  return <Badge full={full} nested={!!nested} bare={!!bare} look={look} kind={switched ? (approved ? 'session-approved' : 'session') : 'started'} />;
+  return <Badge words={words} full={full} nested={!!nested} bare={!!bare} look={look} kind={switched ? (approved ? 'session-approved' : 'session') : 'started'} />;
 }
 
-function Badge({ full, nested, bare, kind, look }: { full: string; nested: boolean; bare: boolean; kind: string; look: 'chip' | 'tag' }) {
+function Badge({ words, full, nested, bare, kind, look }: { words?: boolean; full: string; nested: boolean; bare: boolean; kind: string; look: 'chip' | 'tag' }) {
   const asking = kind === 'resume-asking';
   const ref = useRef<HTMLSpanElement>(null);
   // The kit's tooltip (Tip.tsx), first written for this sign; its bubble keeps `data-no-ask-tip` for the checks that look for it.
@@ -56,6 +56,7 @@ function Badge({ full, nested, bare, kind, look }: { full: string; nested: boole
     <span ref={ref} role="img" aria-label={full} data-no-ask={kind} data-look={look} className={look === 'tag' ? 'no-ask--tag' : `${bare ? 'inline-flex items-center' : 'ide-chip px-1'} w-fit flex-none self-center justify-self-start ${asking ? 'text-muted' : 'border-risk/60 text-risk'}`}
       {...tip.hover} {...tip.own}>
       <Icon name={asking ? 'lock' : 'bolt'} className="size-3.5" />
+      {words && <span>{asking ? full : t('agent-does-not-ask')}</span>}
       {tip.bubble}
     </span>
   );

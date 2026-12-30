@@ -321,13 +321,14 @@ describe('pane tabs and bars', () => {
     act(() => views()[1]?.click());
     expect(views().map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true', 'false']);
     expect(host.querySelector('[data-tool-view="files"]')?.textContent).toBe('codex · teal');
-    // ⋯ holds what left the bar and the agent's row: History first, the layout, the agent's own items, Reopen and Close pane last.
+    // ⋯ holds what left the bar and the agent's row: About, repository history, the layout, the agent's own items, Reopen and Close pane last.
     const more = solo().querySelector<HTMLElement>('[aria-haspopup=menu]') as HTMLElement;
     act(() => more.click());
     const rows = [...document.querySelectorAll<HTMLElement>('[role^=menuitem]')].map((r) => r.textContent ?? '');
     const at = (word: string) => rows.findIndex((r) => r.includes(word));
     for (const word of ['History', 'Split right', 'Split down', 'Copy agent name', 'Reopen closed tab', 'Close pane']) expect(at(word), word).toBeGreaterThanOrEqual(0);
-    expect(at('History')).toBe(0);
+    expect(at('About this agent')).toBe(0);
+    expect(at('History')).toBe(1);
     expect(at('Close pane')).toBe(rows.length - 1);
   });
 
@@ -376,7 +377,7 @@ describe('pane tabs and bars', () => {
     const solo = host.querySelector<HTMLElement>('[data-pane="p-solo"] [data-bar-folded]') as HTMLElement;
     expect(solo.querySelector('[title="codex · teal"] .kit-avatar')).not.toBeNull();
     expect(solo.querySelector('[data-pane-who-name]')?.textContent).toBe('codex · teal');
-    expect(solo.querySelector('[data-no-ask]')?.className).not.toContain('ide-chip');
+    expect(solo.closest('[data-pane]')?.querySelector('.agent-warnings [data-no-ask]')?.textContent).toContain('Runs without asking');
   });
 
   it('makes node-supplied pane labels visible', () => {

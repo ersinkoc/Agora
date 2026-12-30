@@ -150,7 +150,7 @@ try {
   await line.waitFor();
   await shoot('loopback-phone');
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.locator('[data-preview-notice]').getByRole('button', { name: 'Preview', exact: true }).click();
+  await page.locator('button[data-preview-notice]').click();
   await page.locator('.preview-pane').first().waitFor();
   assert.equal(await page.locator('iframe').count(), 0, 'Preview brings the pane; nothing opens by itself');
   // Back to the agent (the address's hash alone changes: the page is not loaded again, so the window still has the offer). The pane

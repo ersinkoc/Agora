@@ -67,12 +67,11 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    a request that offers only that shows it in Allow's place. The arrow at the end of the title, or an agent row, opens the agent. An
    agent that waits with no request open is its row on the needs tint.
 2. **An agent** (`#/agent/<id>`): **Back** (to the list),
-   its name, state, machine and cost in the top bar (a chat agent's too: the
-   phone draws no chat bar above a conversation, t-11614 M6; a context at 80% or more is said after the state, "85% context", in the
-   risk tone; the usage button, whose dialog starts with the conversation's context, tokens and running time; the ⋯ menu, which holds
-   **Search this conversation**, **Your questions** and **History** for a conversation; and, while it works without a claimed task, what it is doing now, ADR-0161. If the subtitle does not fit beside the buttons,
-   the activity moves below the state and machine. A working or waiting agent keeps room for it between updates (t-12619). The bar
-   returns to one subtitle line when the turn ends); anything it asks, with Allow and Deny; then its terminal, or its conversation for a
+   its state ring, name, conversation search, usage and ⋯ in one row. The context ring or gauge opens usage. A context at 80% or
+   above is also spelled out. The menu offers **About this agent** for the machine, folder and other details, and **Search this
+   conversation**, **Your questions** and **History** for a conversation. A working or waiting agent keeps room for activity under
+   the name between updates (ADR-0161). Below 360 px with **Next** present, search moves to the start of the tools row.
+   In that layout Changes and Files become icons with their names in tooltips and accessibility labels. Otherwise chat agents keep both labels. Then come any requests with Allow and Deny, and the terminal or conversation for a
    chat agent. A terminal agent whose machine reads its conversation file
    (ADR-0168) has **Terminal | Conversation** first in the row above it, each half a whole touch target, with changes and files beside it as
    icon buttons a finger wide (the changes' count kept, their words in the label) so the row stays one row; with those beside it, the view
@@ -81,9 +80,8 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    **Tasks**, in the same row, opens the agent's cards from the board over its screen, as the wide window's Tasks view shows them (t-15999).
    **Next · N** in the top bar opens the next thing that
    needs you; on a phone narrower than 360 px it is an arrow and the count (its words its name and tooltip, still a finger wide), so the
-   agent's name keeps its room at 320 (t-12184). Beside the name in the top bar, a terminal agent's "Runs inside …" chip is its terminal icon alone (its words its
-   accessible name and its tooltip, which a tap on it shows, t-12188), and "Asks less" may shrink with its word cut, so the chips do not take the name's room or sit over
-   the state line, in every look. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
+   agent's name keeps its room at 320 (t-12184). The terminal's **Runs inside** is in **About this agent**. Permission and confinement warnings
+   keep their words and wrap below the name. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
    browser, each full-screen with Close; a closed agent's summary offers **Review the changes** and **Files** the same way.
    **What needs you stays in reach of the thumb**: on an agent's screen a bar at the bottom shows the first thing that needs you there
    and how many there are (the list screens show each request once, as its card, with the bottom bar's count on Home; t-4269, t-11613). A plain yes or no that can be read whole there (the fleet console's rule, `decidableInline`: one

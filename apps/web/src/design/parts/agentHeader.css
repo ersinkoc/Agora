@@ -1,0 +1,63 @@
+/* t-16001: prefer an entire icon to half a word. The activity and warnings have their own room. */
+.pane-body .pane-head { gap: var(--space-1); flex-wrap: nowrap; overflow-x: auto; }
+.pane-head[data-pane-head] .pane-head__names { display: flex; align-items: center; gap: var(--space-2); }
+.pane-head[data-pane-head] .pane-head__where:has(.pane-head__folder), .pane-head[data-pane-head] .pane-head__machine { display: none; }
+.pane-head[data-pane-head] .pane-head__machine-mark--side { display: block; }
+.pane-head[data-pane-head] .pane-head__project { font-size: var(--text-title); }
+.pane-head[data-pane-head] .pane-head__name { white-space: nowrap; }
+.pane-head :is([data-pane-restart], [data-pane-stop]) { gap: 0; padding-inline: var(--space-2); }
+.pane-head :is([data-pane-restart], [data-pane-stop]) .pane-head__word { max-width: 0; overflow: hidden; }
+.pane-head [data-pane-stop] { margin-inline-start: var(--space-1); }
+.pane-head [data-head-usage] { display: inline-flex; }
+.agent-head-chat, .agent-head-preview, .agent-context-ring { display: inline-flex; flex: none; align-items: center; gap: var(--space-1); }
+.agent-head-chat:empty { display: none; }
+.agent-head-chat [aria-haspopup="dialog"] { border-color: transparent; background: transparent; }
+.agent-head-chat [aria-haspopup="dialog"] > span { display: none; }
+.agent-context-ring { color: var(--accent); }
+.agent-context-ring > span { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.agent-context-ring[data-high], .agent-context-ring[data-high] > span { color: var(--state-needs-you); }
+.agent-notices { flex: none; min-width: 0; }
+.agent-warnings { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: 0 var(--space-3) var(--space-2); align-items: center; flex: none; }
+.agent-warnings:not(:has(> [data-chip-slot] > *, [data-held-too-long])), .agent-warnings > :empty { display: none; }
+.agent-warnings > *, .agent-warnings .ide-chip { min-width: 0; max-width: 100%; }
+.agent-warnings .ide-chip { gap: var(--space-1); white-space: normal; height: auto; overflow-wrap: anywhere; }
+.agent-warnings [data-held-too-long] > span { white-space: normal; overflow-wrap: anywhere; }
+.focus-agent-head.ide-bar { flex-wrap: nowrap; overflow-x: auto; }
+.focus-agent-head [data-head-usage] { width: auto; }
+.phone__top:has([data-agent-title]) { gap: var(--space-1); flex-wrap: nowrap; }
+.phone__top:has([data-agent-title]) > .state-ring { margin-inline-end: var(--space-1); }
+.phone__top [data-agent-title] { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.phone__top .agent-context-ring > span { display: none; }
+.agent-phone-status { padding-inline: var(--space-3); }
+.agent-phone-status:not(:has([data-context-high], .phone-activity, [data-team-role-badge])) { display: none; }
+@container pane-head (max-width: 62rem) {
+  .pane-head .pane-views .pane-head__word { max-width: 0; overflow: hidden; }
+  .pane-head .pane-views .pane-head__btn { gap: 0; padding-inline: var(--space-1); }
+}
+@container pane-head (max-width: 44rem) {
+  .pane-head .agent-head-preview, .pane-head .agent-context-ring > span,
+  .pane-head .agent-head-chat [aria-haspopup="dialog"], .pane-head .pane-head__state { display: none; }
+}
+@container pane-head (max-width: 29rem) {
+  .pane-head .agent-head-chat > div { gap: 0; }
+  .pane-head .pane-head__tools > div { padding-inline: 0; }
+}
+@media (max-width: 48rem) {
+  .focus-agent-head .focus-state { @apply sr-only; }
+  .focus-agent-head .focus-back-word, .focus-agent-head .agent-head-preview,
+  .focus-agent-head .agent-context-ring > span, .focus-agent-head .agent-head-chat [aria-haspopup="dialog"] { display: none; }
+}
+
+/* Keep the menu reachable even when a split pane is narrower than its controls. */
+.pane-head .pane-head__tools { position: sticky; inset-inline-end: 0; z-index: 1; background: inherit; }
+@container pane-head (max-width: 22rem) {
+  .pane-head .agent-head-chat [data-chat-search-open] { display: none; }
+}
+.agent-phone-status .phone-activity { max-width: 100%; }
+.agent-phone-status .phone-activity::before { content: none; }
+
+/* Keep Preview beside the other four tools at 390 px, with the full Files and Changes labels. */
+@media (width < 25rem) {
+  .phone .phone-tools:not(.phone-tools--compact) { gap: var(--space-1); padding-inline: var(--space-1); }
+  .phone .phone-tools:not(.phone-tools--compact) .kit-btn { padding-inline: var(--space-2); }
+}

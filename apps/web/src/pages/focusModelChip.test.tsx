@@ -3,15 +3,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { Focus } from '../screens';
+import { AgentFacts } from '../components/AgentHeader';
 
-// t-12351 (ADR-0123): the full-size agent page's bar shows the agent's model chip, as its row, pane head and card do: the model and the
+// t-12351 (ADR-0123): the full-size agent page's About dialog shows the agent's model chip, as its row, pane head and card do: the model and the
 // effort as one short line, the provider, model and effort in words as its name; nothing when neither is known.
 const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'n/a', name: 'claude · amber', accent: '#fff', machine: 'm', workspace: '/w', state: 'idle', preview: '', ...over });
-const header = (a: AgentTileModel) => {
-  const html = renderToStaticMarkup(<Focus agent={a} onBack={() => {}} />);
-  return html.slice(0, html.indexOf('</header>'));
-};
+const header = (a: AgentTileModel) => renderToStaticMarkup(<AgentFacts agent={a} />);
 
 beforeEach(() => setLanguage('en'));
 

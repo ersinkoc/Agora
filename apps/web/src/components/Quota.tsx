@@ -7,6 +7,7 @@ import { ago } from '../net/time';
 import { CONTEXT_WARN_PERCENT, contextLabel, elapsedShort, shortCount } from './sessionChoice';
 import { chipFor, machineKeyOf, quotaView, resetsText, resetShortText, resetAtText, startHint, toolName, windowLabel, type QuotaBar, type QuotaObs, CRITICAL_PERCENT } from '../net/quota';
 import { agentKindOf } from '../net/fleet';
+import { AgentUseBreakdown } from './AgentUse';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Tag } from './kit';
 import { QuotaRingDetails, QuotaRings, RING_WINDOWS } from './QuotaRings';
@@ -284,18 +285,35 @@ function ChatLimits({ agent }: { agent: AgentTileModel }) {
   </>;
 }
 
-export function AgentQuotaButton({ agent, className, summary }: { agent: AgentTileModel; className: string; summary?: boolean }) {
-  if (agent.closed) return null;
+export function AgentQuotaButton({ agent, className, summary, stale, cpuCount }: { stale?: boolean; cpuCount?: number; agent: AgentTileModel; className: string; summary?: boolean }) {
+  const { now } = useQuota();
+  const [opened, setOpened] = useState<string>();
+  const setOpen = (value: boolean) => setOpened(value ? agent.id : undefined);
+  const context = cpuCount === undefined ? undefined : contextLabel(agent.session);
+  if (agent.closed && (cpuCount === undefined || !agent.tokens && !context)) return null;
   const title = t('usage-limits-title');
-  return <Dialog.Root key={agent.id}>
-    <Dialog.Trigger className={className} type="button" aria-label={title} title={title}>
-      {summary ? <ChatLimits agent={agent} /> : <Icon name="gauge" className="size-4" />}
+  const message = context && t(context.key, { percent: context.percent });
+  const resources = cpuCount !== undefined && !agent.closed ? agent.resources : undefined;
+  return <Dialog.Root key={agent.id} open={opened === agent.id} onOpenChange={setOpen}>
+    <Dialog.Trigger className={className} type="button" aria-label={message ? title + ' · ' + message : title} title={message ?? title}
+      data-head-usage={cpuCount !== undefined ? '' : undefined} data-agent-use-figure={resources ? '' : undefined}>
+      {context ? <span className="agent-context-ring" data-high={context.percent >= CONTEXT_WARN_PERCENT || undefined}>
+        <svg viewBox="0 0 20 20" aria-hidden="true" className="size-4 -rotate-90 fill-none" strokeWidth="3">
+          <circle cx="10" cy="10" r="8" stroke="currentColor" strokeOpacity="0.25" />
+          <circle cx="10" cy="10" r="8" stroke="currentColor" pathLength="100" strokeDasharray={String(Math.min(context.percent, 100)) + ' 100'} />
+        </svg><span>{t('quota-percent', { percent: context.percent })}</span>
+      </span> : summary ? <ChatLimits agent={agent} /> : <Icon name="gauge" className="size-4" />}
     </Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="kit-overlay" />
       <Dialog.Content className="kit-dialog grid-cols-1 gap-3" aria-describedby={undefined}>
         <Dialog.Title className="kit-dialog__title">{title}</Dialog.Title>
-        <AgentQuotaDetails agent={agent} />
+        <AgentQuotaDetails agent={stale ? { ...agent, startedMs: undefined } : agent} />
+        {context && agent.session && agent.session.contextWindow > 0 && <p className="m-0 text-muted">{t('session-context-compact', {
+          used: shortCount(agent.session.contextTokens), size: shortCount(agent.session.contextWindow), percent: context.percent,
+        })}</p>}
+        {resources && <div data-agent-use-breakdown=""><AgentUseBreakdown onLeave={() => setOpen(false)} name={visible(agent.name)} resources={resources} helpers={agent.helpers}
+          cpuCount={cpuCount ?? 0} now={now} jobs={agent.jobs && { ...agent.jobs, machineId: agent.machineId, machine: agent.machine }} /></div>}
         <div className="flex justify-end"><Dialog.Close asChild><Button>{t('quota-details-close')}</Button></Dialog.Close></div>
       </Dialog.Content>
     </Dialog.Portal>

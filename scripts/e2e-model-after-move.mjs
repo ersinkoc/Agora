@@ -81,10 +81,14 @@ try {
   const pane = async (agent, text) => {
     await page.goto(`${origin}/#/`);
     await page.locator(`[data-agent-row$="/${agent}"]`).first().click();
-    const info = page.locator('[data-agent-info]');
+    await page.locator('[data-pane-menu] button[aria-haspopup=menu]:visible').first().click();
+    await page.locator('[role=menuitem][data-label="About this agent"]').click();
+    const info = page.locator('[data-agent-about]');
     await info.first().waitFor({ timeout: 30000 });
     const ok = await info.locator('[data-model-chip]', { hasText: text }).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
-    return { ok, seen: (await info.allTextContents()).join(' | ').replace(/\s+/g, ' ').trim() };
+    const seen = await info.innerText();
+    await page.keyboard.press('Escape');
+    return { ok, seen };
   };
   // A fresh load reads the kinds again, now with the one above.
   await page.goto(`${origin}/#/`);
@@ -107,8 +111,10 @@ try {
   }
   // 4. Its tokens are its two lines once each: (10 + 1) + (7 + 1); the copied line is not counted again.
   await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${one}`)}`);
-  const tokens = await page.getByText(/^\s*\d+ tokens? used\s*$/).first().textContent({ timeout: 20000 }).catch(() => '');
-  check(/^\s*19 tokens used/.test(tokens ?? ''), `its page counts its two lines once each, 19 tokens (${tokens})`);
+  await page.locator('[data-head-usage]').click();
+  const tokens = await page.locator('[data-conversation-line]').innerText();
+  check(/\b19 tokens used/.test(tokens), `its page counts its two lines once each, 19 tokens (${tokens})`);
+  await page.keyboard.press('Escape');
 
   // 3. The other agent is untouched.
   await page.goto(`${origin}/#/`);

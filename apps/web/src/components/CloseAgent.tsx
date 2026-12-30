@@ -46,6 +46,7 @@ export const RestartAgentContext = createContext<RestartAgent | undefined>(undef
 export const LeaderActionContext = createContext<((agent: AgentTileModel) => (MenuItem & { roles?: MenuItem }) | undefined) | undefined>(undefined);
 
 type ActionProps = {
+  first?: MenuItem[];
   where?: CloseAsk['where'];
   session?: MenuItem;
   onDesign?: (id: string) => void;
@@ -66,13 +67,14 @@ export function CloseAgentMenu({ agent, ...actions }: ActionProps & { agent: Age
   return <AgentActions {...actions} id={agent.id} name={agent.name} closed={agent.closed} can={can} reply={reply} leader={leader} />;
 }
 
-const AgentActions = memo(function AgentActions({ id, name, closed, can, reply, leader, where = 'pane', session, onDesign, history, images, mail }: ActionProps & {
+const AgentActions = memo(function AgentActions({ id, name, closed, can, reply, leader, where = 'pane', session, onDesign, history, images, mail, first }: ActionProps & {
   id: string; name: string; closed?: boolean; can: boolean; reply: boolean; leader?: MenuItem & { roles?: MenuItem };
 }) {
   useLanguage();
   const sounds = useSoundPrefs().on && canPlaySounds() && !closed;
   const muted = useSyncExternalStore(soundPrefs.subscribe, () => soundPrefs.isMuted(id), () => false);
   const items: MenuItem[] = [
+    ...(first ?? []),
     ...(mail ? [mail] : []),
     ...(reply ? [{ label: t('last-reply-copy'), icon: 'copy' as const, run: () => lastReplyAsk.ask(id) }] : []),
     ...(history ? [{ label: t('chat-find-open'), icon: 'search' as const, run: () => searchAsk.ask(id) }, { label: t('chat-questions'), icon: 'person' as const, run: () => questionsAsk.ask(id) }, { label: t('chat-browse'), icon: 'history' as const, run: () => historyAsk.ask(id) }] : []),

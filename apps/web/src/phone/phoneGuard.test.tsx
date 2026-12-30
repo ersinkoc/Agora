@@ -254,7 +254,7 @@ describe('node-supplied phone labels', () => {
     act(() => root.render(<PhoneAgent agent={shown} agents={[shown]} machines={machines} approvals={[]} onResolve={() => {}} onOpen={() => {}} onBack={() => {}} />));
     expect(host.querySelector('.phone__main')?.getAttribute('aria-label')).toBe('clau\\u{200b}de\\u{202e}');
     expect(host.querySelector('h1')?.textContent).toBe('clau\\u{200b}de\\u{202e}');
-    expect(host.querySelector('h1')?.parentElement?.textContent).toContain('lap\\u{3164}top\\u{e000}');
+    expect(host.querySelector('h1')?.title).toContain('lap\\u{3164}top\\u{e000}');
   });
 
   it('verifies focused labels across isolate, control, and supplementary private-use characters', () => {
@@ -263,7 +263,7 @@ describe('node-supplied phone labels', () => {
       act(() => root.render(<PhoneAgent agent={shown} agents={[shown]} machines={machines} approvals={[]} onResolve={() => {}} onOpen={() => {}} onBack={() => {}} />));
       expect(host.querySelector('.phone__main')?.getAttribute('aria-label')).toBe(`cl${escaped}aude`);
       expect(host.querySelector('h1')?.textContent).toBe(`cl${escaped}aude`);
-      expect(host.querySelector('h1')?.parentElement?.textContent).toContain(`ma${escaped}chine`);
+      expect(host.querySelector('h1')?.title).toContain(`ma${escaped}chine`);
     }
   });
 });
@@ -458,6 +458,26 @@ describe('the phone uses the type scale, never a pixel font size', () => {
 // Visual pass 2026-11, finding 16: on an agent's screen, while the bar at the bottom holds a request, the card above folds to one line so
 // the terminal or the conversation keeps its room. The line never answers; it opens the card, whose buttons wait for a fresh dwell.
 describe('a request on an agent\'s screen folds to one line while the bar holds it', () => {
+  it('waits again when a warning appears above a pending request', () => {
+    const sent: string[] = [];
+    const draw = (skipsPermissions: boolean) => {
+      const current = { ...agent, skipsPermissions };
+      act(() => root.render(<PhoneAgent agent={current} agents={[current]} machines={machines} approvals={[ask('r1', 'a.rs')]}
+        onResolve={x => { sent.push(x.id); }} onOpen={() => {}} onBack={() => {}} />));
+    };
+    draw(false);
+    act(() => host.querySelector<HTMLButtonElement>('.phone-fold__btn')!.click());
+    dwell();
+    expect(btn('a.rs', 'Allow').getAttribute('aria-disabled')).not.toBe('true');
+    draw(true);
+    expect(host.querySelector('.agent-warnings [data-no-ask]')).not.toBeNull();
+    act(() => btn('a.rs', 'Allow').click());
+    expect(sent).toEqual([]);
+    dwell();
+    act(() => btn('a.rs', 'Allow').click());
+    expect(sent).toEqual(['r1']);
+  });
+
   it('is one line with the ask\'s title and no answer, opens in place on a tap, waits a fresh dwell, and folds again', () => {
     const sent: [string, boolean][] = [];
     act(() => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[ask('r1', 'a.rs')]} onResolve={(x, ok) => { sent.push([x.id, ok]); }} onOpen={() => {}} onBack={() => {}} />));

@@ -110,11 +110,11 @@ try {
   await page.goto(agentUrl);
   const line = page.locator('[data-preview-notice]');
   await line.waitFor();
-  assert.match(await line.innerText(), new RegExp(`Started a server on port ${port}\\b`));
+  assert.match(await line.getAttribute('title'), new RegExp(`Started a server on port ${port}\\b`));
   assert.equal(await page.locator('iframe').count(), 0, 'the line opens nothing by itself');
   await shoot('line');
   await checkA11y(page, { include: '[data-preview-notice]', label: "the agent's preview line", themes: ['dark', 'light'] });
-  await line.getByRole('button', { name: 'Preview', exact: true }).click();
+  await line.click();
   // The line goes once the pane showed the suggestion; a keyboard's focus goes on to the Preview pane, not out of the page.
   await line.waitFor({ state: 'detached' });
   await page.waitForFunction(() => !!document.activeElement?.closest('[id^="pane-"]')?.querySelector('.preview-pane'), null, { timeout: 5000 });
@@ -170,7 +170,9 @@ try {
   // setting to shorten it, so this step waits the 20 s it takes.
   await page.goto(agentUrl);
   await page.waitForURL(/#\/agent\//);
-  await page.getByText('System prompt', { exact: true }).first().waitFor();
+  await page.locator('button[aria-label^="Actions for"]').click();
+  await page.locator('[role=menuitem][data-label="System prompt"]').waitFor();
+  await page.keyboard.press('Escape');
   writeFileSync(blink, '');
   const blinkEnd = Date.now() + 21_000;
   while (Date.now() < blinkEnd) {

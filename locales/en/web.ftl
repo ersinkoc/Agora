@@ -7208,3 +7208,6 @@ part-unavailable = Jobs could not be loaded
 
 # Personal agent appearance, kept in this browser.
 agent-look-choose = Choose character…
+
+agent-head-about = About this agent
+agent-head-history = Conversation history

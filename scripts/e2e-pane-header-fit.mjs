@@ -31,22 +31,77 @@ try {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const layout = await head.evaluate(el => {
         const name = el.querySelector('[data-pane-who-name]');
-        const machine = el.querySelector('[data-pane-who-machine]');
+        const machine = name;
         const labels = [...el.querySelectorAll('.pane-head__word')].filter(word => word.getBoundingClientRect().width > 0).map(word => word.textContent);
         const area = el.closest('[data-pane]');
         const states = area?.querySelectorAll('[data-pane-who-state], [data-state-pill]').length ?? 0;
-        return { name: name.textContent, nameWidth: name.clientWidth, nameNeeded: name.scrollWidth, machineWidth: machine?.clientWidth, machineNeeded: machine?.scrollWidth,
+        return { name: name.textContent, nameWidth: name.clientWidth, nameNeeded: name.scrollWidth, machine: machine?.title, spill: el.scrollWidth - el.clientWidth,
           headWidth: Math.round(el.getBoundingClientRect().width), labels, states };
       });
       console.log(width, colorScheme, JSON.stringify(layout));
+      if (width === 1440) {
+        for (const selector of ['[data-pane-restart]', '[data-pane-stop]']) {
+          const button = head.locator(selector);
+          assert.ok(await button.isVisible(), `${selector} stays in the wide head`);
+          await button.click({ trial: true });
+        }
+      }
       if (shots) await page.screenshot({ path: join(shots, `pane-header-${browser}-${width}-${colorScheme}.png`), animations: 'disabled' });
       if (layout.nameNeeded > layout.nameWidth + 1) failures.push(`${width} ${colorScheme}: agent name is clipped`);
-      if (width === 1024 && layout.machineNeeded > layout.machineWidth + 1) failures.push(`${colorScheme}: machine is clipped at 1024`);
+      if (layout.spill > 1 || !layout.machine?.toLowerCase().includes('laptop')) failures.push(`${colorScheme}: header spills or machine missing at ${width}`);
       if (width <= 1024 && layout.labels.length) failures.push(`${width} ${colorScheme}: narrow controls still show words`);
       if (layout.states !== 1) failures.push(`${width} ${colorScheme}: expected one state, saw ${layout.states}`);
     }
   }
   assert.deepEqual(failures, []);
+  // Test the actual hit target in a narrow pane. Never submit the restart or close confirmation.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const menu = page.locator('[data-pane-menu] button[aria-haspopup=menu]:visible').first();
+  const actionable = async el => {
+    await el.waitFor({ state: 'visible' });
+    assert.ok(await el.evaluate(button => {
+      const b = button.getBoundingClientRect();
+      const bounds = button.closest('[data-pane-head], [data-bar-frame], [role=menu]').getBoundingClientRect();
+      return b.width >= 16 && b.left >= bounds.left - 1 && b.right <= bounds.right + 1 &&
+        button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    }), 'the button fits and receives the press');
+  };
+  for (const width of [320, 390, 476, 700]) {
+    const style = await page.addStyleTag({ content: `[data-pane], [data-bar-frame] { width: ${width}px !important; }` });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await actionable(menu);
+    assert.ok(await head.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'no horizontal scrollbar');
+    assert.match(await head.ariaSnapshot(), /Idle/, 'the state is spoken even where the pill gives way');
+    for (const button of await head.locator('[data-pane-view]').all()) {
+      const label = await button.locator('.pane-head__word').textContent();
+      const count = await button.locator('[data-pane-view-count]').first().textContent({ timeout: 100 }).catch(() => '');
+      for (const part of [label, count].filter(Boolean)) {
+        assert.ok((await button.getAttribute('title')).includes(part));
+        assert.ok((await button.ariaSnapshot()).includes(part));
+      }
+    }
+    for (const [label, target] of [
+      ['Search this conversation', '[data-chat-search] input'],
+      ['Conversation history', '[role=dialog] input[type=search]'],
+      ['Restart…', '[role=alertdialog]'],
+      ['Close agent', '[role=alertdialog]'],
+    ]) {
+      await menu.click();
+      const item = page.locator(`[role=menuitem][data-label="${label}"]`);
+      await item.scrollIntoViewIfNeeded();
+      await actionable(item);
+      await item.click();
+      await page.locator(target).waitFor();
+      if (target === '[role=alertdialog]') assert.match(await page.locator(target + ' h2').innerText(), label.startsWith('Restart') ? /^Restart / : /^Close /);
+      await page.keyboard.press('Escape');
+      await page.locator(target).waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.activeElement && document.activeElement !== document.body, null, { timeout: 1500 });
+      await actionable(menu);
+    }
+    console.log('ok', width, 'pane menu, search, history, restart, stop');
+    if (shots) await page.screenshot({ path: join(shots, `pane-narrow-${width}.png`) });
+    await style.evaluate(el => el.remove());
+  }
   // t-12960: a transparent hit area can be cut off by a parent even when its computed size is right.
   if (browser === 'chromium') {
     const cdp = await page.context().newCDPSession(page);
@@ -57,9 +112,15 @@ try {
     const row = page.locator(`button[data-agent-row="laptop/${shell}"]`);
     await row.waitFor();
     if (await row.getAttribute('aria-current') !== 'true') await row.click();
-    await page.locator('[data-chip-slot="prompt"] button:visible').first().waitFor();
+    await menu.click();
+    const prompt = page.locator('[role=menuitem][data-label="System prompt"]');
+    await prompt.scrollIntoViewIfNeeded();
+    await actionable(prompt);
+    await prompt.click();
+    await page.locator('[role=dialog]').waitFor();
+    await page.keyboard.press('Escape');
     await page.evaluate(() => document.fonts.ready);
-    const targets = await page.locator('[data-pane-head] .pane-head__btn:visible, [data-chip-slot="prompt"] button:visible').evaluateAll(buttons =>
+    const targets = await page.locator('[data-pane-head] .pane-head__btn:visible').evaluateAll(buttons =>
       buttons.map(button => {
         const rect = button.getBoundingClientRect();
         const x = Math.round(rect.x + rect.width / 2);

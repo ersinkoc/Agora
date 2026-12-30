@@ -30,7 +30,7 @@ const choose = (view: 'terminal' | 'chat') => act(() => { host.querySelector<HTM
 const pressed = () => host.querySelector('[data-terminal-chat-switch] [aria-pressed="true"]')?.getAttribute('data-view');
 
 describe('a terminal agent full size, with a conversation (ADR-0168)', () => {
-  it('switches on the Focus page, and the header leaves the state to the session bar', async () => {
+  it('switches on the Focus page, and keeps the state in the header', async () => {
     await act(async () => root.render(<Focus agent={agent} chatSource={chat} sendPrompt={send} onBack={() => {}} />));
     expect(switchOf()?.textContent).toContain(t('chat-log'));
     expect(pressed()).toBe('terminal');
@@ -38,7 +38,7 @@ describe('a terminal agent full size, with a conversation (ADR-0168)', () => {
     choose('chat');
     expect(pressed()).toBe('chat');
     expect(host.querySelector('[aria-label="Conversation"] textarea')).not.toBeNull();
-    expect(host.querySelector('header')?.innerHTML).not.toContain('state state--working');
+    expect(host.querySelector('header')?.innerHTML).toContain('state state--working');
     expect(host.querySelector('header')?.textContent).not.toContain('215 tokens used');
     choose('terminal');
     expect(host.querySelector('textarea')).toBeNull();
@@ -46,7 +46,7 @@ describe('a terminal agent full size, with a conversation (ADR-0168)', () => {
 
   // t-11614 slice 2 (M6): the phone draws no chat bar, so the top bar says the state in either view (before, t-5434 left a conversation's to that bar).
   it('switches on the phone, and the title bar says the state in either view', async () => {
-    const title = () => host.querySelector('.phone-title')?.parentElement?.querySelector('.kit-pill');
+    const title = () => host.querySelector('.phone__top .state-ring');
     await act(async () => root.render(<PhoneAgent agent={agent} agents={[agent]} machines={machines} approvals={[]} chatSource={chat} sendPrompt={send} onOpen={() => {}} onBack={() => {}} />));
     expect(pressed()).toBe('terminal');
     expect(title()).not.toBeNull();

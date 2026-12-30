@@ -3,6 +3,7 @@
 // The line is news: it says the suggestions the Preview pane has not shown in this window yet (t-10930's `seenMs`, per machine and by the
 // suggestions' own times, never this window's clock), and goes once the pane showed them, the port is open as a preview, or the person
 // dismissed it.
+import type { MenuItem } from '../layout/Menu';
 import { useRef } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
@@ -46,7 +47,21 @@ export function focusPreviewWhenShown(frames = 30): void {
   requestAnimationFrame(() => look(frames));
 }
 
-export function PreviewNotice({ agentId, state, actions, machineName, onPreview, className = '' }: {
+export function previewItems(id: string, state: PreviewState | undefined, actions: PreviewActions | undefined,
+  show: (() => void) | undefined, machine: (node: string) => string): MenuItem[] {
+  const said = previewNoticeOf(state, id);
+  const first = said[0];
+  if (!show || !first) return [];
+  const port = String(first.port);
+  const items: MenuItem[] = [{ label: t('preview-notice-open'), hint: port, icon: 'monitor', run: () => { show(); focusPreviewWhenShown(); } }];
+  const dismiss = actions?.dismiss;
+  if (dismiss) items.push({ label: said.length > 1 ? t('preview-notice-dismiss-all', { count: said.length })
+    : t('preview-suggestion-dismiss-port', { port, machine: visible(machine(first.node)) }), run: () => said.forEach(dismiss) });
+  return items;
+}
+
+export function PreviewNotice({ agentId, state, actions, machineName, onPreview, className = '', compact }: {
+  compact?: boolean;
   agentId: string;
   state: PreviewState | undefined;
   actions: PreviewActions | undefined;
@@ -63,6 +78,9 @@ export function PreviewNotice({ agentId, state, actions, machineName, onPreview,
   // pane it wraps rather than cut, so the port is never what falls off.
   const words = t(first.note ? 'preview-notice-said' : 'preview-notice-started', { port });
   const more = said.length > 1 ? t('preview-notice-more', { count: said.length - 1 }) : '';
+  if (compact) return <button type="button" className="agent-head-preview ide-chip" data-preview-notice={port}
+    title={words + more} aria-label={t('preview-notice-open') + ' · ' + words + more}
+    onClick={() => { onPreview(); focusPreviewWhenShown(); }}><Icon name="monitor" className="size-4" />{port}</button>;
   const dismiss = actions?.dismiss;
   return (
     <div ref={box} role="note" data-preview-notice={first.port} className={`flex min-w-0 items-center gap-2 border-b border-line bg-surface-1 px-3 py-1 text-caption text-muted ${className}`}>

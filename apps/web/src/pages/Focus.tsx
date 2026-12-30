@@ -1,13 +1,19 @@
+import { PromptInfo } from '../components/PromptInfo';
+import { RestartAgentContext } from '../components/CloseAgent';
+import { AboutAgent, aboutItem, ChatSlot, HeadFrame, HeaderWarnings, headerFacts } from '../components/AgentHeader';
+import { AgentQuotaButton } from '../components/Quota';
+import { StateAvatar } from '../components/StateAvatar';
+import { historyAsk, searchAsk } from '../net/historyAsk';
+import { copyOrSay } from '../net/copyRefused';
 import { InitialConnection } from '../net/agentLife';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { TerminalHistory } from '../components/TerminalHistory';
 import { type StartChoice } from '../components/StartApproval';
 import { ApprovalBanners } from '../components/ApprovalBanner';
 import { requestShown, useAnswerGuard, type AnswerResult } from '../components/useAnswerGuard';
-import { AgentAddress } from '../components/AgentAddress';
 import { HelperGrants, type HelperGrant } from '../components/HelperGrants';
 import { FirstMessageLeft } from '../components/FirstMessageLeft';
-import { PreviewNotice } from '../components/PreviewNotice';
+import { PreviewNotice, previewItems } from '../components/PreviewNotice';
 import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { BrowserNotice } from '../components/BrowserNotice';
 import type { PreviewActions, PreviewState } from '../layout/panels';
@@ -15,7 +21,6 @@ import { ThemePicker } from '../components/ThemePicker';
 import { WindowFrameStrip, WindowHeader } from '../shell/WindowButtons';
 import { PublicReach } from '../components/SignedIn';
 import { PromptBox } from '../components/PromptBox';
-import { AgentUseFigure } from '../components/AgentUse';
 import type { PromptSend } from '../components/chatActions';
 import type { ActionResult } from '../net/refusal';
 import type { ChatSource } from '../net/chat';
@@ -24,10 +29,6 @@ import { Callout } from '../components/kit/Callout';
 import { CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
 import { when } from '../net/time';
 import { shownState, StateBadge } from '../components/StateBadge';
-import { NoAskBadge } from '../components/NoAskBadge';
-import { AsksLessChip } from '../components/AllowAlways';
-import { RunsInsideChip } from '../components/RunsInside';
-import { ModelChip } from '../components/ModelChip';
 import type { ApprovalModel } from '../net/view';
 import { demoSource, type TerminalSource } from '../terminal/source';
 import { Suspense, useContext, useMemo, useState } from 'react';
@@ -86,7 +87,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   // T44 (`useAnswerGuard`, as Home's queue): one dwell for this agent's cards, above its terminal or its composer.
   const mine = agent ? approvals.filter((x) => x.agentId === agent.id) : [];
   // The notice sits above the cards and moves them, so a change there starts the dwell again too.
-  const guard = useAnswerGuard(mine.map((x) => x.id), (status) => JSON.stringify([agent?.terminal !== false, notice ?? '', mine.map((x) => [requestShown(x, agent), status(x.id)])]), stale);
+  const guard = useAnswerGuard(mine.map((x) => x.id), (status) => JSON.stringify([headerFacts(agent), agent?.terminal !== false, notice ?? '', mine.map((x) => [requestShown(x, agent), status(x.id)])]), stale);
   const { resume, resuming, resumeError } = useResume(onResume, stale);
   // ADR-0186: a different agent starts on its terminal again.
   const [chatFor, setChatFor] = useState<string>();
@@ -97,6 +98,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   if (agent?.surfaceUnknown && agent.closed && heldUnknown !== agent.id) setHeldUnknown(agent.id);
   else if (agent && !agent.closed && heldUnknown === agent.id) setHeldUnknown(undefined); // it runs again: its own screen from now on
   const unknownSurface = !!agent && !!agent.closed && (agent.surfaceUnknown || heldUnknown === agent.id);
+  const restart = useContext(RestartAgentContext);
+  const [detail, setDetail] = useState<'theme' | 'about' | 'prompt'>();
   const initial = useContext(InitialConnection);
   if (!agent) {
     return (
@@ -117,44 +120,47 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
   const shown = shownState(agent, machineAway ? { online: false, lastSeenMs: machineSeenMs } : undefined);
   // Full size: the terminal takes the whole window under one slim bar, like a maximized editor tab.
   return (
-    <div className="ide" style={{ gridTemplateRows: 'auto minmax(0, 1fr)' }}>
-      <WindowHeader className="ide-bar min-h-10 flex-wrap border-b py-1">
-        <button type="button" className="ide-row w-auto flex-none text-[0.8125rem] text-muted hover:text-ink" onClick={onBack}><Icon name="chevron" className="size-3.5 rotate-180 rtl:rotate-0" />{t('focus-back')}</button>
+    <HeadFrame scope="focus"><div className="ide" style={{ gridTemplateRows: 'auto minmax(0, 1fr)' }}>
+      <WindowHeader className="ide-bar focus-agent-head min-h-10 border-b py-1">
+        <button type="button" className="ide-row w-auto flex-none text-[0.8125rem] text-muted hover:text-ink" aria-label={t('focus-back')} title={t('focus-back')} onClick={onBack}><Icon name="chevron" className="size-3.5 rotate-180 rtl:rotate-0" /><span className="focus-back-word">{t('focus-back')}</span></button>
+        <StateAvatar agent={agent} size="s" />
         <h1 className="m-0 truncate text-[0.8125rem] font-semibold tracking-normal">{visible(agent.name)}</h1>
-        {/* A live chat agent's state and tokens are said once, in its session bar (`PromptBox`); a terminal or a closed agent keeps them here. */}
-        {/* An agent whose program failed says so here, with its exit code, as Home and its tab do (RM-13, RM-65): never "Finished". */}
-        {!(agent.terminal === false && !agent.closed) && !(asChat && chatSource) && <span title={`${t('focus-why')} ${why}`}><StateBadge state={shown.state} failed={failed}
-          word={failed && code !== undefined ? t('closed-failed', { code }) : shown.word} /></span>}
+        <span className="focus-state" title={`${t('focus-why')} ${why}`}><StateBadge state={shown.state} failed={failed}
+          word={failed && code !== undefined ? t('closed-failed', { code }) : shown.word} /></span>
         {switchable && <TerminalChatSwitch view={asChat ? 'chat' : 'terminal'} onView={(v) => setChatFor(v === 'chat' ? agent.id : undefined)} />}
-        <RunsInsideChip agent={agent} />
-        {/* t-12351 (ADR-0123): the model and effort, as on its row, pane head and card, in the same order as the pane's chips. */}
-        <ModelChip agent={agent} />
-        <NoAskBadge agent={agent} />
-        <AsksLessChip agent={agent} />
-        <span className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-muted md:flex"><Icon name="machine" className="size-3.5" />{visible(agent.machine)}<Icon name="chevron" className="size-3 rtl:rotate-180" /><Icon name="folder" className="size-3.5" />{visible(agent.project || agent.workspace)}{agent.branch && <><Icon name="branch" className="ms-1 size-3.5" /><span className="font-mono">{visible(agent.branch)}</span></>}</span>
         <span className="flex-1" />
-        {/* ADR-0197 window step 3 (t-11669): what the agent uses, with its breakdown behind it; only with a reading. */}
-        {!agent.closed && <AgentUseFigure name={visible(agent.name)} resources={agent.resources} helpers={agent.helpers} cpuCount={cpuCount} jobs={agent.jobs && { ...agent.jobs, machineId: agent.machineId, machine: agent.machine }}
-          className="ide-chip cursor-pointer tabular-nums hover:text-ink pointer-coarse:min-h-11 max-[40rem]:hidden" />}
-        {agent.tokens && agent.terminal !== false && !(asChat && chatSource) ? <span className="ide-chip">{t('agent-tokens', { count: agent.tokens })}</span> : null}
+        {!agent.closed && <PreviewNotice compact agentId={agent.id} state={previews?.state} actions={previews?.actions} onPreview={onPreview}
+          machineName={node => machines.find(m => m.id === node)?.name ?? node} />}
+        <AgentQuotaButton agent={agent} stale={stale || machineAway} cpuCount={cpuCount} className="ide-iconbtn" />
+        <ChatSlot />
         <PublicReach variant="bar" />
-        <CloseAgentMenu agent={agent} />
-        <ThemePicker />
+        <CloseAgentMenu agent={agent} first={[
+          ...(!agent.closed ? previewItems(agent.id, previews?.state, previews?.actions, onPreview, node => machines.find(m => m.id === node)?.name ?? node) : []),
+          ...(agent.terminal !== false && agent.machineId && restart?.prompts?.available(agent.machineId) ? [{ label: t('shared-prompt'), run: () => setDetail('prompt') }] : []),
+          aboutItem(() => setDetail('about')),
+          ...(!agent.closed && (agent.terminal === false || asChat && chatSource) ? [
+            { label: t('chat-find-open'), run: () => searchAsk.ask('focus') },
+            { label: t('chat-browse'), run: () => historyAsk.ask('focus') },
+          ] : []),
+          ...(agent.machineId ? [{ label: t('agent-address-copy'), run: () => void copyOrSay(agent.id) }] : []),
+          { label: t('theme-chooser-open'), run: () => setDetail('theme') },
+        ]} />
+        {detail === 'prompt' && <PromptInfo agent={agent} requested onDismiss={() => setDetail(undefined)} />}
+        {detail === 'about' && <AboutAgent agent={agent} close={() => setDetail(undefined)} />}
+        <ThemePicker trigger={false} open={detail === 'theme'} onOpenChange={open => setDetail(open ? 'theme' : undefined)} />
       </WindowHeader>
       <main className="flex min-h-0 min-w-0 flex-col">
+        <HeaderWarnings restart={mine.length ? guard.restart : undefined} agent={agent} />
         <CloseConfirm agent={agent} where="pane" />
         {notice && <div className="border-b border-line px-3 py-2"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
         {agent.terminal === false ? null : <ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} />}
-        <AgentAddress key={agent.id} agent={agent} />
+
         <FirstMessageLeft agentKey={agent.id} stopped={!!(agent.closed || agent.interrupted)} />
         {agent.closed && <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-2 empty:hidden" data-ended-actions="">
           {agent.interrupted?.reasonKey && <p className="m-0 basis-full text-caption text-muted" data-interruption-reason="">{t(agent.interrupted.reasonKey)}</p>}
           <EndedActions agent={agent} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id}
             resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} />
         </div>}
-        {/* t-10944: a server the agent started, as its machine noticed it or the agent said: one line, with Preview. */}
-        {!agent.closed && <PreviewNotice agentId={agent.id} state={previews?.state} actions={previews?.actions} onPreview={onPreview}
-          machineName={(node) => machines.find((m) => m.id === node)?.name ?? node} />}
         {/* ADR-0196 (B): an address a program of the agent asked to open, offered here: one line, with Open (or Preview). */}
         {!agent.closed && <OpenUrlNotice agentId={agent.id} agentName={visible(agent.name)} state={previews?.state} actions={previews?.actions} onPreview={onPreview} />}
         {/* ADR-0196 (D2): a real browser in the agent's tree on its machine: one line, with Close. */}
@@ -183,6 +189,6 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
             for its whole project or machine shows here too. */}
         {(() => { const c = live ? typingGrantChipFor(agent) : undefined; return c && <div className="pane-typing" data-pane-typing=""><TypingGrantChip {...c} /></div>; })()}
       </main>
-    </div>
+    </div></HeadFrame>
   );
 }

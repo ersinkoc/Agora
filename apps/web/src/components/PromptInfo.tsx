@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
+import * as Dialog from './kit/Dialog';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { PromptDetails } from '../net/directory';
@@ -20,10 +20,11 @@ export function PromptVersions({ value, running }: { value: PromptDetails; runni
   </div>;
 }
 
-export function PromptInfo({ agent }: { agent: AgentTileModel }) {
+export function PromptInfo({ agent, requested, onDismiss }: { agent: AgentTileModel; requested?: boolean; onDismiss?: () => void }) {
   const prompts = useContext(RestartAgentContext)?.prompts;
   const node = agent.machineId;
-  const [open, setOpen] = useState(false);
+  const [local, setOpen] = useState(false);
+  const open = requested ?? local;
   const [result, setResult] = useState<PromptDetails | null>();
   const id = localAgentId(agent.id);
   const available = !!node && !!prompts?.available(node);
@@ -35,8 +36,8 @@ export function PromptInfo({ agent }: { agent: AgentTileModel }) {
     return () => { active = false; };
   }, [node, id, open, available, prompts]);
   if (!available || agent.terminal === false) return null;
-  return <Dialog.Root open={open} onOpenChange={show => { setOpen(show); setResult(undefined); }}>
-    <Dialog.Trigger className="tap-target text-xs underline">{t('shared-prompt')}</Dialog.Trigger>
+  return <Dialog.Root open={open} onOpenChange={show => { setOpen(show); if (!show) onDismiss?.(); setResult(undefined); }}>
+    {requested === undefined && <Dialog.Trigger className="tap-target text-xs underline">{t('shared-prompt')}</Dialog.Trigger>}
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70" />
       <Dialog.Content className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">

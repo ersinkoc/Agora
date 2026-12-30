@@ -21,8 +21,8 @@ const agent: AgentTileModel = { id: 'n1/a1', name: 'fake · amber', accent: '', 
 const machines = [{ id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0 }];
 const session = (contextTokens: number): SessionModel => ({ modes: [], models: [], currentMode: '', currentModel: '', contextTokens, contextWindow: 100_000 });
 const draw = (a: AgentTileModel) => act(() => root.render(<PhoneAgent agent={a} agents={[a]} machines={machines} approvals={[]} onOpen={() => undefined} onBack={() => undefined} />));
-const subtitle = () => host.querySelector('.phone-title')?.parentElement ?? null;
-const titleState = (a: AgentTileModel) => { draw(a); return subtitle()?.querySelector('.kit-pill')?.textContent ?? null; };
+const subtitle = () => host.querySelector('.agent-phone-status') ?? null;
+const titleState = (a: AgentTileModel) => { draw(a); return host.querySelector('.phone__top [data-state-words]')?.textContent ?? null; };
 const actions = () => host.querySelector<HTMLButtonElement>('button[aria-label="Actions for fake · amber"]');
 
 describe('the phone top bar above a conversation (M6)', () => {

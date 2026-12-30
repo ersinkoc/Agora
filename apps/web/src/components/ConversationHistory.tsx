@@ -1,5 +1,6 @@
+import { restoreDialogFocus, type DialogFocusTarget } from './kit/dialogFocus';
 import { searchFold } from '../searchFold';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import * as Dialog from './kit/Dialog';
 import { getLanguage, t } from '../i18n';
 import type { TranscriptItem } from '../net/transcript';
@@ -38,9 +39,10 @@ const emptyWords = (e: HistoryEmpty): string => e.kind === 'said' ? t('chat-empt
   : e.kind === 'older' ? `${t('chat-browse-none-loaded')} ${t('chat-browse-load-older')}` : t('chat-browse-none-loaded');
 
 // Freeze the first nonempty batch. Live output and paging cannot move the reader's cursor.
-export function ConversationHistory({ items, name, older, agentId, trigger = true, empty = { kind: 'none' } }: { older?: ChatSource['older']; items: TranscriptItem[]; name: string;
-  /** With `trigger` false, the dialog has no button and opens when the agent's menu asks for `agentId` (historyAsk). */ agentId?: string; trigger?: boolean;
+export function ConversationHistory({ items, name, older, agentId, fallbackFocus, trigger = true, empty = { kind: 'none' } }: { older?: ChatSource['older']; items: TranscriptItem[]; name: string;
+  /** With `trigger` false, the dialog has no button and opens when the agent's menu asks for `agentId` (historyAsk). */ agentId?: string; trigger?: boolean; fallbackFocus?: DialogFocusTarget;
   /** What an empty History says ([`historyEmpty`]): "Nothing said yet." only when the chat holds the conversation from its beginning. */ empty?: HistoryEmpty }) {
+  const opener = useRef<HTMLButtonElement>(null);
   const [snapshot, setSnapshot] = useState<Message[]>();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -67,17 +69,21 @@ export function ConversationHistory({ items, name, older, agentId, trigger = tru
   }, [waiting, empty.kind, items]);
   const asked = useSyncExternalStore(historyAsk.subscribe, historyAsk.get, historyAsk.get);
   useEffect(() => {
-    if (trigger || agentId === undefined || asked !== agentId) return;
+    if (agentId === undefined || asked !== agentId) return;
     historyAsk.done();
     change(true);
   });
   return <Dialog.Root open={open} onOpenChange={change}>
-    {trigger && <Dialog.Trigger type="button" className="ide-chip h-7 gap-1.5 hover:border-accent pointer-coarse:min-h-11" title={t('chat-browse')} aria-label={t('chat-browse')}>
+    {trigger && <Dialog.Trigger ref={opener} type="button" className="ide-chip h-7 gap-1.5 hover:border-accent pointer-coarse:min-h-11" title={t('chat-browse')} aria-label={t('chat-browse')}>
       <Icon name="history" className="size-4" /><span className="hidden @lg:inline">{t('chat-browse')}</span>
     </Dialog.Trigger>}
     <Dialog.Portal>
       <Dialog.Overlay className="kit-overlay" />
-      <Dialog.Content className="kit-dialog w-[min(48rem,calc(100vw-1rem))] grid-cols-1 gap-3">
+      <Dialog.Content className="kit-dialog w-[min(48rem,calc(100vw-1rem))] grid-cols-1 gap-3"
+        onCloseAutoFocus={fallbackFocus ? event => {
+          if (document.activeElement !== document.body) { event.preventDefault(); return; }
+          restoreDialogFocus(event, () => opener.current, fallbackFocus);
+        } : undefined}>
         <div className="flex items-center gap-2">
           <Icon name="history" className="size-5 text-accent" />
           <Dialog.Title className="kit-dialog__title flex-1">{t('chat-browse')}</Dialog.Title>

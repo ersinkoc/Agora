@@ -11,26 +11,11 @@ import { heldFiles } from '../net/fileview';
 import { t } from '../i18n';
 import { type AgentTileModel, machineKey } from '../model';
 import { asksUnderHeader } from '../net/chatView';
-import { duration } from '../net/time';
-import { shortCount } from '../components/sessionChoice';
-import { AsksLessChip } from '../components/AllowAlways';
-import { ConfinedChip } from '../components/Confined';
-import { UnreadChip } from '../components/UnreadChip';
-import { NoMailChip, WakesOnMailChip } from '../components/NoMailChip';
-import { HeldTooLong } from '../components/HeldTooLong';
-import { AccountChip } from '../components/AccountChip';
 import { FirstMessageLeft } from '../components/FirstMessageLeft';
-import { PreviewNotice } from '../components/PreviewNotice';
 import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { BrowserNotice } from '../components/BrowserNotice';
-import { RunsInsideChip } from '../components/RunsInside';
-import { PromptInfo } from '../components/PromptInfo';
-import { ModelChip, SharedChip } from '../components/ModelChip';
 import { ApprovalBanners } from '../components/ApprovalBanner';
 import { CloseAgentContext, CloseConfirm } from '../components/CloseAgent';
-import { AgentQuotaButton } from '../components/Quota';
-import { AgentUseFigure } from '../components/AgentUse';
-import { AgentMenuArea } from '../components/agentMenu';
 import { LastReplyContext } from '../components/LastReply';
 import { ChatActionsContext } from '../components/chatActions';
 import { GiveContext } from '../components/GiveTask';
@@ -41,11 +26,9 @@ import { HelperGrants } from '../components/HelperGrants';
 import { Icon } from '../components/Icon';
 import { subscribeOfficeRequests, takeOfficeRequest } from './requests';
 import { Details, type DetailsTab } from '../components/Inspector';
-import { NoAskBadge } from '../components/NoAskBadge';
 import { PromptBox } from '../components/PromptBox';
 import { ChangesPane, FilesPane, ManagerPane, TerminalPane, ToolChooser } from '../components/ToolPanes';
 import { ThemeEditor } from '../settings/DeferredSettings';
-import { ChipStrip } from './ChipStrip';
 import { Note } from './Note';
 import { PreviewPane } from '../components/PreviewPane';
 import { FleetMap } from '../components/FleetMap';
@@ -54,9 +37,6 @@ import { typingPlaces } from '../terminal/typingChoice';
 
 const AgentTasks = lazyPart(() => import('../components/AgentTasks').then((m) => ({ default: m.AgentTasks })));
 const Office = lazyPart(() => import('../office/Office'));
-/** t-2935: which header chips leave first when the row has no room: what is only worth knowing, then what limits it ("confined" last of all).
- *  "Runs without asking" and "asks less" are not named, so they never leave (t-16226). */
-const HEADER_CHIPS_CUT_FIRST = ['tokens', 'elapsed', 'started-by', 'account', 'prompt', 'shared', 'model', 'runs-inside', 'wakes-on-mail', 'no-mail', 'unread', 'confined'] as const;
 const TerminalView = lazyPart(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 /** The window's actions before they are given to one pane (which adds its own `rebind`). */
@@ -92,7 +72,7 @@ const awayName = (ctx: PanelContext, a: AgentTileModel): string | undefined =>
 function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactNode {
   const { fleet, approvals, now, forgetError, resumeError, resuming } = ctx.state;
   const { loadDiff, loadHistory, filesOf, chatOf, helperGrants } = ctx.sources;
-  const { answers: banners, resolve: onResolve, openTool, history, review, browse, showChanges, showMessages, dismiss, forget, resume, start: onStart, sendPrompt, chooseOption, revokeGrant, removeWorkspaceOf } = ctx.actions;
+  const { answers: banners, resolve: onResolve, history, review, browse, showChanges, dismiss, forget, resume, start: onStart, sendPrompt, chooseOption, revokeGrant, removeWorkspaceOf } = ctx.actions;
   const { terminal } = ctx;
   const terminalSource = a.terminal !== false && !a.closed ? terminal?.() : undefined;
 
@@ -104,53 +84,9 @@ function agentView(ctx: PanelContext, a: AgentTileModel, asChat = false): ReactN
   };
   return (
     <div className="agent-body flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* t-3977 (the pane strip, docs/ux/shell-chrome.md): the agent's info row, 24 px, one line cut from its end: where it works (the
-          machine, the folder, the branch) and its chips. Who may type into it is in the strip, and its tools (the terminal's size and
-          settings, Close agent, Copy agent address) are in the pane's ⋯. In a narrow pane the machine and the branch leave first
-          (app.css `.agent-body`), so the folder is read whole. t-4239 (R3-2): the head is this one line. It starts with the agent's state
-          (a dot and a word), and says each fact once: no row for the address, no second row for the state, its files changed or its time.
-          t-4420 (R5-3): the pane's head card above names the agent, its machine and project and its state, so this row keeps the rest:
-          the branch, the chips and the files changed. */}
-      <div className="agent-info info-cells flex h-6 flex-none items-stretch overflow-hidden border-b border-edge bg-surface-1 text-xs text-muted" data-agent-info="">
-        <AgentMenuArea agent={a} where="pane" className="flex min-w-[max(min(16.5rem,70%),45%)] flex-1 items-stretch overflow-hidden" title={`${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}`}>
-          {a.branch && <span className="info-cell flex min-w-0 items-center gap-1.5" data-crumb="branch"><Icon name="branch" className="size-3.5 flex-none" /><span className="truncate font-mono">{visible(a.branch)}</span></span>}
-          {a.shared && <span role="img" className="info-cell inline-flex flex-none items-center" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
-          {/* t-2935: the chips take the room the row leaves; those that do not fit leave it, least needed first, into one "+N" menu, so
-              they never run over the agent's state. What it may do without asking comes first and never leaves (t-16226). */}
-          <ChipStrip cutFirst={HEADER_CHIPS_CUT_FIRST} slots={[
-            { key: 'no-ask', node: <NoAskBadge agent={a} /> },
-            { key: 'asks-less', node: <AsksLessChip agent={a} /> },
-            { key: 'confined', node: <ConfinedChip agent={a} /> },
-            { key: 'runs-inside', node: <RunsInsideChip agent={a} /> },
-            { key: 'prompt', node: <PromptInfo key={a.id} agent={a} /> },
-            { key: 'model', node: <ModelChip agent={a} /> },
-            { key: 'shared', node: <SharedChip agent={a} /> },
-            { key: 'unread', node: <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} /> },
-            { key: 'no-mail', node: <NoMailChip agent={a} /> },
-            { key: 'wakes-on-mail', node: <WakesOnMailChip agent={a} /> },
-            { key: 'account', node: <AccountChip agent={a} /> },
-            { key: 'started-by', node: a.parentName ? <span className="ide-chip">{t('helper-started-by', { name: visible(a.parentName) })}</span> : null },
-            { key: 'elapsed', node: !a.closed && a.startedMs !== undefined && ctx.state.link === 'live' ? <span className="ide-chip" title={t('session-elapsed-hint')}><Icon name="clock" className="size-3" />{duration(Math.max(0, now - a.startedMs))}</span> : null },
-            { key: 'tokens', node: a.tokens ? <span className="ide-chip">{t('usage-total-tokens', { count: a.tokens, short: shortCount(a.tokens) })}</span> : null },
-          ]} />
-        </AgentMenuArea>
-        {/* ADR-0197 window step 3 (t-11669): what the agent uses, "12% CPU · 1.2 GB", with its breakdown behind it; only with a reading. */}
-        {!a.closed && <AgentUseFigure name={visible(a.name)} resources={a.resources} helpers={a.helpers} now={now} jobs={a.jobs && { ...a.jobs, machineId: a.machineId, machine: a.machine }}
-          cpuCount={ctx.state.machines.find((m) => m.id === a.machineId)?.machine?.cpuCount ?? 0}
-          className="info-cell info-cell--end flex min-w-7 cursor-pointer items-center tabular-nums hover:text-ink pointer-coarse:min-h-11" />}
-        {/* Only in a pane too narrow for it in the head beside the agent's name (panes.css, t-15766). */}
-        <AgentQuotaButton agent={a} className="info-cell info-cell--end agent-info__limits flex-none cursor-pointer items-center justify-center hover:text-ink" />
-        {(a.filesChanged ?? 0) > 0 && (loadDiff
-          ? <button type="button" className="ide-chip info-cell--end min-w-7 shrink-3 hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}><span className="truncate">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></button>
-          : <span className="ide-chip info-cell--end min-w-7 shrink-3"><span className="truncate">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></span>)}
-        <HeldTooLong agent={a} className="ide-chip info-cell--end min-w-7 shrink-3" />
-      </div>
       <CloseConfirm agent={a} where="pane" />
       {!asksUnderHeader(a) ? null : <ApprovalBanners approvals={approvals.filter((x) => x.agentId === a.id)} agent={a} guard={banners} onResolve={onResolve} />}
       <FirstMessageLeft agentKey={a.id} stopped={!!(a.closed || a.interrupted)} />
-      {/* t-10944: a server the agent started, as its machine noticed it or the agent said: one line, with Preview. */}
-      {!a.closed && <PreviewNotice agentId={a.id} state={ctx.state.previews} actions={ctx.actions.previews} onPreview={ctx.actions.showPreview}
-        machineName={(node) => ctx.state.machines.find((m) => m.id === node)?.name ?? node} />}
       {/* ADR-0196 (B): an address a program of the agent asked to open, offered here: one line, with Open (or Preview). */}
       {!a.closed && <OpenUrlNotice agentId={a.id} agentName={visible(a.name)} state={ctx.state.previews} actions={ctx.actions.previews} onPreview={ctx.actions.showPreview} />}
       {/* ADR-0196 (D2): a real browser in the agent's tree on its machine: one line, with Close. */}

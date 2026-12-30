@@ -55,9 +55,9 @@ The card design gets two new **fields**, `cpu` and `ram` (the agent's, named so 
 
 ## 4. The pane head and the breakdown behind the figure
 
-The pane head of an agent already shows its state, time and model. A quiet `12% CPU · 1.2 GB` follows them (hidden in a pane under 352 px,
-where 640 px hid it in every split, and in the full-size agent's bar under 640 px; then only in the Machines table). It is a button (`aria-expanded`, Enter and Space, a tooltip with the whole sentence) that opens a
-small popover, the same one from the Agents list figure:
+In a pane, the full-size view or the phone, press the context ring (a gauge without a context reading) to open the usage dialog.
+When the machine reports resources the dialog includes the same breakdown as the Agents list figure. Tab stays in the dialog,
+and Escape closes it and returns focus to the button. The list continues to open a popover.
 
 ```
  ┌ What agent-7 uses ───────────────────────────┐
@@ -75,7 +75,7 @@ small popover, the same one from the Agents list figure:
 ```
 
 Names are untrusted text: rendered as text, `bdi`, cut at 32 characters with the whole name in the title. No arguments are ever sent,
-so none are shown. The popover is the kit's `Popover` (focus returns to the figure, Esc closes), reachable by keyboard. The kit gallery (`#/gallery`) shows it: the panel drawn in place with a long title and the children list, and the figure whose press opens the real one (reachable row `gallery.kit-popover`).
+so none are shown. The list popover is the kit's `Popover` (focus returns to the figure, Esc closes), reachable by keyboard. The kit gallery (`#/gallery`) shows it: the panel drawn in place with a long title and the children list, and the figure whose press opens the real one (reachable row `gallery.kit-popover`).
 
 ## 5. Machines: a per-agent table with the machine's totals
 

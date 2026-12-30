@@ -156,7 +156,7 @@ describe('t-5806 a role badge wherever an agent is named', () => {
   it('t-11062: the phone\'s agent screen, under the name beside the state', () => {
     const head = (a: AgentTileModel) => {
       draw(<PhoneAgent agent={a} agents={fleet} approvals={[]} machines={[]} boards={[]} onBack={() => {}} onOpen={() => {}} />);
-      return said(host.querySelector('.phone-title + span [data-team-role-badge]'));
+      return said(host.querySelector('.agent-phone-status [data-team-role-badge]'));
     };
     expect(fleet.map(head)).toEqual(EXPECTED);
   });

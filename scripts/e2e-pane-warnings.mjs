@@ -1,6 +1,5 @@
-// t-16226: an agent pane's info row with every chip on, at 476 and 390 px, in English and Turkish. "Runs without asking" and "Asks less" are
-// always in sight, "+N" keeps its room and lists what is not, and nothing in the row lies over them. The demo window is served with one
-// agent changed in memory only. With apps/web's dependencies installed:
+// Every warning stays in sight at narrow pane widths, even when the labels must wrap.
+// The demo window is served with one agent changed in memory only.
 //   PW_DIR=<dir containing node_modules/playwright-core> [E2E_ENGINE=webkit] node scripts/e2e-pane-warnings.mjs
 import { launchWebKit } from './webkit-home.mjs';
 import assert from 'node:assert/strict';
@@ -36,11 +35,21 @@ try {
     await page.locator("[data-agent-row='a1']").first().click();
     const row = page.locator('[data-pane] [data-agent-info]').first();
     await row.waitFor();
-    for (const width of [476, 390]) {
+    for (const width of [476, 390, 320]) {
       const label = `${lang} ${theme} ${kind} ${width}`;
       await page.addStyleTag({ content: `[data-pane] { width: ${width}px !important; }` });
       await page.evaluate(() => document.fonts.ready);
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      for (const view of ['changes', 'agent-tasks']) {
+        const button = page.locator(`[data-pane-head] [data-pane-view="${view}"]`).first();
+        const count = await button.locator('[data-pane-view-count]').textContent();
+        const name = await button.locator('.pane-head__word').textContent();
+        const tip = await button.getAttribute('title');
+        const spoken = await button.ariaSnapshot();
+        for (const text of [name, count]) {
+          if (!text || !tip.includes(text) || !spoken.includes(text)) failures.push(`${label}: missing ${text} in ${tip} / ${spoken}`);
+        }
+      }
       const warning = kind === 'free' ? '[data-no-ask]' : '[data-asks-less]';
       const seen = await row.evaluate((el, sign) => {
         const over = (e) => {
@@ -51,22 +60,20 @@ try {
           const free = [b.left + 3, b.left + b.width / 2, b.right - 3].every((x) => { const top = document.elementFromPoint(x, b.top + b.height / 2); return !!top && (e.contains(top) || top.contains(e)) && el.contains(top); });
           return free ? 'seen' : 'covered';
         };
-        return { sign: over(el.querySelector(`[data-chip-strip] ${sign}`)), confined: over(el.querySelector('[data-confined]')), more: over(el.querySelector('[data-chip-more] button')) };
+        return [sign, '[data-confined]', '[data-unread]', '[data-no-mail]', '[data-held-too-long]'].map(selector => {
+          const e = el.querySelector(selector);
+          return [selector, over(e), e && e.scrollWidth <= e.clientWidth + 1 && e.textContent.trim().length > 0];
+        });
       }, warning);
-      if (seen.sign !== 'seen') failures.push(`${label}: the warning is ${seen.sign}`);
-      if (seen.more !== 'seen') { failures.push(`${label}: "+N" is ${seen.more}`); continue; }
-      if (kind === 'free' && seen.confined !== 'seen') failures.push(`${label}: "confined" is ${seen.confined}`);
+      for (const [selector, visibility, fits] of seen) {
+        if (visibility !== 'seen' || !fits) failures.push(`${label}: ${selector} is ${visibility}, fits ${fits}`);
+      }
       if (shots) await page.locator('[data-pane]').first().screenshot({ path: join(shots, `pane-warnings-${engine}-${lang}-${theme}-${kind}-${width}.png`) });
-      const cut = await row.locator('[data-chip-cut] > *').count();
-      await row.locator('[data-chip-more] button').click();
-      const listed = await page.locator('[role=menu] [role^=menuitem]').count();
-      if (listed !== cut || cut === 0) failures.push(`${label}: "+N" lists ${listed} of ${cut}`);
-      await page.keyboard.press('Escape');
     }
     await ctx.close();
   }
   assert.deepEqual(failures, []);
-  console.log('ok   the warnings of a narrow pane are in sight, and "+N" holds the rest');
+  console.log('ok   all warnings of a narrow pane are in sight');
 } finally {
   await browser.close();
   await server.close();

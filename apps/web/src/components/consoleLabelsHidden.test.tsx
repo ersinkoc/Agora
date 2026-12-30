@@ -3,7 +3,7 @@ import { savePlace } from '../shell/nav';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import { runCommand } from '../keys/registry';
 import { workspaceOf } from '../layout/engine';
 import { forgetLoaded, saveWorkspace } from '../layout/store';
@@ -66,7 +66,15 @@ it.each([true, false])('copies the focused agent name when the Clipboard API is 
 });
 
 // t-4420 (R5-3): the machine and the folder are the pane's head card's ("machine · folder"); the info row keeps the branch and the tooltip.
-const crumbHeader = () => host.querySelector('[data-agent-info] [data-crumb=branch]')?.parentElement as HTMLElement;
+function branch() {
+  if (!document.querySelector('[data-agent-about]')) {
+    act(() => host.querySelector<HTMLButtonElement>('[data-pane-tools] button[aria-haspopup=menu]')!.click());
+    const item = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(el => el.textContent?.trim() === t('agent-head-about'));
+    act(() => item!.click());
+  }
+  return document.querySelector<HTMLElement>('[data-agent-about] [data-crumb=branch]')!;
+}
+const crumbHeader = () => branch().parentElement!;
 const where = () => host.querySelector('[data-pane-head] [data-pane-who-where]') as HTMLElement;
 
 it('keeps the explicit project selected through an empty fleet and lets the person clear it', () => {
@@ -104,7 +112,7 @@ describe('Console labels make hidden characters visible', () => {
 
   it('writes hidden characters in the branch crumb as escapes', () => {
     draw(agent({ branch: 'fi\ue000x' }));
-    expect(host.querySelector('[data-crumb=branch]')?.textContent).toContain('fi\\u{e000}x');
+    expect(branch()?.textContent).toContain('fi\\u{e000}x');
   });
 
   it('writes hidden characters in the terminal label as escapes', () => {
@@ -132,7 +140,7 @@ describe('Console label controls', () => {
 
   it('keeps an ordinary branch crumb', () => {
     draw(agent());
-    expect(host.querySelector('[data-crumb=branch]')?.textContent).toContain('main');
+    expect(branch()?.textContent).toContain('main');
   });
 
   it('keeps an ordinary terminal label', () => {
@@ -169,7 +177,7 @@ describe('Console label multi-edge verifier', () => {
   it('covers branch crumbs without changing pane identity', () => {
     for (const [char, escaped] of edges) {
       draw(agent({ branch: `br${char}anch` }));
-      expect(host.querySelector('[data-crumb=branch]')?.textContent).toContain(`br${escaped}anch`);
+      expect(branch()?.textContent).toContain(`br${escaped}anch`);
       expect(host.querySelector('[data-pane=p1]')?.getAttribute('data-agent')).toBe('n1/a1');
     }
   });

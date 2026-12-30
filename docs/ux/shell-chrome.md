@@ -55,7 +55,7 @@ Left to right, on a three-column grid so the search is centred on the window (as
    same commands and keys as before. Preview
    shows its key when the person gave `panel.preview` one. While a preview suggestion has arrived that the Preview pane has not shown
    (ADR-0088 Amendment B), More carries a small accent dot, its name says so, and its Preview row says **New suggestion**; the phone's
-   More list says it on its Preview row (t-10930). The agent's own pane says it in one line under its head, with **Preview**
+   More list says it on its Preview row (t-10930). The agent's own pane offers **Preview** with the port in its header or at the top of ⋯ when narrow
    (t-10944, preview.md). An agent that the window does not show and that asked to open an address (ADR-0196, not its machine's own
    loopback, which is a Preview card) lights the same dot until More is opened, and More lists it under Preview: the agent's name with
    its host as the muted hint (cut short first), the whole sentence "<agent> wants to open <host>" as the row's tooltip and name. It
@@ -258,23 +258,18 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **Tools**, at the right: **⋯** with the rest (the views, Restart and Stop are the head card's, below): History; Split right, Split down, Maximize, Take out of the tabs; Copy agent name, Mute this agent's
   sounds; Reopen closed tab (`Ctrl Shift T`), Close pane (`Ctrl W`; not in the danger colour, since its agent keeps running). Every
   icon button has its name as a tooltip.
-- **The head card** (t-4359, R4-3, the round 3 close audit's gap 3; agent-85): under the strip, a pane that shows an agent has one head
-  card, framed with a 1 px border and the medium radius, in each of its views. It first names the agent (t-4420, R5-3, the round 4
-  close audit's gap 4): its avatar, its name (with its number) over "machine · folder", and its state as a pill. A live conversation says its state once in the conversation’s status row. A head under a strip
-  narrower than 20rem leaves the pill out (the strip beside it still marks the state), and one narrower than 28rem the machine, so the folder is read
-  whole. It then holds the views as one segmented control of named buttons (Terminal or Conversation, Files,
-  Changes; a terminal agent whose machine reads its conversation file has Terminal and Conversation, ADR-0168; **Tasks** last, with how many
-  of the agent's cards are open, in the needs-you colour while one waits for the person's decision, t-15999; in a card under 28rem a dot on its icon stands for the number, which the tooltip keeps), then **Restart** and **Stop** as quiet buttons at its end (Stop in the danger colour). They have the same guards as ⋯'s
-  Restart… and Close agent… rows, which stay, and open the same confirm. The head belongs to the pane, not to the agent view, so it
-  stays while the pane shows the agent's files or changes, and Stop asks there too. On the agent's own view the info row closes the
-  same card under a line, and the agent's screen (its terminal or conversation) is framed under it the same way (t-4420; screens
-  `docs/ux/screens/pane-head-card/`). A pane shorter than 30rem gives that height back to the screen: the card and the frame meet
-  the pane's edges, and the card says the name on one line (`scripts/e2e-pane-composer.mjs` keeps two lines of a chat's log in six
-  small panes). Someone who may not close the
-  agent gets the views only. To leave room for the name, Restart and Stop use icons below 44rem and the view buttons use icons below
-  40rem; in Turkish, whose words are longer, below 50rem and 46rem. Their labels remain available to assistive technology and in tooltips. The views’ frame keeps its contents inside (t-4585).
+- **The head card** (t-16001). A pane keeps one row across Terminal, Conversation, Files, Changes and Tasks. Pressing the name
+  switches between the agent and its project. The avatar ring gives the state and a wide pane also spells it out. A terminal agent
+  can have both Terminal and Conversation (ADR-0168). Changes counts changed files and Tasks counts open cards, highlighting a decision
+  waiting for the person. At narrow widths icons replace words and dots replace counts. Tooltips and accessible names keep both.
+  **Restart** (circular arrow) and **Stop** (square) open the same confirmations as **Restart…** and **Close agent** in ⋯.
+  A narrow single pane keeps those commands in ⋯. The menu is on the tab strip when the pane has tabs.
+  A conversation offers search and history in the header or through ⋯. The context ring opens usage. **About this agent** in ⋯
+  gives the machine, project, folder, branch, model, account, sharing, parent and address when known. **System prompt** opens directly from ⋯.
+  When the agent runs without asking, asks less, is confined, has unread messages, cannot receive mail, wakes on mail or holds
+  changes too long, the labels wrap below the header. With no warnings the conversation or terminal gets the space back.
   In the window's main area (the Agents place; ADR-0024 Amendment B, S5) the head is not framed: it is the pane's own top, on the
-  pane's surface, with the agent's name a step larger (16 px); the info row under it is a line of facts with no frame round it; the
+  pane's surface, with the agent's name a step larger (16 px); the warnings wrap on the same surface; the
   chosen view is a raised thumb that slides to the view picked; a project-first head's tint is the pane's top band. The tab in front
   stands on a ground of its own (`--tab-front`; Classic, High contrast and more contrast keep the accent line on its top),
   has rounded top corners, and the lines between tabs go (the filled and pill tab styles keep theirs). A pane shorter than 30rem keeps
@@ -292,7 +287,7 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **The head card takes its project's colour.** Only in the project-first view, the whole card is a soft tint of the project's colour with a hairline of it
   (the strength of every other soft tint, `--tint`), so the project is known before its name is read, also in a narrow card that has no
   room for the name. The words, the buttons, the machine's line and the focus line keep their colours, and the card keeps its size. The
-  info row under it stays plain. The background stays plain if text would fall below 4.5:1 or an indicator below 3:1.
+  warning row under it stays plain. The background stays plain if text would fall below 4.5:1 or an indicator below 3:1.
   A project without a colour (one project alone, or a folder outside any) keeps the plain card (ADR-0113's
   amendment; screens `docs/ux/screens/pane-head-card/project-tint-{dark,light}.png`).
 - **A lone agent pane has no strip** (t-4420 slice B): a frame that holds one pane showing an agent, without tabs, draws no strip; its
@@ -318,9 +313,7 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
 - **The views switch what this pane shows**: the head's view buttons are one segmented control (`aria-pressed` on the one shown). Seeing a
   view beside the pane is Split right or Split down, which open the same agent in a new pane.
 - **What today's agent row holds goes here** (it is the second toolbar the strip replaces):
-  - the branch and the chips (model, runs inside, no-ask…) stay visible in one slim info row under the head card's names: 24 px, muted,
-    one line, cut from the end, each part a cell with a hairline to the next; the machine, the folder and the state are the head card's since t-4420 (before, the row started with
-    the state and the machine › folder crumbs);
+  - the warning labels have their own space, with the branch and descriptive labels in **About this agent**;
   - the state badge becomes the tab's state dot, with the state's word in the tab's tooltip, and the head card's pill; each fact is said
     once: no row for the agent's address (**Copy agent address** is in ⋯) and no second state row (t-4239, agent-85);
   - a tab never cuts the agent's name to a stub: its colour word stays whole and the name never shows less than 3rem (48 px; the whole

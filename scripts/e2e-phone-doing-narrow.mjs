@@ -1,4 +1,4 @@
-// t-12619 (the maintainer chose option C): keep the machine and move the activity to its own line only when needed.
+// t-12619 (the maintainer chose option C): keep the machine in the name tooltip and reserve a separate activity line during a turn.
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { startStack, root } from './browser-harness.mjs';
@@ -63,7 +63,7 @@ try {
   await page.waitForSelector('[data-phone-doing]', { timeout: 30000 });
   await page.waitForTimeout(500);
   // t-11904, t-12056: cover both sides of the old 340px boundary too. Use the actual space beside the buttons.
-  const top = page.locator('.phone__top');
+  const top = page.locator('.agent-phone-status');
   for (const lang of ['en', 'tr']) for (const theme of ['dark', 'light', 'starter-classic']) {
     await page.evaluate(([lang, theme]) => {
       localStorage.setItem('ui.language', lang);
@@ -80,27 +80,28 @@ try {
       const line = await top.evaluate(async (bar) => {
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         const activity = bar.querySelector('[data-phone-doing]');
-        const machine = bar.querySelector('[data-phone-machine]') ?? activity.previousElementSibling;
-        const column = bar.querySelector('h1').parentElement.getBoundingClientRect();
-        const a = activity.getBoundingClientRect(), m = machine.getBoundingClientRect();
-        const controls = [...bar.querySelectorAll('button')].map(b => b.getBoundingClientRect()).filter(b => b.width);
-        const inside = r => r.left >= 0 && r.right <= innerWidth + 1 && r.top >= bar.getBoundingClientRect().top && r.bottom <= bar.getBoundingClientRect().bottom + 1;
+        const header = document.querySelector('.phone__top');
+        const name = header.querySelector('h1');
+        const column = name.getBoundingClientRect();
+        const a = activity.getBoundingClientRect();
+        const controls = [...header.querySelectorAll('button')].map(b => b.getBoundingClientRect()).filter(b => b.width);
+        const inside = r => r.left >= 0 && r.right <= innerWidth + 1 && r.top >= header.getBoundingClientRect().top && r.bottom <= bar.getBoundingClientRect().bottom + 1;
         const style = getComputedStyle(activity);
         return {
-          shown: m.width > 1 && getComputedStyle(machine).position !== 'absolute' && !!machine.textContent,
+          shown: column.width > 1 && !!name.title && !!name.textContent,
           whole: activity.scrollWidth <= activity.clientWidth + 1, text: activity.textContent,
           clean: style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && style.overflow === 'hidden',
-          second: a.top >= m.bottom - 1, space: Math.round(column.width), width: Math.round(a.width),
-          fits: inside(a) && inside(m) && controls.length >= 3 && controls.every(r => inside(r) && (r.right <= column.left || r.left >= column.right))
+          second: a.top >= column.bottom - 1, space: Math.round(column.width), width: Math.round(a.width),
+          fits: inside(a) && inside(column) && controls.length >= 3 && controls.every(r => inside(r) && (r.right <= column.left || r.left >= column.right))
             && document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth,
           lang: document.documentElement.lang, theme: document.documentElement.dataset.theme, flat: document.documentElement.dataset.layout === 'flat',
         };
       });
       const label = `${lang} ${theme} ${width}`;
       check(line.lang.startsWith(lang) && line.theme === (theme === 'light' ? 'light' : 'dark') && (theme !== 'starter-classic' || line.flat), `${label}: language and theme`);
-      check(line.fits && line.shown && line.text && (line.whole || (width === 300 && line.clean)) && (width !== 600 || !line.second),
-        `${label}: machine and activity fit beside the controls ${JSON.stringify(line)}`);
-      if (shots) await top.screenshot({ path: join(shots, `phone-doing-${width}-${lang}-${theme}.png`), animations: 'disabled' });
+      check(line.fits && line.shown && line.text && (line.whole || (width === 300 && line.clean)) && line.second,
+        `${label}: name and activity fit with the controls ${JSON.stringify(line)}`);
+      if (shots) await page.screenshot({ clip: { x: 0, y: 0, width, height: 190 }, path: join(shots, `phone-doing-${width}-${lang}-${theme}.png`), animations: 'disabled' });
     }
   }
   await page.setViewportSize({ width: 480, height: 844 });

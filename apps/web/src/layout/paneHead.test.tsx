@@ -62,23 +62,33 @@ const count = (text: string) => { const shown = host.cloneNode(true) as HTMLElem
 
 describe('an agent pane\'s head (t-4239)', () => {
   // t-4420 (R5-3): the state, the machine and the project moved up into the pane's head card; the info line keeps the rest.
-  it('is one info line under the head card, which says the state, and each fact once', () => {
+  it('keeps the count and state in the head and opens usage and agent details', () => {
     draw();
     const info = host.querySelector<HTMLElement>('[data-agent-info]');
     expect(info).not.toBeNull();
     expect(info?.querySelector('[data-agent-state]')).toBeNull();
     expect(host.querySelector('[data-pane-head] [data-pane-who-state]')?.textContent?.trim()).toBe(t('state-idle'));
-    expect(count(t('changes-files', { count: 1 }))).toBe(1);
+    expect(host.querySelector('[data-pane-view=changes] [data-pane-view-count]')?.textContent).toBe('1');
     expect(count(t('state-idle'))).toBe(1);
     expect(host.querySelector('[data-agent-address]')).toBeNull();
-    expect(info?.textContent).toContain(t('helper-started-by', { name: 'claude · mint' }));
-    expect(info?.textContent).toContain(t('agent-tokens', { count: shortCount(12_000) }));
+    act(() => host.querySelector<HTMLButtonElement>('[data-head-usage]')!.click());
+    expect(document.querySelector('[data-conversation-line]')?.textContent).toContain(t('agent-tokens', { count: shortCount(12_000) }));
+  });
+
+  it('opens the parent and location from the pane menu', () => {
+    draw();
+    act(() => host.querySelector<HTMLButtonElement>('[data-pane-tools] button[aria-haspopup=menu]')!.click());
+    const item = [...document.querySelectorAll<HTMLElement>('[role=menuitem]')].find(el => el.textContent?.trim() === t('agent-head-about'));
+    act(() => item!.click());
+    const about = document.querySelector('[data-agent-about]');
+    expect(about?.textContent).toContain(t('helper-started-by', { name: 'claude · mint' }));
+    expect(about?.textContent).toContain(a.workspace);
   });
 
   it.each(['agent', 'conversation'])('shows a live conversation’s state once in the %s panel', (panel) => {
     draw({ ...a, terminal: false }, panel);
-    expect(host.querySelector('[data-pane-head] [data-pane-who-state]')).toBeNull();
-    expect(host.querySelector('[data-chat-header] [data-state-pill]')?.textContent?.trim()).toBe(t('state-idle'));
+    expect(host.querySelector('[data-pane-head] [data-pane-who-state]')?.textContent?.trim()).toBe(t('state-idle'));
+    expect(host.querySelector('[data-chat-header]')).toBeNull();
     expect(count(t('state-idle'))).toBe(1);
   });
 

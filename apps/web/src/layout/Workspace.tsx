@@ -1,3 +1,8 @@
+import { AboutAgent, aboutItem, ChatSlot, HeadFrame, HeaderWarnings } from '../components/AgentHeader';
+import { PreviewNotice, previewItems } from '../components/PreviewNotice';
+import { PromptInfo } from '../components/PromptInfo';
+import { historyAsk, searchAsk } from '../net/historyAsk';
+import { AgentMenuArea } from '../components/agentMenu';
 import { openTasks } from '../net/agentTasks';
 import { useDecides } from '../components/taskDecides';
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
@@ -126,6 +131,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const closeAgent = actions.closeAgent;
   // t-4126: Restart… stops the agent through the same confirm and then opens the start window, so it needs both.
   const restart = useContext(RestartAgentContext);
+  const [detail, setDetail] = useState<{ id: string; kind: 'about' | 'prompt' }>();
   const decides = useDecides();
   const lastReply = actions.lastReply;
   const soundsOn = useSoundPrefs().on && canPlaySounds();
@@ -202,7 +208,14 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const paneItems = (p: Pane, f: Frame): MenuItem[] => {
     const a = agentFor(p);
     return [
-    // t-3977 (the pane strip): what left the agent's own row (History) leads, then the layout, then the agent's own items.
+    ...(a && !a.closed ? previewItems(a.id, state.previews, actions.previews, actions.showPreview, id => state.machines.find(m => m.id === id)?.name ?? id) : []),
+    ...(a ? [aboutItem(() => setDetail({ id: a.id, kind: 'about' }))] : []),
+    ...(a && a.terminal !== false && a.machineId && restart?.prompts?.available(a.machineId) ? [{ label: t('shared-prompt'), run: () => setDetail({ id: a.id, kind: 'prompt' }) }] : []),
+    ...(a && chatShown(p, a) ? [
+      { label: t('chat-find-open'), icon: 'search' as const, run: () => searchAsk.ask('pane:' + p.id) },
+      { label: t('agent-head-history'), icon: 'history' as const, run: () => historyAsk.ask('pane:' + p.id) },
+    ] : []),
+    // t-3977 (the pane strip): repository history, then the layout, then the agent's own items.
     ...(a && !a.closed ? [{ label: t('console-history'), icon: 'history' as const, disabled: !sources.loadHistory || a.git === false, why: t('menu-why-no-history'), run: () => actions.history(a.id) }] : []),
     { label: t('layout-show'), icon: 'layout', divider: !!a && !a.closed, items: showItems(p) },
     { label: t('layout-split-right'), icon: 'splitRight', command: 'layout.split-right', divider: true, disabled: narrow, why: t('menu-why-narrow'), run: () => dispatch({ type: 'split', pane: p.id, direction: 'row' }) },
@@ -225,7 +238,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     { label: t('layout-close-pane'), icon: 'close', command: 'layout.close-pane', run: () => closePane(p.id, true) },
     // Ending the agent is the one danger here, last (closing the pane keeps it running); its confirm is the pane's (CloseConfirm).
     // t-4126: Restart… (it opens the confirm, then the start window) sits just above it.
-    ...(a && closeAgent && restart && restartPlan(a) ? [{ label: t('agent-restart'), icon: 'play' as const, divider: true, run: () => closeAsk.ask(a.id, 'pane', true) }] : []),
+    ...(a && closeAgent && restart && restartPlan(a) ? [{ label: t('agent-restart'), icon: 'refresh' as const, divider: true, run: () => closeAsk.ask(a.id, 'pane', true) }] : []),
     ...(a && closeAgent && !a.closed ? [{ label: t('close-agent'), icon: 'close' as const, danger: true, divider: !(restart && restartPlan(a)), run: () => closeAsk.ask(a.id, 'pane') }] : []),
     ];
   };
@@ -285,7 +298,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       // ADR-0186: Conversation falls back to retained terminal history.
       ...(a.terminal !== false && panels.get('conversation') ? [{ panel: 'conversation', label: t('chat-log'), icon: 'chat' as const }] : []),
       ...(has('files') ? [{ panel: 'files', label: t('console-files'), icon: 'files' as const }] : []),
-      ...(has('changes') ? [{ panel: 'changes', label: t('ide-tab-changes'), icon: 'diff' as const }] : []),
+      ...(has('changes') ? [{ panel: 'changes', label: t('ide-tab-changes'), icon: 'diff' as const, count: a.filesChanged }] : []),
       // t-15999: the agent's cards from the board, with how many are open.
       ...(panels.get('agent-tasks') ? [{ panel: 'agent-tasks', label: t('agent-tasks'), icon: 'board' as const, ...openTasks(state.boards, a.id, decides) }] : []),
     ];
@@ -302,6 +315,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // lower edge and the focus or needs-you ring on its top. Tabs keep their strip.
   const hasHead = (p: Pane) => !!agentFor(p) && panels.get(p.panel)?.binds === 'agent';
   const folds = (f: Frame) => !f.tabs && f.panes.length === 1 && hasHead(f.panes[0] as Pane);
+  const chatShown = (p: Pane, a: AgentTileModel) => !a.closed && (a.terminal === false ? p.panel === 'agent' || p.panel === 'conversation' : p.panel === 'conversation' && !!actions.transcript?.(a));
   const paneHead = (p: Pane, f?: Frame) => {
     const a = agentFor(p);
     if (!a || !hasHead(p)) return null;
@@ -312,8 +326,6 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const canStop = !!bound && !!closeAgent && !a.closed;
     // t-10753: an agent whose machine is away says so in its head, while this window is connected.
     const shown = shownState(a, state.link === 'live' ? state.machines.find((m) => m.id === a.machineId) : undefined);
-    // A conversation's composer says the agent's state once, in its session bar; so does a terminal agent's Chat view (ADR-0168).
-    const conversationShowsState = !a.closed && (a.terminal === false ? p.panel === 'agent' || p.panel === 'conversation' : p.panel === 'conversation' && !!actions.transcript?.(a));
     const failed = endedWithError(a);
     const byProject = headShows === 'project';
     const project = visibleText(folderNameOf(a) || a.name);
@@ -324,7 +336,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     const machineMark = (side?: boolean) => frame && <span className={`pane-head__machine-mark${side ? ' pane-head__machine-mark--side' : ''}`} data-machine-colour={frame}
       title={t('pane-machine-colour', { machine: a.machine })} style={{ background: machineColourVar(frame) }} />;
     const headTitle = [project, visibleText(a.name), visibleText(a.machine), shown.word ?? stateWord].filter(Boolean).join(' · ');
-    const agentName = <><bdi className="truncate" data-pane-who-name="">{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <NoAskBadge agent={a} bare />}{folded && <FinishedMark agentId={a.id} compact />}</>;
+    const agentName = <><bdi className="truncate" data-pane-who-name="" title={headTitle}>{visibleText(a.name)}</bdi><AgentNumber label={numbers.get(a.id)} fit /><RoleBadge {...roles.get(a.id)} compact={folded} />{folded && <FinishedMark agentId={a.id} compact />}</>;
     return (
       <div className={`pane-head${folded ? ` pane-head--bar ${barRing(p)}` : ''}`} data-pane-head="" data-view={p.panel} data-bar-folded={folded ? '' : undefined}
         data-project-tint={colour} style={colour && ({ '--project': swatchColour(colour), '--project-strength': isCustom(colour) ? customVar(colour, 'pane') : `var(--project-${colour}-tint, var(--tint))` } as CSSProperties)}>
@@ -337,30 +349,33 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           <button type="button" className="pane-head__turn" data-head-turn="" aria-pressed={byProject} aria-label={t('pane-head-turn')} onMouseDown={(e) => e.preventDefault()}>
             <StateAvatar agent={a} size={byProject ? 'm' : 's'} />
           </button>
+          <span className="sr-only">{stateWord}</span>
           {machineMark(true)}
           {byProject ? <>
             <span className="pane-head__names">
               <span className="pane-head__project"><ProjectFolder colour={colour} className="size-5" /><bdi className="truncate" data-pane-who-folder="">{project}</bdi></span>
               <span className="pane-head__where" data-pane-who-where=""><span className="pane-head__agent">{agentName}</span>
                 {a.machine && <span className="pane-head__machine" data-pane-who-machine="">{machineMark()}{visibleText(a.machine)}</span>}
-                {!conversationShowsState && <span className="pane-head__word-state" data-pane-who-state="">{stateWord}</span>}</span>
+                <span className="pane-head__word-state" data-pane-who-state="" aria-hidden>{stateWord}</span></span>
             </span>
-            {folded && !conversationShowsState && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={failed} /></span>}
+            {folded && <span className="pane-head__mark" aria-hidden><StatusMark state={shown.state} label={shown.word} failed={failed} /></span>}
           </> : <>
             <span className="pane-head__names">
               <span className="pane-head__name">{agentName}</span>
               <span className="pane-head__where" data-pane-who-where="">{a.machine && <span className="pane-head__machine" data-pane-who-machine="">{machineMark()}{visibleText(a.machine)}</span>}<span className="pane-head__folder" data-pane-who-folder="">{visibleText(a.project || a.workspace)}</span></span>
             </span>
-            {!conversationShowsState && <span className="pane-head__state" data-pane-who-state=""><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>}
-            {folded && !conversationShowsState && <span className="pane-head__mark"><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
+            <span className="pane-head__state" data-pane-who-state="" aria-hidden><StatusPill state={shown.state} label={shown.short} failed={endedWithError(a)} /></span>
+            {folded && <span className="pane-head__mark" aria-hidden><StatusMark state={shown.state} label={shown.word} failed={endedWithError(a)} /></span>}
           </>}
         </span>
         <span className="flex-1" />
         {views.length > 1 && <PaneViews views={views} panel={p.panel} onPick={(panel) => dispatch({ type: 'bind', pane: p.id, panel, bind: { agent: bound as string } })} />}
-        {/* Its plan limits: a button here, so the row of facts under the head is drawn only when it has a fact (t-15766). */}
-        {['agent', 'terminal', 'conversation'].includes(p.panel) && <AgentQuotaButton agent={a} className="pane-head__btn pane-head__limits" />}
+        {!a.closed && <PreviewNotice compact agentId={a.id} state={state.previews} actions={actions.previews} onPreview={actions.showPreview}
+          machineName={node => state.machines.find(m => m.id === node)?.name ?? node} />}
+        {['agent', 'terminal', 'conversation'].includes(p.panel) && <AgentQuotaButton agent={a} stale={state.link !== 'live' || state.machines.some(m => m.id === a.machineId && !m.online)} cpuCount={state.machines.find(m => m.id === a.machineId)?.machine?.cpuCount ?? 0} className="pane-head__btn pane-head__limits" />}
+        <ChatSlot />
         {canRestart && <button type="button" className="pane-head__btn" data-pane-restart="" title={t('agent-restart')} onClick={(event) => { event.currentTarget.focus(); closeAsk.ask(a.id, 'pane', true); }}>
-          <Icon name="play" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
+          <Icon name="refresh" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
         {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={(event) => { event.currentTarget.focus(); closeAsk.ask(a.id, 'pane'); }}>
           <Icon name="single" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-stop')}</span></button>}
         {folded && f && followOf(p) && <span className="ide-chip flex-none">{t(`layout-follows-${followOf(p)}`)}</span>}
@@ -379,7 +394,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // and Stop are the head card's (t-4359).
   const barTools = (p: Pane, f: Frame) => {
     return (
-      <div className="flex flex-none items-center gap-0.5 px-1">
+      <div className="flex flex-none items-center gap-0.5 px-1" data-pane-menu="">
         {ws.zoom && <button type="button" className="ide-iconbtn" aria-pressed onClick={() => dispatch({ type: 'restore' })} aria-label={t('layout-restore')} title={t('layout-restore')}><Icon name="restore" /></button>}
         <Menu label={t('layout-pane-menu', { name: label(p) })} items={() => paneItems(p, f)}><Icon name="more" /></Menu>
       </div>
@@ -675,8 +690,13 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
       <div key={p.id} id={`pane-${p.id}`} tabIndex={-1} style={folds(f) ? box(f.rect) : bodyBox(f.rect)} className="pane-body flex min-h-0 min-w-0 flex-col bg-surface-0 outline-none"
         {...(f.tabs ? { role: 'tabpanel', 'aria-labelledby': `tab-${p.id}` } : { role: 'region', 'aria-label': t('layout-pane', { name }) })}
         data-pane={p.id} data-agent={a?.id} onPointerDownCapture={() => dispatch({ type: 'focus', pane: p.id })} onFocusCapture={() => dispatch({ type: 'focus', pane: p.id })}>
-        {paneHead(p, f)}
-        {content(p)}
+        <HeadFrame scope={'pane:' + p.id}>
+          {paneHead(p, f)}
+          {a && hasHead(p) && <AgentMenuArea agent={a} where="pane" className="agent-notices">
+            <HeaderWarnings restart={state.approvals.some(x => x.agentId === a.id) ? actions.answers?.restart : undefined} agent={a} now={state.now} onMail={actions.showMessages ? () => actions.showMessages?.(a.id) : undefined} />
+          </AgentMenuArea>}
+          {content(p)}
+        </HeadFrame>
         {/* t-4403 (the maintainer): who may type into the agent stays in sight, never in ⋯, but at the pane's bottom, under the terminal
             where the person types, and only a grant for this agent; one for its whole project or machine is the status bar's, once. */}
         {(() => { const c = a ? typingGrantChipFor(a) : undefined; return c ? <div className="pane-typing" data-pane-typing=""><TypingGrantChip {...c} agentOnly /></div> : null; })()}
@@ -691,6 +711,9 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
 
   return (
     <div ref={host} className={`relative min-h-0 flex-1 overflow-hidden${dragging ? ' cursor-grabbing [&_*]:cursor-grabbing!' : ''}`} data-layout-root data-tiled>
+      {detail && byId.has(detail.id) && (detail.kind === 'about'
+        ? <AboutAgent agent={byId.get(detail.id)!} close={() => setDetail(undefined)} />
+        : <PromptInfo agent={byId.get(detail.id)!} requested onDismiss={() => setDetail(undefined)} />)}
       {frames.map(bar)}
       {bodies}
       {dividers.map((d) => <DividerLine key={`div:${d.path.join('.')}:${d.index}`} d={d} host={host} dispatch={dispatch} />)}
@@ -779,9 +802,9 @@ function PaneViews({ views, panel, onPick }: { views: PaneView[]; panel: string;
   useSelectionSlide(box, ".pane-head__btn[aria-pressed='true']", panel, 'pane-views__ghost');
   return (
     <span ref={box} role="group" aria-label={t('pane-views')} className="pane-views" data-pane-views="">
-      {views.map((v) => <button key={v.panel} type="button" className="pane-head__btn" data-pane-view={v.panel} aria-pressed={panel === v.panel} title={v.count ? t('agent-tasks-open', { count: v.count }) : v.label}
+      {views.map((v) => <button key={v.panel} type="button" className="pane-head__btn" data-pane-view={v.panel} aria-pressed={panel === v.panel} title={v.count ? v.panel === 'changes' ? v.label + ' · ' + t('changes-files', { count: v.count }) : t('agent-tasks-open', { count: v.count }) : v.label}
         onClick={() => onPick(v.panel)}><Icon name={v.icon} className="size-3.5 flex-none" /><span className="pane-head__word">{v.label}</span>
-        {!!v.count && <><span aria-hidden className={`pane-head__count${v.needs ? ' pane-head__count--needs' : ''}`} data-pane-view-count="">{v.count}</span><span className="sr-only">{t('agent-tasks-open-count', { count: v.count })}</span></>}</button>)}
+        {!!v.count && <><span aria-hidden className={`pane-head__count${v.needs ? ' pane-head__count--needs' : ''}`} data-pane-view-count="">{v.count}</span><span className="sr-only">{t(v.panel === 'changes' ? 'changes-files' : 'agent-tasks-open-count', { count: v.count })}</span></>}</button>)}
     </span>
   );
 }

@@ -50,7 +50,7 @@ describe('the phone says what a working agent is doing (ADR-0161)', () => {
 
   it('reserves the activity slot between updates during a turn, never for idle or ended agents', () => {
     const { activity: _, ...gap } = working;
-    const slot = () => host.querySelector('.phone__top .phone-activity');
+    const slot = () => host.querySelector('.agent-phone-status .phone-activity');
     page(gap);
     expect(slot()?.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
     expect(doing()).toEqual([]);

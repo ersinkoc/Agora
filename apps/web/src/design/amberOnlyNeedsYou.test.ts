@@ -29,6 +29,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'design/parts/kit.css': { uses: 23, why: 'the answer button, the high capacity meter (Amendment E), the kit tone, the state mark, a list group\'s count of what needs you (ListGroup, ADR-0024 Amendment C), the avatar dot, and the theme floor that keeps "needs you" out of a theme\'s state display (ADR-0113)' },
   'design/parts/machines.css': { uses: 1, why: 'a disk running low (ADR-0136)' },
   'shell/MachinesList.tsx': { uses: 1, why: 'the existing low-disk warning in the All list, using the same ADR-0136 threshold' },
+  'design/parts/agentHeader.css': { uses: 1, why: 'the context meter and its percentage at the quota warning threshold' },
   'design/parts/panes.css': { uses: 7, why: 'the rail alert badge, the terminal bell and the count on an agent\'s Tasks view while a report waits for the person (t-15999)' },
   'components/BoardCard.tsx': { uses: 1, why: 'a card whose agent waits on the person: its frame and its Review button (t-16326)' },
   'design/parts/board.css': { uses: 1, why: 'the frame of a card whose agent waits on the person (t-16326)' },

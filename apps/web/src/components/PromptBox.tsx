@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { ChatHead } from './AgentHeader';
 import { NoticeWords } from './NoticeWords';
 import { PhoneNoticeSpace } from './phoneNoticeContext';
 import { registerClipboardTarget } from '../net/clipboardTarget';
@@ -260,13 +262,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const goAfter = useRef<(() => void) | undefined>(undefined);
   const [finding, setFinding] = useState<string>();
   const findButton = useRef<HTMLButtonElement>(null);
-  // With no bar (the phone), the agent's ⋯ menu asks for the search.
+  // A pane addresses its own conversation, even with the same agent in two panes.
+  const header = useContext(ChatHead);
   const searchAsked = useSyncExternalStore(searchAsk.subscribe, searchAsk.get, searchAsk.get);
   useEffect(() => {
-    if (bar || searchAsked !== agent.id) return;
+    if (!searchAsked || searchAsked !== (bar ? header?.scope : agent.id)) return;
     searchAsk.done();
     setFinding(agent.id);
-  }, [bar, searchAsked, agent.id]);
+  }, [bar, searchAsked, agent.id, header?.scope]);
   // #1060: what the scroll handler and the size observer need without waiting for a render: whether the log follows, its sizes when last
   // seen, and whether the log itself was just resized (the scroll event of an offset the resize clamped can come a frame later, with the
   // sizes already back).
@@ -984,21 +987,27 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
 
   const olderNow = held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && !machineAway ? { state: past, load: loadOlder } : undefined;
 
+  const tools = (
+        <div className="ms-auto flex items-center gap-1.5">
+          {header === undefined && usage && <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />}
+          {mine.length > 1 && !railRoom && <button type="button" className="ide-iconbtn pointer-coarse:size-11" onClick={() => setListing(agent.id)} aria-label={t('chat-questions')} title={t('chat-questions')} data-question-list-open><Icon name="person" className="size-4" /></button>}
+          {lines.length > 0 && <button ref={findButton} type="button" className="ide-iconbtn pointer-coarse:size-11" aria-expanded={finding === agent.id} onClick={() => setFinding((f) => f === agent.id ? undefined : agent.id)} aria-label={t('chat-find-open')} title={t('chat-find-open')} data-chat-search-open><Icon name="search" className="size-4" /></button>}
+          <ConversationHistory agentId={header?.scope} fallbackFocus={header ? () => log.current : undefined} key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} empty={empty} />
+        </div>
+  );
   return (
     <div ref={pane} data-chat-pane="" className="flex h-full min-h-0 flex-col bg-surface-0">
       {/* Keyed by the agent: another agent on screen gets a fresh bar, so nothing left open carries over; usage updates keep it. */}
-      {bar ? <div className="@container flex flex-none flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-1.5" data-chat-header>
+      {bar ? header !== undefined ? header.slot && createPortal(tools, header.slot) : <div className="@container flex flex-none flex-wrap items-center gap-2 border-b border-line bg-surface-1 px-3 py-1.5" data-chat-header>
         <div className="min-w-0 flex-auto">
         <SessionBar key={agent.id} part="status" agentKey={agent.id} session={agent.session ?? NO_SESSION} startedMs={stale || machineAway ? undefined : agent.startedMs} disabled={agent.closed} state={agent.closed ? undefined : away.state} stateWord={away.short} tokens={agent.tokens} />
         </div>
-        <div className="ms-auto flex items-center gap-1.5">
-          {usage && <AgentQuotaButton agent={agent} summary className="ide-chip h-7 gap-2 hover:border-accent pointer-coarse:min-h-11" />}
-          {mine.length > 1 && !railRoom && <button type="button" className="ide-iconbtn pointer-coarse:size-11" onClick={() => setListing(agent.id)} aria-label={t('chat-questions')} title={t('chat-questions')} data-question-list-open><Icon name="person" className="size-4" /></button>}
-          {lines.length > 0 && <button ref={findButton} type="button" className="ide-iconbtn pointer-coarse:size-11" aria-expanded={finding === agent.id} onClick={() => setFinding((f) => f === agent.id ? undefined : agent.id)} aria-label={t('chat-find-open')} title={t('chat-find-open')} data-chat-search-open><Icon name="search" className="size-4" /></button>}
-          <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} empty={empty} />
-        </div>
+        {tools}
       </div> : <ConversationHistory key={agent.id} items={all} name={agent.name} older={stale ? undefined : source?.older} agentId={agent.id} trigger={false} empty={empty} />}
-      {finding === agent.id && <ChatSearch key={agent.id} items={all} log={log} reveal={revealLine} onClose={() => { setFinding(undefined); (findButton.current ?? log.current)?.focus(); }}
+      {finding === agent.id && <ChatSearch key={agent.id} items={all} log={log} reveal={revealLine} onClose={() => { setFinding(undefined);
+        const button = findButton.current;
+        button?.focus();
+        if (!button || document.activeElement !== button) log.current?.focus(); }}
         older={olderNow} />}
       {listing === agent.id && <QuestionList items={all} list={mine} reveal={revealLine} older={olderNow} onClose={() => setListing(undefined)} />}
       <div className="relative flex min-h-0 flex-1 flex-col">

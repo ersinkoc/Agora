@@ -94,14 +94,19 @@ function identity() {
       folded: card || !bar.querySelector('[data-pane-views]'),
     });
   }
-  // t-4420: the machine and the folder are the head card's; the info row under it keeps the branch.
+  // t-4420: the primary name stays in the head, other location details open in About.
   const heads = [...document.querySelectorAll('.agent-body')].map((b) => {
     const head = b.closest('[data-pane]')?.querySelector('[data-pane-head]');
-    const folder = head?.querySelector('[data-pane-who-folder]');
+    const name = head?.querySelector('[data-head-view=project] [data-pane-who-folder], [data-head-view=agent] [data-pane-who-name]');
+    const grip = name?.closest('[data-pane-label]');
+    // The existing folded bar goes avatar-only below 22rem. A 1px screen-reader label there is not a clipped word.
+    const tipOnly = !!grip && hidden(name.closest('.pane-head__names'));
+    const avatar = grip?.querySelector('.kit-avatar');
     const shown = (c) => !!c && getComputedStyle(c).display !== 'none';
     return { width: Math.round(b.getBoundingClientRect().width),
       crumbs: [...b.querySelectorAll('[data-crumb]'), head?.querySelector('[data-pane-who-machine]')].filter(shown).length,
-      folder: shown(folder) ? Math.round(folder.getBoundingClientRect().width) : 0 };
+      tipOnly, namedAvatar: !!avatar && visible(avatar, head.getBoundingClientRect()) && !!name.textContent && grip.title.includes(name.textContent),
+      nameWidth: shown(name) ? Math.round(name.getBoundingClientRect().width) : 0 };
   });
   // t-4359: a narrow pane's head card keeps its buttons whole (the words squeezed out of sight, still their names), never cut or over.
   // t-4585: and the views' frame holds its buttons (`spill`, px past it): squeezed with the name, Changes stood on its edge, and under
@@ -203,7 +208,7 @@ for (const scheme of ['dark', 'light']) {
     const named = (b) => b.avatar && (b.shown >= 48 || (b.hiddenName && b.tip.includes(b.name)));
     for (const b of bars) check(named(b) && b.folded, `${scheme} ${setup}: a ${b.width} px pane bar keeps the avatar and ${b.hiddenName ? 'the name as its tooltip' : `${b.shown} px of "${b.name}"`}, its views in the head card`, JSON.stringify(b));
     for (const c of cards) check(!c.over && c.spill <= 0 && c.grip <= 0 && c.buttons.every(([, w]) => w >= 20), `${scheme} ${setup}: a ${c.width} px pane head keeps its buttons whole, inside their frame`, JSON.stringify(c));
-    for (const h of heads) check(h.crumbs === 0 && h.folder >= 24, `${scheme} ${setup}: a ${h.width} px agent header shows its folder (${h.folder} px), not single letters`, JSON.stringify(h));
+    for (const h of heads) check(h.crumbs === 0 && (h.tipOnly ? h.namedAvatar : h.nameWidth >= 48), `${scheme} ${setup}: a ${h.width} px header keeps the name ${h.tipOnly ? 'on its avatar' : 'in view'}`, JSON.stringify(h));
     const r = await page.evaluate(inspect, '.tab-strip [role=tab]');
     check(r.problems.length === 0, `${scheme} ${setup}: narrow tabs have no bar on one side`, r.problems.join('\n  '));
     // t-15766: at every width an agent's pane has its plan limits once: in the head, or in the row under it where the head has no room.

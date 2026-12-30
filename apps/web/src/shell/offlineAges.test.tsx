@@ -1,3 +1,4 @@
+import { QuotaProvider } from '../components/Quota';
 // @vitest-environment jsdom
 // t-5483 (t-5390's offline shots): while the window's link is not live, nobody knows an agent's state now; the agents keep running on
 // their machines. So no age says "for how long" as if it were live: the Agents list row says its state alone ("Idle", not "Idle · 7
@@ -6,7 +7,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setLanguage, t } from '../i18n';
+import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { forgetLoaded } from '../layout/store';
 import { demoSource } from '../terminal/source';
@@ -41,17 +42,19 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const draw = (link: 'live' | 'offline' | 'connecting', agents: AgentTileModel[]) => act(() => root.render(<Console agents={agents} machines={[]} approvals={[]}
-  messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} />));
+const draw = (link: 'live' | 'offline' | 'connecting', agents: AgentTileModel[]) => act(() => root.render(<QuotaProvider obs={[]} machines={new Map()} fixedNow={NOW}><Console agents={agents} machines={[]} approvals={[]}
+  messages={[]} terminalFor={() => demoSource('x')} onOpen={() => {}} link={link} /></QuotaProvider>));
 const words = () => host.querySelector<HTMLElement>('aside.shell-side [data-agent-state-words]')?.textContent;
-const runningTime = () => host.querySelector(`main [title="${t('session-elapsed-hint')}"]`);
+const runningTime = () => document.querySelector('[data-conversation-line]');
+const openUsage = () => act(() => host.querySelector<HTMLButtonElement>('main [data-head-usage]')!.click());
 
 describe('ages while the link is not live (t-5483)', () => {
-  it('the Agents list row says its state alone, and the pane header has no running time; back live both return', () => {
+  it('the Agents list row says its state alone, and usage has no running time; back live both return', () => {
     const a = [agent('n1/a')];
     draw('live', a);
+    openUsage();
     expect(words()).toBe('Idle · 7 sec');
-    expect(runningTime()).not.toBeNull();
+    expect(runningTime()?.textContent).toContain('4 min');
     draw('offline', a);
     expect(words()).toBe('Idle');
     expect(runningTime()).toBeNull();
@@ -64,18 +67,21 @@ describe('ages while the link is not live (t-5483)', () => {
     vi.setSystemTime(NOW + 60_000);
     draw('live', a);
     expect(words()).toBe('Idle · 1 min');
-    expect(runningTime()).not.toBeNull();
+    expect(runningTime()?.textContent).toContain('4 min');
   });
 
   it('a chat agent\'s state pill drops its "· N min" while not live', () => {
     const a = [agent('n1/c', { terminal: false, state: 'working', startedMs: NOW - 3 * 60_000 })];
-    const pill = () => host.querySelector<HTMLElement>('main [data-state-pill]')?.textContent;
+    const pill = () => host.querySelector<HTMLElement>('main [data-pane-who-state]')?.textContent;
     draw('live', a);
-    expect(pill()).toBe('Working · 3 min');
+    openUsage();
+    expect(pill()).toBe('Working');
+    expect(runningTime()?.textContent).toContain('3 min');
     draw('offline', a);
     expect(pill()).toBe('Working');
+    expect(runningTime()).toBeNull();
     draw('live', a);
-    expect(pill()).toBe('Working · 3 min');
+    expect(runningTime()?.textContent).toContain('3 min');
   });
 });
 

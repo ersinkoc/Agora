@@ -121,10 +121,10 @@ describe("a pane's head card, project first", () => {
     expect(text('a', 'state')).toBe(t('fleet-failed'));
   });
 
-  it("leaves the state's word to a conversation that says it", () => {
+  it("says the state above a conversation", () => {
     setHeadView('project');
     draw([agent('a', { terminal: false })]);
-    expect(who('a').querySelector('[data-pane-who-state]')).toBeNull();
+    expect(who('a').querySelector('[data-pane-who-state]')).not.toBeNull();
     expect(who('a').querySelector('.state-ring')).not.toBeNull();
   });
 
@@ -133,9 +133,9 @@ describe("a pane's head card, project first", () => {
     draw([agent('a')]);
     expect(who('a').querySelector('.pane-head__mark')).not.toBeNull();
     expect(who('a').querySelector('.state-ring')).not.toBeNull();
-    // A conversation says the state itself, so its card has no mark of its own.
+    // The compact mark stays when switching to a conversation.
     draw([agent('a', { terminal: false })]);
-    expect(who('a').querySelector('.pane-head__mark')).toBeNull();
+    expect(who('a').querySelector('.pane-head__mark')).not.toBeNull();
   });
 
   it('is turned from the keyboard by the mark, which keeps the focus', () => {

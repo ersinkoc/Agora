@@ -6706,3 +6706,6 @@ part-unavailable = İşler yüklenemedi
 
 # Personal agent appearance, kept in this browser.
 agent-look-choose = Karakter seç…
+
+agent-head-about = Bu ajan hakkında
+agent-head-history = Konuşma geçmişi

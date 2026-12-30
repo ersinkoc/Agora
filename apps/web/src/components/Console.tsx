@@ -1,3 +1,4 @@
+import { headerFacts } from './AgentHeader';
 import { useFlowEndCount } from './FlowEndCard';
 import { SidebarNeeds } from '../office/sidebarNeeds';
 import { useResume } from './useResume';
@@ -418,7 +419,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // T44 (`useAnswerGuard`, as Home's queue): one guard for every card above a terminal or a composer in this window's panes. Its layout is
   // every request with what its card shows and where the panes are, so a card that comes, goes or changes in any pane, or a pane that moves,
   // restarts the dwell everywhere; a request is answered once, whichever pane (or other surface: the window's holds) it was answered in.
-  const banners = useAnswerGuard(approvals.map((x) => x.id), (status) => JSON.stringify([arrangement, approvals.map((x) => { const a = fleet.find((f) => f.id === x.agentId); return [requestShown(x, a), a ? asksUnderHeader(a) : null, status(x.id)]; })]), link !== 'live');
+  const banners = useAnswerGuard(approvals.map((x) => x.id), (status) => JSON.stringify([arrangement, approvals.map((x) => { const a = fleet.find((f) => f.id === x.agentId); return [requestShown(x, a), headerFacts(a), a ? asksUnderHeader(a) : null, status(x.id)]; })]), link !== 'live');
   // The command paths the app installs for the whole window (closing an agent, an agent's settings, giving a task): the panes' panels
   // get them through their actions.
   const closeAgent = useContext(CloseAgentContext);
