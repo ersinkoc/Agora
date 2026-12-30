@@ -725,7 +725,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the row `phone.machine-fleet.narrow-reload` (390 px, dark) had no `load` event within 30 s. Afterwards, 20 turns each with the same program:
   round 60's window 240 of 240 reloads, the longest 52 ms; round 59's 240 of 240, but two reloads of the same page (320 px, light) took 10,065 and
   10,050 ms, with no request left open and nothing in the hub's log but a replay checkpoint. The cause is not known, and the whole walk had
-  written down no requests. Next: record them on every run of the row, and find what waits ten seconds.
+  written down no requests. On 2026-12-30 the round 63 window with t-17357 and round 62a's hub passed all 526 rows. Eleven reloads took
+  22–54 ms. Jobs at 390 px in light mode took 10,029 ms. WebKit reported the document request for `GET /` at 2 ms, the response at 10,006 ms,
+  the document complete at 10,012 ms and `load` at 10,029 ms. The 10,004 ms gap precedes the response. Compare the hub's accept, request read
+  and response write times with WebKit and a parallel curl request to the same test hub.
 - **The walk's row `phone.tap.column` guesses a wide phone** (agent-38, WebKit, 2026-12-29). It turns the phone to 844 × 390 and folds out a
   board column (`[data-lane-unfold]`). At 640 × 320 the board shows tabs instead (up to 699 px), so the row times out there; the tab itself
   answers a tap. Only a walk at a size of one's own meets it: pick the column by its tab when there is no fold.
