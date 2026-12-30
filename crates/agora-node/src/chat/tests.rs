@@ -1617,6 +1617,55 @@ mod board_tests {
         assert_eq!(again.count(), 1);
     }
 
+    /// t-17901: an agent the start could not take up (its process was not found again after an update) is closed by what its prompts' file
+    /// says, as a take-up is: a prompt that was sent is not called dropped, one whose send had begun is unsure (adapter-protocol
+    /// `adapter.prompt_unsure`), and only one that still waited is dropped.
+    #[test]
+    fn an_agent_not_taken_up_keeps_what_its_prompts_file_says_went() {
+        let (_dir, s) = store("close-kept");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        old.push_user(&a, "hello".into(), 1);
+        let [going, sent, waits] = ["going", "sent", "waits"].map(|t| queue_kept(&old, &a, t));
+        save(&old);
+        let kept = old.kept().unwrap();
+        kept.going(&a, going).unwrap();
+        assert!(kept.take_out(&a, &[sent], true));
+        let new = ChatBoard::saving(Arc::clone(&s));
+        assert!(new.close_waiting(&a, 10));
+        let entry = |id: u64| new.snapshot(&a).into_iter().find(|e| e.entry_id == id);
+        assert!(entry(sent).is_some_and(|e| !e.queued), "it went");
+        assert!(entry(going).is_some_and(|e| !e.queued), "it may have gone");
+        assert!(entry(waits).is_none(), "it waited: dropped");
+        let said = codes(&new, &a);
+        assert!(
+            said.contains(&(QUEUE_DROPPED.to_string(), waits.to_string())),
+            "{said:?}"
+        );
+        assert!(
+            said.contains(&(PROMPT_UNSURE.to_string(), going.to_string())),
+            "{said:?}"
+        );
+        assert!(
+            said.iter().all(|(_, e)| *e != sent.to_string()),
+            "nothing said of the sent one: {said:?}"
+        );
+
+        // agent-205's order: the node ends before its writer wrote the closed conversation. The start keeps the prompts' file of one it
+        // closed (as `daemon/node.rs` sweeps), so the next start closes it the same way.
+        new.kept().unwrap().sweep(|agent| agent == "a");
+        let again = ChatBoard::saving(Arc::clone(&s));
+        assert!(again.close_waiting(&a, 20));
+        let entry = |id: u64| again.snapshot(&a).into_iter().find(|e| e.entry_id == id);
+        assert!(entry(sent).is_some_and(|e| !e.queued), "it went, also now");
+        let said = codes(&again, &a);
+        assert!(said.iter().all(|(_, e)| *e != sent.to_string()), "{said:?}");
+        // Written this time: the start after it closes nothing (and its sweep removes the file).
+        save(&again);
+        let third = ChatBoard::saving(Arc::clone(&s));
+        assert!(!third.close_waiting(&a, 30));
+    }
+
     /// F519170 (t-13857): at a start, an interrupted agent's file is read in only when something in it waits: its open question is
     /// cancelled and that is written, so the next start holds no ring for it; nothing waiting, or no file, gives no slot at all.
     /// t-13898: a prompt queued behind its turn (ADR-0090) is something waiting too: it leaves and a notice names it, once.
@@ -4148,6 +4197,7 @@ mod every_cut {
                 ("ChatKind::Permission => tidy(&e.text, MAX_PERMISSION_BYTES, Style::Label).0,", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("self.say_words(PROMPT_UNSURE, p.tag, cut(p.text), p.images.len(), now_ms);", "a person's prompt: `say_words` says that it was cut"),
                 ("self.say_words(QUEUE_DROPPED, p.tag, cut(p.text), p.images.len(), now_ms);", "a person's prompt: `say_words` says that it was cut"),
+                ("let words = cut(p.text.clone());", "t-17901: a person's prompt: `say_words` says that it was cut"),
                 ("_ => cut(std::mem::take(&mut e.text)),", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("e.path = tidy(&e.path, MAX_PATH_BYTES, Style::Label).0;", "seeding: the file's text, redacted already (or a list: whole items go)"),
                 ("let (output, cut_now) = tidy(&e.output, MAX_OUTPUT_BYTES, Style::Prose);", "seeding: the file's text, redacted already (or a list: whole items go)"),

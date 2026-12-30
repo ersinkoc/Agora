@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A prompt being sent when the node ended is not called unsure if its entry never reached the conversation's file** (t-17901, agent-205's
+  reading, 2026-12-30). For an agent the start does not take up, `ChatBoard::close_waiting` settles the prompts its file says went or were
+  going (`chat/entries.rs` `close_left`), but only those whose entries the transcript holds: one kept above the file's highest id, which a
+  take-up makes again (`restore`, `entries.rs` around 404–420), is not made again there, and a conversation with nothing else waiting is not
+  read at all. The person then sees no word of that prompt.
+
 - **Starting an agent in an existing worktree is described but refused** (t-17846, from reading, 2026-12-30). `AgentStart.worktree_id` in `schema/agora/v1/commands.proto` says a nonempty ID reuses a worktree, but `Cmd::AgentStart` in `crates/agora-node/src/control/execute.rs` refuses it with `agent.start.existing_worktree`. Decide whether to implement reuse or correct the published comment; a schema change needs the maintainer's explicit OK.
 
 - **Machines list navigation still needs a performance fix** (t-16340, 2026-12-29, AERO). The unlanded fast-v4 guard restricts row

@@ -1011,13 +1011,21 @@ impl Node {
             }
             sup.set_kept_prompts(chat.kept());
         }
-        if let Some(kept) = chat.kept() {
-            kept.sweep(|agent| taken_up.iter().any(|(id, _)| id.as_str() == agent));
-        }
         // F519170 (t-13857): an agent this start found interrupted is not taken up, so its conversation was not read, and what waited
         // in it for the person (an open question, a prompt in the queue) waits for nothing now: ended, so the window's pages say so.
+        // t-17901: before its prompts' file goes, which says what of it went. The file of one closed now stays until a later start: the
+        // closed conversation is written by the writer, which starts after this, and a node that ends before it wrote must find the
+        // evidence again (that later start closes nothing more, so its file goes then).
+        let mut closed = std::collections::BTreeSet::new();
         for e in ledger.interrupted().into_iter().chain(stopped) {
-            chat.close_waiting(&agora_core::AgentId::new(e.agent_id), now_ms());
+            if chat.close_waiting(&agora_core::AgentId::new(e.agent_id.clone()), now_ms()) {
+                closed.insert(e.agent_id);
+            }
+        }
+        if let Some(kept) = chat.kept() {
+            kept.sweep(|agent| {
+                closed.contains(agent) || taken_up.iter().any(|(id, _)| id.as_str() == agent)
+            });
         }
         let git_wake = Arc::new(crate::nudge::Nudge::default());
         let git_asked = Arc::new(crate::git_rest::Asked::default());

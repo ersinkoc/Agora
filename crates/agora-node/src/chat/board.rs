@@ -190,7 +190,22 @@ impl ChatBoard {
                 || (e.kind == ChatKind::Permission as i32
                     && e.permission_outcome == PermissionOutcome::Pending as i32)
         });
-        waits && self.seed(agent, seed, now_ms)
+        if !waits {
+            return false;
+        }
+        // t-17901: what its prompts' file says went is not called dropped (read before the board's lock is taken).
+        let found = self
+            .kept
+            .as_ref()
+            .map(|k| k.left_behind(agent))
+            .unwrap_or_default();
+        let mut g = self.lock();
+        let t = slot(&mut g, agent, self.wake.as_ref());
+        let filled = t.fill(seed, now_ms);
+        if filled {
+            t.close_left(&found, now_ms);
+        }
+        filled
     }
 
     /// ADR-0060, ADR-0089 decision 5: what a resume will seed the agent's transcript with, read from its file before the resume (so

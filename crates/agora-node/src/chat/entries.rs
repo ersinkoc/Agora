@@ -365,6 +365,26 @@ impl Transcript {
         }
     }
 
+    /// t-17901: the waiting prompts of a transcript seeded just now for an agent the start did not take up, settled by what the earlier
+    /// node's prompts' file says (`found`): one it sent is not dropped, one whose send had begun may have reached the agent and is said to
+    /// be unsure, and only what still waited is dropped (as [`Self::seed`] drops it).
+    pub(super) fn close_left(&mut self, found: &Found, now_ms: u64) {
+        let mut kept: BTreeSet<u64> = found.ended.iter().copied().collect();
+        for id in &found.ended {
+            self.modify(*id, now_ms, false, |e| e.queued = false);
+        }
+        for p in found.prompts.iter().filter(|p| p.going) {
+            let there = self.index(p.tag).and_then(|i| self.entries.get(i));
+            if there.is_some_and(|e| e.queued) {
+                self.modify(p.tag, now_ms, false, |e| e.queued = false);
+                let words = cut(p.text.clone());
+                self.say_words(PROMPT_UNSURE, p.tag, words, p.images.len(), now_ms);
+            }
+            kept.insert(p.tag);
+        }
+        self.drop_waiting(&kept, now_ms);
+    }
+
     /// t-17018: settles the prompts an earlier node kept for this very run, once the transcript was seeded from a file whose highest id is
     /// `high`; `filled`: it was, just now, so what else waits in it is dropped. Returns those that wait still, in order, and the ids of the
     /// others.
