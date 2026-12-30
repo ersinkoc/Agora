@@ -3577,7 +3577,7 @@ attention-banner = { $count ->
    *[other] { $count } things need you
 }
 attention-notify-title = Notifications in the background
-attention-notify-on = Notifications are on. They only say that an agent needs you.
+attention-notify-on = Notifications are on. They only say that an agent needs you or has finished.
 attention-notify-blocked = Notifications are off for this page. Turn them on in your browser’s site settings.
 attention-notify-unsupported = This browser cannot show notifications.
 notify-title = Needs you
@@ -4135,7 +4135,7 @@ device-remove-same-browser = { $name } shares a sign-in with it and will be sign
 device-remove-same-window = Another sign-in on this device will end. This window will stay signed in.
 device-remove-none = Your machines will no longer accept answers from this device. No sign-ins will end. If the device hasn’t connected since the update, it may still be signed in. Check Sign-in and lock to sign it out. This cannot be undone here.
 when-day-time = { $day }, { $time }
-attention-notify-hint = They only say that an agent needs you, unless you add names.
+attention-notify-hint = They only say that an agent needs you or has finished, unless you add names.
 password-desc = Asked from browsers on other machines, with their code. This machine's own browser is never asked.
 password-desc-set = Asked from browsers on other machines. Changing it signs out every other window.
 password-state-set = Set
@@ -5777,8 +5777,8 @@ shell-settings-notify-off = Off
 shell-settings-notify-generic = Without names
 shell-settings-notify-named = With names
 shell-settings-tell-when = Tell me when
-shell-settings-tell-when-hint = For sounds and notifications alike
-shell-settings-tell-when-hint-browser = Sounds for both; notifications in the background only when an agent needs you
+shell-settings-tell-when-hint = For sounds, notifications and a short line in this window. That an agent finished is told once it has been idle for two minutes; its sound comes at once.
+shell-settings-tell-when-hint-browser = A short line in this window, or a notification in the background, once an agent has finished and been idle for two minutes. Sounds come at once.
 shell-settings-tell-needs-you = An agent needs you
 shell-settings-tell-finished = An agent finishes
 
@@ -7258,3 +7258,18 @@ machine-phone-update-off = Not self-updating: { $reason ->
     [channel] following a different channel
    *[other] settings cannot be read
   }
+# The short line in the window, and the notification in the background, once an agent has finished and stood idle for two minutes. $task is a
+# card's number (t-42), the one it held while it worked.
+idle-notice-one = { $name } has finished and is idle
+idle-notice-task = { $name } has finished and is idle ({ $task })
+idle-notice-many = { $count ->
+    [one] One agent is idle
+   *[other] { $count } agents are idle
+}
+notify-idle-title = Finished
+notify-idle-body = { $count ->
+    [one] An agent has finished and is idle
+   *[other] { $count } agents are idle
+}
+notify-idle-body-named = { $name } has finished and is idle
+notify-idle-body-named-on = { $name } on { $machine } has finished and is idle

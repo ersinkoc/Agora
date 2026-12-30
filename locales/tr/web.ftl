@@ -3406,7 +3406,7 @@ attention-banner = { $count ->
    *[other] { $count } öğe sizi bekliyor
 }
 attention-notify-title = Arka planda bildirimler
-attention-notify-on = Bildirimler açık. Yalnızca bir ajanın sizi beklediğini söylerler.
+attention-notify-on = Bildirimler açık. Yalnızca bir ajanın sizi beklediğini ya da işini bitirdiğini söylerler.
 attention-notify-blocked = Bu sayfanın bildirimleri kapalı. Tarayıcınızın site ayarlarından açabilirsiniz.
 attention-notify-unsupported = Bu tarayıcı bildirim gösteremiyor.
 notify-title = Sizi bekleyenler
@@ -3893,7 +3893,7 @@ device-remove-same-browser = { $name } aynı tarayıcı oturumunu kullanıyor. B
 device-remove-same-window = Bu cihazdaki başka bir oturum kapatılacak. Bu pencerenin oturumu açık kalacak.
 device-remove-none = Makineleriniz artık bu cihazdan gelen yanıtları kabul etmeyecek. Hiçbir oturum kapatılmayacak. Cihaz güncellemeden beri bağlanmadıysa oturumu hâlâ açık olabilir. Kapatmak için Oturum ve kilit bölümüne bakın. Bu işlem buradan geri alınamaz.
 when-day-time = { $day }, { $time }
-attention-notify-hint = Ad eklemediğiniz sürece yalnızca bir ajanın sizi beklediğini söyler.
+attention-notify-hint = Ad eklemediğiniz sürece yalnızca bir ajanın sizi beklediğini ya da işini bitirdiğini söyler.
 password-desc = Diğer makinelerdeki tarayıcılardan, kodlarıyla birlikte istenir. Bu makinenin kendi tarayıcısından asla istenmez.
 password-desc-set = Diğer makinelerdeki tarayıcılardan istenir. Değiştirmek diğer tüm pencerelerin oturumunu kapatır.
 password-state-set = Ayarlı
@@ -5403,8 +5403,8 @@ shell-settings-notify-off = Kapalı
 shell-settings-notify-generic = Adlar olmadan
 shell-settings-notify-named = Adlarıyla
 shell-settings-tell-when = Bana haber ver
-shell-settings-tell-when-hint = Hem sesler hem de bildirimler için geçerlidir
-shell-settings-tell-when-hint-browser = Sesler her iki durum için de geçerlidir. Arka plan bildirimleri yalnızca bir ajan sizi beklediğinde gelir.
+shell-settings-tell-when-hint = Sesler, bildirimler ve bu penceredeki kısa satır için geçerlidir. Bir ajanın işini bitirdiği, iki dakika boşta kaldıktan sonra söylenir; sesi hemen gelir.
+shell-settings-tell-when-hint-browser = Bir ajan işini bitirip iki dakika boşta kalınca bu pencerede kısa bir satır, pencere arka plandaysa bildirim gösterilir. Sesler hemen gelir.
 shell-settings-tell-needs-you = Bir ajan size ihtiyaç duyduğunda
 shell-settings-tell-finished = Bir ajan işini bitirdiğinde
 
@@ -6748,3 +6748,17 @@ machine-phone-update-off = Kendini güncellemiyor: { $reason ->
     [channel] izlediği kanal farklı
    *[other] ayar dosyası okunamıyor
   }
+# Pencerenin kısa satırı ve arka plandaki bildirim: bir ajan işini bitirip iki dakika boşta kalınca. $task, çalışırken elinde olan görevin numarasıdır (t-42).
+idle-notice-one = { $name } işini bitirdi ve boşta
+idle-notice-task = { $name } işini bitirdi ve boşta ({ $task })
+idle-notice-many = { $count ->
+    [one] Bir ajan boşta
+   *[other] { $count } ajan boşta
+}
+notify-idle-title = İşini bitirdi
+notify-idle-body = { $count ->
+    [one] Bir ajan işini bitirdi ve boşta
+   *[other] { $count } ajan boşta
+}
+notify-idle-body-named = { $name } işini bitirdi ve boşta
+notify-idle-body-named-on = { $machine } makinesindeki { $name } işini bitirdi ve boşta

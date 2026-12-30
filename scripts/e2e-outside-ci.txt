@@ -29,3 +29,4 @@ by-hand e2e-pane-warnings.mjs waits for its CI step: changes of the workflow fil
 by-hand e2e-phone-notices.mjs run in Chromium with a change of phone notice placement, the answer dwell or composer/frame notice slots; trusted keys, simulated keyboard geometry and safe-area insets
 by-hand e2e-agent-looks-sync.mjs waits for its CI step: workflow changes are on hold; run with a personal appearance or keyed-settings change, in Chromium and WebKit against a supported hub and AGORA_LOOKS_OLD_HUB=1 against an older hub
 by-hand e2e-phone-activity.mjs waits for its CI step: changes of the workflow files are on hold (t-16340); run it in Chromium and WebKit with a change of the phone's status row, of its terminal or of where a request stands; it does not run on Windows
+by-hand e2e-idle-line.mjs waits the real two minutes twice over, about three and a half minutes in all; run it when the line or its rules change (t-17930)

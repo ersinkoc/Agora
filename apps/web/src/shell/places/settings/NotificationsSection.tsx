@@ -9,6 +9,7 @@ import { t } from '../../../i18n';
 import { attentionPrefs, REMIND_CHOICES, type NotifyMode, type RemindEvery } from '../../../net/attention';
 import { DESKTOP_NOTIFY_DEFAULTS, desktopNotifyPrefs, type DesktopNotifyPrefs } from '../../../net/desktopNotify';
 import { soundPrefs, type SoundKind } from '../../../net/sounds';
+import { setTellsWhen, tellsWhen } from '../../../net/tellWhen';
 import { SAFE } from '../../../plugins/safe';
 import { canPlaySounds, playSound, unlockSounds } from '../../../components/chime';
 import { Icon } from '../../../components/Icon';
@@ -30,12 +31,6 @@ export function browserNotifyHint(perm: Perm, shown: NotifyMode): string {
   if (perm === 'denied') return 'attention-notify-blocked';
   return shown === 'named' ? 'attention-notify-names-warn' : shown === 'generic' ? 'attention-notify-on' : 'attention-notify-hint';
 }
-
-/** One "Tell me when" for sounds and the app's notifications alike: in the app on when either tells, in a browser the sounds' alone (the
- *  browser's notifications are for an agent that needs you only); a change writes both stores. */
-export const tellsWhen = (sound: { finished: boolean; needsYou: boolean }, app: DesktopNotifyPrefs | undefined, key: 'finished' | 'needsYou'): boolean =>
-  sound[key] || (app?.[key] ?? false);
-export const setTellsWhen = (key: 'finished' | 'needsYou', on: boolean): void => { soundPrefs.set({ [key]: on }); desktopNotifyPrefs.set({ [key]: on }); };
 
 function useBrowserNotify() {
   const notify = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.notify(), () => 'off' as NotifyMode);
@@ -76,7 +71,9 @@ export function NotificationsSection({ inApp, safe = SAFE, selectedRow }: { inAp
     write: (value) => desktopNotifyPrefs.set({ on: value === 'on' }),
   }, !safe);
   const background = app ? appSetting : browser.setting;
-  const showTriggers = soundsOn || appOn || (selectedRow === SETTINGS.tellWhen.id && (can || (app && !safe)));
+  // "An agent finishes" is always here: the window's own line reads it too (t-17930). "Needs you" does nothing while neither sounds nor
+  // the app's notifications are on.
+  const both = soundsOn || appOn || (selectedRow === SETTINGS.tellWhen.id && (can || (app && !safe)));
   const sounds = bindSetting(SETTINGS.sounds, {
     value: sound.on,
     write: (next) => { if (next) unlockSounds(); soundPrefs.set({ on: next }); },
@@ -102,7 +99,7 @@ export function NotificationsSection({ inApp, safe = SAFE, selectedRow }: { inAp
   };
   return (
     <SettingsCard id="notifications" icon="bell" title={t('shell-settings-notifications')} description={t(app ? 'shell-settings-notifications-line-app' : 'shell-settings-notifications-line')}
-      end={<ResetSection settings={showTriggers ? [background, sounds, triggers, remind] : [background, sounds, remind]} />}>
+      end={<ResetSection settings={[background, sounds, triggers, remind]} />}>
       {app
         ? <PreferenceRow setting={background} hint={t(safe ? 'app-notify-safe-mode' : appOn ? 'app-notify-on-hint' : 'app-notify-hint')}>
             {(labelId, hintId) => <Toggle checked={appOn} disabled={safe} labelledBy={labelId}
@@ -116,11 +113,9 @@ export function NotificationsSection({ inApp, safe = SAFE, selectedRow }: { inAp
       <PreferenceRow setting={sounds} hint={t(safe ? 'sounds-safe-mode' : !can ? 'sounds-unsupported' : soundsOn ? 'sounds-on-hint' : 'sounds-hint')}>
         {(labelId, hintId) => <Toggle checked={soundsOn} disabled={!can} labelledBy={labelId} describedBy={hintId} onChange={sounds.write} />}
       </PreferenceRow>
-      {showTriggers && (
-        <PreferenceRow setting={triggers} hint={t(app ? 'shell-settings-tell-when-hint' : 'shell-settings-tell-when-hint-browser')}>
-          {() => <span className="shell-settings__checks">{item('needs-you', 'needsYou')}{item('finished', 'finished')}</span>}
-        </PreferenceRow>
-      )}
+      <PreferenceRow setting={triggers} hint={t(app ? 'shell-settings-tell-when-hint' : 'shell-settings-tell-when-hint-browser')}>
+        {() => <span className="shell-settings__checks">{both && item('needs-you', 'needsYou')}{item('finished', 'finished')}</span>}
+      </PreferenceRow>
       {/* t-5810: a request that stays unanswered is told about again: the sound, a notification in the background, the card. */}
       <PreferenceRow setting={remind}>
         {(labelId, hintId) => <SegmentedControl labelledBy={labelId} describedBy={hintId} value={String(remind.value)}

@@ -622,6 +622,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   hanging alike. Three hanging addresses first hold all three places, so the working one starts at 3 s, and in the 10 s round at 10 s; eight
   take about 8 s. Remember the address that connected last and try it first in the next round (`dial_round` in
   `crates/agora-node/src/uplink_client.rs`).
+- **"Finished and idle" can be missed or said twice in rare moments** (t-17930, read in the code, 2026-12-30). An agent that stops within three
+  seconds after a lost link came back is not told, since the window cannot tell it from one that stopped during the gap. With two windows in
+  the background, the one that tells (`net/tellOnce.ts`) may have been opened after the agent stopped and never saw it, and then nobody tells;
+  or it tells and is closed just before the other window's time comes, and that one tells again. Mend: keep what was told, per agent and
+  stop, where all windows of a person read it, as the read marks are.
 
 ## Windows (**win**)
 

@@ -10,8 +10,11 @@ import { onScreen } from '../net/onScreen';
 import { audible, flush, gate, inFront, openGate, soundPrefs, type Gate, type SoundEvent, type SoundKind, type SoundPresence, type SoundVolume } from '../net/sounds';
 import { SAFE } from '../plugins/safe';
 import { whenToldHere } from '../net/tellOnce';
+import { tellsWhen } from '../net/tellWhen';
+import type { BoardModel } from '../net/view';
 import { playSound, unlockSounds } from './chime';
 import { useAppNotify } from './useAppNotify';
+import { useIdleTold } from './useIdleTold';
 
 // Whether the window is shown and has the focus, read when it matters and again on every change of either.
 export interface PagePresence { visible: boolean; focused: boolean }
@@ -29,15 +32,22 @@ function usePagePresence(read: () => PagePresence): PagePresence {
 }
 
 // What changed in the fleet, heard by the person: a sound when an agent finishes or needs you (net/sounds.ts has the rules), inside the
-// desktop app a notification of the app's own for the same events when the person turned them on (net/desktopNotify.ts), and the
+// desktop app a notification of the app's own for the same events when the person turned them on (net/desktopNotify.ts; that an agent
+// finished is told there, and by the window's one line, once it has stood idle for two minutes: useIdleTold.ts), and the
 // "finished" mark on an agent that finished while they were not looking at it (net/finished.ts). Draws nothing: the marks are drawn by the
 // tiles, rows and tabs, and every sound has its sign on screen too (the state, the Needs you list, the mark), so a sound is never the only
 // one. `ready`: the window has the fleet as it is (a hub window before its first snapshot, or after it signed out, has not), so the first
 // look after it is taken as it is, with no sound and no mark.
-export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = readPage, play = playSound, inApp, notify = sendToApp }: {
+export function AgentAlerts({ agents, attention, ready, trusted = true, boards, onOpen, onAll, safe = SAFE, page = readPage, play = playSound, inApp, notify = sendToApp }: {
   agents: readonly AgentTileModel[];
   attention: readonly NoticeItem[];
   ready: boolean;
+  // The link is live and the window is not behind: what it sees stop, stopped now.
+  trusted?: boolean;
+  // For the card an agent worked on, and where a notification's click goes: to the one agent, or to where several are seen.
+  boards?: readonly BoardModel[];
+  onOpen?: (id: string) => void;
+  onAll?: () => void;
   safe?: boolean;
   page?: () => PagePresence;
   play?: (kind: SoundKind, volume: SoundVolume) => void;
@@ -119,6 +129,15 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
     }
   };
 
+  const idle = useIdleTold({ agents, boards, trusted, onOpen, onAll,
+    wanted: () => tellsWhen(soundPrefs.get(), app ? desktopNotifyPrefs.get() : undefined, 'finished'),
+    front: () => { const p = latest.current.page(); return p.visible && p.focused; },
+    ...(app ? { app: (ids: readonly string[]) => {
+      const evs = ids.map((id): SoundEvent => ({ kind: 'finished', agent: id })).filter(stillNotifiable);
+      if (evs.length > 0) runApp(gateApp(appGate.current, evs, Date.now()));
+      return evs.length > 0;
+    } } : {}) });
+
   // Gone (signed out: the sign-in page is drawn instead): no sound or notification waits, and what was marked belongs to that session.
   useEffect(() => () => {
     if (timer.current !== undefined) clearTimeout(timer.current);
@@ -145,6 +164,7 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
       gateRef.current = openGate();
       if (appTimer.current !== undefined) { clearTimeout(appTimer.current); appTimer.current = undefined; }
       appGate.current = openGate();
+      idle(undefined);
       return;
     }
     const c = changes(seen.current, agents, attention);
@@ -156,11 +176,14 @@ export function AgentAlerts({ agents, attention, ready, safe = SAFE, page = read
     const evs = c.events.filter((ev) => audible(ev, soundPrefs.get(), soundPrefs.muted(), p, latest.current.safe));
     if (evs.length > 0) run(gate(gateRef.current, evs, Date.now()));
     if (latest.current.inApp) {
-      const app = c.events.filter((ev) => notifiable(ev, desktopNotifyPrefs.get(), p, latest.current.safe));
+      // One that ended by itself stands nowhere idle and nothing wakes it: told at once, as before. The others: `idle`.
+      const ended = (id: string | undefined) => !!agents.find((a) => a.id === id)?.closed;
+      const app = c.events.filter((ev) => (ev.kind !== 'finished' || ended(ev.agent)) && notifiable(ev, desktopNotifyPrefs.get(), p, latest.current.safe));
       if (app.length > 0) runApp(gateApp(appGate.current, app, Date.now()));
     }
+    idle(c.finished);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agents, attention, ready]);
+  }, [agents, attention, ready, trusted, boards]);
 
   // Looking at an agent takes its mark away: its view on screen while the window is in front.
   useEffect(() => { if (front) finishedMarks.apply({ seen: screen.visible }); }, [front, screen]);

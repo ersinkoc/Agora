@@ -15,6 +15,7 @@ import { copyRefused } from './copyRefused';
 import { savedFile } from './desktopSaved';
 import { forgetGiveSupport, giveAsk } from './give';
 import { resetHandOns } from './handingOn';
+import { idleLine } from './idleLine';
 import { resetInstalls } from './installing';
 import { lastReplyAsk } from './lastReply';
 import { forgetPictures } from './chatPictures';
@@ -45,6 +46,8 @@ export const SESSION_RESETS: readonly { reset: () => void; late: boolean }[] = [
   // saved file.
   { reset: () => copyRefused.close(), late: true },
   { reset: () => savedFile.close(), late: true },
+  // t-17930: which agents its line says are idle.
+  { reset: idleLine.close, late: true },
   // F518909: their machines' account labels, the thumbnails of the images they sent, the agents they started for a role.
   { reset: forgetSeenAccounts, late: true },
   { reset: forgetSent, late: true },

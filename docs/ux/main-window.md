@@ -1038,6 +1038,22 @@ sign: everything it says is on screen too.
   last turn took, a look at the turn before counts for the new one in another window. Screens: `docs/ux/screens/finished-mark-{dark,light}.png`,
   `docs/ux/screens/sounds-settings-{dark,light}.png`. Tests: `net/sounds.test.ts`, `net/finished.test.ts`,
   `components/agentAlerts.test.tsx`.
+- **Finished and idle** (t-17930; `net/idleTold.ts`, `components/useIdleTold.ts`, `components/IdleNotice.tsx`). Two minutes after an agent
+  this window saw at work came to rest, one short line says "agent-5 has finished and is idle", with the number of the card it held while it
+  worked, if it held just one, and **Open**. It stands where the window's short notices stand, takes no focus, uses no amber and goes after
+  8 seconds; that time runs only while the window is in front and neither the pointer nor the focus is on it. Several are one line ("3 agents
+  are idle"; Open goes Home), joined while it is on screen, and a new line comes at most once a minute.
+  - In the background the browser's notification says it instead, where the person has notifications on (its own tag, so it never replaces
+    "needs you"; names only when they chose names); without notifications the line waits until they are back.
+  - One that is due while the minute since the last line runs is asked the same questions again before it is said. After a computer slept the
+    window first takes in what it missed, and an agent that stopped anew meanwhile waits its own two minutes.
+  - An Agora window has to be open for it, in front or not. With the browser closed nothing is told, on a phone either.
+  - Told once for each stop. The two minutes wait while the agent has a job of its own, a helper at work or an unread message (at most ten
+    minutes for a message), and start again after it. Never told: a helper (its starter gets its end), an agent the person looked at since,
+    one that waits for the person, ended or failed, and what the window finds at its first look or after a lost link.
+  - The choice is **An agent finishes** under **Tell me when**, on from the start and always shown, since the line needs neither sounds nor
+    notifications. The sound still comes at once.
+  - Tests: `net/idleTold.test.ts`, `components/idleNotice.test.tsx`.
 - **In the desktop app** (M6.7; ADR-0048 Amendment A, Accepted): **App notifications**, a card in Settings shown only inside
   the app (`#/device/app-notifications`), **off until the person turns them on** and kept in the app's page storage. It has one switch
   for when an agent finishes and one for when an agent needs you. It uses the same events and the same rules as the sounds
@@ -1045,6 +1061,8 @@ sign: everything it says is on screen too.
   - never in safe mode;
   - only while the window is hidden or not focused. A notification while the person is looking at the window says nothing they cannot
     see, so there is no "also while in front", and the agent in the focused pane is notified only while the window is out of focus;
+  - that an agent finished is told two minutes after it stopped, by the rules of **Finished and idle** above (t-17930); one whose program
+    ended by itself with status 0 is told at once, since nothing wakes it again;
   - one request to the app every 2 s at most, what came meanwhile going with it, each agent once per change of its state.
 
   The page sends the app only the kind, the agent's id and its name when it is plain (the Needs you card's rule). The app writes the

@@ -48,6 +48,16 @@ export function workingCounts(list: readonly Pick<AgentTileModel, 'state' | 'clo
   for (const a of list) if (a.state === 'working' && !a.closed) c[a.away ? 'away' : 'working']++;
   return c;
 }
+/** t-17929, t-17930: what an agent does now, for a glance. `idle`: it runs, its machine is connected, it is not at work and it does not wait
+ *  for the person; one that finished its turn and was not looked at yet (`finished` while it runs) stands idle too, and a plain shell never
+ *  does (it takes no work). `away`: its machine is away, so nobody knows. None: it ended, or its state is not known. One rule for the
+ *  rail's ring and for the notice. */
+export type FleetPart = 'working' | 'idle' | 'waiting' | 'away';
+export function fleetPart(a: Pick<AgentTileModel, 'state' | 'closed' | 'away' | 'kind'>): FleetPart | undefined {
+  if (a.closed || (a.kind === 'shell' && a.state !== 'working' && a.state !== 'needs-you')) return undefined;
+  if (a.away) return 'away';
+  return a.state === 'working' ? 'working' : a.state === 'needs-you' ? 'waiting' : a.state === 'unknown' ? undefined : 'idle';
+}
 /** The same agents in the same order, those of an away machine last. */
 export const awayLast = <A extends Pick<AgentTileModel, 'away'>>(list: readonly A[]): A[] => [...list.filter((a) => !a.away), ...list.filter((a) => a.away)];
 

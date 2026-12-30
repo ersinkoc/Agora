@@ -185,6 +185,7 @@ import { UpdatedNotice } from './components/UpdatedNotice';
 import { Icon } from './components/Icon';
 import { CopyRefusedNotice } from './components/CopyRefusedNotice';
 import { PasteRefusedNotice } from './components/PasteRefusedNotice';
+import { IdleNotice } from './components/IdleNotice';
 import { SavedNotice } from './components/SavedNotice';
 import { ReleaseToast } from './components/ReleaseNotice';
 import { bundleEntry, watchBundle } from './net/bundleUpdate';
@@ -1744,6 +1745,7 @@ export function App() {
   };
 
   const open = useCallback((id: string) => go(`#/agent/${encodeURIComponent(id)}`), [go]);
+  const showAgents = useCallback(() => { go('#/'); if (shellDrawn) requestPlace('home'); }, [go, shellDrawn]);
   const next = useCallback(() => {
     const n = nextNeedingMe(agents, current);
     if (n) open(n.id);
@@ -2226,6 +2228,7 @@ export function App() {
         <CopyRefusedNotice />
         <PasteRefusedNotice />
         <SavedNotice />
+        <IdleNotice agents={agents} onOpen={open} onAll={showAgents} />
         {/* Keep the last five failures. Closing one shows the next. */}
         {shareFailures[0] && <div role="alert" className="updated-notice">
           <Icon name="warn" className="updated-notice__icon" />
@@ -2238,7 +2241,7 @@ export function App() {
         </div>}
         {(hub ? link === 'live' : !!demoRelease()) && !releaseShownInline(hash) && <ReleaseToast />}
       </WindowNotices>
-      <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
+      <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} trusted={!hub || (link === 'live' && !behind)} boards={boardList} onOpen={open} onAll={showAgents} />
       <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} quiet={shellDrawn && showsHome} onResolve={answerRequest} onReview={reviewAttention}
         before={floatingPairs.map((request) => ({ key: `pair:${request.id}`, render: (more, done) => <PairRequest request={request} offline={pairing.ui?.offline} trust={pairing.ui?.canTrust} moreWaiting={more} onLater={() => done()}
           onAnswer={async (approve, replace, alsoTrust) => { const result = await pairing.ui!.onAnswer(request, approve, replace, alsoTrust); if (result === 'ok') done(true); return result; }} /> }))}

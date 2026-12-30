@@ -11,6 +11,8 @@ import { attentionList } from '../net/fleet';
 import { finishedMarks } from '../net/finished';
 import { onScreen } from '../net/onScreen';
 import { soundPrefs } from '../net/sounds';
+import { IDLE_WAIT_MS } from '../net/idleTold';
+import { LINK_SETTLE_MS } from './useIdleTold';
 import { AgentAlerts, type PagePresence } from './AgentAlerts';
 import { AppNotifySettings } from './AppNotifySettings';
 import { AttentionSettings } from './AttentionSettings';
@@ -33,6 +35,10 @@ function draw(agents: AgentTileModel[], opts: { safe?: boolean; inApp?: boolean 
       inApp={opts.inApp ?? true} notify={notify} />,
   ));
 }
+
+// An agent that finished is told of once it has stood idle for two minutes (t-17930); the window knows the fleet a while before.
+const settle = () => act(() => { vi.advanceTimersByTime(LINK_SETTLE_MS); });
+const stoodIdle = (ms = IDLE_WAIT_MS) => act(() => { vi.advanceTimersByTime(ms); });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -58,26 +64,45 @@ afterEach(() => {
 describe('the app is asked for a notification', () => {
   it('never while they are off (the default), nor outside the app', () => {
     draw([agent('a', 'working')]);
+    settle();
     draw([agent('a', 'idle')]);
+    stoodIdle();
     expect(asked).toEqual([]);
     desktopNotifyPrefs.set({ on: true });
     draw([agent('b', 'working')], { inApp: false });
     draw([agent('b', 'idle')], { inApp: false });
+    stoodIdle(2 * IDLE_WAIT_MS);
     expect(asked).toEqual([]);
   });
 
-  it('when an agent finishes or needs you while the window is in the background, with its plain name', () => {
+  it('at once when an agent needs you and two minutes after one finished, while the window is in the background, with its plain name', () => {
     desktopNotifyPrefs.set({ on: true });
     draw([agent('a', 'working'), agent('b', 'working', { name: 'x‮y' })]);
+    settle();
     draw([agent('a', 'idle'), agent('b', 'needs-you', { name: 'x‮y' })]);
-    expect(asked).toEqual([[{ kind: 'finished', agent: 'a', name: 'claude · a' }, { kind: 'needs-you', agent: 'b' }]]);
+    expect(asked).toEqual([[{ kind: 'needs-you', agent: 'b' }]]);
+    stoodIdle(IDLE_WAIT_MS - 1);
+    expect(asked).toHaveLength(1);
+    stoodIdle(1);
+    expect(asked.slice(1)).toEqual([[{ kind: 'finished', agent: 'a', name: 'claude · a' }]]);
+  });
+
+  it('at once for an agent whose program ended by itself, cleanly: nothing wakes it again', () => {
+    desktopNotifyPrefs.set({ on: true });
+    draw([agent('a', 'working'), agent('b', 'working')]);
+    settle();
+    draw([agent('a', 'finished', { closed: true, exitCode: 0 }), agent('b', 'finished', { closed: true, exitCode: 1 })]);
+    expect(asked).toEqual([[{ kind: 'finished', agent: 'a', name: 'claude · a' }]]);
+    stoodIdle(2 * IDLE_WAIT_MS);
+    expect(asked).toHaveLength(1);
   });
 
   it('never in safe mode', () => {
     desktopNotifyPrefs.set({ on: true });
     draw([agent('a', 'working')], { safe: true });
+    settle();
     draw([agent('a', 'idle')], { safe: true });
-    act(() => { vi.advanceTimersByTime(5 * NOTIFY_GAP_MS); });
+    stoodIdle(2 * IDLE_WAIT_MS);
     expect(asked).toEqual([]);
   });
 
@@ -86,12 +111,16 @@ describe('the app is asked for a notification', () => {
     page = { visible: true, focused: true };
     onScreen.publish(screenOwner, { focused: 'b', visible: new Set(['b']) });
     draw([agent('a', 'working')]);
+    settle();
     draw([agent('a', 'idle')]);
+    stoodIdle();
     expect(asked).toEqual([]);
     // Not focused (another app in front): asked, even for the agent in the focused pane.
     page = { visible: true, focused: false };
+    onScreen.publish(screenOwner, { focused: 'a', visible: new Set(['a']) });
     draw([agent('a', 'working')]);
     draw([agent('a', 'idle')]);
+    stoodIdle();
     expect(asked).toHaveLength(1);
   });
 
@@ -105,17 +134,17 @@ describe('the app is asked for a notification', () => {
   it('at most once in 2 s; what came meanwhile goes with the next, checked again', () => {
     desktopNotifyPrefs.set({ on: true });
     draw([agent('a', 'working'), agent('b', 'working'), agent('c', 'working')]);
-    draw([agent('a', 'idle'), agent('b', 'working'), agent('c', 'working')]);
+    draw([agent('a', 'needs-you'), agent('b', 'working'), agent('c', 'working')]);
     expect(asked).toHaveLength(1);
     act(() => { vi.advanceTimersByTime(300); });
-    draw([agent('a', 'idle'), agent('b', 'idle'), agent('c', 'needs-you')]);
+    draw([agent('a', 'needs-you'), agent('b', 'needs-you'), agent('c', 'needs-you')]);
     expect(asked).toHaveLength(1);
     act(() => { vi.advanceTimersByTime(NOTIFY_GAP_MS); });
-    expect(asked[1]).toEqual([{ kind: 'finished', agent: 'b', name: 'claude · b' }, { kind: 'needs-you', agent: 'c', name: 'claude · c' }]);
+    expect(asked[1]).toEqual([{ kind: 'needs-you', agent: 'b', name: 'claude · b' }, { kind: 'needs-you', agent: 'c', name: 'claude · c' }]);
     // A burst that the person came back to before the gap ended is not sent.
     act(() => { vi.advanceTimersByTime(100); });
-    draw([agent('a', 'working'), agent('b', 'idle'), agent('c', 'needs-you')]);
-    draw([agent('a', 'idle'), agent('b', 'idle'), agent('c', 'needs-you')]);
+    draw([agent('a', 'working'), agent('b', 'needs-you'), agent('c', 'needs-you')]);
+    draw([agent('a', 'needs-you'), agent('b', 'needs-you'), agent('c', 'needs-you')]);
     page = { visible: true, focused: true };
     act(() => { vi.advanceTimersByTime(NOTIFY_GAP_MS); });
     expect(asked).toHaveLength(2);
@@ -133,7 +162,9 @@ describe('the app is asked for a notification', () => {
       // The page asks the app once, with no event.
       expect(invoke).toHaveBeenCalledWith('notify_agents', { events: [] });
       await act(async () => { await Promise.resolve(); });
+      settle();
       go([agent('a', 'idle')]);
+      stoodIdle();
       expect(invoke).toHaveBeenLastCalledWith('notify_agents', { events: [{ kind: 'finished', agent: 'a', name: 'claude · a' }] });
       expect(invoke).toHaveBeenCalledTimes(2);
     } finally {

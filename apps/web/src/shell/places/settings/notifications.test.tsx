@@ -8,7 +8,8 @@ import { setLanguage } from '../../../i18n';
 import { attentionPrefs } from '../../../net/attention';
 import { desktopNotifyPrefs, DESKTOP_NOTIFY_DEFAULTS } from '../../../net/desktopNotify';
 import { soundPrefs } from '../../../net/sounds';
-import { browserNotifyHint, NotificationsSection, tellsWhen } from './NotificationsSection';
+import { tellsWhen } from '../../../net/tellWhen';
+import { browserNotifyHint, NotificationsSection } from './NotificationsSection';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,7 +61,9 @@ describe('Settings › Notifications', () => {
   it('turns on the app\'s own notifications in the desktop app, and one "Tell me when" writes sounds and the app alike', () => {
     draw({ inApp: true });
     expect(segment('Without names')).toBeUndefined();
-    expect(text()).not.toContain('Tell me when');
+    // The window's own line says that an agent finished, so that choice is there with everything off; "needs you" would do nothing.
+    expect(check('An agent finishes')?.checked).toBe(true);
+    expect(check('An agent needs you')).toBeFalsy();
     act(() => (host.querySelector('[role="switch"]') as HTMLElement | null)?.click());
     expect(desktopNotifyPrefs.get().on).toBe(true);
     expect(text()).toContain('Tell me when');

@@ -194,6 +194,7 @@
     {"id": "settings.theme-editor.layout", "steps": [{"hash": "#/settings/appearance/editor"}], "expect": "[role=\"radiogroup\"][aria-label=\"Window layout\"]"},
     {"id": "settings.theme-editor.glow", "steps": [{"hash": "#/settings/appearance/editor"}], "expect": "[role=\"radiogroup\"][aria-label=\"Glow at the top\"]"},
     {"id": "settings.notifications", "steps": [{"hash": "#/settings/notifications"}], "expect": "[data-settings-section=\"notifications\"]"},
+    {"id": "settings.notifications.finished", "steps": [{"hash": "#/settings/notifications"}], "expect": "[data-settings-section=\"notifications\"] .shell-settings__check:has-text(\"An agent finishes\") input:checked"},
     {"id": "settings.terminal", "steps": [{"hash": "#/settings/terminal"}], "expect": "[data-settings-section=\"terminal\"]"},
     {"id": "settings.keyboard", "steps": [{"hash": "#/settings/keyboard"}], "expect": "[data-settings-section=\"keyboard\"]"},
     {"id": "settings.sessions", "steps": [{"hash": "#/settings/sign-in"}], "expect": "#settings-sessions [data-sessions]"},
