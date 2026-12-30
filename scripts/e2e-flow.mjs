@@ -9,7 +9,7 @@
 // - Task 1: the flow gives it to D; D reports it; the check passes in D's folder; the flow makes a review task and gives it to R, never
 //   to D; R reports it; the owner accepts task 1 in the window; the leader is told.
 // - Task 2: `pass` is gone; the flow gives it to D, D reports it, the check fails: the flow gives it to D again by itself (t-15780); its card
-//   says that it went back once, and its details (read from desk) show the edge's note.
+//   says that it went back once, and its details (read from desk) show the edge's note and the check's output.
 // - The Flow page, opened afresh, shows the two checks of this hour as desk's board counted them (ADR-0176's `FlowInForce.use`).
 // - Stop for this task on task 2's card (t-6653): its run ends with no refusal, and the flow goes on with task 3.
 // - Stop from the window: the flow is stopped.
@@ -244,7 +244,7 @@ try {
   // t-15894: the task the text is about is named after it.
   check(!!told && told.body === `[flow lead-dev-review] A task passed its review. (task ${t1})`, `the leader is told the flow's fixed text and its task (${said(told)})`);
 
-  // ---- Task 2: `pass` is gone, so the check fails; the flow gives it back to D and its card shows the note.
+  // ---- Task 2: `pass` is gone, so the check fails; the flow gives it back to D and its card shows the note and the check's output.
   git('rm', '-q', 'pass');
   git('commit', '-q', '-m', 'no pass');
   const t2 = (await ml.tool('task_create', { title: 'e2e flow: second', labels: ['flow'] }))?.task_id;
@@ -298,6 +298,8 @@ try {
   console.log(`     task 2's flow: ${String(paused).slice(0, 300)}`);
   check(!!paused, 'task 2\'s card offers its last note');
   check(!!paused && /tests failed/i.test(paused), 'with the edge\'s note');
+  // It stays there while D works on the task again: the give has taken it along by now.
+  check(!!paused && /did not match/.test(paused), 'and the check\'s output');
   check((await holder(t2)) !== r, 'no review task is given for a failed check');
 
   // ---- Stop for this task (t-6653): task 2's run ends alone; the flow goes on and gives the next task.

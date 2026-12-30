@@ -4716,6 +4716,42 @@ fn a_failed_check_takes_back_the_report_nobody_decided() {
     }
 }
 
+/// t-15780: the flow took work whose check failed back and gave it again by itself. The card says so with the check's output under it, until the
+/// agent reports anew; also when the hub started again meanwhile.
+#[test]
+fn the_card_keeps_the_failed_checks_output_until_the_next_report() {
+    let note = "The tests failed. Their output is below.";
+    let edge = format!("if_false = {{ to = \"give\", max = 2, note = \"{note}\", tail = true }}");
+    let back = format!("{HOLD}{CHECK}").replace("if_false = \"take\"", &edge);
+    let (mut s, task, id) = checking_on(Stand::new("output-stays", &back, D2, true));
+    let card = |s: &Stand| {
+        let (kept, flow) = s.hub.boards.flow("p").unwrap();
+        let (statement, _) = agora_protocol::flow::record_parts(&kept.statement).unwrap();
+        let card = flow.run.card(&statement);
+        (card.note, card.check_output)
+    };
+    let shown = (note.to_string(), "2 failed".to_string());
+    let failed = agora_mesh::flow_drive::Checked::Ran {
+        outcome: false,
+        tail: Some("2 failed".into()),
+    };
+    s.hub.check_came_back(&id);
+    s.hub.flow_check_answered("p", id, failed, s.now + 3_000);
+    assert_eq!(card(&s), shown, "before the give");
+    s.drive(4_000);
+    assert_eq!(s.claimed(), task);
+    assert_eq!(card(&s), shown, "the give is out");
+    s.drive(5_000);
+    assert_eq!(card(&s), shown, "the agent works");
+    again(&mut s, None);
+    assert_eq!(card(&s), shown, "after a restart");
+    s.drive(6_000);
+    report(&s, &task);
+    s.drive(7_000);
+    assert_eq!(card(&s).1, "", "reported again");
+    s.end();
+}
+
 /// t-17325: at a step that waits for the person's decision only their Return is one. It is read after a restart of the hub too, and a
 /// card its agent left there afterwards is blocked, not given once more.
 #[test]

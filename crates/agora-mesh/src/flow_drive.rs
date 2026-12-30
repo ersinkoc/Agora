@@ -448,11 +448,10 @@ impl FlowRuntime {
     /// t-6003 S3b-3c (ADR-0169 decision 7): what the card of the task in hand, and of the review task the flow made for it, shows.
     pub fn card(&self, statement: &v1::FlowStatement) -> v1::TaskFlowRun {
         let run = self.run.as_ref();
+        let flow = run.and_then(|_| agora_core::flow::parse(&statement.flow).ok());
         let step_id = run
-            .and_then(|r| {
-                let flow = agora_core::flow::parse(&statement.flow).ok()?;
-                flow.steps.get(r.step).map(|s| s.id.clone())
-            })
+            .zip(flow.as_ref())
+            .and_then(|(r, flow)| flow.steps.get(r.step).map(|s| s.id.clone()))
             .unwrap_or_default();
         let state = match run {
             _ if self.state != FlowState::Enabled => TaskFlowRunState::Paused,
@@ -467,7 +466,7 @@ impl FlowRuntime {
             None => TaskFlowRunState::Waiting,
         };
         let words = run.map_or_else(CardNote::default, |r| {
-            let tail = r.carried.as_ref().and_then(|c| c.tail.as_deref());
+            let tail = flow.as_ref().and_then(|flow| r.shown_tail(flow));
             CardNote::of(r.last_note.as_deref(), tail)
         });
         v1::TaskFlowRun {

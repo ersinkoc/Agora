@@ -1661,6 +1661,12 @@ impl MeshServer {
             .unwrap_or_default()
     }
 
+    /// The flow run on card `task`, as the window gets it.
+    pub(crate) fn card_run_for_test(&self, task: &str) -> Option<v1::TaskFlowRun> {
+        let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards.as_ref()?.flow_runs_now().remove(task)
+    }
+
     /// A change to `project`'s cards through the board's own commit, as an agent's tool call makes one.
     pub(crate) fn board_change_for_test<T>(
         &self,

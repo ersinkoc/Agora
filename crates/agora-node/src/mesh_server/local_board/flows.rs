@@ -1043,7 +1043,7 @@ impl LocalBoards {
 
     /// t-6003 S3b-3c (`LocalTaskBoardRow.flow_run`, ADR-0169 decision 7): what each card in a flow shows, by task id: the task in
     /// hand and the review task the flow made for it, as this board holds them now.
-    pub(super) fn flow_runs_now(&self) -> BTreeMap<String, v1::TaskFlowRun> {
+    pub(in crate::mesh_server) fn flow_runs_now(&self) -> BTreeMap<String, v1::TaskFlowRun> {
         let mut runs = BTreeMap::new();
         for (project, rt) in self.flows.iter().flat_map(|(p, runs)| {
             runs.values()

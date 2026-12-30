@@ -490,6 +490,31 @@ impl RunState {
             .any(|((_, key), n)| is_read(*key, *n) && n & TO_DO != 0)
     }
 
+    /// The check's output that belongs under [`Self::last_note`] on the card: the one the next give carries, and, once that give went out, the
+    /// same one until the agent reports the work again (t-15780: the flow gives it back by itself, and the person still reads why).
+    pub fn shown_tail(&self, flow: &Flow) -> Option<&str> {
+        if let Some(note) = &self.carried {
+            return note.tail.as_deref();
+        }
+        let waits = match flow.steps.get(self.step).map(|s| &s.kind) {
+            Some(Kind::Give { .. }) => matches!(self.phase, Phase::Given { .. }),
+            Some(Kind::Wait { on, .. }) => *on == WaitFor::Reported,
+            _ => false,
+        };
+        if !waits || self.given_to != Holder::Task {
+            return None;
+        }
+        let asked = flow.steps.iter().enumerate().any(|(from, step)| {
+            let mut edges = step.kind.edges().into_iter();
+            edges.any(|(key, edge)| {
+                edge.tail
+                    && edge.note == self.last_note
+                    && (edge.to > from || self.took(from, &key))
+            })
+        });
+        self.tail.as_deref().filter(|_| asked)
+    }
+
     /// Whether the run took the back edge `key` ([`Kind::edges`]) of step `from`.
     fn took(&self, from: usize, key: &str) -> bool {
         let key = match key {
@@ -2057,12 +2082,21 @@ next = "tests-passed"
         );
         assert_eq!(run.carried, None);
         assert!(!run.sent_back);
+        assert_eq!(run.shown_tail(&flow), Some("3 failed"), "the give is out");
         // t-15701: that give never reached its agent, whether or not the run already waits for its report: it stands there again with
         // the note, and the step it had taken since is not counted.
         let (give, note) = (run.step, run.last_note.clone());
         let mut early = run.clone();
         r.advance(&mut run, task(TaskFact::Held), &mut used, NOW);
         assert!(matches!(run.phase, Phase::Waiting { .. }));
+        assert_eq!(run.shown_tail(&flow), Some("3 failed"), "the agent works");
+        let mut reported = run.clone();
+        r.advance(&mut reported, task(TaskFact::Reported), &mut used, NOW);
+        assert_eq!(reported.shown_tail(&flow), None, "the next report");
+        // Work that never failed a check has none, though the last check wrote something.
+        let mut passed = run.clone();
+        (passed.last_note, passed.tail) = (None, Some("3 passed".into()));
+        assert_eq!(passed.shown_tail(&flow), None);
         let used_before = early.steps_used;
         for run in [&mut early, &mut run] {
             assert!(!run.clone().undelivered(&flow, give + 1, true, true));

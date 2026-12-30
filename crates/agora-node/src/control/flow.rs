@@ -7759,6 +7759,10 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             prompt.contains("The tests failed.") && prompt.contains("boom"),
             "{prompt}"
         );
+        // t-15780: the card still shows that output while the developer works on it again.
+        let card = n.mesh.card_run_for_test(&second).unwrap();
+        assert!(card.note.starts_with("The tests failed."), "{card:?}");
+        assert!(card.check_output.contains("boom"), "{card:?}");
     }
 
     /// Amendment F decision 4: the person accepts or returns the report between the flow's decision to take it back and its write: their
