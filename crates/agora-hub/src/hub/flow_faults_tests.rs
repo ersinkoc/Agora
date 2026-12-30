@@ -4431,6 +4431,8 @@ fn real_message_step_store_fail_preserves_old_row_and_retry_keeps_both() {
     for at in 2..10 {
         s.drive(at * 1_000);
     }
+    // The old one went alone, and nobody answers here: the new one goes once that post is given up.
+    s.drive(130_000);
     let sent: Vec<String> = s
         .hub
         .take_notice_sends()

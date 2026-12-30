@@ -285,6 +285,8 @@ pub struct Standing {
     /// t-16565: the agents a post is out to, and since when: what is said meanwhile goes in one post after it.
     out: BTreeMap<Reader, u64>,
     last_seq: u64,
+    /// When what is owed was last looked at ([`Self::clock`]).
+    looked_ms: u64,
 }
 
 /// Who a post goes to: the project, the machine and the agent.
@@ -441,10 +443,11 @@ impl Standing {
         if seen.cause != cause || seen.enable != statement.nonce {
             *seen = fresh();
         }
-        // A clock set back starts the wait again rather than making it longer.
+        // A clock set back starts the waits again rather than making them longer.
         seen.since_ms = seen.since_ms.min(now_ms);
+        seen.again_ms = seen.again_ms.min(now_ms.saturating_add(RETRY_MS));
         let waited = cause.2 != "ungiven" || now_ms >= seen.since_ms.saturating_add(UNGIVEN_MS);
-        if seen.told || !waited || now_ms < seen.again_ms.min(now_ms.saturating_add(RETRY_MS)) {
+        if seen.told || !waited || now_ms < seen.again_ms {
             return None;
         }
         seen.again_ms = now_ms.saturating_add(RETRY_MS);
@@ -502,6 +505,22 @@ impl Standing {
             .retain(|(project, sha256)| in_force(project, sha256));
     }
 
+    /// A clock set back moves the times of what is owed and of the posts that are out back with it, so that nothing waits longer.
+    /// One taken before and given back after keeps its end, so it may be tried that much longer.
+    fn clock(&mut self, now_ms: u64) {
+        let back = std::mem::replace(&mut self.looked_ms, now_ms).saturating_sub(now_ms);
+        if back == 0 {
+            return;
+        }
+        for owed in &mut self.owed {
+            owed.until_ms = owed.until_ms.saturating_sub(back);
+            owed.again_ms = owed.again_ms.saturating_sub(back);
+        }
+        for since in self.out.values_mut() {
+            *since = since.saturating_sub(back);
+        }
+    }
+
     /// Keeps a notice that reached nobody.
     pub fn owe(&mut self, notice: Notice, now_ms: u64) {
         self.owe_after(Owed::new(notice, now_ms), now_ms, RETRY_MS);
@@ -509,6 +528,7 @@ impl Standing {
 
     /// Keeps `owed` for the time it has left, to be sent again `wait_ms` from now at the soonest.
     pub fn owe_after(&mut self, mut owed: Owed, now_ms: u64, wait_ms: u64) {
+        self.clock(now_ms);
         if owed.seq == 0 {
             self.last_seq += 1;
             owed.seq = self.last_seq;
@@ -526,6 +546,7 @@ impl Standing {
     /// takes the older ones along and never overtakes them. What it says of a flow that stands still no more is dropped (t-16565).
     /// [`Self::posts`] makes the posts of it.
     pub fn take_owed(&mut self, now_ms: u64) -> Vec<Owed> {
+        self.clock(now_ms);
         let seen = &self.seen;
         self.owed.retain(|o| {
             now_ms < o.until_ms
@@ -551,6 +572,7 @@ impl Standing {
     /// task by the flow itself the newest is said alone. An agent whose last post is not answered yet ([`Self::answered`]) gets the next
     /// one after it, and what one post has no room for waits too.
     pub fn posts(&mut self, taken: Vec<Owed>, now_ms: u64) -> Vec<Vec<Owed>> {
+        self.clock(now_ms);
         self.out
             .retain(|_, since| now_ms.saturating_sub(*since) < OUT_MS);
         let mut by: BTreeMap<Reader, Vec<Owed>> = BTreeMap::new();
@@ -613,6 +635,7 @@ impl Standing {
 
     /// Sends what is owed with `send`, which says whether it went; what did not is tried again until its time is over.
     pub fn pay(&mut self, now_ms: u64, mut send: impl FnMut(&Notice) -> bool) {
+        self.clock(now_ms);
         self.owed.retain_mut(|o| {
             if now_ms >= o.until_ms {
                 return false;
@@ -873,6 +896,58 @@ mod tests {
         s.owe(notice, 0);
         s.pay(OWED_MS, |_| panic!("its time is over"));
         assert!(s.owed.is_empty());
+    }
+
+    /// A clock set back an hour: what is tried again after ten seconds is not tried an hour later, and an agent whose last post is still
+    /// out does not wait an hour longer for the next one.
+    #[test]
+    fn a_clock_set_back_does_not_put_off_what_is_tried_again() {
+        const HOUR: u64 = 60 * 60 * 1000;
+        let (then, now) = (5 * HOUR, 4 * HOUR);
+        let notice = |text: &str| Notice {
+            to: AgentId::new("lead"),
+            node: NodeId::new("n"),
+            flow: "f".into(),
+            task: None,
+            text: text.into(),
+        };
+        let (flow, mut rt) = standing_at_a_give();
+        rt.run.as_mut().unwrap().paused = Some(Pause::StepsSpent);
+        let mut s = Standing::default();
+        let mut due = |now| s.due(P, SHA, &flow, &by(1), &rt, now).is_some();
+        assert!(due(then), "told, but the leader could not be reached");
+        assert!(!due(now));
+        assert!(due(now + RETRY_MS), "the leader is told again");
+
+        let mut s = Standing::default();
+        s.owe(notice("paid"), then);
+        s.pay(now, |_| panic!("not at once"));
+        let mut sent = 0;
+        s.pay(now + RETRY_MS, |_| {
+            sent += 1;
+            false
+        });
+        assert_eq!(sent, 1, "a notice a machine keeps");
+        s.pay(now + OWED_MS, |_| panic!("its hour is over"));
+
+        let mut s = Standing::default();
+        s.owe(notice("owed"), then);
+        assert!(s.take_owed(now).is_empty());
+        assert_eq!(s.take_owed(now + RETRY_MS).len(), 1, "one the hub keeps");
+
+        let mut s = Standing::default();
+        assert_eq!(s.posts(vec![Owed::new(notice("one"), then)], then).len(), 1);
+        assert!(s.posts(vec![Owed::new(notice("two"), now)], now).is_empty());
+        let kept = s.take_owed(now + OUT_MS);
+        assert_eq!(s.posts(kept, now + OUT_MS).len(), 1, "the next post");
+
+        // A longer wait asked for stays as long as it was.
+        let mut s = Standing::default();
+        s.owe_after(Owed::new(notice("later"), then), then, 6 * RETRY_MS);
+        for at in 0..6 {
+            assert!(s.take_owed(now + at * RETRY_MS).is_empty(), "{at}");
+        }
+        assert_eq!(s.take_owed(now + 6 * RETRY_MS).len(), 1);
     }
 
     #[test]
