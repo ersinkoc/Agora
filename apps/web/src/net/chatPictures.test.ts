@@ -148,7 +148,9 @@ describe('the pictures of a conversation', () => {
   });
 
   it('that are gone are remembered up to a bound, the newest', async () => {
-    const m = machine({});
+    // It answers without a timer: Windows' shortest one is 15 ms, and there are 201 of them.
+    const asked: string[] = [];
+    const m = { asked, source: { ...machine({}).source, read: async (id: Uint8Array) => { asked.push(`${id[0]}`); throw Object.assign(new Error('x'), { code: 'attach.unknown' }); } } };
     const nth = (n: number): ChatImageLine => ({ ...line(1), id: n.toString(16).padStart(32, '0') });
     for (let n = 0; n <= PICTURES_MISSING_MAX; n++) askPicture(m.source, nth(n), here);
     await vi.waitFor(() => expect(m.asked).toHaveLength(PICTURES_MISSING_MAX + 1), 5000);
