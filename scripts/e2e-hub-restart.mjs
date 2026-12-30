@@ -12,7 +12,7 @@ import { connect, createServer } from 'node:net';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { settleHubRecord } from './browser-harness.mjs';
 import { launch } from './e2e-engine.mjs';
@@ -100,7 +100,7 @@ try {
     const p = new URL(route.request().url()).pathname;
     if (p.startsWith('/api/') || p === '/ws') return route.continue();
     const file = resolve(WEB, p === '/' ? 'index.html' : p.replace(/^\/+/, ''));
-    if ((file === WEB || file.startsWith(`${WEB}/`)) && existsSync(file) && statSync(file).isFile()) {
+    if ((file === WEB || file.startsWith(WEB + sep)) && existsSync(file) && statSync(file).isFile()) {
       const ext = file.slice(file.lastIndexOf('.'));
       const response = await route.fetch();
       const { 'content-length': _, 'content-encoding': __, ...hdrs } = response.headers();
