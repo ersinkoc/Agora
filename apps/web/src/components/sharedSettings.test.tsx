@@ -478,3 +478,52 @@ it.each(['success', 'throw', 'sign-out'] as const)('handles a late removal after
   if (result === 'throw') expect(report).toHaveBeenCalledExactlyOnceWith({ name: docs.name, key: 'shared-error-other' });
   else expect(report).not.toHaveBeenCalled();
 });
+
+describe('keyboard focus in the shared item editor', () => {
+  it.each(['Add', 'Change'])('opens on Name and returns to %s on Cancel', async action => {
+    await render(fake([docs]).source);
+    button(action)!.focus();
+    await click(button(action));
+    expect(document.activeElement === host.querySelector('input[id$="-name"]')).toBe(true);
+    const cancel = button(t('shared-cancel'))!;
+    cancel.focus();
+    await click(cancel);
+    expect(document.activeElement === button(action)).toBe(true);
+  });
+
+  it('does not focus the text field on a pointer click', async () => {
+    await render(fake([]).source);
+    act(() => { button('Add')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
+    expect(host.querySelector('input[id$="-name"]')).toBeTruthy();
+    expect(document.activeElement).not.toBe(host.querySelector('input[id$="-name"]'));
+  });
+
+  it.each([false, true])('returns to the saved row unless focus has moved (left=%s)', async left => {
+    const f = fake([docs]);
+    let finish!: (value: SharedResult) => void;
+    f.source.publish = () => new Promise(resolve => { finish = resolve; });
+    await render(f.source);
+    await click(button('Change'));
+    const submit = button('Sign and share the change')!;
+    submit.focus();
+    await click(submit);
+    const other = document.createElement('button');
+    host.append(other);
+    if (left) other.focus();
+    await act(async () => { finish({ ok: true }); });
+    const row = host.querySelector('.set-item__name')!.closest('li');
+    expect(document.activeElement === (left ? other : row)).toBe(true);
+  });
+
+  it('leaves a removed file on the next file, then Add files, never a Remove button', async () => {
+    await startSkill(fake([]));
+    await pickFiles([file('one.md', 'a'), file('two.md', 'b')]);
+    for (const name of ['one.md', 'two.md']) {
+      const remove = button(t('shared-skill-file-remove', { name }))!;
+      remove.focus();
+      await click(remove);
+      const target = name === 'one.md' ? host.querySelector('[title="two.md"]')!.closest('li') : button(t('shared-skill-files-add'));
+      expect(document.activeElement === target).toBe(true);
+    }
+  });
+});

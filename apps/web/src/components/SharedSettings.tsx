@@ -118,6 +118,25 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
   const [removing, setRemoving] = useState<SharedItem | undefined>();
   const removeOpener = useRef<HTMLButtonElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const changeButton = useRef<HTMLButtonElement | null>(null);
+  const addFilesButton = useRef<HTMLButtonElement>(null);
+  const rows = useRef<HTMLUListElement>(null);
+  const afterEdit = useRef<'name' | 'back' | { saved: string } | undefined>(undefined);
+  const keySubmit = useRef(false);
+  useLayoutEffect(() => {
+    const next = afterEdit.current;
+    afterEdit.current = undefined;
+    if (!next) return;
+    if (next === 'name') nameInput.current?.focus();
+    else if (next === 'back') {
+      (changeButton.current?.isConnected ? changeButton.current : addButton.current)?.focus();
+    } else if (document.activeElement === document.body && !draft) {
+      const row = Array.from(rows.current?.children ?? []).find(el => el.getAttribute('data-shared-item') === next.saved);
+      if (row instanceof HTMLElement) row.focus();
+      else addButton.current?.focus();
+    }
+  }, [draft, items]);
   const [fileNote, setFileNote] = useState<{ key: string; name: string } | undefined>();
   const choices = useMemo(() => kinds ?? knownKindChoices(readKnown(storage())), [kinds]);
   const id = useId();
@@ -126,10 +145,14 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
   const listGen = useRef(0);
   const filesGen = useRef(0);
   const busyRef = useRef(false);
-  const load = useCallback(() => {
+  const load = useCallback((saved?: { name: string; signal: AbortSignal }) => {
     const gen = ++listGen.current;
     return source.list().then(
-      (next) => { if (listGen.current === gen) setItems(next); },
+      (next) => {
+        if (listGen.current !== gen) return;
+        if (saved && !saved.signal.aborted) afterEdit.current = { saved: saved.name };
+        setItems(saved ? next.slice() : next);
+      },
       // A read that fails keeps a list already shown (t-13635): it is read again when the connection is back.
       () => { if (listGen.current === gen) setItems((shown) => (Array.isArray(shown) ? shown : 'failed')); },
     );
@@ -159,7 +182,13 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
     if (!draft || busyRef.current) return;
     const item = draftItem(draft);
     if (typeof item === 'string') { setError(item); return; }
-    await send(item, draft.projectId, draft.kinds);
+    if (!keySubmit.current) return send(item, draft.projectId, draft.kinds);
+    // The form goes away before the refreshed list arrives. A later interaction owns focus instead.
+    const pending = new AbortController();
+    const leave = () => pending.abort();
+    for (const type of ['focusin', 'pointerdown', 'blur']) window.addEventListener(type, leave, { signal: pending.signal });
+    try { await send(item, draft.projectId, draft.kinds, pending.signal); }
+    finally { pending.abort(); }
   };
   // ADR-0155 point 11 (t-2126): the Agora guide as this release ships it, for every project (or, shared already, for the projects it was).
   const guide = guideState(list);
@@ -171,7 +200,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
       if (!r.ok && draftsCleared() === era) onLateFailure?.({ name, key: publishErrorKey(r) });
     };
   };
-  const send = async (item: ShareItemDef, projectId: string, limit: readonly string[]) => {
+  const send = async (item: ShareItemDef, projectId: string, limit: readonly string[], signal?: AbortSignal) => {
     if (busyRef.current) return;
     busyRef.current = true;
     const gen = loadGen.current;
@@ -190,7 +219,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
       setDraft(undefined);
       setFileNote(undefined);
       setError(undefined);
-      void load();
+      await load(signal ? { name: item.name, signal } : undefined);
     } catch {
       if (loadGen.current === gen) setError(publishErrorKey({ code: 'hub.unreachable' }));
       else late({ ok: false, code: 'hub.unreachable' });
@@ -276,7 +305,10 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
 
   return (
     <SettingsCard id="shared" icon="puzzle" title={t('settings-shared')} description={t('shared-desc')}
-      end={!draft && canSign ? <Button ref={addButton} size="sm" onClick={() => { filesGen.current++; setFileNote(undefined); setError(undefined); setDraft(EMPTY); }}><Icon name="plus" className="size-3.5" />{t('shared-add')}</Button>
+      end={!draft && canSign ? <Button ref={addButton} size="sm" onClick={event => {
+        changeButton.current = null;
+        if (event.detail === 0) afterEdit.current = 'name';
+        filesGen.current++; setFileNote(undefined); setError(undefined); setDraft(EMPTY); }}><Icon name="plus" className="size-3.5" />{t('shared-add')}</Button>
         : list.length > 0 ? <Pill>{t('shared-count', { count: list.length })}</Pill> : undefined}>
       {Array.isArray(items) && canSign && !draft && guide.state !== 'current' && <SettingsBlock>
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2" data-shared-guide={guide.state}>
@@ -293,9 +325,9 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
         : items === 'failed' ? <SettingsBlock><p className="m-0" role="status">{t('shared-load-failed')}</p></SettingsBlock>
         : list.length === 0 && !draft ? <SettingsBlock><p className="muted m-0">{t(canSign ? 'shared-empty' : 'shared-empty-no-device')}</p></SettingsBlock>
         : list.length > 0 && (
-          <ul className="set-list" aria-label={t('settings-shared')}>
+          <ul ref={rows} className="set-list" aria-label={t('settings-shared')}>
             {list.map((x) => (
-              <li key={x.name} className="set-item">
+              <li key={x.name} tabIndex={-1} data-shared-item={x.name} className="set-item">
                 <span className="set-os" aria-hidden><Icon name={x.kind !== 'mcp_server' ? 'think' : x.mcp?.url ? 'globe' : 'terminal'} className="size-4" /></span>
                 <span className="set-item__main">
                   <span className="set-item__name"><bdi>{x.name}</bdi></span>
@@ -310,7 +342,11 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
                 <span className="set-item__end">
                   {x.refused.length === 0 ? <Pill tone="finished" icon={<Icon name="check" className="size-3" />}>{t('shared-no-refusals')}</Pill>
                     : <Pill tone="plain" icon={<Icon name="warn" className="size-3" />}>{t('shared-refused-count', { count: x.refused.length })}</Pill>}
-                  {canSign && <Button size="sm" variant="ghost" disabled={busy} onClick={() => edit(x)}>{t('shared-change')}</Button>}
+                  {canSign && <Button size="sm" variant="ghost" disabled={busy} onClick={event => {
+                    changeButton.current = event.currentTarget;
+                    if (event.detail === 0) afterEdit.current = 'name';
+                    edit(x);
+                  }}>{t('shared-change')}</Button>}
                   {canSign && <Button size="sm" variant="danger-ghost" disabled={busy} onClick={(event) => { removeOpener.current = event.currentTarget; setRemoving(x); }} aria-label={t('shared-remove-named', { name: x.name })}><Icon name="trash" className="size-3.5" /></Button>}
                 </span>
                 {x.refused.map((r) => {
@@ -326,7 +362,7 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
         <form className="set-form" aria-label={t('shared-form')} onSubmit={(e) => { e.preventDefault(); if (!busy) void publish(); }}>
           <div className="set-form__row">
             <label htmlFor={field('name')} className="set-form__label">{t('shared-name')}</label>
-            <input id={field('name')} value={draft.name} onChange={(e) => set({ name: e.target.value.trim() })} placeholder="docs-search" autoComplete="off" spellCheck={false} maxLength={64} />
+            <input ref={nameInput} id={field('name')} value={draft.name} onChange={(e) => set({ name: e.target.value.trim() })} placeholder="docs-search" autoComplete="off" spellCheck={false} maxLength={64} />
           </div>
           <div className="set-form__row">
             <span className="set-form__label" id={field('runs')}>{t('shared-runs')}</span>
@@ -347,16 +383,23 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
               <div className="grid min-w-0 gap-2" role="group" aria-labelledby={field('files')}>
                 {draft.otherFiles.length > 0 && <ul className="m-0 grid list-none gap-1 p-0">
                   {draft.otherFiles.map((f) => (
-                    <li key={f.path} className="flex min-w-0 items-center gap-2 text-body">
+                    <li key={f.path} tabIndex={-1} className="flex min-w-0 items-center gap-2 text-body">
                       <span className="min-w-0 flex-1 truncate font-mono" dir="ltr" title={f.path}>{f.path}</span>
                       <span className="text-caption text-muted tabular-nums">{t('shared-skill-file-size', { count: bytes(f.content) })}</span>
-                      <Button size="sm" variant="ghost" onClick={() => { setFileNote(undefined); set({ otherFiles: draft.otherFiles.filter((x) => x !== f) }); }}
+                      <Button size="sm" variant="ghost" onClick={event => {
+                        if (event.detail === 0) {
+                          const next = event.currentTarget.closest('li')?.nextElementSibling;
+                          (next instanceof HTMLLIElement ? next : addFilesButton.current)?.focus();
+                        }
+                        setFileNote(undefined);
+                        set({ otherFiles: draft.otherFiles.filter((x) => x !== f) });
+                      }}
                         aria-label={t('shared-skill-file-remove', { name: f.path })}><Icon name="trash" className="size-3.5" /></Button>
                     </li>
                   ))}
                 </ul>}
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" onClick={() => fileInput.current?.click()} disabled={busy}><Icon name="plus" className="size-3.5" />{t('shared-skill-files-add')}</Button>
+                  <Button ref={addFilesButton} size="sm" onClick={() => fileInput.current?.click()} disabled={busy}><Icon name="plus" className="size-3.5" />{t('shared-skill-files-add')}</Button>
                   <input ref={fileInput} type="file" multiple hidden data-skill-file-input="" aria-label={t('shared-skill-files-add')}
                     onChange={(e) => { const picked = [...(e.target.files ?? [])]; e.target.value = ''; void addFiles(picked); }} />
                 </div>
@@ -420,8 +463,11 @@ export function SharedSettings({ source, machineName, projects, canSign, kinds, 
           <div className="set-form__row">
             <span aria-hidden className="set-form__label" />
             <div className="set-form__actions">
-              <Button type="submit" variant="primary" disabled={busy}>{t(list.some((x) => x.name === draft.name) ? 'shared-publish-change' : 'shared-publish')}</Button>
-              <Button onClick={() => { filesGen.current++; setFileNote(undefined); setDraft(undefined); setError(undefined); }} disabled={busy}>{t('shared-cancel')}</Button>
+              <Button type="submit" variant="primary" disabled={busy} onClick={event => { keySubmit.current = event.detail === 0; }}>{t(list.some((x) => x.name === draft.name) ? 'shared-publish-change' : 'shared-publish')}</Button>
+              <Button onClick={event => {
+                if (event.detail === 0) afterEdit.current = 'back';
+                filesGen.current++; setFileNote(undefined); setDraft(undefined); setError(undefined);
+              }} disabled={busy}>{t('shared-cancel')}</Button>
             </div>
           </div>
         </form>
