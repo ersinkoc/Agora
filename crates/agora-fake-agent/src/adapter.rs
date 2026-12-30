@@ -24,6 +24,9 @@
 //! `--pid-file=PATH` it writes its process id to PATH first (t-6088 B2).
 //! - `prompt-error`: answers the prompt with a JSON-RPC error that carries no stable reason (ADR-0110).
 //! - `prompt-exited`: answers the prompt with the error `data` of `ask-exited` (ADR-0110).
+//! - with `crash-before-reply` anywhere in it: ends with status 3 once it has read the prompt, unanswered (t-17766).
+//! - with `busy-reply` anywhere in it: refuses the prompt before any work, with the reason `adapter.busy`.
+//! - with `error-in-turn` anywhere in it: begins its turn, says `begun`, and only then answers the prompt with an error with no reason.
 //! - `ask-reserved`: like `ask`, but the request's action is `agent.start` (a name only the node may use); the answer is written to `applied.txt`.
 //! - `ask:ACTION|DETAIL`: like `ask`, with that action and detail (#1147: words of the agent's own on an approval card).
 //! - `later-ask`: answers the prompt, waits 1.5 s, then behaves like `ask` (a request that comes while the node may be away, ADR-0093),
@@ -335,9 +338,29 @@ pub fn run<R: BufRead, W: Write>(mut input: R, out: &mut W) -> io::Result<()> {
                     send(out, &json!({"jsonrpc": "2.0", "id": id, "error": error}))?;
                     continue;
                 }
-                // t-17766: exit right after reading the prompt line, before answering, so the node gets Exited with never_given false.
-                if text == "crash-before-reply" {
+                // t-17766: how a dispatched card's prompt can fail; its words stand in the card's title, so anywhere in the prompt.
+                if text.contains("crash-before-reply") {
                     std::process::exit(3);
+                }
+                if let (Some(id), true) = (&id, text.contains("busy-reply")) {
+                    let data = json!({"code": "adapter.busy"});
+                    send(
+                        out,
+                        &json!({"jsonrpc": "2.0", "id": id,
+                            "error": {"code": -32603, "message": "adapter.busy", "data": data}}),
+                    )?;
+                    continue;
+                }
+                if let (Some(id), true) = (&id, text.contains("error-in-turn")) {
+                    state(out, &session, "WORKING")?;
+                    let said = json!({"sessionId": session, "text": {"text": "begun"}});
+                    note(out, "chat/append", said)?;
+                    send(
+                        out,
+                        &json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000, "message": "limit"}}),
+                    )?;
+                    state(out, &session, "IDLE")?;
+                    continue;
                 }
                 reply(out, json!({}))?;
                 match text {

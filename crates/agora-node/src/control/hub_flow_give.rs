@@ -1562,6 +1562,162 @@ mod tests {
         }
     }
 
+    /// A hub with the open card `t-1` titled `title`: it hands the claim out and takes the card back, noting why.
+    struct CardLink {
+        title: &'static str,
+        released: Mutex<Vec<v1::DispatchFailureReason>>,
+    }
+
+    impl CardLink {
+        fn answer(done: Done, v: &serde_json::Value) {
+            done(Ok(crate::mesh_server::BoardReply {
+                shared: true,
+                result_json: agora_mesh::mcp::ok_tool_result(v).to_string(),
+            }));
+        }
+    }
+
+    impl crate::mesh_server::RemoteLink for CardLink {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Err("node.offline".into()));
+        }
+
+        fn board(&self, _: &str, _: &str, tool: &str, _: &str, done: Done) {
+            let said = match tool {
+                "task_list" => serde_json::json!([
+                    {"task_id": "t-1", "title": self.title, "detail": "", "status": "open"}
+                ]),
+                _ => serde_json::json!({"ok": true, "claim_revision": "7"}),
+            };
+            Self::answer(done, &said);
+        }
+
+        fn release_dispatch(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            why: v1::DispatchFailureReason,
+            done: Done,
+        ) {
+            self.released.lock().unwrap().push(why);
+            Self::answer(done, &serde_json::json!({"ok": true}));
+        }
+    }
+
+    /// t-17766, the whole way of a shared flow's give whose prompt fails, sent at once and out of the agent's queue: the card goes back as
+    /// `Refused`, for another agent, only when not a word can have reached this one. An adapter that ended on reading the prompt, or that
+    /// answered with an error after its turn began, leaves nobody knowing: `Unspecified`, so a person looks before anybody goes on.
+    #[test]
+    fn a_shared_give_whose_prompt_fails_says_refused_only_when_no_word_reached_the_agent() {
+        use v1::DispatchFailureReason::{Refused, Unspecified};
+        for (title, why) in [
+            ("crash-before-reply", Unspecified),
+            ("error-in-turn", Unspecified),
+            ("busy-reply", Refused),
+        ] {
+            for queued in [false, true] {
+                let what = format!("{title}, queued {queued}");
+                let dir = dir_of(&format!("prompt-fails-{title}-{queued}"));
+                let repo = dir.join("proj");
+                std::fs::create_dir_all(&repo).unwrap();
+                let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+                let fake =
+                    serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
+                let mut sup = supervisor();
+                sup.register(
+                    agora_adapters::Manifest::parse(&format!(
+                        "kind = \"chat\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n\
+                         [adapter]\ncommand = [{fake}, \"--adapter\", \"--turns\"]\n"
+                    ))
+                    .unwrap(),
+                );
+                let request = crate::supervisor::StartRequest {
+                    kind: "chat".into(),
+                    checkout: repo.clone(),
+                    worktree_root: repo.clone(),
+                    name: "chat".into(),
+                    base: None,
+                };
+                let at = std::time::Instant::now();
+                let agent = sup
+                    .start_in_directory(&request, project.clone(), at)
+                    .unwrap();
+                let project = project.to_string();
+                let n = node_with(dir, sup, repo.clone());
+                statements(&n, &project);
+                started(&n, &project, agent.as_str(), 7);
+                n.mesh
+                    .take_team_statement(&team(&project, agent.as_str()))
+                    .unwrap();
+                n.mesh
+                    .mesh()
+                    .lock()
+                    .unwrap()
+                    .register(agora_mesh::broker::AgentInfo {
+                        id: agent.clone(),
+                        kind: "chat".into(),
+                        node: "n".into(),
+                        project: project.clone(),
+                        label: "chat".into(),
+                        worktree: String::new(),
+                        state: "idle".into(),
+                    });
+                // By this computer's clock: the give is asked again by it before its prompt goes out.
+                let now = crate::grants::now_ms();
+                let s = flow(&n.owner, &project, agent.as_str(), now + HOUR, true);
+                n.mesh.hub_statements().unwrap().take_flow(&s, now).unwrap();
+                let hub = Arc::new(CardLink {
+                    title,
+                    released: Mutex::default(),
+                });
+                n.mesh.set_remote(hub.clone());
+                if queued {
+                    let (_, sent) = super::super::actions::submit_to_adapter_inner(
+                        &n.ctx,
+                        n.ctx.sup(),
+                        &agent,
+                        "hold:x",
+                        Vec::new(),
+                        Vec::new(),
+                        |_| (),
+                    );
+                    assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)), "{what}");
+                }
+                let d = give(&s, "developer", agent.as_str());
+                let given = hub_flow_dispatch(&n.ctx, &d, now, true, &mut |_, _| true);
+                assert_eq!(given.is_ok(), queued, "{what}: {given:?}");
+                if queued {
+                    assert!(hub.released.lock().unwrap().is_empty(), "{what}: it waits");
+                    let holder = n.mesh.flow_task_holder(&project, "t-1");
+                    assert_eq!(holder.as_ref(), Some(&agent), "{what}");
+                    std::fs::write(repo.join("go.txt"), "").unwrap();
+                }
+                let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+                while hub.released.lock().unwrap().is_empty() {
+                    assert!(std::time::Instant::now() < end, "{what}: never given back");
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    // As the node's loop does.
+                    let events = n.ctx.sup().tick(std::time::Instant::now());
+                    for e in &events {
+                        crate::daemon::chat_event(&n.ctx.chat, &n.mesh, e, crate::grants::now_ms());
+                    }
+                }
+                assert_eq!(*hub.released.lock().unwrap(), [why], "{what}");
+                assert!(n.mesh.dispatches().is_empty(), "{what}");
+                let holder = n.mesh.flow_task_holder(&project, "t-1");
+                assert_eq!(holder, None, "{what}: the give's record went with it");
+            }
+        }
+    }
+
     /// ADR-0185 step 09b: the check of a pinned flow's task runs for the agent this node gave it to, the statement vouched in the
     /// specialist domain (the one of what this node keeps), and only while that agent runs the pinned run; a restarted agent holds no
     /// check, and a statement other than the one kept is refused as for any flow.
