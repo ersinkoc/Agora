@@ -611,7 +611,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Git Bash's interactive shell loses the first key typed after a window resize** (t-15545, measured on WHITE 2026-12-26, Windows
   10.0.26300, GNU bash 5.3.15 of Git for Windows). Seen once as the red of `cli`'s `start_attach_stop_from_the_command_line` (the shell
-  got `tty size`). Agora loses none: straight into an `agora-platform` pseudo-console 19,800 keys over 3,382 resizes, and through
+  got `tty size`). The raw-reader controls lost none: straight into an `agora-platform` pseudo-console 19,800 keys over 3,382 resizes, and through
   `agora terminal attach` 6,600 keys over 900 resizes, each read raw and written to a file, every key once and in order. Interactive
   `sh -i` with nothing of Agora's in between: the first key after a resize lost in 17 to 33 lines of 100, at 0 to 200 ms after the
   resize; none without resizes; `cmd.exe` none. Not run: the window's own input path on its own (it ends in the same pseudo-console as
@@ -619,9 +619,31 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `keys_through_attach_while_it_is_resized` watches our own path. Look again with a newer Git for Windows.
   2026-12-30, on another Windows PC with bash 5.3.20, through the phone-sized window (`cat -v` typed after 390 > 360 > 390 px, 20 tries a
   program, in turns): 0.3.111 lost the `c` 6 times, round 64 twice. The window sent it and the machine took it each time. Half of the tries
-  waited until the size had stood still for 500 ms, and lost as many (3 and 1): the wait does not help, so the loss is the first key after a
-  resize whenever it comes, and more than the 0 to 200 ms measured above. `e2e-phone.mjs`'s row "Esc and Left from the key bar" can go
+  waited until the size had stood still for 500 ms, and lost as many (3 and 1): 500 ms of stable size did not prevent the loss, beyond
+  the 0 to 200 ms interval measured above. `e2e-phone.mjs`'s row "Esc and Left from the key bar" can go
   red by it on Windows: 2 of 2 with the web served from a folder, then 0 of 3 with each program's own web.
+  2026-12-30, AERO, Windows 10.0.26300, GNU bash 5.3.20: a direct native ConPTY host, with no Agora client, hub, node or holder,
+  sent each test byte once. A test-only shell function wrote a marker to a private file; a command with its first `c` missing was
+  recorded separately. Each row has 20 completed trials (columns × rows, not pixels):
+
+  | Native interactive-shell condition | First `c` missing |
+  | --- | ---: |
+  | No resize, 49 × 43 | 0/20 |
+  | Same size, 49 × 43 → 49 × 43 | 0/20 |
+  | Height, 49 × 43 → 49 × 36, immediate input | 5/20 |
+  | Same height change, input after 50 ms | 4/20 |
+  | Same height change, input after 200 ms | 12/20 |
+  | Same height change, input after 500 ms | 3/20 |
+  | Burst, 45 × 43 → 49 × 36 → 49 × 43, immediate input | 6/20 |
+
+  Thus 0/40 without a changed size and 30/100 with one; the waits are experiment conditions, not a typing delay to add to the product.
+  With the same host, `read -e` wrote the entire returned line to a file: no loss in 20 unresized trials, and six lines missing only `c`
+  in 20 height changes with 50 ms before input (all six reads returned success). The resized `read -n1` control was invalid: its reader
+  ended before input in all 20 trials; its empty files do not mean 20 lost keys. Setup errors and intentional negative calibrations
+  are separate from these counts. This reproduces the symptom without the Agora path; it does not by itself identify the internal
+  Windows, MSYS, Bash or Readline cause. Related external reports are [MSYS2 #414](https://github.com/msys2/msys2-runtime/issues/414)
+  and the [Git for Windows runtime candidate #158](https://github.com/git-for-windows/msys2-runtime/pull/158), open and unmerged when
+  read on 2026-12-30. The candidate was not installed or validated locally. No product input delay, dummy key or replay is proposed.
 
 - **An agent that restarts gets none of its shared servers when another program holds its servers' file for a moment on Windows**
   (t-15487, t-15488, t-15520 rest). `shared_items.rs` `prune_for_restart` removes the file on purpose when it cannot be written again (a
