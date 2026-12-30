@@ -36,8 +36,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-28). The machine's clock is ahead of the hub's, or it still keeps an earlier end. The hub asks it again less and less often, up to each
   minute, and after ten minutes the leader hears that no agent takes the card, which is not the cause. The reason on the card needs a word in
   the schema, so an ADR first.
-- **A take-back notice can be lost when a connection has died but the hub has not noticed yet** (t-17328). A machine
-  already known to be offline gets its notice later. A link still marked online uses the direct best-effort send.
 - **A machine keeps its record of a flow's give after the person took the card back** (t-17137, from reading, 2026-12-29). A shared flow's check
   runs for the agent in that record (`flow_given_to`, `crates/agora-node/src/mesh_server/hub_team.rs`), which only a refused or failed give
   removes. The hub asks for no such check any more, so nothing runs today; the machine itself would not refuse one.

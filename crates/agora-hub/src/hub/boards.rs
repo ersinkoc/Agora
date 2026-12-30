@@ -437,7 +437,6 @@ impl Hub {
             Some((prior, dispatch_ref, holder)) => (Some(prior), Some(dispatch_ref), Some(holder)),
             None => (None, None, None),
         };
-        let mut queued = false;
         let result = self
             .boards
             .edit_board(&g.view, &project, actor, edit, now_ms)
@@ -485,13 +484,12 @@ impl Hub {
                     .collect();
                 if let Some(holder) = &released_holder {
                     if let Some(setting) = self
-                        .take_back_setting(holder, &project, &id, finish_revision)
+                        .take_back_setting(holder, &project, &id, finish_revision, false)
                         .map_err(|_| {
                             Error::new(ErrorCode::Internal).with("incident_id", "board.store")
                         })?
                     {
                         made.push(setting);
-                        queued = true;
                     }
                 }
                 self.store_board(
@@ -508,9 +506,8 @@ impl Hub {
         if result.is_err() {
             self.boards.restore(&project, before);
         }
-        if let (Ok(task_id), Some(holder), false) = (&result, &released_holder, queued) {
-            let _reply =
-                super::task_transfer::tell_holder_taken_back(self.router(), holder, task_id);
+        if let (Ok(task_id), Some(holder)) = (&result, &released_holder) {
+            self.send_take_back(&mut g, holder, (&project, task_id), now_ms);
         }
         drop(g);
         if made_at.is_some() && result.is_ok() {
@@ -1377,6 +1374,18 @@ impl Hub {
             settings.push(super::task_transfer::kept_row(
                 project, task, &receipts, book,
             ));
+            // t-17688: kept with the move until the old holder's machine answers.
+            match self.take_back_setting(&holder, project, task, checkpoint.claim_revision, true) {
+                Ok(owed) => settings.extend(owed),
+                Err(_) => {
+                    if let Some(board) = before {
+                        self.boards.restore(project, board);
+                    }
+                    let mut r = refused();
+                    r.notices = a.notices;
+                    return r;
+                }
+            }
             handed_on = Some(super::task_transfer::checkpoint_json(&checkpoint));
             moved_from = Some((holder, task.to_owned()));
         }
@@ -1478,7 +1487,7 @@ impl Hub {
                 // The old holder hears of the move from its commit: once for each move, whichever way the owner's answer goes
                 // (agora-ac F1).
                 if let Some((holder, task)) = moved_from {
-                    super::task_transfer::tell_holder(&self.router, &holder, &task);
+                    self.send_take_back(&mut g, &holder, (project, &task), now_ms);
                 }
                 if let (
                     Some(revision),

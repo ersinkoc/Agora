@@ -721,15 +721,19 @@ impl Hub {
     }
 }
 
-/// The old holder's fixed notice that `task` was handed on, sent from the move's commit: its claim ended there. Best effort, like the
-/// board's notices: a node that is gone does not get its copy.
-pub(super) fn tell_holder(router: &crate::router::Router, holder: &str, task: &str) {
-    let _reply = tell_holder_with(
+/// The old holder's fixed notice that `task` was handed on: its claim ended there. One send; `take_backs` keeps the notice from the
+/// move's commit until the holder's machine answers.
+pub(super) fn tell_holder(
+    router: &crate::router::Router,
+    holder: &str,
+    task: &str,
+) -> Option<tokio::sync::oneshot::Receiver<v1::CommandResponse>> {
+    tell_holder_with(
         router,
         holder,
         task,
         agora_mesh::broker::task_moved_body(task),
-    );
+    )
 }
 
 /// t-17159: the old holder's fixed notice that the project's owner took `task` back (Take back, Mark done, or Send to review).
@@ -934,6 +938,46 @@ pub(crate) mod tests {
             .for_task("p", task)
             .map(|e| e.kind())
             .collect()
+    }
+
+    /// t-17688: a task handed on from an agent whose machine is away, or whose link is dead while the hub still calls it connected:
+    /// the agent hears of it on the next link, in the hand-on's own words, and once its machine answered never again.
+    #[test]
+    fn an_agent_away_at_the_hand_on_hears_of_it_when_its_machine_is_back() {
+        for dead_link in [false, true] {
+            let (hub, task) = held();
+            checkpoint(&hub, &task, 30);
+            let link = dead_link.then(|| hub.node_link_opened("alpha", vec![], 31).unwrap());
+            assert_eq!(hub.router().is_connected("alpha"), dead_link);
+            let (reference, revision) = mint(&hub, &task, 2, Instant::now());
+            result(claim(&hub, &task, &reference, revision, 40)).unwrap();
+            if let Some((link, unread, generation)) = link {
+                drop(unread);
+                hub.node_link_closed(link, generation, true, 31, 90_000);
+            }
+            let (_link, mut rx, _) = hub.node_link_opened("alpha", vec![], 90_001).unwrap();
+            let Ok(crate::router::ToNode::Command { request, reply, .. }) = rx.try_recv() else {
+                panic!("dead link {dead_link}: the old holder never heard of the hand-on")
+            };
+            let Some(v1::command_request::Command::MeshPost(post)) = request.command else {
+                panic!("{request:?}")
+            };
+            assert_eq!(post.to, "a");
+            assert_eq!(post.body, agora_mesh::broker::task_moved_body(&task));
+            reply
+                .send(v1::CommandResponse {
+                    result: Some(v1::command_response::Result::Ok(v1::CommandOk::default())),
+                    ..Default::default()
+                })
+                .unwrap();
+            hub.tick_take_backs(200_000);
+            assert!(rx.try_recv().is_err());
+            assert!(hub
+                .store()
+                .setting("board-take-back.alpha")
+                .unwrap()
+                .is_none());
+        }
     }
 
     /// t-3205 S8b (agora-ac's design B): the target's claim under the hub's transfer reference moves the task in one transaction: the

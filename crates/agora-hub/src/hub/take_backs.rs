@@ -1,4 +1,5 @@
-//! Take-back notices for disconnected machines (t-17328). Store the former
+//! Notices that a claim ended (taken back, or handed on), kept until the holder's machine answers (t-17328,
+//! t-17688: a link can be dead before the hub sees it). Store the former
 //! claim with the board write, not the message text. Only a connected machine
 //! needs delivery state in memory. All changes run under the hub lock.
 use super::{Hub, Inner};
@@ -12,9 +13,11 @@ const LIMIT: usize = 64;
 const RETRY_MS: u64 = 30_000;
 const LINK_WINDOW_MS: u64 = 10 * 60_000;
 
-// Project, task, previous local agent and the revision of its claim.
+// Project, task, previous local agent, the revision of its claim, and
+// whether the task was handed on to another agent rather than taken back.
 // Keep the revision: a late answer cannot remove a later take-back.
-type Claim = (String, String, String, u64);
+type Claim = (String, String, String, u64, bool);
+
 pub(super) type Pending = BTreeMap<String, Vec<Delivery>>;
 
 pub(super) struct Delivery {
@@ -22,15 +25,49 @@ pub(super) struct Delivery {
     reply: Option<Receiver<CommandResponse>>,
     next: u64,
     until: u64,
+    // Taken back over an open link: a refusal that outlasts the window ends
+    // the notice. One kept for an absent machine waits for the next link.
+    live: bool,
     done: bool,
+}
+
+impl Delivery {
+    fn new(claim: Claim) -> Self {
+        Delivery {
+            claim,
+            reply: None,
+            next: 0,
+            until: 0,
+            live: false,
+            done: false,
+        }
+    }
 }
 
 fn key(node: &str) -> String {
     format!("board-take-back.{node}")
 }
 
+// A stored take-back keeps the four parts it had before hand-ons came.
 fn encode(rows: &[Claim]) -> Result<Vec<u8>, StoreError> {
-    serde_json::to_vec(rows).map_err(|e| StoreError(e.to_string()))
+    let rows: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|(project, task, agent, revision, moved)| match moved {
+            true => serde_json::json!([project, task, agent, revision, true]),
+            false => serde_json::json!([project, task, agent, revision]),
+        })
+        .collect();
+    serde_json::to_vec(&rows).map_err(|e| StoreError(e.to_string()))
+}
+
+fn decode(bytes: &[u8]) -> Result<Vec<Claim>, serde_json::Error> {
+    let mut rows: Vec<serde_json::Value> = serde_json::from_slice(bytes)?;
+    for parts in rows.iter_mut().filter_map(|row| row.as_array_mut()) {
+        if parts.len() == 4 {
+            parts.push(false.into());
+        }
+    }
+    rows.into_iter().map(serde_json::from_value).collect()
 }
 
 impl Hub {
@@ -39,7 +76,7 @@ impl Hub {
             None => Ok(Vec::new()),
             // Only malformed content counts as empty. A store read error
             // above must not turn a later write into a replacement queue.
-            Some(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+            Some(bytes) => Ok(decode(&bytes).unwrap_or_else(|_| {
                 crate::log_line!("board take-back: {node}: unreadable notice data");
                 Vec::new()
             })),
@@ -53,16 +90,14 @@ impl Hub {
         project: &str,
         task: &str,
         revision: u64,
+        moved: bool,
     ) -> Result<Option<(String, Vec<u8>)>, StoreError> {
         let Some((node, agent)) = split_key(holder) else {
             return Ok(None);
         };
-        if self.router().is_connected(node) {
-            return Ok(None);
-        }
         let mut rows = self.stored_take_backs(node)?;
-        rows.retain(|(p, id, a, _)| p != project || id != task || a != agent);
-        rows.push((project.into(), task.into(), agent.into(), revision));
+        rows.retain(|(p, id, a, _, _)| p != project || id != task || a != agent);
+        rows.push((project.into(), task.into(), agent.into(), revision, moved));
         let drop_count = rows.len().saturating_sub(LIMIT);
         if drop_count > 0 {
             rows.drain(..drop_count);
@@ -71,6 +106,50 @@ impl Hub {
             );
         }
         Ok(Some((key(node), encode(&rows)?)))
+    }
+
+    /// The board write that kept the notice is stored: send it now when the
+    /// machine is connected. It leaves the store only with the answer, so a
+    /// link that was already dead loses nothing.
+    pub(super) fn send_take_back(
+        &self,
+        g: &mut Inner,
+        holder: &str,
+        claim: (&str, &str),
+        now: u64,
+    ) {
+        let Some((node, agent)) = split_key(holder) else {
+            return;
+        };
+        if !self.router().is_connected(node) {
+            return;
+        }
+        let rows = match self.stored_take_backs(node) {
+            Ok(rows) => rows,
+            Err(e) => {
+                crate::log_line!("board take-back: {node}: unable to read pending notices: {e}");
+                return;
+            }
+        };
+        // Every stored row gets its place here: what is retired later is
+        // written from this list. An older row this link gave up on stays so.
+        let mut previous = g.take_backs.remove(node).unwrap_or_default();
+        let mut pending = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut item = match previous.iter().position(|old| old.claim == row) {
+                Some(i) => previous.swap_remove(i),
+                None => Delivery::new(row),
+            };
+            let (project, task, to, _, _) = &item.claim;
+            if (project.as_str(), task.as_str(), to.as_str()) == (claim.0, claim.1, agent) {
+                item.until = now.saturating_add(LINK_WINDOW_MS);
+                item.live = true;
+            }
+            pending.push(item);
+        }
+        if self.deliver_take_backs(g, node, &mut pending, now) {
+            g.take_backs.insert(node.to_owned(), pending);
+        }
     }
 
     pub(super) fn forget_take_backs(&self, g: &mut Inner, node: &str) {
@@ -98,14 +177,9 @@ impl Hub {
         for claim in rows {
             let mut item = match previous.iter().position(|old| old.claim == claim) {
                 Some(i) => previous.swap_remove(i),
-                None => Delivery {
-                    claim,
-                    reply: None,
-                    next: 0,
-                    until: 0,
-                    done: false,
-                },
+                None => Delivery::new(claim),
             };
+            item.live = false;
             item.until = now.saturating_add(LINK_WINDOW_MS);
             if !item.done {
                 item.next = 0;
@@ -153,10 +227,14 @@ impl Hub {
             }
             // The agent may not be registered yet. Keep the claim on disk
             // after ten minutes of refusals and try again on the next link.
-            if now < row.next || now >= row.until {
+            if now >= row.until {
+                row.done |= row.live;
                 continue;
             }
-            let (project, task, agent, _) = &row.claim;
+            if now < row.next {
+                continue;
+            }
+            let (project, task, agent, _, moved) = &row.claim;
             let holder = qualified(node, agent);
             let id = qualified(project, task);
             if g.view
@@ -168,7 +246,11 @@ impl Hub {
                 row.done = true;
                 continue;
             }
-            row.reply = super::task_transfer::tell_holder_taken_back(self.router(), &holder, task);
+            row.reply = if *moved {
+                super::task_transfer::tell_holder(self.router(), &holder, task)
+            } else {
+                super::task_transfer::tell_holder_taken_back(self.router(), &holder, task)
+            };
             row.next = now.saturating_add(RETRY_MS);
         }
         // An ACK is final in memory. Back off failed store writes without
@@ -208,7 +290,7 @@ mod tests {
         let hub = Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
         let _guard = hub.lock();
         let (key, bytes) = hub
-            .take_back_setting("alpha/a", "p", "t-1", 1)
+            .take_back_setting("alpha/a", "p", "t-1", 1, false)
             .unwrap()
             .unwrap();
         hub.store.set_setting(&key, &bytes).unwrap();
@@ -219,7 +301,7 @@ mod tests {
             .execute_batch("CREATE TEMP TABLE settings (key TEXT)")
             .unwrap();
         assert!(hub.store.setting(&key).is_err());
-        let attempt = hub.take_back_setting("alpha/a", "p", "t-2", 2);
+        let attempt = hub.take_back_setting("alpha/a", "p", "t-2", 2, false);
         hub.store
             .lock()
             .unwrap()
@@ -230,12 +312,22 @@ mod tests {
             "a failed read must not produce a replacement"
         );
         let (_, merged) = hub
-            .take_back_setting("alpha/a", "p", "t-2", 2)
+            .take_back_setting("alpha/a", "p", "t-2", 2, false)
             .unwrap()
             .unwrap();
-        let rows: Vec<Claim> = serde_json::from_slice(&merged).unwrap();
+        let rows = decode(&merged).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].1, "t-1");
+    }
+
+    #[test]
+    fn a_row_kept_before_hand_ons_came_reads_as_a_take_back_and_is_written_the_same() {
+        let old = br#"[["p","t-1","a",7]]"#;
+        let mut rows = decode(old).unwrap();
+        assert_eq!(rows, [("p".into(), "t-1".into(), "a".into(), 7, false)]);
+        assert_eq!(encode(&rows).unwrap(), old);
+        rows.push(("p".into(), "t-2".into(), "a".into(), 8, true));
+        assert_eq!(decode(&encode(&rows).unwrap()).unwrap(), rows);
     }
 
     #[test]
@@ -244,7 +336,7 @@ mod tests {
         let mut g = hub.lock();
         for n in 1..=65 {
             let (key, bytes) = hub
-                .take_back_setting("alpha/a", "p", &format!("t-{n}"), n)
+                .take_back_setting("alpha/a", "p", &format!("t-{n}"), n, false)
                 .unwrap()
                 .unwrap();
             hub.store.set_setting(&key, &bytes).unwrap();
@@ -253,7 +345,7 @@ mod tests {
         assert_eq!(rows.len(), 64);
         assert_eq!(rows[0].1, "t-2");
         let (key, bytes) = hub
-            .take_back_setting("alpha/a", "p", "t-2", 99)
+            .take_back_setting("alpha/a", "p", "t-2", 99, false)
             .unwrap()
             .unwrap();
         hub.store.set_setting(&key, &bytes).unwrap();

@@ -220,7 +220,13 @@ impl Hub {
             "",
         );
         let owed = self
-            .take_back_setting(&owner, &project, &request.task_id, request.claim_revision)
+            .take_back_setting(
+                &owner,
+                &project,
+                &request.task_id,
+                request.claim_revision,
+                false,
+            )
             .map_err(|_| board_error())?;
         let result = self.release_shared_claim(
             &mut g,
@@ -233,12 +239,8 @@ impl Hub {
             owed.as_slice(),
             now_ms,
         );
-        if result.is_ok() && owed.is_none() {
-            let _reply = super::task_transfer::tell_holder_taken_back(
-                self.router(),
-                &owner,
-                &request.task_id,
-            );
+        if result.is_ok() {
+            self.send_take_back(&mut g, &owner, (&project, &request.task_id), now_ms);
         }
         drop(g);
         result
@@ -1607,6 +1609,118 @@ mod tests {
             .setting("board-take-back.alpha")
             .unwrap()
             .is_none());
+    }
+
+    /// t-17688: the hub still calls the machine connected, but nothing reads that link any more. The notice is kept until a link
+    /// answers, whichever of the three acts ended the claim, and an answer ends it for good.
+    #[test]
+    fn a_holder_on_a_dead_link_hears_of_the_take_back_on_the_next_one() {
+        for act in 0..3 {
+            let hub = board();
+            hub.task_review_set(
+                &v1::TaskReviewSet {
+                    project_id: "p".into(),
+                    enabled: true,
+                },
+                21,
+            )
+            .unwrap();
+            let take = offline_take(&hub);
+            let (dead, unread, generation) = hub.node_link_opened("alpha", vec![], 29).unwrap();
+            assert!(hub.router().is_connected("alpha"));
+            if act == 0 {
+                hub.task_take_back("owner", &take, 30).unwrap();
+            } else {
+                hub.board_edit(
+                    "owner",
+                    BoardEdit {
+                        project_id: "p".into(),
+                        edit: Some(Edit::Finish(v1::BoardTaskFinish {
+                            task_id: take.task_id.clone(),
+                            claim_revision: take.claim_revision,
+                            target: if act == 1 {
+                                v1::TaskFinishTarget::Done
+                            } else {
+                                v1::TaskFinishTarget::Review
+                            } as i32,
+                            ..Default::default()
+                        })),
+                    },
+                    30,
+                )
+                .unwrap();
+            }
+            // The first copy went into the dead link; the hub learns only now that it is gone.
+            drop(unread);
+            assert!(hub.node_link_closed(dead, generation, true, 29, 90_000));
+            let (_link, mut rx, _) = hub.node_link_opened("alpha", vec![], 90_001).unwrap();
+            let Ok(crate::router::ToNode::Command { request, reply, .. }) = rx.try_recv() else {
+                panic!("act {act}: the notice was lost with the link")
+            };
+            let Some(v1::command_request::Command::MeshPost(post)) = request.command else {
+                panic!("act {act}: expected the notice")
+            };
+            assert_eq!(post.refs, [take.task_id]);
+            reply
+                .send(v1::CommandResponse {
+                    result: Some(v1::command_response::Result::Ok(v1::CommandOk::default())),
+                    ..Default::default()
+                })
+                .unwrap();
+            hub.tick_take_backs(90_002);
+            assert!(rx.try_recv().is_err());
+            assert!(hub
+                .store()
+                .setting("board-take-back.alpha")
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    /// t-17688: an agent that ended is refused by its machine. Over an open link that ends after the window, so the store does not
+    /// fill with notices nobody will read; a notice an earlier link gave up on stays, and is not sent again for a new one.
+    #[test]
+    fn a_refused_take_back_over_an_open_link_is_let_go_and_leaves_older_ones_alone() {
+        let hub = board();
+        let old = offline_take(&hub);
+        hub.task_take_back("owner", &old, 30).unwrap();
+        let (_link, mut rx, _) = hub.node_link_opened("alpha", vec![], 40).unwrap();
+        let refuse_all = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<crate::router::ToNode>| {
+            let mut refs = Vec::new();
+            while let Ok(crate::router::ToNode::Command { request, reply, .. }) = rx.try_recv() {
+                if let Some(v1::command_request::Command::MeshPost(post)) = request.command {
+                    refs.extend(post.refs);
+                }
+                let _ = reply.send(v1::CommandResponse {
+                    result: Some(v1::command_response::Result::Err(
+                        Error::new(ErrorCode::MeshRecipientUnknown).to_info(),
+                    )),
+                    ..Default::default()
+                });
+            }
+            refs
+        };
+        for n in 0..=20 {
+            hub.tick_take_backs(40 + n * 30_000);
+            refuse_all(&mut rx);
+        }
+        let new = offline_take(&hub);
+        hub.task_take_back("owner", &new, 700_000).unwrap();
+        let mut sent = refuse_all(&mut rx);
+        for n in 1..=21 {
+            hub.tick_take_backs(700_000 + n * 30_000);
+            sent.extend(refuse_all(&mut rx));
+        }
+        assert_eq!(sent.len(), 20, "{sent:?}");
+        assert!(sent.iter().all(|id| *id == new.task_id), "{sent:?}");
+        let kept = hub
+            .store()
+            .setting("board-take-back.alpha")
+            .unwrap()
+            .unwrap();
+        let kept = String::from_utf8(kept).unwrap();
+        assert!(kept.contains(&format!("\"{}\"", old.task_id)), "{kept}");
+        assert!(!kept.contains(&format!("\"{}\"", new.task_id)), "{kept}");
     }
 
     /// t-17159: on a shared board, a person's Take back, Mark done, or Send to review on a claimed card sends one fixed `board`
