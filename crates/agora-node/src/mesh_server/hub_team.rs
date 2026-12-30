@@ -1955,7 +1955,9 @@ pub(crate) mod tests {
         }
     }
 
-    const NOW: u64 = 1_800_000_000_000;
+    /// Far ahead of any computer's clock (the year 2096): some of these tests ask what reads the real one, and nothing here may have
+    /// ended by then (t-17803).
+    const NOW: u64 = 4_000_000_000_000;
 
     /// A grant to `lead` bound to run `bound`, made at `version`, signed by `key` as `device`.
     fn grant(
