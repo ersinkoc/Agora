@@ -7,7 +7,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, us
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { machineKey, type AgentTileModel, type CommandModel, type SessionModel } from '../model';
-import { isRich, mergeLines, queuedNote, queueState, startsConversation, trimLines, type ChatLine, type ChatSource } from '../net/chat';
+import { isRich, mergeLines, queuedNote, queueState, rejoin, startsConversation, trimLines, type ChatLine, type ChatSource } from '../net/chat';
 import { groupTurns, pairDiffs, turnMs, workLines, type TurnItem } from '../net/chatView';
 import { atBottom, grew, jumped, keepPosition, laidOut, resized, scrolled, sizeOf, start, type Follow, type Size } from '../net/follow';
 import { refusalKey, type ActionResult } from '../net/refusal';
@@ -208,7 +208,14 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   // ADR-0089 decision 4 (M3.3): pages older than what the node's live snapshot held, from its transcript, while the source can ask. Ids
   // start at 1 and run on across restarts, so a conversation whose oldest entry held is the first has nothing older to offer (agent-160);
   // a terminal agent's first is its session file's start (`startsConversation`).
-  const [past, setPast] = useState<'more' | 'loading' | 'none' | 'failed'>('more');
+  const [asking, setPast] = useState<'more' | 'loading' | 'none' | 'failed'>('more');
+  // The oldest entry held when the machine said that nothing older remains. A new snapshot can hold only later ones (t-17828): the pages
+  // before them can be asked for again.
+  const [beginsAt, setBeginsAt] = useState<number>();
+  const oldestHeld = lines[0]?.id;
+  const past = asking === 'none' && beginsAt !== undefined && oldestHeld !== undefined && oldestHeld > beginsAt ? 'more' : asking;
+  const oldestNow = useRef(oldestHeld);
+  oldestNow.current = oldestHeld;
   // t-13964: whether this source has answered once (its first snapshot), and an ended agent's conversation asked for from its machine's
   // file when that answer was empty (a node keeps an ended agent's conversation only on disk after its restart).
   const [answered, setAnswered] = useState(false);
@@ -551,10 +558,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (!source) return;
     // t-5500: a pane drawn again (another place and back) starts from what this source last gave the window. Offline the source gives
     // nothing until the link is back, and an empty pane would say "Nothing said yet" under a list that keeps the last view.
-    setHeld(keptLines.get(source) ?? { lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0; setPast(source.older ? 'more' : 'none');
+    setHeld(keptLines.get(source) ?? { lines: [], trimmed: 0 }); setShown(PAGE); setFollow(start); seen.current = 0; setPast(source.older ? 'more' : 'none'); setBeginsAt(undefined);
     setAnswered(false); setRecovered('idle'); setUnknownHere(false);
     const sub = source.connect((incoming, replace) => { if (replace) setAnswered(true); setHeld((h) => {
-      const t = trimLines(replace ? [...incoming] : mergeLines(h.lines, incoming));
+      const t = trimLines(replace ? rejoin(h.lines, incoming) : mergeLines(h.lines, incoming));
       if (t.lines === h.lines) return h; // nothing new: nothing redraws
       const next = { lines: t.lines, trimmed: (replace ? 0 : h.trimmed) + t.dropped };
       keptLines.set(source, next);
@@ -655,7 +662,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       if (found.length > 0) {
         setHeld((h) => ({ lines: mergeLines(h.lines, found), trimmed: h.trimmed }));
         setShown((n) => n + found.length);
-        setPast(more ? 'more' : 'none');
+        setPast(more ? 'more' : 'none'); setBeginsAt(found[0]?.id);
       }
       if (askGen.current === ask || found.length > 0) setRecovered('done');
     }, () => { window.clearTimeout(timer); if (current()) setRecovered('failed'); });
@@ -683,11 +690,13 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     setPast('loading');
     source.older(oldest).then(({ lines: older, more }) => {
       if (olderGen.current !== gen) return;
+      // A snapshot that came meanwhile holds only later entries: this page would leave a hole before them. It is asked for again.
+      if (oldestNow.current !== oldest) { setPast('more'); return; }
       before.current = log.current?.scrollHeight;
       leave();
       setHeld((h) => ({ lines: mergeLines(h.lines, older), trimmed: h.trimmed }));
       setShown((n) => n + older.length);
-      setPast(more && older.length > 0 ? 'more' : 'none');
+      setPast(more && older.length > 0 ? 'more' : 'none'); setBeginsAt(older[0]?.id ?? oldest);
     }, () => { if (olderGen.current === gen) setPast('failed'); });
   };
   // Pressed in a turn (`from`), a file goes to that turn's own change of it; from anywhere else, to its last one.

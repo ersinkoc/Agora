@@ -361,7 +361,8 @@ Prepared plugin messages and submissions already in flight are excluded. A chat 
 the same way, per agent, when it is drawn again: the window crossing the phone width, or another agent opened and this one again (t-11898).
 
 **History** opens a snapshot of the loaded questions and replies. Search and the timeline move through these messages
-while live updates continue behind the dialog. Load earlier pages before opening History to include them. The context ring in the header opens usage, including token counts, elapsed time while connected,
+while live updates continue behind the dialog. Load earlier pages before opening History to include them. Pages that were loaded stay when the
+link breaks and comes back; where too much was said meanwhile for them to join, **Load earlier messages** is offered again (t-17828). The context ring in the header opens usage, including token counts, elapsed time while connected,
 plan limits and reset times, and the machine's processor and memory readings when available. Without a context reading the button is a gauge.
 The pane menu offers **Conversation history** separately from the repository's **History**. In the full-size view **Choose theme** is in ⋯.
 **Search this conversation** (t-16198), the magnifier beside History, opens a row under the header: a field, the count of matching messages

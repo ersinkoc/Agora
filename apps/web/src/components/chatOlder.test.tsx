@@ -24,6 +24,64 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 const older = () => host.querySelector<HTMLButtonElement>('button[data-older]');
 
 describe('older pages of a conversation', () => {
+  // t-17828: a phone's link breaks and comes back many times a day, and each time the machine sends its newest entries again.
+  const reconnecting = (first: ChatLine[], pages: Record<number, { lines: ChatLine[]; more: boolean } | Promise<{ lines: ChatLine[]; more: boolean }>>) => {
+    let on: ((lines: ChatLine[], replace: boolean) => void) | undefined;
+    const asked: number[] = [];
+    const source: ChatSource = {
+      connect(onLines) { on = onLines; onLines(first, true); return { close() {} }; },
+      older(beforeId) { asked.push(beforeId); return Promise.resolve(pages[beforeId] ?? { lines: [], more: false }); },
+    };
+    return { source, asked, again: (lines: ChatLine[]) => act(() => on?.(lines, true)) };
+  };
+  const draw = async (source: ChatSource) => { act(() => root.render(<PromptBox agent={agent} source={source} send={async () => true} />)); await flush(); };
+  const press = async () => { await act(async () => { older()?.click(); }); await flush(); };
+
+  it('keeps the pages the person loaded when the link comes back and the new snapshot joins them', async () => {
+    const r = reconnecting([line(21), line(22)], { 21: { lines: [line(19), line(20)], more: false } });
+    await draw(r.source);
+    await press();
+    r.again([line(22), line(23)]);
+    for (const id of [19, 20, 21, 22, 23]) expect(host.textContent?.split(`entry ${id}`)).toHaveLength(2);
+    // Still from its beginning: nothing older is offered.
+    expect(older()).toBeNull();
+  });
+
+  it('offers the older pages again when the new snapshot starts later than what was held', async () => {
+    const r = reconnecting([line(21), line(22)], { 21: { lines: [line(20)], more: false }, 40: { lines: [line(39)], more: true } });
+    await draw(r.source);
+    await press();
+    expect(older()).toBeNull();
+    r.again([line(40), line(41)]);
+    // No hole: what does not join goes, and the way back to it is there.
+    expect(host.textContent).not.toContain('entry 22');
+    expect(older()?.textContent).toBe('Load earlier messages');
+    await press();
+    expect(r.asked).toEqual([21, 40]);
+    expect(host.textContent).toContain('entry 39');
+  });
+
+  it('leaves out a page that answers after a later snapshot, and offers it again', async () => {
+    let answer: (page: { lines: ChatLine[]; more: boolean }) => void = () => {};
+    const r = reconnecting([line(21)], { 21: new Promise((done) => { answer = done; }) });
+    await draw(r.source);
+    await press();
+    r.again([line(40)]);
+    await act(async () => { answer({ lines: [line(20)], more: false }); });
+    await flush();
+    expect(host.textContent).not.toContain('entry 20');
+    expect(older()?.textContent).toBe('Load earlier messages');
+  });
+
+  it('negative control: a snapshot whose ids began again keeps nothing of the conversation before', async () => {
+    const r = reconnecting([line(21), line(22)], { 21: { lines: [line(20)], more: false } });
+    await draw(r.source);
+    await press();
+    r.again([{ ...line(21), atMs: 9000, text: 'another one' }]);
+    expect(host.textContent).toContain('another one');
+    expect(host.textContent).not.toContain('entry 20');
+  });
+
   it('loads the page before the oldest entry held, then the next, and stops when the node says nothing remains', async () => {
     const asked: number[] = [];
     const source: ChatSource = {

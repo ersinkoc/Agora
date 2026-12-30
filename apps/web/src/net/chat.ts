@@ -193,6 +193,16 @@ export function mergeLines(held: readonly ChatLine[], incoming: readonly ChatLin
   return out ?? (held as ChatLine[]);
 }
 
+/** What is held after a new snapshot (a reconnect brings one, with the newest entries only): the snapshot, below the older pages the person
+ *  had loaded when it joins them, that is when its first entry is held (the same id and time). One that does not join replaces them all, as
+ *  there would be a hole between, and one whose ids restarted is another conversation. */
+export function rejoin(held: readonly ChatLine[], snapshot: readonly ChatLine[]): ChatLine[] {
+  const first = snapshot[0];
+  if (!first) return [];
+  const { at, found } = find(held, first.id);
+  return found && at > 0 && (held[at] as ChatLine).atMs === first.atMs ? [...held.slice(0, at), ...snapshot] : [...snapshot];
+}
+
 function newestAgentId(list: readonly ChatLine[]): number {
   for (let i = list.length - 1; i >= 0; i--) if ((list[i] as ChatLine).role !== 'user') return (list[i] as ChatLine).id;
   return 0;
