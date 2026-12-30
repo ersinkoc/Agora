@@ -703,6 +703,14 @@ impl InputCount {
     }
 }
 
+/// Test-only scripted backing for [`InputHandle`], used to deterministically hit `EnterPipeClosed`
+/// on both Unix and Windows without relying on OS PTY timing or environment variables.
+#[cfg(test)]
+pub(crate) trait TestInputOps: Send + Sync {
+    fn write_input(&self, bytes: &[u8]) -> io::Result<()>;
+    fn held_child_exited(&self) -> Option<bool>;
+}
+
 /// A handle that writes input without the terminal (see [`TerminalHandle::input_handle`]); every write is counted for detection
 /// (ADR-0117). It gives no way to write past the count.
 #[derive(Clone)]
@@ -710,6 +718,8 @@ pub struct InputHandle {
     control: PtyControl,
     inputs: Arc<InputCount>,
     line: Arc<InputLine>,
+    #[cfg(test)]
+    test_ops: Option<Arc<dyn TestInputOps>>,
 }
 
 /// A terminal's writes that must not hold their caller, run in the order given on one thread at a time. A write into a terminal waits
@@ -921,9 +931,19 @@ impl InputLine {
 }
 
 impl InputHandle {
+    #[cfg(test)]
+    pub(crate) fn with_test_ops(mut self, ops: Arc<dyn TestInputOps>) -> Self {
+        self.test_ops = Some(ops);
+        self
+    }
+
     /// Read-only exit check for held terminals (`None` for direct terminals, `Some(true)` only when
     /// the holder confirms exit, `Some(false)` while running, detached, timed out, or unreachable).
     pub fn held_child_exited(&self) -> Option<bool> {
+        #[cfg(test)]
+        if let Some(ops) = &self.test_ops {
+            return ops.held_child_exited();
+        }
         self.control.held_child_exited()
     }
 
@@ -986,6 +1006,12 @@ impl InputHandle {
     }
 
     fn write_counted(&self, bytes: &[u8]) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(ops) = &self.test_ops {
+            ops.write_input(bytes)?;
+            self.inputs.note();
+            return Ok(());
+        }
         self.control.write_input(bytes)?;
         self.inputs.note();
         Ok(())
@@ -1384,6 +1410,8 @@ impl TerminalHandle {
             control: self.control()?.clone(),
             inputs: Arc::clone(&self.inputs),
             line: Arc::clone(&self.line),
+            #[cfg(test)]
+            test_ops: None,
         })
     }
 

@@ -10752,4 +10752,157 @@ mod server_tests {
         drop(server);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// t-17217 Round 62: deterministic end-to-end `paste_given` -> `paste_prompt` -> `EnterPipeClosed`
+    /// -> `give_back` test for both direct (`None`) and kept (`Some(false)` then `Some(true)`) terminals.
+    /// Runs on Unix and Windows without env vars, trial pauses, or relying on ConPTY's paste end marker.
+    #[test]
+    fn paste_given_enter_pipe_closed_gives_back_direct_and_kept_terminals() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        struct ScriptedOps {
+            writes: std::sync::atomic::AtomicUsize,
+            exit_checks: std::sync::atomic::AtomicUsize,
+            kept: bool,
+        }
+        impl crate::terminal::TestInputOps for ScriptedOps {
+            fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
+                let n = self
+                    .writes
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if n == 0 {
+                    // First write is the bracketed paste payload: accepted.
+                    assert!(!bytes.is_empty());
+                    Ok(())
+                } else {
+                    // Second write is Enter (`\r`): pipe closed right after paste.
+                    assert_eq!(bytes, b"\r");
+                    Err(io::Error::from(io::ErrorKind::BrokenPipe))
+                }
+            }
+            fn held_child_exited(&self) -> Option<bool> {
+                if !self.kept {
+                    return None;
+                }
+                let ask = self
+                    .exit_checks
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // First ask sees `Running`, second ask (on retry thread) sees `Exited`.
+                Some(ask >= 1)
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("agora-paste-ent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = Arc::new(MeshServer::new(&dir, Limits::default()).unwrap());
+        server.open_local_boards(&dir, "n", &Default::default());
+        server.adopt_local_board_without_review("p").unwrap();
+        let mut info = notice_info("a");
+        info.project = "p".into();
+        let sock_a = server.register(info).unwrap();
+        let mut a = Client::new(&sock_a);
+        let agent = AgentId::new("a");
+        let owner_of = |c: &mut Client, task_id: &str| {
+            c.tool("task_list", json!({}))
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["task_id"] == task_id)
+                .unwrap()["owner"]
+                .clone()
+        };
+
+        let config = agora_platform::PtyConfig::new(vec![agora_platform::default_shell()]);
+        let terminal = crate::terminal::TerminalHandle::start(
+            agora_platform::spawn(&config).unwrap(),
+            crate::terminal::TerminalOptions::default(),
+        )
+        .unwrap();
+        let base_input = terminal.input_handle().unwrap();
+
+        // 1. Direct terminal (`held_child_exited() == None`): given back immediately.
+        let t_direct = a.tool("task_create", json!({"title":"ent-direct"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let claim_d = server.dispatch_claim("p", &agent, &t_direct, None).unwrap();
+        let held_d = crate::task_dispatch::Held {
+            given: crate::task_dispatch::Given {
+                leader: None,
+                agent: agent.clone(),
+                task_id: t_direct.clone(),
+                shared: false,
+                anchor: claim_d.anchor,
+            },
+            prompt: "prompt-direct".into(),
+        };
+        let direct_ops = Arc::new(ScriptedOps {
+            writes: std::sync::atomic::AtomicUsize::new(0),
+            exit_checks: std::sync::atomic::AtomicUsize::new(0),
+            kept: false,
+        });
+        let direct_input = base_input.clone().with_test_ops(direct_ops.clone());
+        server.paste_given(&direct_input, &held_d);
+        assert_eq!(
+            direct_ops.writes.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "direct test must hit paste + Enter"
+        );
+        assert!(
+            owner_of(&mut a, &t_direct).is_null(),
+            "direct EnterPipeClosed must give the task back at once"
+        );
+
+        // 2. Kept terminal (`held_child_exited()`: Running on ask 1, Exited on ask 2):
+        //    given back once the background watcher observes Exited (bounded poll, no fixed sleep).
+        let t_kept = a.tool("task_create", json!({"title":"ent-kept"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let claim_k = server.dispatch_claim("p", &agent, &t_kept, None).unwrap();
+        let held_k = crate::task_dispatch::Held {
+            given: crate::task_dispatch::Given {
+                leader: None,
+                agent: agent.clone(),
+                task_id: t_kept.clone(),
+                shared: false,
+                anchor: claim_k.anchor,
+            },
+            prompt: "prompt-kept".into(),
+        };
+        let kept_ops = Arc::new(ScriptedOps {
+            writes: std::sync::atomic::AtomicUsize::new(0),
+            exit_checks: std::sync::atomic::AtomicUsize::new(0),
+            kept: true,
+        });
+        let kept_input = base_input.with_test_ops(kept_ops.clone());
+        server.paste_given(&kept_input, &held_k);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !owner_of(&mut a, &t_kept).is_null() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            kept_ops.writes.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "kept test must hit paste + Enter"
+        );
+        assert!(
+            kept_ops
+                .exit_checks
+                .load(std::sync::atomic::Ordering::SeqCst)
+                >= 2,
+            "kept test must retry after initial Running"
+        );
+        assert!(
+            owner_of(&mut a, &t_kept).is_null(),
+            "kept EnterPipeClosed must give the task back once holder reports Exited"
+        );
+
+        let _ = terminal.kill();
+        drop(terminal);
+        server.unregister(&agent);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
