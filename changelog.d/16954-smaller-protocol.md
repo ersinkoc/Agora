@@ -1,1 +1,1 @@
-- The window opens sooner: the code for its connection is about half the size and loads in half the time.
+- The connection code is about half the size. In the recorded comparison, that code took about half as long to load.

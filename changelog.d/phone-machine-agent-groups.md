@@ -1,2 +1,2 @@
-- On a phone, the agent groups you open in Machines > All stay open when you visit another tab, manage a machine, or return from another
-  page. Each machine keeps its own choice while the window is open, including when you change its width. Reloading starts them closed.
+- On a phone, Machines > All now shows compact rows. Tap a machine's name or agent count to open its Overview
+  and see its agents.
