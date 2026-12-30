@@ -287,7 +287,8 @@ describe('Set up a flow (t-6005)', () => {
     await openConfirm();
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', text));
     const sha8 = Array.from(digest, (x) => x.toString(16).padStart(2, '0')).join('').slice(0, 8);
-    expect(q('[data-flow-sign-identity]')?.textContent).toContain(`${read.flow.name} (${sha8})`);
+    // The card reads the hash on its own time; on a busy machine it comes after the test's.
+    await vi.waitFor(() => act(async () => expect(q('[data-flow-sign-identity]')?.textContent).toContain(`${read.flow.name} (${sha8})`)));
   });
 
   // t-13563: another window of the owner enables a change while this dialog is open: one line says so, the person's own text stays, the
