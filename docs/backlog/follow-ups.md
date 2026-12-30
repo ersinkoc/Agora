@@ -726,6 +726,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **Tests with a home of their own build the fake agent over the network** (t-17803, 2026-12-30). `private_home::init` keeps `RUSTUP_HOME`
+  but not `CARGO_HOME`. Where it runs before the shared support of `agora-fake-agent`, the inner `cargo build` looks for its packages in
+  the empty home and fetches the registry's index each time; without a network these tests are red. Seen in 75 tests,
+  two in `session_pick_acp` and the others in `agora-node`; with `CARGO_HOME` set by hand they pass offline. The way on: keep it there as
+  `RUSTUP_HOME` is kept.
+- **Two tests of `start_step.rs` were not tried under a moved clock** (t-17803, 2026-12-30). All other Rust tests that run on
+  Linux were looked at under dates in 2027 and 2028 with a preloaded clock. `the_step_gives_the_agent_what_the_fork_gives_it` and
+  `a_passed_descriptor_reaches_the_agent_through_the_step_as_through_the_fork` compare what a confined program prints, and that program
+  may not open the preload. Neither names a date.
 - **win**: On WHITE (2026-12-30, `2300ab85c173`), the first full walk stopped at `scripts/e2e-reachable.mjs:609`
   after 401 checks. After the other node restarted, `task_create` on the original node timed out at 15 s. The next
   `task_claim` had no task id. The exact error was
