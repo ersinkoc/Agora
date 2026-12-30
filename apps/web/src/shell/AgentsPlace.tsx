@@ -7,6 +7,7 @@ import { LoadingList, LoadingPane, waitingForFleet } from './LoadingShape';
 import type { Crumb, Place, PlaceProps } from './place';
 import { visible } from '../net/hidden';
 import { sameProject } from '../terminal/typingGrant';
+import { useProjectAdding } from '../components/SidebarProjects';
 import { SideHead } from './sideHead';
 
 const running = (s: PanelState) => s.fleet.filter((a) => !a.closed).length;
@@ -25,9 +26,11 @@ function OfflineCard({ since, onRetry }: { since?: number; onRetry?: () => void 
 
 function AgentsSecond({ host, actions, state }: PlaceProps) {
   const by = useGroupBy();
+  const canAdd = !!useProjectAdding() && !!host.addProject;
   return <>
     <SideHead labelKey="shell-place-agents">
       {actions.start && <button type="button" className="kit-btn kit-btn--primary kit-btn--sm" title={t('action-start-agent')} onClick={() => actions.start?.()}><Icon name="plus" className="size-3.5" /><span data-label>{t('action-start-agent')}</span></button>}
+      {canAdd && <button type="button" className="kit-btn kit-btn--sm" title={t('project-add')} aria-label={t('project-add')} data-project-add-open="side" onClick={() => host.addProject?.()}><Icon name="folderPlus" className="size-3.5" /><span data-label>{t('project-add')}</span></button>}
     </SideHead>
     {state.link === 'offline' && <OfflineCard since={host.offlineSince} {...(actions.retry ? { onRetry: actions.retry } : {})} />}
     <div className="shell-fill">{waitingForFleet(state) ? <LoadingList /> : host.agentList(by)}</div>

@@ -152,6 +152,11 @@
   .shell-side__head .kit-btn { gap: 0; padding-inline: var(--space-2); }
   .shell-side__head .kit-btn [data-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
+/* t-17932: when both Start an agent and Add a project sit in the side head, Add a project collapses to its folder icon first so neither wraps or cuts. */
+@container shell-side (max-width: 399px) {
+  .shell-side__head [data-project-add-open="side"] { gap: 0; padding-inline: var(--space-2); }
+  .shell-side__head [data-project-add-open="side"] [data-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 /* The agent list's head in Agents (t-3977, shell-chrome.md "Second area"): the filter and the project, then "show agents by"
    as four tabs with an accent underline. The gap between the tabs narrows with the area (8 to 16 px), so no word is ever cut. */
 .agent-list-head { flex-wrap: wrap; padding: 0 var(--space-3) var(--space-2); }
@@ -292,7 +297,7 @@
    them). A short pane keeps its lines (app.css `pane-body`), and more contrast brings every frame back. */
 .shell-main .pane-head { margin: 0; padding: var(--space-2) var(--space-3); border-color: transparent; border-radius: 0; }
 .shell-main .pane-head:not([data-project-tint]) { background: none; }
-.shell-main .pane-head__name { font-size: var(--text-16); }
+.shell-main :is(.pane-head__name, .pane-head__project) { font-size: var(--text-16); }
 .shell-main .pane-head[data-view='agent'] + .agent-body > .agent-info { margin-inline: var(--space-1); border-color: transparent; background: none; }
 .shell-main .pane-head:not([data-view='agent']) + * { margin-top: 0; }
 .shell-main .pane-views { position: relative; border-color: transparent; background: var(--surface-1); }

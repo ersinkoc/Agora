@@ -42,6 +42,8 @@ export interface ShellHost {
   readonly panel: (id: string) => ReactNode;
   /** The Agents list grouped one way, with the window's selection and its actions. */
   readonly agentList: (by: GroupBy) => ReactNode;
+  /** Opens the shared Add project dialog owned by the Agents list (`t-17932`); undefined for a watching window. */
+  readonly addProject?: () => void;
   /** The Settings place's seam: the sections this window offers, the devices waiting, one section drawn; undefined where the window has none. */
   readonly settings?: SettingsHost;
   /** The Agents list's project filter (empty for every project) and choosing one, for the breadcrumb's middle part (t-3845). */

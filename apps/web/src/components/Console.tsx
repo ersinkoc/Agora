@@ -295,6 +295,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [, textSize] = useState(0); // the size buttons follow the stored choice
   useEffect(() => { const on = () => textSize((n) => n + 1); window.addEventListener('agora-terminal-size', on); return () => window.removeEventListener('agora-terminal-size', on); }, []);
   const [showAgents, setShowAgents] = useState(saved?.showAgents ?? wide());
+  const [projectAddOpen, setProjectAddOpen] = useState(false);
   // The right panel starts open on a wide window; in the shell from 1280 px, since the icon bar and the second area take room too (at
   // 1200 px six panes were 171 px wide, too narrow for a chat's log and its message box: e2e-pane-composer).
   const [showDetails] = useState(saved?.showDetails ?? wideFrom(1280));
@@ -693,7 +694,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       project: { id: projectFilter, choose: chooseProject },
       ...(offlineSince !== undefined ? { offlineSince } : {}),
       ...(heldMessages ? { heldMessages } : {}),
-      agentList: (by) => <Explorer embedded stale={link !== 'live'} doingOf={doingOf} watching={watching} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectFilter)) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
+      ...(watching ? {} : { addProject: () => setProjectAddOpen(true) }),
+      agentList: (by) => <Explorer embedded addOpen={projectAddOpen} onAddOpen={setProjectAddOpen} stale={link !== 'live'} doingOf={doingOf} watching={watching} by={by} onBy={saveGroupBy} spread={spread} fleet={projectFilter ? fleet.filter((a) => a.projectId !== undefined && sameProject(a.projectId, projectFilter)) : fleet} machines={machines} projects={projectOptions} project={projectFilter} onProject={chooseProject} open={shownAgents} current={current?.id} onToggle={select} onStart={onStart} onCollapse={() => {}} onDismiss={removeClosed} everyone={!!onForget} forgetError={forgetError} onResume={resume} resuming={resuming} resumeError={resumeError} />,
     },
   };
   return (

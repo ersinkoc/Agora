@@ -93,6 +93,7 @@
     {"id": "draft.pack", "steps": [{"hash": "#/settings/appearance/editor"}, {"click": "button:text-is('Import pack…')"}, {"fill": "[data-pack-dialog] textarea", "text": "{\"partial\":"}, {"key": "Escape"}, {"click": "[data-danger] button:text-is('Discard changes')"}], "expect": "button:text-is('Import pack…')"},
     {"id": "place.home", "steps": [{"place": "Home"}], "expect": "main[data-place=\"home\"]"},
     {"id": "place.agents", "steps": [{"place": "Agents"}], "expect": "main[data-place=\"agents\"]"},
+    {"id": "project.add-side", "steps": [{"place": "Agents"}, {"click": "[data-project-add-open=side]"}], "expect": "[data-project-add]"},
     {"id": "agents.tab-strip", "steps": [{"place": "Agents"}], "expect": ".tab-strip [role=tab][aria-selected=true]:not([data-cut])"},
     {"id": "place.projects", "steps": [{"place": "Projects"}], "expect": "main[data-place=\"board\"]"},
     {"id": "chat.project-recipient", "steps": [{"hash": "#/chat"}, {"click": "[data-chat-list] [data-chat-room]"}], "expect": "form.team-composer [data-team-to]:has-text('Everyone in')"},

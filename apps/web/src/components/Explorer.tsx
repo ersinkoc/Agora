@@ -151,7 +151,10 @@ const agentId = (agent: AgentTileModel) => agent.id;
 type CardPlace = 'waiting' | 'list';
 
 // The left panel: machine → folder → agent, like a file explorer. Opening an agent puts it in a tab.
-export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, embedded, stale }: {
+export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching, embedded, stale, addOpen: addOpenProp, onAddOpen }: {
+  /** Controlled open state for the single AddProjectDialog when the shell's side head also opens it (t-17932). */
+  addOpen?: boolean;
+  onAddOpen?: (open: boolean) => void;
   /** t-5483: the window's link is not live, so an agent's state is as last known: its row says the state alone, with no age. */
   stale?: boolean;
   // How the list is grouped (one choice with the fleet console) and where each project is open (net/fleet.ts `projectSpread`).
@@ -337,7 +340,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       get available() { const row = focusedRow(); return !!row && starter.planOf(row).act !== 'off'; },
     } : false,
   });
-  const [addOpen, setAddOpen] = useState(false);
+  const [localAddOpen, setLocalAddOpen] = useState(false);
+  const addOpen = addOpenProp ?? localAddOpen;
+  const setAddOpen = onAddOpen ?? setLocalAddOpen;
   const runningIn = (id: string) => {
     const key = foldStoredProjectId(id);
     return fleet.filter((a) => !a.closed && foldStoredProjectId(projectKeyOf(a)) === key).length;

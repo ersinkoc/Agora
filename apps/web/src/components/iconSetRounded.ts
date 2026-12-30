@@ -6,6 +6,7 @@ export const TABLER_ROUNDED = {
   close: [["path",{"d":"M18 6l-12 12"}],["path",{"d":"M6 6l12 12"}]], // x
   chevron: [["path",{"d":"M9 6l6 6l-6 6"}]], // chevron-right
   folder: [["path",{"d":"M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2"}]], // folder
+  folderPlus: [["path",{"d":"M12 19h-7a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2h4l3 3h7a2 2 0 0 1 2 2v3.5"}],["path",{"d":"M16 19h6"}],["path",{"d":"M19 16v6"}]], // folder-plus
   terminal: [["path",{"d":"M8 9l3 3l-3 3"}],["path",{"d":"M13 15l3 0"}],["path",{"d":"M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -12"}]], // terminal-2
   files: [["path",{"d":"M14 3v4a1 1 0 0 0 1 1h4"}],["path",{"d":"M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"}],["path",{"d":"M9 9l1 0"}],["path",{"d":"M9 13l6 0"}],["path",{"d":"M9 17l6 0"}]], // file-text
   history: [["path",{"d":"M12 8l0 4l2 2"}],["path",{"d":"M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5"}]], // history
