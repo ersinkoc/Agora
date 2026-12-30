@@ -1782,6 +1782,7 @@ impl Early {
         peer: Option<u32>,
         links: &Links<'_>,
         stop: &AtomicBool,
+        wait: &mut ConnWait,
     ) -> Option<Shaken> {
         let reports = links.reports.as_deref()?;
         let mut shaken = Shaken {
@@ -1805,7 +1806,9 @@ impl Early {
                 }
                 // The start failed and its agent is gone: what was allowed under it ends with it.
                 Door::Unheld => return None,
-                Door::Handshake | Door::Wait => {}
+                Door::Handshake => wait.begin(),
+                Door::Wait => wait.still(&self.agent, WaitsFor::Process),
+                Door::Busy => wait.still(&self.agent, WaitsFor::Supervisor),
             }
             // While the supervisor is busy it is not known whether the start still runs: the line waits.
             if door == Door::Handshake {
@@ -1947,9 +1950,12 @@ pub(super) fn serve(
     if links.helpers.is_some() {
         conn.enable_spawn();
     }
+    let mut wait = ConnWait::default();
     let mut s = Session {
         conn,
-        github_reporting_run: links.take_next.bind_github_reporting_run(agent, stop),
+        github_reporting_run: links
+            .take_next
+            .bind_github_reporting_run(agent, stop, &mut wait),
         waiting: Vec::new(),
         owned: ConnectionAsks {
             mesh,
@@ -2049,7 +2055,8 @@ pub(super) fn serve(
                     continue;
                 }
                 // ADR-0118: a state report is the first line of a connection of its own: answered, then the connection ends.
-                if std::mem::take(&mut first) {
+                let opening = std::mem::take(&mut first);
+                if opening {
                     // T80: the process that connected, which the node checks is inside the agent's own tree.
                     let peer = writer.peer().ok().map(|p| p.pid);
                     // ADR-0200 layer 1: a permission hook's question holds this thread until it is answered or ends.
@@ -2100,15 +2107,16 @@ pub(super) fn serve(
                     }
                     // ADR-0158: any other first line is served only from the agent's own process or one below it. The rest of the
                     // connection is never judged again: it is the same process.
-                    match at_the_door(links.reports.as_deref(), agent, peer, stop) {
+                    match at_the_door(links.reports.as_deref(), agent, peer, stop, &mut wait) {
                         (Door::Judged(true) | Door::Unheld, waited) => {
                             // It came before the run it now belongs to was there to be bound.
                             if waited && s.github_reporting_run.is_none() {
-                                s.github_reporting_run =
-                                    links.take_next.bind_github_reporting_run(agent, stop);
+                                s.github_reporting_run = links
+                                    .take_next
+                                    .bind_github_reporting_run(agent, stop, &mut wait);
                             }
                         }
-                        (Door::Judged(false) | Door::Wait, _) => {
+                        (Door::Judged(false) | Door::Wait | Door::Busy, _) => {
                             let _ = send(&mut writer, &outside_agent());
                             break;
                         }
@@ -2122,12 +2130,15 @@ pub(super) fn serve(
                                 peer,
                                 links,
                                 stop,
+                                &mut wait,
                             ) else {
                                 break;
                             };
-                            s.github_reporting_run =
-                                links.take_next.bind_github_reporting_run(agent, stop);
+                            s.github_reporting_run = links
+                                .take_next
+                                .bind_github_reporting_run(agent, stop, &mut wait);
                             // The connection's own conversation starts now: what it answers to `initialize` was already said.
+                            wait.for_locks(agent, mesh, links.local_boards, stop);
                             if let Some(init) = &shaken.initialize {
                                 let _ = route(init, &mut s, mesh, links);
                             }
@@ -2140,6 +2151,9 @@ pub(super) fn serve(
                             }
                         }
                     }
+                }
+                if opening {
+                    wait.for_locks(agent, mesh, links.local_boards, stop);
                 }
                 if serve_line(&text, &mut writer, &mut s, mesh, links).is_err() {
                     break;

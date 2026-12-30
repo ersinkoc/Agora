@@ -1660,7 +1660,9 @@ impl crate::mesh_server::StateReports for HookReports {
         match self.door(agent, peer) {
             crate::mesh_server::Door::Judged(ok) => Some(ok),
             crate::mesh_server::Door::Unheld => Some(true),
-            crate::mesh_server::Door::Wait | crate::mesh_server::Door::Handshake => None,
+            crate::mesh_server::Door::Wait
+            | crate::mesh_server::Door::Busy
+            | crate::mesh_server::Door::Handshake => None,
         }
     }
 
@@ -1670,7 +1672,7 @@ impl crate::mesh_server::StateReports for HookReports {
         let root = match self.supervisor.try_lock() {
             Ok(sup) => sup.mesh_root(agent),
             Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner().mesh_root(agent),
-            Err(std::sync::TryLockError::WouldBlock) => return Door::Wait,
+            Err(std::sync::TryLockError::WouldBlock) => return Door::Busy,
         };
         match root {
             crate::supervisor::MeshRoot::Process(root) => Door::Judged(inside(Some(root), peer)),

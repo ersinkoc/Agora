@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 
 use crate::lease_renewal::{self, Outcome as RenewOutcome, Renewals};
 
+mod conn_wait;
 mod connection;
 pub(crate) mod flow_driver;
 pub(crate) mod flow_writer;
@@ -45,6 +46,7 @@ mod server;
 pub(crate) mod team_writer;
 pub(crate) use team_writer::{TeamCommand, TeamRequest};
 
+use conn_wait::{ConnWait, WaitsFor};
 use connection::*;
 pub(crate) use leases::LeaseRenewals;
 use leases::*;
@@ -535,7 +537,12 @@ impl TakeNext {
         }
     }
 
-    fn bind_github_reporting_run(&self, agent: &AgentId, stop: &AtomicBool) -> Option<[u8; 16]> {
+    fn bind_github_reporting_run(
+        &self,
+        agent: &AgentId,
+        stop: &AtomicBool,
+        wait: &mut ConnWait,
+    ) -> Option<[u8; 16]> {
         // The supervisor announces the kept process before reopening its endpoint. Bind once,
         // never to whatever run happens to be current on the connection's first tool call.
         {
@@ -552,17 +559,24 @@ impl TakeNext {
         // launch fails instead, unregister sets stop before waiting on this connection.
         // t-16953: start at 1 ms and back off exponentially to POLL (100 ms) so a brief
         // microsecond supervisor lock hold never adds 100-200 ms to a hook report.
-        Self::bind_github_reporting_run_with(stop, || self.reporting_run(agent))
+        wait.begin();
+        Self::bind_github_reporting_run_with(
+            stop,
+            || self.reporting_run(agent),
+            || wait.still(agent, WaitsFor::Supervisor),
+        )
     }
 
     fn bind_github_reporting_run_with(
         stop: &AtomicBool,
         mut reporting_run: impl FnMut() -> Result<[u8; 16], &'static str>,
+        mut busy: impl FnMut(),
     ) -> Option<[u8; 16]> {
         let mut backoff = Duration::from_millis(1);
         while !stop.load(Ordering::Acquire) {
             match reporting_run() {
                 Err("supervisor_busy") => {
+                    busy();
                     std::thread::sleep(backoff);
                     backoff = (backoff * 2).min(POLL);
                 }
@@ -1051,8 +1065,10 @@ pub enum Door {
     Judged(bool),
     /// The supervisor holds no agent of this name: any peer is served (ADR-0158 point 2).
     Unheld,
-    /// Not judged yet: it asks again.
+    /// Not judged yet, the agent's process is not there: it asks again.
     Wait,
+    /// Not judged yet, the supervisor is busy: it asks again.
+    Busy,
     /// t-15569: the agent's session is being opened by an adapter, and the peer is that process or one below it. An agent may answer
     /// `session/new` only once its mesh server has answered (opencode 1.x), so the handshake is served; nothing else is.
     Handshake,
@@ -1488,22 +1504,26 @@ fn outside_agent() -> Message {
 const START_CALL_WAIT: Duration = Duration::from_secs(20);
 
 /// ADR-0158: asks `reports` what `peer` may do as `agent`, again while it cannot be judged, until `stop` (then it is refused); and
-/// whether it had to ask again. Never [`Door::Wait`].
+/// whether it had to ask again. Never [`Door::Wait`] or [`Door::Busy`].
 fn at_the_door(
     reports: Option<&dyn StateReports>,
     agent: &AgentId,
     peer: Option<u32>,
     stop: &AtomicBool,
+    wait: &mut ConnWait,
 ) -> (Door, bool) {
     let Some(reports) = reports else {
         return (Door::Judged(true), false);
     };
     let mut waited = false;
+    wait.begin();
     while !stop.load(Ordering::Acquire) {
         match reports.door(agent, peer) {
-            Door::Wait => waited = true,
+            Door::Wait => wait.still(agent, WaitsFor::Process),
+            Door::Busy => wait.still(agent, WaitsFor::Supervisor),
             door => return (door, waited),
         }
+        waited = true;
         std::thread::sleep(POLL);
     }
     (Door::Judged(false), waited)
@@ -2858,14 +2878,18 @@ mod bind_backoff_tests {
         for _ in 0..5 {
             let mut calls = 0usize;
             let t0 = Instant::now();
-            let got = TakeNext::bind_github_reporting_run_with(&stop, || {
-                calls += 1;
-                if calls <= 2 {
-                    Err("supervisor_busy")
-                } else {
-                    Ok(run)
-                }
-            });
+            let got = TakeNext::bind_github_reporting_run_with(
+                &stop,
+                || {
+                    calls += 1;
+                    if calls <= 2 {
+                        Err("supervisor_busy")
+                    } else {
+                        Ok(run)
+                    }
+                },
+                || {},
+            );
             let took = t0.elapsed();
             assert_eq!(got, Some(run));
             assert_eq!(calls, 3);
@@ -2880,7 +2904,7 @@ mod bind_backoff_tests {
         // `stop` still ends the wait immediately.
         stop.store(true, Ordering::Release);
         assert_eq!(
-            TakeNext::bind_github_reporting_run_with(&stop, || Err("supervisor_busy")),
+            TakeNext::bind_github_reporting_run_with(&stop, || Err("supervisor_busy"), || {}),
             None
         );
     }

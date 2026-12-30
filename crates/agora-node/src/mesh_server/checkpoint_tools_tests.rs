@@ -164,13 +164,22 @@ fn startup_stamps_end_with_the_run_or_an_incomplete_startup() {
     let agent = AgentId::new("a");
     let stop = AtomicBool::new(false);
     server.bind_handoff_run(&agent, "p", Some([7; 16]));
-    assert_eq!(runs.bind_github_reporting_run(&agent, &stop), Some([7; 16]));
+    assert_eq!(
+        runs.bind_github_reporting_run(&agent, &stop, &mut ConnWait::default()),
+        Some([7; 16])
+    );
     assert!(runs.github_reporting_run(&agent).is_err());
     server.bind_handoff_run(&agent, "p", None);
-    assert_eq!(runs.bind_github_reporting_run(&agent, &stop), None);
+    assert_eq!(
+        runs.bind_github_reporting_run(&agent, &stop, &mut ConnWait::default()),
+        None
+    );
     server.bind_handoff_run(&agent, "p", Some([8; 16]));
     drop(server);
-    assert_eq!(runs.bind_github_reporting_run(&agent, &stop), None);
+    assert_eq!(
+        runs.bind_github_reporting_run(&agent, &stop, &mut ConnWait::default()),
+        None
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -802,6 +802,12 @@ only: a hub-routed one is refused (`protocol.capability_missing`, `capability` =
 and never sent to the hub. A script that speaks the protocol itself must read the file. Capability: none (a node that requires the token
 says so with `auth.unauthenticated`).
 
+**A mesh connection that waits.** The same machine serves each agent's mesh socket ([`mesh-tools.md`](mesh-tools.md)). When a new
+connection there has waited 5 s for one thing before its first line is answered, the node's log has one line for that connection:
+`mesh connection of <agent id>: no answer yet, waits_for=<word> waited_ms=<n>`. The word is `supervisor` (its lock is taken),
+`agent_process` (the agent has no process just now, or the caller is not one its start named), `mesh` or `boards` (that lock is taken).
+Nothing the client wrote is in the line.
+
 ## 5. Client state model
 
 1. Client connects and receives `Snapshot { as_of_seq, projects, agents, terminals, approvals, ... }`.
