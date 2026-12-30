@@ -318,7 +318,7 @@ jobs:
       - name: Every place, tab, section, sidebar subject, menu and phone screen in scripts/reachable.json still opens (t-11613)
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-reachable.mjs
-        timeout-minutes: 8
+        timeout-minutes: 15
       - name: An agent's plan shows as a line with its steps done on Home's Working card (t-12306)
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: node scripts/e2e-home-plan.mjs

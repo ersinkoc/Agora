@@ -12,6 +12,8 @@ import { attentionPrefs } from '../net/attention';
 import { homeNeedsItem } from '../net/homeQueue';
 import { runCommand } from '../keys/registry';
 
+// An agent's page loads its terminal later, and jsdom cannot draw one: on a slow machine it came in time to fail the test.
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: () => null }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
