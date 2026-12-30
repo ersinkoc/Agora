@@ -4049,10 +4049,30 @@ next = "take"
         assert!(!n.mesh.dispatches().kept.has(&given), "its row stays");
     }
 
-    /// t-15701: a give no flow made, on the machine's own board: open again after the start, and the leader is told once.
+    /// The entries of card `task`'s history that say its give never reached its agent, as a window reads them.
+    fn not_delivered(n: &Node, task: &str) -> Vec<String> {
+        let read = n.mesh.read_own_board(P, task).unwrap();
+        let history = read.history.into_iter();
+        history
+            .filter(|e| {
+                e.kind() == v1::TaskHistoryKind::DispatchFailed
+                    && e.reason() == v1::DispatchFailureReason::NotDelivered
+            })
+            .map(|e| e.assignee_agent_id)
+            .collect()
+    }
+
+    /// t-15701: a give no flow made, on the machine's own board: open again after the start, and the leader is told once. The card's history
+    /// says why, naming the agent (t-17734), also when the board could not be written at first.
     #[test]
     fn the_leader_hears_of_a_give_a_restart_lost() {
-        let n = led("untyped-leader");
+        for full_at_first in [false, true] {
+            a_give_a_restart_lost(full_at_first);
+        }
+    }
+
+    fn a_give_a_restart_lost(full_at_first: bool) {
+        let n = led(&format!("untyped-leader-{full_at_first}"));
         let (a, b) = (AgentId::new("a"), AgentId::new("b"));
         let data = n.dir.join("data");
         n.mesh.give_back_untyped_of_last_run(&data, |_| None);
@@ -4076,12 +4096,28 @@ next = "take"
         // The same board and inboxes stand for the next run of the node; the file is read anew.
         let next = crate::task_dispatch::kept::Kept::default().open(&data);
         assert_eq!(next.len(), 1);
+        assert!(not_delivered(&n, &task).is_empty());
+        if full_at_first {
+            let (store, aside) = (data.join("local-task-boards.json"), data.join("aside"));
+            std::fs::rename(&store, &aside).unwrap();
+            std::fs::create_dir(&store).unwrap();
+            n.mesh.give_back_untyped_of_last_run(&data, |_| None);
+            std::fs::remove_dir(&store).unwrap();
+            std::fs::rename(&aside, &store).unwrap();
+            assert_eq!(holder(&n, &task).as_deref(), Some("b"), "not written");
+            assert!(not_delivered(&n, &task).is_empty(), "nor said");
+            n.mesh.retry_releases();
+            assert_eq!(holder(&n, &task), None);
+            assert_eq!(not_delivered(&n, &task), ["n/b"]);
+            return;
+        }
         for _ in 0..2 {
             n.mesh.give_back_untyped_of_last_run(&data, |_| None);
             let mesh = n.mesh.mesh();
             let entry = mesh.lock().unwrap().board_task(P, &task).unwrap();
             assert!(entry.owner.is_none());
             assert_eq!(told(), 1);
+            assert_eq!(not_delivered(&n, &task), ["n/b"], "said once");
         }
     }
 

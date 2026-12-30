@@ -2563,6 +2563,14 @@ pub(crate) fn keep_untold_gone(batch: &Mutex<UntoldGone>, item: UntoldNotice) {
     }
 }
 
+/// A give-back this node's own board could not write: the agent, its task, the claim it undoes, and why.
+type Unreleased = (
+    AgentId,
+    String,
+    crate::task_dispatch::DispatchAnchor,
+    agora_protocol::v1::DispatchFailureReason,
+);
+
 pub struct MeshServer {
     /// ADR-0057: answers `agent_start`, `agent_wait` and `agent_output`; without it those tools are not listed.
     helpers: Arc<HelpersSlot>,
@@ -2691,7 +2699,7 @@ pub struct MeshServer {
     /// Whether the hub of the link that is up takes [`Self::failed_dispatches`] (`board.history.v1`).
     release_link: AtomicBool,
     /// t-15677: give-backs on this node's own boards that could not be written: the agent, its task and the claim they undo.
-    unreleased: Mutex<Vec<(AgentId, String, crate::task_dispatch::DispatchAnchor)>>,
+    unreleased: Mutex<Vec<Unreleased>>,
     /// ADR-0190 decision 3 (slice 4): the host-mode runs' wakes, written by their connections and answered on the report socket.
     host_notices: Arc<crate::host_notice::HostNotices>,
     /// ADR-0197 (t-11275): what `machine_load` answers from, written by the node's supervision tick.

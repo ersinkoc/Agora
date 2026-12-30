@@ -1221,6 +1221,7 @@ tui-task-history-leader-changed = Yeniden açık · lider değişti
 tui-task-history-flow-stopped = Yeniden açık · akış durduruldu
 tui-task-history-expired = Yeniden açık · atamanın süresi doldu
 tui-task-history-refused = Yeniden açık · atama reddedildi
+tui-task-history-not-delivered = Ajana haber verilmeden önce Agora yeniden başladı
 tui-task-history-checkpoint = Ara kayıt yazıldı
 tui-task-history-transferred = Ara kaydında devredildi
 tui-task-history-staged = Bekleyen ile Sıradaki arasında taşındı

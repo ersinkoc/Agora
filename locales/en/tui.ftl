@@ -1302,6 +1302,7 @@ tui-task-history-leader-changed = Open again · leader changed
 tui-task-history-flow-stopped = Open again · flow stopped
 tui-task-history-expired = Open again · assignment expired
 tui-task-history-refused = Open again · assignment refused
+tui-task-history-not-delivered = Agora restarted before the agent was told
 tui-task-history-checkpoint = Checkpoint written
 tui-task-history-transferred = Handed on at its checkpoint
 tui-task-history-staged = Moved between Backlog and To do

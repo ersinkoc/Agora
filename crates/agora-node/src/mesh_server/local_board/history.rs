@@ -1,6 +1,7 @@
-//! t-6661 (ADR-0169 Amendment A decision 5): the history of a card on this node's own board. It holds one thing: the steps a flow took on
+//! t-6661 (ADR-0169 Amendment A decision 5): the history of a card on this node's own board. It holds the steps a flow took on
 //! the card, as the hub's runner records them for a shared project (`FLOW_STEP`, the agent `flow:<name>`, the text
-//! `<step> · <why> · went back <n>`, shared through [`agora_mesh::flow_drive::Taken::history_text`] so the two cannot drift).
+//! `<step> · <why> · went back <n>`, shared through [`agora_mesh::flow_drive::Taken::history_text`] so the two cannot drift), and
+//! (t-17734) that the node started again before the agent a card was given to was told (`DISPATCH_FAILED`, as the hub records it).
 //!
 //! Kept in a file beside the board's store, [`FILE`], never in the store: a node before this release reads the store as it always did and
 //! never opens the file, so going back to one needs no backup and refuses nothing (a store with an extra field would be refused whole).
@@ -28,6 +29,10 @@ const MAX_TEXT: usize = 160;
 const MAX_FLOW: usize = 64;
 /// The lines the file holds in all: past this the oldest of every card go first (the board holds at most 4096 cards).
 const MAX_TOTAL_LINES: usize = 4096;
+/// The `flow` of a line that is no flow's step: the card is open again because its prompt never reached its agent, whose id stands where a
+/// step's would. No flow has this name (a name starts with a letter or a digit), and a release before this one keeps the line and shows
+/// it as a step that did not reach the agent.
+const NOT_DELIVERED: &str = "-";
 /// The file's name, beside the board's store.
 pub(super) const FILE: &str = "local-task-board-history.json";
 /// The file is read up to this many bytes; a larger one is no file of ours.
@@ -267,6 +272,32 @@ impl LocalBoards {
         undo
     }
 
+    /// t-17734: adds to the history of `task` that it is open again because the node started again before `agent` was told of it, before the
+    /// commit that opens it. Returns what to put back ([`Self::undo_history`]) if that commit fails or changes nothing.
+    pub(in crate::mesh_server) fn record_not_delivered(
+        &mut self,
+        task: &str,
+        agent: &str,
+        now_ms: u64,
+    ) -> Undo {
+        let taken = Taken {
+            task: task.to_owned(),
+            // One too long for the line is left out: cut, it would name another agent.
+            step_id: if assignees::valid_agent(agent) && agent.len() <= MAX_TEXT / 2 {
+                agent.to_owned()
+            } else {
+                String::new()
+            },
+            why: agora_mesh::flow_word::StepWord::NotDelivered,
+            went_back: 0,
+        };
+        self.record_steps(&StepsTaken {
+            flow: NOT_DELIVERED,
+            taken: &[taken],
+            now_ms,
+        })
+    }
+
     /// Puts back what [`Self::record_steps`] replaced.
     pub(in crate::mesh_server) fn undo_history(&mut self, undo: Undo) {
         for (task, lines) in undo {
@@ -290,35 +321,57 @@ impl LocalBoards {
             .into_iter()
             .flatten()
             .rev()
+            .filter(|l| l.flow != NOT_DELIVERED)
             .map(|l| (format!("flow:{}", l.flow), l.text.as_str()))
             .collect();
         let lines = lines.iter().map(|(agent, text)| (agent.as_str(), *text));
         agora_mesh::flow_drive::had_it_last(lines, name, taken)
     }
 
-    /// A card's history as a window's `TaskRead` reads it: the flow's steps, oldest first.
+    /// The entry of a [`NOT_DELIVERED`] line, as the hub records a give whose prompt never reached its agent.
+    fn not_delivered(&self, line: &Line) -> v1::TaskHistoryEntry {
+        let agent = line.text.split(" · ").next().unwrap_or_default();
+        v1::TaskHistoryEntry {
+            kind: v1::TaskHistoryKind::DispatchFailed as i32,
+            reason: v1::DispatchFailureReason::NotDelivered as i32,
+            at_ms: line.at_ms,
+            assignee_agent_id: if assignees::valid_agent(agent) {
+                format!("{}/{agent}", self.node)
+            } else {
+                String::new()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// A card's history as a window's `TaskRead` reads it: the flow's steps and the gives a restart undid, oldest first.
     pub(in crate::mesh_server) fn history_of(&self, task: &str) -> Vec<v1::TaskHistoryEntry> {
         self.history
             .get(task)
             .map(|lines| {
                 lines
                     .iter()
-                    .map(|l| v1::TaskHistoryEntry {
-                        reason: 0,
-                        kind: if l.reopened {
-                            v1::TaskHistoryKind::Reopened as i32
-                        } else {
-                            v1::TaskHistoryKind::FlowStep as i32
-                        },
-                        at_ms: l.at_ms,
-                        actor_user_id: String::new(),
-                        actor_agent_id: format!("flow:{}", l.flow),
-                        assignee_agent_id: l
-                            .assignee
-                            .as_ref()
-                            .map(|agent| format!("{}/{agent}", self.node))
-                            .unwrap_or_default(),
-                        text: l.text.clone(),
+                    .map(|l| {
+                        if l.flow == NOT_DELIVERED {
+                            return self.not_delivered(l);
+                        }
+                        v1::TaskHistoryEntry {
+                            reason: 0,
+                            kind: if l.reopened {
+                                v1::TaskHistoryKind::Reopened as i32
+                            } else {
+                                v1::TaskHistoryKind::FlowStep as i32
+                            },
+                            at_ms: l.at_ms,
+                            actor_user_id: String::new(),
+                            actor_agent_id: format!("flow:{}", l.flow),
+                            assignee_agent_id: l
+                                .assignee
+                                .as_ref()
+                                .map(|agent| format!("{}/{agent}", self.node))
+                                .unwrap_or_default(),
+                            text: l.text.clone(),
+                        }
                     })
                     .collect()
             })
@@ -405,6 +458,47 @@ mod tests {
         assert_eq!(b.history_of("t-1").len(), 1);
         b.undo_history(before);
         assert!(b.history_of("t-1").is_empty());
+    }
+
+    /// t-17734: the line of a give a restart undid is the hub's own entry, naming the agent; it is no flow's, so it does not hide which flow
+    /// had the card last, and it stays through the file, also through an older release's reader (the same shape).
+    #[test]
+    fn a_give_that_a_restart_undid_is_in_the_history_and_is_no_flows() {
+        assert!(!agora_core::flow::name_ok(NOT_DELIVERED));
+        let mut b = boards();
+        let took = [taken("t-1", "take", 0)];
+        b.record_steps(&StepsTaken {
+            flow: "triage",
+            taken: &took,
+            now_ms: 5,
+        });
+        let undo = b.record_not_delivered("t-1", "agent-7", 6);
+        let kept = b.history_of("t-1");
+        assert_eq!(kept.len(), 2);
+        assert_eq!(
+            kept[1],
+            v1::TaskHistoryEntry {
+                kind: v1::TaskHistoryKind::DispatchFailed as i32,
+                reason: v1::DispatchFailureReason::NotDelivered as i32,
+                at_ms: 6,
+                assignee_agent_id: "n/agent-7".into(),
+                ..Default::default()
+            }
+        );
+        assert!(b.flow_had_it_last("t-1", "triage", &took));
+        let bytes = serde_json::to_vec(&File {
+            history: store(&b.history, |_| true),
+        })
+        .unwrap();
+        let file: File = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(restore(file.history, |_| true), b.history);
+        b.undo_history(undo);
+        assert_eq!(b.history_of("t-1").len(), 1);
+        // An id too long for the line leaves the agent out, never a wrong one.
+        b.record_not_delivered("t-2", &"a".repeat(300), 7);
+        let long = &b.history_of("t-2")[0];
+        assert_eq!(long.kind(), v1::TaskHistoryKind::DispatchFailed);
+        assert_eq!(long.assignee_agent_id, "");
     }
 
     /// Takes every right off `path`, or gives the owner's back.

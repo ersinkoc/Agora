@@ -302,8 +302,8 @@ fn history_key(kind: TaskHistoryKind, reason: DispatchFailureReason) -> &'static
             DispatchFailureReason::FlowStopped => return key!("tui-task-history-flow-stopped"),
             DispatchFailureReason::Expired => return key!("tui-task-history-expired"),
             DispatchFailureReason::Refused => return key!("tui-task-history-refused"),
-            // ADR-0169 Amendment I: its own line comes with the build; until then the general one.
-            DispatchFailureReason::NotDelivered | DispatchFailureReason::Unspecified => {}
+            DispatchFailureReason::NotDelivered => return key!("tui-task-history-not-delivered"),
+            DispatchFailureReason::Unspecified => {}
         }
     }
     match kind {
@@ -1352,7 +1352,7 @@ mod tests {
 
 #[test]
 fn the_legacy_assignment_line_stays_when_the_reason_is_absent() {
-    use DispatchFailureReason::{LeaderChanged, Unspecified};
+    use DispatchFailureReason::{LeaderChanged, NotDelivered, Unspecified};
     use TaskHistoryKind::{Created, DispatchFailed, TakenBack};
     assert_eq!(
         history_key(DispatchFailed, Unspecified),
@@ -1361,6 +1361,10 @@ fn the_legacy_assignment_line_stays_when_the_reason_is_absent() {
     assert_eq!(
         history_key(DispatchFailed, LeaderChanged),
         key!("tui-task-history-leader-changed")
+    );
+    assert_eq!(
+        history_key(DispatchFailed, NotDelivered),
+        key!("tui-task-history-not-delivered")
     );
     assert_eq!(
         history_key(TakenBack, LeaderChanged),

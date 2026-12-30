@@ -457,6 +457,9 @@ after the store's commit, best effort (history is advisory): a crash in between,
 invents one; a line this release would not have written is dropped when the file is read, never the board. A window's `TaskRead` of the
 card carries them, oldest first, at most 32 a card and 4096 in all, and they go with their card. The person who enabled the flow is not
 named: the node knows the signing device, not the person. The owner's Stop of one task's run (`FlowStop.task_id`) writes its `stopped` line here too.
+One line there is no flow's: a card a restart opened again before its agent was told of it reads as the hub's own entry, kind
+`DISPATCH_FAILED` with the reason `NOT_DELIVERED` and the agent (t-17734). An earlier release shows that line as a step that did not
+reach the agent.
 New local `give` lines also name their actual recipient through the existing `TaskHistoryEntry.assignee_agent_id` (qualified as
 `node/agent`). This is captured with that give, never inferred from the card's later holder. The old history file's strict shape is
 unchanged: `local-task-board-history-agents.json` keeps this advisory information separately, joined to positions in the exact

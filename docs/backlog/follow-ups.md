@@ -936,9 +936,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Marked handover cards count toward the 500-card join limit** (ADR-0125 Amendment D, t-15228): if a project becomes shared, local again,
   then shared again, the old marked cards and new unfinished cards can exceed 500 even when the visible local board has few open cards.
   Check `agora doctor` for marked cards before trying to share it again; settling the old handover needs a later design.
-- **A card open again after a restart does not say why** (t-15701, 2026-12-27). On a machine's own board the leader gets a line in its inbox
-  and the node's log names the card, but the card's history holds only flows' lines. A leader whose session is not running at that moment
-  misses the line.
 - **On Windows a test can reach the person's permission ledgers** (from reading, t-17000, 2026-12-29). A test that starts `agora node run`
   undoes the ledgers a crashed node left in `%LOCALAPPDATA%\agora\acl-ledger` (`recover_sandbox_leftovers`), the person's too, and every
   confined test agent writes its own there. The variable is not simply moved: the nodes of one user look in that folder whether another

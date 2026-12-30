@@ -3420,7 +3420,7 @@ impl MeshServer {
             .forget(&given.agent, &given.task_id);
         self.dispatches().task_over(&given.agent, &given.task_id);
         if !given.shared {
-            self.dispatch_release_with_anchor(&given.agent, &given.task_id, given.anchor.as_ref());
+            self.dispatch_release_for(&given.agent, &given.task_id, given.anchor.as_ref(), reason);
             return;
         }
         let Some(claim) = &given.anchor else { return };
@@ -3529,15 +3529,22 @@ impl MeshServer {
                 self.dispatches().kept.settled(&given);
                 continue;
             }
+            // t-17734: on this node's own board the card's history says why it is open again.
+            let reason = if !given.shared && row.waited() {
+                agora_protocol::v1::DispatchFailureReason::NotDelivered
+            } else {
+                reason
+            };
             if given.shared || given.leader.is_some() || !row.waited() {
                 self.give_back_with_reason(&given, reason);
                 continue;
             }
             // Given by the leader or a person, on this node's own board: nobody else gives it again, so the leader hears of it.
-            if self.dispatch_release_with_anchor(
+            if self.dispatch_release_for(
                 &given.agent,
                 &given.task_id,
                 given.anchor.as_ref(),
+                reason,
             ) {
                 self.tell_leader_untyped(&given);
             }
@@ -4425,7 +4432,8 @@ impl MeshServer {
 
     /// ADR-0095: give back a task claimed on the node's own broker whose prompt was not sent (open again if `agent` still holds it).
     pub fn dispatch_release(&self, agent: &AgentId, task_id: &str) -> bool {
-        self.dispatch_release_with_anchor(agent, task_id, None)
+        let reason = agora_protocol::v1::DispatchFailureReason::Unspecified;
+        self.dispatch_release_for(agent, task_id, None, reason)
     }
 
     /// t-15677: tries again the give-backs the board could not take (its disk full, its file held). One whose card was claimed anew,
@@ -4433,17 +4441,20 @@ impl MeshServer {
     /// one, or its answer may never have come, on a link that stays up for days.
     pub(crate) fn retry_releases(&self) {
         let left = std::mem::take(&mut *self.unreleased.lock().unwrap_or_else(|e| e.into_inner()));
-        for (agent, task, anchor) in left {
-            self.dispatch_release_with_anchor(&agent, &task, Some(&anchor));
+        for (agent, task, anchor, reason) in left {
+            self.dispatch_release_for(&agent, &task, Some(&anchor), reason);
         }
         self.retry_shared_releases();
     }
 
-    fn dispatch_release_with_anchor(
+    /// Opens the card on this node's board. With `NotDelivered` (a restart undid the give) the card's history says so, in the same commit
+    /// (t-17734); a plain board in memory keeps no history.
+    fn dispatch_release_for(
         &self,
         agent: &AgentId,
         task_id: &str,
         anchor: Option<&crate::task_dispatch::DispatchAnchor>,
+        reason: agora_protocol::v1::DispatchFailureReason,
     ) -> bool {
         // t-15701: what the node's next start knows of this claim.
         let given = crate::task_dispatch::Given {
@@ -4477,25 +4488,29 @@ impl MeshServer {
                     task: task_id.to_owned(),
                     previous: anchor.previous.clone(),
                 });
-                match boards.mutate_with_anchor(&self.mesh, &project, edit.as_ref(), |m| {
-                    Ok(m.task_release(agent, task_id))
-                }) {
+                let said = (reason == agora_protocol::v1::DispatchFailureReason::NotDelivered)
+                    .then(|| boards.record_not_delivered(task_id, agent.as_str(), now_ms()));
+                let released =
+                    boards.mutate_with_anchor(&self.mesh, &project, edit.as_ref(), |m| {
+                        Ok(m.task_release(agent, task_id))
+                    });
+                if let Some(said) = said.filter(|_| !matches!(released, Ok(true))) {
+                    boards.undo_history(said);
+                }
+                match released {
                     Ok(released) => {
                         kept.settled(&given);
                         return released;
                     }
                     Err(error) => {
-                        kept.not_taken(
-                            &given,
-                            agora_protocol::v1::DispatchFailureReason::Unspecified,
-                        );
+                        kept.not_taken(&given, reason);
                         crate::log_line!(
                             "local board: could not commit dispatch release: {}",
                             error.code.as_str()
                         );
                         // t-15677: its prompt is gone, so a card left claimed would wait for good: tried again, at its very claim only.
                         if let Some(anchor) = anchor {
-                            let row = (agent.clone(), task_id.to_owned(), anchor.clone());
+                            let row = (agent.clone(), task_id.to_owned(), anchor.clone(), reason);
                             let mut left =
                                 self.unreleased.lock().unwrap_or_else(|e| e.into_inner());
                             if !left.contains(&row) {
