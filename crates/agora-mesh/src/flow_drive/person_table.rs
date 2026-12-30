@@ -1675,6 +1675,79 @@ fn a_wait_after_the_decision_does_not_stand_still_without_its_review() {
     assert_eq!(told(NO_WAY_ON_NOTICE), 1, "{:?}", t.did);
 }
 
+/// t-17325: the person accepted work they had sent to Review themselves, opened it again to To do, and the flow gave it anew. Then they mark
+/// it done: that ends the run, and the leader hears nothing. Their Accept was for the round before.
+#[test]
+fn work_marked_done_after_an_earlier_accept_is_not_read_as_accepted_again() {
+    let steps = give("give", "d", "ask")
+        + &step("ask", "ask", "for = \"review\"\nnext = \"last\"")
+        + &step("last", "wait", "for = \"given_back\"\nnext = \"take\"");
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.finish("t-1", TaskFinishTarget::Review);
+    t.decide("t-1", true);
+    t.drive();
+    let reopen = Edit::Reopen(BoardTaskReopen {
+        task_id: "t-1".into(),
+        stage: TODO,
+    });
+    t.mesh.edit_board("p", "owner", reopen, t.now).unwrap();
+    t.rt.take_again("t-1");
+    t.drive();
+    assert_eq!(
+        (t.card("t-1").0, t.at()),
+        (TaskStatus::Claimed, "ask".into())
+    );
+    t.since();
+    t.mesh.task_release(&AgentId::new("a"), "t-1");
+    t.finish("t-1", TaskFinishTarget::Done);
+    t.drive();
+    assert_eq!((t.at().as_str(), t.card("t-1").0), ("-", TaskStatus::Done));
+    assert!(
+        !t.did.iter().any(|d| d.contains(NO_WAY_ON_NOTICE)),
+        "{:?}",
+        t.did
+    );
+}
+
+/// t-17325: the same twice over: in the second round the person sends the work to Review by hand again, and accepts it there. That report has a
+/// number of its own, so this Accept is a new word and the way drawn for it is taken, also when the run was stored in between.
+#[test]
+fn a_second_accept_of_work_sent_to_review_by_hand_counts() {
+    let steps = give("give", "d", "ask")
+        + &step("ask", "ask", "for = \"review\"\nnext = \"say\"")
+        + "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"look\"\nnext = \"take\"\n";
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    for round in 1..=3 {
+        assert_eq!(
+            (t.card("t-1").0, t.at()),
+            (TaskStatus::Claimed, "ask".into())
+        );
+        t.since();
+        t.finish("t-1", TaskFinishTarget::Review);
+        if round == 2 {
+            t.drive();
+        }
+        t.decide("t-1", true);
+        t.drive();
+        let told = t.did.iter().filter(|d| d.starts_with("told:")).count();
+        assert_eq!(
+            (told, t.at().as_str()),
+            (1, "-"),
+            "round {round}: {:?}",
+            t.did
+        );
+        let reopen = Edit::Reopen(BoardTaskReopen {
+            task_id: "t-1".into(),
+            stage: TODO,
+        });
+        t.mesh.edit_board("p", "owner", reopen, t.now).unwrap();
+        t.rt.take_again("t-1");
+        t.drive();
+    }
+}
+
 mod all_flows;
 
 /// Amendment F, on a board with Review: a card whose work the flow has checked, and, with `reviewed`, reviewed, before it asks the person.

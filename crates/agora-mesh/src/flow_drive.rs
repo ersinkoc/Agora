@@ -1322,6 +1322,14 @@ fn decide_step(
                 if work == TaskFact::Held {
                     run.seen = last_report(mesh, project, &task);
                 }
+                // t-17325: marked done by hand, with a Review the person had accepted before the last give: that Accept was for the round
+                // before. A run from before the update knows no number, and any Accept its card shows counts.
+                if work == TaskFact::ReviewAccepted
+                    && run.seen != 0
+                    && last_report(mesh, project, &task) <= run.seen
+                {
+                    work = TaskFact::Gone;
+                }
                 // t-17325: an open card is one the person returned only when the board says so, of a report made since the last give.
                 let returned = s.review_on.then(|| {
                     returned_since(mesh, project, &task, 0)
