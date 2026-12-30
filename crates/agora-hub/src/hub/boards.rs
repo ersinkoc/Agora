@@ -482,6 +482,7 @@ impl Hub {
                     .iter()
                     .map(|at| (at.clone(), super::board_keys::record(now_ms, &id)))
                     .collect();
+                let mut never_sent = Vec::new();
                 if let Some(holder) = &released_holder {
                     if let Some(setting) = self
                         .take_back_setting(holder, &project, &id, finish_revision, false)
@@ -491,16 +492,22 @@ impl Hub {
                     {
                         made.push(setting);
                     }
+                    let (lines, ended) = self.kept_handoffs_ended(&g, &project, &id, now_ms);
+                    events.extend(lines);
+                    never_sent = ended;
                 }
+                let (removed, mut closed) = Self::never_sent_closed(&never_sent);
+                made.append(&mut closed);
                 self.store_board(
                     &mut g,
                     &project,
                     &key,
                     events,
-                    (&made, dispatch_ref.as_deref()),
+                    (&made, removed.as_deref().or(dispatch_ref.as_deref())),
                     now_ms,
                 )
                 .map_err(|_| Error::new(ErrorCode::Internal).with("incident_id", "board.store"))?;
+                self.drop_never_sent(&mut g, &never_sent, dispatch_ref.as_deref());
                 Ok(id)
             });
         if result.is_err() {
@@ -1045,6 +1052,7 @@ impl Hub {
             .and_then(|args| args.get("replace_claim_revision"));
         let mut replaced = None;
         let mut replacement_events = Vec::new();
+        let mut never_sent = Vec::new();
         if replace_argument.is_some()
             || replacement
                 .as_ref()
@@ -1209,6 +1217,12 @@ impl Hub {
                         displaced,
                         "",
                     ));
+                }
+                if transferring.is_some() || replaced.is_some() {
+                    // The one it is taken from hears of it no more, now that another has it.
+                    let (lines, ended) = self.kept_handoffs_ended(&g, project, task, now_ms);
+                    events.extend(lines);
+                    never_sent = ended;
                 }
                 if transferring.is_none() {
                     // t-6239: a leader's give names the leader in the line's text, as a leader's hand-on does, and the owner it acted
@@ -1464,15 +1478,18 @@ impl Hub {
             }
         }
         // Only once stored does anyone hear of it: the view, the windows and the nodes.
+        let (removed, mut closed) = Self::never_sent_closed(&never_sent);
+        settings.append(&mut closed);
         match self.store_board(
             &mut g,
             project,
             &key,
             events,
-            (settings.as_slice(), None),
+            (settings.as_slice(), removed.as_deref()),
             now_ms,
         ) {
             Ok(()) => {
+                self.drop_never_sent(&mut g, &never_sent, None);
                 for task in forgotten {
                     if let Err(e) = crate::dispatch_ref::forget(self.store(), project, &task) {
                         crate::log_line!("dispatch provenance not forgotten: {e:?}");

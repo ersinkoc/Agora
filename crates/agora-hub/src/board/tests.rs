@@ -3279,6 +3279,23 @@ mod board_tests {
             serde_json::from_slice(&receiver_gone.snapshot("p", 5).unwrap()).unwrap();
         assert_eq!(saved_task(&snapshot, &id)["owner"], "alpha/a");
 
+        // It came back under the same name and claimed the open task itself: that claim is not the hand-over's.
+        let (came_back, mut view, id, handoff) = handed_off_task();
+        view.agents.get_mut("beta/a").unwrap().running = false;
+        run(&came_back, &view, "alpha", "task_list", json!({}), 4);
+        view.agents.get_mut("beta/a").unwrap().running = true;
+        run(
+            &came_back,
+            &view,
+            "beta",
+            "task_claim",
+            json!({"task_id": id}),
+            5,
+        );
+        came_back.revert_handoff(&handoff);
+        let snapshot: Value = serde_json::from_slice(&came_back.snapshot("p", 6).unwrap()).unwrap();
+        assert_eq!(saved_task(&snapshot, &id)["owner"], "beta/a");
+
         let (claimed_elsewhere, mut view, id, handoff) = handed_off_task();
         view.agents.get_mut("beta/a").unwrap().running = false;
         run(

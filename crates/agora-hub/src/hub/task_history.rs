@@ -276,10 +276,9 @@ impl Hub {
         }
         let before = self.boards.checkpoint(project);
         let mut events = self.boards.take_back(project, task, owner)?;
+        let taken_back = matches!(&entry, Body::TaskHistoryRecorded(record) if record.entry.as_ref().is_some_and(|entry| entry.kind() == Kind::TakenBack));
         // Only the person's own, unless a flow draws a way for it: a give that never reached its agent leaves its card in To do.
-        if matches!(&entry, Body::TaskHistoryRecorded(record) if record.entry.as_ref().is_some_and(|entry| entry.kind() == Kind::TakenBack))
-            && !self.flow_keeps_taken_back(project, task)
-        {
+        if taken_back && !self.flow_keeps_taken_back(project, task) {
             events.append(&mut self.boards.to_backlog(project, task));
         }
         if matches!(&entry, Body::TaskHistoryRecorded(record) if record.entry.as_ref().is_some_and(|entry| matches!(entry.kind(), Kind::TakenBack | Kind::DispatchFailed)))
@@ -287,13 +286,23 @@ impl Hub {
             events.push(crate::task_anchor::change(project, task, None));
         }
         events.push(entry);
+        // ADR-0109: a kept hand-over of the card would reach its receiver as new work after the take-back.
+        let mut never_sent = Vec::new();
+        if taken_back {
+            let (lines, ended) = self.kept_handoffs_ended(g, project, task, now_ms);
+            events.extend(lines);
+            never_sent = ended;
+        }
+        let provenance = crate::dispatch_ref::key(project, task);
+        let (removed, mut closed) = Self::never_sent_closed(&never_sent);
+        closed.extend_from_slice(settings);
         if self
             .store_board(
                 g,
                 project,
                 key,
                 events,
-                (settings, Some(&crate::dispatch_ref::key(project, task))),
+                (&closed, Some(removed.as_deref().unwrap_or(&provenance))),
                 now_ms,
             )
             .is_err()
@@ -301,6 +310,7 @@ impl Hub {
             self.boards.restore(project, before);
             return Err(board_error());
         }
+        self.drop_never_sent(g, &never_sent, Some(&provenance));
         Ok(())
     }
 

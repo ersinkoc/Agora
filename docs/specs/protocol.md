@@ -3675,6 +3675,9 @@ could not load yields `mesh.unavailable` before the grant check because its acce
   events and the encoded delivery together in SQLite. An acceptance from the board means the hub queued the delivery. The hub
   retries the exact persisted request on a capable connection until a matching receipt, a definitive refusal, or expiry. It
   compensates a definitive refusal only for the same shared-board task revision and when no earlier attempt may have arrived.
+  A person who takes the task from its receiver (Take back, Mark done, Send to review, a give or a transfer to another agent)
+  ends every kept delivery of it in the same transaction: one never sent becomes failed with `task.not_owner`, one that may have
+  arrived becomes unresolved and is not sent again (a receipt still on its way makes it delivered).
   A lost reply or expiry never rolls back the task. Expired deliveries stay in the queue for reconciliation on the project board
   (ADR-0121). A receiver node process restart still applies the board's normal claim cleanup, including for runs taken up from a
   holder. The inbox receipt is independent of that cleanup.

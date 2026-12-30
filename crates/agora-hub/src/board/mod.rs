@@ -47,6 +47,8 @@ pub struct Handoff {
     pub refs: Vec<String>,
     pub(crate) anchor_before: Option<agora_protocol::v1::TaskAnchor>,
     pub(crate) anchor_revision: Option<u64>,
+    /// The claim this hand-over made, as the board marks it: only that claim is undone when the message does not arrive.
+    pub(crate) mark: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -742,9 +744,10 @@ impl Boards {
         };
     }
 
-    /// Undoes a handoff whose message could not be delivered: the task goes back to the giver. Returns the audit events.
+    /// Undoes a handoff whose message could not be delivered: the task goes back to the giver, unless the hand-over's claim is no longer
+    /// the one that stands (a person took the task back, or it was claimed again). Returns the audit events.
     pub fn revert_handoff(&self, h: &Handoff) -> Vec<Body> {
-        let Some(task) = &h.task_id else {
+        let (Some(task), Some(mark)) = (&h.task_id, h.mark) else {
             return Vec::new();
         };
         let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
@@ -753,7 +756,7 @@ impl Boards {
         };
         let giver = AgentId::new(format!("{}/{}", h.from_node, h.from_agent));
         let receiver = AgentId::new(format!("{}/{}", h.to_node, h.to_agent));
-        mesh.reassign_task(task, &receiver, &giver);
+        mesh.undo_handoff(task, mark, &receiver, &giver);
         mesh.take_events()
     }
 
@@ -2274,6 +2277,9 @@ impl Boards {
                 from_agent: agent.to_string(),
                 anchor_before: None,
                 anchor_revision: None,
+                mark: args["task_id"]
+                    .as_str()
+                    .and_then(|task| mesh.handed_mark(task)),
                 body: args
                     .get("summary")
                     .and_then(Value::as_str)

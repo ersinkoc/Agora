@@ -253,6 +253,76 @@ impl Hub {
                 .is_some_and(|(_, status)| status.state() == DeliveryState::Pending)
     }
 
+    /// What ends when a person takes `task` from its holder (Take back, Mark done, Send to review, a give or a transfer to another
+    /// agent): every kept hand-over of it that would still be sent, with its new line. One that was never sent did not arrive; one that
+    /// was may have, so its line says that it could not be confirmed and its record stays for a receipt on its way, or for the person.
+    pub(super) fn kept_handoffs_ended(
+        &self,
+        g: &Inner,
+        project: &str,
+        task: &str,
+        now_ms: u64,
+    ) -> (Vec<Body>, Vec<crate::handoff::Pending>) {
+        let (mut lines, mut never_sent) = (Vec::new(), Vec::new());
+        for pending in g.handoffs.values().filter(|p| {
+            p.board_project == project
+                && p.delivery.task_id == task
+                && g.view
+                    .handoff_deliveries
+                    .get(&p.id())
+                    .is_some_and(|(_, status)| status.state() == DeliveryState::Pending)
+        }) {
+            if pending.attempted {
+                lines.push(pending.status(DeliveryState::Unresolved, now_ms, ""));
+            } else {
+                let code = agora_protocol::ErrorCode::TaskNotOwner;
+                lines.push(pending.status(DeliveryState::Failed, now_ms, code.as_str()));
+                never_sent.push(pending.clone());
+            }
+        }
+        (lines, never_sent)
+    }
+
+    /// The records of hand-overs that were never sent, in the commit that says so. The store removes one key with a commit, so the
+    /// first one's goes and every other one is written as closed: should the hub stop before [`Self::drop_never_sent`], it is never sent,
+    /// and the hub's next look drops it.
+    pub(super) fn never_sent_closed(
+        never_sent: &[crate::handoff::Pending],
+    ) -> (Option<String>, Vec<(String, Vec<u8>)>) {
+        let mut records = never_sent.iter();
+        let removed = records.next().map(crate::handoff::Pending::key);
+        let closed = records
+            .map(|pending| {
+                let mut closed = pending.clone();
+                closed.acknowledged_while_reattaching = true;
+                (closed.key(), closed.encode_to_vec())
+            })
+            .collect();
+        (removed, closed)
+    }
+
+    /// After that commit: they leave the queue. `instead` is the key that would have been removed with it and goes now. A dispatch's
+    /// record left by a crash in between says nothing: it counts only for the agent run that holds the card by it, and the next give of
+    /// the card writes over it.
+    pub(super) fn drop_never_sent(
+        &self,
+        g: &mut Inner,
+        never_sent: &[crate::handoff::Pending],
+        instead: Option<&str>,
+    ) {
+        for (index, pending) in never_sent.iter().enumerate() {
+            g.handoffs.remove(&pending.delivery.delivery_id);
+            let key = match (index, instead) {
+                (0, Some(key)) => key.to_owned(),
+                (0, None) => continue,
+                _ => pending.key(),
+            };
+            if let Err(e) = self.store.remove_setting(&key) {
+                crate::log_line!("task handoff: a record was not removed: {e}");
+            }
+        }
+    }
+
     /// ADR-0131: drops the outcome rows of runs that are not running any more, in every project (called from the hub's periodic work).
     pub(crate) fn prune_pickup_outcomes(&self) -> Result<(), StoreError> {
         let g = self.lock();

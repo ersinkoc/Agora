@@ -875,6 +875,9 @@ struct TaskRec {
     reviews: Option<TaskId>,
     holders: Holders,
     authors: Holders,
+    /// The hand-over the claim came from while nothing else has moved the task: its mark, and the agent it went to. In memory only: a
+    /// board read anew from the store undoes no hand-over, and the task stays with its receiver.
+    handed: Option<(u64, AgentId)>,
 }
 
 impl TaskRec {
@@ -2128,11 +2131,20 @@ impl Mesh {
             .map(|(id, _)| id.clone())
             .collect();
         for id in owned {
-            if let Some(t) = self.tasks.get_mut(&id) {
-                let _ = t.task.release(agent);
-            }
-            self.task_changed(&id);
+            self.release_ended(&id, agent);
             self.close_needless_review(&id);
+        }
+    }
+
+    /// Releases the claim of a holder that ended. Nobody decided it, so a hand-over that did not arrive may still go back to its giver.
+    fn release_ended(&mut self, id: &TaskId, owner: &AgentId) {
+        let handed = self.tasks.get_mut(id).and_then(|t| {
+            let _ = t.task.release(owner);
+            t.handed.clone()
+        });
+        self.task_changed(id);
+        if let Some(t) = self.tasks.get_mut(id) {
+            t.handed = handed;
         }
     }
 
@@ -3827,6 +3839,13 @@ impl Mesh {
 
     fn task_changed(&mut self, id: &TaskId) {
         self.task_revision = self.task_revision.wrapping_add(1);
+        if let Some(t) = self.tasks.get_mut(id) {
+            // Another holder, or none, ends what the hand-over's undo may take back.
+            t.handed = t
+                .handed
+                .take()
+                .filter(|(_, to)| matches!(t.task.state(), TaskState::Claimed(a) if a == to));
+        }
         if let Some(t) = self.tasks.get(id) {
             let owner = match t.task.state() {
                 TaskState::Open => String::new(),
@@ -3999,6 +4018,7 @@ impl Mesh {
                 reviews,
                 holders: Holders::default(),
                 authors,
+                handed: None,
             },
         );
         Ok(id)
@@ -4256,6 +4276,7 @@ impl Mesh {
                     reviews: e.reviews.clone(),
                     holders,
                     authors: e.authors.clone(),
+                    handed: None,
                 },
             );
         }
@@ -4367,6 +4388,18 @@ impl Mesh {
         (tasks, leases)
     }
 
+    /// The mark of the hand-over task `id` came from, while its claim is still that hand-over's.
+    pub fn handed_mark(&self, id: &str) -> Option<u64> {
+        let rec = self.tasks.get(&TaskId::new(id))?;
+        rec.handed.as_ref().map(|(mark, _)| *mark)
+    }
+
+    /// [`Self::reassign_task`] for the hand-over marked `mark` alone: a task that was taken back, given back or claimed anew since stays
+    /// as it is, also when the same agent holds it again.
+    pub fn undo_handoff(&mut self, id: &str, mark: u64, from: &AgentId, to: &AgentId) -> bool {
+        self.handed_mark(id) == Some(mark) && self.reassign_task(id, from, to)
+    }
+
     /// Undoes a handoff that could not be delivered. A task still owned by `from` is released;
     /// an open task is returned to `to` only while that agent is still registered. Returns whether
     /// the task changed.
@@ -4439,10 +4472,7 @@ impl Mesh {
             })
             .collect();
         for (id, owner) in orphans {
-            if let Some(t) = self.tasks.get_mut(&id) {
-                let _ = t.task.release(&owner);
-            }
-            self.task_changed(&id);
+            self.release_ended(&id, &owner);
             self.close_needless_review(&id);
         }
     }
@@ -4543,6 +4573,7 @@ impl Mesh {
             .claim(by)
             .map_err(|_| MeshError::TaskNotOpen(id.to_string()))?;
         rec.holders.note(by);
+        rec.handed = None;
         self.task_changed(&tid);
         Ok(())
     }
@@ -5359,6 +5390,10 @@ impl Mesh {
                 }
             }
             self.task_changed(tid);
+            let mark = self.task_revision;
+            if let Some(rec) = self.tasks.get_mut(tid) {
+                rec.handed = Some((mark, target.clone()));
+            }
         }
         let hid = self.id("h");
         self.events.push(Body::HandoffCreated(HandoffCreated {

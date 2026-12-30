@@ -1199,6 +1199,7 @@ impl Mesh {
                 reviews,
                 holders: super::Holders::default(),
                 authors,
+                handed: None,
             },
         );
         self.count_task_created(&counter, now);
@@ -1509,6 +1510,7 @@ mod tests {
                 reviews: None,
                 holders: super::super::Holders::default(),
                 authors: super::super::Holders::default(),
+                handed: None,
             };
             mesh.insert_task(id, record);
         }

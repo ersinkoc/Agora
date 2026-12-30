@@ -11008,6 +11008,7 @@ pub(super) mod hub_tests {
                 panic!("expected an agent start");
             };
             a.run_id = vec![index as u8 + 1; 16];
+            a.first_run_id = a.run_id.clone();
             hub.ingest(&mut session, &started.encode_to_vec()).unwrap();
         }
         let task = board_result(call_task_board(
@@ -14157,6 +14158,273 @@ pub(super) mod hub_tests {
             drop(hub);
             remove_db(&path);
         }
+    }
+
+    fn person_takes_back(hub: &Hub, id: &str) {
+        let claim_revision = hub.view().0.tasks[&format!("p/{id}")]
+            .board_revision
+            .unwrap();
+        hub.task_take_back(
+            "owner",
+            &agora_protocol::v1::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: id.into(),
+                claim_revision,
+                local_board_node_id: String::new(),
+            },
+            crate::server::now_ms(),
+        )
+        .unwrap();
+    }
+
+    /// The receiver's machine answers a hand-over late, or not at all: only the claim that hand-over made goes back to its giver.
+    #[test]
+    fn a_late_undo_of_a_hand_over_leaves_what_a_person_did_since() {
+        let owner = |hub: &Hub, id: &str| hub.view().0.tasks[&format!("p/{id}")].owner.clone();
+        let handed = || {
+            let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+            let (id, links) = stage_handoff(&hub, Vec::new());
+            let handoff = transfer(&hub, &id).handoff.unwrap();
+            assert_eq!(owner(&hub, &id), "receiver/a");
+            (hub, id, links, handoff)
+        };
+        let claim = |hub: &Hub, node: &str, id: &str| {
+            board_result(call_task_board(
+                hub,
+                node,
+                "task_claim",
+                serde_json::json!({"task_id": id}),
+            ));
+        };
+        let now = crate::server::now_ms;
+
+        // Nothing happened since: the giver has it again.
+        let (hub, id, _links, handoff) = handed();
+        hub.board_revert(&handoff, now());
+        assert_eq!(owner(&hub, &id), "giver/a");
+
+        // A person took it back: it stays open.
+        let (hub, id, _links, handoff) = handed();
+        person_takes_back(&hub, &id);
+        hub.board_revert(&handoff, now());
+        assert_eq!(owner(&hub, &id), "", "the person's take-back stands");
+
+        // The same agent claimed it again: that claim stands.
+        let (hub, id, _links, handoff) = handed();
+        person_takes_back(&hub, &id);
+        claim(&hub, "receiver", &id);
+        hub.board_revert(&handoff, now());
+        assert_eq!(owner(&hub, &id), "receiver/a", "the newer claim stands");
+
+        // Handed over a second time: the first one's undo does not touch it, its own does.
+        let (hub, id, _links, first) = handed();
+        person_takes_back(&hub, &id);
+        claim(&hub, "giver", &id);
+        let second = transfer(&hub, &id).handoff.unwrap();
+        hub.board_revert(&first, now());
+        assert_eq!(
+            owner(&hub, &id),
+            "receiver/a",
+            "the second hand-over stands"
+        );
+        hub.board_revert(&second, now());
+        assert_eq!(owner(&hub, &id), "giver/a");
+
+        // The receiver gave it back itself: it stays open.
+        let (hub, id, _links, handoff) = handed();
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_release",
+            serde_json::json!({"task_id": id, "reason": "not mine"}),
+        ));
+        hub.board_revert(&handoff, now());
+        assert_eq!(owner(&hub, &id), "", "the receiver's own word stands");
+    }
+
+    /// ADR-0109: a hand-over kept for a machine that is away is not sent as new work after the person took the card back. One that was
+    /// never sent has failed, for good; one that may have arrived is only not sent again, and a late receipt still counts.
+    #[test]
+    fn a_kept_hand_over_ends_when_a_person_takes_the_task_from_its_receiver() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        use agora_protocol::v1::TaskHandoffDeliveryState as State;
+        for (act, tried) in ["take back", "finish", "give", "transfer"]
+            .into_iter()
+            .flat_map(|act| [(act, false), (act, true)])
+        {
+            let (hub, path) = hub_on_file(&format!("kept-{}-{tried}", act.replace(' ', "-")));
+            let (id, links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+            board_result(transfer(&hub, &id));
+            // Another card's hand-over is not touched.
+            let other = board_result(call_task_board(
+                &hub,
+                "giver",
+                "task_create",
+                serde_json::json!({"title": "other"}),
+            ))["task_id"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            board_result(call_task_board(
+                &hub,
+                "giver",
+                "task_claim",
+                serde_json::json!({"task_id": other}),
+            ));
+            board_result(transfer(&hub, &other));
+            let now = crate::server::now_ms();
+            let kept = hub.pending_handoffs(now, |_| true, 9);
+            assert_eq!(kept.len(), 2);
+            let mine = kept.iter().find(|p| p.delivery.task_id == id).unwrap();
+            if tried {
+                hub.begin_handoff_attempt(mine, now).unwrap();
+            }
+            let revision = hub.view().0.tasks[&format!("p/{id}")]
+                .board_revision
+                .unwrap();
+            match act {
+                "take back" => person_takes_back(&hub, &id),
+                "finish" => {
+                    let finish = v1::BoardTaskFinish {
+                        task_id: id.clone(),
+                        target: v1::TaskFinishTarget::Done as i32,
+                        claim_revision: revision,
+                        ..Default::default()
+                    };
+                    let edit = v1::BoardEdit {
+                        project_id: "p".into(),
+                        edit: Some(v1::board_edit::Edit::Finish(finish)),
+                    };
+                    hub.board_edit("owner", edit, now).unwrap();
+                }
+                _ => {
+                    let at = std::time::Instant::now();
+                    let reference = if act == "give" {
+                        let reference = hub
+                            .dispatch_refs
+                            .issue("owner", "p", &id, "giver", "a", at)
+                            .unwrap();
+                        hub.dispatch_refs.set_replacement(&reference, revision);
+                        reference
+                    } else {
+                        // The receiver read the card on the board and noted where it stands; its message is still kept.
+                        let checkpoint = v1::BoardCall {
+                            from_agent: "a".into(),
+                            project_id: "p".into(),
+                            tool: "task_checkpoint".into(),
+                            arguments_json: serde_json::json!({
+                                "task_id": id, "summary": "half done",
+                                "commits": ["1111111111111111111111111111111111111111"],
+                            })
+                            .to_string(),
+                            from_run_id: vec![2; 16],
+                            ..Default::default()
+                        };
+                        board_result(hub.board_call("receiver", &checkpoint, now));
+                        let bound = crate::dispatch_ref::Transfer {
+                            id: [7; 16],
+                            first_run: [1; 16],
+                            run: [1; 16],
+                            leader: None,
+                        };
+                        hub.dispatch_refs
+                            .issue_transfer("owner", "p", &id, "giver", "a", revision, bound, at)
+                            .unwrap()
+                    };
+                    let args = serde_json::json!({
+                        "task_id": id, "replace_claim_revision": revision.to_string(),
+                    });
+                    let call = v1::BoardCall {
+                        from_agent: "a".into(),
+                        project_id: "p".into(),
+                        tool: "task_claim".into(),
+                        arguments_json: args.to_string(),
+                        from_run_id: vec![1; 16],
+                        dispatch_ref: reference,
+                        ..Default::default()
+                    };
+                    board_result(hub.board_call("giver", &call, now));
+                }
+            }
+            let line = |hub: &Hub| hub.view().0.handoff_deliveries[&mine.id()].1.clone();
+            let left: Vec<_> = hub
+                .pending_handoffs(now, |_| true, 9)
+                .into_iter()
+                .map(|p| p.delivery.task_id)
+                .collect();
+            assert_eq!(left, [other], "{act}, tried={tried}");
+            assert!(hub.begin_handoff_attempt(mine, now).is_err());
+            assert_eq!(hub.store().setting(&mine.key()).unwrap().is_some(), tried);
+            if tried {
+                assert_eq!(line(&hub).state(), State::Unresolved);
+                hub.settle_handoff(mine, &crate::handoff::Attempt::Delivered, now)
+                    .unwrap();
+                assert_eq!(line(&hub).state(), State::Delivered);
+            } else {
+                assert_eq!(line(&hub).state(), State::Failed);
+                assert_eq!(line(&hub).error_code, "task.not_owner");
+            }
+            let said = line(&hub);
+            assert_ne!(hub.view().0.tasks[&format!("p/{id}")].owner, "receiver/a");
+            drop(links);
+            drop(hub);
+            let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+            assert_eq!(line(&hub), said, "a start of the hub changes nothing");
+            hub.expire_handoffs(mine.delivery.valid_until_ms, |_| false)
+                .unwrap();
+            assert_eq!(line(&hub), said, "nor does the end of the window");
+            drop(hub);
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    /// The card went from one agent to the other and back, and neither message was sent yet: both end with the take-back, also when the
+    /// hub stops before it could remove the second record.
+    #[test]
+    fn two_kept_hand_overs_of_a_card_both_end_with_its_take_back() {
+        use agora_protocol::handshake::TASK_HANDOFF_V1;
+        let (hub, path) = hub_on_file("kept-twice");
+        let (id, links) = stage_handoff(&hub, vec![TASK_HANDOFF_V1.into()]);
+        board_result(transfer(&hub, &id));
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "handoff",
+            serde_json::json!({"to": "giver/a", "task_id": id, "summary": "yours after all"}),
+        ));
+        let now = crate::server::now_ms();
+        let kept = hub.pending_handoffs(now, |_| true, 9);
+        assert_eq!(kept.len(), 2);
+        let last = kept.iter().map(|p| p.key()).max().unwrap();
+        // The second removal fails, as one that a stop of the hub cut off.
+        let sql = |hub: &Hub, sql: &str| hub.store().lock().unwrap().execute_batch(sql).unwrap();
+        sql(
+            &hub,
+            &format!(
+                "CREATE TRIGGER cut BEFORE DELETE ON settings WHEN OLD.key = '{last}' BEGIN SELECT RAISE(ABORT, 'disk'); END;"
+            ),
+        );
+        person_takes_back(&hub, &id);
+        assert!(hub.pending_handoffs(now, |_| true, 9).is_empty());
+        assert!(hub.store().setting(&last).unwrap().is_some());
+        sql(&hub, "DROP TRIGGER cut;");
+        drop(links);
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        assert!(hub.pending_handoffs(now, |_| true, 9).is_empty());
+        for pending in &kept {
+            assert!(hub.begin_handoff_attempt(pending, now).is_err());
+        }
+        hub.expire_handoffs(now, |_| false).unwrap();
+        assert!(hub.store().setting(&last).unwrap().is_none());
+        for pending in &kept {
+            assert_eq!(
+                hub.view().0.handoff_deliveries[&pending.id()].1.state(),
+                v1::TaskHandoffDeliveryState::Failed
+            );
+        }
+        drop(hub);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
