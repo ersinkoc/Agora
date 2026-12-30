@@ -73,10 +73,14 @@ impl Home {
             eprintln!("skipped: agents cannot be confined on this machine");
             return None;
         }
-        let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "agora-confined-account-{name}-{}",
-            std::process::id()
-        ));
+        // cmd.exe's type treats a forward slash in the account path as an option.
+        let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .components()
+            .collect::<PathBuf>()
+            .join(format!(
+                "agora-confined-account-{name}-{}",
+                std::process::id()
+            ));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         // No quotes in the agents' scripts: `cmd.exe` does not read the `\"` a quoted argument gets on its command line.
