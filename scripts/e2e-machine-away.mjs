@@ -56,6 +56,8 @@ try {
   check(!!chat && !!shell, `a chat agent (${chat}) and a shell (${shell}) started on the laptop`);
   const urlOf = id => `${origin}/#/agent/${encodeURIComponent(`laptop/${id}`)}`;
   const main = page.locator('main');
+  // The agent's state stands in the page's header, above `main` (t-16001).
+  const pageSays = () => page.locator('body').innerText();
   const view = which => page.locator(`[data-terminal-chat-switch] [data-view="${which}"]`).click();
   const away = page.locator('[data-machine-away]');
   const terminalAway = page.locator('[data-terminal-away]');
@@ -67,7 +69,7 @@ try {
   await page.waitForSelector('form textarea', { timeout: 30_000 });
   check(INVITATION.test(await main.innerText()), 'with its machine there, the chat agent\'s chat invites writing');
   check(await away.count() === 0, 'its prompt box has no waiting line');
-  check(!(await main.innerText()).includes('Machine away'), 'and it does not say its machine is away');
+  check(!(await pageSays()).includes('Machine away'), 'and it does not say its machine is away');
 
   // 2. The machine freezes.
   node = pidOf(`node run --project ${proj}`);
@@ -81,16 +83,16 @@ try {
   check(rows.length === 2 && rows.every((x) => /Machine away/.test(x) && !/\b(Idle|Working)\b/.test(x)), `each agent's row in the list says it (${rows.join(' | ')})`);
   await page.goto(urlOf(chat));
   await away.waitFor();
-  const chatHead = await main.innerText();
-  check(/Machine away/.test(chatHead), 'the chat agent says "Machine away" instead of its last state');
+  const chatText = await main.innerText();
+  check(/Machine away/.test(await pageSays()), 'the chat agent says "Machine away" instead of its last state');
   const line = (await away.innerText()).trim();
   check(WAITING.test(line), `its prompt box says it waits for the machine and keeps what is typed ("${line}")`);
-  check(!INVITATION.test(chatHead), 'its chat no longer invites writing above the waiting line');
+  check(!INVITATION.test(chatText), 'its chat no longer invites writing above the waiting line');
   if (shots) await page.screenshot({ path: join(shots, 'machine-away-e2e-away.png') });
   await checkA11y(page, { include: 'main', label: "a chat agent whose machine is away", themes: ['dark', 'light'] });
   await page.goto(urlOf(shell));
   await page.getByText(/^Machine away/).first().waitFor();
-  check(/Machine away, last seen .+ ago/.test(await page.locator('body').innerText()), 'the shell\'s head says "Machine away, last seen … ago"');
+  check(/Machine away, last seen .+ ago/.test(await pageSays()), 'the shell\'s head says "Machine away, last seen … ago"');
   const terminalSays = (await terminalAway.innerText().catch(() => '')).trim();
   check(SHOWN_WHEN.test(terminalSays), `the shell's Terminal says when it is shown ("${terminalSays}")`);
   await checkA11y(page, { include: 'main', label: "a shell whose machine is away (Terminal)", themes: ['dark', 'light'] });
@@ -111,7 +113,7 @@ try {
   await page.waitForSelector('form textarea', { timeout: 30_000 });
   const lineGone = await away.waitFor({ state: 'detached', timeout: 30_000 }).then(() => true, () => false);
   check(lineGone, 'the chat agent\'s waiting line is gone');
-  check(!(await main.innerText()).includes('Machine away'), 'and it no longer says its machine is away');
+  check(!(await pageSays()).includes('Machine away'), 'and it no longer says its machine is away');
   check((await page.locator('[data-agent-row]').allInnerTexts()).every((x) => !/Machine away/.test(x)), 'nor does the list');
   if (shots) await page.screenshot({ path: join(shots, 'machine-away-e2e-back.png') });
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
