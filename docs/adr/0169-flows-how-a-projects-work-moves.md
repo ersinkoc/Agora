@@ -661,6 +661,12 @@ The words: `tasks`, `steps`, `checks`, `expired`, `lost`, `stopped`, `inconsiste
 reason it gives: `confinement`, `checkout`, `start`. A window that does not know the field, or meets a word it does not know, says what it
 says today. So no capability is needed.
 
+*Note of 2026-12-30: four more words.* `refused` stood for causes that ask for different things of the owner. Four get a word of their own:
+`untaken`, the machine of a check never took the flow; `not_allowed`, the agent's machine no longer lets the flow give it work, by its flow policy
+or since the agent skips permissions; `earlier`, the agent's machine runs an earlier version that takes no work back from Review; `timeout`, the
+check ran past its time limit and was ended, and may have made changes. `refused` stays for the rest. No field and no number changes. The
+maintainer said yes on 2026-12-30 (02:41, in the project leader's window; relayed by agent-305).
+
 ### Tests, red first
 
 - A node that takes a run up runs the check of an agent started unconfined, and of one started confined, with that confinement.

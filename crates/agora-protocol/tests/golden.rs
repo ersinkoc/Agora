@@ -336,6 +336,7 @@ fn project_metadata_matches_additive_fixtures() {
         ("chat-earlier-history", "CommandRequest", "page"),
         ("chat-earlier-history", "CommandResponse", "page"),
         ("task-review", "Event", "pending"),
+        ("task-review", "Event", "returned-note"),
         ("task-review", "Snapshot", "accepted"),
         ("task-review", "CommandRequest", "return"),
         ("task-subtasks", "Event", "child"),

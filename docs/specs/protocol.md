@@ -3438,6 +3438,9 @@ writes and reads each part and what an older version does: [the supplement](../r
   of UTF-8, no control character but a line break, only with a Return (`protocol.invalid_message`, `field: return_note`), under
   `board.review_note.v1`, which the board's writer states. A writer that does not state it takes no decision with words
   (`protocol.capability_missing`): they are never dropped in silence. For a node's own board the signature covers them, see "Node-local Review".
+  They are kept with the returned report, in `TaskReview.return_note` (8, added 2026-12-30), under the same bounds and only while its state is
+  `RETURNED`; a newer report takes their place. Untrusted text, never in a log; who may not read the report's text gets it empty. An older
+  release leaves the field out when it writes the report again: only the words are gone.
 - **The agent's own pictures** (ADR-0199 Amendment C): `AgentImageRead` (CommandRequest 245: `agent_id`, the 16-byte `attachment_id`, the piece's
   `index` from 0), under `chat.image_read.v1`, answered by `CommandOk.agent_image_read` (120, `AgentImageReadResult`: `mime`, `size`, `total`,
   `data` of at most 512 KiB). The hub sends it only to a node that offers the capability. An id that is not held, no longer held or of
@@ -5001,7 +5004,10 @@ request. The TOML format of a flow is `docs/specs/flows.md`.
   untrusted) and `state` (`RUNNING`, `WAITING`, `PAUSED`, `ENDED`). Absent when the task is in no flow.
   `paused_why` (7, ADR-0169 Amendment E) says why, only while `state` is `PAUSED`, as one stable word and never as text for a person:
   `tasks`, `steps`, `checks` (that part of the budget is spent), `expired`, `lost` (a check's answer will not come), `stopped`,
-  `inconsistent`, `refused`, and for a check the machine refused, its reason: `confinement`, `checkout` or `start`. The run's writer
+  `inconsistent`, `refused`, and for a check the machine refused, its reason: `confinement`, `checkout` or `start`; since 2026-12-30 also
+  `untaken` (the machine of a check never took the flow, shared board only), `not_allowed` (the agent's machine no longer lets the flow give
+  it work), `earlier` (the agent's machine runs an earlier version that takes no work back from Review, shared board only) and `timeout`
+  (the check ran past its time limit and was ended; it may have made changes). The run's writer
   states it: the node on its own board, the hub on a shared one. Empty or a word the reader does not know: the cause is not known, and
   a window says only that the flow is paused, so there is no capability for it. What stopped the whole flow
   is said before what its run waits for (a stopped flow says `stopped`).

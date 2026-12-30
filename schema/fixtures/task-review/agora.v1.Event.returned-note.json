@@ -1,0 +1,17 @@
+{
+  "producerId": "hub",
+  "seq": "21",
+  "taskReviewChanged": {
+    "projectId": "p",
+    "taskId": "t-1",
+    "review": {
+      "reportRevision": "1",
+      "reportingAgentId": "n/a",
+      "reportedAtMs": "1720",
+      "state": "TASK_REVIEW_STATE_RETURNED",
+      "reviewerId": "owner",
+      "decidedAtMs": "1750",
+      "returnNote": "The empty cart still shows a total.\nPlease add a test for it."
+    }
+  }
+}

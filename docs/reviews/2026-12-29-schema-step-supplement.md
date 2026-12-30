@@ -42,6 +42,7 @@ Written on main 8fdcc6460 with round 60 on it. Everything is additive. "Old" bel
    each Return, and no field is added (agent-305).
 4. **Not in this step: `TaskReview.return_note` (8).** Whether the reason stays readable in the card's report is a question to the
    maintainer. Until the answer the number is free and named here.
+   *2026-12-30:* the maintainer said yes; the field is there since then (ADR-0125 Amendment E, its note of that day).
 
 ## What each build step still owes
 

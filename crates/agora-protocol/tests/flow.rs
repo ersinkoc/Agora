@@ -110,6 +110,7 @@ fn the_flow_fixtures_round_trip_and_decode_in_the_typed_messages() {
             "agora.v1.Event.task_history_flow_step.json",
             "agora.v1.LocalTaskBoardRow.flow_paused_why.json",
             "agora.v1.LocalTaskBoardRow.with_flow_run.json",
+            "agora.v1.TaskSnapshot.flow_paused_untaken.json",
             "agora.v1.TaskSnapshot.flow_paused_why.json",
             "agora.v1.TaskSnapshot.with_flow_run.json",
         ]
@@ -299,6 +300,8 @@ fn a_paused_flow_run_says_why_and_an_older_one_says_nothing() {
     let task =
         v1::TaskSnapshot::decode(fixture("agora.v1.TaskSnapshot.flow_paused_why.bin").as_slice())
             .expect("task");
+    let untaken = fixture("agora.v1.TaskSnapshot.flow_paused_untaken.bin");
+    let untaken = v1::TaskSnapshot::decode(untaken.as_slice()).expect("task");
     let row = v1::LocalTaskBoardRow::decode(
         fixture("agora.v1.LocalTaskBoardRow.flow_paused_why.bin").as_slice(),
     )
@@ -311,6 +314,7 @@ fn a_paused_flow_run_says_why_and_an_older_one_says_nothing() {
     };
     for (run, why) in [
         (task.flow_run, "confinement"),
+        (untaken.flow_run, "untaken"),
         (row.flow_run, "lost"),
         (changed.flow_run, "checks"),
     ] {

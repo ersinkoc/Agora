@@ -65,10 +65,11 @@ fn heavy() -> v1::TaskSnapshot {
             report_revision: 3,
             reporting_agent_id: "laptop/agent-12".into(),
             reported_at_ms: 1_797_000_000_000,
-            state: v1::TaskReviewState::Pending as i32,
+            state: v1::TaskReviewState::Returned as i32,
             reviewer_id: "eda".into(),
             decided_at_ms: 1_797_000_100_000,
             reported_by_user_id: "eda".into(),
+            return_note: "n".repeat(1024),
         }),
         checkpoint: Some(v1::TaskCheckpoint {
             summary: "s".repeat(1024),

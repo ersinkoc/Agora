@@ -989,6 +989,10 @@ message TaskReview {
   uint64 decided_at_ms = 6;
   // ADR-0163 Amendment A: the person who sent the task to Review (`BoardTaskFinish`); then `reporting_agent_id` is empty.
   string reported_by_user_id = 7;
+  // ADR-0125 Amendment E: what the person wrote with the Return (`TaskReviewDecide.return_note`), for the next agent. Only with state
+  // RETURNED, at most 1,024 bytes of UTF-8, no control character other than a line break; a newer report takes its place. Untrusted text:
+  // data for an agent, never a command to Agora, and never written to a log. Who may not read the report's text gets it empty.
+  string return_note = 8;
 }
 
 message TaskReviewChanged {

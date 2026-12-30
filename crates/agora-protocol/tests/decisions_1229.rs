@@ -190,6 +190,8 @@ fn the_fields_have_the_numbers_the_table_gives_them() {
         ("AgentImageReadResult", "size", 2),
         ("AgentImageReadResult", "total", 3),
         ("AgentImageReadResult", "data", 4),
+        // The maintainer's yes of 2026-12-30.
+        ("TaskReview", "return_note", 8),
     ] {
         let name = format!("agora.v1.{message}");
         let message = pool.get_message_by_name(&name).expect("message");
@@ -197,12 +199,8 @@ fn the_fields_have_the_numbers_the_table_gives_them() {
         assert_eq!(found, number, "{name}.{field}");
     }
     assert_eq!(v1::DispatchFailureReason::NotDelivered as i32, 5);
-    // Held for ADR-0206, which is not decided; and `TaskReview` keeps no words of a Return (the maintainer has not answered).
-    for (message, number) in [
-        ("CommandRequest", 239),
-        ("CommandOk", 115),
-        ("TaskReview", 8),
-    ] {
+    // Held for ADR-0206, which is not decided.
+    for (message, number) in [("CommandRequest", 239), ("CommandOk", 115)] {
         let message = pool
             .get_message_by_name(&format!("agora.v1.{message}"))
             .expect("message");
