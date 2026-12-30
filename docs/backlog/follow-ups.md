@@ -731,8 +731,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   10,050 ms, with no request left open and nothing in the hub's log but a replay checkpoint. The cause is not known, and the whole walk had
   written down no requests. On 2026-12-30 the round 63 window with t-17357 and round 62a's hub passed all 526 rows. Eleven reloads took
   22–54 ms. Jobs at 390 px in light mode took 10,029 ms. WebKit reported the document request for `GET /` at 2 ms, the response at 10,006 ms,
-  the document complete at 10,012 ms and `load` at 10,029 ms. The 10,004 ms gap precedes the response. Compare the hub's accept, request read
-  and response write times with WebKit and a parallel curl request to the same test hub.
+  the document complete at 10,012 ms and `load` at 10,029 ms. In 50 more reloads of Jobs at that size and theme, one took 10,029 ms
+  (median 53 ms). On that reload WebKit reported the request at 5 ms. The hub's matching TCP accept returned at 9,987 ms.
+  The hub read the request and wrote the response at 9,992 ms. WebKit saw the response at 9,995 ms. During the wait all 24 parallel
+  curl probes of the same local hub returned HTTP 200 in at most 4.2 ms. The delay preceded the matching accept. The measurements
+  do not distinguish WebKit, macOS and the loopback connection.
+- **An earlier release reason can be missing from a retried prompt** (agent-69 and agent-38, 2026-12-30, t-15894 and t-17357).
+  The hub takes an agent's reason off the card when the next agent claims it (`flow_take_given_back`). If the prompt never reaches
+  that agent, a later attempt can carry the flow's note and check output without the earlier reason. Check a refusal, expiry and a
+  restart before delivery. Keep the reason for the next attempt only while the same run still holds the card.
 - **The walk's row `phone.tap.column` guesses a wide phone** (agent-38, WebKit, 2026-12-29). It turns the phone to 844 × 390 and folds out a
   board column (`[data-lane-unfold]`). At 640 × 320 the board shows tabs instead (up to 699 px), so the row times out there; the tab itself
   answers a tap. Only a walk at a size of one's own meets it: pick the column by its tab when there is no fold.
