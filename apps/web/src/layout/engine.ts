@@ -1,5 +1,5 @@
 // The layout engine: one pure reducer over the workspace (the tree, the pane in focus, the maximized pane). Every action returns a
-// valid tree; one that would break a rule (too many panes, too deep, an unknown pane) returns the workspace unchanged.
+// valid tree. Open on another edge when a new level would be too deep. The window handles a full layout via tryLayout.
 import {
   type Bind, type Layout, type LayoutNode, type Pane, type Split, type Tabs,
   LAYOUT_VERSION, MAX_DEPTH, MAX_PANES, MIN_RATIO, bindOf, depthOf, emptyPane, followOf, freshId, normalise, panesOf,
@@ -135,6 +135,8 @@ function insertBeside(root: LayoutNode, target: string, node: LayoutNode, direct
   return replaceAt(root, unit, split);
 }
 
+export type Placement = Split['direction'] | 'tab';
+
 // Adds `pane` as a tab next to `target`, turning a lone pane into a tab group.
 function addTab(root: LayoutNode, target: string, pane: Pane): LayoutNode {
   const g = groupOf(root, target);
@@ -200,7 +202,11 @@ function buildPreset(preset: Preset, agents: readonly string[], old: LayoutNode)
   return { type: 'split', direction: 'column', ratios: Array(rows).fill(1 / rows), children: Array.from({ length: rows }, (_, r) => row(r)) };
 }
 
-function step(ws: Workspace, action: Action): Workspace {
+function step(ws: Workspace, action: Action, instead?: Placement): Workspace {
+  const placePane = (tree: LayoutNode, target: string, pane: Pane, direction: Placement = 'tab', after = true) => {
+    const where = instead ?? direction;
+    return where === 'tab' ? addTab(tree, target, pane) : insertBeside(tree, target, pane, where, after);
+  };
   const root = ws.layout.root;
   const has = (id: string) => !!pathOf(root, id);
   const set = (next: LayoutNode | undefined, extra: Partial<Workspace> = {}): Workspace => {
@@ -212,7 +218,7 @@ function step(ws: Workspace, action: Action): Workspace {
       if (!has(action.pane)) return ws;
       const id = freshId(root);
       const pane: Pane = { type: 'pane', id, panel: action.panel ?? 'empty', ...(action.bind ? { bind: action.bind } : {}) };
-      return set(insertBeside(root, action.pane, pane, action.direction, true), { focus: id, zoom: undefined });
+      return set(placePane(root, action.pane, pane, action.direction), { focus: id, zoom: undefined });
     }
     case 'close': {
       if (!has(action.pane)) return ws;
@@ -239,7 +245,7 @@ function step(ws: Workspace, action: Action): Workspace {
       if (!target) return ws;
       // The window's only pane is empty: the reopened one takes its place.
       if (panes.length === 1 && target.panel === 'empty') return set(pane, { focus: id, zoom: undefined });
-      return set(addTab(root, target.id, pane), { focus: id, zoom: undefined });
+      return set(placePane(root, target.id, pane), { focus: id, zoom: undefined });
     }
     case 'resize': {
       const s = at(root, action.path);
@@ -277,8 +283,8 @@ function step(ws: Workspace, action: Action): Workspace {
       const without = remove(root, action.pane);
       if (!without || !pathOf(without, action.target)) return ws;
       const next = action.place === 'center'
-        ? addTab(without, action.target, pane)
-        : insertBeside(without, action.target, pane, action.place === 'start' || action.place === 'end' ? 'row' : 'column', action.place === 'end' || action.place === 'bottom');
+        ? placePane(without, action.target, pane)
+        : placePane(without, action.target, pane, action.place === 'start' || action.place === 'end' ? 'row' : 'column', action.place === 'end' || action.place === 'bottom');
       return set(next, { focus: action.pane, zoom: undefined });
     }
     case 'detach': {
@@ -287,7 +293,7 @@ function step(ws: Workspace, action: Action): Workspace {
       const pane = g.tabs.children[g.index] as Pane;
       const without = remove(root, action.pane) as LayoutNode;
       const stay = (g.tabs.children[g.index === 0 ? 1 : 0] as Pane).id;
-      return set(insertBeside(without, stay, pane, 'row', true), { focus: action.pane, zoom: undefined });
+      return set(placePane(without, stay, pane, 'row'), { focus: action.pane, zoom: undefined });
     }
     case 'activate':
       if (!has(action.pane)) return ws;
@@ -309,7 +315,7 @@ function step(ws: Workspace, action: Action): Workspace {
       const pane = at(root, p) as Pane;
       const { bind: _old, ...rest } = pane;
       const next: Pane = { ...rest, panel: action.panel ?? (pane.panel === 'empty' && action.bind ? 'agent' : pane.panel), ...(action.bind ? { bind: action.bind } : {}) };
-      return set(replaceAt(root, p, next), { focus: action.pane });
+      return set(activateIn(replaceAt(root, p, next), action.pane), { focus: action.pane });
     }
     case 'open': {
       // Already shown somewhere: bring it to the front there.
@@ -327,7 +333,7 @@ function step(ws: Workspace, action: Action): Workspace {
       // The window's only pane is empty: the agent becomes its first tab.
       if (panes.length === 1 && target.panel === 'empty') return set({ type: 'tabs', active: 0, children: [pane] }, { focus: id, zoom: undefined });
       if (target.panel === 'empty' && !action.background) return step(ws, { type: 'bind', pane: target.id, bind: { agent: action.agent }, panel: 'agent' });
-      const added = addTab(root, target.id, pane);
+      const added = placePane(root, target.id, pane);
       if (!action.background) return set(added, { focus: id, zoom: undefined });
       // In the background the tab is added without taking the front, unless the group showed nothing.
       const g = groupOf(root, target.id);
@@ -337,7 +343,7 @@ function step(ws: Workspace, action: Action): Workspace {
     case 'show': {
       // Shown, then filling the window (the title bar's map button): the pane's own restore brings the layout back.
       if (action.zoom) {
-        const next = step(ws, { type: 'show', panel: action.panel, ...(action.bind ? { bind: action.bind } : {}) });
+        const next = step(ws, { type: 'show', panel: action.panel, ...(action.bind ? { bind: action.bind } : {}) }, instead);
         const shown = panesOf(next.layout.root).find((p) => p.id === next.focus && p.panel === action.panel)
           ?? panesOf(next.layout.root).find((p) => p.panel === action.panel);
         return shown ? step(next, { type: 'maximize', pane: shown.id }) : next;
@@ -354,16 +360,7 @@ function step(ws: Workspace, action: Action): Workspace {
       const target = panes.find((p) => p.id === ws.focus) ?? panes[0];
       if (!target) return ws;
       if (target.panel === 'empty') return { ...step(ws, { type: 'bind', pane: target.id, panel: action.panel, ...(action.bind ? { bind: action.bind } : {}) }), ...(ws.zoom && ws.zoom !== target.id ? { zoom: undefined } : {}) };
-      const fits = (n: LayoutNode) => panesOf(n).length <= MAX_PANES && depthOf(n) <= MAX_DEPTH;
-      const split = step(ws, { type: 'split', pane: target.id, direction: 'row', panel: action.panel, ...(action.bind ? { bind: action.bind } : {}) });
-      if (fits(split.layout.root)) return split;
-      // No room beside it: a tab next to the pane in focus, else next to any pane where a tab fits.
-      const id = freshId(root);
-      for (const p of [target, ...panes.filter((x) => x.id !== target.id)]) {
-        const next = normalise(addTab(root, p.id, { type: 'pane', id, panel: action.panel, ...(action.bind ? { bind: action.bind } : {}) }));
-        if (next && fits(next)) return set(next, { focus: id, zoom: undefined });
-      }
-      return ws;
+      return step(ws, { type: 'split', pane: target.id, direction: 'row', panel: action.panel, ...(action.bind ? { bind: action.bind } : {}) }, instead);
     }
     case 'prune': {
       // Agents that are gone: a tab closes; a pane of its own stays in its place, empty, so the arrangement does not shift.
@@ -381,13 +378,28 @@ function step(ws: Workspace, action: Action): Workspace {
   }
 }
 
-export function reduce(ws: Workspace, action: Action): Workspace {
+export type Limit = 'too-many' | 'too-deep';
+
+export function tryLayout(ws: Workspace, action: Action): { ws: Workspace; limit?: Limit; instead?: Placement } {
   const next = step(ws, action);
-  if (next === ws) return ws;
-  const panes = panesOf(next.layout.root);
-  // The limits hold after every step: an action that would break them is refused, not repaired.
-  if (panes.length > MAX_PANES || depthOf(next.layout.root) > MAX_DEPTH) return ws;
-  return fix(next);
+  if (next === ws) return { ws };
+  if (panesOf(next.layout.root).length > MAX_PANES) return { ws, limit: 'too-many' };
+  if (depthOf(next.layout.root) > MAX_DEPTH) {
+    // At the last level a sibling along the existing split costs no depth. Keep the target and the
+    // requested pane, trying a tab last. An imported tree is never silently rearranged.
+    if (action.type !== 'replace') {
+      for (const instead of ['row', 'column', 'tab'] as const) {
+        const placed = step(ws, action, instead);
+        if (depthOf(placed.layout.root) <= MAX_DEPTH && panesOf(placed.layout.root).length <= MAX_PANES) return { ws: fix(placed), instead };
+      }
+    }
+    return { ws, limit: 'too-deep' };
+  }
+  return { ws: fix(next) };
+}
+
+export function reduce(ws: Workspace, action: Action): Workspace {
+  return tryLayout(ws, action).ws;
 }
 
 // The panes on screen: the maximized one alone, else every lone pane and the front tab of every group. On a narrow screen the

@@ -9,7 +9,11 @@ import { type Action, type Preset, type Workspace, PRESETS } from './engine';
 import { PICTOGRAM_BOX, pictogram, presetOf } from './preset';
 import { Menu, type MenuItem } from './Menu';
 import { MAX_NAME, type Named, deleteNamed, renameNamed, saveNamed, savedLayouts } from './store';
-import { type LayoutError, MAX_DEPTH, MAX_LAYOUT_BYTES, MAX_PANES, deserialiseLayout, serialiseLayout } from './tree';
+import { type LayoutError, MAX_DEPTH, MAX_LAYOUT_BYTES, MAX_PANES, panesOf, deserialiseLayout, serialiseLayout } from './tree';
+
+export function paneCount(count: number) {
+  return count >= MAX_PANES - 8 ? t('layout-pane-count', { count, max: MAX_PANES }) : undefined;
+}
 
 // F518974: a file that is not a layout names its first field at fault, as the terminal client does (`field` from parseLayout).
 export const errorText = (e: LayoutError, field?: string) => e === 'invalid' && field ? t('layout-error-field', { field })
@@ -29,11 +33,12 @@ export interface LayoutMenuProps {
 export function useLayoutMenu({ ws, dispatch, agents, onReset, narrow }: LayoutMenuProps): { items: () => MenuItem[]; dialogs: ReactNode } {
   const [dialog, setDialog] = useState<'save' | 'list' | 'import' | undefined>();
   const current = presetOf(ws.layout.root);
+  const heading = paneCount(panesOf(ws.layout.root).length);
   const items = (): MenuItem[] => [
     ...PRESETS.map((p: Preset) => ({ label: t(`layout-preset-${p}`), tile: <Pictogram preset={p} />, checked: current === p, disabled: narrow && p !== '1x1', run: () => dispatch({ type: 'preset', preset: p, agents: agents() }) })),
     ws.zoom ? { label: t('layout-restore'), icon: 'restore', divider: true, run: () => dispatch({ type: 'restore' }) }
       : { label: t('layout-maximize'), icon: 'maximize', command: 'layout.maximize', divider: true, disabled: !ws.focus, why: t('menu-why-no-focus'), run: () => ws.focus && dispatch({ type: 'maximize', pane: ws.focus }) },
-    { label: t('layout-save-as'), icon: 'download', divider: true, run: () => setDialog('save') },
+    { heading, label: t('layout-save-as'), icon: 'download', divider: true, run: () => setDialog('save') },
     { label: t('layout-saved'), icon: 'layout', run: () => setDialog('list') },
     { label: t('layout-more'), items: [
       { label: t('layout-export'), icon: 'download', run: () => download(serialiseLayout(ws.layout)) },

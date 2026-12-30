@@ -76,7 +76,19 @@ try {
   let tabletPeer;
   const demoQuery = 'demo-machines&demo-renamed&demo-restart&demo-update&demo-everything&demo-release=ready';
   const step = async (s) => {
-    if (s.demoNeeds) {
+    if (s.demoPanes) {
+      // Only the signed-out sample. Put the window just below or at the cap, with a1 still to open.
+      const query = new URL(page.url()).searchParams;
+      if (![24, 32].includes(s.demoPanes) || !(query.has('demo-machines') || query.has('demo-mailbox'))) throw new Error('expected sample window');
+      await page.evaluate(count => {
+        const children = Array.from({ length: count }, (_, i) => ({ type: 'pane', panel: 'agent', id: 'p' + i, bind: { agent: 'a' + (i % 7 + 2) } }));
+        localStorage.setItem('agora.workspace.v1', JSON.stringify({ version: 1, touched: true, focus: 'p0', layout: { version: 1, root: { type: 'tabs', children, active: 0 } } }));
+        localStorage.setItem('agora.shell.place', 'agents');
+      }, s.demoPanes);
+      await page.goto(`${origin}/?demo-mailbox&panes=${s.demoPanes}#/demo`);
+      await page.reload();
+      await page.locator('[data-pane-count]').first().waitFor();
+    } else if (s.demoNeeds) {
       // Only this signed-out phone sees the extra requests. No answer is made.
       await page.route('**/assets/fixtures-*.js', route => {
         const original = JSON.stringify(route.request().url() + '?original');

@@ -38,10 +38,11 @@ import { useSoundPrefs } from '../components/SoundSettings';
 import { canPlaySounds } from '../components/chime';
 import { TypingGrantChip, typingGrantChipFor } from '../terminal/TypingGrantChip';
 import { LINE_HEIGHTS, MAX_SIZE, MIN_SIZE, SCROLLBACKS, setTerminalPrefs, setTerminalSize, terminalPrefs, terminalSize } from '../terminal/prefs';
+import { paneCount } from './LayoutMenu';
 import { TabStrip } from './TabStrip';
 import { useSelectionSlide } from '../components/kit/useSelectionSlide';
 import { type Bindings, agentOf } from './streams';
-import { type Pane, MIN_RATIO, bindOf, followOf, panesOf } from './tree';
+import { type Pane, MAX_PANES, MIN_RATIO, bindOf, followOf, panesOf } from './tree';
 import { Note } from './Note';
 import { SAFE, safeAddress } from '../plugins/safe';
 import { PANEL_INFO, panelAvailable, type PanelActions, type PanelContext, type PanelDef, type PanelInfo, type PanelRegistry, type PanelSources, type PanelState, type PluginHost } from './panels';
@@ -152,6 +153,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
     }
   }, [visible, ws.focus]);
   const all = panesOf(ws.layout.root);
+  const count = paneCount(all.length);
+  const mark = count && <span data-pane-count="" title={count} aria-label={count} className="ide-chip mx-1 flex-none self-center tabular-nums">{all.length}/{MAX_PANES}</span>;
   const byId = useMemo(() => new Map(fleet.map((a) => [a.id, a])), [fleet]);
   // t-2346: an agent's number after its name in its tab and pane bar, with the machine where two agents share one (as in the list).
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
@@ -378,6 +381,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           <Icon name="refresh" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-restart')}</span></button>}
         {canStop && <button type="button" className="pane-head__btn pane-head__btn--stop" data-pane-stop="" title={t('close-agent')} onClick={(event) => { event.currentTarget.focus(); closeAsk.ask(a.id, 'pane'); }}>
           <Icon name="single" className="size-3.5 flex-none" /><span className="pane-head__word">{t('pane-stop')}</span></button>}
+        {folded && p.id === ws.focus && mark}
         {folded && f && followOf(p) && <span className="ide-chip flex-none">{t(`layout-follows-${followOf(p)}`)}</span>}
         {folded && f && <span className="pane-head__tools" data-pane-tools="">{barTools(p, f)}
           {!lone && <button type="button" className="ide-iconbtn" onClick={(e) => closePane(p.id, e.detail === 0)} aria-label={t('layout-close-pane')} title={t('layout-close-pane')}><Icon name="close" /></button>}</span>}
@@ -512,7 +516,10 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
             style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}
         {f.tabs ? (
           <TabStrip tabs={f.panes.map((p, i) => { const pa = agentFor(p); const n = pa ? numbers.get(pa.id) : undefined; return { id: p.id, label: n ? `${label(p)} ${n.text}` : label(p), active: i === f.active, state: pa ? shownState(pa).state : undefined, word: pa ? shownState(pa).word : undefined, failed: pa ? endedWithError(pa) : undefined }; })} onPick={(id) => dispatch({ type: 'activate', pane: id })}
-            trailing={plusItems && focused ? <Menu label={t('ide-new-tab')} items={plusItems} className="ide-iconbtn m-1 flex-none self-center"><Icon name="plus" /></Menu> : undefined}>
+            trailing={focused ? <>
+              {mark}
+              {plusItems && <Menu label={t('ide-new-tab')} items={plusItems} className="ide-iconbtn m-1 flex-none self-center"><Icon name="plus" /></Menu>}
+            </> : undefined}>
             {f.panes.map((p, i) => {
               const pa = agentFor(p);
               return (
@@ -545,6 +552,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
             {followOf(front) && <span className="ide-chip flex-none">{t(`layout-follows-${followOf(front)}`)}</span>}
           </div>
         )}
+        {!f.tabs && focused && mark}
         {f.tabs && followOf(front) && <span className="ide-chip mx-1 flex-none self-center">{t(`layout-follows-${followOf(front)}`)}</span>}
         {(() => {
           const tools = <>

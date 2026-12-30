@@ -32,6 +32,12 @@ export function takeClosed(alive: (agent: string) => boolean): Pane | undefined 
   return undefined;
 }
 
+/** A full window offered to make room, then the person cancelled. Keep Reopen available. */
+export function returnClosed(pane: Pane) {
+  closed = [...closed, pane].slice(-MAX_CLOSED);
+  emit();
+}
+
 /** Whether a closed pane is waiting (an agent's may turn out gone when taken). */
 export const hasClosed = () => closed.length > 0;
 

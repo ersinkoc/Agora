@@ -48,20 +48,21 @@ import type { Refusal } from '../net/errorText';
 import { Resizer } from './Resizer';
 import type { StartChoice } from './StartApproval';
 import type { HelperGrant } from './HelperGrants';
-import { type Action, type Workspace as WorkspaceState, PRESETS, closeTargets, findPane, reduce, tabsOf, visiblePanes, workspaceOf } from '../layout/engine';
-import { hasClosed, rememberClosed, subscribeClosed, takeClosed } from '../layout/closed';
+import { type Action, type Workspace as WorkspaceState, type Placement, PRESETS, closeTargets, findPane, reduce, tryLayout, tabsOf, visiblePanes, workspaceOf } from '../layout/engine';
+import { hasClosed, rememberClosed, returnClosed, subscribeClosed, takeClosed } from '../layout/closed';
 import { AgentMenuContext, type AgentMenuActions } from './agentMenu';
 import { machinesHash } from '../net/paletteExtras';
 import { useCommands } from '../keys/registry';
 import { shownKey, useKeymap } from '../keys/view';
-import { loadWorkspace, saveWorkspace } from '../layout/store';
+import { type Stored, loadWorkspace, saveWorkspace } from '../layout/store';
 import { useOnScreen } from '../net/onScreen';
 import { soundPrefs } from '../net/sounds';
 import { canPlaySounds } from './chime';
 import { useSoundPrefs } from './SoundSettings';
 import { agentOf, assignAttention } from '../layout/streams';
-import { LAYOUT_VERSION, bindOf, followOf, panesOf } from '../layout/tree';
-import { Workspace } from '../layout/Workspace';
+import { LAYOUT_VERSION, MAX_DEPTH, bindOf, followOf, panesOf } from '../layout/tree';
+import { PaneLimit, requestedAgent, retryInRoom, type Blocked } from '../layout/PaneLimit';
+import { Workspace, panelName } from '../layout/Workspace';
 import { arrangementKey } from '../layout/geometry';
 import { useLayoutMenu } from '../layout/LayoutMenu';
 import { subscribePanelRequests, subscribePlaceRequests, subscribeProjectRequests, subscribeToolRequests, takePanelRequest, takePlaceRequest, takeProjectRequest, takeToolRequests, type ToolRequest } from '../layout/requests';
@@ -107,7 +108,7 @@ export interface ConsoleProject { id: string; name: string }
 
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, machine, machineList, updateAllAgents, initialProjectAddress }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, heldMessages, boards = [], locations, terminalFor, chatOf, cachedChat, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, behind = false, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces, settings, machine, machineList, updateAllAgents, initialProjectAddress }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -119,6 +120,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   boards?: readonly BoardModel[];
   locations?: readonly ProjectLocation[];
   terminalFor: (agentId: string) => TerminalSource;
+  cachedChat?: (id: string) => ChatSource | undefined;
   chatOf?: (agent: AgentTileModel) => ChatSource | undefined;
   sendPrompt?: PromptSend;
   chooseOption?: (agentKey: string, kind: 'mode' | 'model', id: string) => Promise<ActionResult>;
@@ -176,7 +178,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 15000); return () => clearInterval(id); }, []);
   const saved = useRef(loadLayout()).current;
   // The panes (ADR-0068): a tree of splits, tab groups and panes, kept for this visit and in this browser.
-  const [stored, setStored] = useState(() => {
+  const [stored, setStored] = useState<Stored & { blocked?: Blocked; placement?: { instead: Placement } }>(() => {
     // A window nobody has arranged opens on Home, the fleet console; agents opened for you wait in tabs beside it.
     const cur = loadWorkspace();
     return !cur.touched && panesOf(cur.ws.layout.root).every((p) => p.panel === 'empty') ? { ws: homeWorkspace(), touched: false } : cur;
@@ -192,17 +194,35 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // arranged by them: agents stop opening on their own.
   // The panes a close takes are noted first, for Reopen closed tab (t-3729), from the workspace as it is now (never inside the updater,
   // which React may run twice).
+  // Least recently focused first. Unvisited panes keep the order of the saved layout.
+  const recent = useRef<string[]>([]);
+  useEffect(() => {
+    const ids = new Set(panesOf(ws.layout.root).map(p => p.id));
+    recent.current = recent.current.filter(id => id !== ws.focus && ids.has(id));
+    if (ws.focus) recent.current.push(ws.focus);
+  }, [ws.focus]);
   const wsNow = useRef(ws);
   wsNow.current = ws;
   // A change acts on the workspace as drawn, so the hidden Overview pane of a window nobody arranged goes once anything changes.
   const dispatch = useCallback((a: Action, byUser = true) => { rememberClosed(wsNow.current, a); setStored((cur) => {
     const base = cur.touched ? cur.ws : withoutHomePanes(cur.ws);
-    const next = reduce(base, a);
+    const { ws: next, limit, instead } = tryLayout(base, a);
+    if (limit) {
+      if (!cur.blocked) return { ...cur, blocked: { action: a, limit } };
+      // Opening a project can request several tabs together. Say how many others did not fit.
+      if (a.type === 'open' && a.background) return { ...cur, blocked: { ...cur.blocked, more: (cur.blocked.more ?? 0) + 1 } };
+      return cur;
+    }
     if (next === base) return cur;
     const touched = cur.touched || (byUser && a.type !== 'focus' && a.type !== 'activate');
-    return { ws: next, touched };
+    return { ...cur, ws: next, touched, ...(instead ? { placement: { instead } } : {}) };
   }); }, []);
-  useEffect(() => { saveWorkspace(stored, undefined, 200); }, [stored]);
+  useEffect(() => { saveWorkspace({ ws: stored.ws, touched: stored.touched }, undefined, 200); }, [stored.ws, stored.touched]);
+  useEffect(() => {
+    if (!stored.placement) return;
+    const timer = setTimeout(() => setStored(cur => ({ ...cur, placement: undefined })), 6500);
+    return () => clearTimeout(timer);
+  }, [stored.placement]);
   const [shellAt, setShellAt] = useState<{ place: PlaceId; item?: string; section?: string }>(() =>
     initialProjectAddress ? { place: 'board', item: initialProjectAddress.item, section: initialProjectAddress.section } : { place: loadPlace(), item: loadItem() });
   const lastProjectTab = useRef(shellAt.place === 'board' && shellAt.item && shellAt.item !== ALL_BOARDS
@@ -327,6 +347,15 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const [browsing, setBrowsing] = useState<string | undefined>();
   const [history, setHistory] = useState<string | undefined>();
 
+  const cancelChoice = useCallback(() => {
+    const pending = stored.blocked?.action;
+    if (pending?.type === 'reopen') returnClosed(pending.pane);
+    setStored(cur => ({ ws: cur.ws, touched: cur.touched }));
+  }, [stored.blocked]);
+  const requested = stored.blocked && requestedAgent(stored.blocked.action);
+  const targetGone = !!requested && !fleet.some(a => a.id === requested);
+  useEffect(() => { if (targetGone) cancelChoice(); }, [targetGone, cancelChoice]);
+
   // Until the user arranges the window, watch the first few agents (those that need you come first). A new agent joins while there
   // is room; one that is gone leaves (its tab closes, a pane of its own stays empty). Nothing is reordered, so a terminal never jumps.
   useEffect(() => {
@@ -345,6 +374,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           const pane = front ?? panesOf(next.layout.root).find((p) => bindOf(p) === a.id);
           if (pane) next = reduce(next, { type: 'activate', pane: pane.id });
         }
+      }
+      // An agent may disappear while the choice is open. Use the newly free space without closing another pane.
+      if (next !== cur.ws && cur.blocked?.limit === 'too-many' && cur.blocked.action.type !== 'replace') {
+        const retry = retryInRoom(next, cur.blocked.action);
+        if (retry) return { ws: retry.ws, touched: true, ...(retry.instead ? { placement: { instead: retry.instead } } : {}) };
       }
       return next === cur.ws ? cur : { ...cur, ws: next };
     });
@@ -374,7 +408,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const openTool = (panel: ToolPanel, agentId?: string) => {
     const agent = agentId ?? toolTarget(panel, current) ?? soleTarget(panel, fleet);
     const shown = panel === 'terminal' && agent ? allPanes.find((p) => bindOf(p) === agent && (p.panel === 'agent' || p.panel === 'terminal')) : undefined;
-    if (shown) dispatch({ type: 'activate', pane: shown.id });
+    if (shown) {
+      if (ws.zoom && ws.zoom !== shown.id) dispatch({ type: 'restore' });
+      dispatch({ type: 'activate', pane: shown.id });
+    }
     else dispatch({ type: 'show', panel, ...(agent ? { bind: { agent } } : {}) });
   };
   // Requests from outside (the command palette, a terminal just started): one for an agent the fleet does not hold yet waits for it.
@@ -406,8 +443,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // comes to the front where it is shown. The one in front stays there (t-16982): its tab closes by its own × and menu.
   const select = (id: string) => {
     setSelection(id);
-    if (allPanes.some((p) => followOf(p) === 'selection')) return;
-    dispatch({ type: 'open', agent: id });
+    const following = allPanes.find((p) => followOf(p) === 'selection');
+    if (following) {
+      if (ws.zoom && ws.zoom !== following.id) dispatch({ type: 'restore' });
+      dispatch({ type: 'activate', pane: following.id });
+    } else dispatch({ type: 'open', agent: id });
   };
   const presetAgents = () => [...new Set([...shownAgents, ...fleet.filter((a) => !a.closed).map((a) => a.id)])];
   const resetLayout = () => setStored({ ws: homeWorkspace(), touched: false });
@@ -455,7 +495,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       return [`tabs.close-${which}`, { run: () => dispatch({ type: 'close-many', panes: ids, ...(which === 'group' ? {} : { keep: ws.focus }) }), available: ids.length > 0 }];
     })),
     'layout.close-all': { run: () => { if (ws.focus) dispatch({ type: 'close-many', panes: closeTargets(ws.layout, ws.focus, 'all') }); }, available: !!ws.focus && panesOf(ws.layout.root).some((p) => p.panel !== 'empty') },
-    'layout.reopen': { run: () => { const c = takeClosed((id) => fleet.some((x) => x.id === id)); if (c) dispatch({ type: 'reopen', pane: c }); }, available: closedWaiting },
+    'layout.reopen': { run: () => { const c = takeClosed((id) => fleet.some((x) => x.id === id)); if (c) dispatch({ type: 'reopen', pane: c }); }, available: closedWaiting && !stored.blocked },
     'layout.move-out': { run: () => { if (ws.focus) dispatch({ type: 'detach', pane: ws.focus }); }, available: !narrow && (tabsOf(ws.layout, ws.focus)?.length ?? 0) > 1 },
     'agent.copy-name': { run: () => { if (current) void copyOrSay(current.name); }, available: !!current,
       label: current ? t('agent-copy-name-of', { name: current.name }) : undefined },
@@ -499,11 +539,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     ...toolItems(true).map((item, i) => i === 0 && (onStart || onNewTerminal) ? { ...item, divider: true } : item),
   ];
   // Home: the fleet console. A tile opens its agent like the tree does.
-  const openFromFleet = (id: string) => {
-    setSelection(id);
-    if (allPanes.some((p) => followOf(p) === 'selection')) return;
-    dispatch({ type: 'open', agent: id });
-  };
+  const openFromFleet = select;
   // A place asked for from outside the shell (App: a notification's click, the palette's Home); an agent asked for there opens as from Home.
   useEffect(() => {
     const take = () => {
@@ -595,13 +631,18 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // that calls through to this render's actions, so a tile drawn earlier (Home's tiles are memoized) never acts on an old layout.
   const agentMenuNow: AgentMenuActions = {
     // Shown, never closed (selecting the agent in focus closes it; the menu's Open does not).
-    open: (id) => { if (!find(id)) return; setSelection(id); if (!allPanes.some((p) => followOf(p) === 'selection')) dispatch({ type: 'open', agent: id }); goPlace('agents', id); },
+    open: (id) => { if (!find(id)) return; select(id); goPlace('agents', id); },
     answer: (id) => {
       if (!find(id)) return;
       setSelection(id);
       const following = allPanes.filter((p) => followOf(p) === 'selection');
       if (!following.length) dispatch({ type: 'open', agent: id, answer: true });
-      else if (!following.some((p) => p.panel === 'agent')) dispatch({ type: 'bind', pane: following[0]!.id, bind: { follow: 'selection' }, panel: 'agent' });
+      else {
+        const target = following.find(p => p.panel === 'agent') ?? following[0]!;
+        if (target.panel !== 'agent') dispatch({ type: 'bind', pane: target.id, bind: { follow: 'selection' }, panel: 'agent' });
+        if (ws.zoom && ws.zoom !== target.id) dispatch({ type: 'restore' });
+        dispatch({ type: 'activate', pane: target.id });
+      }
       goPlace('agents', id);
     },
     openInNewPane: (id) => { if (ws.focus && !narrow) dispatch({ type: 'split', pane: ws.focus, direction: 'row', panel: 'agent', bind: { agent: id } }); else dispatch({ type: 'open', agent: id }); goPlace('agents', id); },
@@ -696,6 +737,17 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
           dispatch({ type: 'activate', pane: id });
         }} />} />
       {start}
+      <div role="status">{stored.placement && !stored.blocked && <div data-pane-placement={stored.placement.instead}
+        className="pointer-events-none fixed bottom-[max(1rem,var(--composer-clear,0px))] start-1/2 z-30 w-max max-w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 rounded-l border border-line bg-surface-1 px-3 py-2 text-sm text-ink shadow-card">
+        {t(`layout-placed-${stored.placement.instead}`, { max: MAX_DEPTH })}
+      </div>}</div>
+      {stored.blocked && !targetGone && <PaneLimit cachedChat={cachedChat} blocked={stored.blocked} ws={ws} recent={recent.current} fleet={fleet} bindings={bindings}
+        label={panel => panelName(panels, panel)} waiting={new Set(approvals.map(item => item.agentId))}
+        cancel={cancelChoice}
+        choose={(id, next, instead) => {
+          rememberClosed(ws, { type: 'close', pane: id });
+          setStored({ ws: next, touched: true, ...(instead ? { placement: { instead } } : {}) });
+        }} />}
       {history && loadHistory && find(history) && <HistoryDialog agent={find(history) as AgentTileModel} load={loadHistory} onClose={() => setHistory(undefined)} />}
       {browsing && filesOf && find(browsing) && filesOf(find(browsing) as AgentTileModel) && <FilesDialog agent={find(browsing) as AgentTileModel} files={filesOf(find(browsing) as AgentTileModel) as WorkspaceFiles} load={loadDiff} held={heldFiles(boards, find(browsing) as AgentTileModel)} onClose={() => setBrowsing(undefined)} />}
       {removing && workspaces && <WorkspaceCleanup machine={{ id: removing.machineId ?? '', name: removing.machine }} actions={workspaces} only={{ branch: removing.worktree?.branch ?? '', folder: removing.worktree?.path ?? '' }} onClose={() => setRemoving(undefined)} />}

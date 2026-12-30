@@ -72,6 +72,18 @@ export function keepLeftDraft(key: string, value?: LeftDraft): void {
   }
   draftMoved();
 }
+/** Read once when choosing a pane. A composer not opened since a reload still owns its saved words. */
+export function savedPromptKeys(): Set<string> {
+  try { return new Set(Object.keys(stored()).filter(key => key.startsWith('prompt:'))); }
+  catch { return new Set(); }
+}
+
+/** A zero image budget checks presence without copying a picture. */
+export function hasPromptDraft(agent: string, saved: ReadonlySet<string>): boolean {
+  const key = `prompt:${agent}`;
+  return saved.has(key) || left.has(key) || open.get(key)?.(false, { left: 0 }) !== undefined;
+}
+
 const leftNotOpen = () => [...left].filter(([key]) => !open.has(key));
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object';
 const isLeft = (value: unknown) => isObject(value) && value.left === true;

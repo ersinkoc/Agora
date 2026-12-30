@@ -133,8 +133,11 @@ imported one shows the error in the import window and changes nothing.
 
 ## Operations
 
-All changes go through one pure reducer (`apps/web/src/layout/engine.ts`). Each returns a valid tree; an operation that would
-break a limit (a 33rd pane, a 7th level) changes nothing.
+All changes go through one pure reducer (`apps/web/src/layout/engine.ts`). When a placement would need a seventh level, the
+window tries a sibling in the existing split, then a tab where it fits. The requested pane comes to the front.
+From 24 panes onward the layout menu and the focused pane show the count. At 32, a request for another pane offers a choice
+of panes to close, longest unused first in this visit. The suggestion considers only empty, agent, terminal and conversation panes, skipping waiting requests and drafts. You can close one explicitly. Its conversation keeps the draft.
+Closing a pane keeps its agent running. Cancel leaves the arrangement alone. When opening a project, the choice also reports how many more agents did not fit. Imports outside the limits still show their error.
 
 - **Split right / split down**: a new `empty` pane beside the pane (beside its whole tab group when it is a tab). Inside a
   split of the same direction the pane's share is halved; otherwise the pane and the new one form a new split, half each.

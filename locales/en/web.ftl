@@ -2124,6 +2124,23 @@ layout-reset = Reset layout
 layout-zoom = Zoom
 layout-split-right = Split right
 layout-split-down = Split down
+layout-pane-count = { $count } of { $max } panes
+layout-limit-title = { $max } panes are open. That’s the limit.
+layout-limit-explain = Close a pane to open { $name }. Closing a pane keeps its agent running.
+layout-limit-protected = No pane can close automatically. Choose which pane to close.
+layout-limit-more =
+    { $count ->
+        [one] One more agent in this project did not fit.
+       *[other] { $count } more agents in this project did not fit.
+    }
+layout-limit-order = Longest unused first
+layout-limit-draft = Unsent draft
+layout-limit-close = Close { $name }
+layout-limit-oldest = Close this pane and open
+layout-limit-first = Closes first
+layout-placed-row = This pane is already { $max } levels deep. Opened alongside it in the same row.
+layout-placed-column = This pane is already { $max } levels deep. Opened in the same column.
+layout-placed-tab = This pane is already { $max } levels deep. Opened as a tab instead.
 layout-close-pane = Close pane
 # t-3729: a tab's right-click menu and the palette. Closing only closes the view: the agents keep running.
 layout-close-tab = Close tab
