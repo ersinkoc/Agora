@@ -112,6 +112,9 @@ function remembered(source: ChatSource) {
   return draft?.generation === draftsCleared() ? draft : undefined;
 }
 
+/** Whether this connection keeps unsent words or images for the agent, whose composer is not drawn now (t-17828). */
+export const keepsDraft = (source: ChatSource, agent: string): boolean => remembered(source)?.agent === agent;
+
 function sameDraft(mine: Asked | undefined, text: string, images: readonly ComposerImage[]) {
   return mine && mine.body === text.trim() && mine.images.length === images.length &&
     mine.images.every((im, i) => im === images[i]) ? mine : undefined;

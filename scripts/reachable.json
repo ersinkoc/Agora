@@ -367,6 +367,7 @@
     {"id": "phone.project.show.group", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "[data-phone-board-show]"}], "expect": "[data-phone-board-sheet] select[aria-label='Group']"},
     {"id": "phone.project.show.agent", "steps": [{"hash": "#/projects/{project}/tasks"}, {"click": "[data-phone-board-show]"}], "expect": "[data-phone-board-sheet] select[aria-label='Agents']"},
     {"id": "phone.interrupted-note", "steps": [{"hash": "#/"}, {"click": "[data-phone-interrupted] .phone-row"}], "expect": ".phone [data-interruption-note]", "wait": 60000},
+    {"id": "phone.ended-conversation", "steps": [{"hash": "#/"}, {"click": "[data-phone-interrupted] .phone-row"}, {"click": "[data-ended-conversation]"}], "expect": ".phone-pane [role=log]", "wait": 60000},
     {"id": "phone.interrupted-resume", "steps": [{"hash": "#/"}], "expect": "[data-phone-interrupted] [data-phone-resume]", "wait": 60000}
   ],
   "desktopRestart": [

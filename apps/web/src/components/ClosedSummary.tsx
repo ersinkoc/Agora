@@ -30,13 +30,15 @@ function useGaveUp(source: ChatSource | undefined): ChatLine | undefined {
   return line;
 }
 
-export function ClosedSummary({ agent, now, source, onReview, onLastOutput, onHistory, onFiles, onDismiss, onForget, forgetError, onStart, onResume, resuming, resumeError, onRemoveWorkspace }: {
+export function ClosedSummary({ agent, now, source, onReview, onLastOutput, onConversation, onHistory, onFiles, onDismiss, onForget, forgetError, onStart, onResume, resuming, resumeError, onRemoveWorkspace }: {
   agent: AgentTileModel;
   now: number;
   /** A chat agent's conversation: said once closed when the node gave up restarting it (#902). */
   source?: ChatSource;
   onReview?: () => void;
   onLastOutput?: () => void;
+  /** A chat agent's conversation, to read (the phone, t-17828; the wide window has it on the agent's full page). */
+  onConversation?: () => void;
   onHistory?: () => void;
   onFiles?: () => void;
   onDismiss: () => void;
@@ -108,6 +110,7 @@ export function ClosedSummary({ agent, now, source, onReview, onLastOutput, onHi
           <button type="button" className="button" onClick={onDismiss}>{t('closed-dismiss')}</button>
           {onForget && !waitsForMail && <button type="button" className="button" onClick={onForget}>{t('closed-forget')}</button>}
           {onRemoveWorkspace && <button type="button" className="button" onClick={onRemoveWorkspace}><Icon name="trash" className="size-4" />{t('closed-remove-workspace')}</button>}
+          {onConversation && <button type="button" className="button" data-ended-conversation="" onClick={onConversation}><Icon name="chat" className="size-4" />{t('chat-log')}</button>}
           {onLastOutput && <button type="button" className="button" data-last-output="" onClick={onLastOutput}><Icon name="history" className="size-4" />{t('terminal-last-output')}</button>}
         </div>
         {forgetError && <p role="alert" className="m-0 text-danger">{forgetWords(forgetError)}</p>}

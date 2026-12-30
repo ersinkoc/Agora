@@ -85,6 +85,8 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    agent's name keeps its room at 320 (t-12184). The terminal's **Runs inside** is in **About this agent**. Permission and confinement warnings
    keep their words and wrap below the name. Above the terminal, **N files changed** opens the review screen ([review.md](review.md)) and **Files** the file
    browser, each full-screen with Close; a closed agent's summary offers **Review the changes** and **Files** the same way.
+   A closed chat agent's summary also offers **Conversation**, to read, with its search and History; Back leads to the summary. When the
+   agent ends while the person has words in the box, the conversation stays on the screen with them, to read (t-17828).
    **What needs you stays in reach of the thumb**: on an agent's screen a bar at the bottom shows the first thing that needs you there
    and how many there are (the list screens show each request once, as its card, with the bottom bar's count on Home; t-4269, t-11613). A plain yes or no that can be read whole there (the fleet console's rule, `decidableInline`: one
    short line each of action and detail, no hidden character, never a request to start an agent, never one that offers only an answer the

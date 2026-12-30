@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel, SessionModel } from '../model';
+import type { ChatSource } from '../net/chat';
 import { PhoneAgent } from './Phone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -61,6 +62,54 @@ describe('the phone top bar above a conversation (M6)', () => {
     expect(history).toBeDefined();
     act(() => history?.click());
     expect(document.querySelector('[role=dialog]')?.textContent).toContain('History');
+  });
+
+  // t-17828: an ended chat agent's summary took the place of its conversation, and of the words in the box.
+  describe('an ended chat agent', () => {
+    const said: ChatSource = { connect(on) { on([{ id: 1, atMs: 1, role: 'agent', kind: 'text', text: 'the last answer', path: '' }], true); return { close() {} }; } };
+    const show = (over: Partial<AgentTileModel>, source: ChatSource | undefined = said) => act(() => root.render(<PhoneAgent agent={{ ...agent, terminal: false, ...over }} agents={[]} machines={machines}
+      approvals={[]} chatSource={source} sendPrompt={async () => true} onOpen={() => undefined} onBack={() => undefined} />));
+    const read = () => host.querySelector<HTMLButtonElement>('[data-ended-conversation]');
+    const back = () => act(() => host.querySelector<HTMLButtonElement>('.phone__top button')?.click());
+    const box = () => host.querySelector('textarea');
+    const type = (v: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box(), v); box()?.dispatchEvent(new Event('input', { bubbles: true })); });
+
+    it('has its conversation one press from its summary, with History, and Back to the summary', () => {
+      show({ closed: true });
+      expect(host.textContent).not.toContain('the last answer');
+      expect(read()?.textContent).toBe('Conversation');
+      act(() => read()?.click());
+      expect(host.querySelector('[role=log]')?.textContent).toContain('the last answer');
+      expect(host.querySelector('[data-phone-find]')).not.toBeNull();
+      act(() => actions()?.click());
+      expect([...document.querySelectorAll('[role=menuitem]')].some((e) => e.textContent === 'History')).toBe(true);
+      back();
+      expect(host.querySelector('[role=log]')).toBeNull();
+      expect(read()).not.toBeNull();
+    });
+
+    it('leaves the words being typed on the screen when it ends, to read', () => {
+      const source: ChatSource = { ...said };
+      show({}, source);
+      type('half a thought');
+      show({ closed: true }, source);
+      expect(box()?.value).toBe('half a thought');
+      expect(box()?.readOnly).toBe(true);
+      back();
+      expect(box()).toBeNull();
+      act(() => read()?.click());
+      expect(box()?.value).toBe('half a thought');
+    });
+
+    it('negative control: with nothing typed its summary shows, as before, and a terminal agent has no such button', () => {
+      const source: ChatSource = { ...said };
+      show({}, source);
+      show({ closed: true }, source);
+      expect(host.querySelector('[role=log]')).toBeNull();
+      expect(read()).not.toBeNull();
+      show({ closed: true, terminal: true }, source);
+      expect(read()).toBeNull();
+    });
   });
 
   it('offers no History in ⋯ for a terminal agent shown as its terminal', () => {

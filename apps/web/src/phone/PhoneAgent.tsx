@@ -9,7 +9,7 @@ import { fadeTools } from '../components/kit/scrollFade';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { TerminalHistory } from '../components/TerminalHistory';
 import { shownState } from '../components/StateBadge';
-import { Suspense, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import type { ActionResult } from '../net/refusal';
 import { t } from '../i18n';
@@ -31,7 +31,7 @@ import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { BrowserNotice } from '../components/BrowserNotice';
 import { showsUnread, wakeDetails } from '../components/UnreadChip';
 import { TerminalChatSwitch } from '../components/TerminalChatSwitch';
-import { PromptBox } from '../components/PromptBox';
+import { keepsDraft, PromptBox } from '../components/PromptBox';
 import type { PromptSend } from '../components/chatActions';
 import { ClosedSummary } from '../components/ClosedSummary';
 import { DiffDialog } from '../components/DiffDialog';
@@ -129,7 +129,18 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const [outputFor, setOutputFor] = useState<string>();
   const canReadLast = !!source && agent?.closed && agent.terminalEnded && !agent.interrupted;
   const readingLast = canReadLast && outputFor === agent?.id;
-  const backLabel = t(readingLast ? 'terminal-last-back' : 'phone-back');
+  // t-17828: an ended chat agent's conversation, to read, from its summary. Its unsent words stand there too: when it ends under the
+  // person's hands with a draft in the box, the conversation stays and Back leads to the summary.
+  const canReadChat = !!chatSource && !!agent?.closed && agent.terminal === false;
+  const readingChat = canReadChat && outputFor === agent?.id;
+  const ran = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const was = ran.current;
+    ran.current = agent && !agent.closed ? agent.id : undefined;
+    if (agent && !agent.closed) setOutputFor(undefined);
+    else if (agent && canReadChat && was === agent.id && keepsDraft(chatSource, agent.id)) setOutputFor(agent.id);
+  }, [agent?.id, agent?.closed]); // eslint-disable-line react-hooks/exhaustive-deps
+  const backLabel = t(readingLast || readingChat ? 'terminal-last-back' : 'phone-back');
   const [chatFor, setChatFor] = useState<string>();
   const switchable = !!agent && agent.terminal !== false && !agent.closed && !!(chatSource || source);
   const asChat = switchable && chatFor === agent?.id;
@@ -184,9 +195,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
   // Everything above the cards that can move them: the notice, the close confirmation (open or not), the tools row and the trust callout.
   const closing = useCloseAsk();
-  const canSearch = agent && !agent.closed && (agent.terminal === false || asChat && (!!chatSource || !source));
+  const canSearch = agent && (readingChat || !agent.closed && (agent.terminal === false || asChat && (!!chatSource || !source)));
   const small = useSyncExternalStore(watchWidth, below360, () => false);
-  const searchInTools = small && !!next && !!canSearch;
+  const searchInTools = small && !!next && !!canSearch && !agent.closed;
   const compact = switchable || searchInTools;
   const search = canSearch && <button type="button" className="phone-iconbtn" data-phone-find="" aria-label={t('chat-find-open')}
     onClick={() => searchAsk.ask(agent.id)}><Icon name="search" className="size-4" /></button>;
@@ -199,7 +210,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
     <PhoneShell label={title}
       dock={agent && dock && !agent.closed && <NeedsDock dock={dock} count={mine.length} machines={machines} stale={stale} onResolve={onResolve} onOpen={(id) => (id === agent.id ? unfold(mine[0]?.id, true) : onOpen(id))} />}
       top={<>
-        <button type="button" className="phone-iconbtn" onClick={readingLast ? () => setOutputFor(undefined) : onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
+        <button type="button" className="phone-iconbtn" onClick={readingLast || readingChat ? () => setOutputFor(undefined) : onBack} aria-label={backLabel} title={backLabel}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         {agent && <StateAvatar agent={agent} size="s" say />}
         <h1 title={agent && visible(agent.machine)} className="phone-title min-w-0 flex-1" data-agent-title="">{title}</h1>
         {!searchInTools && search}
@@ -276,7 +287,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         {helperGrants && revokeGrant && !agent.closed && <div className="phone-helpers"><HelperGrants view={agent.id} list={() => helperGrants(agent)} revoke={(g) => revokeGrant(agent, g)} refresh={helpers} live={!stale && machines.find((m) => m.id === agent.machineId)?.online !== false} /></div>}
         {readingLast && source ? <div className="min-h-0 min-w-0 flex-1">
           <TerminalHistory key={agent.id} source={source} ended away={stale || awayMachine?.online === false ? agent.machine : undefined} />
-        </div> : agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary onLastOutput={canReadLast ? () => setOutputFor(agent.id) : undefined} agent={agent} now={now} source={agent.terminal === false || agent.surfaceUnknown ? chatSource : undefined} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id} resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
+        </div> : readingChat ? <div className="phone-pane" role="group" aria-label={t('chat-log')}>
+          <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} />
+        </div> : agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary onConversation={canReadChat ? () => setOutputFor(agent.id) : undefined} onLastOutput={canReadLast ? () => setOutputFor(agent.id) : undefined} agent={agent} now={now} source={agent.terminal === false || agent.surfaceUnknown ? chatSource : undefined} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id} resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
           : <div className="phone-pane" role="group" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
             <TerminalSurface key={agent.id} source={source} reading={asChat}>
           {agent.terminal === false ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
