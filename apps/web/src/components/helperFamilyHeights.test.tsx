@@ -22,7 +22,10 @@ const observer = (all: Set<Watch>) => class {
   unobserve(el: Element) { this.watch.seen.delete(el); }
   disconnect() { all.delete(this.watch); }
 };
-const tell = (all: Set<Watch>, el: Element, entry: object) => act(() => { for (const w of [...all]) if (w.seen.has(el)) w.tell([{ target: el, ...entry }]); });
+// What the observers ask for is drawn at the next frame.
+let frames: FrameRequestCallback[] = [];
+const frame = () => act(() => { for (const f of frames.splice(0)) f(0); });
+const tell = (all: Set<Watch>, el: Element, entry: object) => { act(() => { for (const w of [...all]) if (w.seen.has(el)) w.tell([{ target: el, ...entry }]); }); frame(); };
 const near = (el: Element, isIntersecting: boolean) => tell(areas, el, { isIntersecting });
 const measure = (el: Element, height: number) => tell(sizes, el, { contentRect: { height } });
 
@@ -50,6 +53,7 @@ function seenOnce() {
 beforeEach(() => {
   localStorage.clear(); resetProjectList(); unfoldHelpers(); setLanguage('en'); areas.clear(); sizes.clear(); width = 900;
   vi.stubGlobal('IntersectionObserver', observer(areas)); vi.stubGlobal('ResizeObserver', observer(sizes));
+  frames = []; vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => frames.push(f));
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width);
   host = document.createElement('div'); host.className = 'shell-side'; document.body.append(host); root = createRoot(host);
@@ -61,10 +65,9 @@ it('brings a long family back at the height it had', () => {
   seenOnce(); near(outer(), true);
   expect(pixels()).toEqual(['940px', '150px']);
 });
-it('estimates again only the part a new helper changed', () => {
+it('estimates again only the part a new helper changed, by the rows it measured', () => {
   seenOnce(); draw(14); near(outer(), true);
-  expect(pixels()[0]).toBe('940px');
-  expect(pixels()[1]).toContain('3 *');
+  expect(pixels()).toEqual(['940px', `${Math.round(3 * 940 / 12)}px`]);
 });
 it('keeps the heights when the list became wider or narrower: they are nearer than the estimate', () => {
   seenOnce(); width = 880; near(outer(), true);

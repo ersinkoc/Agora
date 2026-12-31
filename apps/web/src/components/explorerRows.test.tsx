@@ -145,6 +145,7 @@ describe('large agent lists', () => {
       }
     });
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => { f(0); return 0; }); // the next frame comes at once
 
     try {
       const many = Array.from({ length: 500 }, (_, i) => ({ ...base, id: `laptop/a-${i}`, name: `Agent ${i}` }));

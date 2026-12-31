@@ -5,7 +5,7 @@ import { familyAttentionOrder, familyRows, type HelperRow } from '../net/helperF
 import { leaderFirst, type AgentRoleV } from '../net/team';
 import { ExplorerRows, ROWS_PER_CHUNK, type MeasuredLists } from './ExplorerRows';
 
-type FamilyWindow = { viewport: HTMLElement | null; current?: string; retained: () => string | undefined; kept: readonly string[]; windowed: boolean; columns: number };
+type FamilyWindow = { viewport: HTMLElement | null; current?: string; retained: () => string | undefined; kept: readonly string[]; windowed: boolean; look: string; columns: number };
 type Props = {
   agents: readonly AgentTileModel[];
   roles: ReadonlyMap<string, AgentRoleV>;

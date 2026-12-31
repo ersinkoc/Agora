@@ -308,7 +308,8 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     requestAnimationFrame(() => [...(viewport?.querySelectorAll<HTMLElement>('[data-agent-row]') ?? [])]
       .find((el) => el.dataset.agentRow === a.id && !!el.closest('[data-needs-you]') === (place === 'waiting'))?.focus());
   };
-  const rowWindow = { viewport, current, windowed, retained: listFocus.retained, kept: [more?.id, naming?.id].filter((id): id is string => !!id) };
+  const cardLines = listView === 'design' ? cardLineCount(layoutOf(cards, undefined, look)) : undefined;
+  const rowWindow = { viewport, current, windowed, look: `${listView}/${cardLines ?? ''}/${columns}`, retained: listFocus.retained, kept: [more?.id, naming?.id].filter((id): id is string => !!id) };
   const tileWindow = { ...rowWindow, columns };
   const tree = useMemo(() => {
     const q = searchFold(filter.trim());
@@ -600,7 +601,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         their text (min-width 0 on every row, the offline time and Resume at most part of a row), and nothing wider can still scroll
         sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
         (a helper's name below its floor, t-4097). */}
-    <nav ref={setViewport} data-agent-count={fleet.length} data-list-view={listView} data-card-lines={listView === 'design' ? cardLineCount(layoutOf(cards, undefined, look)) : undefined} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+    <nav ref={setViewport} data-agent-count={fleet.length} data-list-view={listView} data-card-lines={cardLines} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>

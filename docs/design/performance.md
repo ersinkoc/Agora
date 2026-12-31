@@ -3551,12 +3551,18 @@ The 500-agent static case stays below the 50 ms selection budget and has no long
 busy live fleets or change any budget; larger-tree work still needs measurements of those workloads and windowing where required.
 The old scroll long-task count included later picks and filters and is superseded by these phase-specific results.
 
-**Explorer windowing (#1126).** At 120 agents, Explorer renders agent rows in batches near its scroll area. Group headings remain
-available, and the focused and selected batches stay mounted. Rows keep their identity when an earlier row is added or removed.
-Each group has one list, and a mounted item carries its position and the full group size. Browsers without the visibility or size
-observers render the whole list. The table records two paired Chromium runs with the corrected fixture and the same benchmark script.
-Both builds showed 500 agents, 50 projects and 10 machines. Picking waits for a visible row after moving the scrollbar. The
-click-to-frame timer starts when the row is ready. The runner counts samples that need more than two settling frames.
+**Explorer windowing (#1126).** At 120 agents, Explorer renders agent rows in batches near its scroll area. Group headings remain available,
+and the focused and selected batches stay mounted. Rows keep their identity when an earlier row is added or removed. Each group has one
+list, and a mounted item carries its position and the full group size. Browsers without the visibility or size observers render the whole
+list. A batch not drawn yet stands at the height per row of the first batch measured in the same view, and when a batch turns out higher or
+lower, the list scrolls by the difference before the paint, so the rows in sight stay where they are. While the view glides
+(a wheel, a finger) no place is written, since that can end the glide: a margin on the list's first child holds the rows, and once the view
+rests it becomes a scroll of the same size in one step. What the observers of one frame ask
+for is done once, at the start of the next one, for all lists in the view. A list entered from its end no longer jumps on the way up, and
+sent to its end it stands there (`listEstimate.test.tsx`, `scripts/e2e-long-list.mjs`). The table records two paired Chromium runs with the
+corrected fixture and the same benchmark script. Both builds showed 500 agents, 50 projects and 10 machines. Picking waits for a visible row
+after moving the scrollbar. The click-to-frame timer starts when the row is ready. The runner counts samples that need more than two
+settling frames.
 
 | Metric | Before windowing | With windowing |
 | --- | --- | --- |

@@ -1050,3 +1050,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The test runner's cache grows to gigabytes** (2026-12-31, AERO). Vitest keeps every changed module it has read in
   `apps/web/node_modules/.vitest-cache` (`fsModuleCache`, on by default): 81,144 files, 6.2 GB there, the oldest a week old.
   `npx vitest --clearCache` empties it, when no tests run on the machine.
+- **The End key in a long list of agents stops short of its end** (2026-12-31, t-18060). The browser glides to where the end was when the key
+  went down, and the parts drawn on the way move it. In WebKit on Linux, with 500 agents, the last build stops at the end in line and
+  detail and up to 3,197 px short in the other four, each time elsewhere (before t-18060: 1,344 to 13,664 px short in all six). In Chromium on macOS it is short in some views too. A handler of the
+  window's own that sets the end at once was right in Chromium and left the list at its top in WebKit; why is not known.
+- **A fast glide up a long list on a real iPhone is not measured** (2026-12-31, t-18060). Parts not drawn yet come into sight then, and the
+  list holds its place by a margin until the glide is over (`sightKeeper.ts`). Look at the moment it comes to rest too.

@@ -62,6 +62,8 @@ const STORES: Record<string, string> = {
   'components/MachineJobs.tsx:endedOpen': 'this tab’s UI state: which machines’ ended jobs are unfolded (machine ids)',
   'components/PolishGallery.tsx:quotaGalleryNames': 'constant',
   'components/draftImages.ts:encoded': 'kept: WeakMap keyed by the waiting image bytes, released with the draft',
+  'components/sightKeeper.ts:motions': 'kept: WeakMap by the scrolled view: whether it glides, and how far it still has to scroll',
+  'components/sightKeeper.ts:waiting': 'kept: WeakMap by the scrolled view, until the next frame',
   'components/PromptBox.tsx:composerDrafts': 'kept: WeakMap by chat source: sources go with the api',
   'components/PromptBox.tsx:drawnBoxes': 'kept: WeakMap by chat source, only the box drawn now; a message is said only while composerDrafts keeps it (draftsCleared guard)',
   'components/PromptBox.tsx:keptLines': 'kept: WeakMap by chat source',
