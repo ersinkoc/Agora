@@ -795,12 +795,19 @@ mod tests {
     #[test]
     fn a_shallow_checkpoint_fetch_keeps_the_checkout_boundary() {
         let (root, tip) = remote_and_clone("shallow");
-        let upstream = slash(&root.join("up"));
-        let separator = if upstream.starts_with('/') { "" } else { "/" };
-        let url = format!("file://{separator}{upstream}");
+        // `--no-local` keeps git's own transport (and so the depth) without a `file:///C:/...` address: that clone failed under Git for
+        // Windows 2.56.1.windows.2 (t-18118, AERO). A person's checkout fetches from its own remote, never from such an address.
         git(
             &root,
-            &["clone", "-q", "--depth=1", "--branch=main", &url, "shallow"],
+            &[
+                "clone",
+                "-q",
+                "--no-local",
+                "--depth=1",
+                "--branch=main",
+                "up",
+                "shallow",
+            ],
         );
         let down = root.join("shallow");
         let boundary = down.join(".git/shallow");
@@ -1021,17 +1028,16 @@ mod tests {
     #[test]
     fn a_reftable_checkout_is_refused_and_files_is_fetched() {
         let (root, tip) = remote_and_clone("reftable");
-        let upstream = slash(&root.join("up"));
-        let separator = if upstream.starts_with('/') { "" } else { "/" };
-        let url = format!("file://{separator}{upstream}");
+        // As in `a_shallow_checkpoint_fetch_keeps_the_checkout_boundary`: git's own transport without a `file:///C:/...` address.
         git(
             &root,
             &[
                 "clone",
                 "-q",
+                "--no-local",
                 "--ref-format=reftable",
                 "--branch=main",
-                &url,
+                "up",
                 "rt",
             ],
         );
