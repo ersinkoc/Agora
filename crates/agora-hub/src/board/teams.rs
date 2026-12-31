@@ -180,6 +180,10 @@ impl From<HubFlow> for HubRuns {
     }
 }
 
+/// t-18379: what a leader is told when a flow's run pauses because only the log knows who holds or reported its card; the card's id follows.
+const BEHIND_RUN_NOTICE: &str =
+    "The flow has paused, because only the log knows who holds or reported this task. A person decides it with one press in the window (Take back, Mark done, Archive or moving it to To do, or Accept or Return to Backlog in Review), then its owner can set the flow up again:";
+
 /// What a step of a shared project's flow did on its board ([`super::Boards::flow_step`]), to be stored.
 /// ADR-0169 Amendment A (t-6269 S3d-3b): what one step of a shared flow came to.
 pub(crate) enum Stepped {
@@ -1213,6 +1217,50 @@ impl super::Boards {
         // Before the board changes: a run that is `before` no longer takes no step.
         if !self.step_flow(project, &before.run, &before.run) {
             return None;
+        }
+        // t-18379: the card in hand, or its review card, is held behind (a board taken over from an older copy): the run pauses once,
+        // refused, before anything else is marked, waited on or given, and the leader is told which card; the owner enabling the flow again
+        // after a person decided it goes on.
+        let held_card = [
+            before.run.task.as_deref(),
+            before.run.review_task.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|t| mesh.is_behind(t))
+        .map(str::to_owned);
+        if let Some(task) = held_card {
+            let run = refused(&before.run)?;
+            let notices = agora_mesh::flow_drive::recipients(
+                step.team,
+                step.statement,
+                &agora_core::flow::MessageTo::Leader,
+                step.reach,
+            )
+            .into_iter()
+            .map(|leader| agora_mesh::flow_drive::Notice {
+                to: leader.agent,
+                node: leader.node,
+                flow: name.to_owned(),
+                task: Some(task.clone()),
+                text: format!("{BEHIND_RUN_NOTICE} {task}."),
+            })
+            .collect();
+            log.push(format!(
+                "flow: {project} {name}: task {task} is held behind the log: paused"
+            ));
+            let events = mesh.take_events();
+            drop(g);
+            if !self.step_flow(project, &before.run, &run) {
+                return None;
+            }
+            return Some(Stepped::Wrote(Box::new(FlowStepped {
+                events,
+                run,
+                notices,
+                taken: Vec::new(),
+                to_person: Vec::new(),
+            })));
         }
         // t-17137: a review given before the update that marks them gets its mark first, in a step of its own.
         let review = before

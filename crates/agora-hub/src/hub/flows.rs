@@ -478,6 +478,10 @@ const UNVOUCHED_NOTICE: &str =
 const BEHIND_NOTICE: &str =
     "The flow has stopped, because the hub was taken over and the last changes of this board were lost. Look at the tasks in hand; its owner can then set it up again.";
 
+/// t-18379: what follows [`BEHIND_NOTICE`] when the log alone knows who holds or reported some cards: what frees them, then their ids.
+const BEHIND_CARDS_NOTICE: &str =
+    "Only the log knows who holds or reported these tasks, so nobody is given them and their agents cannot report them until a person decides each one with one press in the window (Take back, Mark done, Archive or moving it to To do, or Accept or Return to Backlog in Review):";
+
 /// What [`vouched`] says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Vouched {
@@ -506,6 +510,14 @@ pub(super) struct Settled {
     changed: bool,
     /// Its flows' statement goes to the machines again.
     told: bool,
+}
+
+impl Settled {
+    /// t-18379: the board holds cards behind the log, so it is stored again at once: a stored board then says that it has all of the log,
+    /// and the cards held are found again from it at the next load.
+    pub(super) fn store_again(&mut self) {
+        self.changed = true;
+    }
 }
 
 impl FlowGives {
@@ -2040,7 +2052,14 @@ impl Hub {
                     "flow: shared board {project}: the log knows more than the board; the flow waits for the owner"
                 );
                 if let Some(statement) = stored_statement(&kept.statement) {
-                    let notices = self.leader_notices(project, &statement, BEHIND_NOTICE);
+                    // t-18379: and the cards the log alone says are held or reported, which nobody is given until they are laid in.
+                    let held = self.boards.behind(project);
+                    let text = if held.is_empty() {
+                        BEHIND_NOTICE.to_owned()
+                    } else {
+                        format!("{BEHIND_NOTICE} {BEHIND_CARDS_NOTICE} {}.", held.join(", "))
+                    };
+                    let notices = self.leader_notices(project, &statement, &text);
                     settled.notices.extend(notices);
                 }
                 self.boards.set_runs(project, flow.clone());

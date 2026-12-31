@@ -202,7 +202,20 @@ impl Hub {
         }
         // Before anything stores the board: what it was stored with is then no longer known.
         let logged = self.logged_flows(g, project, own.as_deref());
-        let settled = self.judge_loaded_flows(g, project, &logged);
+        // t-18379: the cards the log knows more of than the board as it was stored, held until their agent or a person acts.
+        let behind = crate::board::behind_cards(&g.view, project, own.as_deref());
+        if !behind.is_empty() {
+            // Operational log, not UI text.
+            crate::log_line!("board: {project}: held behind the log: {behind:?}");
+        }
+        self.boards.hold_behind(project, &behind);
+        self.boards.adopt_given_back(&g.view, project, |task| {
+            g.task_history.agents_of(project, task)
+        });
+        let mut settled = self.judge_loaded_flows(g, project, &logged);
+        if !behind.is_empty() {
+            settled.store_again();
+        }
         if !did_merge && restore_notices.is_empty() {
             self.finish_settled(g, project, settled, false, now_ms);
             return Ok((key, Vec::new()));
@@ -288,8 +301,15 @@ impl Hub {
             if !self.boards.has(project) {
                 return Err(unavailable());
             }
-            // The folded board alone, read again: judged again too.
-            let settled = self.judge_loaded_flows(g, project, &logged);
+            // The folded board alone, read again: judged again too, and its cards the log knows more of held again.
+            self.boards.hold_behind(project, &behind);
+            self.boards.adopt_given_back(&g.view, project, |task| {
+                g.task_history.agents_of(project, task)
+            });
+            let mut settled = self.judge_loaded_flows(g, project, &logged);
+            if !behind.is_empty() {
+                settled.store_again();
+            }
             self.finish_settled(g, project, settled, false, now_ms);
             return Ok((key, Vec::new()));
         }

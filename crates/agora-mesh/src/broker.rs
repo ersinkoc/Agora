@@ -952,6 +952,31 @@ pub struct WakeRule {
 /// Told for whom something new may have come ([`Mesh::on_arrival`]).
 pub type OnArrival = Arc<dyn Fn(&AgentId) + Send + Sync>;
 
+/// t-18379: what the hub's log says of a card, for [`Mesh::adopt`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Logged {
+    pub owner: Option<AgentId>,
+    pub status: TaskStatus,
+    pub review: Option<TaskReview>,
+    /// The card's fields as the log last stated them whole (stage, release reason, labels and the rest); `None` keeps the board's.
+    pub fields: Option<TaskFields>,
+    pub archived: bool,
+    /// Every agent the log's history of the card names (its holders, reporters and the agents it was given to), and whether that history
+    /// may be cut short: then who held it is not known, and no agent reviews it.
+    pub history: Vec<AgentId>,
+    pub history_cut: bool,
+}
+
+/// Whether `event` states card `id`'s row, fields or review.
+fn event_names(event: &Body, id: &str) -> bool {
+    match event {
+        Body::TaskChanged(c) => c.task_id == id,
+        Body::TaskFieldsChanged(f) => f.task_id == id,
+        Body::TaskReviewChanged(r) => r.task_id == id,
+        _ => false,
+    }
+}
+
 #[derive(Clone)]
 pub struct Mesh {
     outbox: Vec<Outbound>,
@@ -968,6 +993,10 @@ pub struct Mesh {
     created: BTreeMap<AgentId, VecDeque<u64>>,
     asks: BTreeMap<String, Ask>,
     tasks: BTreeMap<TaskId, TaskRec>,
+    /// t-18379: cards whose claim or report the hub's log knows and this board does not (a board taken over from an older copy). Nobody
+    /// claims one and no flow takes one, and no change of one is published, until a person decides it ([`Self::adopt`]). Held
+    /// in memory only: the hub finds them again at each load, by comparing the board with its log.
+    behind: BTreeSet<TaskId>,
     task_revision: u64,
     retained_claims: BTreeMap<TaskId, AgentId>,
     /// ADR-0124 Amendment B: agents whose leases are kept while they are off the board, each with the run (the hub's `run_since`)
@@ -1046,6 +1075,7 @@ impl Mesh {
             created: BTreeMap::new(),
             asks: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            behind: BTreeSet::new(),
             task_revision: 0,
             retained_claims: BTreeMap::new(),
             retained_lease_runs: BTreeMap::new(),
@@ -1490,7 +1520,13 @@ impl Mesh {
 
     /// Audit events queued since the last call, oldest first.
     pub fn take_events(&mut self) -> Vec<Body> {
-        std::mem::take(&mut self.events)
+        let mut events = std::mem::take(&mut self.events);
+        // t-18379: nothing of a card held behind is said from this board, whenever it was queued.
+        if !self.behind.is_empty() {
+            let behind = &self.behind;
+            events.retain(|event| !behind.iter().any(|id| event_names(event, id.as_str())));
+        }
+        events
     }
 
     // ---- registry ----
@@ -3839,6 +3875,10 @@ impl Mesh {
 
     fn task_changed(&mut self, id: &TaskId) {
         self.task_revision = self.task_revision.wrapping_add(1);
+        // t-18379: a card held behind is not stated from this board: the log's word on it stands until it is laid in.
+        if self.behind.contains(id) {
+            return;
+        }
         if let Some(t) = self.tasks.get_mut(id) {
             // Another holder, or none, ends what the hand-over's undo may take back.
             t.handed = t
@@ -4159,6 +4199,12 @@ impl Mesh {
             .iter()
             .filter(|(id, _)| candidate.tasks.contains_key(*id))
             .map(|(id, agent)| (id.clone(), agent.clone()))
+            .collect();
+        candidate.behind = self
+            .behind
+            .iter()
+            .filter(|id| candidate.tasks.contains_key(*id))
+            .cloned()
             .collect();
         candidate
     }
@@ -4551,11 +4597,109 @@ impl Mesh {
             .get(&tid)
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
         self.deps_done(id, rec)?;
-        if !matches!(rec.task.state(), TaskState::Open) {
+        // t-18379: the log says someone holds or reported it; the board may show it open. A review of work held behind waits too: who
+        // may review it is not known until a person decides the work.
+        if !matches!(rec.task.state(), TaskState::Open)
+            || self.behind.contains(&tid)
+            || rec
+                .reviews
+                .as_ref()
+                .is_some_and(|work| self.behind.contains(work))
+        {
             return Err(MeshError::TaskNotOpen(id.to_owned()));
         }
         self.may_review(rec, id, by)?;
         Ok(tid)
+    }
+
+    /// t-18379: the cards of this board that the hub's log knows more of (a board taken over from an older copy), replacing any held.
+    pub fn hold_behind(&mut self, ids: impl IntoIterator<Item = TaskId>) {
+        self.behind = ids
+            .into_iter()
+            .filter(|id| self.tasks.contains_key(id))
+            .collect();
+    }
+
+    /// Whether the hub's log knows more of card `id` than this board ([`Self::hold_behind`]).
+    pub fn is_behind(&self, id: &str) -> bool {
+        self.behind.contains(&TaskId::new(id))
+    }
+
+    /// The cards held behind, in id order.
+    pub fn behind(&self) -> impl Iterator<Item = &TaskId> {
+        self.behind.iter()
+    }
+
+    /// t-18379: card `id`, held behind, takes the log's word: its holder, state, review and archive mark become exactly `logged`, as a
+    /// stored board's row would be read back, with no claim made and no agent asked; its fields become the log's too
+    /// when the log states them; its title, detail, links and holders stay. Nothing is said of it here (the log already says it); what waited to be said of it from this board is dropped. A report whose
+    /// revision this board does not have comes with an empty summary and no refs: the log keeps no words of it. Whether it was held.
+    pub fn adopt(&mut self, id: &str, logged: &Logged) -> bool {
+        let tid = TaskId::new(id);
+        if !self.behind.contains(&tid) {
+            return false;
+        }
+        let Some(mut entry) = self.tasks.get(&tid).map(|rec| self.entry(&tid, rec)) else {
+            return false;
+        };
+        self.behind.remove(&tid);
+        // Who held it in the gap, as the log names them: its holder, its reporter and every agent its history names, so no agent that held
+        // it reviews it; a history that may be cut short makes the holders unknown (the overflow).
+        let reporter = logged
+            .review
+            .as_ref()
+            .map(|r| r.reporting_agent_id.as_str())
+            .filter(|a| !a.is_empty())
+            .map(AgentId::new);
+        let noted = entry
+            .holders
+            .agents()
+            .cloned()
+            .chain(logged.owner.clone())
+            .chain(reporter)
+            .chain(logged.history.iter().cloned())
+            .collect::<Vec<_>>();
+        entry.holders = Holders::new(noted, entry.holders.overflow() || logged.history_cut);
+        entry.status = logged.status;
+        entry.owner = logged.owner.clone();
+        match &logged.review {
+            None => entry.review = None,
+            Some(metadata) => {
+                let kept = entry
+                    .review
+                    .as_mut()
+                    .filter(|r| r.metadata.report_revision == metadata.report_revision);
+                match kept {
+                    Some(review) => review.metadata = metadata.clone(),
+                    None => {
+                        entry.review = Some(ReviewReport {
+                            metadata: metadata.clone(),
+                            refs: Vec::new(),
+                            parent: None,
+                        });
+                        entry.summary = Some(String::new());
+                    }
+                }
+                entry.summary.get_or_insert_with(String::new);
+            }
+        }
+        if let Some(fields) = &logged.fields {
+            entry.fields = Some(fields.clone());
+        }
+        match entry.fields.as_mut() {
+            Some(fields) => fields.archived = logged.archived,
+            None if logged.archived => {
+                entry.fields = Some(TaskFields {
+                    archived: true,
+                    ..Default::default()
+                })
+            }
+            None => {}
+        }
+        let next = self.next;
+        self.import_tasks(next, std::slice::from_ref(&entry));
+        self.events.retain(|event| !event_names(event, id));
+        true
     }
 
     /// Validate a local claim before the node reads the candidate run's context.

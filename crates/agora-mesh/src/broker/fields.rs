@@ -941,7 +941,7 @@ impl Mesh {
         let label = label.map(|l| l.trim().to_lowercase());
         self.tasks
             .iter()
-            .filter(|(id, _)| !skip.iter().any(|s| s == id.as_str()))
+            .filter(|(id, _)| !skip.iter().any(|s| s == id.as_str()) && !self.behind.contains(*id))
             .filter(|(_, row)| {
                 row.project == project
                     && !row.is_archived()

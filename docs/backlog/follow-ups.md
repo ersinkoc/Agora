@@ -8,6 +8,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A board taken over with cards held behind tells nobody when no flow is enabled** (t-18379, 2026-12-31). The cards are held and refused
+  as with a flow, but the leader's notice goes out only with the stopped flow's notice; without an enabled flow there is only a log line.
+
+- **A card decided after a takeover loses its holder's kept checkpoint** (t-18379, 2026-12-31). The person's step makes the card take the
+  log's word, which gives it a new claim revision, and a checkpoint is kept only while it is pinned to the claim as it stands.
+
+- **An agent whose claim only the log knows after a takeover still looks free to the flow** (t-18379, 2026-12-31). `Hands::of` reads the
+  board, which does not show that claim, so the flow may give the agent a second card; the give waits while the agent works, so nothing is
+  lost, but the agent has two.
+
 - **While a machine is away, the owner cannot read how the flow on its own board stood** (t-18367, 2026-12-31). The project has no Flow tab
   then, Home tells nothing of the flow, and a card says only which flow it is in and that this window does not know the step. Nothing of it is
   untrue, and all of it is back with the machine; the last known step, marked as such, is not kept.

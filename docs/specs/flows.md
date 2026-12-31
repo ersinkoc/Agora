@@ -601,6 +601,26 @@ owner before it gives or checks anything. The flow keeps its cards, takes no new
 leader is told. A flow the log shows stopped stays stopped. A board without that number (stored by an older hub) is not compared. Not
 covered: a claim of the last moment before the hub was lost (about 50 ms), which neither half of the copy knows.
 
+**A card the log knows more of** (t-18379): at each load the hub reads every card of the board as it was stored, before the claims of
+ended runs are given back, beside the hub's own row of it in the log. A card whose holder, done mark, review (its revision and state) or
+archive mark differs (claimed, reported, decided, archived or released after the copy) is held behind, in memory only, so it is found
+again at every load until a person decides it; a store of the board does not hide it. One the log shows given back (open, held by
+nobody, not archived, with no report on it) takes the log's word at once. Nobody claims a card held behind, no flow takes it and no pickup rule gives it. Every agent's call
+naming it is refused, its holder's too (until a person acts it cannot report it), with `task.not_open` (a claim) or `task.not_owner`
+(any other call) and `reason` `behind`, a `task_checkpoint` too.
+Nothing of the card is said from the board, whenever the change was made (a claim the load gave back as its run ended, too), so the log's
+word stands. A flow's run whose card or review card is held pauses once, refused, before it does anything else, and the leader is told which
+card; a review card of held work is claimed by nobody either. A person who decides the card (a
+Take back, a Mark done or Send to review, a Reopen, an archive, a review decision) makes it take the log's word first: its holder,
+state, review and archive mark become the log's, in memory, the step is checked against that as any step and stored with it, and a
+refused or empty step puts the board back, so the card stays held. Every agent the log's history of the card names (its holder, its
+reporter, those it was given to) becomes one of its holders, so none of them reviews it; a history cut short makes them unknown. A report the log keeps but the board does not comes with an empty
+summary (the log keeps no words of it). A Take back needs the claim the log shows; the window reads that claim's revision. An edit of
+the card's text or place, and a hand-on, are refused until it is decided. The leader's notice of the stopped flow names the cards and
+the presses that free them; a project with no flow enabled is told nothing (a log line). Not covered: a card made after the copy (its
+number is kept, t-15811), one edited or moved after it, a card that only an older hub wrote, and the holder's checkpoint, which a
+decided card does not keep.
+
 ## How a node runs a check
 
 Build step 4 (t-6004), in `crates/agora-node/src/flow_checks.rs`. S4a, built: how the check runs once the node took the request. S4b:

@@ -583,6 +583,12 @@ impl Hub {
             for notice in &notices {
                 crate::server::board_notice(self, notice);
             }
+            // t-18379: a card held behind is handed on only after a person decided it.
+            if self.boards.is_behind(&asked.project, asked.task.as_str()) {
+                return Err(Error::new(ErrorCode::TaskNotOwner)
+                    .with("task_id", asked.task.as_str())
+                    .with("reason", "behind"));
+            }
             self.transfer_start_as(&g, &asked, Book::Owner, now_ms)?
         };
         match ready {

@@ -379,6 +379,23 @@ impl Hub {
             return Err(unavailable());
         }
         use agora_protocol::v1::{board_edit::Edit, TaskHistoryKind as Kind};
+        // t-18379: a card the log knows more of is the person's to decide (laid in first, in memory, at the claim revision the window
+        // read), checked as any against the log's row and stored with it; an edit of its text or place waits until then, as the board would
+        // state it from what it shows.
+        let (named, decides) = match &edit {
+            Edit::Create(_) => (None, false),
+            Edit::Change(c) => (Some(c.task_id.clone()), false),
+            Edit::Place(p) => (Some(p.task_id.clone()), false),
+            Edit::Archive(a) => (Some(a.task_id.clone()), true),
+            Edit::Reopen(r) => (Some(r.task_id.clone()), true),
+            Edit::Finish(f) => (Some(f.task_id.clone()), true),
+        };
+        let held = named.filter(|task| self.boards.is_behind(&project, task));
+        if held.is_some() && !decides {
+            return Err(Error::new(ErrorCode::TaskNotOpen)
+                .with("task_id", held.as_deref().unwrap_or_default())
+                .with("reason", "behind"));
+        }
         let history_kind = match &edit {
             Edit::Create(_) => Kind::Created,
             // ADR-0163: a change that only moves the task between the Backlog and To do.
@@ -421,6 +438,17 @@ impl Hub {
         };
         // This owner command clones and persists a whole board. Keep it off agent and terminal hot paths.
         let before = self.boards.checkpoint(&project);
+        // t-18379: the card takes the log's word first, in memory; the step below is checked against it and stored with it, or the board
+        // is put back from `before`.
+        if let Some(task) = &held {
+            let history = g.task_history.agents_of(&project, task);
+            if !self.boards.adopt(&g.view, &project, task, history) {
+                self.boards.restore(&project, before);
+                return Err(Error::new(ErrorCode::TaskNotOpen)
+                    .with("task_id", task.as_str())
+                    .with("reason", "behind"));
+            }
+        }
         // ADR-0163 Amendment A: a claimed task's claim ends first, as on Take back, in the same transaction as the move.
         let released = match &edit {
             Edit::Finish(finish) => self.finish_releases(&g, &project, finish),
@@ -864,6 +892,28 @@ impl Hub {
             .is_err()
         {
             let mut answer = refused();
+            answer.notices = notices;
+            return answer;
+        }
+        // t-18379: a card the log knows more of than the board (a board taken over from an older copy) is held until a person decides it:
+        // every agent's call naming it is refused (`reason` `behind`), its holder's too, a checkpoint as well: one rule.
+        if let Some(task) = (call.tool != "task_list")
+            .then(|| named_task(&call.arguments_json))
+            .flatten()
+            .filter(|task| self.boards.is_behind(project, task))
+        {
+            // A claim (a pickup's or a give's too) finds the card taken; any other call is not the holder's on this board.
+            let error = agora_protocol::Error::new(if call.tool == "task_claim" {
+                agora_protocol::ErrorCode::TaskNotOpen
+            } else {
+                agora_protocol::ErrorCode::TaskNotOwner
+            })
+            .with("task_id", task.as_str())
+            .with("reason", "behind");
+            let mut answer = crate::board::answer(crate::board::Verdict::Done {
+                result: agora_mesh::mcp::protocol_error_result(&error),
+                is_error: true,
+            });
             answer.notices = notices;
             return answer;
         }
@@ -1930,6 +1980,15 @@ impl Hub {
             }
         }
     }
+}
+
+/// t-18379: the card a board call names (`task_id`, or the parent of a new subtask), if any.
+fn named_task(arguments: &str) -> Option<String> {
+    let args = serde_json::from_str::<serde_json::Value>(arguments).ok()?;
+    let id = args["task_id"]
+        .as_str()
+        .or_else(|| args["parent_task_id"].as_str())?;
+    Some(id.to_owned())
 }
 
 #[cfg(test)]

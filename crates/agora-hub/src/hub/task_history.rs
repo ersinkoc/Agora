@@ -47,6 +47,20 @@ impl History {
         rows.push_back((record.task_id.clone(), entry.clone()));
     }
 
+    /// t-18379: every agent card `task`'s history names (a hub-wide `node/agent` only: never the flow's own name or a person), and whether
+    /// that history may be cut short (it keeps the last rows only).
+    pub(super) fn agents_of(&self, project: &str, task: &str) -> (Vec<String>, bool) {
+        let rows: Vec<&TaskHistoryEntry> = self.for_task(project, task).collect();
+        let cut = rows.len() >= PER_TASK;
+        let agents = rows
+            .iter()
+            .flat_map(|e| [&e.actor_agent_id, &e.assignee_agent_id])
+            .filter(|a| crate::board::qualified_holder(a))
+            .cloned()
+            .collect();
+        (agents, cut)
+    }
+
     pub(super) fn for_task<'a>(
         &'a self,
         project: &str,
@@ -156,7 +170,13 @@ impl Hub {
                 }
             }
         }
-        let claim_revision = if scope.is_none() && task.status == TaskStatus::Claimed {
+        // t-18379: for a card held behind, the claim the log shows, never the board's older one.
+        let claimed = if self.boards.is_behind(&project, &request.task_id) {
+            crate::board::logged_holder(&g.view, &project, &request.task_id).is_some()
+        } else {
+            task.status == TaskStatus::Claimed
+        };
+        let claim_revision = if scope.is_none() && claimed {
             g.view
                 .tasks
                 .get(&format!("{project}/{}", request.task_id))
@@ -202,6 +222,13 @@ impl Hub {
                 Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_ref())
             );
         }
+        let claim_revision = request.claim_revision;
+        // t-18379: a card held behind is taken back only from the claim the log shows: never a report waiting for its review.
+        if self.boards.is_behind(&project, &request.task_id)
+            && crate::board::logged_holder(&g.view, &project, &request.task_id).is_none()
+        {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "task_state"));
+        }
         let row = g
             .view
             .tasks
@@ -220,27 +247,42 @@ impl Hub {
             "",
         );
         let owed = self
-            .take_back_setting(
-                &owner,
-                &project,
-                &request.task_id,
-                request.claim_revision,
-                false,
-            )
+            .take_back_setting(&owner, &project, &request.task_id, claim_revision, false)
             .map_err(|_| board_error())?;
+        // t-18379: a card held behind takes the log's word first, in memory, right before the Take back that is checked against it and
+        // stored with it; a refused Take back puts the board back.
+        let before = self
+            .boards
+            .is_behind(&project, &request.task_id)
+            .then(|| self.boards.checkpoint(&project));
+        let history = g.task_history.agents_of(&project, &request.task_id);
+        if before.is_some()
+            && !self
+                .boards
+                .adopt(&g.view, &project, &request.task_id, history)
+        {
+            if let Some(before) = before {
+                self.boards.restore(&project, before);
+            }
+            return Err(Error::new(ErrorCode::TaskNotOpen)
+                .with("task_id", request.task_id.as_str())
+                .with("reason", "behind"));
+        }
         let result = self.release_shared_claim(
             &mut g,
             &project,
             &key,
             &request.task_id,
             &owner,
-            request.claim_revision,
+            claim_revision,
             entry,
             owed.as_slice(),
             now_ms,
         );
         if result.is_ok() {
             self.send_take_back(&mut g, &owner, (&project, &request.task_id), now_ms);
+        } else if let Some(before) = before {
+            self.boards.restore(&project, before);
         }
         drop(g);
         result

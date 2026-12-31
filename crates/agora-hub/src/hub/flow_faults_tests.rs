@@ -2008,7 +2008,7 @@ fn a_copy_whose_board_is_behind_its_events_gives_no_card_twice() {
     s.enable().unwrap();
     let rows = board_rows(&s);
     s.drive(0);
-    s.claimed();
+    let task = s.claimed();
     again(&mut s, Some(rows));
     for at in 4..30 {
         s.drive(at * 1_000);
@@ -2016,10 +2016,23 @@ fn a_copy_whose_board_is_behind_its_events_gives_no_card_twice() {
     let (gives, _) = s.sent();
     assert!(gives.is_empty(), "given again: {gives:?}");
     assert_ne!(s.run().state, FlowState::Enabled, "it waits for its owner");
-    // Its owner sets it up again: it goes on.
+    // t-18379: the copy was taken before the give, so the run it keeps has no card; the card only the log says is held is not given again
+    // when its owner sets the flow up again, and the leader was told its name at the load.
+    let told = s.hub.take_notice_sends();
+    assert!(
+        told.iter()
+            .flat_map(|send| &send.owed)
+            .any(|o| o.notice.to.as_str() == "lead" && o.notice.text.contains(&task)),
+        "the leader is told which card"
+    );
     s.enable().unwrap();
-    s.drive(40_000);
-    assert_eq!(s.sent().0.len(), 1);
+    for at in 40..70 {
+        s.drive(at * 1_000);
+    }
+    assert!(
+        s.sent().0.is_empty(),
+        "given again after the owner's enable"
+    );
     s.end();
 }
 
@@ -6080,4 +6093,42 @@ fn t18437_a_decision_stands_when_the_hub_restarts_during_a_check() {
         assert_eq!(rt.run.as_ref().and_then(|r| r.paused), None, "{word:?}");
         s.end();
     }
+}
+/// t-18379 beside t-18437: the old copy holds an Accept made while the card's check ran, and the log knows more (the person reopened it after
+/// the copy). The load settles the lost check from the copy's decision in memory only; the card is held, and nothing is dispatched, the
+/// flow's next steps included.
+#[test]
+fn t18379_a_check_settled_from_an_old_copy_dispatches_nothing() {
+    let (mut s, task, _) = checking_on(Stand::new(
+        "t18379-settled",
+        &format!("{HOLD}{CHECK}"),
+        D2,
+        true,
+    ));
+    s.now += 3_000;
+    review(&s, &task, v::TaskReviewDecision::Accept);
+    let rows = board_rows(&s);
+    board_edit(
+        &s,
+        v::board_edit::Edit::Reopen(v::BoardTaskReopen {
+            task_id: task.clone(),
+            stage: v::TaskStage::Todo as i32,
+        }),
+    );
+    again(&mut s, Some(rows));
+    {
+        let mut g = s.hub.lock();
+        s.hub.restore_board(&mut g, "p", s.now).unwrap();
+    }
+    assert_eq!(s.hub.boards.behind("p"), vec![task.clone()]);
+    for at in 4..40 {
+        s.drive(at * 1_000);
+    }
+    let (gives, checks) = s.sent();
+    assert!(
+        gives.is_empty() && checks.is_empty(),
+        "{gives:?} {checks:?}"
+    );
+    assert_eq!(s.hub.boards.behind("p"), vec![task.clone()]);
+    s.end();
 }

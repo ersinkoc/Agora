@@ -31,7 +31,7 @@ pub(crate) fn close_unmarked(stored: &mut Value) {
 }
 
 /// A hub-wide agent id (`node/agent`) as the board keeps them.
-fn qualified(id: &str) -> bool {
+pub(crate) fn qualified(id: &str) -> bool {
     id.split_once('/').is_some_and(|(node, agent)| {
         !node.is_empty()
             && crate::projection::plain_agent_id(agent)

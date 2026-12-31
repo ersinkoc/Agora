@@ -771,7 +771,21 @@ impl Hub {
             None
         };
         let before = self.boards.checkpoint(&project);
-        let events = self.boards.review_decide(
+        // t-18379: a card held behind takes the log's word first, in memory; the decision is checked against it and stored with it, and a
+        // refused or empty one puts the board back.
+        let behind = self.boards.is_behind(&project, &decision.task_id);
+        let history = g.task_history.agents_of(&project, &decision.task_id);
+        let held = behind
+            && self
+                .boards
+                .adopt(&g.view, &project, &decision.task_id, history);
+        if behind && !held {
+            self.boards.restore(&project, before);
+            return Err(Error::new(ErrorCode::TaskNotOpen)
+                .with("task_id", decision.task_id.as_str())
+                .with("reason", "behind"));
+        }
+        let decided = self.boards.review_decide(
             &project,
             &decision.task_id,
             decision.report_revision,
@@ -779,10 +793,22 @@ impl Hub {
             answer,
             now_ms,
             !accept && self.flow_keeps_returned(&project, &decision.task_id),
-        )?;
-        if events.is_empty() {
-            return Ok(());
-        }
+        );
+        let events = match decided {
+            Ok(events) if !events.is_empty() => events,
+            Ok(_) => {
+                if held {
+                    self.boards.restore(&project, before);
+                }
+                return Ok(());
+            }
+            Err(e) => {
+                if held {
+                    self.boards.restore(&project, before);
+                }
+                return Err(e);
+            }
+        };
         let mut pending = notify
             .then(|| {
                 let parent = self.boards.review_parent(

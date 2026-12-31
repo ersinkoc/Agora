@@ -946,3 +946,778 @@ fn t18437_on_restart_only_the_card_without_a_decision_loses_its_check() {
     assert_eq!(seen, 2);
     s.end();
 }
+
+// ---- t-18379: a board taken over from a copy older than the log (paper 3's table, one test a row) ----
+
+const X: &str = "n1/d1";
+const Y: &str = "n2/d2";
+const Z: &str = "n1/d3";
+
+/// The hub started again ([`again`]), and the board loaded at once: a hub loads a board whose flow is not enabled only at its first use.
+fn again_loaded(s: &mut Stand, rows: Option<Vec<(String, Vec<u8>)>>) {
+    again(s, rows);
+    let mut g = s.hub.lock();
+    s.hub.restore_board(&mut g, "p", s.now).unwrap();
+}
+
+/// A stand with one card, `before` done to it before the copy of the board and `after` after it; the hub then taken over from that copy.
+fn copied(
+    tag: &str,
+    review_on: bool,
+    before: fn(&Stand, &str),
+    after: fn(&mut Stand, &str),
+) -> (Stand, String) {
+    let mut s = many_with(tag, 2, HELD, THREE, &[], None, review_on);
+    let card = s.add("Card", v::TaskStage::Todo);
+    before(&s, &card);
+    let rows = board_rows(&s);
+    after(&mut s, &card);
+    again_loaded(&mut s, Some(rows));
+    s.now += 3_000;
+    (s, card)
+}
+
+fn claim(s: &Stand, agent: &str, card: &str) {
+    s.says(agent, "task_claim", &format!(r#"{{"task_id":"{card}"}}"#));
+}
+
+fn release(s: &Stand, agent: &str, card: &str) {
+    let args = format!(r#"{{"task_id":"{card}","reason":"stop"}}"#);
+    s.says(agent, "task_release", &args);
+}
+
+/// The other agent's own claim of `task`, as a person's give by hand ends in it on its machine; whether the board let it.
+fn claimed_by(s: &Stand, agent: &str, task: &str) -> bool {
+    let (node, agent) = agent.split_once('/').unwrap();
+    done(&s.call(
+        node,
+        agent,
+        "task_claim",
+        &format!(r#"{{"task_id":"{task}"}}"#),
+    ))
+}
+
+/// Whether `agent`'s report of `task` is taken.
+fn reported_by(s: &Stand, agent: &str, task: &str) -> bool {
+    let (node, agent) = agent.split_once('/').unwrap();
+    let args = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+    done(&s.call(node, agent, "task_complete", &args))
+}
+
+fn held(s: &Stand) -> Vec<String> {
+    s.hub.boards.behind("p")
+}
+
+/// After a person decided the card: the board reads back at a start, and nothing is held.
+fn starts_clean(s: &mut Stand, tag: &str) {
+    again_loaded(s, None);
+    s.now += 3_000;
+    assert!(s.hub.boards.has("p"), "{tag}: the board did not load");
+    assert!(held(s).is_empty(), "{tag}: {:?}", held(s));
+}
+
+/// Its holder on the board as it is now.
+fn holder(s: &Stand, card: &str) -> Option<String> {
+    let task = s.hub.boards.board_task("p", card).unwrap();
+    task.owner.map(|o| o.as_str().to_owned())
+}
+
+/// The log's row of `card`: its holder and done mark.
+fn logged(s: &Stand, card: &str) -> (String, bool) {
+    let view = s.hub.view().0;
+    let row = view.tasks.get(&format!("p/{card}"));
+    row.map_or_else(|| (String::new(), false), |t| (t.owner.clone(), t.done))
+}
+
+fn take_back(s: &Stand, card: &str, claim_revision: u64) -> Result<(), agora_protocol::Error> {
+    let request = v::TaskTakeBack {
+        project_id: "p".into(),
+        task_id: card.into(),
+        claim_revision,
+        ..Default::default()
+    };
+    s.hub.task_take_back("owner", &request, s.now)
+}
+
+/// The owner's Mark done or Send to review of `task`, at the claim it reads.
+fn finish(s: &Stand, task: &str, target: v::TaskFinishTarget) {
+    let finish = v::BoardTaskFinish {
+        task_id: task.into(),
+        target: target as i32,
+        claim_revision: claim_of(s, task),
+        ..Default::default()
+    };
+    board_edit(s, v::board_edit::Edit::Finish(finish));
+}
+
+fn reopen(s: &Stand, card: &str) {
+    board_edit(
+        s,
+        v::board_edit::Edit::Reopen(v::BoardTaskReopen {
+            task_id: card.into(),
+            stage: v::TaskStage::Todo as i32,
+        }),
+    );
+}
+
+fn decide(
+    s: &Stand,
+    card: &str,
+    revision: u64,
+    decision: v::TaskReviewDecision,
+) -> Result<(), agora_protocol::Error> {
+    let decide = v::TaskReviewDecide {
+        project_id: "p".into(),
+        task_id: card.into(),
+        report_revision: revision,
+        decision: decision as i32,
+        ..Default::default()
+    };
+    s.hub.task_review_decide("owner", &decide, s.now)
+}
+
+/// Every agent is refused, the holder too, and so is any other give of it.
+fn refused_to_all(s: &Stand, card: &str, tag: &str) {
+    for agent in [X, Y, Z] {
+        assert!(!claimed_by(s, agent, card), "{tag}: claimed by {agent}");
+        assert!(!reported_by(s, agent, card), "{tag}: reported by {agent}");
+    }
+    assert_eq!(held(s), vec![card.to_owned()], "{tag}");
+}
+
+/// Row "open | Claimed(X)": nobody takes it, X cannot report it, the flow its owner starts again gives it to nobody, and the leader is told
+/// its name and the press that frees it. A person's Take back works at the first press, at the claim the window reads from the log.
+#[test]
+fn t18379_open_then_claimed() {
+    let (mut s, card) = copied(
+        "t18379-claimed",
+        false,
+        |_, _| {},
+        |s, card| claim(s, X, card),
+    );
+    for at in 1..30 {
+        s.drive(at * 1_000);
+    }
+    let told = s.hub.take_notice_sends();
+    let _ = told;
+    refused_to_all(&s, &card, "claimed");
+    // Its checkpoint too: one rule.
+    let note = format!(r#"{{"task_id":"{card}","summary":"half way"}}"#);
+    let a = s.call("n1", "d1", "task_checkpoint", &note);
+    let crate::board::Verdict::Done { result, is_error } = a.verdict else {
+        panic!("checkpoint: {:?}", a.verdict)
+    };
+    assert!(
+        is_error && result.to_string().contains("behind"),
+        "{result}"
+    );
+    assert_ne!(claim_of(&s, &card), 0, "the window reads the log's claim");
+    s.enable().unwrap();
+    for _ in 0..6 {
+        for out in s.pass() {
+            assert_ne!(out.give.task_id, card, "given again by the flow");
+        }
+    }
+    take_back(&s, &card, claim_of(&s, &card)).unwrap();
+    assert_eq!(s.status(&card), TaskStatus::Open);
+    assert!(held(&s).is_empty());
+    assert!(claimed_by(&s, Y, &card), "an ordinary card again");
+    starts_clean(&mut s, "claimed");
+    s.end();
+}
+
+/// The same, with a Mark done at the first press, and an edit of its text refused while it is held.
+#[test]
+fn t18379_open_then_claimed_marked_done() {
+    let (mut s, card) = copied(
+        "t18379-claimed-done",
+        false,
+        |_, _| {},
+        |s, card| claim(s, X, card),
+    );
+    let change = v::BoardEdit {
+        project_id: "p".into(),
+        edit: Some(v::board_edit::Edit::Change(v::BoardTaskChange {
+            task_id: card.clone(),
+            title: Some("Renamed".into()),
+            ..Default::default()
+        })),
+    };
+    assert!(s.hub.board_edit("owner", change, s.now).is_err());
+    assert_eq!(held(&s), vec![card.clone()]);
+    finish(&s, &card, v::TaskFinishTarget::Done);
+    assert_eq!(s.status(&card), TaskStatus::Done);
+    assert!(held(&s).is_empty());
+    starts_clean(&mut s, "claimed-done");
+    s.end();
+}
+
+/// Row "open | Review(X) pending": held; no Take back, at the window's revision (0: no claim) or at the report's raw revision; held still
+/// after a restart; the person's Accept decides it.
+#[test]
+fn t18379_open_then_review() {
+    let (mut s, card) = copied(
+        "t18379-review",
+        true,
+        |_, _| {},
+        |s, card| {
+            claim(s, X, card);
+            s.reports(X, card);
+        },
+    );
+    refused_to_all(&s, &card, "review");
+    assert_eq!(claim_of(&s, &card), 0);
+    assert!(take_back(&s, &card, 0).is_err());
+    let raw = s.hub.view().0.tasks[&format!("p/{card}")]
+        .board_revision
+        .unwrap();
+    assert!(take_back(&s, &card, raw).is_err());
+    assert!(
+        decide(&s, &card, 9, v::TaskReviewDecision::Accept).is_err(),
+        "a wrong revision"
+    );
+    assert_eq!(held(&s), vec![card.clone()]);
+    again_loaded(&mut s, None);
+    s.now += 3_000;
+    assert_eq!(held(&s), vec![card.clone()]);
+    decide(&s, &card, 1, v::TaskReviewDecision::Accept).unwrap();
+    assert_eq!(s.status(&card), TaskStatus::Done);
+    assert!(held(&s).is_empty());
+    starts_clean(&mut s, "review");
+    s.end();
+}
+
+/// Row "open | Done": nobody takes it, the flow gives it to nobody, a Take back is refused and changes nothing (also after a restart),
+/// and the person's Reopen makes it an ordinary card.
+#[test]
+fn t18379_open_then_done() {
+    let (mut s, card) = copied(
+        "t18379-done",
+        false,
+        |_, _| {},
+        |s, card| {
+            claim(s, X, card);
+            s.reports(X, card);
+        },
+    );
+    refused_to_all(&s, &card, "done");
+    s.enable().unwrap();
+    for _ in 0..6 {
+        for out in s.pass() {
+            assert_ne!(out.give.task_id, card, "a done card given again");
+        }
+    }
+    assert!(take_back(&s, &card, claim_of(&s, &card)).is_err());
+    assert!(logged(&s, &card).1);
+    again_loaded(&mut s, None);
+    s.now += 3_000;
+    assert!(logged(&s, &card).1);
+    assert_eq!(held(&s), vec![card.clone()]);
+    reopen(&s, &card);
+    assert!(held(&s).is_empty());
+    assert!(claimed_by(&s, Y, &card));
+    starts_clean(&mut s, "done");
+    s.end();
+}
+
+/// Row "Claimed(X) | open": the log's last word, nobody works on it: open again at the load.
+#[test]
+fn t18379_claimed_then_given_back() {
+    let (mut s, card) = copied(
+        "t18379-given-back",
+        false,
+        |s, card| claim(s, X, card),
+        |s, card| release(s, X, card),
+    );
+    assert!(held(&s).is_empty());
+    assert_eq!(s.status(&card), TaskStatus::Open);
+    let view = s.hub.view().0;
+    let fields = view.tasks[&format!("p/{card}")].fields.clone();
+    let task = s.hub.boards.board_task("p", &card).unwrap();
+    assert_eq!(task.fields, fields, "the log's fields, its reason too");
+    assert!(claimed_by(&s, Y, &card));
+    starts_clean(&mut s, "given-back");
+    s.end();
+}
+
+/// Row "Claimed(X) | Claimed(Y)": held; neither may act; the person's Take back takes it from Y, whom the log names.
+#[test]
+fn t18379_claimed_then_claimed_by_another() {
+    let (mut s, card) = copied(
+        "t18379-other",
+        false,
+        |s, card| claim(s, X, card),
+        |s, card| {
+            release(s, X, card);
+            claim(s, Y, card);
+        },
+    );
+    assert_eq!(logged(&s, &card).0, Y);
+    refused_to_all(&s, &card, "other");
+    take_back(&s, &card, claim_of(&s, &card)).unwrap();
+    assert_eq!(s.status(&card), TaskStatus::Open);
+    assert!(held(&s).is_empty());
+    starts_clean(&mut s, "other");
+    s.end();
+}
+
+/// Row "Claimed(X), X's machine started anew | Claimed(Y)": the load gives X's claim back as its run ended, and that is never said; Y stays
+/// the log's holder through two starts.
+#[test]
+fn t18379_claimed_then_restarted_and_claimed_by_another() {
+    let (mut s, card) = copied(
+        "t18379-restarted",
+        false,
+        |s, card| claim(s, X, card),
+        |s, card| {
+            say(s, "n1", vec![online("n1", &[])]);
+            claim(s, Y, card);
+        },
+    );
+    again_loaded(&mut s, None);
+    s.now += 3_000;
+    assert_eq!(logged(&s, &card).0, Y);
+    assert_eq!(held(&s), vec![card.clone()]);
+    take_back(&s, &card, claim_of(&s, &card)).unwrap();
+    assert!(held(&s).is_empty());
+    starts_clean(&mut s, "restarted");
+    s.end();
+}
+
+/// Row "Claimed(X) | Review(X) pending": a report is no claim: held, no Take back.
+#[test]
+fn t18379_claimed_then_review() {
+    let (s, card) = copied(
+        "t18379-claimed-review",
+        true,
+        |s, card| claim(s, X, card),
+        |s, card| s.reports(X, card),
+    );
+    refused_to_all(&s, &card, "claimed-review");
+    assert_eq!(claim_of(&s, &card), 0);
+    assert!(take_back(&s, &card, 0).is_err());
+    assert_eq!(held(&s), vec![card.clone()]);
+    s.end();
+}
+
+/// Row "Review(X) | Done (accepted)": held; a Reopen decides it.
+#[test]
+fn t18379_review_then_accepted() {
+    let (mut s, card) = copied(
+        "t18379-accepted",
+        true,
+        |s, card| {
+            claim(s, X, card);
+            s.reports(X, card);
+        },
+        |s, card| decide(s, card, 1, v::TaskReviewDecision::Accept).unwrap(),
+    );
+    refused_to_all(&s, &card, "accepted");
+    reopen(&s, &card);
+    assert!(held(&s).is_empty());
+    starts_clean(&mut s, "accepted");
+    s.end();
+}
+
+/// Row "Done | Claimed(X)" (reopened and taken after the copy): held; the Take back takes it from X.
+#[test]
+fn t18379_done_then_claimed() {
+    let (mut s, card) = copied(
+        "t18379-reopened",
+        false,
+        |s, card| {
+            claim(s, X, card);
+            s.reports(X, card);
+        },
+        |s, card| {
+            reopen(s, card);
+            claim(s, Y, card);
+        },
+    );
+    refused_to_all(&s, &card, "reopened");
+    take_back(&s, &card, claim_of(&s, &card)).unwrap();
+    assert!(held(&s).is_empty());
+    starts_clean(&mut s, "reopened");
+    s.end();
+}
+
+/// A report waiting for its review in the copy and another one, of a later revision, in the log: not the same card state.
+#[test]
+fn t18379_review_then_a_later_report() {
+    let (s, card) = copied(
+        "t18379-r2",
+        true,
+        |s, card| {
+            claim(s, X, card);
+            s.reports(X, card);
+        },
+        |s, card| {
+            decide(s, card, 1, v::TaskReviewDecision::Return).unwrap();
+            if s.status(card) != TaskStatus::Claimed {
+                claim(s, X, card);
+            }
+            s.reports(X, card);
+        },
+    );
+    assert_eq!(held(&s), vec![card.clone()]);
+    refused_to_all(&s, &card, "r2");
+    s.end();
+}
+
+/// A card archived after the copy is held: the flow and the agents leave it alone.
+#[test]
+fn t18379_open_then_archived() {
+    let (mut s, card) = copied(
+        "t18379-archived",
+        false,
+        |_, _| {},
+        |s, card| archive(s, card),
+    );
+    assert_eq!(held(&s), vec![card.clone()]);
+    assert!(!claimed_by(&s, Y, &card));
+    s.enable().unwrap();
+    for _ in 0..6 {
+        for out in s.pass() {
+            assert_ne!(out.give.task_id, card, "an archived card given");
+        }
+    }
+    s.end();
+}
+
+/// The leader's notice names the card and the press that frees it.
+#[test]
+fn t18379_the_leader_is_told_which_card() {
+    let mut s = many("t18379-notice", 2, HELD, THREE, &[], None);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.settle();
+    let card = s.add("Card", v::TaskStage::Todo);
+    let rows = board_rows(&s);
+    claim(&s, Y, &card);
+    again_loaded(&mut s, Some(rows));
+    for at in 4..30 {
+        s.drive(at * 1_000);
+    }
+    let notices = s.hub.take_notice_sends();
+    assert!(
+        notices.iter().flat_map(|send| &send.owed).any(|o| {
+            o.notice.to.as_str() == "lead"
+                && o.notice.text.contains(&card)
+                && o.notice.text.contains("Take back")
+        }),
+        "the leader is not told of {card}"
+    );
+    s.end();
+}
+
+/// A usual restart holds nothing, whatever the cards went through, and an agent that ends after it gives its card back as before.
+#[test]
+fn t18379_a_usual_restart_holds_no_card_behind() {
+    for review_on in [false, true] {
+        let tag = format!("t18379-none-{review_on}");
+        let mut s = many_with(&tag, 2, HELD, THREE, &[], None, review_on);
+        s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.settle();
+        let reported = s.add("Reported", v::TaskStage::Todo);
+        claim(&s, Z, &reported);
+        s.reports(Z, &reported);
+        let released = s.add("Released", v::TaskStage::Todo);
+        claim(&s, Z, &released);
+        release(&s, Z, &released);
+        let archived = s.add("Archived", v::TaskStage::Todo);
+        archive(&s, &archived);
+        let marked = s.add("Marked", v::TaskStage::Todo);
+        claim(&s, Z, &marked);
+        finish(&s, &marked, v::TaskFinishTarget::Done);
+        let reopened = s.add("Reopened", v::TaskStage::Todo);
+        finish(&s, &reopened, v::TaskFinishTarget::Done);
+        reopen(&s, &reopened);
+        let kept = s.add("Kept", v::TaskStage::Todo);
+        claim(&s, Z, &kept);
+        let restored = s.add("Restored", v::TaskStage::Todo);
+        archive(&s, &restored);
+        board_edit(
+            &s,
+            v::board_edit::Edit::Archive(v::BoardTaskArchive {
+                task_id: restored.clone(),
+                archived: false,
+            }),
+        );
+        if review_on {
+            let again_reported = s.add("Again", v::TaskStage::Todo);
+            claim(&s, Z, &again_reported);
+            s.reports(Z, &again_reported);
+            decide(&s, &again_reported, 1, v::TaskReviewDecision::Return).unwrap();
+            if holder(&s, &again_reported).is_none() {
+                claim(&s, Z, &again_reported);
+            }
+            s.reports(Z, &again_reported);
+            let returned_released = s.add("Returned released", v::TaskStage::Todo);
+            claim(&s, Z, &returned_released);
+            s.reports(Z, &returned_released);
+            decide(&s, &returned_released, 1, v::TaskReviewDecision::Return).unwrap();
+            if let Some(owner) = holder(&s, &returned_released) {
+                release(&s, &owner, &returned_released);
+            }
+            let sent = s.add("Sent", v::TaskStage::Todo);
+            finish(&s, &sent, v::TaskFinishTarget::Review);
+            decide(&s, &reported, 1, v::TaskReviewDecision::Accept).unwrap();
+            let returned = s.add("Returned", v::TaskStage::Todo);
+            claim(&s, Z, &returned);
+            s.reports(Z, &returned);
+            decide(&s, &returned, 1, v::TaskReviewDecision::Return).unwrap();
+        }
+        again_loaded(&mut s, None);
+        s.now += 3_000;
+        assert!(s.hub.boards.has("p"), "{tag}: the board did not load");
+        assert!(held(&s).is_empty(), "{tag}: {:?}", held(&s));
+        again_loaded(&mut s, None);
+        assert!(held(&s).is_empty(), "{tag}: second start: {:?}", held(&s));
+        say(&s, "n1", vec![ended("d3")]);
+        assert!(held(&s).is_empty(), "{tag}");
+        assert_eq!(
+            s.status(&kept),
+            TaskStatus::Open,
+            "{tag}: the ended agent's card"
+        );
+        s.end();
+    }
+}
+
+/// A held card stays held through a store of the board for another card and a second start.
+#[test]
+fn t18379_a_held_card_stays_held_through_a_store_and_a_restart() {
+    let (mut s, card) = copied(
+        "t18379-stored",
+        false,
+        |_, _| {},
+        |s, card| claim(s, X, card),
+    );
+    s.add("Other", v::TaskStage::Todo);
+    again_loaded(&mut s, None);
+    s.now += 3_000;
+    assert_eq!(held(&s), vec![card.clone()]);
+    assert_eq!(logged(&s, &card).0, X);
+    refused_to_all(&s, &card, "stored");
+    s.end();
+}
+
+/// A Mark done of a report waiting for its review is refused at the report's raw revision too, held as a claim or as open in the copy.
+#[test]
+fn t18379_a_mark_done_of_a_waiting_review_is_refused() {
+    type Before = fn(&Stand, &str);
+    let cases: [(&str, Before); 2] = [
+        ("open", |_, _| {}),
+        ("claimed", |s, card| claim(s, X, card)),
+    ];
+    for (tag, before) in cases {
+        let (s, card) = copied(&format!("t18379-mark-{tag}"), true, before, |s, card| {
+            if holder(s, card).is_none() {
+                claim(s, X, card);
+            }
+            s.reports(X, card);
+        });
+        let raw = s.hub.view().0.tasks[&format!("p/{card}")]
+            .board_revision
+            .unwrap();
+        let finish = v::BoardEdit {
+            project_id: "p".into(),
+            edit: Some(v::board_edit::Edit::Finish(v::BoardTaskFinish {
+                task_id: card.clone(),
+                target: v::TaskFinishTarget::Done as i32,
+                claim_revision: raw,
+                ..Default::default()
+            })),
+        };
+        assert!(s.hub.board_edit("owner", finish, s.now).is_err(), "{tag}");
+        assert_eq!(held(&s), vec![card.clone()], "{tag}: put back");
+        s.end();
+    }
+}
+
+/// Row "Review(X) | Returned": held; nobody acts on it; the person's Archive decides it.
+#[test]
+fn t18379_review_then_returned() {
+    let (mut s, card) = copied(
+        "t18379-returned",
+        true,
+        |s, card| {
+            claim(s, X, card);
+            s.reports(X, card);
+        },
+        |s, card| decide(s, card, 1, v::TaskReviewDecision::Return).unwrap(),
+    );
+    refused_to_all(&s, &card, "returned");
+    archive(&s, &card);
+    assert!(held(&s).is_empty());
+    starts_clean(&mut s, "returned");
+    s.end();
+}
+
+/// Row "Review(X) | Claimed(Y) after a Return": a new claim, held; the Take back takes it from Y.
+#[test]
+fn t18379_review_then_claimed_after_a_return() {
+    let (mut s, card) = copied(
+        "t18379-return-claimed",
+        true,
+        |s, card| {
+            claim(s, X, card);
+            s.reports(X, card);
+        },
+        |s, card| {
+            decide(s, card, 1, v::TaskReviewDecision::Return).unwrap();
+            if let Some(owner) = holder(s, card) {
+                release(s, &owner, card);
+            }
+            claim(s, Y, card);
+        },
+    );
+    assert_eq!(logged(&s, &card).0, Y);
+    refused_to_all(&s, &card, "return-claimed");
+    take_back(&s, &card, claim_of(&s, &card)).unwrap();
+    starts_clean(&mut s, "return-claimed");
+    s.end();
+}
+
+/// A Take back at a revision the window did not read is refused after the card took the log's word, which is put back: the card stays
+/// held; the right revision then works.
+#[test]
+fn t18379_a_take_back_at_a_wrong_revision_is_put_back() {
+    let (mut s, card) = copied(
+        "t18379-wrong-rev",
+        false,
+        |_, _| {},
+        |s, card| claim(s, X, card),
+    );
+    let right = claim_of(&s, &card);
+    assert!(take_back(&s, &card, right + 1_000).is_err());
+    assert_eq!(held(&s), vec![card.clone()]);
+    assert_eq!(
+        s.status(&card),
+        TaskStatus::Open,
+        "the board as the copy had it"
+    );
+    take_back(&s, &card, right).unwrap();
+    starts_clean(&mut s, "wrong-rev");
+    s.end();
+}
+
+/// agent-205's case: the review card of a flow's run is the one held (its reviewer reported it after the copy). The run pauses once,
+/// before it marks, waits on or gives anything, and the leader is told that card's name once.
+#[test]
+fn t18379_a_held_review_card_pauses_the_run_once() {
+    let mut s = many("t18379-review-card", 1, REVIEWED, THREE, &[], None);
+    let work = s.add("Work", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.settle();
+    let author = s.hands().into_keys().next().unwrap();
+    s.reports(&author, &work);
+    s.settle();
+    // The review card the run made, and the agent it was given to.
+    let (reviewer, review) = {
+        let view = s.hub.view().0;
+        let found = view.tasks.iter().find(|(key, t)| {
+            key.starts_with("p/")
+                && !key.ends_with(&format!("/{work}"))
+                && !t.owner.is_empty()
+                && !t.done
+        });
+        let (key, t) = found.expect("a review card in hand");
+        (t.owner.clone(), key["p/".len()..].to_owned())
+    };
+    let rows = board_rows(&s);
+    s.reports(&reviewer, &review);
+    again_loaded(&mut s, Some(rows));
+    for at in 4..30 {
+        s.drive(at * 1_000);
+    }
+    // The load's notices are answered, so the leader's reader is free for the next one.
+    take_all(&s.hub, s.now + 29_000);
+    assert!(held(&s).contains(&review), "{:?}", held(&s));
+    s.enable().unwrap();
+    for at in 40..70 {
+        s.drive(at * 1_000);
+    }
+    // In one read of what the machines were sent: no give, and the flow's own word to the leader, its pause about the review card, once.
+    take_all(&s.hub, s.now);
+    let (mut gives, mut pauses) = (0, 0);
+    for (_, rx) in &mut s.links {
+        while let Ok(item) = rx.try_recv() {
+            if let crate::router::ToNode::Command { request, .. } = item {
+                match request.command {
+                    Some(Cmd::TaskDispatch(_)) => gives += 1,
+                    Some(Cmd::MeshPost(p))
+                        if p.from_agent == "flow"
+                            && p.body.contains("has paused")
+                            && p.body.contains(&review) =>
+                    {
+                        pauses += 1
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert_eq!(gives, 0, "given while its review card is held");
+    assert_eq!(pauses, 1, "the leader is told once");
+    assert_eq!(
+        s.run().run.and_then(|r| r.paused),
+        Some(agora_core::flow_run::Pause::Refused)
+    );
+    s.end();
+}
+
+/// agent-205's case: the card a flow gave has the flow's own name in its history, which is no agent: deciding the card notes its real
+/// holder only, and the board reads back at a start.
+#[test]
+fn t18379_a_card_the_flow_gave_reads_back_after_it_is_decided() {
+    let mut s = many("t18379-flow-history", 2, HELD, THREE, &[], None);
+    let card = s.add("Card", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.settle();
+    let holder = s.hands().into_keys().next().unwrap();
+    let rows = board_rows(&s);
+    s.reports(&holder, &card);
+    again_loaded(&mut s, Some(rows));
+    s.now += 3_000;
+    assert_eq!(held(&s), vec![card.clone()]);
+    reopen(&s, &card);
+    starts_clean(&mut s, "flow-history");
+    let task = s.hub.boards.board_task("p", &card).unwrap();
+    assert!(task.holders.held(&agora_core::AgentId::new(holder.clone())));
+    assert!(
+        task.holders
+            .agents()
+            .all(|a| a.as_str().contains('/') && !a.as_str().starts_with("flow")),
+        "{:?}",
+        task.holders
+    );
+    s.end();
+}
+
+/// agent-205's case: the agent that claimed, reported and got the work back in the gap stays one of its holders once a person decides
+/// it, so it never reviews its own work.
+#[test]
+fn t18379_who_held_the_card_in_the_gap_never_reviews_it() {
+    let (s, card) = copied(
+        "t18379-authors",
+        true,
+        |_, _| {},
+        |s, card| {
+            claim(s, X, card);
+            s.reports(X, card);
+            decide(s, card, 1, v::TaskReviewDecision::Return).unwrap();
+        },
+    );
+    assert_eq!(held(&s), vec![card.clone()]);
+    archive(&s, &card);
+    assert!(held(&s).is_empty());
+    let task = s.hub.boards.board_task("p", &card).unwrap();
+    assert!(
+        task.holders.held(&agora_core::AgentId::new(X)),
+        "{:?}",
+        task.holders
+    );
+    s.end();
+}

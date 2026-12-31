@@ -1435,10 +1435,13 @@ impl Boards {
             return Vec::new();
         };
         let (_, tasks) = mesh.export_tasks();
+        // t-18379: a card held behind is not restated from this board: the log's word on it stands.
         let restated = || {
-            tasks
-                .iter()
-                .filter(|t| t.project == project && ids.contains(t.id.as_str()))
+            tasks.iter().filter(|t| {
+                t.project == project
+                    && ids.contains(t.id.as_str())
+                    && !mesh.is_behind(t.id.as_str())
+            })
         };
         let changes = restated().map(|t| {
             Body::TaskChanged(agora_protocol::v1::TaskChanged {
@@ -2595,6 +2598,75 @@ impl Boards {
         mesh.take_events()
     }
 
+    /// t-18379: holds `ids` of `project`'s board behind (the log knows more of them than the board), replacing any held.
+    pub(crate) fn hold_behind(&self, project: &str, ids: &BTreeSet<String>) {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(mesh) = boards.get_mut(project) {
+            mesh.hold_behind(ids.iter().map(|id| TaskId::new(id.as_str())));
+        }
+    }
+
+    /// The cards of `project`'s board held behind.
+    pub(crate) fn behind(&self, project: &str) -> Vec<String> {
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        boards.get(project).map_or_else(Vec::new, |mesh| {
+            mesh.behind().map(|id| id.as_str().to_owned()).collect()
+        })
+    }
+
+    /// Whether card `task` of `project`'s board is held behind.
+    pub(crate) fn is_behind(&self, project: &str, task: &str) -> bool {
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        boards.get(project).is_some_and(|mesh| mesh.is_behind(task))
+    }
+
+    /// t-18379: card `task` of `project`, held behind, takes the log's word ([`Mesh::adopt`]), in memory only: the person's step that asks
+    /// for it stores it with its own change, or puts the board back from the checkpoint taken before. Whether it was held.
+    pub(crate) fn adopt(
+        &self,
+        view: &View,
+        project: &str,
+        task: &str,
+        (history, history_cut): (Vec<String>, bool),
+    ) -> bool {
+        let Some(mut logged) = logged_row(view, project, task) else {
+            return false;
+        };
+        logged.history = history.into_iter().map(AgentId::new).collect();
+        logged.history_cut = history_cut;
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .get_mut(project)
+            .is_some_and(|mesh| mesh.adopt(task, &logged))
+    }
+
+    /// t-18379: of `project`'s cards held behind, those the log shows given back (open, held by nobody, not archived, no review waiting)
+    /// take the log's word at the load, in memory: nobody works on them. The load's store, or the next, says the board as it is.
+    pub(crate) fn adopt_given_back(
+        &self,
+        view: &View,
+        project: &str,
+        history: impl Fn(&str) -> (Vec<String>, bool),
+    ) {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mesh) = boards.get_mut(project) else {
+            return;
+        };
+        let held: Vec<String> = mesh.behind().map(|id| id.as_str().to_owned()).collect();
+        for id in held {
+            if let Some(mut logged) = logged_row(view, project, &id).filter(|l| {
+                l.status == agora_mesh::broker::TaskStatus::Open
+                    && !l.archived
+                    && l.review.is_none()
+            }) {
+                let (named, cut) = history(&id);
+                logged.history = named.into_iter().map(AgentId::new).collect();
+                logged.history_cut = cut;
+                mesh.adopt(&id, &logged);
+            }
+        }
+    }
+
     pub(crate) fn take_back(
         &self,
         project: &str,
@@ -2934,6 +3006,107 @@ fn named_tasks(args: &Value) -> Vec<TaskId> {
         }
     }
     named
+}
+
+/// t-18379: card `key`'s (`<project>/<task>`) row in the hub's log, and whether it is archived there.
+fn logged_view<'v>(view: &'v View, key: &str) -> Option<(&'v crate::projection::TaskView, bool)> {
+    let live = view.tasks.get(key).map(|row| (row, false));
+    live.or_else(|| view.archived_tasks.get(key).map(|row| (row, true)))
+        .filter(|(row, _)| row.legacy_writer.is_none() && row.board_revision.is_some())
+}
+
+/// t-18379: whether `id` is a holder the board can keep and read back (a hub-wide `node/agent`), as its stored provenance checks it.
+pub(crate) fn qualified_holder(id: &str) -> bool {
+    provenance::qualified(id)
+}
+
+/// t-18379: whether the hub's log shows card `key` (`<project>/<task>`) reported and waiting for its review.
+pub(crate) fn view_waits(view: &View, key: &str) -> bool {
+    view.task_reviews
+        .get(key)
+        .is_some_and(|r| r.state() == TaskReviewState::Pending)
+}
+
+/// t-18379: who the hub's log says holds card `task` of `project` by a claim: never a report waiting for its review, a done card or an
+/// archived one.
+pub(crate) fn logged_holder(view: &View, project: &str, task: &str) -> Option<String> {
+    let key = format!("{project}/{task}");
+    let (row, archived) = logged_view(view, &key)?;
+    (!archived && !row.done && !row.owner.is_empty() && !view_waits(view, &key))
+        .then(|| row.owner.clone())
+}
+
+/// t-18379: what the hub's log says of card `task` of `project`, for [`Mesh::adopt`].
+fn logged_row(view: &View, project: &str, task: &str) -> Option<agora_mesh::broker::Logged> {
+    use agora_mesh::broker::TaskStatus;
+    let key = format!("{project}/{task}");
+    let (row, archived) = logged_view(view, &key)?;
+    let status = if row.done {
+        TaskStatus::Done
+    } else if view_waits(view, &key) {
+        TaskStatus::Review
+    } else if row.owner.is_empty() {
+        TaskStatus::Open
+    } else {
+        TaskStatus::Claimed
+    };
+    Some(agora_mesh::broker::Logged {
+        owner: (!row.owner.is_empty()).then(|| AgentId::new(row.owner.clone())),
+        status,
+        review: view.task_reviews.get(&key).cloned(),
+        fields: row.fields.clone(),
+        archived,
+        history: Vec::new(),
+        history_cut: false,
+    })
+}
+
+/// t-18379: the cards of `project`'s board as it was `stored` whose holder, done mark, review (its revision and state) or archive mark the
+/// hub's log says otherwise: a board taken over from an older copy. On a hub that only stopped the two agree, as the board and its events
+/// are stored in one transaction. Read from the stored bytes, before the claims of ended runs are given back, so a card whose agent
+/// ended while the hub was away is not one of them. Only a card both know counts: one only the board knows (made in a merge) is left
+/// alone, and one only the log knows keeps its number (t-15811).
+pub(crate) fn behind_cards(view: &View, project: &str, stored: Option<&[u8]>) -> BTreeSet<String> {
+    let mut behind = BTreeSet::new();
+    let Some(board) = stored.and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok()) else {
+        return behind;
+    };
+    let Some(tasks) = board["tasks"].as_array() else {
+        return behind;
+    };
+    for task in tasks {
+        let Some(id) = task["id"].as_str() else {
+            continue;
+        };
+        let key = format!("{project}/{id}");
+        let Some((row, archived)) =
+            logged_view(view, &key).filter(|(row, _)| row.project_id == project)
+        else {
+            continue;
+        };
+        let owner = task["owner"].as_str().unwrap_or_default();
+        let done = task["done"].as_bool().unwrap_or_default();
+        let stored_review = (!task["review"].is_null())
+            .then(|| stored_review(&task["review"]))
+            .flatten()
+            .map(|r| (r.metadata.report_revision, r.metadata.state()));
+        let logged_review = view
+            .task_reviews
+            .get(&key)
+            .map(|r| (r.report_revision, r.state()));
+        let stored_archived = task
+            .get("fields")
+            .and_then(stored_task_fields)
+            .is_some_and(|fields| fields.archived);
+        if row.owner != owner
+            || row.done != done
+            || stored_review != logged_review
+            || stored_archived != archived
+        {
+            behind.insert(id.to_owned());
+        }
+    }
+    behind
 }
 
 #[cfg(test)]
