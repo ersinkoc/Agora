@@ -243,3 +243,28 @@ it('never lets the end of the list come above the view while it glides: the brow
     expect([viewport.scrollTop, row(), content.style.marginTop, content.style.paddingBottom]).toEqual([at - 270, seen + 240, '0px', '']);
   } finally { vi.useRealTimers(); }
 });
+
+it('goes on to the end after the End key when the parts drawn on the way moved it, unless the person went elsewhere or a control took the key', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    let high = 6500;
+    near(2); laidOut(() => 0, () => high); keepSight(viewport, {}, () => {}); frame();
+    const press = (key: string, on: Element = viewport, more: KeyboardEventInit = {}) => { const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }); on.dispatchEvent(e); return e; };
+    const field = viewport.appendChild(document.createElement('input')), end = viewport.scrollHeight - viewport.clientHeight;
+    const after = (then: () => void) => {
+      viewport.scrollTop = 1000; viewport.dispatchEvent(new Event('scroll')); viewport.dispatchEvent(new Event('scrollend'));
+      then();
+      viewport.scrollTop = 5000; viewport.dispatchEvent(new Event('scroll')); viewport.dispatchEvent(new Event('scrollend')); // where the browser took the end to be
+      return viewport.scrollTop;
+    };
+    expect(after(() => press('End'))).toBe(end);
+    expect(after(() => {})).toBe(5000); // one press, one end
+    expect(after(() => { press('End'); viewport.dispatchEvent(new Event('wheel')); })).toBe(5000);
+    expect(after(() => { press('End'); press('ArrowUp'); })).toBe(5000);
+    expect(after(() => press('End').preventDefault())).toBe(5000);
+    expect(after(() => press('End', field))).toBe(5000);
+    expect(after(() => press('End', viewport, { shiftKey: true }))).toBe(5000);
+    // A new agent comes while the list glides: the end is where it is then.
+    expect(after(() => { press('End'); viewport.scrollTop = 3000; viewport.dispatchEvent(new Event('scroll')); keepSight(viewport, {}, () => { high += 60; }); frame(); })).toBe(end + 60);
+  } finally { vi.useRealTimers(); }
+});

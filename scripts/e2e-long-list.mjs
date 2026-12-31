@@ -88,9 +88,9 @@ try {
     await nav.evaluate(e => { delete e.scrollTop; });
     check(!cuts.length, `${view}: no place is written while the list glides (${cuts.length ? `${cuts.length} times, by ${cuts.slice(0, 6)} px` : 'never'})`);
     check(from.left <= 1 && !odd.length && !back.length, `${view}: up from the end (${Math.round(from.left)} px from it) the rows go only as far as the wheel (${odd.length || back.length ? `in all ${odd.slice(0, 6)}; back ${back.slice(0, 6)}` : 'always'})`);
-    // Only told: the End key glides to where the end was when it went down (docs/backlog/follow-ups.md).
+    // The browser glides to where the end was when the key went down; the parts drawn on the way move it.
     await nav.evaluate(e => { e.scrollTop = 0; }); await rest(page); await nav.evaluate(e => { e.querySelector('[data-agent-row]').focus({ preventScroll: true }); });
-    await page.keyboard.press('End'); await page.waitForTimeout(400); await rest(page); console.log(`     ${view}: the End key stops ${Math.round((await at(page)).left)} px from the end`);
+    await page.keyboard.press('End'); await page.waitForTimeout(400); await rest(page); { const left = (await at(page)).left; check(left <= 1, `${view}: the End key goes to the end (${Math.round(left)} px from it)`); }
     // Tab and Shift+Tab over more than two parts, from the end.
     await nav.evaluate(e => { e.scrollTop = e.scrollHeight; }); await rest(page);
     await nav.evaluate(e => { const v = e.getBoundingClientRect(); [...e.querySelectorAll('[data-agent-row]')].findLast(r => r.getBoundingClientRect().bottom <= v.bottom).focus({ preventScroll: true }); });

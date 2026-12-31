@@ -25,18 +25,24 @@ export const RESTS_MS = 150;
 /** What a view owes while it glides: its content stands `by` px higher than it should (a margin on its first child), and once the view
  *  rests it scrolls by as much. A place written during a glide ends it early in WebKit, so the wheel went less far than it was turned.
  *  `tail` is held `room` px longer meanwhile: with the end of the list above the view, the browser pulls the view there, and that ends the
- *  glide too. */
-interface Motion { gliding: boolean; written: number | undefined; by: number; on: HTMLElement | undefined; margin: number; inline: string; tail: HTMLElement | undefined; room: number }
+ *  glide too. `end` is the press of the End key this glide comes from. */
+interface Motion { gliding: boolean; written: number | undefined; by: number; on: HTMLElement | undefined; margin: number; inline: string; tail: HTMLElement | undefined; room: number; end: Event | undefined }
 const motions = new WeakMap<HTMLElement, Motion>();
 
 function motionOf(viewport: HTMLElement): Motion {
   const known = motions.get(viewport);
   if (known) return known;
-  const motion: Motion = { gliding: false, written: undefined, by: 0, on: undefined, margin: 0, inline: '', tail: undefined, room: 0 };
+  const motion: Motion = { gliding: false, written: undefined, by: 0, on: undefined, margin: 0, inline: '', tail: undefined, room: 0, end: undefined };
   motions.set(viewport, motion);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let steps = 0;
-  const rest = () => { clearTimeout(timer); steps++; motion.gliding = false; if (motion.by !== 0 || motion.room !== 0) still(viewport, () => pay(viewport, motion)); };
+  const rest = () => {
+    clearTimeout(timer); steps++; motion.gliding = false;
+    // The browser went to where the end was when the key went down; the parts drawn on the way moved it.
+    const toEnd = motion.end !== undefined && !motion.end.defaultPrevented;
+    motion.end = undefined;
+    if (motion.by !== 0 || motion.room !== 0 || toEnd) still(viewport, () => { pay(viewport, motion); if (toEnd) write(viewport, motion, endOf(viewport)); });
+  };
   viewport.addEventListener('scroll', () => {
     if (motion.written !== undefined && Math.abs(viewport.scrollTop - motion.written) < 1) { motion.written = undefined; return; } // our own step
     motion.written = undefined;
@@ -46,6 +52,12 @@ function motionOf(viewport: HTMLElement): Motion {
     timer = setTimeout(same(() => requestAnimationFrame(same(() => requestAnimationFrame(same(rest))))), RESTS_MS);
   }, { passive: true });
   viewport.addEventListener('scrollend', rest);
+  viewport.addEventListener('keydown', (e) => {
+    const plain = e.key === 'End' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !(e.target as Element).matches('input, textarea, select, [contenteditable]');
+    motion.end = plain && viewport.scrollTop < endOf(viewport) - 1 ? e : undefined;
+  });
+  // Whoever moves the view otherwise meanwhile wants to go elsewhere.
+  for (const other of ['wheel', 'pointerdown', 'touchstart']) viewport.addEventListener(other, () => { motion.end = undefined; }, { passive: true });
   return motion;
 }
 
