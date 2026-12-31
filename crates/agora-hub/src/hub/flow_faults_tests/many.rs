@@ -568,7 +568,7 @@ fn work_the_person_returns_goes_to_its_author_when_free() {
         [[steps]]\nid = \"look\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
         returned = { to = \"work\", max = 2 }\n",
     );
-    let mut s = many_with("returned", 2, &steps, &THREE[..2], &[], None, true);
+    let mut s = many_with("returned-many", 2, &steps, &THREE[..2], &[], None, true);
     for n in 0..2 {
         s.add(&format!("Card {n}"), v::TaskStage::Todo);
     }
