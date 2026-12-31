@@ -1,4 +1,5 @@
 import { AboutAgent, aboutItem, HeaderWarnings, headerFacts } from '../components/AgentHeader';
+import { useRootFontPx } from '../components/ApprovalRequest';
 import { StateAvatar } from '../components/StateAvatar';
 import { searchAsk } from '../net/historyAsk';
 import { DemoNavigation } from '../demoNavigation';
@@ -9,7 +10,7 @@ import { fadeTools } from '../components/kit/scrollFade';
 import { TerminalSurface } from '../components/TerminalSurface';
 import { TerminalHistory } from '../components/TerminalHistory';
 import { shownState } from '../components/StateBadge';
-import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { lazyPart, PartBoundary } from '../components/UpdatedNotice';
 import type { ActionResult } from '../net/refusal';
 import { t } from '../i18n';
@@ -84,12 +85,15 @@ function PhoneActivity({ doing, whole }: { doing: string | undefined; whole?: { 
 }
 
 // When Next needs the room, move the same search action down beside the view buttons.
-const smallPhone = () => typeof window !== 'undefined' ? window.matchMedia?.('(width < 22.5rem)') : undefined;
-const below360 = () => !!smallPhone()?.matches;
-function watchWidth(changed: () => void) {
-  const match = smallPhone();
-  match?.addEventListener?.('change', changed);
-  return () => match?.removeEventListener?.('change', changed);
+// 22.5 of the root's letters wide: `rem` in a media query is the browser's own letter size, which the text size of the window does not change.
+function useSmallPhone(): boolean {
+  const query = `(width < ${22.5 * useRootFontPx()}px)`;
+  const watch = useCallback((changed: () => void) => {
+    const match = window.matchMedia?.(query);
+    match?.addEventListener?.('change', changed);
+    return () => match?.removeEventListener?.('change', changed);
+  }, [query]);
+  return useSyncExternalStore(watch, () => !!window.matchMedia?.(query)?.matches, () => false);
 }
 
 // One agent: Back, its name and state, what it asks, then its terminal (with the key bar) or its conversation.
@@ -207,7 +211,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   // Everything above the cards that can move them: the notice, the close confirmation (open or not), the tools row and the trust callout.
   const closing = useCloseAsk();
   const canSearch = agent && (readingChat || !agent.closed && (agent.terminal === false || asChat && (!!chatSource || !source)));
-  const small = useSyncExternalStore(watchWidth, below360, () => false);
+  const small = useSmallPhone();
   const searchInTools = small && !!next && !!canSearch && !agent.closed;
   const compact = switchable || searchInTools;
   const search = canSearch && <button type="button" className="phone-iconbtn" data-phone-find="" aria-label={t('chat-find-open')}

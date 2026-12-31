@@ -64,6 +64,29 @@ describe('the phone top bar above a conversation (M6)', () => {
     expect(document.querySelector('[role=dialog]')?.textContent).toContain('History');
   });
 
+  // t-18318: Search stands beside Next, and moves down to the tools where the letters leave the name no room, live with the text size.
+  it('moves Search to the tools by the width in the window\'s own letters', async () => {
+    const real = window.matchMedia;
+    window.matchMedia = ((media: string) => {
+      const below = /^\(width < ([\d.]+)(px|rem)\)$/.exec(media);
+      return { media, matches: !!below && 390 < Number(below[1]) * (below[2] === 'rem' ? 16 : 1), addEventListener() {}, removeEventListener() {} };
+    }) as unknown as typeof window.matchMedia;
+    const waits: AgentTileModel = { ...agent, id: 'n1/a2', name: 'fake · blue', state: 'needs-you' };
+    const inBar = () => [...host.querySelectorAll('[data-phone-find]')].map((e) => !!e.closest('.phone__top'));
+    const letters = (px: string) => act(async () => { document.documentElement.style.fontSize = px; await Promise.resolve(); });
+    try {
+      await letters('16px');
+      act(() => root.render(<PhoneAgent agent={{ ...agent, terminal: false }} agents={[agent, waits]} machines={machines} approvals={[]}
+        onOpen={() => undefined} onBack={() => undefined} />));
+      expect(host.querySelector('.phone-next')).not.toBeNull();
+      expect(inBar()).toEqual([true]);
+      await letters('24px');
+      expect(inBar()).toEqual([false]);
+      await letters('16px');
+      expect(inBar()).toEqual([true]);
+    } finally { window.matchMedia = real; document.documentElement.style.fontSize = ''; }
+  });
+
   // t-17828: an ended chat agent's summary took the place of its conversation, and of the words in the box.
   describe('an ended chat agent', () => {
     const said: ChatSource = { connect(on) { on([{ id: 1, atMs: 1, role: 'agent', kind: 'text', text: 'the last answer', path: '' }], true); return { close() {} }; } };
