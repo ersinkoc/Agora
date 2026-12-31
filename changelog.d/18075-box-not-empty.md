@@ -1,2 +1,0 @@
-- A message sent from a window is no longer typed behind words that somebody left unsent in the agent's terminal box: it is refused and stays in the message box. Before, both were sent as one.
-- A task given to a terminal agent now waits while words somebody left unsent sit in its box, like a turn that is still going on. Before, it was pasted behind them.

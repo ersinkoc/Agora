@@ -1,1 +1,0 @@
-- When an agent continues in another folder, its header no longer briefly shows the previous folder’s branch.

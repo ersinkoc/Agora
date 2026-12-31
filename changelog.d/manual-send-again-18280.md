@@ -1,1 +1,0 @@
-- The English and Turkish manual explain when Send again is offered and when to check the agent's terminal before sending another copy.

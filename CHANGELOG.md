@@ -6,6 +6,97 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.114
+
+### In short
+- A message you send no longer runs together with words left unsent in an agent's terminal box.
+- Flows follow your decisions, give a lost task again and say what they wait for.
+- Marking a card done, sending it to Review or reopening it by hand no longer keeps a project's board from being shared.
+- Phone screens handle large text better, and long lists of agents scroll without jumps.
+- A folder you type while adding a project stays with its machine, apart from a rare Safari issue, and conversations open at their latest message.
+- Dialogs open and close faster, and a machine finds its way back sooner after a short loss of connection.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows. Update every machine before you set up a flow that works on several tasks at once, above all if it runs checks.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses and says so. Look at what the check has already done before you start the flow again: the check then runs once more.
+- After a restart, look at the Flow page for tasks that wait or are paused: a notice to the leader may not arrive.
+- Coming from 0.3.111 or older: if a flow of yours gives an accepted task to an agent, or moves a task away right after giving it, it keeps running after the update but cannot be started again as it stands: change that step before you stop or change it.
+- Coming from 0.3.111 or older: the ready-made flows changed. One you set up earlier works as before until you set it up again.
+- After a machine restarted, an agent that you resumed may need its role once more before you set up a flow: Set up a flow says so and has the button for it.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- The desktop app has not been looked at on a screen for this release.
+- Windows confinement and the job runner stay off by default.
+- On Windows, the first key typed in a Git Bash terminal after it changes its size can be lost. This version does not change that.
+- **Coming from 0.3.101 or older:** in a project whose folder is on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+
+### Tasks and flows
+- A flow follows your decision to accept or return the work even if a check is still running, has just failed or times out just afterwards, also on its last allowed try.
+- A machine's board does not move to the shared board while tasks are still being handed to agents. If the machine that takes over has an older board than its saved records, the whole flow stops, so that it cannot give the same task twice.
+- When another agent takes over a card and reports it before the flow looks again, the flow can now send the card back as you set it up, also on a board without Review. Before, the card could stay in Review or Done and the flow paused.
+- Stopping a task in a flow now also cancels its message, as long as no part of it has been typed into the agent's terminal.
+- Plan warnings now retry on time after a clock change and reach the leader again when you start the same flow again.
+- On a project whose board is on one machine, you can accept or return reported work again while the flow's review of it still waits for a free agent. Before, your decision was refused. A review the flow no longer needs now stands under Done, also after a restart.
+- A running flow now gives a task again when the connection was slow or broke just as the task was given, instead of leaving the card in Doing. If the machine stops before that is recorded, or the flow is stopped or replaced meanwhile, the card can still need Take back.
+- A flow you stop and start again no longer pauses at once saying that the machine does not allow it. This happened when the machine's word about the stop came late.
+- When a flow retries a prompt that never reached an agent, the next attempt includes the reason the previous agent gave the card back.
+- When you return work while its developer is busy, the card and the Flow page now show at once that it goes back to the developer. Before, they went on showing the review until the developer was free, and the leader was not told when nobody took the card for ten minutes.
+- Choosing Later on the notice of a flow's wait or pause no longer hides a later notice for the same task. Editing a task that waits for an agent no longer starts its ten minutes again.
+- Open flow in Needs you leads to the board the flow is on, also when that is a machine's own board. Before, it opened the project's shared board.
+- A flow's message no longer shows the title of a task from another board of the project with the same number.
+- In the terminal, a waiting task now says what its flow is waiting for when the step is known. A timed wait shows its limit.
+- When a task given to an agent has to wait, the window and the terminal client now name both reasons: the agent is busy, or words somebody typed into its terminal are not sent yet. They named only the first.
+- A project's board on one machine now becomes the shared board also when you marked a card done yourself, sent one to Review or reopened one that was accepted. Before, one such card kept the whole board on its machine.
+- When you accepted an agent's work, reopened the card and then marked it done yourself, the project's shared board was not read again after the hub's next restart. It is now. On a board kept on one machine, that last step was refused; it now goes through.
+- On a machine's own board, a task's history now says when the agent stopped before it received the task that a flow had queued for it.
+
+### Messages to agents
+- When unsent text is found in an agent's terminal input box, a new message from the window is refused and stays in the message box. Before, both were sent as one.
+- A task waits too when unsent text is found there, instead of being pasted behind it. Text the terminal does not show yet can still be missed.
+- If a message remains in a terminal agent's input box as a turn ends, Agora can press Enter again once the agent is idle. It does so only if it can verify that the text is unchanged and no question is waiting. If delivery is uncertain, `agora agent prompt` tells you to check the terminal; before, it said "sent".
+- A brief change on the agent's screen no longer interrupts the entry of its first message.
+- If your message may already be in a terminal agent's own input box, the chat clears its copy from the message box and tells you where to check before you send it again.
+- A message that waited for an agent to finish no longer disappears when Agora ended suddenly within a second of it and the agent could not go on. You see it in the conversation, with a line that says it was not sent, or that nobody can say if it arrived. Agora never sends it again by itself.
+- A queued message could disappear from the conversation if the machine stopped just after sending it. The conversation now recovers recent messages from that gap without sending them again.
+
+### Agents and conversations
+- A conversation now opens at its latest message. If you are at the bottom, that message stays in view while you type one that takes several lines.
+- In a conversation, the count of failed steps is no longer cut off on a phone or in a narrow pane.
+- Table columns in a conversation keep their alignment. Short values in a right-aligned column, such as a number and its unit, stay together.
+- A change shown in a conversation starts with its first line of code; between two parts of a file stands a thin gap.
+- When an agent's turn was stopped at the very moment you answered its permission request, and the agent then took too long to reply, the request could come back as if you had not answered. It now ends with the turn.
+- An agent that finishes a tool step with a message too long to display and then goes quiet is now reported as silent during the same turn, as expected. Before, the dropped message left that step marked as running until the turn ended, so the silence notice never appeared.
+- When an agent continues in another folder, its header no longer briefly shows the previous folder’s branch.
+- The End key in a long list of agents goes to the end of the list. It could stop short of it, by several screens at times.
+- In a long list of agents that is opened at its end or scrolled there at once, the rows no longer jump while you scroll back up. This holds in every view of the list.
+- With many machines, plans, projects or waiting requests, the rows of the list at the side no longer press together so that their lines run into each other. Each row keeps its height, and the list scrolls.
+
+### Projects and machines
+- **Add a project keeps the folder you typed, with its machine,** when you close and reopen it, also while your machines are still loading or that machine is offline. In Safari the first letters typed just as the dialog opens can still be lost, very seldom.
+- After a short connection drop a machine tries the last working address first, instead of waiting behind addresses that do not answer. After its background service restarts, or after more than five minutes offline, it uses the usual order.
+
+### On a phone
+- With large text on a small phone, words, buttons and states no longer run over the edge of the screen on Home, Agents, a project's Overview, Team chat, Machines and Settings. At the usual text size nothing changes.
+- On a phone with large text, Machines moves the buttons below a machine's name when they no longer fit beside it.
+
+### The window
+- With many cards or agents on screen, dialogs open and close faster: the window no longer works out the look of the whole page again each time.
+- If a window stays blank because its page did not finish downloading, it now offers a reload button and can try once more by itself when Agora answers.
+
+### The manual
+- The English and Turkish manual explain plan reset times, working and idle agents, helper groups, pane headings and limits, terminal colours and adding a project.
+- The English and Turkish manual explain flow return paths, taking over a review, plan-limit waits, lost check results and which allowances refresh when the same flow is set up again.
+- The English and Turkish manual explain when Send again is offered and when to check the agent's terminal before sending another copy.
+
 ## 0.3.113
 
 ### In short
