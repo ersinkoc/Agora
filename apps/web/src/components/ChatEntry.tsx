@@ -113,8 +113,8 @@ function BlockView({ block }: { block: Block }) {
   switch (block.kind) {
     case 'heading': return <p className="m-0 mt-1 text-[0.9375rem] font-semibold text-ink"><Inlines parts={block.inlines} /></p>;
     case 'list': {
-      const items = block.items.map((it, i) => <li key={i} className="whitespace-pre-wrap"><Inlines parts={it} /></li>);
-      return block.ordered ? <ol start={block.start} className="m-0 grid list-decimal gap-1 ps-5 marker:font-semibold marker:text-accent">{items}</ol> : <ul className="m-0 grid list-disc gap-1 ps-5 marker:text-muted">{items}</ul>;
+      const items = block.items.map((it, i) => <li key={i} className="break-words whitespace-pre-wrap"><Inlines parts={it} /></li>);
+      return block.ordered ? <ol start={block.start} className="m-0 grid list-decimal grid-cols-1 gap-1 ps-5 marker:font-semibold marker:text-accent">{items}</ol> : <ul className="m-0 grid list-disc grid-cols-1 gap-1 ps-5 marker:text-muted">{items}</ul>;
     }
     case 'quote': return <blockquote className="m-0 rounded-m bg-surface-2 px-3.5 py-2.5 whitespace-pre-wrap text-ink"><Inlines parts={block.inlines} /></blockquote>;
     case 'code': return <CodeBlock lang={block.lang} text={block.text} />;
@@ -147,7 +147,7 @@ function usePressed(): [boolean, (e: ReactMouseEvent) => void] {
     setPressed((v) => !v);
   }];
 }
-const FOOT = 'flex h-6 items-center gap-2 text-xs text-muted opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 focus-within:opacity-100 motion-reduce:transition-none';
+const FOOT = 'flex h-6 items-center gap-2 text-xs text-muted opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 focus-within:opacity-100 motion-reduce:transition-none max-[11rem]:h-auto max-[11rem]:flex-wrap';
 const footOf = (pressed: boolean): string => `${FOOT} ${pressed ? 'pointer-coarse:h-11 pointer-coarse:opacity-100' : 'pointer-coarse:sr-only pointer-coarse:focus-within:not-sr-only'}`;
 
 // What the agent said, with the Markdown it writes drawn as such. It grows in place while it streams: the parsed blocks of text that did
@@ -160,7 +160,7 @@ const Reply = memo(function Reply({ id, text, atMs, last = false, tookMs }: { id
   return (
     <div className="chat-agent group/msg relative isolate max-w-3xl" title={fullStamp(atMs)} data-role="agent" data-line={id.slice(1)} onClick={press}>
       <span className="sr-only">{t('chat-agent')}: </span>
-      <div className="grid gap-2 leading-relaxed">{parsed.map((b, i) => <BlockView key={i} block={b} />)}</div>
+      <div className="grid grid-cols-1 gap-2 leading-relaxed">{parsed.map((b, i) => <BlockView key={i} block={b} />)}</div>
       <div className={`${footOf(pressed)} ${last ? 'mt-1' : `absolute end-0 top-0 rounded-s bg-surface-0 ps-2 ${pressed ? 'pointer-coarse:static' : ''}`}`} data-reply-foot>
         <CopyButton text={text} label="chat-copy-reply" />
         {atMs > 0 && <span>{clock(atMs)}</span>}
@@ -382,7 +382,12 @@ function onlyNamesSubject(title: string, subject: string): boolean {
 }
 
 const StepBar = ({ colour }: { colour: StepColour }) => <span aria-hidden className={`step-bar ${COLOUR[colour]}`} data-step-bar={colour} />;
-const ROW = 'flex min-h-7 pointer-coarse:min-h-11 min-w-0 items-center gap-2.5 py-0.5 text-[0.8125rem]';
+// In a very narrow place, or with very large text, a step has two lines (t-18436): what was done with its result and its arrow, and under it
+// what it was about (`ABOUT`, no box of its own anywhere else).
+const ROW = 'flex min-h-7 pointer-coarse:min-h-11 min-w-0 items-center gap-2.5 py-0.5 text-[0.8125rem] @max-[14rem]/steps:flex-wrap @max-[14rem]/steps:gap-y-0';
+const ABOUT = 'contents @max-[14rem]/steps:order-1 @max-[14rem]/steps:flex @max-[14rem]/steps:min-w-0 @max-[14rem]/steps:basis-full @max-[14rem]/steps:flex-wrap @max-[14rem]/steps:gap-x-2.5';
+// Its result and its arrow go to the next line together or not at all.
+const ENDS = 'contents @max-[14rem]/steps:ms-auto @max-[14rem]/steps:flex @max-[14rem]/steps:flex-none @max-[14rem]/steps:items-center @max-[14rem]/steps:gap-2.5';
 // A step's verb has one width, so what the steps were about stands in one column.
 const VERB = 'min-w-22 flex-none font-semibold text-ink @max-[16rem]/steps:min-w-0';
 // What sits under a row, past its bar: an edit's change, a failed call's output, the folded input.
@@ -423,14 +428,18 @@ const ToolStep = memo(function ToolStep({ line, diff, inSight = false, ended = f
     : plain
       ? <>
         <span className={VERB}>{VERBS.has(action) ? verb : title}</span>
-        <SubjectText action={action} subject={v.subject} />
-        {written !== undefined && <span className="flex-none text-xs text-muted tabular-nums" data-wrote-lines>{` · ${t('tool-wrote-lines', { count: lineCount(written) })}`}</span>}
-        {line.locations && <PlaceChips places={line.locations} skip={v.subject} />}
+        <span className={ABOUT}>
+          <SubjectText action={action} subject={v.subject} />
+          {written !== undefined && <span className="flex-none text-xs text-muted tabular-nums" data-wrote-lines>{` · ${t('tool-wrote-lines', { count: lineCount(written) })}`}</span>}
+          {line.locations && <PlaceChips places={line.locations} skip={v.subject} />}
+        </span>
       </>
       : <>
-        <span className={v.title ? "isolate min-w-0 shrink-0 font-semibold text-ink" : `isolate ${VERB}`}>{title}</span>
-        {showsSubject && <SubjectText action={action} subject={v.subject} />}
-        {line.locations && <PlaceChips places={line.locations} skip={showsSubject ? v.subject : undefined} />}
+        <span className={v.title ? "isolate min-w-0 shrink-0 font-semibold text-ink @max-[14rem]/steps:shrink" : `isolate ${VERB}`}>{title}</span>
+        <span className={ABOUT}>
+          {showsSubject && <SubjectText action={action} subject={v.subject} />}
+          {line.locations && <PlaceChips places={line.locations} skip={showsSubject ? v.subject : undefined} />}
+        </span>
       </>;
   const icon = <StepBar colour={stepColour(action, line.status)} />;
   const tail = <>
@@ -455,8 +464,10 @@ const ToolStep = memo(function ToolStep({ line, diff, inSight = false, ended = f
           <span className="flex-1" />
           {/* On the narrowest card the counts give way (the change under the row shows them); the mark never does. */}
           {d && <span className="flex-none @max-[16rem]/steps:hidden"><Counts added={d.added} removed={d.removed} /></span>}
-          {tail}
-          <Icon name="chevron" className={`${CHEVRON} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-open:opacity-100 pointer-coarse:opacity-100`} />
+          <span className={ENDS}>
+            {tail}
+            <Icon name="chevron" className={`${CHEVRON} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-open:opacity-100 pointer-coarse:opacity-100`} />
+          </span>
         </summary>
         {shown && diff ? <div className={UNDER}><DiffLines lines={shown.lines} fallback={diff.text} /></div> : (
           <div className={`${UNDER} bg-surface-1 px-3 py-2`}>
@@ -496,7 +507,7 @@ const ReadsRow = memo(function ReadsRow({ items, ended }: { items: StepItem[]; e
         <summary className={`${ROW} cursor-pointer list-none rounded-s hover:bg-surface-2 [&::-webkit-details-marker]:hidden`}>
           <StepBar colour="read" />
           <span className={VERB}>{t('tool-did-read')}</span>
-          <span className="min-w-0 truncate text-muted" title={names.map(visible).join('\n')} data-read-names>{t('chat-read-files', { count: items.length })}{names.length > 0 && <>: <code dir="ltr" className="font-mono text-xs">{names.map((n) => visible(pathParts(n).base)).join(', ')}</code></>}</span>
+          <span className="min-w-0 truncate text-muted @max-[14rem]/steps:order-1 @max-[14rem]/steps:basis-full" title={names.map(visible).join('\n')} data-read-names>{t('chat-read-files', { count: items.length })}{names.length > 0 && <>: <code dir="ltr" className="font-mono text-xs">{names.map((n) => visible(pathParts(n).base)).join(', ')}</code></>}</span>
           <span className="flex-1" />
           {took !== undefined && <span className="flex-none text-xs text-muted tabular-nums @max-[22rem]/steps:hidden" data-took>{preciseDuration(took)}</span>}
           {done && <StatusWord status="completed" />}
@@ -527,7 +538,7 @@ function LiveStep({ item }: { item: StepItem }) {
   const said = item.line.output?.trimEnd().split('\n').pop()?.trim();
   return (
     <span className="grid min-w-0 gap-0.5 group-open/steps:hidden" data-live-step>
-      <span className="flex min-h-6 min-w-0 items-center gap-2.5"><Ring />
+      <span className="flex min-h-6 min-w-0 items-center gap-2.5 @max-[14rem]/steps:flex-wrap @max-[14rem]/steps:gap-y-0"><Ring />
         <span className="flex-none text-ink">{t(`activity-${item.action}-none`)}</span>
         {item.subject && <code dir="ltr" className="min-w-0 truncate font-mono text-xs text-ink">{visible(ON_FILES.has(item.action) ? pathParts(item.subject).base : item.subject)}</code>}
         <span className="flex-none text-xs"><Ran id={item.line.id} /></span>

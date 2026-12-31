@@ -622,10 +622,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A request's words are three or four letters wide on a small phone with large text** (t-18037, 2026-12-31). At 320 px with 200% text
   the card on Home keeps its two icons beside the words. Nothing is cut. Below the icons the words would have the whole width; the card's
   words, order and buttons would stay. Where a request's parts stand is the maintainer's to decide.
-- **The rows of a conversation's steps run past a small phone's edge with large text** (t-18414, 2026-12-31). At 320 px with 200% text, in
-  an opened group of steps, "failed" ends 25 px beyond the page and a result such as "1 line" 38 px; the running step's "3 s" ends 44 px
-  beyond it. The rows do not wrap in a narrow place as the group's own line does. The sample page of `e2e-phone-large-text.mjs` has neither
-  an opened group nor a running step, so the check does not see it: they come first.
 - **Small things that look wrong on a phone with large text** (t-18037, 2026-12-31). At 320 px with 200% text, seen in pictures and as old
   as before t-18037: on Agents the top of each portrait is cut by its card; in a machine's Settings the frame colours lie over each other;
   on Tasks a card's ⋯ stands half outside the card; on Changes and in an agent's header with a quota ring the agent's name has one letter left.

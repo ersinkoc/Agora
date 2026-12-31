@@ -1,7 +1,7 @@
 // With the text at 200 % every text grows, and nothing on a small phone is cut off at the edge (t-18037, t-18441). The size is the browser's
 // own letter size, as a person sets it (WebKit has no switch for it: there the page's scale stands in, which comes to the same). The demo window, Turkish (the longer words), on a
 // touch screen 320 and 390 px wide, page by page: Home, Agents, Projects, a project's tabs, Team chat, Machines, a machine's pages, an
-// agent, More, Settings and its sections. On each page it lists
+// agent, its conversation with a group of steps opened and a step that runs, More, Settings and its sections. On each page it lists
 //   1. every text, picture and control that ends beyond the page's edge, or beyond a box that cuts what does not fit;
 //   2. every button whose words stand outside it;
 //   3. every control that lies over another one of the same layer;
@@ -35,7 +35,7 @@ const PAGES = Object.entries({
   home: '#/', needs: '#/needs', agents: '#/agents', agent: '#/agent/a1', 'agent-asks': '#/agent/a2',
   projects: '#/projects', 'project-overview': '#/projects/demo-login', 'project-tasks': '#/projects/demo-login/tasks',
   'project-changes': '#/projects/demo-login/changes', 'project-settings': '#/projects/demo-login/settings', flow: '#/board/flow',
-  chat: '#/messages', 'chat-all': '#/messages/all',
+  'agent-steps': '#/agent/a9', chat: '#/messages', 'chat-all': '#/messages/all',
   machines: '#/machines', machine: '#/machines/laptop', 'machine-updates': '#/machines/laptop/updates',
   'machine-permissions': '#/machines/laptop/permissions', 'machine-settings': '#/machines/laptop/settings',
   more: '#/more', changes: '#/changes', usage: '#/usage', clipboard: '#/clipboard',
@@ -43,6 +43,30 @@ const PAGES = Object.entries({
   ...Object.fromEntries(['appearance', 'notifications', 'terminal', 'keyboard', 'sign-in', 'devices', 'agents', 'helpers', 'shared', 'plugins',
     'audit', 'about', 'advanced'].map((id) => [`settings-${id}`, `#/settings/${id}`])),
 }).filter(([name]) => !only || only.includes(name));
+
+// What to press on a page before it is read: the agent's conversation, and every step in it opened.
+const PRESS = {
+  'agent-steps': async (page) => {
+    await page.locator('[data-view="chat"]').press('Enter');
+    await page.locator('[data-live-step]').waitFor();
+    await page.evaluate(() => { for (const group of document.querySelectorAll('[role="log"] [data-steps]:not(:has([data-live-step]))')) group.open = true; });
+    await page.locator('[role="log"]').evaluate((log) => { log.scrollTop = log.scrollHeight; });
+  },
+};
+// The sample conversation ends well: it gets a turn with a failed step, a file written, reads folded into one, and a step that still runs.
+const moreSteps = `
+const sample = demoTerminalConversation;
+export { withSteps as demoTerminalConversation };
+function withSteps() {
+  const lines = sample(); const at = lines.at(-1).atMs; let id = lines.at(-1).id;
+  const step = (s, name, args, callKind, over) => ({ id: ++id, atMs: at + s * 1000, role: 'agent', kind: 'tool', text: tool(name, args), path: '', callId: 'more_' + id, callKind, status: 'completed', startedMs: at + s * 1000, ...over });
+  return [...lines, { id: ++id, atMs: at + 1000, role: 'user', kind: 'text', text: 'And the sign-out?', path: '' },
+    step(2, 'Read', { file_path: 'src/auth/session.rs' }, 'read', { endedMs: at + 2400 }), step(3, 'Read', { file_path: 'src/auth/sign_out.rs' }, 'read', { endedMs: at + 3400 }),
+    step(4, 'Write', { file_path: 'tests/sign_out.rs', content: 'use auth;' }, 'edit', { endedMs: at + 4200 }),
+    step(5, 'Bash', { command: 'cargo test -p auth sign_out' }, 'run', { status: 'failed', endedMs: at + 17000, output: 'test result: FAILED. 0 passed; 1 failed' }),
+    { id: ++id, atMs: at + 18000, role: 'agent', kind: 'text', text: 'The test needs the pool too.', path: '' },
+    step(19, 'Bash', { command: 'cargo test -p auth sign_out' }, 'run', { status: 'in_progress', output: '   Compiling auth v0.4.2' })];
+}`;
 
 /** Runs in the page: the faults of what is drawn now, each said once by the outermost element that has it. */
 function faults() {
@@ -65,7 +89,8 @@ function faults() {
     return {};
   };
   // A page's own scrolling box that grew wider than the page is the fault itself, not a strip: a strip is shorter than half the screen.
-  const strip = (box) => box.clientHeight < innerHeight / 2 || box.matches('pre, table, [role="table"]') || box.querySelector(':scope > table');
+  // A conversation's log is a page's box however short it is on a small screen.
+  const strip = (box) => !box.matches('[role="log"]') && (box.clientHeight < innerHeight / 2 || box.matches('pre, table, [role="table"]') || box.querySelector(':scope > table'));
   const out = [];
   const beyond = (el, r, own = false) => {
     if (!shown(el, r)) return;
@@ -201,6 +226,8 @@ function faults() {
 // The development server, not a build: the sample pages are there, and a build needs gigabytes of memory for the same drawing.
 const web = join(root, 'apps/web');
 const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error',
+  plugins: [{ name: 'more-steps', enforce: 'pre', transform: (code, id) => (id.split('?')[0].endsWith('/src/demoChat.ts')
+    ? code.replace('export function demoTerminalConversation', 'function demoTerminalConversation') + moreSteps : undefined) }],
   server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false, watch: null } });
 await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
@@ -224,6 +251,7 @@ try {
         await page.evaluate(async () => { await document.fonts.ready; });
         await page.waitForLoadState('networkidle'); // a page's own part loads on its first visit
         await page.waitForTimeout(350);
+        if (PRESS[name]) { await PRESS[name](page); await page.waitForTimeout(350); }
         const size = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
         const { faults: found, page: wider, texts, small } = await page.evaluate(faults);
         const ok = found.length === 0 && wider <= 1 && size === `${16 * scale}px` && texts > 20;
