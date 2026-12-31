@@ -1037,8 +1037,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A key typed between the look and the paste of a dispatched task can still go with the task** (t-18075, small form). Held and direct
   gives check the box and wait while a draft stands (`box_holds_task` in `crates/agora-node/src/supervisor/left_prompt.rs`), and
   `deliver_held` rechecks `is_running` and `given_claim_is_current` before pasting; closing the last millisecond gap between look and paste
-  needs a different give lifecycle. For a give held by a draft the window still says "It waits until the agent's current turn ends". Mail
-  delivery is still separate.
+  needs a different give lifecycle. For a give held by a draft the window still says "It waits until the agent's current turn ends".
+- **A first message in the start command looks at no box** (t-18238, agent-335, by reading). In `control/execute.rs:1071-1079` and
+  `task_dispatch.rs:127-130`, a person who types into an agent that is just starting can have both joined; rare.
 - **Shift-F3 pressed while the node types a prompt does not keep its Enter back** (t-17908, agent-335). In a terminal that key and the
   answer to "where is the cursor" have the same bytes (`ESC [ 1 ; 2 R`), and the node takes them for the answer. No letter of the person's is
   sent by it. Telling them apart needs the window to say which it was.

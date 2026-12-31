@@ -8862,6 +8862,62 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             .is_empty());
     }
 
+    /// t-18238: proves `deliver_by_rule_seen` (used by `mesh_notice.rs`) types zero bytes while a person's draft stands in a real
+    /// `[[typed]]` / `[[ready]]` box and delivers once the empty box is redrawn.
+    #[test]
+    fn a_mail_notice_waits_for_a_persons_draft() {
+        let (n, _gives) = asking("flow-notice-draft");
+        guarded(&n);
+        let Some(target) = spawn_draft_box(&n) else {
+            return;
+        };
+        type_and_wait_draft(&n, &target, "mine");
+        let inputs_before = n.ctx.sup().terminal(&target).unwrap().inputs();
+        let (res, seen) = crate::spawn::deliver_by_rule_seen(
+            &n.ctx.supervisor,
+            &target,
+            "NOTICE_MAIL_WAITING",
+            true,
+            || {},
+        );
+        assert_eq!(res, Err(crate::spawn::StartupRefusal::NotReady), "{seen:?}");
+        assert_eq!(
+            n.ctx.sup().terminal(&target).unwrap().inputs(),
+            inputs_before,
+            "notice must type zero bytes while person's draft stands"
+        );
+        // Once the person sends their draft with Enter and the empty box is redrawn, the same notice call proceeds.
+        send_enter_and_wait_empty(&n, &target);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            let ready = n
+                .ctx
+                .sup()
+                .screen_check(&target, "NOTICE_MAIL_WAITING")
+                .is_some_and(|c| c.ready);
+            if ready {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let inputs_after_enter = n.ctx.sup().terminal(&target).unwrap().inputs();
+        let (res2, seen2) = crate::spawn::deliver_by_rule_seen(
+            &n.ctx.supervisor,
+            &target,
+            "NOTICE_MAIL_WAITING",
+            true,
+            || {},
+        );
+        assert!(
+            res2.is_ok() || res2 == Err(crate::spawn::StartupRefusal::Typed),
+            "{res2:?} {seen2:?}"
+        );
+        assert!(
+            n.ctx.sup().terminal(&target).unwrap().inputs() > inputs_after_enter,
+            "notice must type into the box once it is free"
+        );
+    }
+
     /// ADR-0169 decision 4 (t-6003 S3b-3c): once the developer reported the task, the check runs in its checkout. Passing, the run
     /// goes on (the leader told); failing, its tail is kept with the run and goes back to the developer with the work (Amendment F). Each check
     /// is written as sent before it runs.
