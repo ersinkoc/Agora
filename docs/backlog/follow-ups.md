@@ -17,16 +17,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Starting an agent in an existing worktree is described but refused** (t-17846, from reading, 2026-12-30). `AgentStart.worktree_id` in `schema/agora/v1/commands.proto` says a nonempty ID reuses a worktree, but `Cmd::AgentStart` in `crates/agora-node/src/control/execute.rs` refuses it with `agent.start.existing_worktree`. Decide whether to implement reuse or correct the published comment; a schema change needs the maintainer's explicit OK.
 
-- **Machines list navigation still needs a performance fix** (t-16340, 2026-12-29, AERO). The unlanded fast-v4 guard restricts row
-  containment to lists over ten machines, but does not fix the regression. Both sources use landed look `89b1d19159ef`; control
-  `adf39508f2e9` reverses only M7-a, candidate `53ebafbd7d7e` includes the held prototype. Two alternating runs of twenty warm
-  Home → Machines navigations each, installed Chrome 159, production builds: 5 machines / 30 agents p95 control 47.9 / 48.1 ms,
-  candidate 79.0 / 63.6 ms; 50 / 500 p95 control 112.2 / 94.6 ms, candidate 191.8 / 213.7 ms. The CSS guard was observed active.
-  Resource-object replacement commit p95 was control 1.2 / 2.5 ms versus candidate 2.8 / 8.8 ms (5 / 50 machines); two-frame p95
-  31.7 / 33.3 versus 31.4 / 44.8 ms, with no long task or page error in that resource run. Navigation includes frame waits and the
-  round-trip long-task counts include Home; neither endpoint proves the isolated render budget. These are held fixtures, not a
-  live fleet or backend measurement. Both builds and 48 focused tests passed; the existing size budgets remain unchanged. The
-  prototype is held, excluded from Jobs/Updates, and must not be presented as a performance fix. This experiment is stopped.
+- **Opening Machines passes 50 ms with fifty machines** (t-16340, t-18291, 2026-12-31). Twenty warm Home → Machines presses, four runs,
+  Chrome on a Mac, production build, seeded machines drawn as connected: 5 machines / 30 agents p95 26 to 27 ms (inside the budget);
+  50 / 500 p95 62 to 63 ms, and 79 to 80 ms two frames after the press. The largest part is the style and layout of all fifty rows of
+  the main list before the first picture (about 37 of 62 ms), while about six are in sight; without them p95 is 29 to 39 ms. Drawing
+  only the rows in sight, as the agents' list does, is not tried. `content-visibility` on the rows brings 39 ms, but 64 to 66 ms two
+  frames after the press.
 
 - **Show all on a large diff can still pass 100 ms under load** (t-15908, t-16092, 2026-12-28; AERO, 20,000 rows, 12 CPU workers, five runs
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
