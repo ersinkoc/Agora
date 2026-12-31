@@ -956,9 +956,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `net` 169, the Office 81, message types 72, themes 45, the rest about 290), libraries about 395 (three 132, xterm with its parts 128,
   react 69, highlight.js 44), words 184 (English 102, Turkish 82), fonts 123, styles 69, the Office's floor picture 57, icons 31. One thing
   decided on 2026-12-28: the component gallery and the demo's data, about 36 of it, stay, because the browser scripts test the files we ship.
-  On the shelf since 2026-12-29 (t-16954): leaving out the shader texts of three.js that no material uses saves 3,389 bytes. It reads three's
-  source by patterns, so each update of three can stop the build; the patch is 5-t16954a (sha256 3b5413ea51fd, tree b04d6ad24ba9), if the room is needed.
-  Also on the shelf: the message classes as a table saves 34,782 bytes, but the largest paint comes about 20 to 30 ms later and 163 lines read
+  On the shelf since 2026-12-29 (t-16954): the message classes as a table saves 34,782 bytes, but the largest paint comes about 20 to 30 ms later and 163 lines read
   generated code by its shape. The trial is the patch 5-t16954t. Next, if room is needed: a lighter Office floor picture (about 7 KB).
   On the shelf since 2026-12-31 (t-17982): the agent icons' points on a grid of at least 1,200 steps across saves 5,575 bytes, but some edge
   pixels change (more than 8 of 255: 61 of 9,268 at 24 px, 329 of 31,358 at 48 px, all icons together; one more decimal: 8 and 7, saving

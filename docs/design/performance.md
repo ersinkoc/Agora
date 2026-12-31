@@ -2065,6 +2065,9 @@ it reads has changed, and its test compares before and after. Bytes are of the e
 - `highlightWords.ts`: CSS and SCSS share one copy of highlight.js's word lists: 3,742.
 - `shaderText.ts`: three's shader texts without indents and the spaces that part nothing: 1,630. ANGLE hands the driver the same text for
   all 268 shaders of 14 materials, three kinds of shadow, with and without instances, fog and clipping.
+- `shaderSwitches.ts`: three's shader text for materials and features the Office does not use: 10,553 (1,906,701 to 1,896,148, on the tree
+  of round 68). The driver gets the same text for the three materials it does use. `src/office/shaderSwitches.test.ts` reads every file that
+  uses three and names a new material, addon or setting that needs a text the build no longer has.
 
 Two proposed cuts (t-7222) would change what we check. Removing Gallery and Catalog from release builds would make
 the visual checks of `#/gallery` run on a different build. In `net/view.ts`, `holdEarly` bounds the encoded events it
