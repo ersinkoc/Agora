@@ -4,6 +4,10 @@ export const ROWS_PER_CHUNK = 12;
 const NEAR_VIEWPORT = '240px 0px';
 const LIST_CLASS = 'm-0 list-none p-0';
 
+type Heights = ReadonlyMap<number, { rows: number; pixels: number }>;
+/** What lists measured, by a name for each list, kept by their owner so that it outlives them. */
+export type MeasuredLists = Map<string, Heights>;
+
 type Rows<T> = {
   items: readonly T[];
   idOf: (item: T) => string;
@@ -21,13 +25,17 @@ type Rows<T> = {
   windowed: boolean;
   /** Rows side by side (the Tiles view): 1, 2 or 3, so a chunk of twelve ends a line. */
   columns?: number;
+  /** A list inside another windowed list goes with its chunk. Without this it comes back at the estimate and moves everything below it. */
+  measured?: MeasuredLists;
+  measuredAs?: string;
 };
 
-export function ExplorerRows<T>({ items, idOf, renderRow, current, retained, kept = [], keepWith, sizeOf, fullRow, viewport, windowed, columns = 1 }: Rows<T>) {
+export function ExplorerRows<T>({ items, idOf, renderRow, current, retained, kept = [], keepWith, sizeOf, fullRow, viewport, windowed, columns = 1, measured, measuredAs = '' }: Rows<T>) {
   const list = useRef<HTMLUListElement>(null);
   const [near, setNear] = useState<ReadonlySet<number>>(new Set());
   const [focused, setFocused] = useState<string>();
-  const [heights, setHeights] = useState<ReadonlyMap<number, { rows: number; pixels: number }>>(new Map());
+  const [heights, setHeights] = useState<Heights>(() => measured?.get(measuredAs) ?? new Map());
+  useLayoutEffect(() => { measured?.set(measuredAs, heights); }, [measured, measuredAs, heights]);
   const cuts = [0];
   let occupied = 0;
   for (let i = 0; i < items.length; i++) {
@@ -119,12 +127,12 @@ export function ExplorerRows<T>({ items, idOf, renderRow, current, retained, kep
     const span = mounted ? gridRows : 1;
     gridRow += span;
     if (windowed) {
-      const measured = heights.get(chunk);
+      const known = heights.get(chunk);
       const estimate = `calc(${lines} * var(--explorer-row-size))`;
       children.push(<li key={`spacer:${chunk}`} role="presentation" aria-hidden="true" className="pointer-events-none"
         data-explorer-spacer={chunk} data-window-rows={lines} data-window-visible={mounted}
         style={{ gridRow: `${firstGridRow} / span ${span}`, gridColumn: '1 / -1',
-          minBlockSize: mounted ? 0 : measured?.rows === lines ? measured.pixels : estimate }} />);
+          minBlockSize: mounted ? 0 : known?.rows === lines ? known.pixels : estimate }} />);
     }
     if (!mounted) continue;
     for (const [offset, item] of batch.entries()) {
