@@ -120,8 +120,8 @@ agent-account_unavailable = { $kind } was not started with the account chosen fo
        *[other] .
     } Nothing else was used instead.
 agent-blocked = { $reason ->
-        [not_ready] Agent { $agent_id } is still starting and its input box is not showing yet, so the message was not sent. Try again in a moment.
-        [typed] The message was typed into agent { $agent_id } but could not be confirmed in its input box, so it was not sent. It is still there: finish it there.
+        [not_ready] Agent { $agent_id } is still starting or cannot accept input right now. Your message was not sent. Try again in a moment.
+        [typed] We could not confirm whether your message reached agent { $agent_id }. Check the input box and recent messages in the agent’s terminal before sending it again.
         [first_run] Agent { $agent_id } waits for you on its first-run screen, so the message was not sent. Answer that screen in the agent's terminal, then send it again.
         [update] Agent { $agent_id } waits for you on its update screen, so the message was not sent. Choose there whether to update, then send it again.
         [box_not_empty] Agent { $agent_id }'s input box already holds text, so the message was not sent. Finish or clear what is there in the agent's terminal, then send it again.

@@ -13,6 +13,20 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
     answer
 }
 
+/// t-17908: an `AgentPrompt` that says when it has its place on the agent's input line (`queued`), before its answer is known: what comes
+/// behind it on the connection need not wait for that. A prompt notes no spawn record, so there is none to wait for, as [`execute`] does.
+pub(super) fn agent_prompt(
+    ctx: &ControlContext,
+    a: &v1::AgentPrompt,
+    queued: &dyn Fn(),
+) -> Result<v1::CommandOk, Error> {
+    let Some(_running) = ctx.admit() else {
+        return Err(Error::new(ErrorCode::NodeOffline).with("node_id", ctx.node_id.as_str()));
+    };
+    pausing::takes_prompt(ctx, &a.agent_id)?;
+    images::prompt(ctx, a, queued)
+}
+
 /// ADR-0208: a `BoardEdit` with the idempotency key it came with.
 pub(super) fn board_edit(
     ctx: &ControlContext,
@@ -1074,8 +1088,11 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     // paste); an agent that ended before reading it shows as ended, as before. A new terminal's line is empty, so it
                     // is never full here.
                     let prompt = a.prompt.clone();
+                    ctx.sup().prompt_typing_begin(&id);
+                    let typing = PromptTyping(Arc::clone(&ctx.supervisor), id.clone());
                     let _ = control.then(prompt.len(), move |c| {
-                        let _ = crate::task_dispatch::type_prompt(c, &prompt);
+                        // Letters typed meanwhile keep the Enter back: the text stands in the box, for the person at that terminal.
+                        typing.type_in(c, &prompt);
                     });
                 } else if !has_terminal {
                     let _ = submit_to_adapter(ctx, ctx.sup(), &id, &a.prompt, |_| {});
@@ -1213,7 +1230,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         Cmd::AgentAttach(a) => images::upload(ctx, a),
         Cmd::AgentPrompt(a) => {
             pausing::takes_prompt(ctx, &a.agent_id)?;
-            images::prompt(ctx, a)
+            images::prompt(ctx, a, &|| ())
         }
         // ADR-0058: the user's own switch; the supervisor refuses a terminal agent, an adapter without the switch and an id the
         // agent did not offer.
@@ -1802,6 +1819,29 @@ fn read_git_log(
 /// ADR-0147 (verification 3): a person's prompt counted on its agent ([`Supervisor::prompt_typing_begin`]) until this goes: when the
 /// queued write has run (its Enter written), when it panicked, or when it was never queued (the job is dropped with the refusal).
 struct PromptTyping(Arc<Mutex<Supervisor>>, AgentId);
+
+impl PromptTyping {
+    /// Types `text` and its Enter, and has the node look after it until the box let it go (t-17908).
+    fn type_in(
+        self,
+        control: &crate::terminal::InputHandle,
+        text: &str,
+    ) -> crate::supervisor::left_prompt::TypedIn {
+        use crate::supervisor::left_prompt::TypedIn;
+        let Ok((before, after)) = crate::task_dispatch::type_prompt_counted(control, text) else {
+            return TypedIn::Failed;
+        };
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .prompt_typed(&self.1, text, before, after);
+        if after.is_some() {
+            TypedIn::Entered
+        } else {
+            TypedIn::Kept
+        }
+    }
+}
 
 impl Drop for PromptTyping {
     fn drop(&mut self) {

@@ -12,7 +12,10 @@ const END: &[u8] = b"\x1b[201~";
 /// in the box. `busy`: once it was drawn, the program works for 2.5 s and reads nothing. `box`: neither. `slow`: it draws the box
 /// and reads nothing for its first 4 s, as a program that still loads; `slower`: for its first 14 s; `flush`: it throws away the first thing
 /// it is sent; `cut`: only the opening mark of the first paste, as a program may lose it. `wrongstack-60`: `box`, drawn as WrongStack
-/// 1.8.24 draws its input box 60 columns wide. A mode that ends in `-bare` never turns pastes on (DECSET 2004). `RECORD` gets one line for each key
+/// 1.8.24 draws its input box 60 columns wide. `turn-end` (t-17908): each text it is sent begins a turn of 1 s, and for 1 s more it draws its
+/// idle box and reads nothing; an Enter it reads in one go with text is a line break in the box, as a paste has it, and more than
+/// 800 characters show as `[Pasted text #1]`. It records
+/// `submitted TEXT`. A mode that ends in `-bare` never turns pastes on (DECSET 2004). `RECORD` gets one line for each key
 /// (`dialog k t`) and paste (`dialog paste 5`) the dialog took, and for each piece the box took (`box paste h`, `box typed ello`).
 pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mode = args.next().ok_or(io::ErrorKind::InvalidInput)?;
@@ -126,6 +129,19 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
             for c in piece.chars() {
                 if c == '\u{7f}' {
                     text.pop();
+                } else if c == '\r' && mode == "turn-end" {
+                    if piece.len() > 1 {
+                        text.push('\n');
+                        continue;
+                    }
+                    writeln!(record, "submitted {}", text.replace('\n', "|"))?;
+                    text.clear();
+                    let pause = || std::thread::sleep(std::time::Duration::from_secs(1));
+                    write!(out, "\x1b[2J\x1b[HWORKING:\r\nBOOT-FOOTER\r\n> ")?;
+                    out.flush()?;
+                    pause();
+                    draw(&mut out, &mode, &text, false)?;
+                    pause();
                 } else if c == '\r' {
                     write!(out, "\x1b[2J\x1b[HSUBMITTED: {text}\r\n")?;
                     out.flush()?;
@@ -157,6 +173,11 @@ fn draw(out: &mut impl Write, mode: &str, text: &str, dialog: bool) -> io::Resul
     } else if let Some(cols) = wrongstack {
         draw_wrongstack(out, cols, text)?;
     } else {
+        let text = if mode == "turn-end" && text.chars().count() > 800 {
+            "[Pasted text #1]".to_owned()
+        } else {
+            text.replace('\n', "\r\n  ")
+        };
         write!(out, "\x1b[2J\x1b[HBOOT-FOOTER\r\n> {text}")?;
     }
     out.flush()

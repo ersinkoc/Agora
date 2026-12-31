@@ -1377,7 +1377,7 @@ impl Supervisor {
     /// `input_box`; t-3219: or, for a long text, the one placeholder its kind's `[paste_fold]` folds it into,
     /// [`agora_adapters::Manifest::box_holds`]). `None` for an agent without a terminal.
     pub fn screen_check(&self, id: &AgentId, text: &str) -> Option<ScreenCheck> {
-        self.look(id, text, true)
+        self.look(id, text, true).map(|(check, _)| check)
     }
 
     /// How the node begins to type `line` into terminal agent `id`: how many bytes go first, on their own ([`crate::spawn::first_piece`];
@@ -1397,10 +1397,16 @@ impl Supervisor {
     /// [`Self::screen_check`] that takes no placeholder for the text: the box must show exactly `text` (ADR-0153's reviewed input, whose
     /// echo check never accepted a folded text; whether it should is open, t-3219).
     pub(crate) fn screen_check_exact(&self, id: &AgentId, text: &str) -> Option<ScreenCheck> {
-        self.look(id, text, false)
+        self.look(id, text, false).map(|(check, _)| check)
     }
 
-    fn look(&self, id: &AgentId, text: &str, folded: bool) -> Option<ScreenCheck> {
+    /// [`Self::screen_check`], and what the box held at that same read, where it was read.
+    pub(super) fn look(
+        &self,
+        id: &AgentId,
+        text: &str,
+        folded: bool,
+    ) -> Option<(ScreenCheck, Option<String>)> {
         let e = self.agents.get(id)?;
         let term = e.terminal.as_ref()?;
         let kind = self.kinds.get(&e.agent.kind)?;
@@ -1443,7 +1449,7 @@ impl Supervisor {
             _ => (false, false, None),
         };
         let decided = kind.detector.decide(&state);
-        Some(ScreenCheck {
+        let check = ScreenCheck {
             // t-3275: when the box was read whole from the deep read, so was its prompt row, which the state rules read there.
             state: decided
                 .as_ref()
@@ -1469,7 +1475,8 @@ impl Supervisor {
             shown: captured
                 .as_deref()
                 .map_or(0, |got| squash(got).chars().count()),
-        })
+        };
+        Some((check, captured))
     }
 
     /// t-3275: whether the bottom-most box in the deep read of the live bottom holds `text`: `(shows, scrolled, state)`. A `[[typed]]`

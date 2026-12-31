@@ -314,6 +314,11 @@ pub(super) fn handle_request(
             return true;
         }
     }
+    // t-17908: the answer to a prompt typed into a terminal waits up to a few seconds for its box to let the text go.
+    if let Some(Cmd::AgentPrompt(a)) = &req.command {
+        prompt_beside(ctx, writer, &req, a);
+        return true;
+    }
     // Signed actions with their own retry contract always verify at execute, even when the caller supplied a shared cache key.
     // ADR-0154: so do a kind's earlier conversations and a start that picked one, so no cached answer stands in for their signature.
     let before_idempotency = match &req.command {
@@ -542,21 +547,77 @@ pub(super) fn handle_request(
         return true;
     }
 
-    let (resp, keep) = match cmd {
-        Cmd::AgentPrompt(a) if !req.idempotency_key.is_empty() => {
-            message_once(ctx, &req.request_id, &req.idempotency_key, a, || {
-                execute(ctx, cmd)
-            })
-        }
-        _ => (response(&req.request_id, execute(ctx, cmd)), true),
-    };
+    let resp = response(&req.request_id, execute(ctx, cmd));
     // ADR-0196 (B): a take changes nothing and its answer is an offer's full address, which is kept in the offer table alone and for
     // its life alone, so it is never kept for an idempotency key.
-    if keep && !req.idempotency_key.is_empty() && !matches!(cmd, Cmd::OpenUrlTake(_)) {
+    if !req.idempotency_key.is_empty() && !matches!(cmd, Cmd::OpenUrlTake(_)) {
         ctx.remember(&req.idempotency_key, &resp);
     }
     let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
     true
+}
+
+/// Runs a prompt on a thread of its own and comes back when it has its place on the agent's input line, or its answer: the prompts behind it
+/// on this connection keep their order, and nothing there waits for its answer. A key goes straight to the terminal, as it always did.
+fn prompt_beside(
+    ctx: &Arc<ControlContext>,
+    writer: &SharedWriter,
+    req: &v1::CommandRequest,
+    a: &v1::AgentPrompt,
+) {
+    let (queued, placed) = std::sync::mpsc::channel::<()>();
+    let run = {
+        let (ctx, writer, a) = (Arc::clone(ctx), Arc::clone(writer), a.clone());
+        let (request_id, key) = (req.request_id.clone(), req.idempotency_key.clone());
+        move || {
+            let go_on = || {
+                ctx.placed(&key);
+                let _ = queued.send(());
+            };
+            let resp = if key.is_empty() {
+                response(&request_id, super::execute::agent_prompt(&ctx, &a, &go_on))
+            } else {
+                // F1360: a retry waits for the attempt that runs.
+                if ctx.repeat_goes_on(&key) {
+                    let _ = queued.send(());
+                }
+                match ctx.claim(&key) {
+                    Ok(_claim) => {
+                        let (resp, keep) = message_once(&ctx, &request_id, &key, &a, || {
+                            super::execute::agent_prompt(&ctx, &a, &go_on)
+                        });
+                        if keep {
+                            ctx.remember(&key, &resp);
+                        }
+                        resp
+                    }
+                    Err(mut prev) => {
+                        prev.request_id.clone_from(&request_id);
+                        *prev
+                    }
+                }
+            };
+            let _ = send(
+                &writer,
+                STREAM_COMMANDS,
+                KIND_RESPONSE,
+                resp.encode_to_vec(),
+            );
+        }
+    };
+    let spawned = std::thread::Builder::new()
+        .name("agora-prompt".into())
+        .spawn(run);
+    if spawned.is_ok() {
+        // An error: the thread ended, so the prompt is answered.
+        let _ = placed.recv();
+        return;
+    }
+    let resp = response(
+        &req.request_id,
+        Err(Error::new(ErrorCode::Internal).with("incident_id", "agent.prompt.thread")),
+    );
+    let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
 }
 
 /// Runs a message to an agent unless this machine already took it before a restart (t-13602). Then the answer is yes again, or, when it

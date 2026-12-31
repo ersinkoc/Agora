@@ -38,6 +38,7 @@ mod kept;
 use host_launch::{HostLaunch, HostPlan};
 pub use host_launch::{AGENT_BIN_ENV, HOST_ENV, HOST_PROTOCOL_ENV};
 mod launch;
+pub(crate) mod left_prompt;
 mod lifecycle;
 mod moved;
 pub use lifecycle::Ending;
@@ -2433,6 +2434,8 @@ struct Entry {
     wake_turn: crate::wake_turn::WakeTurn,
     /// ADR-0147 (verification 3): a person's prompts queued on its input line and not yet entered: no notice begins meanwhile.
     prompts_typing: u32,
+    /// t-17908: the prompt typed last, while its text may still stand in the input box.
+    left: Option<left_prompt::LeftPrompt>,
 }
 
 impl Entry {

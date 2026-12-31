@@ -77,6 +77,7 @@ impl Env {
             "box",
             "box-bare",
             "box-one",
+            "turn-end",
         ] {
             let launch = serde_json::to_string(&[
                 &fake_agent_bin::path(),
@@ -85,7 +86,16 @@ impl Env {
                 &root.join(format!("{mode}.keys")).to_string_lossy(),
             ])
             .unwrap();
-            let rules = rules("BOOT-FOOTER");
+            let mut rules = rules("BOOT-FOOTER");
+            if mode == "turn-end" {
+                // Its box has more than one line.
+                let lines = "([^\\n]*(?:\\n  \\S[^\\n]*)*)[^\\S\\n]*$";
+                rules = rules.replacen("([^\\n]*?)[^\\S\\n]*$", lines, 1);
+                assert!(rules.contains(lines));
+                rules.push_str(
+                    "[paste_fold]\nover = 800\nplaceholder = '\\[Pasted text #[0-9]+\\]'\n",
+                );
+            }
             std::fs::write(
                 root.join(format!("manifests/{mode}.toml")),
                 format!("kind = \"{mode}\"\ndisplay_name = \"{mode}\"\nversion = \"1\"\nmin_engine = 52\none_write = {}\n{rules}\
@@ -691,4 +701,328 @@ fn measure_a_prompts_time() {
         .collect();
     took.sort_unstable();
     eprintln!("median {} ms, worst {} ms: {took:?}", took[10], took[19]);
+}
+
+/// An agent whose first turn just began, past its startup window.
+fn in_a_turn(name: &str) -> (Env, String) {
+    let env = Env::new(name);
+    let id = env.launch("turn-end");
+    env.wait_screen(&id, "the box", ready_box);
+    assert_eq!(env.prompt(&id, "first"), Ok(()), "{:?}", env.screen(&id));
+    env.wait_screen(&id, "the turn", |s| s.contains("WORKING:"));
+    (env, id)
+}
+
+fn input_of(env: &Env, id: &str) -> agora_node::terminal::InputHandle {
+    let sup = env.node().supervisor.lock().unwrap();
+    let terminal = sup.terminal(&AgentId::new(id)).unwrap();
+    terminal.input_handle().unwrap()
+}
+
+fn submitted(env: &Env) -> Vec<String> {
+    let mut keys = env.keys("turn-end");
+    keys.retain(|k| k.starts_with("submitted"));
+    keys
+}
+
+fn wait_submitted(env: &Env, want: &[&str]) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while submitted(env).len() < want.len() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // And nothing more.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(submitted(env), want, "{:?}", env.keys("turn-end"));
+}
+
+/// t-17908: the program ends its turn and reads nothing for a moment, so it takes a prompt and the Enter behind it for one paste. The
+/// text does not stay in the box: it is entered once the screen is calm, once, and only then said to be sent.
+#[test]
+fn a_prompt_sent_as_a_turn_ends_does_not_stay_in_the_box() {
+    let (env, id) = in_a_turn("turn-end");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    assert_eq!(env.prompt(&id, "second"), Ok(()));
+    assert_eq!(submitted(&env).len(), 2, "said to be sent, and it was");
+    wait_submitted(&env, &["submitted first", "submitted second|"]);
+}
+
+/// What comes behind a prompt on its connection is answered while the prompt still waits for its box.
+#[test]
+fn a_command_behind_a_waiting_prompt_is_answered_at_once() {
+    let (env, id) = in_a_turn("turn-end-beside");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let mut client = env.client();
+    client
+        .writer()
+        .unwrap()
+        .send(Cmd::AgentPrompt(v1::AgentPrompt {
+            attachment_ids: Vec::new(),
+            agent_id: id.clone(),
+            text: "second".into(),
+        }))
+        .unwrap();
+    client
+        .call(Cmd::ProjectList(v1::ProjectList::default()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(submitted(&env), ["submitted first"], "the prompt waits");
+    wait_submitted(&env, &["submitted first", "submitted second|"]);
+}
+
+/// Prompts sent on one connection without waiting for an answer keep their order.
+#[test]
+fn prompts_of_one_connection_keep_their_order() {
+    let env = Env::new("order");
+    let id = env.launch("box");
+    env.wait_screen(&id, "the box", ready_box);
+    assert_eq!(env.prompt(&id, "first"), Ok(()));
+    let client = env.client();
+    let writer = client.writer().unwrap();
+    for text in ["one", "two", "three"] {
+        let prompt = v1::AgentPrompt {
+            attachment_ids: Vec::new(),
+            agent_id: id.clone(),
+            text: text.into(),
+        };
+        writer.send(Cmd::AgentPrompt(prompt)).unwrap();
+    }
+    let end = Instant::now() + Duration::from_secs(10);
+    let typed = || {
+        let keys = env.keys("box");
+        ["one", "two", "three"].map(|t| keys.iter().position(|k| k == &format!("box typed {t}")))
+    };
+    while typed().contains(&None) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let at = typed();
+    assert!(
+        !at.contains(&None) && at.is_sorted(),
+        "{:?}",
+        env.keys("box")
+    );
+}
+
+/// Someone who opens the agent's terminal to see why it sits idle only tells the program that it has the focus: the text still goes.
+#[test]
+fn a_prompt_left_in_the_box_goes_though_the_terminal_got_the_focus() {
+    let (env, id) = in_a_turn("turn-end-focus");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let answer = std::thread::scope(|s| {
+        let asked = s.spawn(|| env.prompt(&id, "second"));
+        env.wait_screen(&id, "the text in the box", |s| s.contains("> second"));
+        let control = input_of(&env, &id);
+        control.write_input(b"\x1b[I").unwrap();
+        control.write_input(b"\x1b[O").unwrap();
+        asked.join().unwrap()
+    });
+    assert_eq!(answer, Ok(()));
+    wait_submitted(&env, &["submitted first", "submitted second|"]);
+}
+
+/// The same for a long text, which the box shows as one placeholder.
+#[test]
+fn a_folded_prompt_sent_as_a_turn_ends_goes_too() {
+    let (env, id) = in_a_turn("turn-end-fold");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let long = "x".repeat(1000);
+    assert_eq!(env.prompt(&id, &long), Ok(()));
+    wait_submitted(&env, &["submitted first", &format!("submitted {long}|")]);
+}
+
+/// How long a prompt past the startup window takes to be answered, short and folded, and ten at once with the wait of another caller for
+/// the supervisor meanwhile: run by hand, alone on a still machine.
+#[test]
+#[ignore = "a measurement"]
+fn measure_a_later_prompts_time() {
+    let folded = "x".repeat(1000);
+    for (name, text) in [("short", "write the tests"), ("folded", folded.as_str())] {
+        let env = Env::new(&format!("later-{name}"));
+        let ids: Vec<String> = (0..10).map(|_| env.launch("turn-end")).collect();
+        let ask = |id: &str, text: &str| {
+            let began = Instant::now();
+            assert_eq!(env.prompt(id, text), Ok(()));
+            began.elapsed().as_millis()
+        };
+        let calm = || std::thread::sleep(Duration::from_millis(2500));
+        for id in &ids {
+            env.wait_screen(id, "the empty box", ready_box);
+            ask(id, "first");
+        }
+        calm();
+        let mut alone: Vec<u128> = ids.iter().map(|id| ask(id, text)).collect();
+        alone.sort_unstable();
+        calm();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let (mut together, waits) = std::thread::scope(|s| {
+            let asked: Vec<_> = ids.iter().map(|id| s.spawn(|| ask(id, text))).collect();
+            let waits = s.spawn(|| {
+                let mut waits = Vec::new();
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    let began = Instant::now();
+                    drop(env.node().supervisor.lock().unwrap());
+                    waits.push(began.elapsed().as_micros());
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                waits.sort_unstable();
+                waits
+            });
+            let took: Vec<u128> = asked.into_iter().map(|a| a.join().unwrap()).collect();
+            done.store(true, std::sync::atomic::Ordering::Release);
+            (took, waits.join().unwrap())
+        });
+        together.sort_unstable();
+        eprintln!(
+            "{name}: alone {alone:?} ms; ten at once {together:?} ms; the lock then: median {} us, 99% {} us, worst {} us",
+            waits[waits.len() / 2],
+            waits[waits.len() * 99 / 100],
+            waits[waits.len() - 1]
+        );
+    }
+}
+
+/// Prompts that ended up one below the other go together, with one Enter.
+#[test]
+fn prompts_one_below_the_other_go_with_one_enter() {
+    let (env, id) = in_a_turn("turn-end-two");
+    std::thread::scope(|s| {
+        for (text, after) in [("second", 0), ("third", 400)] {
+            let (env, id) = (&env, &id);
+            s.spawn(move || {
+                std::thread::sleep(Duration::from_millis(after));
+                env.prompt(id, text)
+            });
+        }
+    });
+    wait_submitted(&env, &["submitted first", "submitted second|third|"]);
+}
+
+/// A person wrote into the box meanwhile: no key from the node, and the sender hears that the text was not sent.
+#[test]
+fn a_prompt_in_a_box_a_person_types_in_gets_no_enter() {
+    let (env, id) = in_a_turn("turn-end-person");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let answer = std::thread::scope(|s| {
+        let asked = s.spawn(|| env.prompt(&id, "second"));
+        env.wait_screen(&id, "the text in the box", |s| s.contains("> second"));
+        input_of(&env, &id).write_input(b"x").unwrap();
+        asked.join().unwrap()
+    });
+    assert!(typed_only(&answer), "{answer:?}");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(submitted(&env), ["submitted first"]);
+}
+
+/// What `ask` gives while a person types letters into the agent's terminal all the time.
+fn with_letters<T>(env: &Env, id: &str, ask: impl FnOnce() -> T) -> T {
+    let hands = input_of(env, id);
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Acquire) {
+                hands.write_input(b"x").unwrap();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let answer = ask();
+        done.store(true, std::sync::atomic::Ordering::Release);
+        answer
+    })
+}
+
+/// A person who types while the node types a prompt: no Enter comes behind their letters, though the program would take one now, and the
+/// sender hears that the text was not sent.
+#[test]
+fn letters_typed_with_a_prompt_are_never_sent_by_the_node() {
+    let (env, id) = in_a_turn("turn-end-letters");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    // Past the moment in which the program reads nothing: a prompt goes at once now.
+    std::thread::sleep(Duration::from_millis(2500));
+    let answer = with_letters(&env, &id, || env.prompt(&id, "second"));
+    assert!(typed_only(&answer), "{answer:?}");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(submitted(&env), ["submitted first"]);
+}
+
+/// The person who typed behind "second" takes `letters` of it back. Its sender hears that it was not sent, and nothing was, also once the
+/// box holds `left`.
+fn taken_back(tag: &str, letters: usize, left: &str) {
+    let (env, id) = in_a_turn(tag);
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    // Past the moment in which the program reads nothing: a prompt goes at once now.
+    std::thread::sleep(Duration::from_millis(2500));
+    let hands = input_of(&env, &id);
+    let end = Instant::now() + Duration::from_secs(10);
+    let answer = std::thread::scope(|s| {
+        let asked = s.spawn(|| env.prompt(&id, "second"));
+        // Letters before the text, with it and behind it, until the moment of its Enter is over.
+        let mut seen = None;
+        while seen.is_none_or(|at: Instant| at.elapsed() < Duration::from_millis(250)) {
+            assert!(Instant::now() < end, "{:?}", env.screen(&id));
+            hands.write_input(b"x").unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            if seen.is_none() && env.screen(&id).contains("second") {
+                seen = Some(Instant::now());
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let screen = env.screen(&id);
+        let behind = screen.split_once("second").unwrap().1;
+        let behind = behind.chars().filter(|c| *c == 'x').count();
+        hands.write_input(&vec![0x7f; behind + letters]).unwrap();
+        asked.join().unwrap()
+    });
+    assert!(typed_only(&answer), "{answer:?} {:?}", env.screen(&id));
+    // The answer does not wait for the program to draw what the person did.
+    env.wait_screen(&id, "the letters taken back", |s| {
+        let line = s.lines().find(|l| l.starts_with('>')).unwrap_or_default();
+        line.trim_start_matches(['>', ' ', 'x']).trim_end() == left
+    });
+    assert_eq!(submitted(&env), ["submitted first"]);
+}
+
+/// The box holds the text no longer, but nothing was sent, and the sender hears so.
+#[test]
+fn a_letter_taken_back_from_a_prompt_does_not_make_it_sent() {
+    taken_back("turn-end-taken-back", 1, "secon");
+}
+
+/// An empty box looks the same after a clearing as after a sending.
+#[test]
+fn a_prompt_cleared_out_of_the_box_was_not_sent() {
+    taken_back("turn-end-cleared", "second".len(), "");
+}
+
+/// The path of an image stands in the box with the text, so the image is the agent's: it is not given back for another prompt.
+#[test]
+fn an_image_of_a_prompt_left_in_the_box_stays_the_agents() {
+    let (env, id) = in_a_turn("turn-end-image");
+    let image = vec![7u8; 16];
+    env.client()
+        .call(Cmd::AgentAttach(v1::AgentAttach {
+            agent_id: id.clone(),
+            attachment_id: image.clone(),
+            mime: "image/gif".into(),
+            index: 0,
+            total: 1,
+            size: 6,
+            data: b"GIF89a".to_vec(),
+        }))
+        .unwrap()
+        .unwrap();
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let ask = || {
+        env.client()
+            .call(Cmd::AgentPrompt(v1::AgentPrompt {
+                attachment_ids: vec![image.clone()],
+                agent_id: id.clone(),
+                text: "look".into(),
+            }))
+            .unwrap()
+            .map(|_| ())
+            .map_err(|e| e.code)
+    };
+    let answer = with_letters(&env, &id, ask);
+    assert_eq!(answer, Err("agent.blocked".into()));
+    assert_eq!(ask(), Err("attach.unknown".into()));
 }

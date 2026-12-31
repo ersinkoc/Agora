@@ -1123,7 +1123,6 @@ fn no_notice_begins_while_a_persons_prompt_waits_on_the_line() {
     let id = env.ready_terminal("tell-three");
     let agent = AgentId::new(id.as_str());
     env.hold_line(&id, Duration::from_secs(2));
-    env.prompt(&id, "person");
     let begin = |n: &Node| {
         let mut s = n.supervisor.lock().unwrap();
         let began = s.notice_begin(&agent);
@@ -1132,10 +1131,15 @@ fn no_notice_begins_while_a_persons_prompt_waits_on_the_line() {
         }
         began
     };
-    assert!(
-        !begin(env.node()),
-        "no notice while the prompt waits on the line"
-    );
+    // Its answer waits for the box to let it go (t-17908), so it is asked beside the look.
+    std::thread::scope(|s| {
+        s.spawn(|| env.prompt(&id, "person"));
+        std::thread::sleep(Duration::from_millis(700));
+        assert!(
+            !begin(env.node()),
+            "no notice while the prompt waits on the line"
+        );
+    });
     env.send(&id, &["hello"]);
     // Once its Enter was written (the box it went into is cleared for the next one at once), a notice may begin again.
     env.wait("a notice may begin again", || begin(env.node()));

@@ -439,6 +439,16 @@ box as the node's own: as long as nothing but a focus report was written to the 
 deletes it first. So `input_box` must also read a box of one character; whether the `[[typed]]` rules know that frame does not matter for
 it.
 
+After startup a prompt is typed as before, text and then Enter 150 ms later. When a person typed in between, no Enter comes: the text stands
+among their letters, theirs to send, and the answer is `agent.blocked`, `reason = typed`. A program that is just ending its turn may read
+both in one go, take them for a paste and make a line break of the Enter (t-17908). So for a kind with `input_box` the node keeps looking at
+the live bottom after that Enter, for at most ten minutes. It presses Enter once more, twice at most, when the box holds exactly what the
+node typed (several prompts one below the other count as one), the screen is idle in two looks 0.5 s apart, one second has passed since the
+last Enter and nobody else wrote to the terminal (what a window's terminal sends by itself, a focus or mouse report or an answer to a query,
+is no writing); it looks once more right before the key. A key or a paste of a person ends this, a question or a running turn gets no key.
+The prompt's answer waits up to 3 s for the box to let the text go, and nothing else on its connection waits with it; a text that still
+stands there then is `agent.blocked`, `reason = typed`.
+
 `[paste_fold]` (t-3219, optional; older engines ignore it) is for a kind whose box folds a long text typed into it at once into one
 placeholder: `over` (1 to 1,000,000) is the longest text the box still shows as it is, counted in UTF-16 code units as a JavaScript
 string's `length`, and `placeholder` is a regex the whole of the box's text (as `input_box` captures it, trimmed) matches when it holds

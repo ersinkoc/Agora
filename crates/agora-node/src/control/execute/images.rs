@@ -150,7 +150,12 @@ pub(super) fn read(ctx: &ControlContext, r: &v1::AgentImageRead) -> Result<v1::C
     })
 }
 
-pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::CommandOk, Error> {
+/// `queued` is called once the prompt has its place on the terminal's input line and only its answer is still to come.
+pub(super) fn prompt(
+    ctx: &ControlContext,
+    a: &v1::AgentPrompt,
+    queued: &dyn Fn(),
+) -> Result<v1::CommandOk, Error> {
     let id = AgentId::new(a.agent_id.clone());
     let mut given = false;
     // ADR-0199 Amendment B: a prompt is words, images, or both (`chat.images_only.v1`); one with neither is never typed or sent.
@@ -158,7 +163,16 @@ pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::Co
         return Err(invalid("text"));
     }
     if a.attachment_ids.is_empty() {
-        return deliver(ctx, &id, &a.text, Vec::new(), Vec::new(), None, &mut given);
+        return deliver(
+            ctx,
+            &id,
+            &a.text,
+            Vec::new(),
+            Vec::new(),
+            None,
+            &mut given,
+            queued,
+        );
     }
     if a.attachment_ids.len() > crate::attachments::PER_MESSAGE {
         return Err(failure(Failure::TooMany(crate::attachments::PER_MESSAGE)));
@@ -196,6 +210,7 @@ pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::Co
         attachments,
         Some(slot.run),
         &mut given,
+        queued,
     );
     if answer.is_err() && !given {
         unstage(ctx, &id, &ids);
@@ -207,6 +222,7 @@ pub(super) fn prompt(ctx: &ControlContext, a: &v1::AgentPrompt) -> Result<v1::Co
     answer
 }
 
+#[allow(clippy::too_many_arguments)] // One caller, and every one is a part of the prompt.
 fn deliver(
     ctx: &ControlContext,
     id: &AgentId,
@@ -215,6 +231,7 @@ fn deliver(
     attachments: Vec<v1::ChatAttachment>,
     run: Option<[u8; 16]>,
     given: &mut bool,
+    queued: &dyn Fn(),
 ) -> Result<v1::CommandOk, Error> {
     let check = |sup: &Supervisor| {
         if run_moved(sup, id, run) {
@@ -308,7 +325,11 @@ fn deliver(
                 person_input(ctx, id)
             })
             .map(|()| ok_empty())
-            .map_err(|r| r.error(id));
+            .map_err(|r| {
+                // The images' paths stand in its box, so the images are the agent's.
+                *given = matches!(r, crate::spawn::StartupRefusal::Typed);
+                r.error(id)
+            });
         }
     }
     let control = sup
@@ -318,18 +339,18 @@ fn deliver(
     // The write happens after the supervisor lock is let go (seen with WrongStack: text and Enter must be two writes), and so
     // does the word to the mesh that a person typed. It runs on the terminal's input line, after any prompt or paste before
     // it: a program that is not reading would otherwise hold this call until it reads (macOS's input queue takes about
-    // 1 KiB). The call answers once it is queued; a program that ends first shows as ended. A line already full (a program
-    // that does not read, sent to again and again) refuses it at once with nothing queued.
+    // 1 KiB). The call waits at most 3 s for the box to let the text go; a program that ends first shows as ended. A line already
+    // full (a program that does not read, sent to again and again) refuses it at once with nothing queued.
     // ADR-0147 (verification 3): counted, under the same lock as the check above, until its Enter was written, so no notice begins
     // and lands after the person's Enter (or in the box with the text).
     sup.prompt_typing_begin(id);
     drop(sup);
-    let text = text.to_owned();
     let typing = PromptTyping(Arc::clone(&ctx.supervisor), id.clone());
-    control
-        .then(text.len(), move |c| {
-            let _end = typing;
-            let _ = crate::task_dispatch::type_prompt(c, &text);
+    let entered = Arc::new(std::sync::OnceLock::new());
+    let (typed, done) = (text.to_owned(), Arc::clone(&entered));
+    let waiting = control
+        .then_cancellable(text.len(), move |c| {
+            let _ = done.set(typing.type_in(c, &typed));
         })
         .map_err(|e| match e {
             crate::terminal::LineError::Full => line_full(),
@@ -338,5 +359,20 @@ fn deliver(
             }
         })?;
     person_input(ctx, id);
-    Ok(ok_empty())
+    queued();
+    // t-17908: "sent" only when the box did not keep the text. The node goes on looking after one that stands there.
+    use crate::spawn::StartupRefusal;
+    use crate::supervisor::left_prompt::{ask_the_box, BoxAnswer};
+    let refusal = match ask_the_box(&ctx.supervisor, id, text, &entered) {
+        BoxAnswer::Went => None,
+        BoxAnswer::Stands => Some(StartupRefusal::Typed),
+        BoxAnswer::Gone => Some(StartupRefusal::Gone),
+        // Still behind an earlier write the program does not read: taken off the line, so it never lands after its sender heard that
+        // it was not sent. One whose write began is on its way into the box.
+        BoxAnswer::Untyped if waiting.cancel() => Some(StartupRefusal::NotReady),
+        BoxAnswer::Untyped => Some(StartupRefusal::Typed),
+    };
+    // Once typed, the images' paths are the agent's, also when the text waits in its box.
+    *given = matches!(refusal, None | Some(StartupRefusal::Typed));
+    refusal.map_or_else(|| Ok(ok_empty()), |r| Err(r.error(id)))
 }

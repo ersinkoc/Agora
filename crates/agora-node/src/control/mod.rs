@@ -242,7 +242,16 @@ struct IdempotencyCache {
     order: VecDeque<String>,
     responses: HashMap<String, v1::CommandResponse>,
     /// Keys whose first attempt is still running (F1360): a retry on another connection waits for its answer instead of repeating it.
-    running: HashSet<String>,
+    running: HashMap<String, Attempt>,
+}
+
+/// A first attempt that runs ([`ControlContext::repeat_goes_on`]).
+#[derive(Default)]
+struct Attempt {
+    /// Its prompt has its place on the agent's input line.
+    placed: bool,
+    /// A repeat waits for its answer off its connection's reader.
+    waited: bool,
 }
 
 /// The right to run the attempt for one idempotency key ([`ControlContext::claim`]); let go when dropped, answered or not.
@@ -743,8 +752,34 @@ impl ControlContext {
             if let Some(prev) = c.responses.get(key) {
                 return Err(Box::new(prev.clone()));
             }
-            if c.running.insert(key.to_string()) {
+            if !c.running.contains_key(key) {
+                c.running.insert(key.to_string(), Attempt::default());
                 return Ok(Claim { ctx: self, key });
+            }
+            c = self.settled.wait(c).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// The attempt with `key` has its place on the agent's input line.
+    fn placed(&self, key: &str) {
+        let mut c = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(run) = c.running.get_mut(key) {
+            run.placed = true;
+        }
+        drop(c);
+        self.settled.notify_all();
+    }
+
+    /// For a repeat of a prompt that runs: whether the commands behind it on its connection may go on before its answer. Only once the
+    /// first attempt has its place, so they stay behind it, and only for one repeat of a key: any other holds its connection, as a
+    /// repeat always did, so a key sent again and again starts no pile of threads. `false` at once when no attempt runs.
+    fn repeat_goes_on(&self, key: &str) -> bool {
+        let mut c = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            match c.running.get_mut(key) {
+                None => return false,
+                Some(run) if run.placed => return !std::mem::replace(&mut run.waited, true),
+                Some(_) => {}
             }
             c = self.settled.wait(c).unwrap_or_else(|e| e.into_inner());
         }

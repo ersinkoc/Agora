@@ -454,6 +454,30 @@ fn send_text(
     Some(queued.map(|()| state))
 }
 
+/// The rest of a text, whose first characters (typed at `sent`) were just seen in the box. A screen that changed at the last look is
+/// waited for again, within the same `settle` time (t-17913): a program may draw a moment's work right behind the first character.
+fn send_rest(
+    control: &crate::terminal::InputHandle,
+    rest: &[u8],
+    look: impl Fn() -> Seen,
+    sent: Instant,
+    settle: Duration,
+) -> Result<Arc<AtomicU8>, StartupRefusal> {
+    loop {
+        let step = std::cell::Cell::new(First::Wait);
+        let shown = || {
+            step.set(first_step(look(), sent.elapsed(), settle));
+            step.get() == First::Rest
+        };
+        match (send_text(control, rest.to_vec(), None, shown), step.get()) {
+            (Some(queued), _) => return queued.map_err(|_| StartupRefusal::Typed),
+            (None, First::Wait) => std::thread::sleep(LOOK_EVERY),
+            (None, First::Drop) => return Err(StartupRefusal::Gone),
+            (None, _) => return Err(StartupRefusal::Typed),
+        }
+    }
+}
+
 /// The first characters of an earlier text of the node are still in the box when its rest was given up (the agent was busy for longer
 /// than [`TYPE_SETTLE`]). They would keep the box from ever being empty, and the agent from every later text. So the next try deletes
 /// them first, one backspace for each: only while nothing else was written to the terminal since ([`InputHandle::own_piece`]) and
@@ -817,10 +841,7 @@ fn deliver_traced(
                 }
             }
             // From here the first characters are in the box, whatever becomes of the rest.
-            let shown = || first_step(look(), Duration::ZERO, TYPE_SETTLE) == First::Rest;
-            written = send_text(&control, line.as_bytes()[first..].to_vec(), None, shown)
-                .and_then(Result::ok)
-                .ok_or(StartupRefusal::Typed)?;
+            written = send_rest(&control, &line.as_bytes()[first..], look, sent, settle)?;
             *rest_state.borrow_mut() = Some(Arc::clone(&written));
         }
         let typed = Instant::now();
@@ -2303,6 +2324,7 @@ impl Spawner {
     /// show in time is given up, as before.
     pub fn tick(&self) {
         self.remote_tick();
+        crate::supervisor::left_prompt::tick(&self.sup);
         let mut type_now: Vec<(AgentId, String)> = Vec::new();
         let mut enter_now: Vec<AgentId> = Vec::new();
         let mut gave_up: Vec<(AgentId, String, AgentId, &'static str)> = Vec::new();
@@ -2916,6 +2938,61 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(state.load(Ordering::Acquire), TEXT_REFUSED);
         assert!(shown().contains("mine") && !shown().contains("HEAD"));
+    }
+
+    /// t-17913: the program's screen turns to working between the look that saw the first character and the last one before the rest
+    /// goes out. The rest waits for the box to be calm again; a dialog there, or a time that ran out, still sends nothing.
+    #[cfg(unix)]
+    #[test]
+    fn the_rest_waits_out_a_screen_that_changed_at_the_last_look() {
+        let config = agora_platform::PtyConfig::new(vec!["cat".into()]);
+        let terminal = crate::terminal::TerminalHandle::start(
+            agora_platform::spawn(&config).unwrap(),
+            crate::terminal::TerminalOptions::default(),
+        )
+        .unwrap();
+        let control = terminal.input_handle().unwrap();
+        let seen = |state, shows| {
+            Seen::Screen(ScreenCheck {
+                state: Some(state),
+                ready: false,
+                shows,
+                scrolled: false,
+                waits: None,
+                ready_after: Duration::ZERO,
+                holds: shows,
+                shown: 1,
+            })
+        };
+        let send = |looks: Vec<Seen>, settle| {
+            let left = std::cell::RefCell::new(looks);
+            let look = || {
+                let more = left.borrow().len() > 1;
+                if more {
+                    left.borrow_mut().remove(0)
+                } else {
+                    left.borrow()[0]
+                }
+            };
+            send_rest(&control, b"REST", look, Instant::now(), settle).map(|_| ())
+        };
+        let (works, holds) = (
+            seen(AgentState::Working, true),
+            seen(AgentState::Idle, true),
+        );
+        assert_eq!(send(vec![works, works, holds], START_SETTLE), Ok(()));
+        assert_eq!(
+            send(vec![works, seen(AgentState::Blocked, false)], START_SETTLE),
+            Err(StartupRefusal::Typed)
+        );
+        assert_eq!(
+            send(vec![works], Duration::from_millis(150)),
+            Err(StartupRefusal::Typed)
+        );
+        assert_eq!(
+            send(vec![works, Seen::Gone], START_SETTLE),
+            Err(StartupRefusal::Gone)
+        );
     }
 
     /// ADR-0047 decision 1: a helper is never less confined than its asker, whether its kind or its folder's project has the laxer

@@ -1032,6 +1032,20 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
   check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
   or could not finish …") and the leader is told, but neither says that updating the machine is the way on.
+- **A question drawn right after the node's last look can get its repeated Enter** (t-17908, agent-335, by reading). The node enters a prompt
+  again only after one read of the screen shows it alone in the box and the agent idle, with the terminal's writer held. That keeps a
+  person's keys out, not the program: what it draws between the read and the key is not seen (`tick` in
+  `crates/agora-node/src/supervisor/left_prompt.rs`). It can only be closed by a program that says itself what it takes.
+- **A prompt is typed behind words a person left in the agent's box, and both are sent as one** (t-17908, by reading). Who sends: a person
+  from the message box of a window or the terminal client, once the agent is past its startup window (`deliver` in
+  `crates/agora-node/src/control/execute/images.rs`). What the box holds: what that person, or another one in another window, typed into
+  the terminal and did not send. The node types the message behind it and presses Enter. The startup path refuses there with
+  `box_not_empty`. The sender should hear the same: nothing was typed, the box holds words, finish or clear them there and send again; and
+  the message box keeps the text. Open: a kind whose box the node cannot read stays as it is, and a prompt of the node's own that still
+  stands there (`left_prompt.rs`) is no person's text and must not refuse the next one.
+- **Shift-F3 pressed while the node types a prompt does not keep its Enter back** (t-17908, agent-335). In a terminal that key and the
+  answer to "where is the cursor" have the same bytes (`ESC [ 1 ; 2 R`), and the node takes them for the answer. No letter of the person's is
+  sent by it. Telling them apart needs the window to say which it was.
 - **The lists that hide the attention banner look unused** (t-17923, read in the code, 2026-12-30). The Office's "Needs you" list and the
   side panel tell `net/needsPanel.ts` what they show, and `AttentionLayer` hides the banner while they show all it counts. Both are drawn
   only in the window's layout, where the banner is never drawn, or on a phone, which has none. Check that by eye, then take out the module,

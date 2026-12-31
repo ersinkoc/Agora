@@ -2096,6 +2096,7 @@ impl Supervisor {
                 notice_typing: false,
                 wake_turn: Default::default(),
                 prompts_typing: 0,
+                left: None,
                 native_since: None,
                 unspoken: None,
                 fresh_next: false,

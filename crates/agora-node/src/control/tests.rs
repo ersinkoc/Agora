@@ -152,6 +152,48 @@ mod idempotency_tests {
         assert_eq!(a, b, "both attempts get the one answer");
     }
 
+    /// t-17908: the commands behind a repeated prompt go on once the first attempt has its place, and for one repeat of a key only: any
+    /// other holds its connection until the answer, so a key sent again and again starts no pile of threads.
+    #[test]
+    fn only_one_repeat_of_a_prompt_waits_beside_its_connection() {
+        let ctx = Arc::new(ControlContext::new(
+            Arc::new(Mutex::new(Supervisor::new(
+                crate::supervisor::SupervisorConfig {
+                    node: agora_core::NodeId::new("n"),
+                    restart: crate::supervisor::RestartPolicy::default(),
+                    terminal: crate::terminal::TerminalOptions::default(),
+                    limits: crate::supervisor::NodeLimits::default(),
+                },
+            ))),
+            Vec::new(),
+            PathBuf::new(),
+            "n".into(),
+            None,
+            None,
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        ));
+        assert!(!ctx.repeat_goes_on("k"), "no attempt runs");
+        let Ok(claim) = ctx.claim("k") else {
+            panic!("the key is new");
+        };
+        let (went, goes) = std::sync::mpsc::channel();
+        let first = {
+            let ctx = Arc::clone(&ctx);
+            std::thread::spawn(move || went.send(ctx.repeat_goes_on("k")).unwrap())
+        };
+        assert!(
+            goes.recv_timeout(Duration::from_millis(200)).is_err(),
+            "the first attempt has no place yet"
+        );
+        ctx.placed("k");
+        assert!(goes.recv_timeout(Duration::from_secs(20)).unwrap());
+        first.join().unwrap();
+        assert!(!ctx.repeat_goes_on("k"), "one waits already");
+        drop(claim);
+        assert!(!ctx.repeat_goes_on("k"), "it ended");
+    }
+
     /// t-14105: reading a folder's changes, and the `git.status` a view that stays open sends, keep the Git watch at its short interval.
     #[test]
     fn a_question_for_a_folders_changes_is_noted_for_the_git_watch() {
@@ -2778,9 +2820,11 @@ mod prompt_line_tests {
 
     /// The follow-up "Long prompts written on a shared thread" (review of 94d663035): a start's prompt and a person's prompt for a
     /// terminal agent were written on the window's call, which waited until the program read them. Now both go on the terminal's input
-    /// line: into a program that never reads, the start call and a prompt call each answer at once, and the node still answers. The
-    /// line is bounded (agora-ac's review of 06f588351): once it holds 256 KiB not yet taken, the next prompt is refused at once
-    /// (`agent.queue_full`), with nothing queued.
+    /// line: into a program that never reads, the start call answers at once and a prompt call within its few seconds, and the node still
+    /// answers. The line is bounded (agora-ac's review of 06f588351): a prompt that would take it past 256 KiB not yet taken is refused at
+    /// once (`agent.queue_full`), with nothing queued. One that fits waits its turn; not typed by then, it is taken off the line and its
+    /// sender hears so (t-17908). Windows' console host takes input that the program does not read, so a write there ends by itself:
+    /// only that no call waits is asked there, and that a refusal is one of these.
     #[test]
     fn a_prompt_into_a_program_that_does_not_read_never_holds_the_start_or_the_prompt_call() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
@@ -2863,10 +2907,26 @@ mod prompt_line_tests {
             assert!(took < Duration::from_secs(5), "a prompt took {took:?}");
             answer.unwrap()
         };
-        // 200 KB held by the start, 40 KB more fit; 40 KB after that would pass 256 KiB.
-        assert!(prompt(lines(400)).is_ok());
-        let full = prompt(lines(400)).unwrap_err();
-        assert_eq!(full.code, "agent.queue_full", "{full:?}");
+        // 200 KB held by the start, 40 KB more fit, and are given back with the refusal: twice 40 KB would pass 256 KiB.
+        for _ in 0..2 {
+            let waits = match prompt(lines(400)) {
+                Ok(_) if cfg!(windows) => continue,
+                answer => answer.unwrap_err(),
+            };
+            assert_eq!(waits.code, "agent.blocked", "{waits:?}");
+            let reason = format!("{:?}", waits.params.get("reason"));
+            assert!(
+                reason.contains("not_ready") || cfg!(windows) && reason.contains("typed"),
+                "{waits:?}"
+            );
+        }
+        match prompt(lines(700)) {
+            Ok(_) if cfg!(windows) => {}
+            answer => {
+                let full = answer.unwrap_err();
+                assert_eq!(full.code, "agent.queue_full", "{full:?}");
+            }
+        }
         // The node is not held either: it lists its agents at once.
         let Ok((took, listed)) = call(Cmd::AgentList(v1::AgentList::default())) else {
             stop_all();
@@ -2874,6 +2934,17 @@ mod prompt_line_tests {
         };
         assert!(matches!(listed, Ok(Ok(_))), "{listed:?}");
         assert!(took < Duration::from_secs(5), "the list took {took:?}");
+        // An agent that ends while a prompt waits its turn is said to be gone, not to have got it.
+        let gone = std::thread::scope(|s| {
+            let asked = s.spawn(|| prompt(lines(400)));
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = ctx.sup().stop(&AgentId::new(&id));
+            asked.join().unwrap()
+        });
+        match gone {
+            Ok(_) if cfg!(windows) => {}
+            gone => assert_eq!(gone.unwrap_err().code, "agent.not_found"),
+        }
         stop_all();
         drop(server);
         let _ = std::fs::remove_dir_all(&dir);

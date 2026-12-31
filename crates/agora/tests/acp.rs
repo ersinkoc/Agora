@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use agora_node::control::{Client, KIND_CHAT_ENTRY, KIND_CHAT_SNAPSHOT};
+use agora_node::control::{Client, KIND_CHAT_ENTRY, KIND_CHAT_SNAPSHOT, KIND_RESPONSE};
 use agora_protocol::v1::{self, command_request::Command as Cmd};
 use prost::Message;
 
@@ -1962,6 +1962,10 @@ fn a_paste_into_a_program_that_does_not_read_never_holds_the_dispatch_call() {
 /// behind the blocked write gives its task back. A 200 KB prompt in lines blocks the line (past every system's input buffer, and in
 /// lines so a terminal in line mode keeps them); the dispatch is pasted after it; the program ends after 4 s. Where the system lists a
 /// process's threads, the line's thread is shown to end too (the task alone could be given back by the agent's end).
+///
+/// The dispatch goes right behind the prompt on the same connection, before the prompt is answered (t-17908): Windows' console host takes
+/// input that the program does not read, so there the write ends by itself after a while. A dispatch typed after that would be the
+/// agent's: a program that crashes starts again as the same agent and keeps its tasks.
 #[test]
 fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
     let Some((home, node)) = node_with_acp("dies-blocked") else {
@@ -2001,51 +2005,106 @@ fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
         other => panic!("{other:?}"),
     };
     let dying = started_terminal(&home, "term-dies", "");
-    // The line blocks on this write: the program never reads.
-    let prompted = c
-        .call(Cmd::AgentPrompt(v1::AgentPrompt {
-            attachment_ids: Vec::new(),
-            agent_id: dying.clone(),
-            text: format!("{}\n", "x".repeat(99)).repeat(2000),
-        }))
-        .unwrap();
-    assert!(prompted.is_ok(), "{prompted:?}");
-    let end = Instant::now() + Duration::from_secs(30);
-    let answer = loop {
-        let r = c
-            .call(Cmd::TaskDispatch(v1::TaskDispatch {
-                leader_transfer: None,
-                flow_give: None,
-                leader_give: None,
-                replace_claim_revision: 0,
-                local_board_node_id: String::new(),
-                project_id: project.clone(),
-                task_id: task.clone(),
-                agent_id: dying.clone(),
-                by_user: String::new(),
-                dispatch_ref: Vec::new(),
-            }))
-            .unwrap();
-        match r {
-            // Retried while the program's first frame (which turns bracketed paste on) is still on its way.
-            Err(e) if e.code == "protocol.capability_missing" && Instant::now() < end => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            r => break r,
-        }
-    };
-    assert!(answer.is_ok(), "{answer:?}");
-    assert_eq!(
-        task_state(&home, &author, &task),
-        ("claimed".to_string(), Some(dying.clone()))
-    );
-    // t-16184: end the program directly (not AgentStop), so the blocked write ends with it and the paste behind it fails.
-    let proc_id = agora_node::ledger::read_entries(&home.join("data"))
+    let mut screen = Client::connect(&home.join("node.sock")).unwrap();
+    screen
+        .call_on(
+            64,
+            Cmd::TerminalSubscribe(v1::TerminalSubscribe {
+                terminal_id: agora_node::control::terminal_id_of(&agora_core::AgentId::new(&dying)),
+                ..Default::default()
+            }),
+        )
         .unwrap()
-        .into_iter()
-        .find(|e| e.agent_id == dying)
-        .and_then(|e| e.process())
-        .expect("dying agent's process in ledger");
+        .unwrap();
+    // Its first frame turns bracketed paste on, which a dispatch needs.
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut shown = Vec::new();
+    while !shown.windows(5).any(|w| w == b"ready") {
+        assert!(Instant::now() < end, "the program never drew its screen");
+        if let Some(f) = screen.read_frame(Some(Duration::from_millis(200))).unwrap() {
+            shown.extend(f.payload);
+        }
+    }
+    drop(screen);
+    let proc_id = loop {
+        let entries = agora_node::ledger::read_entries(&home.join("data")).unwrap();
+        let of = entries.into_iter().find(|e| e.agent_id == dying);
+        if let Some(p) = of.and_then(|e| e.process()) {
+            break p;
+        }
+        assert!(
+            Instant::now() < end,
+            "no process of the agent in the ledger"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // The line blocks on this write: the program never reads. The dispatch is sent behind it, and the answers are read as they come.
+    let both = c.writer().unwrap();
+    both.send(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
+        agent_id: dying.clone(),
+        text: format!("{}\n", "x".repeat(99)).repeat(2000),
+    }))
+    .unwrap();
+    both.send(Cmd::TaskDispatch(v1::TaskDispatch {
+        leader_transfer: None,
+        flow_give: None,
+        leader_give: None,
+        replace_claim_revision: 0,
+        local_board_node_id: String::new(),
+        project_id: project.clone(),
+        task_id: task.clone(),
+        agent_id: dying.clone(),
+        by_user: String::new(),
+        dispatch_ref: Vec::new(),
+    }))
+    .unwrap();
+    // The writer numbers its requests one after the other: the lower one is the prompt's.
+    let mut answers = std::collections::BTreeMap::new();
+    let mut read = |until: usize| {
+        let end = Instant::now() + Duration::from_secs(30);
+        while answers.len() < until {
+            assert!(Instant::now() < end, "not answered: {answers:?}");
+            let frame = c.read_frame(Some(Duration::from_millis(200))).unwrap();
+            if let Some(f) = frame.filter(|f| {
+                (f.stream_id, f.kind) == (agora_protocol::frame::STREAM_COMMANDS, KIND_RESPONSE)
+            }) {
+                let r = v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+                answers.insert(r.request_id.parse::<u64>().unwrap(), r.result);
+            }
+        }
+        answers.clone()
+    };
+    use v1::command_response::Result::{Err as Refused, Ok as Taken};
+    let mut first = read(1);
+    // On Windows the console host may have taken the whole prompt already: said below, since the dispatch is then no longer behind it.
+    let prompt_was_first = first.len() == 1 && first.contains_key(&1_000_000);
+    if prompt_was_first {
+        first = read(2);
+    }
+    let dispatched = first.get(&1_000_001).cloned().flatten();
+    assert!(matches!(dispatched, Some(Taken(_))), "{first:?}");
+    if !cfg!(windows) {
+        assert!(
+            !prompt_was_first,
+            "the dispatch waited for the prompt's answer"
+        );
+        // The prompt's sender hears that the text is not taken (t-17908): the write has begun, so it can not be taken back either.
+        match read(2).remove(&1_000_000).flatten() {
+            Some(Refused(e)) => {
+                assert_eq!(e.code, "agent.blocked", "{e:?}");
+                let reason = format!("{:?}", e.params.get("reason"));
+                assert!(reason.contains("\"typed\""), "{e:?}");
+            }
+            other => panic!("a program that never reads took the prompt: {other:?}"),
+        }
+        assert_eq!(
+            task_state(&home, &author, &task),
+            ("claimed".to_string(), Some(dying.clone()))
+        );
+    }
+    // t-16184: end the program directly (not AgentStop), so the blocked write ends with it and the paste behind it fails. On Windows at
+    // once, while the console host still takes the prompt.
     assert!(
         agora_platform::kill_process_if_same(&proc_id).unwrap(),
         "ended dying agent's process"
@@ -2059,7 +2118,7 @@ fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
         }
         assert!(
             Instant::now() < end,
-            "the task was never given back (the line is still blocked?): {state}"
+            "the task was never given back (the line is still blocked?): {state}; prompt answered before the dispatch: {prompt_was_first}"
         );
         std::thread::sleep(Duration::from_millis(200));
     }

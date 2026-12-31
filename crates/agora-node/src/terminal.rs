@@ -734,6 +734,8 @@ pub struct InputHandle {
 pub struct InputLine {
     state: Mutex<LineState>,
     writer: Mutex<u64>,
+    /// The last write that was typed ([`Wrote::Typed`]). Changed only with the writer held.
+    typed: std::sync::atomic::AtomicU64,
     /// The first characters of a text the node typed on their own, and the write they were ([`InputHandle::keep_piece`]).
     piece: Mutex<Option<(u64, String)>>,
 }
@@ -756,16 +758,18 @@ impl InputLine {
     // Hold the writer for one actual PTY write. Reads of the composer and delays between writes leave it free for keys.
     #[cfg(test)]
     fn write<R>(&self, action: impl FnOnce() -> R) -> R {
-        self.write_as(false, action)
+        self.write_as(Wrote::Typed, action)
     }
 
-    /// `aside`: the program is told something that is no input to its box (a focus report), so a kept piece is still the last thing
-    /// typed. It counts as a write all the same.
-    fn write_as<R>(&self, aside: bool, action: impl FnOnce() -> R) -> R {
+    /// Every write counts; what `wrote` says decides whether it was typed and whether a kept piece is still the last thing typed.
+    fn write_as<R>(&self, wrote: Wrote, action: impl FnOnce() -> R) -> R {
         let mut generation = self.write_generation();
         let before = *generation;
         *generation = generation.wrapping_add(1);
-        if aside {
+        if wrote == Wrote::Typed {
+            self.typed.store(*generation, Ordering::Relaxed);
+        }
+        if wrote == Wrote::Focus {
             if let Some((at, _)) = self.piece().as_mut().filter(|(at, _)| *at == before) {
                 *at = *generation;
             }
@@ -785,13 +789,59 @@ impl InputLine {
         ready: impl FnOnce() -> bool,
         action: impl FnOnce() -> R,
     ) -> Option<(u64, R)> {
-        let mut generation = self.try_writer()?;
+        let generation = self.try_writer()?;
         if *generation != expected || !ready() {
             return None;
         }
-        // A write that fails may have changed what the terminal received, so count attempts before writing.
+        Some(self.write_next(generation, action))
+    }
+
+    /// [`Self::write_if_unchanged`] for a caller that minds only what was typed: `expected` is the last write that was.
+    fn write_if_untyped<R>(
+        &self,
+        expected: u64,
+        ready: impl FnOnce() -> bool,
+        action: impl FnOnce() -> R,
+    ) -> Option<(u64, R)> {
+        let generation = self.try_writer()?;
+        if self.typed.load(Ordering::Relaxed) != expected || !ready() {
+            return None;
+        }
+        Some(self.write_next(generation, action))
+    }
+
+    /// A write that fails may have changed what the terminal received, so the attempt is counted before it.
+    fn write_next<R>(
+        &self,
+        mut generation: MutexGuard<'_, u64>,
+        action: impl FnOnce() -> R,
+    ) -> (u64, R) {
         *generation = generation.wrapping_add(1);
-        Some((*generation, action()))
+        self.typed.store(*generation, Ordering::Relaxed);
+        (*generation, action())
+    }
+}
+
+/// What a write to a program was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wrote {
+    /// Typed or pasted, by a person or the node.
+    Typed,
+    /// What a window's terminal sends by itself: a mouse report, an answer to the program's query.
+    Report,
+    /// A focus report alone: it moves nothing in the program's box, so a kept piece is still the last thing typed.
+    Focus,
+}
+
+impl Wrote {
+    fn of(bytes: &[u8]) -> Self {
+        if matches!(bytes, b"\x1b[I" | b"\x1b[O") {
+            Self::Focus
+        } else if crate::hook_ask::typed_by_person(bytes) {
+            Self::Typed
+        } else {
+            Self::Report
+        }
     }
 }
 
@@ -961,8 +1011,26 @@ impl InputHandle {
 
     /// Send input to the process (see [`PtyControl::write_input`]), counted once it was written.
     pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
-        let aside = matches!(bytes, b"\x1b[I" | b"\x1b[O");
-        self.line.write_as(aside, || self.write_counted(bytes))
+        self.line
+            .write_as(Wrote::of(bytes), || self.write_counted(bytes))
+    }
+
+    /// Types `bytes` for the node: the last write that was typed before it, and its own ([`Self::try_typed_generation`]).
+    pub(crate) fn write_typed(&self, bytes: &[u8]) -> io::Result<(u64, u64)> {
+        let writer = self.line.write_generation();
+        let before = self.line.typed.load(Ordering::Relaxed);
+        let (after, wrote) = self.line.write_next(writer, || self.write_counted(bytes));
+        wrote.map(|()| (before, after))
+    }
+
+    /// Types `bytes` when nobody typed since the write `typed`, waiting its turn behind a write under way. `None`: somebody did.
+    pub(crate) fn write_behind(&self, typed: u64, bytes: &[u8]) -> io::Result<Option<u64>> {
+        let writer = self.line.write_generation();
+        if self.line.typed.load(Ordering::Relaxed) != typed {
+            return Ok(None);
+        }
+        let (after, wrote) = self.line.write_next(writer, || self.write_counted(bytes));
+        wrote.map(|()| Some(after))
     }
 
     /// Remembers `piece`, written by the node as write `generation`: the beginning of a text whose rest may never follow. Any later
@@ -987,6 +1055,29 @@ impl InputHandle {
     /// Marks the last write attempt before a look at the live composer, if the writer is available.
     pub(crate) fn try_write_generation(&self) -> Option<u64> {
         Some(*self.line.try_writer()?)
+    }
+
+    /// The last write that was typed, if the writer is available: what [`Self::write_if_untyped`] takes.
+    pub(crate) fn try_typed_generation(&self) -> Option<u64> {
+        let _writer = self.line.try_writer()?;
+        Some(self.line.typed.load(Ordering::Relaxed))
+    }
+
+    /// [`Self::write_if_unchanged`], where a report of the window's terminal since `typed` is no change. `ready` runs with the writer
+    /// held, so it must not wait for a lock: a person's key would wait with it.
+    pub(crate) fn write_if_untyped(
+        &self,
+        typed: u64,
+        bytes: &[u8],
+        ready: impl FnOnce() -> bool,
+    ) -> io::Result<Option<u64>> {
+        match self
+            .line
+            .write_if_untyped(typed, ready, || self.write_counted(bytes))
+        {
+            Some((next, result)) => result.map(|()| Some(next)),
+            None => Ok(None),
+        }
     }
 
     /// Try to send without waiting behind another writer. Run the final readiness check after acquiring the writer and
@@ -1930,6 +2021,30 @@ mod tests {
             let elapsed = Duration::from_millis(12_000 + ms);
             assert_eq!(elapsed + next_idle_check(elapsed), Duration::from_secs(13));
         }
+    }
+
+    /// t-17908: what a window's terminal sends by itself is no typing; a key, a paste or a lone Escape is. Only a focus report leaves a
+    /// kept piece the last thing typed.
+    #[test]
+    fn a_report_of_the_windows_terminal_is_no_typing() {
+        for (bytes, wrote) in [
+            (&b"x"[..], Wrote::Typed),
+            (b"\x1b", Wrote::Typed),
+            (b"\x1b[200~hi\x1b[201~", Wrote::Typed),
+            (b"\x1b[Ix", Wrote::Typed),
+            (b"\x1b[I", Wrote::Focus),
+            (b"\x1b[<35;10;4M", Wrote::Report),
+            (b"\x1b[12;40R", Wrote::Report),
+        ] {
+            assert_eq!(Wrote::of(bytes), wrote, "{bytes:?}");
+        }
+        let line = InputLine::default();
+        line.write_as(Wrote::Typed, || {});
+        let typed = line.typed.load(Ordering::Relaxed);
+        line.write_as(Wrote::Report, || {});
+        line.write_as(Wrote::Focus, || {});
+        assert!(line.write_if_untyped(typed, || true, || {}).is_some());
+        assert!(line.write_if_untyped(typed, || true, || {}).is_none());
     }
 
     #[test]
