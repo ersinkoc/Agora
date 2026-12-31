@@ -1833,6 +1833,9 @@ export function App() {
   useEffect(() => {
     const own = ownAddress(hash);
     if (!shellDrawn || !address || own) return;
+    // The window can change its width before it hears of an address just set (a link opened as a phone turns). The place read before is not
+    // written over it: the new address opens when its hashchange comes, right after.
+    if (window.location.hash !== urlHash) return;
     let { place, item } = address;
     if (place === 'settings') {
       if (item === 'updates') {
@@ -1857,7 +1860,7 @@ export function App() {
     }
     writeAddress(addressOfPlace(place, item), true);
     requestPlace(place, item);
-  }, [address, hash, shellDrawn]);
+  }, [address, hash, shellDrawn, urlHash]);
   // S3: in the window `#/machines…` is the Machines place's address; the Machines page is the phone's.
   const machinesPage = isMachinesHash(hash) && !shellDrawn && !phoneOffice;
   const showsHome = current === undefined && hash !== '#/gallery' && !settingsDemo && !settingsPage && !machinesPage && !phoneDetails && !phonePreview && !phoneOffice;

@@ -9,6 +9,7 @@ import { CONTROL_KIND, encodeFrame, EVENT_KIND, STREAM_CONTROL, STREAM_EVENTS } 
 import { requestPlace, takePlaceRequest } from './layout/requests';
 import { forgetLoaded } from './layout/store';
 import { ownAddress } from './shell/nav';
+import { PHONE_QUERY } from './phone/nav';
 import { setLanguage } from './i18n';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -77,6 +78,23 @@ describe('Machines external addresses at the whole-window boundary', () => {
     });
     await vi.waitFor(() => expect(host.querySelector(selector)).not.toBeNull(), { timeout: 5000 });
     expect(location.hash).toBe(hash);
+  });
+
+  // t-18101: a link opened in the moment the window becomes wide. The window draws its wide layout before the hashchange tells it of the
+  // link, so it must not write the page it was on over the address that is there by then.
+  it.each(['#/machines/node-1', '#/projects/p-shop'])('keeps a link opened as the phone widens from %s', async from => {
+    let narrow = true;
+    const heard = new Set<() => void>();
+    vi.stubGlobal('matchMedia', (query: string) => ({ media: query, get matches() { return narrow && query === PHONE_QUERY; },
+      addEventListener: (_: string, cb: () => void) => heard.add(cb), removeEventListener: (_: string, cb: () => void) => heard.delete(cb) }));
+    await act(async () => { heard.forEach(cb => cb()); root.render(<App key="phone" />); });
+    await act(async () => { history.replaceState(null, '', from); window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    expect(host.querySelector('main[data-place]')).toBeNull();
+    const link = '#/agent/node-1%2Fagent-7';
+    await act(async () => { history.replaceState(null, '', link); narrow = false; heard.forEach(cb => cb()); });
+    expect(location.hash).toBe(link);
+    await act(async () => { window.dispatchEvent(new HashChangeEvent('hashchange')); });
+    expect(location.hash).toBe(link);
   });
 
   it('leaves an unrecognised query address alone instead of turning it into a machine or a fleet page', async () => {
