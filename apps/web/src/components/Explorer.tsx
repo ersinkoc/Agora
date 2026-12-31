@@ -15,7 +15,7 @@ import { forgetWords } from '../net/forget';
 import type { Refusal } from '../net/errorText';
 import { resumeReasonKey } from '../net/directory';
 import { interruptedNow, agentKind, endedWithError, machineKey, sharesName, type AgentTileModel, type ResumeAction } from '../model';
-import { familyGroups, familyOrder, projectFamilies, type HelperRow } from '../net/helperFamilies';
+import { familyOrder, type HelperRow } from '../net/helperFamilies';
 import { AgentFamilies } from './AgentFamilies';
 import { useAgentListFocus } from './useAgentListFocus';
 import { kindWords, visible, type MachineModel } from '../net/view';
@@ -323,9 +323,6 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       folders.set(key, [...(folders.get(key) ?? []), a]);
       groups.set(machineKey(a), folders);
     }
-    const folders = [...groups].flatMap(([machine, rows]) => [...rows].map(([key, agents]) => ({ machine, key, agents })));
-    for (const rows of groups.values()) rows.clear();
-    for (const folder of familyGroups(folders, 'machine')) if (folder.agents.length) groups.get(folder.machine)!.set(folder.key, folder.agents);
     return groups;
   }, [fleet, machines, filter]);
   // Closed agents wait in their own section until the owner clears them.
@@ -350,7 +347,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     if (by === 'machine' || by === 'project') return [];
     const q = searchFold(filter.trim());
     const live = fleet.filter((a) => (!a.closed || interruptedNow(a)) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => searchFold(x).includes(q)) || matchesAgentNumber(a.id, q)));
-    return familyGroups(groupFleet(sortByUrgency(live), [], by), by).filter(g => g.agents.length > 0);
+    return groupFleet(sortByUrgency(live), [], by).filter(g => g.agents.length > 0);
   }, [fleet, filter, by]);
   // docs/ux/sidebar-projects.md (ADR-0157): grouped by project, the list is the person's projects (added, pinned) and every project an
   // agent runs in; a project they removed shows no row and its agents are listed under Other agents.
@@ -359,7 +356,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const pickable = useMemo(() => projects.filter(([id]) => id === project || !isProjectRemoved(kept, id)), [projects, project, kept]);
   const rows = useMemo(() => {
     if (by !== 'project') return undefined;
-    return projectFamilies(sidebarProjects(fleet.filter((a) => !a.closed || !!a.interrupted), kept, filter, fixedOrder));
+    return sidebarProjects(fleet.filter((a) => !a.closed || !!a.interrupted), kept, filter, fixedOrder);
   }, [fleet, kept, filter, by, fixedOrder]);
   const adding = useProjectAdding();
   // docs/ux/sidebar-projects.md: + and the menu's start entries on a project row, where this window may start agents.

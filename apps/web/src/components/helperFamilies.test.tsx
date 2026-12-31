@@ -46,10 +46,11 @@ const draw = (by: GroupBy, view: ListView, fleet = [helper, other, grandchild, s
 };
 const row = (id: string) => host.querySelector<HTMLElement>(`[data-agent-row="${id}"]`);
 const ids = () => [...host.querySelectorAll<HTMLElement>('[data-agent-row]')].map(e => e.dataset.agentRow);
+const sameGroup = (by: GroupBy, fleet: AgentTileModel[]) => fleet.map(a => by === 'state' ? { ...a, state: 'working' as const } : by === 'kind' ? { ...a, kind: 'claude' } : a);
 
 describe.each(groups)('a helper family grouped by %s', by => {
   it.each(views)('keeps starter, helper and grandchild together and indented in %s', view => {
-    draw(by, view);
+    draw(by, view, sameGroup(by, [helper, other, grandchild, starter]));
     if (view === 'tiles') expect(Number(host.querySelector('[data-columns]')?.getAttribute('data-columns'))).toBeGreaterThan(1);
     const order = ids(), at = order.indexOf(starter.id);
     expect(order.slice(at, at + 3)).toEqual([starter.id, helper.id, grandchild.id]);
@@ -79,11 +80,14 @@ it('joins a helper across machines by project but leaves it on its own machine b
   expect(row(away.id)?.closest('li')?.textContent).toContain('started by Z Starter');
 });
 
-it('joins a helper to its starter across folder groups on the same machine', () => {
+it('keeps a helper in its own folder on the same machine and names its starter', () => {
   const elsewhere = { ...helper, project: undefined, projectId: undefined, workspace: '/other/folder' };
   draw('machine', 'card', [elsewhere, starter]);
-  expect(ids()).toEqual([starter.id, elsewhere.id]);
-  expect(row(elsewhere.id)?.closest('li')?.dataset.helper).toBe('1');
+  expect(new Set(ids())).toEqual(new Set([starter.id, elsewhere.id]));
+  expect(row(elsewhere.id)?.closest('li')?.dataset.helper).toBeUndefined();
+  expect(row(elsewhere.id)?.closest('li')?.textContent).toContain('started by Z Starter');
+  const folder = row(elsewhere.id)!.closest('ul')!.parentElement!.querySelector('[data-tree-folder]');
+  expect(folder?.getAttribute('data-tree-folder')).toBe('/other/folder');
 });
 
 it('keeps a helper that needs the person in Needs you, with its own starter named', () => {
@@ -102,8 +106,9 @@ it('leaves a filtered middle agent’s child at top level naming its own starter
 });
 
 it.each(['project', 'machine', 'kind', 'state'] as const)('folds a starter in %s without hiding a waiting grandchild or losing the hidden count', by => {
-  const waiting = { ...grandchild, state: 'needs-you' as const };
-  draw(by, 'card', [helper, waiting, starter]);
+  const [member, parent] = sameGroup(by, [helper, starter]);
+  const waiting = { ...grandchild, ...(by === 'kind' ? { kind: 'claude' } : {}), state: 'needs-you' as const };
+  draw(by, 'card', [member!, waiting, parent!]);
   const fold = host.querySelector<HTMLButtonElement>(`[data-helper-toggle="${starter.id}"]`);
   expect(fold).not.toBeNull();
   expect(fold?.getAttribute('aria-label')).toContain('Hide one helper');
@@ -116,31 +121,31 @@ it.each(['project', 'machine', 'kind', 'state'] as const)('folds a starter in %s
 });
 
 it('keeps focus when a waiting helper goes back under its starter', () => {
-  draw('state', 'card', [{ ...helper, state: 'needs-you' }, starter]);
+  draw('state', 'card', [{ ...helper, state: 'needs-you' }, { ...starter, state: 'working' }]);
   act(() => row(helper.id)?.focus());
   expect(document.activeElement).toBe(row(helper.id));
-  draw('state', 'card', [helper, starter]);
+  draw('state', 'card', [helper, { ...starter, state: 'working' }]);
   expect(document.activeElement).toBe(row(helper.id));
   expect(ids()).toEqual([starter.id, helper.id]);
 });
 
 it('keeps an opened helper back when it leaves Needs you', () => {
-  draw('state', 'card', [{ ...helper, state: 'needs-you' }, starter]);
+  draw('state', 'card', [{ ...helper, state: 'needs-you' }, { ...starter, state: 'working' }]);
   act(() => host.querySelector<HTMLButtonElement>(`[data-agent-more="${helper.id}"]`)?.click());
   expect(document.getElementById(`agent-back-list-${helper.id}`)).not.toBeNull();
   act(() => document.getElementById(`agent-back-list-${helper.id}`)?.querySelector<HTMLButtonElement>('[data-agent-less]')?.focus());
-  draw('state', 'card', [helper, starter]);
+  draw('state', 'card', [helper, { ...starter, state: 'working' }]);
   expect(document.getElementById(`agent-back-list-${helper.id}`)).not.toBeNull();
   expect((document.activeElement as HTMLElement)?.dataset.agentLess).toBe(helper.id);
 });
 
 it('counts assigned members once and keeps real state counts while a family is folded', () => {
-  draw('state', 'card', [helper, other, starter]);
+  draw('state', 'card', [helper, other, { ...starter, state: 'working' }]);
   const group = row(starter.id)?.closest('[data-group]');
-  expect(group?.getAttribute('data-group')).toBe('idle');
-  expect(group?.querySelector('[data-group-counts]')?.getAttribute('title')).toBe('2 agents · 1 working');
+  expect(group?.getAttribute('data-group')).toBe('working');
+  expect(group?.querySelector('[data-group-counts]')?.getAttribute('title')).toBe('3 agents · 3 working');
   act(() => group?.querySelector<HTMLButtonElement>('[data-helper-toggle]')?.click());
-  expect(group?.querySelector('[data-group-counts]')?.getAttribute('title')).toBe('2 agents · 1 working');
+  expect(group?.querySelector('[data-group-counts]')?.getAttribute('title')).toBe('3 agents · 3 working');
   expect(ids()).toHaveLength(2);
 });
 
@@ -173,19 +178,19 @@ it.each(['card', 'tiles'] as const)('keeps the starter with a selected helper ac
 });
 
 it.each(groups)('keeps a helper tree on the phone grouped by %s', by => {
-  draw(by, 'card', [helper, starter], '', true);
+  draw(by, 'card', sameGroup(by, [helper, starter]), '', true);
   expect(ids()).toEqual([starter.id, helper.id]);
   expect(row(helper.id)?.closest('li')?.dataset.helper).toBe('1');
 });
 
-it('keeps a pinned project after its last helper moves to its starter’s project', () => {
+it('keeps a helper in its pinned project with its row and controls', () => {
   addProject('p-tools', 'Tools', { node: 'laptop', path: '/w/tools' }, true);
   const elsewhere = { ...helper, project: 'tools', projectId: 'p-tools', workspace: '/w/tools' };
   draw('project', 'card', [elsewhere, starter]);
   const kept = host.querySelector<HTMLButtonElement>('[data-project-row="p-tools"]');
   expect(kept).not.toBeNull();
-  expect(kept?.closest('section')?.querySelector('[data-agent-row]')).toBeNull();
-  expect(row(helper.id)?.closest('section')?.querySelector('[data-project-row]')?.getAttribute('data-project-row')).toBe('p-shop');
+  expect(kept?.closest('section')?.querySelector('[data-agent-row]')).toBe(row(helper.id));
+  expect(row(helper.id)?.closest('section')?.querySelector('[data-project-row]')?.getAttribute('data-project-row')).toBe('p-tools');
 });
 
 it.each(['p-shop', 'p-tools'])('keeps the person’s removed-project boundary (%s)', removed => {
@@ -220,7 +225,7 @@ it('keeps the whole family when a search matches the person’s project name', (
 
 it.each(groups)('keeps a helper that is a leader under its own starter in %s', by => {
   vi.spyOn(roleSource, 'useAgentRoles').mockReturnValue(new Map([[helper.id, { role: 'leader' as const }]]));
-  draw(by, 'card', [other, helper, starter]);
+  draw(by, 'card', sameGroup(by, [other, helper, starter]));
   const order = ids(), at = order.indexOf(starter.id);
   expect(order.slice(at, at + 2)).toEqual([starter.id, helper.id]);
 });
@@ -242,8 +247,11 @@ it('sorts CPU strictly in both directions and shows every helper even when its f
 });
 
 it('keeps the family folded by starter identity while the starter changes state', () => {
-  draw('state', 'card', [helper, starter]);
+  draw('state', 'card', [{ ...helper, state: 'idle' }, starter]);
   act(() => host.querySelector<HTMLButtonElement>(`[data-helper-toggle="${starter.id}"]`)?.click());
+  draw('state', 'card', [{ ...helper, state: 'idle' }, { ...starter, state: 'working' }]);
+  expect(row(helper.id)?.closest('[data-group]')?.getAttribute('data-group')).toBe('idle');
+  expect(row(helper.id)).not.toBeNull();
   draw('state', 'card', [helper, { ...starter, state: 'working' }]);
   const fold = host.querySelector<HTMLButtonElement>(`[data-helper-toggle="${starter.id}"]`);
   expect(fold?.getAttribute('aria-expanded')).toBe('false');
@@ -271,12 +279,12 @@ it('holds the table target when a new helper arrives, then joins it after the po
 });
 
 it('keeps the phone close control focused while its helper rejoins the starter', () => {
-  draw('state', 'card', [{ ...helper, state: 'needs-you' }, starter], '', true);
+  draw('state', 'card', [{ ...helper, state: 'needs-you' }, { ...starter, state: 'working' }], '', true);
   act(() => host.querySelector<HTMLButtonElement>(`[data-agent-more="${helper.id}"]`)?.click());
   const close = document.querySelector<HTMLButtonElement>(`[data-agent-sheet] [data-agent-less="${helper.id}"]`);
   expect(close).not.toBeNull();
   act(() => close!.focus());
-  draw('state', 'card', [helper, starter], '', true);
+  draw('state', 'card', [helper, { ...starter, state: 'working' }], '', true);
   expect(document.activeElement).toBe(close);
   expect(close!.isConnected).toBe(true);
   act(() => close!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
@@ -284,11 +292,11 @@ it('keeps the phone close control focused while its helper rejoins the starter',
 });
 
 it('keeps an unfinished rename and its selection when the helper changes groups', () => {
-  draw('state', 'card', [{ ...helper, state: 'needs-you' }, starter]);
+  draw('state', 'card', [{ ...helper, state: 'needs-you' }, { ...starter, state: 'working' }]);
   act(() => host.querySelector<HTMLButtonElement>(`[data-agent-rename="${helper.id}"]`)?.click());
   const input = host.querySelector<HTMLInputElement>('[data-agent-naming] input')!;
   act(() => { input.focus(); input.value = 'New name pending'; input.setSelectionRange(3, 6); });
-  draw('state', 'card', [helper, starter]);
+  draw('state', 'card', [helper, { ...starter, state: 'working' }]);
   const moved = host.querySelector<HTMLInputElement>('[data-agent-naming] input')!;
   expect(document.activeElement).toBe(moved);
   expect(moved.value).toBe('New name pending');
@@ -296,7 +304,7 @@ it('keeps an unfinished rename and its selection when the helper changes groups'
 });
 
 it.each(['project', 'machine', 'kind'] as const)('lifts an idle starter with a waiting helper above ordinary work in %s', by => {
-  draw(by, 'card', [other, starter, { ...helper, state: 'needs-you' }]);
+  draw(by, 'card', [other, starter, { ...helper, ...(by === 'kind' ? { kind: 'claude' } : {}), state: 'needs-you' }]);
   const order = ids();
   expect(order.indexOf(starter.id)).toBeLessThan(order.indexOf(other.id));
   expect(order.slice(0, 2)).toEqual([starter.id, helper.id]);
@@ -348,12 +356,12 @@ it('keeps the old frame Needs you order flat, including a helper and a leader', 
   expect(waiting.every(e => !e.closest('li')!.dataset.helper)).toBe(true);
 });
 
-it('keeps the row and its controls for an unkept project whose only helper joins another project', () => {
+it('keeps the row and its controls for an unkept project without moving its helper elsewhere', () => {
   draw('project', 'card', [{ ...helper, project: 'tools', projectId: 'p-tools', workspace: '/w/tools' }, starter]);
   const project = host.querySelector('[data-project-row="p-tools"]');
   expect(project).not.toBeNull();
-  expect(project!.closest('section')!.querySelector('[data-project-empty]')).not.toBeNull();
-  expect(row(helper.id)!.closest('section')!.querySelector('[data-project-row]')!.getAttribute('data-project-row')).toBe('p-shop');
+  expect(project!.closest('section')!.querySelector('[data-project-empty]')).toBeNull();
+  expect(row(helper.id)!.closest('section')!.querySelector('[data-project-row]')!.getAttribute('data-project-row')).toBe('p-tools');
 });
 
 it('keeps ordinary Other agents in their original order while joining helpers', () => {
@@ -376,11 +384,10 @@ it('keeps machine folder headings in their original order when a later folder ne
   expect(folders.map(e => e.textContent?.includes('shop'))).toEqual([true, false]);
 });
 
-it('keeps the previous kind heading order after a waiting helper joins a different kind', () => {
+it('keeps each kind heading and its original order when a helper has a different kind', () => {
   const ordinary = { ...other, kind: 'gemini', state: 'needs-you' as const };
   draw('kind', 'card', [ordinary, starter, { ...helper, state: 'needs-you' }]);
-  // The original grouping sorted codex/gemini before claude. Joining codex's helper must not newly lift claude over gemini.
-  expect([...host.querySelectorAll<HTMLElement>('[data-group]')].map(e => e.dataset.group)).toEqual(['gemini', 'claude']);
+  expect([...host.querySelectorAll<HTMLElement>('[data-group]')].map(e => e.dataset.group)).toEqual(['codex', 'gemini', 'claude']);
 });
 
 it('names the true starter again after the drawn indentation stops', () => {

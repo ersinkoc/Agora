@@ -1,7 +1,6 @@
 // t-17931: group and order visible agent families without changing an agent's own facts.
 import { helperTree, machineKey, type AgentTileModel } from '../model';
 import { rankOf, type GroupBy } from './fleet';
-import type { SidebarProjects } from './sidebarProjects';
 
 export type HelperRow = { agent: AgentTileModel; depth: number; continuations?: readonly number[]; more?: boolean; children?: boolean; total?: number; waiting?: number; familyRoot?: boolean };
 const joinsIn = (by: GroupBy | undefined) => (child: AgentTileModel, parent: AgentTileModel) =>
@@ -43,36 +42,6 @@ function heldFamilyOrder(agents: readonly AgentTileModel[], by?: GroupBy): Helpe
     at.set(agent.id, path.length); path.push(row); rows.push(row);
   }
   return rows;
-}
-
-/** Filtering has already run: a missing starter stays missing, including a filtered middle generation. */
-export function familyGroups<G extends { agents: AgentTileModel[] }>(groups: G[], by: GroupBy): G[] {
-  if (!groups.some(g => g.agents.some(a => !a.closed && a.parentId))) return groups;
-  const owner = new Map<string, number>();
-  const live: AgentTileModel[] = [];
-  groups.forEach((g, i) => { for (const a of g.agents) { owner.set(a.id, i); if (!a.closed) live.push(a); } });
-  const assigned = groups.map(g => ({ ...g, agents: [] as AgentTileModel[] }));
-  let root = 0;
-  for (const row of familyOrder(live, by)) {
-    if (row.depth === 0) root = owner.get(row.agent.id)!;
-    assigned[root]!.agents.push(row.agent);
-  }
-  groups.forEach((g, i) => { for (const a of g.agents) if (a.closed) assigned[i]!.agents.push(a); });
-  return assigned;
-}
-
-/** Keep pinned/removed project behavior and the person's project names from the original filtered rows. */
-export function projectFamilies(rows: SidebarProjects): SidebarProjects {
-  const groups = familyGroups([
-    ...rows.pinned.map(row => ({ agents: row.agents, row, bucket: 'pinned' as const })),
-    ...rows.recent.map(row => ({ agents: row.agents, row, bucket: 'recent' as const })),
-  ], 'project');
-  return {
-    pinned: groups.filter(g => g.bucket === 'pinned').map(g => ({ ...g.row!, agents: g.agents })),
-    recent: groups.filter(g => g.bucket === 'recent').map(g => ({ ...g.row, agents: g.agents })),
-    // Taking a project out of the list is the person's choice; a family never moves an agent across that boundary.
-    other: rows.other,
-  };
 }
 
 /** One family order for rows, cards, designs, table and tiles, after the caller's sort and leader-first order. */

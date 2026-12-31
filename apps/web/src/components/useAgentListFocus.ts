@@ -41,7 +41,14 @@ export function useAgentListFocus(fleet: readonly { id: string; parentId?: strin
     const sheet = keep.portal ? [...document.querySelectorAll<HTMLElement>('[data-agent-sheet]')].find(e => e.dataset.agentSheet === keep.id) : undefined;
     const back = (sheet ?? entry).querySelector<HTMLElement>('[data-agent-back]');
     const inBack = keep.part === 'back' || keep.part === 'back-action' || keep.part === 'data-agent-less';
-    if (inBack && !back) return false; // Less/Escape already have their own return to More.
+    if (inBack && !back) {
+      if (entry.dataset.agentPlace === keep.place) return false; // Less/Escape return to More in the same copy.
+      // The old frame's waiting copy went away as the agent resumed. Its ordinary row owns the focus now.
+      const row = entry.querySelector<HTMLElement>('[data-agent-row]');
+      if (!row) return false;
+      row.focus();
+      return document.activeElement === row;
+    }
     const scope = keep.portal ? back! : entry;
     let target: Element | undefined = keep.part === 'back-action' ? [...back!.querySelectorAll<HTMLButtonElement>('[data-back-action]')].find(button => button.title === keep.action)
       : keep.part === 'back' ? back ?? undefined

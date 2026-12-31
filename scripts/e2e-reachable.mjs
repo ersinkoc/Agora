@@ -714,9 +714,11 @@ try {
         return route.fulfill({ contentType: 'text/javascript', body: `
           export * from ${original};
           import { demoAgents, demoMessages, demoQuota, demoMachines, demoApprovals, demoRestartCapabilities, galleryMachines, galleryPairing } from ${original};
-          // A helper only in this isolated acceptance window, leaving the product's samples unchanged.
-          const starter = demoAgents.find(a => a.id === 'a1'), helper = demoAgents.find(a => a.id === 'a4');
+          // Same-project, cross-project and cross-state helpers only in this isolated acceptance window.
+          const starter = demoAgents.find(a => a.id === 'a1'), helper = demoAgents.find(a => a.id === 'a4'), sameProjectHelper = demoAgents.find(a => a.id === 'a9'), workingHelper = demoAgents.find(a => a.id === 'a2');
           if (starter && helper) { helper.parentId = starter.id; helper.parentName = starter.name; }
+          if (starter && sameProjectHelper) { sameProjectHelper.parentId = starter.id; sameProjectHelper.parentName = starter.name; }
+          if (helper && workingHelper) { workingHelper.parentId = helper.id; workingHelper.parentName = helper.name; }
           if (new URL(location.href).searchParams.has('demo-machines')) {
           if (location.hash !== '#/gallery') demoApprovals.splice(0);
           for (const machine of demoMachines) {

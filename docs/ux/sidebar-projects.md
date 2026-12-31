@@ -45,19 +45,21 @@ Unlock to return to the default order by activity and urgency. Status marks and 
    its colour (a machine's screen, a project's folder, a kind's logo, a state's mark), its agents stand about 16 px further in, and one
    1 px line in the text's colour at 26 % (contrast 2.0:1 on the dark ground, 1.7:1 on the light one) runs from the title's arrow to
    the last of them. A folded group and a group with one agent have none; ordinary rows have none of their own,
-   and 6 px part two groups. A helper stands immediately below the agent that started it, a step further in with a joining line, in every
-   grouping and view, including Tiles, Table and a person's card design. Nested helpers form one family; sorting and leader priority move
+   and 6 px part two groups. Inside the same group, a helper stands immediately below the agent that started it, a step further in with a
+   joining line, including Tiles and a person's card design. Nested helpers form one family; sorting and leader priority move
    the family together. Table joins families only when sorted by Agent, in both directions; every other column stays strictly sorted,
    flat and unfolded, with the starter named on each helper. A family takes the urgency of its most urgent visible member. A starter's arrow folds its helpers and counts what
    it can hide; a descendant that needs the person stays visible. Counts still describe the assigned agents and their own states.
-   By project, a family may join across machines and folders. By machine, a helper stays on its own machine and names its starter.
-   By state, Needs you contains only agents that need the person. A missing, filtered or ended starter leaves a top-level helper naming
-   its own starter, as does a project the person removed from the list. An existing project row, its start control and menu stay when its
-   last helper joins a starter in another project. Family folds use a separate bounded device preference and never evict project folds.
+   A heading is true of every agent below it: helpers never move to another state, project, kind or machine folder to join their starter.
+   If the starter is in another group, missing, filtered or ended, the helper stays at top level in its own group and names that starter.
+   Agents on different machines may join within the same project group; the machine grouping keeps every agent in its own folder.
+   Needs you contains only agents that need the person. Removed projects keep their agents in Other agents. Every project row keeps its
+   own agents, start control and menu. Family folds use a separate bounded device preference and never evict project folds.
    The old frame's Needs you section keeps its flat decision order; Other agents keeps the order of its roots. Kind and folder headings
    keep their previous order, including the kind ordering that already followed Needs you. Drawn indentation stops after three
    steps so a deep family remains readable on a phone; accessible levels keep the true depth. Folding follows the starter's identity.
    Family updates keep the focused control, an open back and an unfinished rename. A hidden helper's back closes; unfolding never reopens it.
+   In the old frame, when a waiting copy disappears as its agent resumes work, focus in that copy's More returns to the ordinary row.
    A joined helper's ready-made face does not repeat "started by" while the branch shows that relationship; its accessible name and
    tooltip still name the starter. A helper at the top level or beyond the three drawn steps keeps the visible note. The person's
    saved card design keeps its chosen parent fields. A visible note yields before the name and stays whole in the tooltip.
