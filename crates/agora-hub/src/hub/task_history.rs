@@ -354,6 +354,10 @@ impl Hub {
             return Err(board_error());
         }
         self.drop_never_sent(g, &never_sent, Some(&provenance));
+        // t-18528: the record of a give's claim goes with the claim; one left behind could release nothing (its revision is gone).
+        if let Err(e) = crate::dispatch_ref::forget_claim(self.store(), project, task) {
+            crate::log_line!("dispatch claim record not forgotten: {e:?}");
+        }
         Ok(())
     }
 
@@ -374,10 +378,25 @@ impl Hub {
             let agent = crate::projection::qualified(node, &call.from_agent);
             // t-18337: a machine whose claim got no answer knows no revision. It names the give by the digest of its reference, and typed
             // nothing. A claim that is not found may still be on its way, so the machine asks again.
+            // t-18528: a person's or a leader's give with a reference is found by the record its claim wrote.
+            let mut by_record = false;
             let revision = match args["dispatch_digest"].as_str() {
-                Some(digest) => self
-                    .claim_of_give(project, task, digest)
-                    .ok_or_else(|| missing(task))?,
+                Some(digest) => match self.claim_of_give(project, task, digest) {
+                    Some(revision) => revision,
+                    None => {
+                        by_record = true;
+                        crate::dispatch_ref::unanswered_claim(
+                            self.store(),
+                            project,
+                            task,
+                            digest,
+                            &agent,
+                        )
+                        .ok()
+                        .flatten()
+                        .ok_or_else(|| missing(task))?
+                    }
+                },
                 None => args["claim_revision"]
                     .as_str()
                     .and_then(|s| s.parse().ok())
@@ -458,6 +477,12 @@ impl Hub {
                 ),
                 (Err(_), Some((_, _, before))) => self.boards.restore(project, before),
                 (_, None) => {}
+            }
+            // t-18528: the claim is given back; what named it goes too.
+            if by_record && released.is_ok() {
+                if let Err(e) = crate::dispatch_ref::forget(self.store(), project, task) {
+                    crate::log_line!("dispatch provenance not forgotten: {e:?}");
+                }
             }
             released
         })();

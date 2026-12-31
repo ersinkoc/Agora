@@ -883,13 +883,14 @@ impl MeshServer {
     }
 
     /// t-18337: watches the claim of the give of `task` to `agent` under `flow`, made with `reference`. When this node gave up on it and
-    /// the hub did not refuse it, it is given back.
+    /// the hub did not refuse it, it is given back. t-18528: the same for a person's or a leader's give, which has a reference and no
+    /// flow; the hub finds its claim by the record the claim wrote beside its provenance.
     pub(super) fn watch_claim(
         &self,
         project: &str,
         agent: &AgentId,
         task: &str,
-        flow: [u8; 32],
+        flow: Option<[u8; 32]>,
         reference: &[u8],
     ) -> Arc<ClaimWatch> {
         let claim = UnansweredClaim {
@@ -902,7 +903,7 @@ impl MeshServer {
                     revision: 0,
                     previous: None,
                 }),
-                leader: Some(crate::task_dispatch::LeaderTag {
+                leader: flow.map(|flow| crate::task_dispatch::LeaderTag {
                     with_skips: false,
                     flow_ends: 0,
                     project: project.to_owned(),
@@ -915,9 +916,10 @@ impl MeshServer {
             digest: crate::device_trust::hex(
                 ring::digest::digest(&ring::digest::SHA256, reference).as_ref(),
             ),
-            noted: self
-                .hub_statements()
-                .and_then(|teams| teams.noted_give(project, task)),
+            noted: flow.and_then(|_| {
+                self.hub_statements()
+                    .and_then(|teams| teams.noted_give(project, task))
+            }),
             lost: None,
         };
         let (queue, dispatches) = (
@@ -4598,8 +4600,9 @@ impl MeshServer {
         let claim_args = args.to_string();
         let claimed = match dispatch {
             Some((reference, run)) => {
-                let watch =
-                    flow.map(|flow| self.watch_claim(project, agent, task_id, flow, reference));
+                // t-18528: a person's or a leader's give is watched as a flow's is; a transfer's claim (it replaces one) is not.
+                let watch = (replace_revision == 0)
+                    .then(|| self.watch_claim(project, agent, task_id, flow, reference));
                 let told = watch.clone();
                 let route = self.board_route(project, |link, done| {
                     let done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send> = match told {

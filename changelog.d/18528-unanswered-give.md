@@ -1,0 +1,1 @@
+- A task you give to an agent no longer stays in Doing with that agent when the give failed because its claim got no answer: the agent's machine gives the claim back once it can reach the hub again.

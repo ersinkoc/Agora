@@ -543,6 +543,10 @@ impl Hub {
         }
         if let (Ok(task_id), Some(holder)) = (&result, &released_holder) {
             self.send_take_back(&mut g, holder, (&project, task_id), now_ms);
+            // t-18528: the record of a give's claim goes with the claim; one left behind could release nothing (its revision is gone).
+            if let Err(e) = crate::dispatch_ref::forget_claim(self.store(), &project, task_id) {
+                crate::log_line!("dispatch claim record not forgotten: {e:?}");
+            }
         }
         drop(g);
         if made_at.is_some() && result.is_ok() {
@@ -1412,6 +1416,7 @@ impl Hub {
             &a,
             &events,
             give_leader.as_ref().map(|_| give_holds),
+            claim_revision,
         );
         settings.extend(provenance);
         // ADR-0156 slice 3 (t-3205 S8b): the transfer's receipt, with the move it records and its history line, in the same
@@ -1678,7 +1683,8 @@ impl Hub {
         answer: &crate::board::Answer,
         events: &[Body],
         give: Option<bool>,
-    ) -> (Option<(String, Vec<u8>)>, Vec<String>) {
+        claim: Option<u64>,
+    ) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
         let caller = crate::projection::qualified(node, &call.from_agent);
         let claimed = (call.tool == "task_claim"
             && matches!(
@@ -1692,6 +1698,7 @@ impl Hub {
         .flatten()
         .and_then(|v| v["task_id"].as_str().map(str::to_string));
         let mut row = None;
+        let mut claim_row = None;
         if let (Some(task), false) = (&claimed, call.dispatch_ref.is_empty()) {
             let run = <[u8; 16]>::try_from(call.from_run_id.as_slice())
                 .ok()
@@ -1723,6 +1730,16 @@ impl Hub {
                     },
                     &call.dispatch_ref,
                 ));
+                // t-18528: a record of its own names this claim by the digest of its reference, for a node that never got the answer.
+                if let Some(claim) = claim {
+                    claim_row = Some(crate::dispatch_ref::claim_row(
+                        project,
+                        task,
+                        &caller,
+                        &call.dispatch_ref,
+                        claim,
+                    ));
+                }
             }
         }
         let forgotten = events
@@ -1731,16 +1748,25 @@ impl Hub {
                 Body::TaskChanged(e) if e.project_id == project => Some(e),
                 _ => None,
             })
-            .filter(|e| row.is_none() || claimed.as_deref() != Some(e.task_id.as_str()))
             .filter(|e| {
+                (row.is_none() && claim_row.is_none())
+                    || claimed.as_deref() != Some(e.task_id.as_str())
+            })
+            .filter(|e| {
+                let other = |agent: &str| agent != e.claimed_by_agent_id;
                 crate::dispatch_ref::get(self.store(), project, &e.task_id)
                     .ok()
                     .flatten()
-                    .is_some_and(|p| p.agent != e.claimed_by_agent_id)
+                    .is_some_and(|p| other(&p.agent))
+                    // t-18528: and the record of an unanswered claim, which outlives a failed answer.
+                    || crate::dispatch_ref::claim_agent(self.store(), project, &e.task_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|agent| other(&agent))
             })
             .map(|e| e.task_id.clone())
             .collect();
-        (row, forgotten)
+        (row.into_iter().chain(claim_row).collect(), forgotten)
     }
 
     /// ADR-0131 Amendment A: `task_take_next` for the run `call.from_run_id` of agent `call.from_agent` of `node`, under the hub's

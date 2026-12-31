@@ -450,6 +450,22 @@ fn held_in(
     })
 }
 
+/// [`held_claim_key`] read inside a write transaction.
+fn held_claim_in(
+    tx: &rusqlite::Transaction<'_>,
+    project: &str,
+    task: &str,
+) -> Result<(String, String), StoreError> {
+    use rusqlite::OptionalExtension;
+    held_claim_key(project, task, |k| {
+        Ok::<_, StoreError>(
+            tx.query_row("SELECT 1 FROM settings WHERE key = ?1", [k], |_| Ok(()))
+                .optional()?
+                .is_some(),
+        )
+    })
+}
+
 /// The row to keep for a claim's provenance (its key and bytes).
 pub fn row(project: &str, task: &str, p: &Provenance) -> (String, Vec<u8>) {
     let run: String = p.run.iter().map(|b| format!("{b:02x}")).collect();
@@ -498,6 +514,23 @@ pub(crate) fn settle_bound(
             r.get(0)
         })
         .optional()?;
+    // t-18528: a dispatch done needs no record of its claim for a give-back: only this dispatch's own goes, never a later give's.
+    if done {
+        let (claim, _) = held_claim_in(&tx, project, task)?;
+        let held: Option<Vec<u8>> = tx
+            .query_row("SELECT value FROM settings WHERE key=?1", [&claim], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let ours = held
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|v| {
+                v["dispatch_digest"].as_str() == Some(reference_digest(reference).as_str())
+            });
+        if ours {
+            tx.execute("DELETE FROM settings WHERE key=?1", [claim])?;
+        }
+    }
     if let Some(mut value) = bytes.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) {
         if value["dispatch_digest"].as_str() == Some(reference_digest(reference).as_str()) {
             if done {
@@ -512,6 +545,105 @@ pub(crate) fn settle_bound(
         }
     }
     tx.commit()?;
+    Ok(())
+}
+
+const CLAIM_PREFIX: &str = "dispatch_claim.";
+
+/// t-18528: the settings key of the record that names `task`'s claim in `project` by the digest of its give's reference.
+fn claim_key(project: &str, task: &str) -> String {
+    format!("{CLAIM_PREFIX}{}.{}", part(project), part(task))
+}
+
+/// t-18528: the record of a give's claim made with a reference: its agent, the digest of the reference and the claim's revision. It is
+/// no provenance and makes no notice. It stays after a failed answer to the dispatch, so a node that never got the claim's answer can give
+/// back that very claim by the digest; a done answer, a give-back and the card changing hands remove it.
+pub(crate) fn claim_row(
+    project: &str,
+    task: &str,
+    agent: &str,
+    reference: &[u8],
+    claim: u64,
+) -> (String, Vec<u8>) {
+    let v = json!({
+        "project": project,
+        "task": task,
+        "agent": agent,
+        "dispatch_digest": reference_digest(reference),
+        "claim": claim.to_string(),
+    });
+    (claim_key(project, task), v.to_string().into_bytes())
+}
+
+/// [`held_key`] for the claim's record: `project`'s own key, or a former id's where the row was written under it (ADR-0189).
+fn held_claim_key<E>(
+    project: &str,
+    task: &str,
+    mut held: impl FnMut(&str) -> Result<bool, E>,
+) -> Result<(String, String), E> {
+    let own = claim_key(project, task);
+    if held(&own)? {
+        return Ok((own, project.to_string()));
+    }
+    for former in agora_core::former_ids(project) {
+        let k = claim_key(&former, task);
+        if held(&k)? {
+            return Ok((k, former));
+        }
+    }
+    Ok((own, project.to_string()))
+}
+
+fn claim_record(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+) -> Result<Option<Value>, StoreError> {
+    let (k, id) = held_claim_key(project, task, |k| {
+        Ok::<_, StoreError>(store.setting(k)?.is_some())
+    })?;
+    let Some(bytes) = store.setting(&k)? else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .filter(|v| v["project"] == id.as_str() && v["task"] == task))
+}
+
+/// t-18528: the revision of the claim of `task` in `project` that `agent` made with the reference of `digest` (SHA-256, in hex), as
+/// [`claim_row`] recorded it. Whether that claim still holds the card is the release's to check.
+pub(crate) fn unanswered_claim(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+    digest: &str,
+    agent: &str,
+) -> Result<Option<u64>, StoreError> {
+    Ok(claim_record(store, project, task)?
+        .filter(|v| v["agent"] == agent && v["dispatch_digest"].as_str() == Some(digest))
+        .and_then(|v| v["claim"].as_str()?.parse().ok()))
+}
+
+/// t-18528: the agent [`claim_row`] names for `task` in `project`: what the hub tidies when the task changes hands.
+pub(crate) fn claim_agent(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+) -> Result<Option<String>, StoreError> {
+    Ok(claim_record(store, project, task)?.and_then(|v| v["agent"].as_str().map(str::to_string)))
+}
+
+/// t-18528: the record of `task`'s claim goes (the claim was given back, or the card changed hands), also one kept under a former id of
+/// the project (ADR-0189).
+pub(crate) fn forget_claim(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+) -> Result<(), StoreError> {
+    store.remove_setting(&claim_key(project, task))?;
+    for former in agora_core::former_ids(project) {
+        store.remove_setting(&claim_key(&former, task))?;
+    }
     Ok(())
 }
 
@@ -586,6 +718,8 @@ pub fn verify(store: &SqliteStore, project: &str, task: &str) -> Result<(), Stor
 /// former ids (ADR-0189), so none is read again later.
 pub fn forget(store: &SqliteStore, project: &str, task: &str) -> Result<(), StoreError> {
     store.remove_setting(&key(project, task))?;
+    // t-18528: and the record that names its claim for a give-back.
+    forget_claim(store, project, task)?;
     for former in agora_core::former_ids(project) {
         store.remove_setting(&key(&former, task))?;
     }

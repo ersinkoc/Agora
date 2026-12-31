@@ -4482,7 +4482,12 @@ delivered) is given back the same way (t-4725); an older hub ignores the word. A
 no revision (t-18337). Its `task_dispatch_release` then has `dispatch_digest` instead of `claim_revision`: the SHA-256 of the give's
 reference in lowercase hex, never the reference. The call is the machine's own, so its arguments are the machine's and no agent's. The hub
 keeps that digest with the claim, on the flow's card, and releases at the
-claim's own revision, so the same checks hold. A digest it does not find is `task.not_found`, and the node asks again for a while. An
+claim's own revision, so the same checks hold. A person's give and a leader's give carry a reference too, and a node gives back their
+unanswered claim the same way (t-18528): beside the claim's dispatch provenance, in the claim's own transaction, the hub keeps a record of
+its own with the agent, the digest and the claim's revision. It is no provenance and gives no notice; a failed answer to the dispatch drops the
+provenance as before and leaves this record, which goes once the dispatch is done, the claim is given back or the card changes hands; the
+hub keeps it across a restart. A leader's give without a reference (`claim_revision_wanted`) has nothing to name it by, and its unanswered
+claim stays as before. A digest it does not find is `task.not_found`, and the node asks again for a while. An
 older hub answers `protocol.invalid_message` (`field` `claim_revision`) and changes nothing. The node retries failed notifications on reconnect
 while the daemon stays up. A stale release leaves a later assignment alone. The hub binds new dispatch provenance to a digest
 of its own reference. Older provenance remains as stored when a later dispatch reply arrives without a matching digest.

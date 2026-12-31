@@ -3067,11 +3067,33 @@ mod claim_watch_tests {
             (ClaimSaid::Nothing, 1),
             (ClaimSaid::Made(7), 2),
         ] {
-            let watch = server.watch_claim("p", &AgentId::new("a"), "t-1", [1; 32], b"reference");
+            let watch =
+                server.watch_claim("p", &AgentId::new("a"), "t-1", Some([1; 32]), b"reference");
             watch.given_up();
             watch.answered(said);
             assert_eq!(waits(&server), kept, "{said:?}");
         }
+    }
+
+    /// t-18528: a person's or a leader's give has a reference and no flow. Its claim is watched as a flow's is: given up on and not
+    /// refused, it waits to be given back by the digest of its reference, with no flow named.
+    #[test]
+    fn a_persons_give_is_given_back_as_a_flows_is() {
+        let (server, waits) = node("person");
+        for (said, kept) in [
+            (ClaimSaid::Refused, 0),
+            (ClaimSaid::Nothing, 1),
+            (ClaimSaid::Made(7), 2),
+        ] {
+            let watch = server.watch_claim("p", &AgentId::new("a"), "t-1", None, b"reference");
+            watch.given_up();
+            watch.answered(said);
+            assert_eq!(waits(&server), kept, "{said:?}");
+        }
+        let claims = server.unanswered_claims.lock().unwrap();
+        assert!(claims
+            .iter()
+            .all(|c| c.given.leader.is_none() && c.noted.is_none()));
     }
 
     /// A hub that takes the claim at once.

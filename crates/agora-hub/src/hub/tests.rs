@@ -11530,6 +11530,320 @@ pub(super) mod hub_tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// t-18528: a person's give to `a` of `receiver` on a card of its own, claimed with the hub's reference by run 2, whose answer the
+    /// node never got: it answers the dispatch as failed. Returns the hub, its file, the card and the reference.
+    #[allow(clippy::type_complexity)] // the stand's parts, each used by the tests
+    fn a_give_whose_claim_got_no_answer(
+        tag: &str,
+    ) -> (
+        Hub,
+        std::path::PathBuf,
+        String,
+        Vec<u8>,
+        Vec<crate::router::Registration>,
+    ) {
+        use agora_protocol::handshake::TASK_DISPATCH_REF_V1;
+        let (hub, path) = hub_on_file(tag);
+        let (_task, links) = stage_handoff(&hub, vec![TASK_DISPATCH_REF_V1.into()]);
+        let task = board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_create",
+            serde_json::json!({ "title": "given" }),
+        ))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let reference = person_gives(&hub, &task);
+        claim_with(&hub, &task, &reference);
+        assert_eq!(owner_of(&hub, &task), "receiver/a", "the claim is stored");
+        hub.dispatch_answered(&reference, false);
+        // The links stay open while the stand is used: a later give gets its reference only while `receiver` is linked.
+        (hub, path, task, reference, links)
+    }
+
+    /// The person `eda`'s dispatch of `task` to `a` of `receiver`: its reference.
+    fn person_gives(hub: &Hub, task: &str) -> Vec<u8> {
+        let mut req = v1::CommandRequest {
+            target_node: "receiver".into(),
+            command: Some(v1::command_request::Command::TaskDispatch(
+                v1::TaskDispatch {
+                    project_id: "p".into(),
+                    task_id: task.into(),
+                    agent_id: "a".into(),
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        };
+        hub.issue_dispatch_ref("eda", &mut req).unwrap()
+    }
+
+    /// The claim of `a` with `reference`: its revision, as the hub answered it.
+    fn claim_with(hub: &Hub, task: &str, reference: &[u8]) -> String {
+        board_result(hub.board_call(
+            "receiver",
+            &v1::BoardCall {
+                from_agent: "a".into(),
+                project_id: "p".into(),
+                tool: "task_claim".into(),
+                arguments_json: serde_json::json!({ "task_id": task }).to_string(),
+                from_run_id: vec![2; 16],
+                dispatch_ref: reference.to_vec(),
+                ..Default::default()
+            },
+            crate::server::now_ms(),
+        ))["claim_revision"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    }
+
+    fn owner_of(hub: &Hub, task: &str) -> String {
+        hub.view().0.tasks[&format!("p/{task}")].owner.clone()
+    }
+
+    /// The node gives back the claim it got no answer to, by the digest of the give's reference.
+    fn given_back_by_digest(hub: &Hub, task: &str, reference: &[u8]) -> crate::board::Answer {
+        let digest = ring::digest::digest(&ring::digest::SHA256, reference);
+        let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        hub.board_call(
+            "receiver",
+            &v1::BoardCall {
+                from_agent: "a".into(),
+                project_id: "p".into(),
+                tool: "task_dispatch_release".into(),
+                arguments_json: serde_json::json!({ "task_id": task, "dispatch_digest": hex })
+                    .to_string(),
+                dispatch_failure_reason: v1::DispatchFailureReason::Refused as i32,
+                ..Default::default()
+            },
+            crate::server::now_ms(),
+        )
+    }
+
+    /// t-18528: a person's give whose claim the hub stored but whose answer never reached the node, which typed nothing and said the give
+    /// failed. The node gives the claim back by the digest of the give's reference, and the card is open again; the record that named it is gone.
+    #[test]
+    fn a_persons_give_whose_claim_got_no_answer_is_given_back() {
+        let (hub, path, task, reference, _links) = a_give_whose_claim_got_no_answer("t18528-back");
+        let row = |hub: &Hub| crate::dispatch_ref::claim_agent(hub.store(), "p", &task).unwrap();
+        assert!(
+            crate::dispatch_ref::get(hub.store(), "p", &task)
+                .unwrap()
+                .is_none(),
+            "no provenance"
+        );
+        assert_eq!(
+            row(&hub).as_deref(),
+            Some("receiver/a"),
+            "its record names the claim"
+        );
+        let answer = given_back_by_digest(&hub, &task, &reference);
+        assert!(
+            matches!(
+                answer.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{:?}",
+            answer.verdict
+        );
+        assert_eq!(owner_of(&hub, &task), "", "open again");
+        assert_eq!(row(&hub), None, "what named it is gone");
+        assert!(crate::dispatch_ref::get(hub.store(), "p", &task)
+            .unwrap()
+            .is_none());
+        drop(hub);
+        remove_db(&path);
+    }
+
+    /// t-18528: the same after the hub started again between the failed answer and the give-back: what names the claim is stored.
+    #[test]
+    fn a_persons_unanswered_claim_is_given_back_after_a_hub_restart() {
+        let (hub, path, task, reference, _links) =
+            a_give_whose_claim_got_no_answer("t18528-restart");
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        let row = |hub: &Hub| crate::dispatch_ref::claim_agent(hub.store(), "p", &task).unwrap();
+        assert!(
+            crate::dispatch_ref::get(hub.store(), "p", &task)
+                .unwrap()
+                .is_none(),
+            "no provenance"
+        );
+        assert_eq!(
+            row(&hub).as_deref(),
+            Some("receiver/a"),
+            "its record names the claim"
+        );
+        let answer = given_back_by_digest(&hub, &task, &reference);
+        assert!(
+            matches!(
+                answer.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{:?}",
+            answer.verdict
+        );
+        assert_eq!(owner_of(&hub, &task), "", "open again");
+        assert_eq!(row(&hub), None, "what named it is gone");
+        drop(hub);
+        remove_db(&path);
+    }
+
+    /// t-18528: give A's claim is stored and its answer is late; meanwhile the card is let go and given again by B, whose claim got no
+    /// answer. A's late success removes nothing of B's: B's claim is given back by its digest afterwards.
+    #[test]
+    fn a_late_success_of_an_earlier_give_leaves_the_later_record() {
+        use agora_protocol::handshake::TASK_DISPATCH_REF_V1;
+        let (hub, path) = hub_on_file("t18528-late");
+        let (_task, _links) = stage_handoff(&hub, vec![TASK_DISPATCH_REF_V1.into()]);
+        let task = board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_create",
+            serde_json::json!({ "title": "given twice" }),
+        ))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let first = person_gives(&hub, &task);
+        claim_with(&hub, &task, &first);
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_release",
+            serde_json::json!({ "task_id": task, "reason": "let go" }),
+        ));
+        let second = person_gives(&hub, &task);
+        claim_with(&hub, &task, &second);
+        hub.dispatch_answered(&second, false);
+        hub.dispatch_answered(&first, true);
+        let row = || crate::dispatch_ref::claim_agent(hub.store(), "p", &task).unwrap();
+        assert_eq!(row().as_deref(), Some("receiver/a"), "B's record stays");
+        let answer = given_back_by_digest(&hub, &task, &second);
+        assert!(
+            matches!(
+                answer.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{:?}",
+            answer.verdict
+        );
+        assert_eq!(owner_of(&hub, &task), "", "B's claim is given back");
+        assert_eq!(row(), None);
+        drop(hub);
+        remove_db(&path);
+    }
+
+    /// t-18528: the node learnt the claim's revision late and gives it back by that revision: the record that named it goes too.
+    #[test]
+    fn a_release_by_revision_takes_the_record_too() {
+        use agora_protocol::handshake::TASK_DISPATCH_REF_V1;
+        let (hub, path) = hub_on_file("t18528-revision");
+        let (_task, _links) = stage_handoff(&hub, vec![TASK_DISPATCH_REF_V1.into()]);
+        let task = board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_create",
+            serde_json::json!({ "title": "late answer" }),
+        ))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let reference = person_gives(&hub, &task);
+        let revision = claim_with(&hub, &task, &reference);
+        assert!(!revision.is_empty(), "the claim says its revision");
+        hub.dispatch_answered(&reference, false);
+        let row = || crate::dispatch_ref::claim_agent(hub.store(), "p", &task).unwrap();
+        assert_eq!(row().as_deref(), Some("receiver/a"));
+        let answer = hub.board_call(
+            "receiver",
+            &v1::BoardCall {
+                from_agent: "a".into(),
+                project_id: "p".into(),
+                tool: "task_dispatch_release".into(),
+                arguments_json: serde_json::json!({ "task_id": task, "claim_revision": revision })
+                    .to_string(),
+                dispatch_failure_reason: v1::DispatchFailureReason::Refused as i32,
+                ..Default::default()
+            },
+            crate::server::now_ms(),
+        );
+        assert!(
+            matches!(
+                answer.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{:?}",
+            answer.verdict
+        );
+        assert_eq!(owner_of(&hub, &task), "");
+        assert_eq!(row(), None, "the record goes with the claim");
+        drop(hub);
+        remove_db(&path);
+    }
+
+    /// t-18528: the agent let the card go and claimed it again itself before the give-back came. Its own claim stays.
+    #[test]
+    fn the_agents_own_later_claim_is_not_given_back() {
+        let (hub, path, task, reference, _links) = a_give_whose_claim_got_no_answer("t18528-own");
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_release",
+            serde_json::json!({ "task_id": task, "reason": "let go" }),
+        ));
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_claim",
+            serde_json::json!({ "task_id": task }),
+        ));
+        let _ = given_back_by_digest(&hub, &task, &reference);
+        assert_eq!(owner_of(&hub, &task), "receiver/a", "its own claim stands");
+        drop(hub);
+        remove_db(&path);
+    }
+
+    /// t-18528: the card was let go and given again, by another dispatch with its own reference, before the give-back of the first came.
+    /// The second give's claim stays.
+    #[test]
+    fn another_gives_later_claim_is_not_given_back() {
+        let (hub, path, task, reference, _links) = a_give_whose_claim_got_no_answer("t18528-other");
+        board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_release",
+            serde_json::json!({ "task_id": task, "reason": "let go" }),
+        ));
+        let second = person_gives(&hub, &task);
+        claim_with(&hub, &task, &second);
+        let _ = given_back_by_digest(&hub, &task, &reference);
+        assert_eq!(
+            owner_of(&hub, &task),
+            "receiver/a",
+            "the second give's claim stands"
+        );
+        assert!(crate::dispatch_ref::get(hub.store(), "p", &task)
+            .unwrap()
+            .is_some());
+        drop(hub);
+        remove_db(&path);
+    }
+
     #[test]
     fn an_accepted_report_leaves_one_channel_notice_and_a_hint() {
         use serde_json::json;
