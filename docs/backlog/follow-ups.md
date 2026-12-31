@@ -770,6 +770,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **A test of a job's memory cap has a limit of 0.9 s that a loaded machine misses** (2026-12-31, blackview).
+  `a_child_ended_at_the_cap_is_told_and_a_plain_failure_is_not` (`crates/agora-node/src/jobs/run.rs`) took 1.25 s for a job of 0.3 s once
+  in a whole run, and passed three times alone. The limit is there to show that no wait of the system's record is added; it should compare
+  with a plain job's own time.
 - **Tests with a home of their own build the fake agent over the network** (t-17803, 2026-12-30). `private_home::init` keeps `RUSTUP_HOME`
   but not `CARGO_HOME`. Where it runs before the shared support of `agora-fake-agent`, the inner `cargo build` looks for its packages in
   the empty home and fetches the registry's index each time; without a network these tests are red. Seen in 75 tests,
