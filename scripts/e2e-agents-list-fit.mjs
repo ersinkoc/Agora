@@ -158,7 +158,7 @@ try {
       const words = (seen?.lastElementChild ?? seen)?.getBoundingClientRect();
       const box = seen?.getBoundingClientRect();
       const inside = !seen || (words.top < box.bottom - 1);
-      return { name: name.textContent, spare: Math.round(right - counts.getBoundingClientRect().right), floor: parseFloat(getComputedStyle(name).minWidth), shown: name.clientWidth,
+      return { name: name.textContent, spare: Math.round(right - counts.getBoundingClientRect().right), floor: parseFloat(getComputedStyle(name).minWidth.replace(/^\D+/, '')), shown: name.clientWidth,
         seen: !seen ? 'online' : !inside ? 'left out' : words.left >= box.left - 1 && words.right <= box.right + 1 ? 'whole' : 'cut' };
     }))) check(h.spare >= 0 && h.shown >= Math.floor(h.floor) && h.seen !== 'cut' && (width < (lang === 'en' ? 288 : 390) || h.seen !== 'left out'),
       `${said(lang)}${width} px, by machine, ${h.name}: the counts are inside the head (${h.spare} px to its end), the name keeps its floor, the offline time is ${h.seen}`);
@@ -231,11 +231,11 @@ try {
         const wide = btn.querySelector('[data-group-counts-wide]');
         const drawn = (c) => getComputedStyle(c).display !== 'none' && getComputedStyle(c).visibility !== 'hidden' && !c.classList.contains('sr-only');
         const shown = [...counts.children].find(drawn);
-        return { name: name.textContent, shown: name.clientWidth, full: name.scrollWidth, floor: parseFloat(getComputedStyle(name).minWidth),
+        return { name: name.textContent, shown: name.clientWidth, full: name.scrollWidth, floor: parseFloat(getComputedStyle(name).minWidth.replace(/^\D+/, '')),
           nameRight: r(name).right, countsLeft: r(shown).left, countsRight: r(shown).right, head: r(btn).right, wide: drawn(wide),
           // What the counts and the name's floor need, and what the head has beside its icons: measured here from the layout, not from the
           // product's own fold decision, so the check holds with any font (a runner's DejaVu Sans is wider than the pinned Noto Sans).
-          need: wide.scrollWidth + parseFloat(getComputedStyle(name).minWidth),
+          need: wide.scrollWidth + parseFloat(getComputedStyle(name).minWidth.replace(/^\D+/, '')),
           room: btn.clientWidth - parseFloat(getComputedStyle(btn).paddingLeft) - parseFloat(getComputedStyle(btn).paddingRight) - (parseFloat(getComputedStyle(btn).columnGap) || 0)
             - [...btn.children].filter((c) => c !== counts && c !== name && getComputedStyle(c).position !== 'absolute')
               .reduce((sum, c) => sum + c.getBoundingClientRect().width + (parseFloat(getComputedStyle(btn).columnGap) || 0), 0),
@@ -305,7 +305,7 @@ try {
           const counts = head.querySelector('[data-group-counts-one]') ?? head.querySelector('[data-group-counts-wide]');
           const box = head.getBoundingClientRect();
           return { name: name.textContent, high: Math.round(box.height), spare: Math.round(box.right - counts.getBoundingClientRect().right), over: Math.round(counts.getBoundingClientRect().left - name.getBoundingClientRect().right),
-            floor: name.clientWidth + 1 >= Math.min(name.scrollWidth, parseFloat(getComputedStyle(name).minWidth)),
+            floor: name.clientWidth + 1 >= Math.min(name.scrollWidth, parseFloat(getComputedStyle(name).minWidth.replace(/^\D+/, ''))),
             contrast: Math.min(...words.map((w) => { const l = light(getComputedStyle(w).color); return (Math.max(l, ground) + 0.05) / (Math.min(l, ground) + 0.05); })) };
         });
       });

@@ -103,7 +103,8 @@ describe("a group's head", () => {
 
   it('folds its counts into one, what needs you with its shape, when they and the name\'s floor do not both fit', () => {
     // A stand-in for layout: the head is `room` px wide and all the counts take 120 px; the name's floor is 7ch (56 px in jsdom).
-    let room = 100;
+    // The counts alone fit in 125 px: it is the name's floor that folds them, however its least width is written.
+    let room = 125;
     const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
     const scroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollWidth');
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return (this as HTMLElement).hasAttribute('data-project-row') ? room : 0; } });

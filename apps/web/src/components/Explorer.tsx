@@ -119,7 +119,9 @@ function GroupCounts({ list, spread: sp, open, total = true }: { list: readonly 
         // The offline time gives way last, after the counts: it counts with the width its words need, not with what is left for it.
         room -= ((child as HTMLElement).dataset.lastSeen === undefined ? child : child.lastElementChild ?? child).getBoundingClientRect().width + gap;
       }
-      setFold(wide.scrollWidth + (parseFloat(getComputedStyle(name).minWidth) || 0) > room + 0.5);
+      // Its floor reads `56px`, or `min(56px, max(…))` with what very large text leaves it: the first number is the floor either way.
+      const floor = parseFloat(getComputedStyle(name).minWidth.replace(/^\D+/, '')) || 0;
+      setFold(wide.scrollWidth + floor > room + 0.5);
     };
     measure();
     // A font that arrives late (the window's own Inter after a wider fallback) changes what the counts and the name need, not the head's
