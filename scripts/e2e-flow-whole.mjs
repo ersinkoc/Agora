@@ -124,7 +124,8 @@ try {
   };
   const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`);
   const openBoard = async () => {
-    await page.goto(`${origin}/#/`);
+    // Only where the address differs: WebKit loads the page anew when it is sent to the address it is at, and the clock set ahead is lost.
+    if (page.url() !== `${origin}/#/`) await page.goto(`${origin}/#/`);
     for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');
     await sleep(1000);
     if (!(await shellShown(page))) throw new Error('e2e-flow-whole needs the window shell');

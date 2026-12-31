@@ -188,7 +188,7 @@ async function openTunnel(bin, port, hubDir, children) {
   return `http://127.0.0.1:${line.slice(7)}`;
 }
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, atSignIn, localAlias = false, nodeRelay, browserRelay } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], shellManifest = '', manifests = {}, nodePolicy, groupBy = 'machine', meshRelay = false, fresh = false, nodeEnv = {}, logDir, beforeLoad, atSignIn, localAlias = false, nodeRelay, browserRelay } = {}) {
   const bin = binary ?? process.env.AGORA_TEST_BINARY ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -392,6 +392,8 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     };
     page.on('request', onRequest);
     page.on('response', onResponse);
+    // `beforeLoad(page)`: a route on one of the window's files. The hub gives those as never changing, and WebKit does not ask again on a reload.
+    if (beforeLoad) await beforeLoad(page);
     await page.goto(`${origin}/`);
     // `atSignIn(page)` (e2e-first-load): checks of the sign-in screen as the page first draws it, before the code is typed.
     if (atSignIn) await atSignIn(page);

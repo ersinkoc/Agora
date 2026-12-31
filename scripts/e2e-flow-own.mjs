@@ -70,7 +70,7 @@ try {
   const wide = page.viewportSize();
   const phone = async (tab) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${s.origin}/#/board`);
+    await s.go('#/board');
     const picker = page.locator('[data-phone-board-project]');
     await until(async () => (await picker.count()) > 0 || (await page.locator('[data-phone-board]').count()) > 0, 30000);
     if (await picker.count()) {
@@ -174,7 +174,7 @@ try {
   const ended = await s.read(t2, two);
   console.log(`       board: ${ended.board} | flow page (${ended.state}): ${ended.hand.slice(0, 160)} | Home: ${ended.home.join(' || ')}`);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${s.origin}/#/`);
+  await s.go('#/');
   const over = page.locator('[data-flow-end="over"]:visible').first();
   check(await over.waitFor({ timeout: 90000 }).then(() => true, () => false), 'the phone’s Home says that the flow has ended');
   await over.getByRole('button', { name: 'Open flow', exact: true }).click();

@@ -41,7 +41,15 @@ export async function flowStage({ name, machines, policy }) {
   writeFileSync(join(first, 'gate.sh'), GATE);
   for (const a of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'init']]) git(first, ...a);
 
-  const stack = await startStack({ groupBy: 'project', logDir: own, ...(process.env.AGORA_TEST_WEB ? { web: process.env.AGORA_TEST_WEB } : {}) });
+  // A flow lasts whole hours, and a node refuses a statement that was not signed just now, so an end within a run's reach is signed by a window
+  // whose hour is shorter: the built window's signer multiplies the hours by one constant, which `sign({ left })` replaces for one signature.
+  let hourFound = 0;
+  const beforeLoad = (page) => page.route(/\/assets\/windowMain[^/]*\.js/, async (route) => {
+    const answer = await route.fetch();
+    const body = (await answer.text()).replace(/(teamVersion:[\w$]+\+1n,issuedAtMs:([\w$]+),expiresAtMs:\2\+[\w$]+\.hours\*)([\w$]+)/, (_, head, _at, hour) => { hourFound++; return `${head}(globalThis.agoraHourMs||${hour})`; });
+    await route.fulfill({ response: answer, body });
+  });
+  const stack = await startStack({ groupBy: 'project', beforeLoad, logDir: own, ...(process.env.AGORA_TEST_WEB ? { web: process.env.AGORA_TEST_WEB } : {}) });
   const { page, bin, env, hubDir, port, origin, run, work, trust } = stack;
   page.setDefaultTimeout(15000);
   const fake = join(dirname(bin), 'agora-fake-agent');
@@ -114,8 +122,10 @@ export async function flowStage({ name, machines, policy }) {
   // A machine's own board is its own card in All projects, beside the hub's copy, which says on how many machines it is.
   const shared = machines.length > 1;
   const boardButton = shared ? page.locator(`button[data-project-id="${pid}"]:visible`) : page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /machine/ });
+  // Only where the address differs: WebKit loads the page anew when it is sent to the address it is at.
+  const go = async (hash) => { if (page.url() !== `${origin}/${hash}`) await page.goto(`${origin}/${hash}`); };
   const openBoard = async () => {
-    await page.goto(`${origin}/#/`);
+    await go('#/');
     await clear();
     await sleep(700);
     if (!(await shellShown(page))) throw new Error(`${name} needs the window shell`);
@@ -130,7 +140,7 @@ export async function flowStage({ name, machines, policy }) {
     await page.locator('[data-project-tab="flow"]').click({ timeout: 30000 });
     await page.locator('[data-flow-page]').first().waitFor();
   };
-  const home = async () => { await clear(); await page.goto(`${origin}/#/`); await goPlace(page, 'Home'); await sleep(500); };
+  const home = async () => { await clear(); await go('#/'); await goPlace(page, 'Home'); await sleep(500); };
   const notices = page.locator('[data-flow-end]:visible');
   const told = () => notices.evaluateAll((l) => l.map((x) => `${x.dataset.flowEnd}: ${x.textContent}`.replace(/\s+/g, ' ')));
   const cardOf = (id) => page.locator(shared ? `li[data-task-id$="/${id}"]` : `li[data-task-id*='"${id}"']`).first();
@@ -164,15 +174,6 @@ export async function flowStage({ name, machines, policy }) {
     return r;
   };
   const setup = page.locator('[data-flow-setup]');
-  // A flow lasts whole hours, and a node refuses a statement that was not signed just now, so an end within a run's reach is signed by a window
-  // whose hour is shorter: the built window's signer multiplies the hours by one constant, which `sign({ left })` replaces for one signature.
-  let hourFound = 0;
-  await page.route(/\/assets\/windowMain[^/]*\.js/, async (route) => {
-    const answer = await route.fetch();
-    const body = (await answer.text()).replace(/(teamVersion:[\w$]+\+1n,issuedAtMs:([\w$]+),expiresAtMs:\2\+[\w$]+\.hours\*)([\w$]+)/, (_, head, _at, hour) => { hourFound++; return `${head}(globalThis.agoraHourMs||${hour})`; });
-    await route.fulfill({ response: answer, body });
-  });
-  await page.reload();
   /** Signs the flow that Set up shows. `hours`; `left`: minutes until its end instead. */
   const sign = async ({ text, hours, left } = {}) => {
     await setup.waitFor();
@@ -239,5 +240,5 @@ export async function flowStage({ name, machines, policy }) {
     console.log(failed ? `${failed} check(s) failed` : `${name}: all checks passed`);
     process.exit(failed ? 1 : 0);
   };
-  return { page, origin, pid, nodes, check, start, tool, rejoin, roles, prompts, gate, shoot, openBoard, openFlow, home, notices, told, cardOf, read, say, setup, sign, reviewOf, holds, status, report, decide, finish, moveToDo: (title) => moveToDo(page, title), clear };
+  return { page, origin, go, pid, nodes, check, start, tool, rejoin, roles, prompts, gate, shoot, openBoard, openFlow, home, notices, told, cardOf, read, say, setup, sign, reviewOf, holds, status, report, decide, finish, moveToDo: (title) => moveToDo(page, title), clear };
 }
