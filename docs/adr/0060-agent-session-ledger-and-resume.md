@@ -285,3 +285,52 @@ second one starts beside it, and a job's end reaches a helper that changed its p
 
 **From the build** (t-15508). The window and the CLI keep their words for the refusal with the process number: a machine with an earlier version
 still answers with it.
+
+## Amendment F (Proposed, 2026-12-31, t-18203) — The same after a crash of the agent alone
+
+This amendment awaits the maintainer's decision. Amendment A still stands as written.
+
+**Today.** When only the program fails, the supervisor can start it again under the same agent id.
+In eight local board trials with the fake agent (ordinary assignment or flow give, terminal or chat,
+fresh or resumed), the person still saw the same holder in the board data. The card gained no restart
+entry. Chat kept the earlier exchange and showed `adapter.restarting`. The terminal started again.
+The replacement received no task prompt or task mail. Advancing the flow clock left it waiting for
+a report until its grant expired. The leader then heard about expiry. Even at 24 hours the card
+remained claimed. The trials verified the resume command or loaded session id, not a provider's memory.
+
+**Proposed decision**
+
+1. Apply Amendment A to an automatic restart after failure when the node permits automatic resume and
+   `resume.continue`, the last reliable state **before** the failure was **working**, and the same
+   conversation resumes. Capture that state before the exit clears it. Ownership alone proves nothing.
+   Never send for idle, needs you, finished, unknown, a deliberate stop or a person's restart.
+   Do not send while the agent or project is paused (ADR-0210). Immediately before delivery, recheck
+   permissions, run and any assignments held at failure. If a card was taken back, released or passed
+   on, or ownership cannot be verified, skip the sentence. The hub cannot opt in.
+2. Use the manifest's one `continue` sentence. Reword it in the five manifests that name a machine
+   restart so it fits both interruptions, including recovery after a node restart. A fresh start,
+   a fallback or uncertain continuity gets **no input**, including a card number or title. A title can
+   contain instructions and the agent lacks the earlier context. Never resend the work, release the
+   claim or advance a flow on a restart.
+3. On a native terminal resume, use only `continue_argv`. The old program's input box died with it.
+   Never type into the replacement terminal or append to a person's words (t-18075). In chat, wait
+   for a confirmed load and queue the prompt behind anything the person already sent. Drop it on a
+   question, another turn, a stop or loss of eligibility. An unsent draft stays in the window. The
+   node cannot see it and a queued prompt leaves it alone.
+4. Send at most once per interruption. Today `AUTO_RESUME_COOLDOWN_MS` guards automatic node recovery
+   (`daemon/workers.rs`). The supervisor instead defaults to five retries after 1, 2, 4, 8 and 16 seconds
+   (`supervisor/mod.rs`). Keep those retries. Share a ten-minute exclusion for the **sentence** across both
+   paths. Reserve it durably before delivery, skip on uncertain writes, and count consecutive failed starts
+   as one interruption until genuine work resumes. A timer alone never sends a message.
+5. The card stays as it is. No `TaskHistoryKind` in `events.proto` means a restart. A checkpoint
+   would claim the holder reported progress and a dispatch failure would deny delivery. A new history
+   kind and capability need separate approval. This amendment changes no schema or command.
+
+**Remaining gap.** Without a sentence a flow can still wait until expiry. A separate option is to
+tell the local project's leader once per interruption through `flow_notice` for a still-held flow card.
+That needs a new cause. The ten-minute notice in `flow_stand.rs` covers an ungiven card. The local
+driver skips shared boards, whose writer cannot infer this crash from a waiting step.
+
+**Tests if adopted.** Replay both delivery paths with working and nonworking agents, a fresh fallback,
+a question, queued input, policy off, a pause, a transfer, a crash loop and a node restart inside ten minutes.
+Count actual inputs and check that the board still tells the truth.
