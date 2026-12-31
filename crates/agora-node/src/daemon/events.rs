@@ -18,6 +18,17 @@ pub(super) fn host_name(env: Option<String>, system: Option<String>, node: &str)
         .map_or_else(|| node.to_string(), str::to_string)
 }
 
+/// How a write takes part in what the node knows of its folders and agents (`Reported`) and in the session ledger (t-17991).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Known {
+    /// A fact of now: noted, and learned by the ledger.
+    Learned,
+    /// Said again (an announcement): the ledger does not learn it, and a folder's registration is the one known now.
+    Restated,
+    /// A folder's branch, read just now: the registration known now with only its branch changed; learned once decided.
+    Branch,
+}
+
 impl EventSink {
     pub(crate) fn redact_task_text(&self, text: &mut String, cap: usize) {
         if let Some(store) = self.secrets.get() {
@@ -390,7 +401,8 @@ impl EventSink {
     /// and `log` one at a time to write. The waiting approvals are recorded under the approval queue's lock (announcer, queue, then
     /// the sink's own locks: the order is spawner, routes, queue, event sink, and nothing in this sink takes an approvals lock), so
     /// a request decided meanwhile is never restated after its `ApprovalResolved`. Nothing that holds the supervisor's or an
-    /// approvals lock ever waits for the `announcer` lock, and `log` is never held while taking another lock.
+    /// approvals lock ever waits for the `announcer` lock. `log` is held while taking another lock only for `reported` (t-17991: a
+    /// kind an announcement repeats is noted in the same step as its write), and nothing holds `reported` while it takes `log`.
     pub fn announce(&self) {
         self.announce_as(Announce::Restart);
     }
@@ -1187,13 +1199,19 @@ impl EventSink {
     }
 
     pub(super) fn write_as(&self, body: Body, learn: bool) {
+        let known = if learn {
+            Known::Learned
+        } else {
+            Known::Restated
+        };
         // A full disk must never stop agents: what it refuses waits for room (`EventLog`).
-        let _ = self.try_write_as(body, learn, true);
+        let _ = self.try_write_as(body, known, true);
     }
 
-    /// `keep`: an event the disk refuses waits for room; otherwise it is an error, and the caller's to give again.
-    fn try_write_as(&self, mut body: Body, learn: bool, keep: bool) -> io::Result<()> {
-        if let Some(ledger) = self.ledger.get().filter(|_| learn) {
+    /// `keep`: an event the disk refuses waits for room; otherwise it is an error, and the caller's to give again. Whether it was
+    /// written (or waits for room): a registration that [`Known`] leaves out is not.
+    fn try_write_as(&self, mut body: Body, known: Known, keep: bool) -> io::Result<bool> {
+        if let Some(ledger) = self.ledger.get().filter(|_| known == Known::Learned) {
             ledger.observe(&body, now_ms());
         }
         // ADR-0155 (supplement, field 40): the first run is what the ledger kept from the agent's first start, read after it learned
@@ -1208,13 +1226,6 @@ impl EventSink {
                 .map(Vec::from)
                 .unwrap_or_default();
         }
-        // Only the few kinds a resync announcement repeats take this lock; every other event goes straight to the log.
-        if Reported::keeps(&body) {
-            self.reported
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .note(&body);
-        }
         let online = matches!(body, Body::NodeOnline(_));
         let started = match &body {
             Body::AgentStarted(e) => Some(AgentId::new(&e.agent_id)),
@@ -1227,6 +1238,45 @@ impl EventSink {
             }
         }
         let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        // Only the few kinds a resync announcement repeats take this lock; every other event goes straight to the log.
+        // t-17991: they are noted under the log's lock, in the same step as their write, so the log says them in the order the node
+        // knew them. A folder's registration restated by an announcement is the one known now, not the copy the announcement took
+        // before: a count or a branch the Git watcher recorded since is never put back. A folder removed since is not said again.
+        // A branch repair takes the registration known now and changes only its branch; one for a folder removed since, or already on
+        // that branch, records nothing.
+        if Reported::keeps(&body) {
+            let mut reported = self.reported.lock().unwrap_or_else(|e| e.into_inner());
+            let taken = match (&body, known) {
+                (Body::WorkspaceRegistered(w), Known::Restated) => {
+                    Some(reported.workspaces.get(&w.workspace_id).cloned())
+                }
+                (Body::WorkspaceRegistered(w), Known::Branch) => Some(
+                    reported
+                        .workspaces
+                        .get(&w.workspace_id)
+                        .filter(|now| now.branch != w.branch)
+                        .map(|now| v1::WorkspaceRegistered {
+                            branch: w.branch.clone(),
+                            ..now.clone()
+                        }),
+                ),
+                _ => None,
+            };
+            match taken {
+                Some(Some(now)) => {
+                    body = Body::WorkspaceRegistered(now);
+                    if known == Known::Branch {
+                        reported.note(&body);
+                    }
+                }
+                Some(None) => return Ok(false),
+                None => reported.note(&body),
+            }
+        }
+        // The session ledger learns a branch repair once it is decided, after the write. A registration with another branch recorded in
+        // between would be learned first and then overwritten by this one, and the ledger would keep the older branch until the folder's
+        // next branch change or start; only the Git watcher and a start write branches (agent-36).
+        let learn_after = (known == Known::Branch).then(|| body.clone());
         let mut ev = v1::Event {
             producer_id: self.producer.clone(),
             seq: 0,
@@ -1250,15 +1300,18 @@ impl EventSink {
                     self.last_online.store(seq, Ordering::Release);
                 }
                 logged.extend(started);
-                Ok(())
+                Ok(true)
             }
             Err(e) if keep => {
                 log.keep(ev, &e);
-                Ok(())
+                Ok(true)
             }
             Err(e) => Err(e),
         };
         drop(log);
+        if let (Some(body), Some(ledger), Ok(true)) = (&learn_after, self.ledger.get(), &recorded) {
+            ledger.observe(body, now_ms());
+        }
         // t-10646: noted once the start is in the log, so a value the feeds tell after taking it comes after the start.
         if !logged.is_empty() {
             self.started
@@ -1805,7 +1858,7 @@ impl EventSink {
             if !self.says_card(&body) {
                 continue;
             }
-            self.try_write_as(self.redact_body(body), false, false)?;
+            self.try_write_as(self.redact_body(body), Known::Restated, false)?;
         }
         Ok(())
     }
@@ -2220,22 +2273,27 @@ impl EventSink {
     /// or when the branch is the same. Whether it was recorded.
     pub fn follow_branch(&self, folder: &Path, branch: &str) -> bool {
         let id = format!("directory:{}", folder.to_string_lossy());
-        let again = {
-            let known = self.reported.lock().unwrap_or_else(|e| e.into_inner());
-            match known.workspaces.get(&id) {
-                Some(w) if w.branch != branch => {
-                    let mut w = w.clone();
-                    w.branch = branch.to_string();
-                    Some(w)
-                }
-                _ => None,
-            }
-        };
-        let Some(w) = again else {
-            return false;
-        };
-        self.record(Body::WorkspaceRegistered(w));
-        true
+        // A first look without the log's lock: a calm folder costs one map read.
+        let differs = self
+            .reported
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .workspaces
+            .get(&id)
+            .is_some_and(|w| w.branch != branch);
+        differs && self.record_branch(&id, branch)
+    }
+
+    /// [`Self::follow_branch`]'s registration, decided under the log's lock (t-17991): of the registration known at that moment, with
+    /// only the branch changed. A folder removed since, or already on that branch, records nothing. Whether it was recorded.
+    pub(super) fn record_branch(&self, workspace_id: &str, branch: &str) -> bool {
+        let wanted = self.redact_body(Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+            workspace_id: workspace_id.to_string(),
+            branch: branch.to_string(),
+            ..Default::default()
+        }));
+        self.try_write_as(wanted, Known::Branch, true)
+            .unwrap_or(false)
     }
 
     pub fn git_status_changed(&self, worktree_id: &str, st: &git::GitStatus) {

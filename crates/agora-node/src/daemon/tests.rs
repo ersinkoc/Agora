@@ -1021,8 +1021,8 @@ pub(super) mod announce_tests {
         assert_eq!(branches, vec!["feature".to_string()]);
     }
 
-    /// t-17968 (agent-335): an announcement restated from a copy taken before a branch repair puts the old branch and the old count back.
-    /// The next fresh read repairs the branch again from that copy, and the count is said again right after, so neither stays wrong.
+    /// t-17968 (agent-335): a branch repair says the folder's count again. t-17991: an announcement restated from a copy taken before
+    /// the repair no longer puts the old branch back, so the next read finds nothing to repair.
     #[test]
     fn a_branch_repair_says_the_count_again_after_a_stale_announcement() {
         use super::super::workers::{follow_branch, Said};
@@ -1056,21 +1056,152 @@ pub(super) mod announce_tests {
             "only this folder's"
         );
         last.insert((folder.to_path_buf(), true), counted.clone());
-        // The announcement's copy was taken before the repair: it restates main and no count.
-        s.restate(Body::WorkspaceRegistered(old));
+        // The announcement's copy was taken before the repair: what it restates is the branch known now.
         let mark = s.next_seq() - 1;
-        assert!(
-            follow_branch(&s, &mut last, folder, "feature"),
-            "repaired again"
-        );
-        assert!(
-            !last.contains_key(&(folder.to_path_buf(), true)),
-            "and the count said again"
-        );
+        s.restate(Body::WorkspaceRegistered(old));
         assert!(matches!(
             said(&s, mark).as_slice(),
             [Body::WorkspaceRegistered(w)] if w.branch == "feature"
         ));
+        assert!(
+            !follow_branch(&s, &mut last, folder, "feature"),
+            "nothing to repair"
+        );
+        assert!(
+            last.contains_key(&(folder.to_path_buf(), true)),
+            "nor a count to say again"
+        );
+    }
+
+    /// t-17991 (agent-335): a branch repair is decided under the log's lock, of the registration known then: one for a folder removed
+    /// after the watcher's first look records nothing, so the removed folder never comes back; the session ledger learns only a repair
+    /// that was written.
+    #[test]
+    fn a_branch_repair_never_brings_back_a_removed_folder() {
+        let s = sink("branch-removed");
+        let ledger = Arc::new(crate::ledger::Ledger::in_memory());
+        s.set_ledger(Arc::clone(&ledger));
+        s.record(Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+            workspace_id: "directory:/w/p4".into(),
+            node_id: "n1".into(),
+            project_id: "p1".into(),
+            path: "/w/p4".into(),
+            branch: "main".into(),
+            ..Default::default()
+        }));
+        s.record(Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+            agent_id: "a4".into(),
+            workspace_id: "directory:/w/p4".into(),
+        }));
+        s.record(Body::AgentStarted(v1::AgentStarted {
+            agent_id: "a4".into(),
+            node_id: "n1".into(),
+            project_id: "p1".into(),
+            kind: "fake".into(),
+            level: 2,
+            ..Default::default()
+        }));
+        assert!(!s.record_branch("directory:/w/p4", "main"), "already on it");
+        assert!(s.record_branch("directory:/w/p4", "feature"));
+        assert_eq!(
+            ledger.get("a4").unwrap().branch,
+            "feature",
+            "learned once written"
+        );
+        // Removed between the watcher's first look and its record.
+        s.record(Body::WorktreeRemoved(v1::WorktreeRemoved {
+            worktree_id: "/w/p4".into(),
+        }));
+        let mark = s.next_seq() - 1;
+        assert!(!s.record_branch("directory:/w/p4", "other"));
+        assert!(said(&s, mark).is_empty(), "nothing recorded");
+        assert_eq!(ledger.get("a4").unwrap().branch, "feature", "nor learned");
+        let mark = s.next_seq() - 1;
+        s.announce_present(&[], &[], super::super::Announce::Present);
+        assert!(
+            !said(&s, mark).iter().any(
+                |b| matches!(b, Body::WorkspaceRegistered(w) if w.workspace_id == "directory:/w/p4")
+            ),
+            "the removed folder is not announced"
+        );
+    }
+
+    /// t-17991: an announcement copies the folders' registrations and restates them afterwards. What the Git watcher records in between
+    /// (a count, a branch) is what the restatement says and what a later announcement says too: the older copy never comes back. A
+    /// folder removed in between is not said again, and a calm folder is said as it is, once per announcement.
+    #[test]
+    fn an_announcement_never_puts_a_folders_older_count_or_branch_back() {
+        let s = sink("announce-stale-copy");
+        let old = v1::WorkspaceRegistered {
+            workspace_id: "directory:/w/p3".into(),
+            node_id: "n1".into(),
+            project_id: "p1".into(),
+            path: "/w/p3".into(),
+            branch: "main".into(),
+            ..Default::default()
+        };
+        s.record(Body::WorkspaceRegistered(old.clone()));
+        let folder_of = |b: &Body| match b {
+            Body::WorkspaceRegistered(w) if w.workspace_id == "directory:/w/p3" => {
+                Some((w.branch.clone(), w.files_changed))
+            }
+            _ => None,
+        };
+        let announced = |s: &EventSink| {
+            let mark = s.next_seq() - 1;
+            s.announce_present(&[], &[], super::super::Announce::Present);
+            said(s, mark)
+                .iter()
+                .filter_map(folder_of)
+                .collect::<Vec<_>>()
+        };
+        // The count: recorded after the announcement's copy, before its restatement.
+        s.record(Body::WorkspaceStatusChanged(v1::WorkspaceStatusChanged {
+            workspace_id: "directory:/w/p3".into(),
+            files_changed: 3,
+            ..Default::default()
+        }));
+        let mark = s.next_seq() - 1;
+        s.restate(Body::WorkspaceRegistered(old.clone()));
+        assert_eq!(
+            said(&s, mark)
+                .iter()
+                .filter_map(folder_of)
+                .collect::<Vec<_>>(),
+            vec![("main".to_string(), 3)],
+            "the count known now, not the copy's"
+        );
+        assert_eq!(
+            announced(&s),
+            vec![("main".to_string(), 3)],
+            "and kept for the next one"
+        );
+        // The branch, the same way.
+        assert!(s.follow_branch(std::path::Path::new("/w/p3"), "feature"));
+        let mark = s.next_seq() - 1;
+        s.restate(Body::WorkspaceRegistered(old.clone()));
+        assert_eq!(
+            said(&s, mark)
+                .iter()
+                .filter_map(folder_of)
+                .collect::<Vec<_>>(),
+            vec![("feature".to_string(), 3)]
+        );
+        assert!(
+            !s.follow_branch(std::path::Path::new("/w/p3"), "feature"),
+            "nothing to repair"
+        );
+        // A calm folder: each announcement says it once, as it is.
+        assert_eq!(announced(&s), vec![("feature".to_string(), 3)]);
+        assert_eq!(announced(&s), vec![("feature".to_string(), 3)]);
+        // Removed after the copy: not said again.
+        s.record(Body::WorktreeRemoved(v1::WorktreeRemoved {
+            worktree_id: "/w/p3".into(),
+        }));
+        let mark = s.next_seq() - 1;
+        s.restate(Body::WorkspaceRegistered(old));
+        assert!(said(&s, mark).iter().filter_map(folder_of).next().is_none());
+        assert!(announced(&s).is_empty());
     }
 
     /// ADR-0190 Amendment E: the count says `wake_turn` only while the run says that its last notice began a turn and that notice covered

@@ -634,11 +634,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the background, the one that tells (`net/tellOnce.ts`) may have been opened after the agent stopped and never saw it, and then nobody tells;
   or it tells and is closed just before the other window's time comes, and that one tells again. Mend: keep what was told, per agent and
   stop, where all windows of a person read it, as the read marks are.
-- **An announcement can put a folder's old count back until its next change** (t-17968, agent-335, by reading). An announcement
-  copies the folders' registrations and restates them afterwards (`announce_present` in `crates/agora-node/src/daemon/events.rs`).
-  When the Git watcher records a new count in between, the restated copy takes the old count back, and the watcher, whose last said
-  count is already the new one (`last` in `crates/agora-node/src/daemon/workers.rs`), does not say it again: the hub and a new window
-  keep the old number until the folder changes. A branch repair says the count again (t-17968); a plain count change does not.
+- **An announcement can bind an agent to a folder removed since it took its copy** (t-17991, agent-36, by reading). `announce_present`
+  (`crates/agora-node/src/daemon/events.rs`) restates each running directory agent's `AgentWorkspaceBound` from its copy. Since t-17991 a
+  folder removed after the copy is no longer registered again, but the binding is still said and noted, so `bound` names a folder that
+  is gone. It needs an agent still running in a removed folder. The registration's rule would close it: a binding is said only for a
+  folder known at that moment.
 
 ## Windows (**win**)
 

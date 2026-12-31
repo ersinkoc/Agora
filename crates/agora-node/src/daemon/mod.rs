@@ -274,7 +274,7 @@ pub struct EventSink {
     marks: Arc<crate::event_buffer::Marks>,
     /// Says again what the hub must know about this node, see [`EventSink::announce`].
     announcer: Mutex<Option<Announcer>>,
-    /// See [`Reported`]. Never held together with `log`.
+    /// See [`Reported`]. Taken under `log` (t-17991: noted in the same step as the write), never the other way round.
     reported: Mutex<Reported>,
     /// The `seq` of the last `NodeOnline` recorded, 0 for none (ADR-0055: a resync says `NodeOnline` only when the hub lost it).
     last_online: AtomicU64,
