@@ -627,8 +627,10 @@ the card's text or place, and a hand-on, are refused until it is decided. The le
 the presses that free them. With no flow enabled, the leader gets the same list on takeover. If the team has no leader,
 the hub only logs the held cards. Storing the board records the current event number, so another start does not repeat the notice
 for cards still held. Not covered: a card made after the copy (its
-number is kept, t-15811), one edited or moved after it, a card that only an older hub wrote, and the holder's checkpoint, which a
-decided card does not keep.
+number is kept, t-15811), one edited or moved after it, and a card that only an older hub wrote.
+
+Loading the older board leaves the logged claim revision and the holder's checkpoint intact. A refused Take back keeps both.
+A successful Take back ends the claim and clears its checkpoint, as on any shared board.
 
 ## How a node runs a check
 

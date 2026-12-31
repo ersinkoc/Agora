@@ -1580,6 +1580,41 @@ fn t18379_review_then_claimed_after_a_return() {
     s.end();
 }
 
+#[test]
+fn t18560_a_held_cards_checkpoint_stays_until_the_claim_ends() {
+    let (mut s, card) = copied(
+        "t18560-checkpoint",
+        false,
+        |_, _| {},
+        |s, id| {
+            claim(s, X, id);
+            let note = serde_json::json!({"task_id": id, "summary": "half way", "commits": ["1".repeat(40)], "branch": "work"});
+            s.says(X, "task_checkpoint", &note.to_string());
+        },
+    );
+    let row = || s.hub.view().0.tasks[&format!("p/{card}")].clone();
+    let revision = claim_of(&s, &card);
+    let kept = row().checkpoint.unwrap();
+    assert_eq!(kept.holder_agent_id, X);
+    assert_eq!(kept.claim_revision, revision);
+    assert_eq!(kept.summary, "half way");
+
+    assert!(take_back(&s, &card, revision + 1).is_err());
+    assert_eq!(held(&s), std::slice::from_ref(&card));
+    assert_eq!(claim_of(&s, &card), revision);
+    assert_eq!(row().checkpoint.as_ref(), Some(&kept));
+
+    take_back(&s, &card, revision).unwrap();
+    let released = row();
+    assert!(released.owner.is_empty());
+    assert!(released.checkpoint.is_none());
+    starts_clean(&mut s, "checkpoint");
+    assert!(s.hub.view().0.tasks[&format!("p/{card}")]
+        .checkpoint
+        .is_none());
+    s.end();
+}
+
 /// A Take back at a revision the window did not read is refused after the card took the log's word, which is put back: the card stays
 /// held; the right revision then works.
 #[test]
