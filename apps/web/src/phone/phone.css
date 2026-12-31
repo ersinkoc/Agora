@@ -222,10 +222,9 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 :is(.phone, .page-frame--phone) .kit-row:has(> .kit-row__meta > .kit-pill) { flex-wrap: wrap; }
 :is(.phone, .page-frame--phone) .kit-row:has(> .kit-row__meta > .kit-pill) > .kit-row__label { flex-basis: clamp(0rem, (15rem - 100%) * 999, min(4rem, 100% - 2rem)); }
 :is(.phone, .page-frame--phone) .set-list { grid-template-columns: minmax(0, 1fr); }
-/* A preset's name, its marks, and the word on a stopped agent's button break rather than lose their ends. */
+/* A preset's name and its marks break rather than lose their ends. */
 :is(.phone, .page-frame--phone) .set-item__name { white-space: normal; overflow-wrap: anywhere; }
 :is(.phone, .page-frame--phone) .set-item__end .kit-pill { height: auto; min-height: 1.25rem; white-space: normal; overflow-wrap: anywhere; }
-.phone-agents .resume-chip { white-space: normal; overflow-wrap: anywhere; }
 /* A low disk's sign keeps its place before the words: they give it the room and break. */
 .phone [data-disk-line] > span:nth-child(2) { max-width: calc(100% - 1.25rem); }
 

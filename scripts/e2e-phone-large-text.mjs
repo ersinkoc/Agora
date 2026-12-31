@@ -1,7 +1,8 @@
-// With the text at 200 % every text grows, and nothing on a small phone is cut off at the edge (t-18037, t-18441). The size is the browser's
-// own letter size, as a person sets it (WebKit has no switch for it: there the page's scale stands in, which comes to the same). The demo window, Turkish (the longer words), on a
-// touch screen 320 and 390 px wide, page by page: Home, Agents, Projects, a project's tabs, Team chat, Machines, a machine's pages, an
-// agent, its conversation with a group of steps opened and a step that runs, More, Settings and its sections. On each page it lists
+// With larger text every text grows, and nothing is cut off at the edge (t-18037, t-18441, t-18473). The size is the browser's own letter
+// size, as a person sets it (WebKit has no switch for it: there the page's scale stands in, which comes to the same). The demo window, in
+// Turkish (the longer words): on a touch screen 320 and 390 px wide at 200 %, and on a desktop 1440 px wide at 150 %. Page by page: Home,
+// Agents, Projects, a project's tabs, Team chat, Machines, a machine's pages, an agent, its conversation with a group of steps opened and
+// a step that runs, More, Settings and its sections. On each page it lists
 //   1. every text, picture and control that ends beyond the page's edge, or beyond a box that cuts what does not fit;
 //   2. every button whose words stand outside it;
 //   3. every control that lies over another one of the same layer;
@@ -27,9 +28,11 @@ const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SC
 if (shots) mkdirSync(shots, { recursive: true });
 const only = process.env.LARGE_TEXT_ONLY?.split(',');
 // 1 walks with the usual text size, to hold two versions' pictures side by side: what is mended for large text changes nothing there.
-const scale = process.env.LARGE_TEXT_SCALE ?? '2';
-// 0 walks as a narrow window with a mouse, where nothing is grown for a finger.
-const touch = process.env.LARGE_TEXT_TOUCH !== '0';
+// 0 walks the phone's pages as a narrow window with a mouse, where nothing is grown for a finger. LARGE_TEXT_WINDOW=phone or desk walks one.
+const WINDOWS = [
+  { name: 'phone', scale: '2', touch: process.env.LARGE_TEXT_TOUCH !== '0', height: 844, widths: [320, 390], ready: '.phone__bottom' },
+  { name: 'desk', scale: '1.5', touch: false, height: 900, widths: [1440], ready: 'footer' },
+].filter(({ name }) => (process.env.LARGE_TEXT_WINDOW ?? name) === name).map((w) => ({ ...w, scale: process.env.LARGE_TEXT_SCALE ?? w.scale }));
 
 const PAGES = Object.entries({
   home: '#/', needs: '#/needs', agents: '#/agents', agent: '#/agent/a1', 'agent-asks': '#/agent/a2',
@@ -90,7 +93,7 @@ function faults() {
   };
   // A page's own scrolling box that grew wider than the page is the fault itself, not a strip: a strip is shorter than half the screen.
   // A conversation's log is a page's box however short it is on a small screen.
-  const strip = (box) => !box.matches('[role="log"]') && (box.clientHeight < innerHeight / 2 || box.matches('pre, table, [role="table"]') || box.querySelector(':scope > table'));
+  const strip = (box) => !box.matches('[role="log"]') && (box.clientHeight < innerHeight / 2 || box.matches('pre, table, [role="table"], [data-board-lanes]') || box.querySelector(':scope > table'));
   const out = [];
   const beyond = (el, r, own = false) => {
     if (!shown(el, r)) return;
@@ -98,7 +101,10 @@ function faults() {
     if (frame.box && frame.box.clientWidth <= 1) return; // words kept for a screen reader
     if (frame.ellipsis || (frame.scrolls && strip(frame.scrolls))) return;
     const edge = frame.box?.getBoundingClientRect();
-    const right = Math.min(width, edge ? edge.right : width);
+    // A box that cuts, inside a strip: only its own edge counts, for the strip scrolls it into sight.
+    const outer = frame.box && frameOf(frame.box).scrolls;
+    const wide = outer && strip(outer) ? Infinity : width;
+    const right = Math.min(wide, edge ? edge.right : wide);
     const left = Math.max(0, edge ? edge.left : 0);
     const over = Math.round(Math.max(r.right - right, left - r.left));
     if (over > 1) out.push({ el, over, by: frame.box && edge.right < width - 1 ? say(frame.box) : 'page' });
@@ -106,7 +112,8 @@ function faults() {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (!node.data.trim() || node.parentElement.closest('script, style, svg, .xterm, canvas')) continue;
+    // The dot between two facts is cut on purpose where it would begin a line.
+    if (!node.data.trim() || node.data.trim() === '·' || node.parentElement.closest('script, style, svg, .xterm, canvas')) continue;
     if (getComputedStyle(node.parentElement).textOverflow === 'ellipsis') continue;
     const range = document.createRange();
     range.selectNodeContents(node);
@@ -162,6 +169,7 @@ function faults() {
   const overlaps = [];
   parts.forEach((a, i) => parts.slice(i + 1).forEach((b) => {
     if (a.el.contains(b.el) || b.el.contains(a.el) || a.layer !== b.layer) return;
+    if (a.el.closest('.machine-list__faces') && b.el.closest('.machine-list__faces')) return; // portraits in a stack
     if (a.el.closest('label') && a.el.closest('label') === b.el.closest('label')) return;
     const [x, y] = meet(a.box, b.box);
     if (x <= 2 || y <= 2) return;
@@ -233,41 +241,49 @@ await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
 let failed = 0;
 let walked = 0;
-const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox', `--blink-settings=defaultFontSize=${16 * scale}`] });
 try {
-  for (const scheme of shots ? ['dark', 'light'] : ['dark']) {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: touch, colorScheme: scheme, reducedMotion: 'reduce' });
-    await ctx.clock.setFixedTime(new Date('2026-12-31T10:00:00Z')); // two versions' pictures differ by what they draw, not by the hour
-    const page = await ctx.newPage();
-    page.on('pageerror', (error) => { failed++; console.log(`FAIL ${scheme} ${error.message}`); });
-    await page.addInitScript(() => localStorage.setItem('ui.language', 'tr'));
-    for (const width of [320, 390]) {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(`${base}#/demo`, { timeout: 120_000 });
-      await page.waitForSelector('.phone__bottom', { timeout: 120_000 });
-      if (engine === 'webkit') await page.evaluate((to) => document.documentElement.style.setProperty('--text-scale', to, 'important'), scale);
-      for (const [name, hash] of PAGES) {
-        await page.evaluate((to) => { location.hash = to; }, hash);
-        await page.evaluate(async () => { await document.fonts.ready; });
-        await page.waitForLoadState('networkidle'); // a page's own part loads on its first visit
-        await page.waitForTimeout(350);
-        if (PRESS[name]) { await PRESS[name](page); await page.waitForTimeout(350); }
-        const size = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
-        const { faults: found, page: wider, texts, small } = await page.evaluate(faults);
-        const ok = found.length === 0 && wider <= 1 && size === `${16 * scale}px` && texts > 20;
-        walked++;
-        if (!ok) failed++;
-        if (scheme === 'dark' || !ok) console.log(`${ok ? 'ok  ' : 'FAIL'} ${width} ${name}${wider > 1 ? `, the page is ${wider} px too wide` : ''}${size === `${16 * scale}px` ? '' : `, text ${size}`}`);
-        for (const line of ok ? [] : found.slice(0, 40)) console.log(`       ${line}`);
-        if (!ok && found.length > 40) console.log(`       and ${found.length - 40} more`);
-        if (scheme === 'dark') for (const line of small) console.log(`  small ${line}`);
-        if (shots) await page.screenshot({ path: join(shots, `large-text-${name}-${width}-${scheme}.png`) });
+  for (const { scale, touch, height, widths, ready } of WINDOWS) {
+    const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox', `--blink-settings=defaultFontSize=${16 * scale}`] });
+    try {
+      for (const scheme of shots ? ['dark', 'light'] : ['dark']) {
+        const ctx = await browser.newContext({ viewport: { width: widths[0], height }, hasTouch: touch, colorScheme: scheme, reducedMotion: 'reduce' });
+        await ctx.clock.setFixedTime(new Date('2026-12-31T10:00:00Z')); // two versions' pictures differ by what they draw, not by the hour
+        const page = await ctx.newPage();
+        page.on('pageerror', (error) => { failed++; console.log(`FAIL ${scheme} ${error.message}`); });
+        await page.addInitScript(() => localStorage.setItem('ui.language', 'tr'));
+        for (const width of widths) {
+          await page.setViewportSize({ width, height });
+          await page.goto(`${base}#/demo`, { timeout: 120_000 });
+          await page.waitForSelector(ready, { timeout: 120_000 });
+          if (engine === 'webkit') await page.evaluate((to) => document.documentElement.style.setProperty('--text-scale', to, 'important'), scale);
+          for (const [name, hash] of PAGES) {
+            await page.evaluate((to) => { location.hash = to; }, hash);
+            await page.evaluate(async () => { await document.fonts.ready; });
+            await page.waitForLoadState('networkidle'); // a page's own part loads on its first visit
+            await page.waitForTimeout(350);
+              // On a desktop an agent's page has another agent's request in front of it: it is read on that agent's own page, and waits on the others.
+            const later = page.getByRole('alertdialog').getByRole('button', { name: 'Sonra', exact: true });
+            if (name !== 'agent-asks' && await later.count()) { await later.click(); await page.waitForTimeout(350); }
+            if (PRESS[name]) { await PRESS[name](page); await page.waitForTimeout(350); }
+            const size = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
+            const { faults: found, page: wider, texts, small } = await page.evaluate(faults);
+            const ok = found.length === 0 && wider <= 1 && size === `${16 * scale}px` && texts > 20;
+            walked++;
+            if (!ok) failed++;
+            if (scheme === 'dark' || !ok) console.log(`${ok ? 'ok  ' : 'FAIL'} ${width} ${name}${wider > 1 ? `, the page is ${wider} px too wide` : ''}${size === `${16 * scale}px` ? '' : `, text ${size}`}`);
+            for (const line of ok ? [] : found.slice(0, 40)) console.log(`       ${line}`);
+            if (!ok && found.length > 40) console.log(`       and ${found.length - 40} more`);
+            if (scheme === 'dark') for (const line of small) console.log(`  small ${line}`);
+            if (shots) await page.screenshot({ path: join(shots, `large-text-${name}-${width}-${scheme}.png`) });
+          }
+        }
+        await ctx.close();
       }
+    } finally {
+      await browser.close();
     }
-    await ctx.close();
   }
 } finally {
-  await browser.close();
   await server.close();
 }
 console.log(`${walked - failed} of ${walked} pages whole`);

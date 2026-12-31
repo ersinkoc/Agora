@@ -1,0 +1,1 @@
+- With larger text or a narrow list, Start again on a stopped agent shows its whole words on a desktop too.
