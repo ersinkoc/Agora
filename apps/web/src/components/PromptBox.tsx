@@ -25,6 +25,7 @@ import { CloseAgentContext } from './CloseAgent';
 import { closeAsk, isCloseCommand } from '../net/closeAgent';
 import { ChatActionsContext, MAX_QUEUED_PROMPT_BYTES, PROMPT_OUTCOME, turnStopWords, promptFailure, utf8Bytes, type PromptFailure, type PromptResult, type PromptSend } from './chatActions';
 import { refusalSentence } from '../net/errorText';
+import { leftTyped } from '../readyAgent/instruction';
 import { IME_GRACE_MS, sendsOnEnter } from './composer';
 import { applyFile } from '../net/atFile';
 import { FileMenu, NoFiles, useAtFiles } from './composerFiles';
@@ -151,8 +152,11 @@ function withLater(message: ComposerDraft, later: ComposerDraft): ComposerDraft 
 }
 
 /** t-17861: the box drawn now for a source, which says a message that was sent on an earlier visit and did not go. */
-interface Returned { why: PromptFailure; refused?: PromptResult; words: string }
+/** `typed`: it stands in the agent's own input box, so nothing is given back here and nothing is offered to be sent again. */
+interface Returned { why: PromptFailure | 'typed'; refused?: PromptResult; words: string }
 const drawnBoxes = new WeakMap<ChatSource, { agent: string; say: (returned: Returned) => void }>();
+/** A `typed` note whose person was not in the chat at the answer: said once, when they come back to it. */
+const leftNotes = new WeakMap<ChatSource, { agent: string; note: Returned; generation: number }>();
 
 /** agent-305: a cleanup that keeps nothing forgets what an earlier one kept for this chat. The cleanup also runs while the composer stays
  *  (its source changed): a draft kept then, and the box sent and left empty afterwards, would come back as a draft after a reload. */
@@ -179,7 +183,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
   const actions = useContext(ChatActionsContext);
   const canClose = !!useContext(CloseAgentContext);
   const [text, setText] = useState('');
-  const [sent, setSent] = useState<'ok' | 'queued' | PromptFailure | undefined>();
+  const [sent, setSent] = useState<'ok' | 'queued' | 'typed' | PromptFailure | undefined>();
   // t-13602: the refusal of the last message that was refused with no words of its own here, to say what happened.
   const [refused, setRefused] = useState<PromptResult | undefined>();
   const [returned, setReturned] = useState<Returned | undefined>();
@@ -414,7 +418,9 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (saved?.agent === agent.id && saved.images.length > 0 && imagesNow.current.length === 0) restoreImages(saved.images);
     if (saved?.agent === agent.id && saved.missingImages) setImagesLost(true);
     if (saved?.agent === agent.id && saved.asked?.body === textNow.current.trim()) asked.current = saved.asked;
-    setReturned(undefined);
+    const told = leftNotes.get(draftSource);
+    leftNotes.delete(draftSource);
+    setReturned(told?.agent === agent.id && told.generation === draftsCleared() ? told.note : undefined);
     const drawn = { agent: agent.id, say: setReturned };
     drawnBoxes.set(draftSource, drawn);
     return () => {
@@ -770,6 +776,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const tooLong = utf8Bytes(body) > MAX_QUEUED_PROMPT_BYTES;
     if (tooLong && (working || waitingCount > 0)) { setRefused(undefined); setSent('too_long'); setSentSeq((n) => n + 1); return; }
     busyRef.current = true;
+    setReturned((was) => (was?.why === 'typed' ? undefined : was));
     const gen = ++sendGen.current;
     setBusy(true);
     setSentMark(lines.length ? (lines[lines.length - 1] as ChatLine).id : 0);
@@ -801,18 +808,35 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       const why = r !== undefined && stillAsked(r) ? 'unanswered' : promptFailure(res?.code);
       drawn.say({ why, refused: why === 'failed' ? res : undefined, words: waits.text.trim() });
     };
+    // Refused, but its words may stand in the agent's own input box, and may still go from there by themselves. The composer lets them go as
+    // for a message that went, so they are never sent a second time, and says where to look. A person who left meanwhile is told in this chat,
+    // at once or when they come back to it.
+    let left = false;
+    const sayLeft = () => {
+      if (!left || !draftSource || generation !== draftsCleared()) return;
+      const note: Returned = { why: 'typed', words: prepared ? '' : body };
+      const drawn = drawnBoxes.get(draftSource);
+      if (drawn?.agent === agent.id) drawn.say(note);
+      else leftNotes.set(draftSource, { agent: agent.id, note, generation });
+    };
+    const deliver = async (ids?: readonly Uint8Array[]) => {
+      const answer = await send(agent, body, ids, key);
+      if (typeof answer === 'boolean' || !leftTyped(answer.code, answer.params)) return answer;
+      left = true;
+      return { ok: true };
+    };
     let r: boolean | PromptResult;
     try {
       if (imageTarget && carried.length > 0) {
         setImagesSending(carried.length);
-        const shipped = await images.ship(imageTarget, carried, (ids) => send(agent, body, ids, key));
-        if (sendGen.current !== gen) { if ('note' in shipped) keepUnsent(); else if (!went(shipped.result)) keepUnsent(shipped.result); return; }
+        const shipped = await images.ship(imageTarget, carried, deliver);
+        if (sendGen.current !== gen) { if ('note' in shipped) keepUnsent(); else if (!went(shipped.result)) keepUnsent(shipped.result); else sayLeft(); return; }
         setImagesSending(0);
         // Nothing was sent: the images' note says why, and the message and its images stay.
         if ('note' in shipped) { busyRef.current = false; setBusy(false); setSent(undefined); return; }
         r = shipped.result;
       } else {
-        r = await send(agent, body, undefined, key);
+        r = await deliver();
       }
     } catch {
       if (sendGen.current !== gen) { keepUnsent(); return; }
@@ -824,7 +848,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       setSentSeq((n) => n + 1);
       return;
     }
-    if (sendGen.current !== gen) { if (!went(r)) keepUnsent(r); return; }
+    if (sendGen.current !== gen) { if (!went(r)) keepUnsent(r); else sayLeft(); return; }
     const res: PromptResult = typeof r === 'boolean' ? { ok: r } : r;
     asked.current = stillAsked(r);
     if (res.ok) {
@@ -835,7 +859,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     busyRef.current = false;
     setBusy(false);
     // The machine refused it as unreadable: a long one met a turn the window did not know of yet (t-13750).
-    const outcome = res.ok ? (res.queued ? 'queued' : 'ok') : asked.current ? 'unanswered'
+    const outcome = left ? 'typed' : res.ok ? (res.queued ? 'queued' : 'ok') : asked.current ? 'unanswered'
       : res.code === 'protocol.invalid_message' && tooLong ? 'too_long' : promptFailure(res.code);
     setRefused(outcome === 'failed' ? res : undefined);
     setSent(outcome);
@@ -1069,10 +1093,11 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const el = log.current;
     if (el && !atBottom(el)) leave();
   };
-  const wordsOf = (s: 'ok' | 'queued' | PromptFailure) => t({ ok: 'prompt-sent', queued: 'prompt-queued', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed', too_long: 'prompt-queue-too-long' }[s]);
+  const wordsOf = (s: 'ok' | 'queued' | 'typed' | PromptFailure) => t({ ok: 'prompt-sent', queued: 'prompt-queued', typed: 'prompt-typed', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed', too_long: 'prompt-queue-too-long' }[s]);
   const failedWords = (r: PromptResult | undefined) => refusalSentence(r, PROMPT_OUTCOME, agent.machine || undefined);
   const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && wordsOf(sent);
   const sentWords = sent === 'failed' ? failedWords(refused) : sentText;
+  const said = !busy && sentWords ? sentWords : undefined;
 
   const olderNow = held.trimmed === 0 && lines[0] !== undefined && !startsConversation(lines[0].id) && source?.older && past !== 'none' && !machineAway ? { state: past, load: loadOlder } : undefined;
 
@@ -1218,10 +1243,10 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
         {send && agent.closed && <p className="m-0 px-1 text-sm text-muted" data-closed-line>{t('prompt-closed')}</p>}
         {/* t-17861: a message sent on an earlier visit did not go, said where the person is now. Its Send again puts it back into the box; an
             agent that ended takes no message, so its words are there in full, to read. */}
-        {returned && <div role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-danger" data-returned="">
-          <span className="min-w-0 flex-1 basis-48">{returned.why === 'failed' ? failedWords(returned.refused) : wordsOf(returned.why)}
+        {returned && <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-danger" data-returned="">
+          <span className="min-w-0 flex-1 basis-48"><span role="alert">{returned.why === 'failed' ? failedWords(returned.refused) : wordsOf(returned.why)}</span>
             {returned.words && <span dir="auto" className={`text-muted ${agent.closed ? 'block max-h-40 overflow-y-auto whitespace-pre-wrap break-words' : 'block truncate'}`} title={returned.words}>“{returned.words}”</span>}</span>
-          {!agent.closed && <button type="button" className="kit-btn kit-btn--ghost shrink-0 pointer-coarse:min-h-11" disabled={busy || !!fromPlugin || images.reading} onClick={takeBack} data-returned-again="">{t('chat-send-again')}</button>}
+          {!agent.closed && returned.why !== 'typed' && <button type="button" className="kit-btn kit-btn--ghost shrink-0 pointer-coarse:min-h-11" disabled={busy || !!fromPlugin || images.reading} onClick={takeBack} data-returned-again="">{t('chat-send-again')}</button>}
         </div>}
         {imagesLost && <div role="alert" className="flex items-center gap-2 text-xs text-danger" data-draft-images-lost>
           {t('image-draft-lost')}
@@ -1287,8 +1312,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
             : images.note ? <span role="status" className="text-xs text-danger" data-composer-images-note>{composerNoteWords(images.note, images.leftOut, t)}</span>
             : images.images.length > 0 && !text.trim() && !imageTarget.wordless ? <span className="text-xs text-muted" data-composer-images-note>{t('image-needs-words')}</span>
             : null)}
-          <span role="status" data-send-wait="" className={waiting ? 'text-xs text-muted' : 'sr-only'}>{waiting && t('prompt-waiting-confirmation')}</span>
-          {!busy && sentWords && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentWords}</span>}
+          {/* One line, always there and empty until it speaks: a screen reader may miss one that comes together with its words. */}
+          <span role="status" data-send-wait="" className={waiting ? 'text-xs text-muted' : said ? `text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}` : 'sr-only'}>{waiting ? t('prompt-waiting-confirmation') : said}</span>
           {stopFailed && <span role="status" className="text-xs text-danger">{stopFailed}</span>}
           {send && !agent.closed && <span id={hintId} className="sr-only" data-prompt-hint>{t('prompt-hint')}</span>}
           {!send && agent.closed && <span className="text-xs text-muted" data-prompt-hint>{t('prompt-closed')}</span>}

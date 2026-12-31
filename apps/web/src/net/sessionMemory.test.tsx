@@ -65,6 +65,7 @@ const STORES: Record<string, string> = {
   'components/PromptBox.tsx:composerDrafts': 'kept: WeakMap by chat source: sources go with the api',
   'components/PromptBox.tsx:drawnBoxes': 'kept: WeakMap by chat source, only the box drawn now; a message is said only while composerDrafts keeps it (draftsCleared guard)',
   'components/PromptBox.tsx:keptLines': 'kept: WeakMap by chat source',
+  'components/PromptBox.tsx:leftNotes': 'kept: WeakMap by chat source; said only in the session it came in (draftsCleared guard)',
   'components/PromptBox.tsx:MARKS': 'constant',
   'components/Quota.tsx:wordsRead': 'a cache keyed by the connection’s access, read again for a new one',
   'components/TeamChatMailbox.tsx:bodyTags': 'constant',

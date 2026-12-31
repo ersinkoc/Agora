@@ -898,6 +898,7 @@ prompt-send = Gönder
 prompt-sent = Gönderildi.
 prompt-failed = Gönderilemedi. Yeniden deneyin.
 prompt-waiting-confirmation = İletim onayı bekleniyor…
+prompt-typed = Mesajınızın gönderildiğini doğrulayamadık. Yeniden göndermeden önce ajanın terminalindeki giriş kutusuna ve son mesajlara bakın.
 prompt-unanswered = Yanıt gelmedi. Mesaj ulaşmış olabilir. Yeniden göndermeden önce yukarıdaki mesajları kontrol edin.
 prompt-no-answer = Ajan mesajı aldığını doğrulamadı. Biraz bekleyin. Bir gelişme olmazsa yeniden gönderin.
 prompt-agent-exited = Ajan durduğu için mesajı alamadı. Ajanı yeniden başlatın.

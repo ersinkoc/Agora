@@ -268,7 +268,7 @@ describe('the composer', () => {
       expect(box.value).toBe('hello');
       expect(submit.disabled).toBe(true);
       await act(async () => { finish(true); });
-      expect(wait()).toBeFalsy();
+      expect(wait()).toBe('Sent.');
       expect(box.value).toBe('');
       start();
       act(() => submit.click());

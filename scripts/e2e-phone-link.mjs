@@ -87,7 +87,7 @@ try {
   await phone.waitForFunction(() => /No answer came back/.test(document.body.innerText), null, { timeout: 20000 }).then(
     () => check(true, 'the link breaks: the phone says the message may have arrived'),
     async () => check(false, `the link breaks: the phone says the message may have arrived (it says: ${(await said()).slice(0, 300)})`));
-  check(!await waiting.textContent(), 'the unanswered notice replaces the wait');
+  check(/^No answer came back/.test(await waiting.textContent()), 'the unanswered notice replaces the wait');
   link.mend();
   await phone.waitForFunction(told, ['water the plants', 1], { timeout: 30000 });
   check((await box.inputValue()) === 'water the plants', 'the link is back: the conversation shows the message, the box still holds it');

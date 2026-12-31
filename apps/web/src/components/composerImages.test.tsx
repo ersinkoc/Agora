@@ -596,6 +596,74 @@ describe("a chat composer's draft across a new draw", () => {
     expect(box().value).toBe('fix it\n\nand then this');
     expect(thumbs()).toBe(2);
   });
+  const COULD_NOT = 'We could not confirm that your message was sent. Before sending it again, look at the input box and the last messages in the agent’s terminal.';
+  // Refused as `typed`, the words stand in the agent's own input box and may still go by themselves: a second Send would send them twice.
+  const inItsBox: PromptResult = { ok: false, code: 'agent.blocked', params: { reason: 'typed', agent_id: 'a' } };
+  it('lets go of a message that stands in the agent\'s input box, with its images, and says where it is', async () => {
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    await pick(gif('a.gif'));
+    type('fix it');
+    await press();
+    await until(() => prompt.mock.calls.length > 0);
+    const line = host.querySelector('[data-send-wait][role=status]') as HTMLElement;
+    expect(line.textContent).toBe('');
+    await act(async () => { answer(inItsBox); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    expect([box().value, thumbs()]).toEqual(['', 0]);
+    // The line that says it was there before it had words, so a screen reader hears them; nothing else says it too.
+    expect([...host.querySelectorAll('[role=status], [role=alert]')].filter((e) => e.textContent?.includes('could not confirm'))).toEqual([line]);
+    expect(host.querySelector('[data-send-wait]')).toBe(line);
+    expect(line.textContent).toBe(COULD_NOT);
+    await press();
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+  it('brings no message back that stands in the agent\'s input box when the person left before the answer', async () => {
+    await typedAfter(inItsBox, false);
+    expect(box().value).toBe('and then this');
+    // They were away at the answer: the note waited for them, its sentence is what a screen reader is given, and it is said once.
+    const note = host.querySelector('[data-returned]');
+    expect(note?.querySelector('[role=alert]')?.textContent).toBe(COULD_NOT);
+    expect(note?.textContent).toContain('fix it');
+    expect(host.querySelector('[data-returned-again]')).toBeNull();
+    leave();
+    show(machine().target, vi.fn());
+    await settle();
+    expect(host.querySelector('[data-returned]')).toBeNull();
+  });
+  it('says nothing of a message left in the agent\'s input box to the person who signs in next', async () => {
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    type('fix it');
+    await press();
+    await until(() => prompt.mock.calls.length > 0);
+    leave();
+    await act(async () => { answer(inItsBox); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    clearReloadDrafts();
+    show(target, prompt);
+    await settle();
+    expect(host.querySelector('[data-returned]')).toBeNull();
+  });
+  it('tells a person who is back in the chat that the message may stand in the agent\'s input box, and offers no second send', async () => {
+    const { target } = machine();
+    const { prompt, answer } = answering();
+    show(target, prompt);
+    type('fix it');
+    await press();
+    await until(() => prompt.mock.calls.length > 0);
+    leave();
+    show(target, prompt);
+    type('and then this');
+    await act(async () => { answer(inItsBox); for (let i = 0; i < 10; i++) await Promise.resolve(); });
+    const note = host.querySelector('[data-returned]');
+    expect(note?.textContent).toContain('could not confirm');
+    expect(note?.textContent).toContain('fix it');
+    expect(host.querySelector('[data-returned-again]')).toBeNull();
+    expect(box().value).toBe('and then this');
+    await press();
+    expect(host.querySelector('[data-returned]')).toBeNull();
+  });
   it('finds a short failed message in the later words only where they start with it', async () => {
     for (const [sent, later, want] of [['ok', 'look ok then', 'ok\n\nlook ok then'], ['fix it', 'fix it and more', 'fix it and more']] as const) {
       source = { connect(on) { on([], true); return { close() {} }; } };
