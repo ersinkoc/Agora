@@ -97,7 +97,8 @@ stands before the `check` (t-15905).
 **The person may decide before the flow asks.** An Accept or a Return of the work that comes before the run reaches its `ask` stands: the
 run gives and checks nothing more, goes to the next step ahead that waits for that decision and takes its way there, or ends when there is
 none. A Return that comes while a check is out decides the way too, whatever the check answers. If an Accept or Return
-leaves the check without a holder, the decision still counts and the run does not pause as lost. A decision is read at once by a `wait` for
+leaves the check without a holder, the decision still counts even if the check times out before its machine notices.
+A decision is read at once by a `wait` for
 `given_back`, also one with `seconds` (t-17137). The same holds for a decision that comes after a no to that report (a failed check, or its
 reviewer's) and before the flow gave the work again, also when it was the last no the edge's `max` allows: then nothing is blocked and the
 leader is not told (t-17882). The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675). The same holds while the
@@ -409,7 +410,8 @@ note.
 - **A machine's board handed to the hub** (t-15709): before the board is frozen, every give on it that has not reached its agent is taken
   back. A flow's give stands at that give again, uncounted, so a refused hand-over gives the card once more (the flow does not go along
   to the hub); every other card goes open, and for a person's give the leader is told. While a give on the machine is between its claim
-  and its prompt, the hand-over is refused and the hub asks again. Once the hub has accepted the board, the flow's checks running here end.
+  and its prompt, including a terminal paste waiting for its first write, the hand-over is refused and the hub asks again.
+  Once the hub has accepted the board, the flow's checks running here end.
 - **A prompt that waits for a terminal agent also waits while that agent is to wrap up for a pause** (ADR-0210), within the 15 minutes a
   held prompt has.
 - **A give that waits for its agent's turn is asked again right before it is typed** (t-15678), and once after its claim: the machine's
@@ -592,7 +594,7 @@ stored: a check lost with the restart is shown on its card, and a run that canno
 number of the hub's last event it was stored with. A standby copy gets the hub's events as they are stored, and the boards with the
 next round of its tables, about 5 s later at most; so a hub taken over from it may know of a claim that its board does not show. When a
 card's last change, or a card's place in a flow, is later in the log than on the board, each enabled flow of the project stops for its
-owner before it gives or checks anything: its run paused (`inconsistent`), or the flow stopped when it has no card in hand, and the
+owner before it gives or checks anything. The flow keeps its cards, takes no new ones even with a free slot, and the
 leader is told. A flow the log shows stopped stays stopped. A board without that number (stored by an older hub) is not compared. Not
 covered: a claim of the last moment before the hub was lost (about 50 ms), which neither half of the copy knows.
 

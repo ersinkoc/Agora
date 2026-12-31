@@ -800,3 +800,26 @@ fn not_delivered_retries_only_the_card_that_lost_its_prompt() {
     }
     s.end();
 }
+
+#[test]
+fn t18371_a_stale_board_cannot_give_again_in_a_free_lane() {
+    let mut s = many("behind-many", 2, HELD, THREE, &[], None);
+    s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.settle();
+    assert_eq!(s.runs().cards(), 1);
+    let second = s.add("Second", v::TaskStage::Todo);
+    let rows = board_rows(&s);
+    s.settle();
+    assert_eq!(s.status(&second), TaskStatus::Claimed);
+    again(&mut s, Some(rows));
+    s.now += 3_000;
+    for _ in 0..6 {
+        for out in s.pass() {
+            assert_ne!(out.give.task_id, second, "already given before takeover");
+        }
+    }
+    assert_eq!(s.runs().cards(), 1);
+    assert_eq!(s.runs().state(), FlowState::Stopped);
+    s.end();
+}

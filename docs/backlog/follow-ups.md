@@ -633,6 +633,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   measured on Windows, AERO, 2026-12-30). After the first accepted connection, fast reconnect rounds remember that address and try it
   first for the same hub record (`t-18252`), but the memory lives in the process only, so a freshly started node (and slow rounds after
   five minutes without the hub) still tries addresses in their original order.
+- **A stopped flow does not tell its owner that the board was behind the log** (t-18371, by inspection, 2026-12-31).
+  After a hub takeover the leader gets the reason, but the owner sees only that the flow stopped. Add a `BoardBehind` line
+  to the history of each task in hand and show it on the flow page and in the TUI in English and Turkish. Tell the owner
+  to check the tasks in hand before starting the flow again.
+- **Starting a flow again after a takeover can give work a second time** (t-18371, by inspection, 2026-12-31).
+  A board behind the log stops the whole flow. A claim seen only in the log can still be missing from the board when the owner starts
+  it again. Check the tasks in hand first. Test a new start with a second card claimed only in the log and reconcile it before another give.
 - **The first letters typed in Add project can be lost in WebKit, seldom** (t-18239, agent-69, 2026-12-31). A script types right after the
   dialog opened: 1 of 150 openings lost the text (2 of 74 before). The browser's `input` event came with the text in the field, `onChange`
   was not called, and React's next drawing 4 ms later put the old, empty value back. Words are kept from `onChange` on, so those were gone,

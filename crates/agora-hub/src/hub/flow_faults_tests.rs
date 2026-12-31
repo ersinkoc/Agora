@@ -2148,7 +2148,15 @@ fn a_copy_whose_board_is_behind_its_events_runs_no_check_twice() {
         gives.is_empty() && checks.is_empty(),
         "{gives:?} {checks:?}"
     );
-    assert_eq!(s.run().paused_why(), "inconsistent");
+    let notices = s.hub.take_notice_sends();
+    assert!(notices.iter().flat_map(|send| &send.owed).any(|o| {
+        o.notice.to.as_str() == "lead" && o.notice.text.contains("hub was taken over")
+    }));
+    assert_eq!(s.run().paused_why(), "stopped");
+    assert_eq!(
+        s.run().run.and_then(|r| r.paused),
+        Some(agora_core::flow_run::Pause::Inconsistent)
+    );
     s.end();
 }
 
@@ -6023,4 +6031,33 @@ fn a_give_refused_every_time_tells_the_leader_once_and_settles_at_one_a_minute()
         "retries must settle at >= 60 s apart: gaps={gaps:?}, asked={asked:?}"
     );
     s.end();
+}
+
+#[test]
+fn t18371_a_decision_precedes_a_timeout() {
+    use agora_mesh::flow_drive::{CheckRefusal, Checked};
+    for decision in [v::TaskReviewDecision::Return, v::TaskReviewDecision::Accept] {
+        let tag = format!("timeout-{decision:?}");
+        let mut s = Stand::new(&tag, &format!("{HOLD}{CHECK}"), D2, true);
+        let card = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.claimed();
+        s.drive(1_000);
+        let report = format!(r#"{{"task_id":"{card}","summary":"done"}}"#);
+        assert!(done(&s.call("n2", "d2", "task_complete", &report)));
+        s.drive(2_000);
+        let (_, checks) = s.sent();
+        assert_eq!(checks.len(), 1);
+        let id = checks[0].run_id.clone().try_into().unwrap();
+        s.now += 31_900;
+        review(&s, &card, decision);
+        s.hub.check_came_back(&id);
+        let timeout = Checked::Refused(Some(CheckRefusal::Timeout));
+        s.hub.flow_check_answered("p", id, timeout, s.now + 100);
+        s.drive(1_000);
+        assert!(s.sent().0.is_empty());
+        assert!(s.run().run.is_none(), "{decision:?}: {:?}", s.run());
+        s.end();
+    }
 }

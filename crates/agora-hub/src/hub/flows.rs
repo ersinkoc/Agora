@@ -1998,8 +1998,8 @@ impl Hub {
     /// stored again (a store says that the board has all of the log: it carries this verdict with it, or nothing).
     ///
     /// A log ahead of the board (`logged`) means that the board misses what happened last: a flow that went on from it could give a card
-    /// that an agent already holds, or run a check twice. So each enabled flow stops for its owner: its run paused as one that does not
-    /// match its card, or the flow stopped when it has none in hand; the leader is told. A board that does not say what it was stored
+    /// that an agent already holds, or run a check twice. So each enabled flow stops for its owner, including any free
+    /// lanes. Its runs stay in hand and the leader is told. A board that does not say what it was stored
     /// with cannot be compared, and nothing is held against it.
     ///
     /// Besides, a check that was out when the hub stopped is lost, and a run that could not be read stops its flow: the board knows that
@@ -2026,16 +2026,16 @@ impl Hub {
                 && logged.comparable
                 && (logged.later || !in_force)
             {
-                if in_force && flow.runs.rows().iter().any(|rt| rt.run.is_some()) {
+                if in_force {
                     flow.runs.each_run(|rt| {
                         if let Some(run) = rt.run.as_mut() {
                             run.paused
                                 .get_or_insert(agora_core::flow_run::Pause::Inconsistent);
                         }
                     });
-                } else {
-                    flow.runs.move_to(FlowState::Stopped);
                 }
+                // A free lane has no run to pause. Stop the flow itself before it can take a stale card.
+                flow.runs.move_to(FlowState::Stopped);
                 crate::log_line!(
                     "flow: shared board {project}: the log knows more than the board; the flow waits for the owner"
                 );

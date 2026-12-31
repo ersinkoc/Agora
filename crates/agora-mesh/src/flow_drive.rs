@@ -618,9 +618,10 @@ pub fn check_answered(
     };
     // A decision removes the holder of a report. The watch can therefore stop a
     // running check, or the final checkout check can refuse to start it.
+    // The time limit can also arrive before the watch notices the decision.
     if matches!(
         answer,
-        Checked::Lost | Checked::Refused(Some(CheckRefusal::Checkout))
+        Checked::Lost | Checked::Refused(Some(CheckRefusal::Checkout | CheckRefusal::Timeout))
     ) {
         if let Some(card) = card.filter(|c| {
             c.review.as_ref().is_some_and(|r| {

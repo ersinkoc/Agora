@@ -260,6 +260,18 @@ struct State {
 }
 
 impl State {
+    fn untyped(&self) -> impl Iterator<Item = &Given> {
+        let held = self.held.values().filter_map(|s| s.held.as_ref());
+        held.map(|h| &h.given)
+            .chain(self.queued.values())
+            .chain(self.due.iter().filter_map(|(given, token)| {
+                token
+                    .upgrade()
+                    .filter(|open| open.load(Ordering::Acquire))
+                    .map(|_| given)
+            }))
+    }
+
     fn track_paste(&mut self, given: &Given) -> PasteStart {
         if given.leader.as_ref().and_then(|tag| tag.flow).is_none() {
             return PasteStart::default();
@@ -600,15 +612,7 @@ impl Dispatches {
     /// t-15678: the flows' gives that have not reached their agents, including pastes still waiting for the writer.
     pub(crate) fn untyped_flow_gives(&self) -> Vec<Given> {
         let st = self.st();
-        let held = st.held.values().filter_map(|s| s.held.as_ref());
-        held.map(|h| &h.given)
-            .chain(st.queued.values())
-            .chain(st.due.iter().filter_map(|(given, token)| {
-                token
-                    .upgrade()
-                    .filter(|open| open.load(Ordering::Acquire))
-                    .map(|_| given)
-            }))
+        st.untyped()
             .filter(|g| g.leader.as_ref().is_some_and(|t| t.flow.is_some()))
             .cloned()
             .collect()
@@ -643,11 +647,7 @@ impl Dispatches {
         if Arc::strong_count(&self.claiming) > 1 {
             return true;
         }
-        let st = self.st();
-        let held = st.held.values().filter_map(|s| s.held.as_ref());
-        held.map(|h| &h.given)
-            .chain(st.queued.values())
-            .any(|g| own_board_give(g, project))
+        self.st().untyped().any(|g| own_board_give(g, project))
     }
 
     /// The prompts `matches` picks that have not reached their agents: a terminal agent's held prompt is taken (its slot is freed); a
@@ -910,7 +910,7 @@ mod tests {
     }
 
     #[test]
-    fn t18338_stop_and_first_write_exclude_each_other() {
+    fn t18338_t18371_stop_and_first_write_exclude_each_other() {
         let d = Dispatches::default();
         let mut g = given("b", "t-1");
         g.leader = Some(LeaderTag {
@@ -925,11 +925,13 @@ mod tests {
         let stop = || d.take_flow_task_gives("p", &[7; 32], "t-1").0;
         let old = d.track_direct(&g);
         assert_eq!(d.untyped_flow_gives(), [g.clone()]);
+        assert!(d.has_project_gives("p"));
         assert_eq!(stop(), [g.clone()]);
         let next = d.track_direct(&g);
         assert!(!old.take());
         assert!(next.take());
         assert!(d.untyped_flow_gives().is_empty());
+        assert!(!d.has_project_gives("p"));
         assert!(stop().is_empty());
     }
 
