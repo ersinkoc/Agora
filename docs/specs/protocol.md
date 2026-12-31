@@ -3763,6 +3763,7 @@ task graph, latest reports and decisions, anchors and grouped live leases. The h
 source, project, links, bounds and live runs. The destination limit for promotion is 500 tasks, including
 Done cards. A shared board already at that limit can receive another board once task archiving is available
 under [ADR-0148](../adr/0148-people-shape-the-board-and-agents-can-give-a-task-back.md) and frees space.
+A card the person marked done, sent to Review or reopened joins without an agent, as it stood (t-18378).
 A claim without a verified live run opens on the shared board. A conflict with a live lease refuses the whole transfer.
 
 The hub stores accepted tasks, remapped links, leases, events and the outcome together. The node

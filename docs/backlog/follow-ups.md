@@ -1043,9 +1043,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the original error nor the machine that refused. Its current version cannot prove why a check failed. The word `earlier` is
   reserved for work returned from Review. A distinct refusal for an unsupported flow and the machine it came from need a schema
   change (t-18295).
-- **A card the person marked done stops a machine's board from moving to the shared one** (t-18374, by reading, 2026-12-31). `entry` in
-  `crates/agora-hub/src/board/promotion.rs` takes a card in Review or Done only with an agent as its owner, and one such card refuses the
-  whole move. A person's Mark done or Send to review (t-6360) leaves none. Nothing is lost; the board stays on its machine. Red test first.
 - **A review its reviewer left without a word shows no wait for the next one** (t-18359, by reading, 2026-12-31). While that review task waits to
   be given again, the run is stored at its `wait`, so the card goes on naming the reviewer and the ten minutes are not counted. It cannot
   simply be stored at the give, as a give of the work is: there the run does not read that the person took the review over (t-17137).

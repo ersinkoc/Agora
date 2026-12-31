@@ -78,6 +78,9 @@ fn entry(
         BoardJoinTaskState::Done if valid_id(&row.owner_agent_id) => {
             (Some(qualify(&row.owner_agent_id)), TaskStatus::Done)
         }
+        // ADR-0163 Amendment A: a card the person marked done or sent to Review names no agent.
+        BoardJoinTaskState::Review if row.owner_agent_id.is_empty() => (None, TaskStatus::Review),
+        BoardJoinTaskState::Done if row.owner_agent_id.is_empty() => (None, TaskStatus::Done),
         _ => return None,
     };
     if row.title.len() > limits.max_title_bytes
@@ -99,6 +102,12 @@ fn entry(
     }
     let review = match &row.review {
         Some(metadata) => {
+            // A person's Send to review names the person and no agent.
+            let by_person = metadata.reporting_agent_id.is_empty()
+                && !metadata.reported_by_user_id.is_empty()
+                && metadata.reported_by_user_id.len() <= 256
+                && !metadata.reported_by_user_id.chars().any(char::is_control);
+            // The rules of the machine's own store (`Row::into_entry`), so what it holds can move.
             let valid_state = match metadata.state() {
                 TaskReviewState::Pending => {
                     status == TaskStatus::Review
@@ -106,10 +115,17 @@ fn entry(
                         && metadata.reviewer_id.is_empty()
                         && metadata.decided_at_ms == 0
                 }
+                // t-6485: an accepted report stays with its card as the person reopens it and an agent claims it again.
                 TaskReviewState::Accepted => {
-                    status == TaskStatus::Done
-                        && metadata.reporting_agent_id == row.owner_agent_id
-                        && !metadata.reviewer_id.is_empty()
+                    !metadata.reviewer_id.is_empty()
+                        && match status {
+                            TaskStatus::Done => {
+                                row.owner_agent_id.is_empty()
+                                    || metadata.reporting_agent_id == row.owner_agent_id
+                            }
+                            TaskStatus::Open | TaskStatus::Claimed => true,
+                            TaskStatus::Review => false,
+                        }
                 }
                 // t-6675: a flow's review card is done once the person sent its work back.
                 TaskReviewState::Returned => {
@@ -120,7 +136,7 @@ fn entry(
             if !valid_state
                 || metadata.report_revision == 0
                 || !agora_protocol::local_review::kept_note_ok(metadata)
-                || !valid_id(&metadata.reporting_agent_id)
+                || !(by_person || valid_id(&metadata.reporting_agent_id))
                 || metadata.reviewer_id.len() > 256
                 || metadata.reviewer_id.chars().any(char::is_control)
                 || row.report_summary.is_none()
@@ -128,7 +144,10 @@ fn entry(
                 return None;
             }
             let mut metadata = metadata.clone();
-            metadata.reporting_agent_id = qualify(&metadata.reporting_agent_id).as_str().to_owned();
+            if !by_person {
+                metadata.reporting_agent_id =
+                    qualify(&metadata.reporting_agent_id).as_str().to_owned();
+            }
             Some(ReviewReport {
                 metadata,
                 refs: row.report_refs.clone(),
@@ -470,6 +489,108 @@ mod tests {
         row.review.as_mut().unwrap().return_note.clear();
         row.state = BoardJoinTaskState::Review as i32;
         assert!(!joins(&row));
+    }
+
+    /// t-18378: cards the person marked done, sent to Review or reopened after an accept (ADR-0163) join as any other card, and the
+    /// shared board that holds them is read back whole. One that says less than such a card refuses the move.
+    #[test]
+    fn cards_the_person_moved_by_hand_join() {
+        let report = |state: TaskReviewState, agent: &str, user: &str| {
+            let decided = state != TaskReviewState::Pending;
+            Some(agora_protocol::v1::TaskReview {
+                report_revision: 1,
+                reported_at_ms: 5,
+                reporting_agent_id: agent.into(),
+                reported_by_user_id: user.into(),
+                state: state as i32,
+                reviewer_id: if decided {
+                    "owner".into()
+                } else {
+                    String::new()
+                },
+                decided_at_ms: if decided { 6 } else { 0 },
+                ..Default::default()
+            })
+        };
+        let card = |state: BoardJoinTaskState, review: Option<agora_protocol::v1::TaskReview>| {
+            BoardJoinTaskV2 {
+                title: "work".into(),
+                state: state as i32,
+                report_summary: review.is_some().then(|| "please look".into()),
+                review,
+                ..Default::default()
+            }
+        };
+        use BoardJoinTaskState::{Done, Open, Review};
+        use TaskReviewState::{Accepted, Pending, Returned};
+        let cards = [
+            (card(Done, None), TaskStatus::Done),
+            (
+                card(Review, report(Pending, "", "owner")),
+                TaskStatus::Review,
+            ),
+            (card(Done, report(Accepted, "", "owner")), TaskStatus::Done),
+            (card(Done, report(Accepted, "a", "")), TaskStatus::Done),
+            (card(Done, report(Returned, "a", "")), TaskStatus::Done),
+            (card(Open, report(Returned, "", "owner")), TaskStatus::Open),
+            (card(Open, report(Accepted, "a", "")), TaskStatus::Open),
+        ];
+        let mut snapshot = BoardJoinV2Result {
+            source_node_id: "one".into(),
+            project_id: "p".into(),
+            board_revision: 1,
+            tasks: cards.iter().map(|(card, _)| card.clone()).collect(),
+            ..Default::default()
+        };
+        for (i, task) in snapshot.tasks.iter_mut().enumerate() {
+            task.task_id = format!("t-{}", i + 1);
+        }
+        let boards = Boards::new();
+        let view = View::default();
+        let moved = boards
+            .stage_promotion(&view, "one", "p", &snapshot, 1)
+            .unwrap();
+        let again = Boards::new();
+        again.load("p", &boards.snapshot("p", 1).unwrap(), 1);
+        for board in [&boards, &again] {
+            for (i, (card, status)) in cards.iter().enumerate() {
+                let source = format!("t-{}", i + 1);
+                let id = moved.task_ids.iter().find(|m| m.source_task_id == source);
+                let task = board
+                    .board_task("p", &id.unwrap().shared_task_id)
+                    .unwrap_or_else(|e| panic!("{source}: {e:?}"));
+                assert_eq!((task.status, task.owner), (*status, None), "{source}");
+                let reporter = task.review.map(|r| r.metadata.reporting_agent_id);
+                let expected = card
+                    .review
+                    .as_ref()
+                    .map(|r| match r.reporting_agent_id.as_str() {
+                        "" => String::new(),
+                        agent => format!("one/{agent}"),
+                    });
+                assert_eq!(reporter, expected, "{source}");
+            }
+        }
+        for bad in [
+            card(Review, None),
+            card(Review, report(Pending, "", "")),
+            card(Review, report(Pending, "", "a\u{7}")),
+            card(Review, report(Pending, "a", "")),
+            card(Review, report(Accepted, "", "owner")),
+            card(Done, report(Pending, "", "owner")),
+        ] {
+            snapshot.tasks = vec![BoardJoinTaskV2 {
+                task_id: "t-1".into(),
+                ..bad
+            }];
+            assert!(
+                Boards::new()
+                    .stage_promotion(&view, "one", "p", &snapshot, 1)
+                    .is_none(),
+                "{:?}",
+                snapshot.tasks
+            );
+        }
     }
 
     /// ADR-0155 (t-2931 slice 3d-2): a joined team is installed at its version and stated by the hub; a review link maps as a parent
