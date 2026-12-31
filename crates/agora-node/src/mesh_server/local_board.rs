@@ -109,6 +109,12 @@ pub(super) struct LocalBoards {
     failed: bool,
     #[cfg(test)]
     pub(super) fail_next_write: bool,
+    /// t-18489: the node stops right after the store's write, before the file of the runs' reports follows it.
+    #[cfg(test)]
+    pub(super) stop_after_store: bool,
+    /// t-18489: each write of the store fails, after the file of the runs' reports was written ahead of it.
+    #[cfg(test)]
+    pub(super) fail_store_write: bool,
     committed: Option<ring::digest::Digest>,
     committed_rows: BTreeMap<String, Row>,
     row_sizes: BTreeMap<String, usize>,
@@ -140,6 +146,8 @@ pub(super) struct LocalBoards {
     pauses: Option<pauses::Reasons>,
     /// Amendment F: what the file of the runs' reports holds; `None` when that is not known.
     reports: Option<pauses::Reasons>,
+    /// t-18489: the words of the runs' reports the store committed last needs ([`pauses::Beside::keep_ahead`]).
+    reports_kept: pauses::Reasons,
     /// t-17166: owed flow notices kept beside the store until flushed to the recipients' inboxes.
     flow_notices: flow_notices::Pending,
     /// t-6661: the steps a flow took on each card, by task id ([`history`]), as last written.
@@ -798,6 +806,10 @@ impl LocalBoards {
             failed: false,
             #[cfg(test)]
             fail_next_write: false,
+            #[cfg(test)]
+            stop_after_store: false,
+            #[cfg(test)]
+            fail_store_write: false,
             committed: None,
             committed_rows: BTreeMap::new(),
             row_sizes: BTreeMap::new(),
@@ -817,6 +829,7 @@ impl LocalBoards {
             flow_runs: BTreeMap::new(),
             pauses: Some(pauses::Reasons::new()),
             reports: Some(pauses::Reasons::new()),
+            reports_kept: pauses::Reasons::new(),
             flow_notices: flow_notices::Pending::default(),
             history: history::History::new(),
             history_unread: false,
@@ -937,6 +950,7 @@ impl LocalBoards {
                 boards.flows = flows::restore_keeping_check(stored.flows.clone(), &boards.teams)?;
                 boards.pauses = pauses::WHY_REFUSED.restore(&boards.path, &mut boards.flows);
                 boards.reports = pauses::OF_REPORTS.restore(&boards.path, &mut boards.flows);
+                boards.reports_kept = pauses::OF_REPORTS.of(&boards.flows);
                 boards.flow_notices = flow_notices::Pending::open(&boards.path, &stored.flows);
                 boards.flow_runs = boards.flow_runs_now();
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
@@ -2250,6 +2264,27 @@ impl LocalBoards {
             .map(|row| serde_json::to_vec(row).map(|bytes| (row.id.clone(), bytes.len())))
             .collect::<Result<_, _>>()
             .map_err(io::Error::other)?;
+        // t-18489: what the runs know of their reports is in the file beside before the store says it, so that a stop between the two
+        // writes loses no word of the store that is left.
+        pauses::OF_REPORTS.read_late(
+            &self.path,
+            &mut self.flows,
+            &mut self.reports,
+            &mut self.reports_kept,
+        );
+        pauses::OF_REPORTS.keep_ahead(
+            &self.path,
+            &self.flows,
+            &mut self.reports,
+            &self.reports_kept,
+        );
+        #[cfg(test)]
+        if self.fail_store_write {
+            self.keep_previous_on_error();
+            return Err(NotSaved::of(io::Error::other(
+                "store write refused after the file beside",
+            )));
+        }
         if let Err(e) = agora_platform::write_private_durable(&self.path, &bytes) {
             self.keep_previous_on_error();
             return Err(NotSaved::of(e));
@@ -2257,8 +2292,16 @@ impl LocalBoards {
         self.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
         self.revision = revision;
         self.note_flow_runs();
+        self.reports_kept = pauses::OF_REPORTS.of(&self.flows);
         pauses::WHY_REFUSED.keep(&self.path, &self.flows, &mut self.pauses);
-        pauses::OF_REPORTS.keep(&self.path, &self.flows, &mut self.reports);
+        #[cfg(test)]
+        let stopped = self.stop_after_store;
+        #[cfg(not(test))]
+        let stopped = false;
+        // Unreadable, the file is not written over (t-18489).
+        if !stopped && self.reports.is_some() {
+            pauses::OF_REPORTS.keep(&self.path, &self.flows, &mut self.reports);
+        }
         self.row_bytes = row_sizes.values().sum();
         self.row_sizes = row_sizes;
         self.committed_rows = stored

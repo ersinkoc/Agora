@@ -9656,6 +9656,98 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert_eq!(review.report_revision, 2);
     }
 
+    /// t-18489 (row t-17882): the node stops after the check's no is in the board's store and before the file beside it follows. Started
+    /// again, the run still knows that the report it went on from got a no, so the person's Return of it is theirs, not the check's.
+    #[test]
+    fn a_no_survives_a_stop_between_the_store_and_the_file_beside_it() {
+        let (n, gives, ..) = checking("flow-no-stop", "exit 1");
+        let data = n.dir.join("data");
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        let busy = crate::mesh_server::flow_driver::FlowGiveRefusal::Wait("busy");
+        *gives.refusal.lock().unwrap() = Some(busy);
+        n.mesh.stop_after_store_for_test();
+        let flow = drive_until(&n, &mut cache, |f| f["run"]["sent_back"] == true);
+        assert_eq!(
+            n.mesh.said_of_reports_for_test(P),
+            vec!["1 refused"],
+            "{flow}"
+        );
+        let again = crate::mesh_server::MeshServer::new(
+            &n.dir.join("again"),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        again.open_local_boards(&data, "n", &BTreeSet::from([P.to_string()]));
+        assert_eq!(again.said_of_reports_for_test(P), vec!["1 refused"]);
+    }
+
+    /// t-18489: the board started again while the file of the runs' reports could not be read, so it does not know what the file holds;
+    /// then the file can be read again, and a commit that has nothing to do with the run goes through, or fails after the file was
+    /// written ahead of the store. Either way the run's word stays in the file for the store that is left: read late, the run takes it,
+    /// and unreadable is not empty.
+    fn a_word_the_board_could_not_read_is_not_written_over(goes_through: bool) {
+        let (n, gives, ..) = checking(&format!("flow-no-unread-{goes_through}"), "exit 1");
+        let data = n.dir.join("data");
+        let beside = data.join("local-task-board-reports.json");
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        report(&n, &task);
+        let busy = crate::mesh_server::flow_driver::FlowGiveRefusal::Wait("busy");
+        *gives.refusal.lock().unwrap() = Some(busy);
+        drive_until(&n, &mut cache, |f| f["run"]["sent_back"] == true);
+        assert_eq!(n.mesh.said_of_reports_for_test(P), vec!["1 refused"]);
+        let opened = |tag: &str| {
+            let board = crate::mesh_server::MeshServer::new(
+                &n.dir.join(tag),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap();
+            board.open_local_boards(&data, "n", &BTreeSet::from([P.to_string()]));
+            board
+        };
+        // A folder where the file is: it cannot be read.
+        let aside = data.join("reports-aside");
+        std::fs::rename(&beside, &aside).unwrap();
+        std::fs::create_dir(&beside).unwrap();
+        let again = opened(&format!("again-{goes_through}"));
+        assert!(again.said_of_reports_for_test(P).is_empty());
+        std::fs::remove_dir(&beside).unwrap();
+        std::fs::rename(&aside, &beside).unwrap();
+        again.fail_store_write_for_test(!goes_through);
+        let create = v1::board_edit::Edit::Create(v1::BoardTaskCreate {
+            title: format!("more {goes_through}"),
+            stage: v1::TaskStage::Todo as i32,
+            ..Default::default()
+        });
+        let made = again.board_change_for_test(P, |m| {
+            m.edit_board(P, "owner", create, crate::grants::now_ms())
+                .map_err(|_| invalid("task"))
+        });
+        assert_eq!(made.is_ok(), goes_through);
+        if goes_through {
+            assert_eq!(again.said_of_reports_for_test(P), vec!["1 refused"]);
+        }
+        let reopened = opened(&format!("third-{goes_through}"));
+        let said = reopened.said_of_reports_for_test(P);
+        assert_eq!(said, vec!["1 refused"], "{goes_through}");
+    }
+
+    /// [`a_word_the_board_could_not_read_is_not_written_over`]: the commit after the late read goes through.
+    #[test]
+    fn a_word_read_late_is_kept_by_a_commit_that_goes_through() {
+        a_word_the_board_could_not_read_is_not_written_over(true);
+    }
+
+    /// [`a_word_the_board_could_not_read_is_not_written_over`]: the store's write fails after the file was written ahead of it.
+    #[test]
+    fn a_word_read_late_is_kept_when_the_store_write_fails() {
+        a_word_the_board_could_not_read_is_not_written_over(false);
+    }
+
     fn fail_one_answer_write(n: &Node, cache: &mut crate::mesh_server::flow_driver::FlowCache) {
         let path = n.dir.join("data").join("local-task-boards.json");
         let saved = path.with_extension("saved");

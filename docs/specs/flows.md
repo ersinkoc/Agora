@@ -450,7 +450,9 @@ note.
   A card another agent started on that report keeps its agent and shows that it waits again. Once the loop's `max` is used up, the last
   report stays with the person.
 - The number of the report, and whether it got a no, is kept beside the stored run, since an earlier release refuses a run with a field it does
-  not know: a machine's own board in the file `local-task-board-reports.json`, a shared board in the flow's entry (`report`). Where it is missing
+  not know: a machine's own board in the file `local-task-board-reports.json`, a shared board in the flow's entry (`report`). The file gets
+  the words a commit brings before the store does, beside the ones it held, so a node that stops between the two writes keeps the word of the
+  store that is left, and a person's Return of a report that got a no still goes the Return's way (t-18489). Where it is missing
   the card is not taken back. On a shared board the agent's machine must be new enough too: an earlier release refuses to claim a card in
   Review (`task.not_open`). Another agent of the slot is asked then; with none left the run pauses at the give, refused, as before, and the leader is
   told that this machine may run an earlier version.

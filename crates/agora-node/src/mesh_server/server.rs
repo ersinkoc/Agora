@@ -3586,6 +3586,26 @@ impl MeshServer {
         board.fail_next_write = true;
     }
 
+    /// t-18489: from now on the node is taken to stop right after each write of the board's store, before the file of the runs' reports.
+    #[cfg(test)]
+    pub(crate) fn stop_after_store_for_test(&self) {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut() else {
+            panic!("test needs a local board");
+        };
+        board.stop_after_store = true;
+    }
+
+    /// t-18489: each write of the board's store fails (`on`), after the file of the runs' reports was written ahead of it.
+    #[cfg(test)]
+    pub(crate) fn fail_store_write_for_test(&self, on: bool) {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut() else {
+            panic!("test needs a local board");
+        };
+        board.fail_store_write = on;
+    }
+
     /// The agent stopped with these prompts still in its queue. A shared flow can try another
     /// agent (t-17752). On this node's own board the give's history says it never arrived.
     pub(crate) fn give_back_dropped(&self, agent: &AgentId, tags: &[u64]) {

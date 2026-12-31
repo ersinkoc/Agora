@@ -1030,19 +1030,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   walk reached all 506 checks. The production section-row collapse was measured and fixed separately; it does not explain the remaining
   timeout. The helper now keeps width, theme, stage and child-page state in one error line. Keep that evidence on the next occurrence;
   the cause is not established, and no retry or skipped assertion was added.
-- **A second Return between two looks of a flow is not told to the leader** (t-17325, played on the mesh harness, 2026-12-30). A Return is read.
-  Before the flow looks again the agent takes the open card by itself, reports it, and the person returns it. The run still holds the mark of the
-  first Return and ends without a word; the card is in the Backlog, as after the first. To do takes it anew. After a Stop it does not happen: a
-  flow started again lets such a card go. Mending it needs one more number kept with the run, which is more than the case is worth.
+- **A second Return between two looks of a flow is not told to the leader** (t-17325, played on the mesh harness, 2026-12-30; narrowed by
+  t-18489, 2026-12-31). A Return is read; before the flow looks again the agent takes the open card by itself, reports it, and the person
+  returns it, and the run, still holding the mark of the first Return, ends without a word. It cannot happen while the flow follows a Return
+  (t-17708): from the pass that reads it until the run is over the card is the flow's, and both boards refuse an agent's own claim. Shown on
+  the way ask, message, take (`no_second_return_can_come_while_the_first_is_followed` in the table, the hub and the node); other shapes not
+  shown.
 - **Some test starts still pick a free port without retrying if it is taken first** (t-18330; seen on gmktec 2026-12-30 in `front_door`
   and on blackview 2026-12-31 in `hub_takeover_standby`, port 42877). `hub_takeover_part`, `hub_takeover_standby` (first starts),
   `tui_code_password`, `helper_signin`, and `front_door::agora_down_right_after_the_hubs_supervisor_died_lets_the_next_start_take_its_address`
   now retry through `support/ports.rs::start_on_free_port`; the remaining `free_port()` sites in `front_door.rs`, `hub_takeover_keep.rs`,
   and the ignored drills `takeover_drill.rs` and `takeover_auto_drill.rs` still share `ports::free_port()` without retry.
-- **A person's Return can go the check's way when the node stops just then** (t-17882, agent-335, by reading). The board and the note of the
-  reports a run refused (`local-task-board-reports.json`) are two files, written one after the other. When the node ends between them, or the
-  second write fails, and a person returns that card before the flow looks again, the flow reads the card as failed by its check and gives it
-  back that way, not the way drawn for a Return. The card is neither lost nor given twice. Mend: keep that note in the board's own file.
 - **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
   check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
   or could not finish …") and the leader is told, but neither says that updating the machine is the way on.

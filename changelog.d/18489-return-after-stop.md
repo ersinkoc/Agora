@@ -1,0 +1,1 @@
+- On a machine's own board, a person's Return of work that failed its check is followed as a Return, also when the machine stopped at the moment the check's result was being saved.
