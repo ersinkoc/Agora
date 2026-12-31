@@ -14,9 +14,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   that keeps any `Command`'s pipes and std's `Child` waits for a stable `CommandExt::spawn_with_attributes`, or for a child type of our own.
   `PROC_THREAD_ATTRIBUTE_JOB_LIST` needs Windows 10 or Server 2016: refuse an older system before the helper is made.
 
-- **A board taken over with cards held behind tells nobody when no flow is enabled** (t-18379, 2026-12-31). The cards are held and refused
-  as with a flow, but the leader's notice goes out only with the stopped flow's notice; without an enabled flow there is only a log line.
-
 - **A card decided after a takeover loses its holder's kept checkpoint** (t-18379, 2026-12-31). The person's step makes the card take the
   log's word, which gives it a new claim revision, and a checkpoint is kept only while it is pinned to the claim as it stands.
 

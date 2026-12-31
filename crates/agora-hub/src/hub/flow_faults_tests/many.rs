@@ -1721,3 +1721,51 @@ fn t18379_who_held_the_card_in_the_gap_never_reviews_it() {
     );
     s.end();
 }
+
+#[test]
+fn t18549_without_a_flow_the_leader_is_told_of_held_cards_once() {
+    let (s, card) = copied("t18549-no-flow", false, |_, _| {}, |s, id| claim(s, Y, id));
+    assert!(s.hub.boards.runs_of("p").is_empty());
+    held_notice_once(s, &card);
+}
+
+#[test]
+fn t18549_with_a_stopped_flow_the_leader_is_told_of_held_cards_once() {
+    let (s, card) = copied(
+        "t18549-stopped",
+        false,
+        |s, _| {
+            s.enable().unwrap();
+            stop(s, &s.hub.boards.flow("p").unwrap().0.sha256);
+        },
+        |s, id| claim(s, Y, id),
+    );
+    assert_eq!(s.runs().state(), FlowState::Stopped);
+    held_notice_once(s, &card);
+}
+
+fn held_notice_once(mut s: Stand, card: &str) {
+    for expected in [1, 0] {
+        assert_eq!(held(&s), [card]);
+        s.drive(1_000);
+        let sent = posts(&mut s);
+        let notices: Vec<_> = sent
+            .iter()
+            .filter(|(_, to, _)| to == "lead")
+            .flat_map(|(_, _, body)| body.lines())
+            .filter(|line| line.contains("Take back"))
+            .collect();
+        assert_eq!(notices.len(), expected, "{sent:?}");
+        if expected == 1 {
+            let body = notices[0];
+            assert!(
+                body.contains(card) && !body.contains("flow has stopped"),
+                "{body}"
+            );
+            take_all(&s.hub, s.now + 1_000);
+            again_loaded(&mut s, None);
+            s.now += 3_000;
+        }
+    }
+    s.end();
+}

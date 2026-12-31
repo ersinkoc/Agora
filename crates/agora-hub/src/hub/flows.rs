@@ -2029,6 +2029,26 @@ impl Hub {
             told: false,
         };
         let flows = self.boards.runs_of(project);
+        // A stopped flow names the held cards below. Without one, tell the leader on takeover
+        // only: storing the board catches up its sequence even while the cards stay held.
+        if logged.later
+            && !flows
+                .iter()
+                .any(|(_, flow)| flow.runs.state() == FlowState::Enabled)
+        {
+            let held = self.boards.behind(project);
+            if !held.is_empty() {
+                if let Some((leader, _)) = self.boards.team(project).leader() {
+                    settled.notices.push(Notice {
+                        to: leader.agent.clone(),
+                        node: leader.node.clone(),
+                        flow: "board".into(),
+                        task: None,
+                        text: format!("{BEHIND_CARDS_NOTICE} {}.", held.join(", ")),
+                    });
+                }
+            }
+        }
         if flows.is_empty() {
             return settled;
         }

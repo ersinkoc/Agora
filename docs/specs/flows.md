@@ -624,7 +624,9 @@ refused or empty step puts the board back, so the card stays held. Every agent t
 reporter, those it was given to) becomes one of its holders, so none of them reviews it; a history cut short makes them unknown. A report the log keeps but the board does not comes with an empty
 summary (the log keeps no words of it). A Take back needs the claim the log shows; the window reads that claim's revision. An edit of
 the card's text or place, and a hand-on, are refused until it is decided. The leader's notice of the stopped flow names the cards and
-the presses that free them; a project with no flow enabled is told nothing (a log line). Not covered: a card made after the copy (its
+the presses that free them. With no flow enabled, the leader gets the same list on takeover. If the team has no leader,
+the hub only logs the held cards. Storing the board records the current event number, so another start does not repeat the notice
+for cards still held. Not covered: a card made after the copy (its
 number is kept, t-15811), one edited or moved after it, a card that only an older hub wrote, and the holder's checkpoint, which a
 decided card does not keep.
 
