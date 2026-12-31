@@ -307,7 +307,7 @@ impl MeshServer {
                         agent,
                         claim_revision,
                     } => board
-                        .flow_report_is_current(project, task_id, claim_revision?)
+                        .flow_report_is_current(project, task_id, claim_revision)
                         .then(|| agent.to_string()),
                     ChecksWork::Review { agent } => Some(agent.to_string()),
                 });

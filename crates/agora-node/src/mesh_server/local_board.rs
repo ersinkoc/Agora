@@ -1691,8 +1691,14 @@ impl LocalBoards {
     }
 
     /// The same claim this run assigned produced the card's report. In Review the board keeps no claim number: the report's own number
-    /// says which it is (Amendment F, [`Mesh::flow_send_back`]).
-    pub(super) fn flow_report_is_current(&self, project: &str, task: &str, revision: u64) -> bool {
+    /// says which it is (Amendment F, [`Mesh::flow_send_back`]), also when the run knows no number of the claim, of a card handed on and
+    /// reported before it looked (t-17882).
+    pub(super) fn flow_report_is_current(
+        &self,
+        project: &str,
+        task: &str,
+        revision: Option<u64>,
+    ) -> bool {
         let review_on = !self.without_review(project);
         self.committed_rows.get(task).is_some_and(|row| {
             row.project == project
@@ -1700,7 +1706,9 @@ impl LocalBoards {
                 && if review_on {
                     row.state == State::Review
                 } else {
-                    row.state == State::Done && row.assignment_revision == Some(revision)
+                    row.state == State::Done
+                        && revision.is_some()
+                        && row.assignment_revision == revision
                 }
         })
     }

@@ -1136,6 +1136,10 @@ impl Runner<'_> {
             {
                 Some(TaskFact::ReviewReturned)
             }
+            // t-17882: returned after a no to the report had already sent the work back, and before the give: the person's word goes first.
+            TaskFact::Open | TaskFact::GivenBack if self.returned_after_a_no(run, facts) => {
+                Some(TaskFact::ReviewReturned)
+            }
             // Only open, and the board cannot say: whether that is the person's return is told by where the flow stands.
             TaskFact::Open | TaskFact::GivenBack
                 if facts.returned != Some(false)
@@ -1148,9 +1152,16 @@ impl Runner<'_> {
         }
     }
 
+    /// t-17882: whether the person returned the very report that got a no (a failed check, or its reviewer's), with the work not given again
+    /// since. The no is forgotten where the run goes to the person's decision, so this is read once.
+    pub fn returned_after_a_no(&self, run: &RunState, facts: Facts) -> bool {
+        run.refused && facts.returned == Some(true) && self.sent_back_here(run)
+    }
+
     /// The person decided the work (`fact`) before the run asked: nothing more is given or checked for it. The run goes to the first
     /// step ahead that waits for that decision, which reads it, or with none it ends.
     fn go_to_decision(&self, run: &mut RunState, fact: TaskFact, now_ms: u64) {
+        run.refused = false;
         match next_decision(self.flow, run.step) {
             Some(ask) => {
                 run.step = ask;
@@ -1265,6 +1276,19 @@ impl Runner<'_> {
         // t-17210: what an open card says is read for the step the run stands at, so a card given back is one for the step the run already
         // waits at, not for one it comes to in this round.
         let waits_at = matches!(run.phase, Phase::Waiting { .. }).then_some(run.step);
+        // t-17882: the last no the flow allows was written, and the person decided the work before this pass: their word goes first. Asked
+        // here only: a way to Blocked that this pass itself comes to has read the card already.
+        if run.phase == Phase::Blocking {
+            let decided = self.decided_early(run, facts).filter(|d| match d {
+                TaskFact::ReviewAccepted => true,
+                TaskFact::ReviewReturned => facts.returned == Some(true),
+                _ => false,
+            });
+            if let Some(fact) = decided {
+                facts.task = fact;
+                self.go_to_decision(run, fact, now_ms);
+            }
+        }
         // Every pass either answers or follows an edge, which counts a step: the steps budget ends the loop. The bound is a guard.
         for _ in 0..=MAX_STEPS_PER_TASK as usize + self.flow.steps.len() {
             if let Phase::Ended(why) = run.phase {
@@ -1452,6 +1476,8 @@ impl Runner<'_> {
                                 run.refused =
                                     facts.review == Some(TaskFact::GivenBack) && run.report != 0;
                             }
+                            // The person's word is read here: the no before it is over, or that word would be read again at the give.
+                            (_, WaitFor::ReviewDecided) => run.refused = false,
                             _ => {}
                         }
                     }
@@ -1495,6 +1521,8 @@ impl Runner<'_> {
                     TaskFact::GivenBack if waits_at == Some(at) => run.phase = Phase::Blocking,
                     TaskFact::ReviewAccepted | TaskFact::ReviewReturned => {
                         let accepted = facts.task == TaskFact::ReviewAccepted;
+                        // As at a wait for the decision: the person's word is read, and the no before it is over.
+                        run.refused = false;
                         if let Some(end) = run.read_before(at, facts.task) {
                             run.phase = end;
                         } else if accepted {
@@ -3248,6 +3276,162 @@ next = "take"
             );
             assert_eq!(step_id(&flow, &run), "fix");
             assert!(used.checks.is_empty());
+        }
+    }
+
+    /// t-17882: a failed check sent the work back and its card is open again. Only a board that says the person returned it sends the run
+    /// their way: on one that cannot say, or that says nobody did, the card is open because of that no, and the give is made.
+    #[test]
+    fn only_a_return_the_board_names_goes_before_the_give_a_no_led_to() {
+        let src = r#"format = 1
+name = "f"
+slots = ["d", "e"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "give"
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "d"
+next = "wait"
+
+[[steps]]
+id = "wait"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["true"]
+next = "br"
+
+[[steps]]
+id = "br"
+kind = "branch"
+if_true = "ask"
+if_false = { to = "give", max = 2 }
+
+[[steps]]
+id = "ask"
+kind = "ask"
+for = "review"
+next = "take"
+returned = "other"
+
+[[steps]]
+id = "other"
+kind = "give"
+slot = "e"
+next = "take"
+"#;
+        let flow = parse(src.as_bytes()).unwrap();
+        let r = Runner {
+            sends_reported_back: false,
+            takes_report_back: true,
+            ..runner(&flow)
+        };
+        for (returned, slot) in [(None, "d"), (Some(false), "d"), (Some(true), "e")] {
+            let mut used = FlowUse::default();
+            let mut run = r.start(&mut used);
+            r.advance(&mut run, task(TaskFact::Open), &mut used, NOW);
+            r.complete(&mut run, done_given(Holder::Task), &mut used, NOW);
+            r.advance(&mut run, task(TaskFact::Held), &mut used, NOW);
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW);
+            r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+            run.report = 3;
+            assert!(r.check_result(&mut run, ID, false, None, &mut used));
+            let open = Facts {
+                returned,
+                ..task(TaskFact::Open)
+            };
+            let action = r.advance(&mut run, open, &mut used, NOW);
+            assert!(
+                matches!(&action, Action::Give { slot: to, .. } if to == slot),
+                "{returned:?}: {action:?}"
+            );
+        }
+    }
+
+    /// t-17882: the flow asks the person after a failed check, and they return the work: that word is read once, at the step that asks, and the
+    /// give it leads to is made.
+    #[test]
+    fn a_return_asked_for_after_a_failed_check_is_read_once() {
+        for asks in [
+            r#"kind = "ask"
+for = "review"
+next = "take"
+returned = { to = "give", max = 2 }"#,
+            r#"kind = "wait"
+for = "review_decided"
+next = { to = "give", max = 2 }"#,
+        ] {
+            let src = format!(
+                r#"format = 1
+name = "f"
+slots = ["d"]
+
+[[steps]]
+id = "take"
+kind = "take"
+next = "give"
+
+[[steps]]
+id = "give"
+kind = "give"
+slot = "d"
+next = "wait"
+
+[[steps]]
+id = "wait"
+kind = "wait"
+for = "reported"
+next = "tests"
+
+[[steps]]
+id = "tests"
+kind = "check"
+argv = ["true"]
+next = "br"
+
+[[steps]]
+id = "br"
+kind = "branch"
+if_true = "take"
+if_false = "ask"
+
+[[steps]]
+id = "ask"
+{asks}
+"#
+            );
+            let flow = parse(src.as_bytes()).unwrap();
+            let r = Runner {
+                sends_reported_back: false,
+                takes_report_back: true,
+                ..runner(&flow)
+            };
+            let mut used = FlowUse::default();
+            let mut run = r.start(&mut used);
+            r.advance(&mut run, task(TaskFact::Open), &mut used, NOW);
+            r.complete(&mut run, done_given(Holder::Task), &mut used, NOW);
+            r.advance(&mut run, task(TaskFact::Held), &mut used, NOW);
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW);
+            r.complete(&mut run, Done::CheckSent { run_id: ID }, &mut used, NOW);
+            run.report = 3;
+            assert!(r.check_result(&mut run, ID, false, None, &mut used));
+            assert!(run.refused);
+            r.advance(&mut run, task(TaskFact::Reported), &mut used, NOW);
+            let returned = Facts {
+                returned: Some(true),
+                ..task(TaskFact::ReviewReturned)
+            };
+            let action = r.advance(&mut run, returned, &mut used, NOW);
+            assert!(matches!(action, Action::Give { .. }), "{asks}: {action:?}");
         }
     }
 

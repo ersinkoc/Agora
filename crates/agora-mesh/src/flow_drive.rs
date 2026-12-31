@@ -1213,7 +1213,8 @@ fn facts_of(
     let read_as_returned = !agora_core::flow_run::goes_on_returned(flow, run.step)
         && returned_since(mesh, project, task, 0)
         && (work == TaskFact::ReviewReturned
-            || runner.past_report(run.step) && !runner.sent_back_here(run));
+            || runner.past_report(run.step) && !runner.sent_back_here(run)
+            || run.refused && returned == Some(true));
     let only_told = (at && matches!(step, Some(Kind::Message { .. } | Kind::Branch { .. })))
         || (run.given_to == Holder::Task
             && work == TaskFact::GivenBack
@@ -1626,7 +1627,7 @@ fn decide_step(
                 {
                     // The claim's number is not there yet (a hub's board and its log may differ for a moment): without it the agent's
                     // report would never count as this run's, so the run looks again at the next pass. A card reported already may have
-                    // none for good (in Review on a machine's own board): the run goes on, and nothing reopens that report by itself.
+                    // none for good (in Review on a machine's own board, where the report's own number says which it is): the run goes on.
                     if run.given_to == Holder::Task && s.claim_revision.is_none() && !reported {
                         return None;
                     }
@@ -1644,6 +1645,31 @@ fn decide_step(
                         run.task_claim_revision = s.claim_revision;
                     }
                 }
+            }
+            // t-17882: handed on and back before the run looked: the same agent, under a newer claim. That one is the run's now. An older
+            // number is a log that is behind its board.
+            if matches!(run.phase, Phase::Waiting { .. } | Phase::Given { .. })
+                && run.paused.is_none()
+                && run.given_to == Holder::Task
+                && held_by.as_ref().map(AgentId::as_str) == rt.given_agent.as_deref()
+                && run
+                    .task_claim_revision
+                    .is_some_and(|ours| s.claim_revision > Some(ours))
+            {
+                run.task_claim_revision = s.claim_revision;
+            }
+            // t-17882: on a board without Review its writer takes a reported card back only under the claim the kept run names. So a claim
+            // read together with its report is kept first, and the next look goes on from the report.
+            let kept = before.run.as_ref().and_then(|r| r.task_claim_revision);
+            if reported && !s.review_on && run.task_claim_revision != kept {
+                rt.run = Some(run);
+                return Some(Decision::Write(Write {
+                    runtime: rt,
+                    set_aside,
+                    notices,
+                    taken,
+                    to_person,
+                }));
             }
             // t-15843: reported by an agent the run does not follow: that card left the run, as one such an agent holds has.
             let elsewhere = held_by
@@ -2546,10 +2572,10 @@ mod stop_tests {
                             assert_eq!(c.request.agent_id, to, "{case}");
                             assert_eq!(c.request.task_id, given.as_str(), "{case}");
                             let run = c.after.run.unwrap();
-                            let moved = to == "b" && given_to == Holder::Task;
-                            let claim = match (moved, review_on) {
-                                (true, true) => None,
-                                (true, false) => Some(7),
+                            // The board's number is newer than the run's: also the same agent's is the run's now (t-17882).
+                            let claim = match (given_to, review_on) {
+                                (Holder::Task, false) => Some(7),
+                                (Holder::Task, true) if to == "b" => None,
                                 _ => Some(4),
                             };
                             assert_eq!(run.task_claim_revision, claim, "{case}");

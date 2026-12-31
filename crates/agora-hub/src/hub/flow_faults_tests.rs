@@ -615,6 +615,87 @@ fn a_card_handed_on_and_reported_at_once_is_checked_for_its_new_agent() {
     }
 }
 
+/// t-17882: without Review, a reported card handed on before the hub looked, to another agent or to it and back, is given again where the
+/// flow draws that: the claim it was reported under is the run's.
+#[test]
+fn a_card_handed_on_and_reported_is_given_again_without_review() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let again =
+        format!("{HOLD}give\"\n").replace("next = \"give\"", "next = { to = \"give\", max = 1 }");
+    for back in [true, false] {
+        let mut s = Stand::new(&format!("again-{back}"), &again, both, false);
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.claimed();
+        s.drive(1_000);
+        let first = s.run().given_agent.unwrap();
+        let other = if first == "n1/d1" { "n2/d2" } else { "n1/d1" };
+        let mut hands = vec![(first.as_str(), other)];
+        if back {
+            hands.push((other, first.as_str()));
+        }
+        for (from, to) in &hands {
+            let (node, agent) = from.split_once('/').unwrap();
+            let hand = format!(r#"{{"to":"{to}","task_id":"{task}","summary":"half"}}"#);
+            assert!(done(&s.call(node, agent, "handoff", &hand)));
+        }
+        let (node, agent) = hands.last().unwrap().1.split_once('/').unwrap();
+        let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+        assert!(done(&s.call(node, agent, "task_complete", &report)));
+        s.sent();
+        s.drive(2_000);
+        s.drive(3_000);
+        assert_eq!(s.run().run.unwrap().paused, None, "back: {back}");
+        s.claimed();
+        s.end();
+    }
+}
+
+/// t-17882: a card handed on and handed back before the hub looked, then reported: its agent is the one the flow gave it to, under a newer
+/// claim. Work that fails the check goes back as any other.
+#[test]
+fn a_card_handed_on_and_back_and_reported_goes_back_after_a_failed_check() {
+    let both: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let back = format!("{HOLD}{CHECK}").replace(
+        "if_false = \"take\"",
+        "if_false = { to = \"give\", max = 1 }",
+    );
+    for review_on in [true, false] {
+        let mut s = Stand::new(&format!("handed-back-{review_on}"), &back, both, review_on);
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        s.claimed();
+        s.drive(1_000);
+        let first = s.run().given_agent.unwrap();
+        let other = if first == "n1/d1" { "n2/d2" } else { "n1/d1" };
+        for (from, to) in [(first.as_str(), other), (other, first.as_str())] {
+            let (node, agent) = from.split_once('/').unwrap();
+            let hand = format!(r#"{{"to":"{to}","task_id":"{task}","summary":"half"}}"#);
+            assert!(done(&s.call(node, agent, "handoff", &hand)));
+        }
+        let (node, agent) = first.split_once('/').unwrap();
+        let report = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+        assert!(done(&s.call(node, agent, "task_complete", &report)));
+        s.drive(2_000);
+        s.drive(3_000);
+        let (_, checks) = s.sent();
+        assert_eq!(checks.len(), 1);
+        let id = checks[0].run_id.clone().try_into().unwrap();
+        s.hub.check_came_back(&id);
+        let failed = agora_mesh::flow_drive::Checked::Ran {
+            outcome: false,
+            tail: None,
+        };
+        s.hub.flow_check_answered("p", id, failed, s.now + 4_000);
+        s.drive(5_000);
+        assert_eq!(s.sent().0.len(), 1, "given again: {:?}", s.run());
+        assert_eq!(s.run().run.unwrap().paused, None);
+        s.end();
+    }
+}
+
 /// t-17556: why a run waits as refused is on its card: a check that ran past its time, and a give the only agent's machine no longer allows.
 /// A machine's answer never carries a word of the board's own, and any other refusal stays `refused`.
 #[test]

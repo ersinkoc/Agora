@@ -1024,6 +1024,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   limit is dropped, also when it ends a tool step. The step then counts as running until the turn ends, and `adapter.agent_silent` is said
   only while no tool runs, so it is not said in the rest of that turn. The next turn is as before. Mend: read the step's id out of the line's
   start, as is done for a request's id, and end that step.
+- **A person's Return can go the check's way when the node stops just then** (t-17882, agent-335, by reading). The board and the note of the
+  reports a run refused (`local-task-board-reports.json`) are two files, written one after the other. When the node ends between them, or the
+  second write fails, and a person returns that card before the flow looks again, the flow reads the card as failed by its check and gives it
+  back that way, not the way drawn for a Return. The card is neither lost nor given twice. Mend: keep that note in the board's own file.
 - **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
   check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
   or could not finish …") and the leader is told, but neither says that updating the machine is the way on.

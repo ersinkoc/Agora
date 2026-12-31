@@ -88,7 +88,9 @@ stands before the `check` (t-15905).
 **The person may decide before the flow asks.** An Accept or a Return of the work that comes before the run reaches its `ask` stands: the
 run gives and checks nothing more, goes to the next step ahead that waits for that decision and takes its way there, or ends when there is
 none. A Return that comes while a check is out decides the way too, whatever the check answers, and a decision is read at once by a `wait` for
-`given_back`, also one with `seconds` (t-17137). The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675). The same holds while the
+`given_back`, also one with `seconds` (t-17137). The same holds for a decision that comes after a no to that report (a failed check, or its
+reviewer's) and before the flow gave the work again, also when it was the last no the edge's `max` allows: then nothing is blocked and the
+leader is not told (t-17882). The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675). The same holds while the
 work's review is still out: the run goes on in the same pass and does not wait for the reviewer (t-15781). An agent that already works on
 the review keeps that card; its later report takes the person's decision and its later no moves nothing. On a machine's own board a give
 of the review that is not typed yet is taken back; on a shared board a give already carried to its machine stays with its agent. A review
@@ -404,7 +406,9 @@ note.
   for the flow.
 - With Review on, a report waits for the person, and a back edge takes it back only after a no to that very report (ADR-0169 Amendment F,
   t-15780): a check of the flow that failed, or the agent that held the review card this run made gave it back with a reason. A check that was
-  refused or lost, a reviewer whose session ended, a reminder and time running out are no such no. In the commit of the give the board looks
+  refused or lost, a reviewer whose session ended, a reminder and time running out are no such no. A card handed on inside its slot, or on and
+  back, before the flow looked goes back like any other: the run takes the newest claim (t-17882). A run kept by an older version may name
+  no claim: then the flow takes none for its own, and without Review such a reported card is not taken back. In the commit of the give the board looks
   again: the report still waits for the person, it has the number the run went on from, and nothing outside the card waits for it (it is no
   subtask's, and no GitHub draft made from it waits for the owner); on a shared board the report's assignment is the run's claim too. If one
   of these does not hold, the card stays in Review and the run pauses at the give, refused, and the leader is told. The report is closed as

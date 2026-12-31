@@ -6796,7 +6796,19 @@ next = "take"
 
     #[test]
     fn a_back_edge_gives_the_flows_own_reported_card_again_without_review() {
-        let n = node_with("flow-report-retry", &BTreeSet::new());
+        given_again_without_review("flow-report-retry", 0);
+    }
+
+    /// t-17882: the same when the card went to another agent of the slot, or there and back, before the flow looked: its claim is a newer one.
+    #[test]
+    fn a_back_edge_gives_a_card_handed_on_and_reported_again_without_review() {
+        given_again_without_review("flow-report-other", 1);
+        given_again_without_review("flow-report-round", 2);
+    }
+
+    /// `hands`: how often the card is handed on before its report, which the flow sees only then.
+    fn given_again_without_review(tag: &str, hands: usize) {
+        let n = node_with(tag, &BTreeSet::new());
         n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
             .unwrap();
         n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
@@ -6835,13 +6847,28 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             ),
         )
         .unwrap();
+        if hands > 0 {
+            n.run(set(3, who("a", 1), &RUN_A, v1::TeamRole::Developer))
+                .unwrap();
+        }
         let gives = Arc::new(ClaimFirst::default());
         n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
         assert_eq!(n.mesh.flow_board_review(P), Some(false));
         let task = agent_task(&n, "work");
         let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
-        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
-        report(&n, &task);
+        let flow = drive_until(&n, &mut cache, |f| f["given_agent"].is_string());
+        let mut by = flow["given_agent"].as_str().unwrap().to_owned();
+        for _ in 0..hands {
+            let to = if by == "a" { "b" } else { "a" };
+            n.mesh.board_handoff_for_test(P, &by, to, &task).unwrap();
+            by = to.to_owned();
+        }
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_complete(&AgentId::new(&by), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
         assert_eq!(
             task_of(&n, &task).status,
             agora_mesh::broker::TaskStatus::Done
@@ -6850,8 +6877,8 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             f["run"]["paused"] == "refused" || gives.prompts.lock().unwrap().len() == 2
         });
         let prompts = gives.prompts.lock().unwrap();
-        assert_eq!(prompts.len(), 2, "{flow}");
-        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        assert_eq!(prompts.len(), 2, "{hands}: {flow}");
+        assert!(holder(&n, &task).is_some());
         assert!(prompts[1].contains("Please repeat this work."));
         let card = n.mesh.read_own_board(P, &task).unwrap();
         assert!(card.history.iter().any(|entry| {
@@ -8257,6 +8284,36 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 assert!(told[0].contains("handed to an agent outside the flow"));
             }
         }
+    }
+
+    /// t-17882: a card handed on and reported before the flow looks is taken back after a failed check too. In Review this board keeps no
+    /// number of its claim: the report's own says that it is the one the check judged.
+    #[test]
+    fn a_card_handed_on_and_reported_at_once_goes_back_after_a_failed_check() {
+        let (n, gives, ..) = checking("flow-handed-fails", "exit 1");
+        n.run(set(3, who("a", 1), &RUN_A, v1::TeamRole::Developer))
+            .unwrap();
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let flow = drive_until(&n, &mut cache, |f| f["given_agent"].is_string());
+        let first = flow["given_agent"].as_str().unwrap().to_owned();
+        let to = if first == "a" { "b" } else { "a" };
+        n.mesh
+            .board_change_for_test(P, |m| {
+                let now = crate::grants::now_ms();
+                m.handoff(&AgentId::new(&first), to, Some(&task), "yours", &[], now)
+                    .map_err(|_| invalid("task"))?;
+                m.task_complete(&AgentId::new(to), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        let flow = drive_until(&n, &mut cache, |f| {
+            gives.prompts.lock().unwrap().len() == 2 || f["run"]["paused"].is_string()
+        });
+        assert_eq!(flow["run"]["paused"], serde_json::Value::Null, "{flow}");
+        assert!(holder(&n, &task).is_some());
+        let review = task_of(&n, &task).review.unwrap().metadata;
+        assert_eq!(review.reviewer_id, "flow:checked");
     }
 
     // docs/specs/flows.md: a refused check pauses its run. A failed board write

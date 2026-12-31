@@ -1882,3 +1882,137 @@ fn a_no_takes_back_no_report_but_its_own() {
         assert_eq!(decided(&t, "t-1").2, "owner");
     }
 }
+
+/// A check that sends the work back `max` times, and an ask whose `returned` way gives the work to agent b.
+fn sent_back_or_asked(max: u8, returned: &str) -> String {
+    give("give", "d", "wait")
+        + &wait("wait", "next = \"tests\"")
+        + &step("tests", "check", "argv = [\"true\"]\nnext = \"result\"")
+        + &step(
+            "result",
+            "branch",
+            &format!("if_true = \"ask\"\nif_false = {{ to = \"give\", max = {max} }}"),
+        )
+        + &step(
+            "ask",
+            "ask",
+            &format!("for = \"review\"\nnext = \"take\"{returned}"),
+        )
+        + &if returned == TO_OTHER {
+            give("other", "e", "wait-other") + &wait("wait-other", "next = \"take\"")
+        } else {
+            String::new()
+        }
+}
+
+const TO_OTHER: &str = "\nreturned = \"other\"";
+
+/// The run of `steps` after `rounds` failed checks, the last answer written and nothing done with it yet.
+fn failed(steps: &str, rounds: u8) -> Table {
+    let mut t = Table::new(true, steps);
+    for _ in 0..rounds {
+        t.drive();
+        t.report("a", "t-1");
+        t.drive();
+        t.answer(false);
+    }
+    t
+}
+
+/// t-17882: "An Accept or a Return of the work that comes before the run reaches its `ask` stands", also one that comes when a failed check
+/// already sent the work back and the give is not made yet: the Return goes the way the flow draws for it, not to the agent of the check.
+#[test]
+fn a_return_between_a_failed_check_and_its_give_takes_the_returned_way() {
+    let mut t = failed(&sent_back_or_asked(1, TO_OTHER), 1);
+    t.decide("t-1", false);
+    t.since();
+    t.drive();
+    assert_eq!(t.holder("t-1"), Some(AgentId::new("b")), "{:?}", t.did);
+    // Read once: what b does with it is new.
+    t.report("b", "t-1");
+    t.drive();
+    assert_eq!(t.rt.run, None, "{:?}", t.did);
+
+    // An Accept there ends the run, as before.
+    let mut t = failed(&sent_back_or_asked(1, TO_OTHER), 1);
+    t.decide("t-1", true);
+    t.drive();
+    assert_eq!(
+        (t.rt.run.clone(), t.card("t-1").0),
+        (None, TaskStatus::Done)
+    );
+
+    // A Return back to the same agent goes there once, and its next report is checked as any other.
+    let mut t = failed(&sent_back_or_asked(2, "\nreturned = \"give\""), 1);
+    t.decide("t-1", false);
+    t.since();
+    t.drive();
+    assert_eq!(t.holder("t-1"), Some(AgentId::new("a")), "{:?}", t.did);
+    assert_eq!(t.did.iter().filter(|d| d.starts_with("gave")).count(), 1);
+    t.report("a", "t-1");
+    t.drive();
+    assert_eq!(t.at(), "tests", "{:?}", t.did);
+
+    // The flow draws nothing for it: the card is the person's.
+    let mut t = failed(&sent_back_or_asked(1, ""), 1);
+    t.decide("t-1", false);
+    t.since();
+    t.drive();
+    let card = t.card("t-1");
+    assert_eq!((t.rt.run.clone(), t.holder("t-1")), (None, None));
+    assert_eq!((card.0, card.1), (TaskStatus::Open, 0), "{:?}", t.did);
+    assert!(!t.did.iter().any(|d| d.starts_with("gave")), "{:?}", t.did);
+}
+
+/// t-17882: the same when that check failed for the last time the flow allows, before the flow says so: the person's word stands. With no
+/// word the card stays in Review and the leader is told.
+#[test]
+fn a_decision_right_after_the_last_failed_check_is_read_before_the_block() {
+    let last = || failed(&sent_back_or_asked(1, TO_OTHER), 2);
+    let told = |t: &Table| t.did.iter().any(|d| d.starts_with("told"));
+
+    let mut t = last();
+    t.since();
+    t.drive();
+    assert!(told(&t), "{:?}", t.did);
+    assert_eq!(t.card("t-1").0, TaskStatus::Review);
+
+    let mut t = last();
+    t.decide("t-1", false);
+    t.since();
+    t.drive();
+    assert_eq!(t.holder("t-1"), Some(AgentId::new("b")), "{:?}", t.did);
+    assert!(!told(&t), "{:?}", t.did);
+
+    // The Accept comes while the last check is still out, or after its answer.
+    for early in [true, false] {
+        let mut t = failed(&sent_back_or_asked(1, TO_OTHER), 1);
+        t.drive();
+        t.report("a", "t-1");
+        t.drive();
+        if early {
+            t.decide("t-1", true);
+        }
+        t.answer(false);
+        if !early {
+            t.decide("t-1", true);
+        }
+        t.since();
+        t.drive();
+        assert_eq!(
+            (t.rt.run.clone(), t.card("t-1").0),
+            (None, TaskStatus::Done)
+        );
+        assert!(!told(&t), "{early}: {:?}", t.did);
+        assert!(!t.did.iter().any(|d| d.contains("blocked")), "{:?}", t.did);
+    }
+
+    // Nothing drawn for a Return: the card is the person's, and not blocked.
+    let mut t = failed(&sent_back_or_asked(1, ""), 2);
+    t.decide("t-1", false);
+    t.since();
+    t.drive();
+    let card = t.card("t-1");
+    assert_eq!((card.0, card.1, card.2.as_str()), (TaskStatus::Open, 0, ""));
+    assert!(!told(&t), "{:?}", t.did);
+}

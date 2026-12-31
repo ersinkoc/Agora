@@ -841,11 +841,9 @@ impl MeshServer {
             team: &team,
             review_on,
             reopen_reported: before.task.as_deref().is_some_and(|task| {
-                before
-                    .run
-                    .as_ref()
-                    .and_then(|run| run.task_claim_revision)
-                    .is_some_and(|revision| board.flow_report_is_current(project, task, revision))
+                before.run.as_ref().is_some_and(|run| {
+                    board.flow_report_is_current(project, task, run.task_claim_revision)
+                })
             }),
             claim_revision: before
                 .task
@@ -1677,12 +1675,9 @@ impl MeshServer {
             ));
         }
         if g.reopen
-            && !g
-                .before
-                .run
-                .as_ref()
-                .and_then(|run| run.task_claim_revision)
-                .is_some_and(|revision| boards.flow_report_is_current(project, task, revision))
+            && !g.before.run.as_ref().is_some_and(|run| {
+                boards.flow_report_is_current(project, task, run.task_claim_revision)
+            })
         {
             return Err(
                 agora_mesh::broker::MeshError::TaskNotOpen(task.to_owned()).to_error(&limits)
@@ -1820,6 +1815,32 @@ impl MeshServer {
             Some(board) => board.mutate(&self.mesh, project, change),
             None => Err(super::board_unavailable(project)),
         }
+    }
+
+    /// A card handed on as the `handoff` tool does it on this board: the new claim gets its number in the same commit.
+    pub(crate) fn board_handoff_for_test(
+        &self,
+        project: &str,
+        from: &str,
+        to: &str,
+        task: &str,
+    ) -> Result<(), agora_protocol::Error> {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut() else {
+            return Err(super::board_unavailable(project));
+        };
+        let from = AgentId::new(from);
+        let edit = super::local_board::AnchorEdit::Assign {
+            task: task.to_owned(),
+            owner: AgentId::new(to),
+            anchor: None,
+        };
+        board.mutate_handoff(&self.mesh, project, &from, Some(&edit), |m| {
+            let limits = m.limits();
+            m.handoff(&from, to, Some(task), "yours", &[], crate::grants::now_ms())
+                .map(|_| ())
+                .map_err(|e| e.to_error(&limits))
+        })
     }
 
     /// Whether a flow of the machine's own board is about to give card `task`.
