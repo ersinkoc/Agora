@@ -55,14 +55,9 @@ fn git(dir: &Path, args: &[&str]) {
         .success());
 }
 
-fn free_port() -> u16 {
-    // Scanning from 18300 lets parallel runs pick the same port before either hub starts.
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
+#[path = "support/ports.rs"]
+mod ports;
+use ports::free_port;
 
 fn toml_string(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -153,19 +148,24 @@ fn a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps() {
         ),
     )
     .unwrap();
-    let port = free_port();
-    std::fs::write(
-        home.join("machine.toml"),
-        format!(
-            "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"127.0.0.1:{port}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = [{}]\n",
-            toml_string(&home.join("hub").to_string_lossy()),
-            toml_string(&repo.to_string_lossy()),
-        ),
-    )
-    .unwrap();
     let _down = Down(home.clone());
-    let (code, out, err) = run(&home, &[]);
-    assert_eq!(code, 0, "{out}{err}");
+    let ((), port) = ports::start_on_free_port("127.0.0.1", free_port, |port| {
+        std::fs::write(
+            home.join("machine.toml"),
+            format!(
+                "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"127.0.0.1:{port}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = [{}]\n",
+                toml_string(&home.join("hub").to_string_lossy()),
+                toml_string(&repo.to_string_lossy()),
+            ),
+        )
+        .unwrap();
+        let (code, out, err) = run(&home, &[]);
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("exit {code}: {out}{err}"))
+        }
+    });
     let linked = format!("connected to wss://localhost:{port} as ");
     wait_for("the hub and the node", Duration::from_secs(90), || {
         run(&home, &["status"])

@@ -33,20 +33,15 @@ fn run(home: &Path, hub_dir: &Path, args: &[&str]) -> (i32, String) {
     )
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
+#[path = "support/ports.rs"]
+mod ports;
+use ports::free_port;
 
 /// A hub that said it runs, and its port. A port another program took between `free_port` and the hub's start is tried again with another
 /// one; any other end shows what the hub said.
-fn start_hub(home: &Path, hub_dir: &Path, mut port: impl FnMut() -> u16) -> (Child, u16) {
+fn start_hub(home: &Path, hub_dir: &Path, port: impl FnMut() -> u16) -> (Child, u16) {
     let said = home.join("hub-said.txt");
-    for tries in 1.. {
-        let port = port();
+    ports::start_on_free_port("0.0.0.0", port, |port| {
         let mut hub = agora(
             home,
             &[
@@ -69,18 +64,13 @@ fn start_hub(home: &Path, hub_dir: &Path, mut port: impl FnMut() -> u16) -> (Chi
         out.read_line(&mut line).unwrap();
         if line.contains("running on") {
             std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
-            return (hub, port);
+            return Ok(hub);
         }
         let _ = hub.kill();
         let ended = hub.wait().unwrap();
         let err = std::fs::read_to_string(&said).unwrap();
-        let taken = std::net::TcpListener::bind(("0.0.0.0", port)).is_err();
-        assert!(
-            taken && tries < 5,
-            "the hub on port {port} ended ({ended}, port taken: {taken}): {line}{err}"
-        );
-    }
-    unreachable!()
+        Err(format!("ended ({ended}): {line}{err}"))
+    })
 }
 
 /// Three machines the hub has heard from, as their `NodeOnline` left them: the hub's own and two others.
@@ -125,6 +115,17 @@ fn a_hub_whose_port_was_taken_is_started_on_another() {
     assert_ne!(port, taken);
     assert!(first.is_none(), "the taken port was tried");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[should_panic(expected = "try 1/")]
+fn a_hub_failure_other_than_taken_port_stops_at_once() {
+    let mut calls = 0;
+    let _ = ports::start_on_free_port::<()>("127.0.0.1", free_port, |_| {
+        calls += 1;
+        assert_eq!(calls, 1, "must not retry a non-port error");
+        Err("boom: unrelated failure".to_string())
+    });
 }
 
 #[test]

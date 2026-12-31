@@ -139,16 +139,12 @@ fn hub_counts_attached_after(db: &Path, node: &str, after: i64) -> bool {
     last == Some(StandbyFollowing::UpToDate as i32)
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
+#[path = "support/ports.rs"]
+mod ports;
+use ports::free_port;
 
-/// A hub running on `port` from `hub_dir`; its first line read (it is up).
-fn hub(home: &Path, hub_dir: &Path, port: u16) -> Proc {
+/// Tries to start a hub on `port` from `hub_dir`; returns `Err` with stdout+stderr+exit status if it did not say `"running on"`.
+fn try_hub(home: &Path, hub_dir: &Path, port: u16) -> Result<Proc, String> {
     let mut child = agora(
         home,
         &[
@@ -180,14 +176,79 @@ fn hub(home: &Path, hub_dir: &Path, port: u16) -> Proc {
         let _ = child.wait();
         let mut said = Vec::new();
         let _ = std::io::Read::read_to_end(&mut err, &mut said);
-        panic!(
+        return Err(format!(
             "the hub on port {port} did not say that it runs; first line {line:?}, ended: {status:?} (None: it still ran), errors: {}",
             String::from_utf8_lossy(&said)
-        );
+        ));
     }
     std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
     std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
-    Proc(child)
+    Ok(Proc(child))
+}
+
+/// A hub running on `port` from `hub_dir`; its first line read (it is up).
+fn hub(home: &Path, hub_dir: &Path, port: u16) -> Proc {
+    try_hub(home, hub_dir, port).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A fresh hub started through [`ports::start_on_free_port`]; retries only when the picked port was already in use.
+fn hub_on_free_port(home: &Path, hub_dir: &Path, pick: impl FnMut() -> u16) -> (Proc, u16) {
+    ports::start_on_free_port("127.0.0.1", pick, |port| try_hub(home, hub_dir, port))
+}
+
+/// Starts a fresh hub with a signed epoch-1 record naming the chosen port, retrying only if the picked port was already in use.
+fn start_old_hub_with_record(
+    home: &Path,
+    hub_dir: &Path,
+    ca: &agora_hub::ca::Ca,
+    device: &agora_tui::device::Device,
+) -> (Proc, u16, agora_protocol::v1::HubRecord) {
+    let mut serial = 0u64;
+    let ((proc, record), port) = ports::start_on_free_port("127.0.0.1", free_port, |port| {
+        serial += 1;
+        let record = {
+            let h = agora_hub::hub::Hub::open(
+                agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")).unwrap(),
+            )
+            .unwrap();
+            let mut r = agora_protocol::v1::HubRecord {
+                group_id: h.group_id().unwrap(),
+                epoch: 1,
+                serial,
+                hub_name: "blackview".into(),
+                addresses: vec![format!("127.0.0.1:{port}")],
+                ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
+                ca_cert_pem: ca.cert_pem().to_string(),
+                issued_at_ms: 1,
+                signer_device_id: device.id.clone(),
+                ..Default::default()
+            };
+            r.signature = device
+                .sign(&agora_protocol::hub_record::signed_message(&r))
+                .unwrap();
+            h.publish_hub_record(r.clone(), serial).unwrap();
+            r
+        };
+        try_hub(home, hub_dir, port).map(|proc| (proc, record))
+    });
+    (proc, port, record)
+}
+
+#[test]
+fn a_standby_hub_whose_first_port_was_taken_starts_on_another() {
+    let root = std::env::temp_dir().join(format!("agora-standby-port-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, hub_dir) = (root.join("home"), root.join("hub"));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&hub_dir).unwrap();
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = held.local_addr().unwrap().port();
+    let mut first = Some(taken);
+    let (_proc, port) =
+        hub_on_free_port(&home, &hub_dir, || first.take().unwrap_or_else(free_port));
+    assert_ne!(port, taken);
+    assert!(first.is_none(), "the taken first port was tried");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 struct Machine {
@@ -281,7 +342,6 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     for d in [&hub_home, &laptop, &hub_dir] {
         std::fs::create_dir_all(d).unwrap();
     }
-    let port = free_port();
     // The owner's terminal key, on both machines (the owner's device, signing the old record and the takeover).
     let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
     std::fs::write(hub_home.join("tui-device.p8"), &pkcs8).unwrap();
@@ -298,24 +358,9 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         agora_hub::devices::Devices::new(hub.store())
             .register("owner", &device.registration("Terminal", 1).unwrap(), 1)
             .unwrap();
-        let mut r = agora_protocol::v1::HubRecord {
-            group_id: hub.group_id().unwrap(),
-            epoch: 1,
-            serial: 1,
-            hub_name: "blackview".into(),
-            addresses: vec![format!("127.0.0.1:{port}")],
-            ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
-            ca_cert_pem: ca.cert_pem().to_string(),
-            issued_at_ms: 1,
-            signer_device_id: device.id.clone(),
-            ..Default::default()
-        };
-        r.signature = device
-            .sign(&agora_protocol::hub_record::signed_message(&r))
-            .unwrap();
-        hub.publish_hub_record(r, 1).unwrap();
     }
-    let mut old_hub = Some(hub(&hub_home, &hub_dir, port));
+    let (old_proc, port, _) = start_old_hub_with_record(&hub_home, &hub_dir, &ca, &device);
+    let mut old_hub = Some(old_proc);
     let hub_db = hub_dir.join("hub.db");
 
     // The machine joins, trusts the owner's key as the owner's, is allowed, and keeps the standby copy.
@@ -938,7 +983,6 @@ fn a_second_standby_follows_the_new_hub_and_cannot_take_over_from_it() {
     for d in [&hub_home, &hub_dir] {
         std::fs::create_dir_all(d).unwrap();
     }
-    let port = free_port();
     let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
     std::fs::write(hub_home.join("tui-device.p8"), &pkcs8).unwrap();
     let ca = agora_hub::ca::Ca::generate("blackview").unwrap();
@@ -952,24 +996,9 @@ fn a_second_standby_follows_the_new_hub_and_cannot_take_over_from_it() {
         agora_hub::devices::Devices::new(hub.store())
             .register("owner", &device.registration("Terminal", 1).unwrap(), 1)
             .unwrap();
-        let mut r = agora_protocol::v1::HubRecord {
-            group_id: hub.group_id().unwrap(),
-            epoch: 1,
-            serial: 1,
-            hub_name: "blackview".into(),
-            addresses: vec![format!("127.0.0.1:{port}")],
-            ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
-            ca_cert_pem: ca.cert_pem().to_string(),
-            issued_at_ms: 1,
-            signer_device_id: device.id.clone(),
-            ..Default::default()
-        };
-        r.signature = device
-            .sign(&agora_protocol::hub_record::signed_message(&r))
-            .unwrap();
-        hub.publish_hub_record(r, 1).unwrap();
     }
-    let mut old_hub = Some(hub(&hub_home, &hub_dir, port));
+    let (old_proc, port, _) = start_old_hub_with_record(&hub_home, &hub_dir, &ca, &device);
+    let mut old_hub = Some(old_proc);
     let hub_db = hub_dir.join("hub.db");
     let hub_arg = hub_dir.to_str().unwrap();
     let fp = agora_node::device_trust::fingerprint(&device.public_key())
@@ -1207,14 +1236,13 @@ impl AutoRig {
             std::fs::create_dir_all(d).unwrap();
         }
         fake_agent_bin::hide_installed_host(&root, &laptop.join("manifests"));
-        let port = free_port();
         let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
         std::fs::write(hub_home.join("tui-device.p8"), &pkcs8).unwrap();
         std::fs::write(laptop.join("tui-device.p8"), &pkcs8).unwrap();
         let ca = agora_hub::ca::Ca::generate("blackview").unwrap();
         std::fs::write(hub_dir.join("ca.pem"), ca.cert_pem()).unwrap();
         std::fs::write(hub_dir.join("ca.key"), ca.key_pem()).unwrap();
-        let record = {
+        {
             let hub = agora_hub::hub::Hub::open(
                 agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")).unwrap(),
             )
@@ -1226,25 +1254,9 @@ impl AutoRig {
             agora_hub::password::ScreenPassword::with_iterations(hub.store(), 1)
                 .set("a long enough screen password")
                 .unwrap();
-            let mut r = agora_protocol::v1::HubRecord {
-                group_id: hub.group_id().unwrap(),
-                epoch: 1,
-                serial: 1,
-                hub_name: "blackview".into(),
-                addresses: vec![format!("127.0.0.1:{port}")],
-                ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
-                ca_cert_pem: ca.cert_pem().to_string(),
-                issued_at_ms: 1,
-                signer_device_id: device.id.clone(),
-                ..Default::default()
-            };
-            r.signature = device
-                .sign(&agora_protocol::hub_record::signed_message(&r))
-                .unwrap();
-            hub.publish_hub_record(r.clone(), 1).unwrap();
-            r
-        };
-        let mut old_hub = Some(hub(&hub_home, &hub_dir, port));
+        }
+        let (old_proc, port, record) = start_old_hub_with_record(&hub_home, &hub_dir, &ca, &device);
+        let mut old_hub = Some(old_proc);
         let hub_db = hub_dir.join("hub.db");
         let code_text = run(
             &hub_home,

@@ -112,9 +112,9 @@ fn loopback_listener() -> std::net::TcpListener {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap()
 }
 
-fn free_port() -> u16 {
-    loopback_listener().local_addr().unwrap().port()
-}
+#[path = "support/ports.rs"]
+mod ports;
+use ports::free_port;
 
 fn toml_string(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
@@ -1378,11 +1378,18 @@ fn agora_down_right_after_the_hubs_supervisor_died_lets_the_next_start_take_its_
         return;
     }
     let home = tmp("down-after-death");
-    let addr = format!("127.0.0.1:{}", free_port());
-    machine_at(&home, &addr);
     let _down = Down(home.to_path_buf());
-    let (code, out, err) = run(&home, &[]);
-    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    let ((), port) = ports::start_on_free_port("127.0.0.1", free_port, |port| {
+        let addr = format!("127.0.0.1:{port}");
+        machine_at(&home, &addr);
+        let (code, out, err) = run(&home, &[]);
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(format!("exit {code}: {out}{err}{}", logs(&home)))
+        }
+    });
+    let addr = format!("127.0.0.1:{port}");
     let supervisor = lock_pid(&home, "hub").unwrap();
     let hub = supervised_child(supervisor).unwrap();
     kill_outright(supervisor);

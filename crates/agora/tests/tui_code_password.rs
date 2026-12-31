@@ -23,12 +23,40 @@ fn agora(home: &Path, args: &[&str]) -> Command {
     c
 }
 
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+#[path = "support/ports.rs"]
+mod ports;
+use ports::free_port;
+
+/// Starts `agora hub run` on a free port, retrying only if another process took the picked port before bind.
+fn start_hub(home: &Path, dir: &Path, bind_ip: &str, name: Option<&str>) -> (Running, u16) {
+    ports::start_on_free_port(bind_ip, free_port, |port| {
+        let listen = format!("{bind_ip}:{port}");
+        let mut args = vec!["hub", "run", "--listen", &listen];
+        if let Some(name) = name {
+            args.extend(["--name", name]);
+        }
+        args.push("--hub-dir");
+        let mut child = agora(home, &args)
+            .arg(dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut out = BufReader::new(child.stdout.take().unwrap());
+        let mut err = child.stderr.take().unwrap();
+        let mut line = String::new();
+        out.read_line(&mut line).unwrap();
+        if line.contains("running on") {
+            std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+            std::thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
+            return Ok(Running(child));
+        }
+        let _ = child.kill();
+        let ended = child.wait().unwrap();
+        let mut said = String::new();
+        let _ = std::io::Read::read_to_string(&mut err, &mut said);
+        Err(format!("ended ({ended}): {line}{said}"))
+    })
 }
 
 /// The machine's real, non-loopback, usable IPv4 address, when it has one (as `pair_node.rs`).
@@ -102,31 +130,8 @@ fn a_terminal_elsewhere_signs_in_with_a_code_and_the_screen_password() {
             .set(PASSWORD)
             .unwrap();
     }
-    let port = free_port();
     let lan_name = lan.to_string();
-    let mut child = agora(
-        &home,
-        &[
-            "hub",
-            "run",
-            "--listen",
-            &format!("0.0.0.0:{port}"),
-            "--name",
-            &lan_name,
-            "--hub-dir",
-        ],
-    )
-    .arg(&hub_dir)
-    .stdout(Stdio::piped())
-    .stderr(Stdio::null())
-    .spawn()
-    .unwrap();
-    let mut out = BufReader::new(child.stdout.take().unwrap());
-    let _hub_process = Running(child);
-    let mut line = String::new();
-    out.read_line(&mut line).unwrap();
-    assert!(line.contains("running on"), "{line}");
-    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    let (_hub_process, port) = start_hub(&home, &hub_dir, "0.0.0.0", Some(&lan_name));
     let ca = hub_dir.join("ca.pem");
     let hub = Hub {
         addr: format!("{lan}:{port}"),
@@ -202,19 +207,8 @@ fn signing_out_elsewhere_ends_a_terminal_session_but_an_outage_does_not_refuse_i
     let (home, dir) = (root.join("home"), root.join("hub"));
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
-    let addr = format!("127.0.0.1:{}", free_port());
-    let mut child = agora(&home, &["hub", "run", "--listen", &addr, "--hub-dir"])
-        .arg(&dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut out = BufReader::new(child.stdout.take().unwrap());
-    let running = Running(child);
-    let mut line = String::new();
-    out.read_line(&mut line).unwrap();
-    assert!(line.contains("running on"));
-    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    let (running, port) = start_hub(&home, &dir, "127.0.0.1", None);
+    let addr = format!("127.0.0.1:{port}");
     let hub = Hub {
         addr,
         ca_pem: std::fs::read_to_string(dir.join("ca.pem")).unwrap(),
@@ -314,19 +308,8 @@ fn a_keybindings_file_that_cannot_be_used_is_said_after_the_connection() {
         r#"{ "version": 1, "bindings": [{ "command": "layout.maximise", "keys": ["ctrl+g z"] }] }"#,
     )
     .unwrap();
-    let addr = format!("127.0.0.1:{}", free_port());
-    let mut child = agora(&home, &["hub", "run", "--listen", &addr, "--hub-dir"])
-        .arg(&dir)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut out = BufReader::new(child.stdout.take().unwrap());
-    let running = Running(child);
-    let mut line = String::new();
-    out.read_line(&mut line).unwrap();
-    assert!(line.contains("running on"));
-    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    let (running, port) = start_hub(&home, &dir, "127.0.0.1", None);
+    let addr = format!("127.0.0.1:{port}");
     let mut client = agora_platform::spawn(&agora_platform::PtyConfig {
         argv: [AGORA, "tui", "--hub", &addr, "--hub-dir"]
             .iter()
