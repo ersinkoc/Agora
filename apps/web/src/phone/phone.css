@@ -289,7 +289,7 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   background: var(--surface-1);
   overflow: hidden;
 }
-.phone-list > li + li { border-top: 1px solid var(--edge); }
+.phone-list > li:where(:not(:first-child)) { border-top: 1px solid var(--edge); }
 .phone-row {
   display: flex;
   align-items: center;
@@ -632,7 +632,7 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 :root:not([data-layout='flat']) .phone__top { border-bottom-color: var(--edge); background: transparent; }
 :root:not([data-layout='flat']) .phone__bottom { border-top-color: var(--edge); background: var(--ground); }
 :root:not([data-layout='flat']) .phone-list { border-color: var(--edge); border-radius: var(--radius-m); box-shadow: var(--card-shadow); }
-:root:not([data-layout='flat']) .phone-list > li + li { border-top-color: var(--edge); }
+:root:not([data-layout='flat']) .phone-list > li:where(:not(:first-child)) { border-top-color: var(--edge); }
 :root:not([data-layout='flat']) .phone-row { min-height: 60px; }
 :root:not([data-layout='flat']) .phone-card { border-color: var(--edge); border-radius: var(--radius-m); box-shadow: var(--card-shadow); }
 :root:not([data-layout='flat']) .phone-req .kit-callout { border-radius: var(--radius-m); box-shadow: var(--card-shadow); }

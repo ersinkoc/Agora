@@ -90,7 +90,7 @@
      scrolls inside the window so the answers stay in view. */
   .approval-req__summary { @apply grid min-w-0 gap-0.5 text-muted; font-size: var(--text-caption); }
   .approval-req__line { @apply m-0 flex min-w-0 items-baseline gap-x-1.5; }
-  .approval-req__line > * + *::before { content: '·'; @apply me-1.5; }
+  .approval-req__line > :where(:not(:first-child))::before { content: '·'; @apply me-1.5; }
   .approval-req__line > * { @apply min-w-0 truncate; flex: 0 1 auto; }
   .approval-req__line > .approval-req__clip { flex-shrink: 1000; } /* the quote gives way first */
   /* A start's red flags are never cut: the folder takes what is left (to nothing), and only flags too wide for the card wrap. */

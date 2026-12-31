@@ -172,7 +172,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
             <span className="flow-hand__slots" aria-hidden="true">{Array.from({ length: max }, (_, i) =>
               <span key={i} data-used={i >= tasks.length ? undefined : i < waiting ? 'person' : i < waiting + paused ? 'paused' : 'active'} />)}</span>
           </div>
-          {(waiting > 0 || paused > 0) && <div className="flex flex-wrap gap-x-4 gap-y-1 text-caption">
+          {(waiting > 0 || paused > 0) && <div className="flow-hand__facts flex flex-wrap gap-x-4 gap-y-1 text-caption">
             {waiting > 0 && <span className="flow-hand__waiting"><Icon name="person" className="size-4" />{t('flow-hand-you', { count: waiting })}</span>}
             {paused > 0 && <span><Icon name="stopCircle" className="size-4" />{paused === tasks.length ? t(paused === 1 ? 'flow-hand-one' : 'flow-hand-all') : t('flow-hand-paused', { count: paused })}</span>}
           </div>}

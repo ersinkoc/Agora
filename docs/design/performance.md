@@ -3629,8 +3629,14 @@ rounds in turn, each change against the window without it; `x4` is the processor
   others to drop on, so the figures hold no redraw for such a place.
 - **Keeping unchanged cards from being drawn again showed no gain** and is not in: a press costs style, not script, and comparing two tasks
   by value can miss a change, since the view is written in place.
-- **What is left of a press is style too,** 230 to 295 ms of opening and closing once. A part is known: an open dialog sets
-  `pointer-events` on the body, which every element inherits, 45 ms each way.
+- **What was left of a press was style too, and is gone (t-18067).** Opening took 96, 90 and 96 ms and takes 42, 39 and 39; closing took
+  183, 210 and 211 and takes 36, 37 and 37 (AERO, 1440 px, 5 262 elements, middle of five, three rounds in turn). A menu gains nothing.
+  Two things made it. Thirteen rules for "something beside anything" (`.set-card > * + *`, `.set-list > li + li`): the browser cannot tell
+  where they belong, so an element put into the body or taken out made it style the page, or every `li`, again. They read
+  `li:where(:not(:first-child))` now and draw the same. And the dialog library writes `pointer-events` and the width of the scroll bar on
+  the body, which every element inherits: the app's root has its own `pointer-events`, and the width is registered as not inherited.
+  The page behind stays out of reach because each dialog lies on an overlay over the whole window. `design/wholePage.test.ts` fails on
+  such a rule and on a window dialog without the overlay.
 
 **One change makes the list of agents once (t-17994).** The requests, the messages and the boards each made the whole list of agents again,
 seven times for one change, and that was half of the window's work. The window hands them the list it has just made; there is no cache,

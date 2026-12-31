@@ -798,8 +798,8 @@
 .agent-figures__name { margin: 0; overflow: hidden; font-size: inherit; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .agent-figures__context { display: flex; align-items: center; gap: var(--space-3); }
 .agent-figures__context svg { flex: none; width: 2.75rem; fill: none; stroke: var(--border); stroke-width: 5; transform: rotate(-90deg); }
-.agent-figures__context circle + circle { stroke: var(--accent); }
-.agent-figures__context [data-high] circle + circle { stroke: var(--state-needs-you); }
+.agent-figures__context circle:where(:not(:first-child)) { stroke: var(--accent); }
+.agent-figures__context [data-high] circle:where(:not(:first-child)) { stroke: var(--state-needs-you); }
 .agent-figures__context span > * { display: block; }
 .agent-figures b { font-size: var(--text-16); color: var(--text); }
 .agent-figures dl, .agent-figures dd { margin: 0; }

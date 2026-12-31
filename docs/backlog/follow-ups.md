@@ -606,9 +606,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A change still pays for all agents once** (measured 2026-12-31, `scripts/perf-board.mjs`, AERO). With 500 agents and about five changes
   a second the window works 47 to 50 ms of each second with Home open (76 agents: 21 to 24 ms), after its list of agents is made once a
   change and no longer seven times (t-17994). What is left is that one list, the boards and the drawing. A change should cost what it changes.
-- **A dialog styles the whole page twice because of one inherited word** (measured 2026-12-30, same board). An open dialog sets
-  `pointer-events` on the body and takes it off again; every element inherits it, 45 ms each way at 5 244 elements. It is the dialog
-  library's way to keep the page behind still. A way that no element inherits has to keep that, and the focus, as they are.
 - **The website's build belongs before a round is frozen** (2026-12-30). It ran last in round 64 and found two pages that differ from their
   Turkish ones when the tree was already under test on five machines. It takes a quarter of a minute.
 - **A machine away from home still waits about a second for each dead address ahead of the one that works** (t-17817, measured on

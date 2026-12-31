@@ -250,7 +250,7 @@
 .flow-hand__slots > span[data-used] { background: var(--accent); }
 .flow-hand__slots > span[data-used="person"] { background: var(--state-needs-you); }
 .flow-hand__slots > span[data-used="paused"] { background: var(--text-muted); }
-.flow-hand > div + div > span { display: inline-flex; gap: var(--space-1); align-items: center; }
+.flow-hand__facts > span { display: inline-flex; gap: var(--space-1); align-items: center; }
 .flow-hand__waiting { color: var(--state-needs-you); }
 @container (max-width: 48rem) {
   .flow-hand-title > .kit-btn { min-height: var(--tap); }

@@ -61,7 +61,7 @@
   :root:not([data-layout='flat']) .set-card .kit-btn--ghost:not([data-bare], .settings-row-reset) { background: var(--fill); color: var(--text); }
   :root:not([data-layout='flat']) .set-card .kit-btn--ghost:not([data-bare], .settings-row-reset):hover:not(:disabled) { background: color-mix(in srgb, var(--text) 14%, transparent); }
   .set-card > .set-list:last-child > li:last-child > a.set-item { border-end-start-radius: calc(var(--radius-m) - 1px); border-end-end-radius: calc(var(--radius-m) - 1px); }
-  .set-card > * + * { @apply border-t border-card-line; }
+  .set-card > :where(:not(:first-child)) { @apply border-t border-card-line; }
   .set-card__head { @apply flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5; }
   .set-card__icon { @apply size-8; background: var(--kit-tint); }
   .set-card__title { @apply grid min-w-0 flex-1 gap-px; flex-basis: 12rem; }
@@ -106,7 +106,7 @@
   .set-card .kit-setting__control select { @apply bg-surface-0 py-1.5; min-height: 1.5rem; }
   /* A list inside a card: a system tile, a name with a caption, its facts and actions at the end. */
   .set-list { @apply m-0 grid list-none p-0; }
-  .set-list > li + li { @apply border-t border-edge; }
+  .set-list > li:where(:not(:first-child)) { @apply border-t border-edge; }
   .set-item { @apply flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-ink; }
   a.set-item { @apply no-underline transition-colors duration-150 hover:bg-surface-2; }
   .set-item__main { @apply grid min-w-0 flex-1 gap-0.5; flex-basis: 10rem; }
@@ -132,7 +132,7 @@
   .keys-clash { @apply m-0 flex basis-full items-start gap-1.5 text-danger; font-size: var(--text-caption); }
   .keys-unknown { @apply flex flex-wrap gap-x-2 gap-y-1; }
   .keys-fixed { @apply m-0 grid items-center gap-x-4 gap-y-1.5; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); }
-  @container (max-width: 32rem) { .keys-fixed { @apply gap-y-1; grid-template-columns: minmax(0, 1fr); } .keys-fixed dd + dt { @apply mt-1.5; } }
+  @container (max-width: 32rem) { .keys-fixed { @apply gap-y-1; grid-template-columns: minmax(0, 1fr); } }
   .keys-fixed dt { @apply text-muted; }
   .keys-fixed dd { @apply m-0; }
   .keys-import > .kit-dialog__actions { grid-column: 1 / -1; } /* one column: the kit's span of two would add a second */

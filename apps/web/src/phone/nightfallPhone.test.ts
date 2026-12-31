@@ -30,7 +30,7 @@ describe('Nightfall on the phone', () => {
       expect(body, sel).not.toMatch(/border[a-z-]*:\s*[^;]*var\(--border/);
       for (const m of body.matchAll(/border(-[a-z-]+)?-color:\s*([^;]+)/g)) expect((m[2] ?? '').trim(), sel).toBe('var(--edge)');
     }
-    for (const part of ['.phone__top', '.phone__bottom', '.phone-list', '.phone-list > li + li', '.phone-card', '.phone-tools .kit-btn',
+    for (const part of ['.phone__top', '.phone__bottom', '.phone-list', '.phone-list > li:where(:not(:first-child))', '.phone-card', '.phone-tools .kit-btn',
       '.phone-note', '.phone-helpers > *', '.phone-dock']) {
       expect(rules.some((r) => r.sel === `${GUARD} ${part}` && /border(-[a-z]+)?-color:\s*var\(--edge\)/.test(r.body)), part).toBe(true);
     }

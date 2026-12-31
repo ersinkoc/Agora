@@ -114,7 +114,13 @@
   --color-codeblock-line: var(--code-blocks-line, transparent);
 }
 
+/* What a dialog writes on the body while it is open must not style every element of the page anew (t-18067): the app does not take over the
+   body's `pointer-events: none` (the dialog's overlay lies over the whole window and keeps the page still), and the scroll lock's
+   variable, which nothing here reads, goes no further than the body. wholePage.test.ts holds the third part, our own rules. */
+@property --removed-body-scroll-bar-size { syntax: '*'; inherits: false; }
+
 @layer base {
+  #root { pointer-events: auto; }
   html { -webkit-text-size-adjust: 100%; font-size: calc(var(--text-scale) * 100%); }
   /* Counts and times line up from one row to the next: figures are tabular. */
   body { @apply bg-surface-0 text-ink font-sans text-sm antialiased; font-variant-numeric: tabular-nums; }

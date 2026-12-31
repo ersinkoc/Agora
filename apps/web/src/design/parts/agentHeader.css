@@ -98,7 +98,7 @@
 .agent-location { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--text-muted);
   font-size: var(--text-caption); font-weight: 400; line-height: 1.25; white-space: nowrap; }
 .agent-location > span { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; flex: 0 1 auto; }
-.agent-location > span + span::before { content: '·'; margin-inline-end: var(--space-1); }
+.agent-location > span:where(:not(:first-child))::before { content: '·'; margin-inline-end: var(--space-1); }
 /* Take only the natural width. The branch yields first, then the project, then the machine. */
 .agent-location > [data-pane-who-branch] { flex-shrink: 100; min-width: min(12rem, 36%); }
 .agent-location > [data-pane-who-machine] { flex: none; max-width: 34%; }
@@ -123,7 +123,7 @@
   .pane-head .pane-views { padding-inline: 0; }
   .pane-head[data-pane-head] .pane-head__names { gap: var(--space-1); }
   .pane-head .agent-location { gap: var(--space-1); inset-inline: var(--space-2); }
-  .pane-head .agent-location > span + span::before { margin: 0; }
+  .pane-head .agent-location > span:where(:not(:first-child))::before { margin: 0; }
 }
 
 @media (pointer: fine) {

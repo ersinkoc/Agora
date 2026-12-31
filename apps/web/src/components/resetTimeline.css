@@ -24,7 +24,7 @@
 .reset-headings, .reset-plan, .reset-window { display: grid; align-items: center; column-gap: var(--gap); }
 .reset-headings, .reset-plan { padding-inline: var(--pad); }
 .reset-headings { grid-template-columns: var(--account) var(--lanes); font-size: var(--text-12); min-height: 2rem; }
-.reset-headings, .reset-note, .reset-name bdi + bdi, .reset-window time span, .reset-legend { color: var(--text-muted); }
+.reset-headings, .reset-note, .reset-name bdi:where(:not(:first-child)), .reset-window time span, .reset-legend { color: var(--text-muted); }
 .reset-axis { position: relative; height: 1.25rem; white-space: nowrap; }
 .reset-axis span { position: absolute; transform: translateX(-50%); }
 .reset-axis span:first-child { transform: none; color: var(--accent); font-weight: 600; }

@@ -140,7 +140,7 @@
   .start-picker__list > li[aria-selected='true'] { @apply font-semibold; }
   .start-switch { @apply flex min-w-0 overflow-hidden rounded-s border border-input-line bg-input; height: 2.25rem; }
   .start-switch > button { @apply inline-flex min-w-0 items-center justify-center gap-1.5 px-1.5 text-xs text-muted; flex: 1 1 auto; transition: background-color 120ms, color 120ms; }
-  .start-switch > button + button { border-inline-start: var(--line-width, 1px) solid var(--border); }
+  .start-switch > button:where(:not(:first-child)) { border-inline-start: var(--line-width, 1px) solid var(--border); }
   .start-switch > button:hover:not(:disabled, [aria-checked='true']) { background: var(--surface-2); color: var(--text); }
   .start-switch > button[aria-checked='true'] { @apply font-semibold; background: var(--accent); color: var(--on-accent); }
   .start-switch > button:disabled { @apply cursor-not-allowed opacity-50; }
@@ -174,7 +174,7 @@
     .start-switch[data-many] { @apply h-auto flex-wrap; gap: var(--line-width, 1px); background: var(--border); }
     .start-switch[data-many] > button { flex: 1 1 30%; height: 2.125rem; }
     .start-switch[data-many] > button:not([aria-checked='true']) { @apply bg-input; }
-    .start-switch[data-many] > button + button { border-inline-start: 0; }
+    .start-switch[data-many] > button:where(:not(:first-child)) { border-inline-start: 0; }
   }
   @container start-col (max-width: 18rem) { .start-cards { grid-template-columns: minmax(0, 1fr); } }
   .start-cols :is(.start-row__main, .start-row__pin, .start-picker, .start-session button):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
