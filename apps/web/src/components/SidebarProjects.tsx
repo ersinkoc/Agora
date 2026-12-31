@@ -4,7 +4,7 @@
 // agent or changes a board.
 import * as Dialog from './kit/Dialog';
 import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
-import { keepDraft, keptDraft } from '../net/reloadDrafts';
+import { draftsCleared, keepDraft, keptDraft } from '../net/reloadDrafts';
 import { useUnsavedForm } from './kit/useDiscardChanges';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
@@ -146,11 +146,21 @@ export function RemoveProjectDialog({ name, agents, onKeep, onRemove, returnFocu
 const lastPart = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
 const absolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
 
-// Keep form values in this window only, without reusing a previous folder inspection. App's inspect
-// callback belongs to one API connection and device. Never carry the folder over to a different one.
+// Keep form values in this window only, without reusing a previous folder inspection. They are forgotten with the other drafts (sign-out,
+// Lock, another person or hub: net/reloadDrafts.ts), and never kept by App's inspect callback: that is made anew once this browser's key is
+// read, after the page is drawn, and the folder typed before would be gone (t-18239).
 type FolderDraft = { node: string; path: string; pin: boolean };
-const folderDraft = (inspect: ProjectAdding['inspect']) =>
-  (keptDraft('project-folder') as WeakMap<ProjectAdding['inspect'], FolderDraft> | undefined)?.get(inspect);
+const folderDraft = () => keptDraft('project-folder') as FolderDraft | undefined;
+
+/** A browser whose device was removed forgets the typed folder: when the window learns it, and again when a new key takes its place. */
+export function useRemovedForgetsFolder(removed: boolean) {
+  useEffect(() => {
+    if (!removed) return;
+    const forget = () => keepDraft('project-folder', undefined);
+    forget();
+    return forget;
+  }, [removed]);
+}
 
 /**
  * Add a project: the machine, then the folder (a known one, a typed path, or Browse folders), then the machine's answer; nothing is
@@ -159,10 +169,11 @@ const folderDraft = (inspect: ProjectAdding['inspect']) =>
 export function AddProjectDialog({ adding, onClose, initialNode }: { adding: ProjectAdding; onClose: () => void; initialNode?: string }) {
   const online = adding.machines.filter((m) => m.online);
   const [draft] = useState(() => {
-    const saved = folderDraft(adding.inspect);
+    const saved = folderDraft();
     return saved && (!initialNode || saved.node === initialNode) && online.some((m) => m.id === saved.node) ? saved : undefined;
   });
-  useEffect(() => { if (draft) keepDraft('project-folder', undefined); }, [adding.inspect, draft]);
+  const era = useRef(draftsCleared());
+  useEffect(() => { if (draft) keepDraft('project-folder', undefined); }, [draft]);
   const [node, setNode] = useState(() => draft?.node ?? online.find((m) => m.id === initialNode)?.id ?? online[0]?.id ?? '');
   const [path, setPath] = useState(draft?.path ?? '');
   useUnsavedForm(!!path);
@@ -213,8 +224,8 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
     }
   };
   const dismiss = () => {
-    if (path) keepDraft('project-folder', new WeakMap([[adding.inspect, { node, path, pin }]]));
-    else if (folderDraft(adding.inspect)?.node === node) keepDraft('project-folder', undefined);
+    if (path) { if (era.current === draftsCleared()) keepDraft('project-folder', { node, path, pin } satisfies FolderDraft); }
+    else if (folderDraft()?.node === node) keepDraft('project-folder', undefined);
     onClose();
   };
   const add = () => {

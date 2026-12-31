@@ -224,7 +224,7 @@ import { CardDesignDialog, OpenCardDesigns } from './components/CardDesigns';
 import { CardBoards } from './components/CardFace';
 import { CardSessionSource } from './components/CardSession';
 import { LeaderMenu } from './components/LeaderMenu';
-import { ProjectAddContext, type ProjectAdding } from './components/SidebarProjects';
+import { ProjectAddContext, type ProjectAdding, useRemovedForgetsFolder } from './components/SidebarProjects';
 import { ProjectStartContext, useProjectStarter, type ProjectStarting } from './components/ProjectStart';
 import { rememberProjectStart } from './net/projectStart';
 import { sidebarProjects } from './net/sidebarProjects';
@@ -441,8 +441,6 @@ export function App() {
   } : undefined), [api, device, role]);
   // The development page's demo agents: a Codex agent on `build` runs under the demo account, named as a real window would name it.
   useEffect(() => { if (!hub && import.meta.env.DEV && demo) rememberAccounts('build', demo.demoAccounts); }, [hub, demo]);
-  // AddProjectDialog keys its one-use folder draft by this callback across a trip to Settings.
-  // Keep it stable for the same connection and device, and replace it when either changes.
   const inspectDirectory = useCallback(async (node: string, path: string, createProjectId: boolean): Promise<DirectoryInfo> => {
     if (!api || !device) throw { code: 'approval.signature_invalid' };
     const authorization = await signDirectory(device, node, 'inspect', path, '', '', createProjectId);
@@ -1111,6 +1109,7 @@ export function App() {
   // This browser's device was removed by the owner: it can never be registered again (audit F493), so it may start again with a new key,
   // which then waits for approval like any new browser.
   const removedHere = !!device && num(mine.find((d) => d.deviceId === device.id)?.revokedMs) > 0;
+  useRemovedForgetsFolder(removedHere);
   const startAgain = useCallback(async (): Promise<boolean> => {
     const store = indexedDbStore();
     if (!store) return false;
