@@ -401,10 +401,7 @@ impl UpdateWork {
                 let Some(hex) = name.to_str().and_then(|s| s.strip_prefix("agora-update-")) else {
                     continue;
                 };
-                if hex.len() == 32
-                    && hex.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
-                    && agora_platform::directory_identity(&entry.path()).is_ok()
-                {
+                if is_random_hex(hex) && agora_platform::directory_identity(&entry.path()).is_ok() {
                     let _ = std::fs::remove_dir_all(entry.path());
                 }
             }
@@ -432,6 +429,85 @@ impl Drop for DownloadDir {
     }
 }
 
+/// The fetched program where it will be installed from: beside the program it replaces, in the program's own folder. Only this copy is
+/// checked, asked and put in place. The folder it was fetched into can be the shared temp folder (a home that cannot be written), where
+/// another program of this user could change a file after its check (t-18525). Whatever is left of it goes when the update ends.
+struct Ready(PathBuf);
+
+/// What follows the program's name in the name of a [`Ready`] copy, before its random part.
+const READY: &str = ".new-";
+/// A copy this old belongs to no update that still runs: one is only copied, checked, asked twice and put in place.
+const READY_ENDED: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+impl Drop for Ready {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+impl Ready {
+    /// This run's own place beside `exe`, asked before anything is fetched whether it can be written. A name of its own, since a home
+    /// that cannot be used has no lock to keep two updates apart: neither may take away or fill the other's checked copy.
+    fn place(exe: &Path) -> std::io::Result<PathBuf> {
+        Self::clear_ended(exe);
+        let beside = agora_node::updates::beside(exe, &format!("{READY}{}", random_hex()?));
+        std::fs::File::create_new(&beside)?;
+        std::fs::remove_file(&beside)?;
+        Ok(beside)
+    }
+
+    /// Removes the copies that updates left which were stopped halfway: this name exactly, and older than any update takes.
+    fn clear_ended(exe: &Path) {
+        let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str()))
+        else {
+            return;
+        };
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let file = entry.file_name();
+            let ours = file
+                .to_str()
+                .and_then(|f| f.strip_prefix(name)?.strip_prefix(READY))
+                .is_some_and(is_random_hex);
+            let ended = || {
+                let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+                let age = meta.modified().ok()?.elapsed().ok()?;
+                Some(meta.is_file() && age > READY_ENDED)
+            };
+            if ours && ended() == Some(true) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// Copies `file` to `beside`, then `check`s the copy, then asks it whether it is `version`.
+    fn make(
+        say: &Say,
+        file: &Path,
+        beside: &Path,
+        version: &str,
+        check: impl FnOnce(&Path) -> Result<(), (&'static str, String)>,
+    ) -> Result<Self, (&'static str, String)> {
+        let fail = |e: std::io::Error| (key!("cli-update-failed"), e.to_string());
+        if let Ok(meta) = file.metadata() {
+            room_for(say, beside, meta.len())?;
+        }
+        // A new file each time: macOS stops a program written in place over one it has run (another host's, refused just before).
+        match std::fs::remove_file(beside) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(fail(e)),
+            _ => {}
+        }
+        let ready = Self(beside.to_path_buf());
+        std::fs::copy(file, beside).map_err(fail)?;
+        check(beside)?;
+        // t-581 F2: a signature binds the bytes, not the version, so a release host could serve an older signed program under a newer
+        // tag. The program must say it is the version it was fetched as (`agora --version` prints `Agora X.Y.Z` in every language).
+        match program_version(beside) {
+            Some(got) if got == version => Ok(ready),
+            got => Err(version_refusal(got)),
+        }
+    }
+}
+
 /// A missing measurement says nothing. The actual write still handles a quota or a disk
 /// that filled up in the meantime.
 fn room_for(say: &Say, file: &Path, bytes: u64) -> Result<(), (&'static str, String)> {
@@ -455,12 +531,21 @@ fn room_for(say: &Say, file: &Path, bytes: u64) -> Result<(), (&'static str, Str
     Ok(())
 }
 
-pub(crate) fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
+/// 32 random hex digits, for a name nobody else has.
+fn random_hex() -> std::io::Result<String> {
     let mut rand = [0u8; 16];
     getrandom::getrandom(&mut rand)
         .map_err(|e| std::io::Error::other(format!("random bytes unavailable: {e}")))?;
-    let hex: String = rand.iter().map(|b| format!("{b:02x}")).collect();
-    let dir = base.join(format!("agora-update-{hex}"));
+    Ok(rand.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Whether `s` is what [`random_hex`] gives.
+fn is_random_hex(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+pub(crate) fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
+    let dir = base.join(format!("agora-update-{}", random_hex()?));
     // F2511: made private as it is made (`ensure_private_dir` creates a missing folder 0700, owner-only on Windows), never first with
     // the umask's mode: in a shared temp folder anyone could put a link into it before it was closed. A name already there is refused.
     if std::fs::symlink_metadata(&dir).is_ok() {
@@ -475,7 +560,10 @@ pub(crate) fn create_staging_dir(base: &Path) -> std::io::Result<PathBuf> {
 
 /// Downloads `version` into `dir`, checks it and returns the path of the new program.
 struct DownloadedProgram {
+    /// As it was fetched, beside its signed list: only the machine's root updater is given these, and it checks them itself.
     program: PathBuf,
+    /// The checked copy that is installed; `None` for `--check`, which takes no program.
+    ready: Option<Ready>,
     signed_manifest: Option<(Vec<u8>, String)>,
 }
 
@@ -497,6 +585,7 @@ fn check_listed(
     }
     Ok(DownloadedProgram {
         program: PathBuf::new(),
+        ready: None,
         signed_manifest: None,
     })
 }
@@ -507,6 +596,7 @@ fn fetch(
     version: &str,
     o: &Opts,
     dir: &Path,
+    beside: &Path,
 ) -> Result<DownloadedProgram, (&'static str, String)> {
     let (triple, ext) = target().ok_or((
         key!("cli-update-failed"),
@@ -517,7 +607,7 @@ fn fetch(
     let fail = |e: String| (key!("cli-update-failed"), e);
     let file = dir.join(&name);
     if agora_protocol::release::requires_manifest(version) {
-        return fetch_with_manifest(say, base, version, triple, o, &url, &file);
+        return fetch_with_manifest(say, base, version, triple, o, &url, &file, beside);
     }
     match fetch_program(&url, &file, agora_protocol::release::MAX_PROGRAM_BYTES) {
         Ok(()) => {}
@@ -530,39 +620,38 @@ fn fetch(
         .next()
         .unwrap_or("")
         .to_ascii_lowercase();
-    if want.len() != 64 || sha256_hex(&file).map_err(fail)? != want {
-        return Err((key!("cli-update-checksum"), String::new()));
-    }
-    match (release_key(o), o.unsigned) {
-        (Some(key_file), _) => {
-            let sig = dir.join(format!("{name}.sig"));
-            curl(&format!("{url}.sig"), &["-o", &sig.to_string_lossy()]).map_err(fail)?;
-            let status = Command::new("ssh-keygen")
-                .args(["-Y", "verify", "-f"])
-                .arg(&key_file)
-                .args(["-I", "agora-release", "-n", "file", "-s"])
-                .arg(&sig)
-                .stdin(std::fs::File::open(&file).map_err(|e| fail(e.to_string()))?)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .map_err(|_| fail("ssh-keygen is not installed".to_string()))?;
-            if !status.success() {
-                return Err((key!("cli-update-signature"), String::new()));
-            }
+    let ready = Ready::make(say, &file, beside, version, |copy| {
+        if want.len() != 64 || sha256_hex(copy).map_err(fail)? != want {
+            return Err((key!("cli-update-checksum"), String::new()));
         }
-        (None, true) => {}
-        (None, false) => return Err((key!("cli-update-needs-key"), String::new())),
-    }
-    // t-581 F2: a signature binds the bytes, not the version, so a release host could serve an older signed program under a newer
-    // tag. The program must say it is the version it was fetched as (`agora --version` prints `Agora X.Y.Z` in every language).
-    match program_version(&file) {
-        Some(got) if got == version => Ok(DownloadedProgram {
-            program: file,
-            signed_manifest: None,
-        }),
-        got => Err(version_refusal(got)),
-    }
+        match (release_key(o), o.unsigned) {
+            (Some(key_file), _) => {
+                let sig = dir.join(format!("{name}.sig"));
+                curl(&format!("{url}.sig"), &["-o", &sig.to_string_lossy()]).map_err(fail)?;
+                let status = Command::new("ssh-keygen")
+                    .args(["-Y", "verify", "-f"])
+                    .arg(&key_file)
+                    .args(["-I", "agora-release", "-n", "file", "-s"])
+                    .arg(&sig)
+                    .stdin(std::fs::File::open(copy).map_err(|e| fail(e.to_string()))?)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map_err(|_| fail("ssh-keygen is not installed".to_string()))?;
+                if !status.success() {
+                    return Err((key!("cli-update-signature"), String::new()));
+                }
+                Ok(())
+            }
+            (None, true) => Ok(()),
+            (None, false) => Err((key!("cli-update-needs-key"), String::new())),
+        }
+    })?;
+    Ok(DownloadedProgram {
+        program: file,
+        ready: Some(ready),
+        signed_manifest: None,
+    })
 }
 
 /// The program does not say it is the version it was fetched as: with what it says, or (it said nothing, which a file that is not an
@@ -663,6 +752,7 @@ fn listed(
     Ok((bytes, signed, entry))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch_with_manifest(
     say: &Say,
     base: &str,
@@ -671,6 +761,7 @@ fn fetch_with_manifest(
     o: &Opts,
     url: &str,
     file: &Path,
+    beside: &Path,
 ) -> Result<DownloadedProgram, (&'static str, String)> {
     use agora_node::release;
     let fail = |e: String| (key!("cli-update-failed"), e);
@@ -683,14 +774,14 @@ fn fetch_with_manifest(
         Err(Download::TooLarge) => return Err((key!("cli-update-checksum"), String::new())),
         Err(Download::Failed(e)) => return Err(fail(e)),
     }
-    release::check_program(file, &entry).map_err(refused)?;
-    match program_version(file) {
-        Some(got) if got == version => Ok(DownloadedProgram {
-            program: file.to_path_buf(),
-            signed_manifest: signed.map(|sig| (bytes, sig)),
-        }),
-        got => Err(version_refusal(got)),
-    }
+    let ready = Ready::make(say, file, beside, version, |copy| {
+        release::check_program(copy, &entry).map_err(refused)
+    })?;
+    Ok(DownloadedProgram {
+        program: file.to_path_buf(),
+        ready: Some(ready),
+        signed_manifest: signed.map(|sig| (bytes, sig)),
+    })
 }
 
 /// How long a downloaded program may take to say its version.
@@ -701,19 +792,8 @@ const LINK_VERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(5)
 /// The version the program at `file` says it is (the word after `Agora` in its `--version` line), or `None` when it says none in
 /// [`VERSION_WAIT`]. Only run after its checksum (and, unless `--unsigned`, its signature) checked out.
 fn program_version(file: &Path) -> Option<String> {
-    if let Ok(version) =
-        agora_platform::set_executable(file, true).and_then(|()| start_version(file))
-    {
-        return version;
-    }
-    // A home mounted noexec still permits downloads. Retry only a program that never
-    // started, never a wrong version, an empty answer or a timeout. As before, only
-    // a program that has already passed the release checks reaches this point.
-    let temp = DownloadDir::make(None).ok()?;
-    let copy = temp.0.join(file.file_name()?);
-    std::fs::copy(file, &copy).ok()?;
-    agora_platform::set_executable(&copy, true).ok()?;
-    installed_version(&copy)
+    agora_platform::set_executable(file, true).ok()?;
+    installed_version(file)
 }
 
 /// The version an installed program says it is, as [`program_version`] reads it, without touching the file (t-6046: the root-owned
@@ -1171,7 +1251,21 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             }
         }
     };
-    // The new program lands beside the old one first, so the final step is one rename on the same disk.
+    // The new program lands beside the old one first ([`Ready`]), so the final step is one rename on the same disk.
+    let beside = if o.check {
+        PathBuf::new()
+    } else {
+        match Ready::place(&exe) {
+            Ok(beside) => beside,
+            Err(error) => {
+                say.err(
+                    key!("cli-update-failed"),
+                    &[("reason", error.to_string().into())],
+                );
+                return ExitCode::from(1);
+            }
+        }
+    };
     // The release comes from the first host that has it whole and that the key accepts. A host that does not (it cannot be reached, it
     // lacks the files, what it serves does not check out) hands over to the next that names the same release; when none does, and the
     // release was not asked for by name, the hosts that failed are left out and the next highest release is tried (a host that names a
@@ -1188,7 +1282,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         for &i in &order {
             // `--check` asks only for the host's signed list (a release below the first with one has none: its claim stands as it is).
             let attempt = if let Some(dir) = &dir {
-                fetch(say, &hosts.bases[i], &wanted, o, &dir.0)
+                fetch(say, &hosts.bases[i], &wanted, o, &dir.0, &beside)
             } else {
                 check_listed(&hosts.bases[i], &wanted, o)
             };
@@ -1283,15 +1377,9 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let result = fetched.and_then(|download| {
-        let mut beside = exe.clone().into_os_string();
-        beside.push(".new");
-        let beside = PathBuf::from(beside);
-        if let Ok(meta) = download.program.metadata() {
-            room_for(say, &beside, meta.len())?;
-        }
-        say_older_keeper(say, &home(), &download.program, &wanted);
-        std::fs::copy(&download.program, &beside)
-            .and_then(|_| agora_platform::replace_program(&beside, &exe))
+        let checked = download.ready.as_ref().map_or(&beside, |ready| &ready.0);
+        say_older_keeper(say, &home(), checked, &wanted);
+        agora_platform::replace_program(checked, &exe)
             .map(|second| (download, second))
             .map_err(|e| (key!("cli-update-failed"), e.to_string()))
     });
@@ -2016,6 +2104,36 @@ mod tests {
         if let Some((t, _)) = target() {
             assert!(t.contains('-'));
         }
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_copy_beside_the_program_has_its_own_name_and_only_an_ended_updates_one_goes() {
+        let dir = std::env::temp_dir().join(format!("agora-ready-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("agora");
+        let (one, two) = (Ready::place(&exe).unwrap(), Ready::place(&exe).unwrap());
+        assert_ne!(one, two);
+        assert!(!one.exists() && !two.exists());
+        // One stopped long ago, one that may still run, and names that are not ours.
+        let others = [
+            "agora.new-1",
+            "agora.new-notes",
+            "other.new-0123456789abcdef0123456789abcdef",
+        ];
+        let others = others.map(|n| dir.join(n));
+        for file in [&one, &two].into_iter().chain(&others) {
+            std::fs::write(file, b"x").unwrap();
+            if *file != two {
+                let old = std::time::SystemTime::now() - 2 * READY_ENDED;
+                let open = std::fs::OpenOptions::new().write(true).open(file).unwrap();
+                open.set_modified(old).unwrap();
+            }
+        }
+        Ready::place(&exe).unwrap();
+        assert!(!one.exists() && two.exists() && others.iter().all(|o| o.exists()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

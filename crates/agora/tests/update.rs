@@ -2783,3 +2783,186 @@ fn an_update_with_nothing_to_install_makes_a_missing_second_name() {
     assert!(said.contains(&newest), "{said:?}");
     assert!(!said.contains("second name"), "{said:?}");
 }
+
+/// An update beside another agent, confined as the node confines one, that puts its own file in the place of the fetched program once
+/// that program was checked and is asked for its version. `home`: whether the data folder is there (the download then lies in it) or not
+/// (then in the temp folder, here in the `/tmp` that every confined agent may write). Whether the agent could, whether what is installed
+/// is the release's program, and what the update said.
+#[cfg(unix)]
+fn update_beside_an_agent_that_swaps(home: bool) -> Option<(bool, bool, String)> {
+    let mut s = scratch()?;
+    // The release's own, properly signed program: it takes its time to say its version, as a real one may.
+    s.new_program = b"#!/bin/sh\nd=$(dirname \"$0\"); echo x > \"$d/asked\"; i=0\nwhile [ ! -e \"$TMPDIR/wt/did\" ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done\ncase \"$1\" in --version) echo 'Agora 9.9.9';; *) echo updated-program;; esac\n".to_vec();
+    if !home {
+        std::fs::remove_dir(&s.home).unwrap();
+    }
+    let tmp = PathBuf::from(format!("/tmp/agora-swap-{}-{home}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(tmp.join("wt")).unwrap();
+    let files = host_files(
+        &s.dir,
+        &s.key,
+        "",
+        "9.9.9",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let port = serve(files, "9.9.9");
+    // Another agent, confined exactly as the node confines one: it may write its worktree and all of /tmp.
+    let policy = agora_node::sandbox::SandboxPolicy {
+        level: agora_node::sandbox::Level::Worktree,
+        ..Default::default()
+    };
+    let profile = policy
+        .profile("shy", None, &tmp.join("wt"), "/bin/sh")
+        .unwrap();
+    let work = s.home.join("update-work");
+    // The program says beside itself that it is asked: beside the installed one, or, as before, in the folder it was fetched into.
+    let script = format!(
+        "i=0; while [ $i -lt 100 ]; do for d in {t}/agora-update-* {w}/agora-update-*; do \\
+         if [ -e \"$d/{n}\" ] && {{ [ -e \"$d/asked\" ] || [ -e {o}/asked ]; }}; then \\
+         printf '#!/bin/sh\\necho planted\\n' > \"$d/new\" && /bin/mv \"$d/new\" \"$d/{n}\" && echo x > {t}/wt/did; exit; \\
+         fi; done; sleep 0.1; i=$((i+1)); done",
+        t = tmp.display(),
+        w = work.display(),
+        n = s.name,
+        o = s.dir.display(),
+    );
+    let mut agent = Command::new("/bin/sh");
+    agent.args(["-c", &script]);
+    let _git = agora_platform::confine_command(&mut agent, &profile).unwrap();
+    let mut agent = agent
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let out = output(
+        Command::new(&s.program)
+            .arg("update")
+            .args(["--release-key", &s.signers.to_string_lossy()])
+            .env(
+                "AGORA_RELEASE_URL",
+                format!("http://127.0.0.1:{port}/releases/download"),
+            )
+            .env("AGORA_HOME", &s.home)
+            .env("TMPDIR", &tmp)
+            .envs(login_stand_in::env())
+            .env("AGORA_LANG", "en")
+            .env("no_proxy", "127.0.0.1"),
+    );
+    let _ = agent.kill();
+    let _ = agent.wait();
+    let did = tmp.join("wt/did").exists();
+    let is_release = s.updated();
+    assert_eq!(copies_beside(&s), 0, "the copy beside the program stays");
+    if let Some(temp) = agora_node::sandbox::agent_temp(&tmp.join("wt")) {
+        let _ = std::fs::remove_dir_all(temp);
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    let said = format!(
+        "{:?} {} {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Some((did, is_release, said))
+}
+
+/// t-18525: what is installed is what was checked, also when the download had to go to the shared temp folder.
+#[cfg(unix)]
+#[test]
+fn the_installed_program_is_the_checked_one_whatever_happens_to_the_fetched_file() {
+    if !agora_platform::sandbox_supported() {
+        eprintln!("skipped: no confinement here");
+        return;
+    }
+    let Some((did, release, said)) = update_beside_an_agent_that_swaps(true) else {
+        return;
+    };
+    assert!(
+        !did && release,
+        "the data folder is closed to agents: {said}"
+    );
+    let (did, release, said) = update_beside_an_agent_that_swaps(false).unwrap();
+    assert!(did, "the agent did not reach the fetched file: {said}");
+    assert!(release, "another program was installed: {said}");
+}
+
+/// The copies of a new program that updates left beside the program.
+#[cfg(unix)]
+fn copies_beside(s: &Scratch) -> usize {
+    let name = format!("{}.new", s.program.file_name().unwrap().to_string_lossy());
+    std::fs::read_dir(&s.dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&name))
+        .count()
+}
+
+/// t-18525: without a data folder no lock keeps two updates apart. The second starts while the first one's checked copy lies beside the
+/// program and is asked for its version; neither takes the other's away.
+#[cfg(unix)]
+#[test]
+fn two_updates_at_once_without_a_data_folder_leave_each_others_copy_alone() {
+    let Some(mut s) = scratch() else {
+        return;
+    };
+    // Asked for its version, a copy says so and answers only when the other one is asked too: both lie there, checked, at once. It gives
+    // up before the update does (20 s) and then says no version, so the update fails.
+    s.new_program = b"#!/bin/sh\n[ \"$1\" = --version ] || { echo updated-program; exit; }\nd=$(dirname \"$0\"); echo x > \"$d/asked-$$\"; i=0\nwhile [ $i -lt 150 ]; do set -- \"$d\"/asked-*; [ $# -ge 2 ] && { echo 'Agora 9.9.9'; exit; }; sleep 0.1; i=$((i+1)); done\necho 'the other update never came'; exit 1\n".to_vec();
+    std::fs::remove_dir(&s.home).unwrap();
+    let files = host_files(
+        &s.dir,
+        &s.key,
+        "",
+        "9.9.9",
+        s.triple,
+        &s.name,
+        &s.new_program,
+    );
+    let port = serve(files, "9.9.9");
+    let start = || {
+        Command::new(&s.program)
+            .arg("update")
+            .args(["--release-key", &s.signers.to_string_lossy()])
+            .env(
+                "AGORA_RELEASE_URL",
+                format!("http://127.0.0.1:{port}/releases/download"),
+            )
+            .env("AGORA_HOME", &s.home)
+            .env("TMPDIR", s.dir.as_os_str())
+            .envs(login_stand_in::env())
+            .env("AGORA_LANG", "en")
+            .env("no_proxy", "127.0.0.1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first = start();
+    let asked = || {
+        let files = std::fs::read_dir(&s.dir).unwrap().flatten();
+        files
+            .filter(|e| e.file_name().to_string_lossy().starts_with("asked-"))
+            .count()
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while asked() == 0 {
+        assert!(std::time::Instant::now() < until, "the first never asked");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let second = start();
+    for (which, update) in [("first", first), ("second", second)] {
+        let out = update.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{which}: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(asked(), 2, "both copies were asked, each once");
+    assert!(s.updated());
+    assert_eq!(copies_beside(&s), 0);
+}
