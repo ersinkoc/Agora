@@ -39,10 +39,10 @@ impl Settled {
     }
 
     /// t-18269: whether the file says of one of the kept prompts neither that it went, nor that it was taken back, nor that nobody knows.
-    pub(super) fn leaves_unsaid(&self, found: &Found) -> bool {
+    pub(super) fn leaves_unsaid(&self, found: &Found, high: u64) -> bool {
         let known = [&self.went, &self.back, &self.unsure];
-        let mut tags = found.prompts.iter().map(|p| p.tag);
-        tags.any(|tag| !known.iter().any(|ids| ids.contains(&tag)))
+        let mut tags = found.prompts.iter().chain(&found.sent).map(|p| p.tag);
+        found.gap > high || tags.any(|tag| !known.iter().any(|ids| ids.contains(&tag)))
     }
 }
 
@@ -428,10 +428,18 @@ impl Transcript {
             self.modify(*id, now_ms, false, |e| e.queued = false);
         }
         // Entries whose last second was not written are made again under their ids, all of them before anything else takes an id.
-        for p in found.prompts.iter().filter(|p| p.tag > high) {
+        // A sent record never joins the waiting list, even if its image is gone. Assign ids in the original order.
+        let mut missing: Vec<_> = found
+            .prompts
+            .iter()
+            .chain(&found.sent)
+            .filter(|p| p.tag > high)
+            .collect();
+        missing.sort_by_key(|p| p.tag);
+        for p in missing {
             let (text, end) = cut_at(p.text.clone());
             let mut e = entry(ChatRole::User, ChatKind::Text, text, p.at_ms);
-            e.queued = true;
+            e.queued = !found.ended.contains(&p.tag);
             e.attachments = p
                 .images
                 .iter()
@@ -449,6 +457,12 @@ impl Transcript {
         }
         let known = found.ended.iter().copied().max().unwrap_or(0);
         self.next_id = self.next_id.max(known.min(MAX_SEEDED_ID));
+        if found.gap > high {
+            self.next_id = self.next_id.max(found.gap);
+            let mut n = entry(ChatRole::Agent, ChatKind::Notice, String::new(), now_ms);
+            n.code = crate::transcript::NOT_SAVED.into();
+            self.add(n, now_ms);
+        }
         if filled {
             // After the ids of all that was kept: a notice under one of them would read as that prompt's entry, and it would never go.
             let kept = found.prompts.iter().map(|p| p.tag);

@@ -8,8 +8,9 @@
 //! to keep no conversation (`chat.history_max_bytes` 0) keeps no prompt either.
 //!
 //! **What.** The run it is for (a prompt never reaches another process), the prompts in the order they wait with their exact words and
-//! their images' file names, and the ids of the last [`ENDED`] that were sent. A prompt that holds one of the node's secret values, or
-//! any while those cannot be read, is not kept; nor is a task's prompt, whose card goes back to the board (ADR-0095).
+//! their images' file names, and the ids of the last [`ENDED`] that were sent.
+//! Until the conversation writer catches up, their words are kept separately from the queue for display only (t-18426).
+//! A prompt holding a node secret, or any while those cannot be read, is not kept; nor is a task's prompt, whose card goes back to the board (ADR-0095).
 //!
 //! **The mark.** A prompt is `waiting` until its send begins; the send's own thread writes `going` before the line is given to the
 //! agent, and takes the prompt out once it knows how that ended. So a node that finds `waiting` may send, and one that finds `going`
@@ -63,6 +64,8 @@ pub(crate) struct KeptImage {
 pub(crate) struct Found {
     pub prompts: Vec<Prompt>,
     pub ended: Vec<u64>,
+    pub sent: Vec<Prompt>,
+    pub gap: u64,
 }
 
 #[derive(Default)]
@@ -70,6 +73,11 @@ struct Book {
     run: [u8; 16],
     prompts: Vec<Prompt>,
     ended: VecDeque<u64>,
+    sent: Vec<Prompt>,
+    /// Highest sent id whose words no longer fit, for a restart before the conversation caught up.
+    gap: u64,
+    /// The run ended. The writer may remove its file when the recovered entries have reached the conversation.
+    closed_at: Option<u64>,
     /// What the person throws away while the adapter is asked ([`KeptPrompts::set_aside`]): never written, so no next node sends it. One
     /// entry for each cancel that names a prompt.
     aside: Vec<u64>,
@@ -188,18 +196,63 @@ impl KeptPrompts {
         {
             let mut b = lock(&slot.book);
             let before = b.prompts.len();
-            b.prompts.retain(|p| !tags.contains(&p.tag));
+            if sent {
+                let Book { prompts, sent, .. } = &mut *b;
+                sent.extend(prompts.extract_if(.., |p| tags.contains(&p.tag)));
+                // Completions need not be in the increasing id order the reader checks.
+                sent.sort_unstable_by_key(|p| p.tag);
+            } else {
+                b.prompts.retain(|p| !tags.contains(&p.tag));
+            }
             if b.prompts.len() == before {
                 return true;
             }
             if sent {
                 b.ended.extend(tags);
+                b.ended.make_contiguous().sort_unstable();
                 while b.ended.len() > ENDED {
-                    b.ended.pop_front();
+                    if let Some(old) = b.ended.pop_front() {
+                        if let Some(i) = b.sent.iter().position(|p| p.tag == old) {
+                            b.sent.remove(i);
+                            b.gap = b.gap.max(old);
+                        }
+                    }
                 }
             }
         }
         self.save(agent).is_ok()
+    }
+
+    /// The conversation writer has saved these entries. A failed cleanup must leave the queue intact.
+    pub(crate) fn written(&self, agent: &AgentId, high: u64) {
+        let Some(slot) = self.slot(agent) else { return };
+        let _one = lock(&slot.write);
+        let bytes = {
+            let mut b = lock(&slot.book);
+            if let Some(last) = b.closed_at {
+                if high >= last {
+                    b.closed_at = None;
+                    drop(b);
+                    if let Ok(file) = path(&self.dir, agent) {
+                        let _ = remove(&file);
+                    }
+                }
+                return;
+            }
+            let before = b.sent.len();
+            b.sent.retain(|p| p.tag > high);
+            let cleared = b.gap != 0 && b.gap <= high;
+            if cleared {
+                b.gap = 0;
+            }
+            if b.sent.len() == before && !cleared {
+                return;
+            }
+            encode(&b)
+        };
+        if let Ok(file) = path(&self.dir, agent) {
+            let _ = agora_platform::write_private_quick(&file, &bytes);
+        }
     }
 
     /// The person asks to drop `tags`, which wait: they leave the file first, so a failure can still be answered with nothing dropped, and
@@ -252,6 +305,8 @@ impl KeptPrompts {
         };
         let found = Found {
             prompts: book.prompts.clone(),
+            sent: book.sent.clone(),
+            gap: book.gap,
             ended: book.ended.iter().copied().collect(),
         };
         let slot = Slot {
@@ -263,16 +318,29 @@ impl KeptPrompts {
     }
 
     /// t-17901: what the file of an agent this start did not take up says, whatever run it was kept for (its process ended, or was not
-    /// found again after an update), and whether that is the agent's last run, `run`. Read only: the file goes with [`Self::sweep`], after
-    /// the agent's conversation was closed by it.
+    /// found again after an update), and whether that is the agent's last run. Keep no queue for it. If recovering sent words,
+    /// remember just the id through which the writer must save before removing this file.
     pub(crate) fn left_behind(&self, agent: &AgentId, run: Option<[u8; 16]>) -> (Found, bool) {
         let book = path(&self.dir, agent).and_then(|p| read(&p)).ok().flatten();
         let Some(b) = book else {
             return Default::default();
         };
         let last_run = run == Some(b.run);
+        if last_run && (!b.sent.is_empty() || b.gap != 0) {
+            let last = b
+                .prompts
+                .iter()
+                .chain(&b.sent)
+                .map(|p| p.tag)
+                .chain([b.gap])
+                .max();
+            let slot = Arc::clone(lock(&self.slots).entry(agent.clone()).or_default());
+            lock(&slot.book).closed_at = last;
+        }
         let found = Found {
             prompts: b.prompts,
+            sent: b.sent,
+            gap: b.gap,
             ended: b.ended.into_iter().collect(),
         };
         (found, last_run)
@@ -318,8 +386,8 @@ fn remove(path: &Path) -> io::Result<()> {
 }
 
 fn encode(b: &Book) -> Vec<u8> {
-    let prompts: Vec<Value> = b
-        .prompts
+    fn records(b: &Book, items: &[Prompt]) -> Vec<Value> {
+        items
         .iter()
         .filter(|p| !b.aside.contains(&p.tag))
         .map(|p| {
@@ -335,10 +403,26 @@ fn encode(b: &Book) -> Vec<u8> {
             json!({"tag": p.tag, "at_ms": p.at_ms, "text": p.text, "images": images, "count": p.images.len(),
                 "going": p.going})
         })
-        .collect();
-    json!({"version": VERSION, "run": b.run, "prompts": prompts, "ended": b.ended})
-        .to_string()
-        .into_bytes()
+        .collect()
+    }
+    let mut file = json!({"version": VERSION, "run": b.run, "prompts": records(b, &b.prompts), "ended": b.ended,
+        "gap": b.gap, "sent": records(b, &b.sent)});
+    let bytes = file.to_string().into_bytes();
+    if bytes.len() as u64 <= MAX_FILE {
+        return bytes;
+    }
+    // Even an older node must read every waiting prompt. Yield the oldest sent words first, allowing for growth of the gap id.
+    let mut excess = bytes.len() - MAX_FILE as usize + 20;
+    let mut gap = b.gap;
+    if let Some(sent) = file["sent"].as_array_mut() {
+        while excess > 0 && !sent.is_empty() {
+            let old = sent.remove(0);
+            gap = gap.max(old["tag"].as_u64().unwrap_or_default());
+            excess = excess.saturating_sub(old.to_string().len());
+        }
+    }
+    file["gap"] = json!(gap);
+    file.to_string().into_bytes()
 }
 
 /// A file as it was written, `None` for one that is not (torn, of a later format, or not this node's).
@@ -374,9 +458,32 @@ fn decode(v: &Value, images: Option<&Path>) -> Option<Book> {
     if v["version"].as_u64() != Some(VERSION) {
         return None;
     }
+    let ended: VecDeque<_> = v["ended"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_u64)
+        .take(ENDED)
+        .collect();
+    let prompts = decode_records(&v["prompts"], images)?;
+    let mut sent = decode_records(&v["sent"], images).unwrap_or_default();
+    sent.retain(|p| ended.contains(&p.tag));
+    Some(Book {
+        run: bytes_of(&v["run"])?,
+        prompts,
+        sent,
+        gap: v["gap"]
+            .as_u64()
+            .filter(|id| *id <= MAX_TAG)
+            .unwrap_or_default(),
+        ended,
+        ..Book::default()
+    })
+}
+
+fn decode_records(values: &Value, images: Option<&Path>) -> Option<Vec<Prompt>> {
     let mut last = 0;
     let mut prompts = Vec::new();
-    for p in v["prompts"].as_array()? {
+    for p in values.as_array()? {
         let tag = p["tag"].as_u64().filter(|t| *t > last && *t <= MAX_TAG)?;
         last = tag;
         let kept: Vec<KeptImage> = p["images"]
@@ -412,13 +519,7 @@ fn decode(v: &Value, images: Option<&Path>) -> Option<Book> {
             going: p["going"].as_bool()?,
         });
     }
-    let ended = v["ended"].as_array()?.iter().filter_map(Value::as_u64);
-    Some(Book {
-        run: bytes_of(&v["run"])?,
-        prompts,
-        ended: ended.take(ENDED).collect(),
-        aside: Vec::new(),
-    })
+    Some(prompts)
 }
 
 #[cfg(test)]
@@ -493,6 +594,50 @@ mod tests {
         kept.save(&agent()).unwrap();
         assert_eq!(next(&data), Found::default());
         assert_eq!(data.node().take_up(&agent(), [9; 16]).prompts.len(), 1);
+    }
+
+    #[test]
+    fn sent_words_are_optional_and_never_part_of_the_old_queue() {
+        let data = Data::new("sent-format");
+        let kept = data.node();
+        waits(&kept, prompt(1, "delivered"));
+        waits(&kept, prompt(2, "waiting"));
+        assert!(kept.take_out(&agent(), &[1], true));
+        let mut v: Value = serde_json::from_slice(&std::fs::read(data.file()).unwrap()).unwrap();
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["ended"], json!([1]));
+        assert_eq!(v["prompts"].as_array().unwrap().len(), 1);
+        assert_eq!(v["prompts"][0]["text"], "waiting");
+        assert_eq!(next(&data).sent, [prompt(1, "delivered")]);
+        let old = v.as_object_mut().unwrap();
+        old.remove("sent");
+        old.remove("gap");
+        std::fs::write(data.file(), v.to_string()).unwrap();
+        let found = next(&data);
+        assert_eq!(found.prompts, [prompt(2, "waiting")]);
+        assert_eq!(found.ended, [1]);
+        assert!(found.sent.is_empty());
+        kept.save(&agent()).unwrap();
+        kept.forget(&agent());
+        assert!(!data.file().exists());
+    }
+
+    #[test]
+    fn waiting_prompts_fit_before_sent_words_even_when_every_byte_needs_escaping() {
+        let words = "\0".repeat(64 * 1024);
+        let b = Book {
+            prompts: (17..=24).map(|id| prompt(id, &words)).collect(),
+            sent: (1..=16).map(|id| prompt(id, &words)).collect(),
+            ended: (1..=16).collect(),
+            ..Book::default()
+        };
+        let bytes = encode(&b);
+        assert!(bytes.len() as u64 <= MAX_FILE);
+        let read = decode(&serde_json::from_slice(&bytes).unwrap(), None).unwrap();
+        assert_eq!(read.prompts, b.prompts);
+        assert!(read.gap > 0);
+        assert_eq!(read.sent.first().unwrap().tag, read.gap + 1);
+        assert_eq!(read.sent.last().unwrap().tag, 16);
     }
 
     #[test]

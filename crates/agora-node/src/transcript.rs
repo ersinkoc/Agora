@@ -2082,6 +2082,15 @@ fn write_batches(
         match store.write(&batch) {
             Ok(()) => {
                 failed.remove(&batch.agent);
+                // Retire sent words or the notice of a gap only after the conversation has them.
+                let saved = batch.lines.iter().any(|line| {
+                    matches!(line, Line::Entry(e, _) if e.role == agora_protocol::v1::ChatRole::User as i32 || e.code == NOT_SAVED)
+                });
+                if saved {
+                    if let Some(kept) = board.kept() {
+                        kept.written(&batch.agent, batch.high);
+                    }
+                }
             }
             Err(e) => {
                 if failed.insert(batch.agent.clone(), ()).is_none() {

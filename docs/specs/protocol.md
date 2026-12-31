@@ -2222,7 +2222,11 @@ forwards either to a node that did not offer it.
   need an ADR). The queue outlives a node's restart under an agent the holder keeps (t-17018): each waiting prompt of a person's is in
   `<data>/transcripts/<agent id>.prompts.json` (the transcripts' folder and rights) before `AgentPromptResult` says `queued`, with the run
   it is for. The next node queues them again in their order, under their entry ids and before anything sent after the take-up. A prompt is
-  marked there before its line is given to the adapter and leaves the file once its send ended; one found marked is never sent again: its
+  marked there before its line is given to the adapter and leaves the queue once its send ended. Until the conversation is written,
+  the file can keep the last 16 sent prompts separately for display only (t-18426). Their words return under their original entry ids
+  only for the same run and only beyond the conversation's saved high id. The queue has first call on the file's 4 MiB. At either bound,
+  the oldest sent words go first. If the conversation did not have them on restart, it says `chat.history_not_saved` once.
+  A prompt found marked in the queue is never sent again: its
   entry stays, no longer queued, with the notice `adapter.prompt_unsure`. One the person drops leaves the file before the command is
   answered (while the file cannot be removed the command fails and drops nothing). Not kept, so dropped by a restart as before: a prompt
   that holds one of the node's secret values (or any while those cannot all be read), a task's prompt (its card goes back), any prompt of a

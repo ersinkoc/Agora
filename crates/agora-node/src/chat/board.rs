@@ -198,13 +198,13 @@ impl ChatBoard {
             .unwrap_or_default();
         let settled = Settled::of(&seed);
         // A file of an earlier run was told of when that run was closed, and its ids say nothing about a conversation started anew.
-        let unsaid = last_run && settled.leaves_unsaid(&found);
+        let unsaid = last_run && settled.leaves_unsaid(&found, seed.high);
         if !waits && !unsaid {
             return false;
         }
         if last_run {
             // ADR-0199 Amendment C, as for a take-up: what may have gone keeps its pictures.
-            for p in found.prompts.iter().filter(|p| p.going) {
+            for p in found.prompts.iter().filter(|p| p.going).chain(&found.sent) {
                 self.settle_pictures(agent, p.images.iter().map(|i| i.id).collect(), true);
             }
         }
@@ -1203,13 +1203,17 @@ impl ChatBoard {
             return Vec::new();
         };
         let seed = store.read(agent.as_str());
+        // A node may have ended between the successful write and discarding the extra copy.
+        if let Some(kept) = &self.kept {
+            kept.written(agent, seed.high);
+        }
         // Read from the file before the seed: the ring keeps only its newest entries, and a prompt waits longest behind a long turn.
         let settled = Settled::of(&seed);
         // ADR-0199 Amendment C: an entry that does not wait was given; the earlier node may have ended before it kept the pictures.
         for (e, _) in seed.entries.iter().filter(|(e, _)| !e.queued) {
             self.settle_pictures(agent, picture_ids(&e.attachments), true);
         }
-        for p in found.prompts.iter().filter(|p| p.going) {
+        for p in found.prompts.iter().filter(|p| p.going).chain(&found.sent) {
             self.settle_pictures(agent, p.images.iter().map(|i| i.id).collect(), true);
         }
         let high = seed.high;

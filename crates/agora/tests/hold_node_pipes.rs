@@ -573,7 +573,7 @@ fn a_queued_prompt_being_sent_when_its_node_is_killed_is_not_sent_again() {
 }
 
 /// t-18269: as above, but the agent and what kept it end with the node (a machine's sudden end), and the conversation's file never had
-/// the prompts. The next node cannot take the agent up: the person still reads both in the conversation, each once, also after one more
+/// the prompts. The next node cannot take the agent up: the person still reads all three in the conversation, each once, also after one more
 /// start; nothing is sent.
 #[test]
 fn a_waiting_prompt_the_conversations_file_never_had_is_told_of_when_its_agent_ended_too() {
@@ -588,17 +588,26 @@ fn a_waiting_prompt_the_conversations_file_never_had_is_told_of_when_its_agent_e
     wait_for("the first turn's words", || agent_said(&node, &id, "one"));
     wait_for("them on disk", || on_disk(&rig, &id, "one"));
     let written = std::fs::read(transcript_file(&rig, &id)).unwrap();
+    // t-18426: hold the file at this point even if the writer wakes at the turn boundary. Rolling it back after a
+    // successful write would also roll back words the queue was already entitled to forget.
+    let file = transcript_file(&rig, &id);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(typed(&node, &id, "delivered"));
+    let sent = user_entry(&node, &id, "delivered").unwrap().entry_id;
     assert!(typed(&node, &id, "hang"));
     assert!(typed(&node, &id, "behind it"));
     std::fs::write(rig.folder.join("go.txt"), "go").expect("go");
     wait_for("the adapter to read the queued prompt", || {
         rig.folder.join("hang.txt").exists()
     });
+    assert!(agent_said(&node, &id, "delivered"));
     let [going, waits] =
         ["hang", "behind it"].map(|t| user_entry(&node, &id, t).expect("its entry").entry_id);
     let (pid, holder) = (pid_of(&node, &id), holder_pid(&rig));
     end_as_killed(&rig, node, &id);
-    std::fs::write(transcript_file(&rig, &id), written).unwrap();
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(file, written).unwrap();
     for p in [holder, pid] {
         let _ = agora_platform::terminate_process(p);
     }
@@ -638,7 +647,14 @@ fn a_waiting_prompt_the_conversations_file_never_had_is_told_of_when_its_agent_e
             .map(|e| (e.entry_id, e.queued))
             .collect();
         assert_eq!(mine, [(going, false)], "{start}: {all:?}");
+        let sent_entries: Vec<_> = all
+            .iter()
+            .filter(|e| e.role == v1::ChatRole::User as i32 && e.text == "delivered")
+            .map(|e| (e.entry_id, e.queued))
+            .collect();
+        assert_eq!(sent_entries, [(sent, false)], "{start}: {all:?}");
         drop(node);
+        assert!(!prompts_file(&rig, &id).exists());
     }
     assert!(!rig.folder.join("hang.txt").exists(), "nothing was sent");
 }

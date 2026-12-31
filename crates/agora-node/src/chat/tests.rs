@@ -1669,6 +1669,109 @@ mod board_tests {
         assert!(!third.close_waiting(&a, Some([7; 16]), 30));
     }
 
+    #[test]
+    fn sent_words_survive_only_until_written_and_never_wait_again() {
+        for between in [false, true] {
+            let (_dir, s) = store(&format!("sent-words-{between}"));
+            let a = AgentId::new("a");
+            let old = ChatBoard::saving(Arc::clone(&s));
+            let id = queue_kept(&old, &a, "delivered");
+            let kept = old.kept().unwrap();
+            kept.going(&a, id).unwrap();
+            assert!(kept.take_out(&a, &[id], true));
+            old.unqueue(&a, id, 3);
+            if between {
+                save(&old); // End after Store::write but before the writer retires the copy.
+            }
+            let file = s.dir().join("a.prompts.json");
+            let kept_words = || {
+                std::fs::read_to_string(&file)
+                    .unwrap()
+                    .contains("delivered")
+            };
+            assert!(kept_words());
+            let new = ChatBoard::saving(Arc::clone(&s));
+            assert!(new.take_up(&a, Some([7; 16]), 4).is_empty());
+            let all = new.snapshot(&a);
+            assert_eq!(all.len(), 1);
+            assert_eq!(
+                (all[0].entry_id, all[0].text.as_str(), all[0].queued),
+                (id, "delivered", false)
+            );
+            assert_eq!(kept_words(), !between);
+            crate::transcript::flush(&new);
+            assert!(!kept_words());
+        }
+    }
+
+    #[test]
+    fn sent_words_are_restored_in_entry_order_if_the_second_send_ended_first() {
+        let (_dir, s) = store("sent-order");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        let [one, two] = ["one", "two"].map(|t| queue_kept(&old, &a, t));
+        for id in [two, one] {
+            assert!(old.kept().unwrap().take_out(&a, &[id], true));
+        }
+        let new = ChatBoard::saving(Arc::clone(&s));
+        assert!(new.take_up(&a, Some([7; 16]), 4).is_empty());
+        let shown = new.snapshot(&a);
+        let entries: Vec<_> = shown
+            .iter()
+            .map(|e| (e.entry_id, e.text.as_str(), e.queued))
+            .collect();
+        assert_eq!(entries, [(one, "one", false), (two, "two", false)]);
+    }
+
+    #[test]
+    fn a_gap_alone_is_said_once_across_two_restarts() {
+        let (_dir, s) = store("sent-gap");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        let id = queue_kept(&old, &a, "gone");
+        assert!(old.kept().unwrap().take_out(&a, &[id], true));
+        let file = s.dir().join("a.prompts.json");
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        v["sent"] = serde_json::json!([]);
+        v["gap"] = serde_json::json!(id);
+        std::fs::write(&file, v.to_string()).unwrap();
+        let new = ChatBoard::saving(Arc::clone(&s));
+        assert!(new.close_waiting(&a, Some([7; 16]), 4));
+        crate::transcript::flush(&new);
+        assert!(!file.exists());
+        let again = ChatBoard::saving(Arc::clone(&s));
+        assert!(!again.close_waiting(&a, Some([7; 16]), 5));
+        assert!(again.seed_from_disk(&a, 6));
+        for board in [&new, &again] {
+            let shown = board.snapshot(&a);
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].code, crate::transcript::NOT_SAVED);
+            assert!(shown[0].entry_id > id);
+        }
+    }
+
+    #[test]
+    fn losing_the_oldest_sent_words_is_said_once() {
+        let (_dir, s) = store("sent-overflow");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        for n in 1..=17 {
+            let id = queue_kept(&old, &a, &n.to_string());
+            assert!(old.kept().unwrap().take_out(&a, &[id], true));
+        }
+        for now in [20, 30] {
+            let new = ChatBoard::saving(Arc::clone(&s));
+            assert!(new.take_up(&a, Some([7; 16]), now).is_empty());
+            let shown = new.snapshot(&a);
+            assert_eq!(shown.len(), 17);
+            assert_eq!(shown[0].text, "2");
+            assert_eq!(shown[15].text, "17");
+            assert_eq!(shown[16].code, crate::transcript::NOT_SAVED);
+            crate::transcript::flush(&new);
+        }
+    }
+
     /// t-18269: as above for prompts typed in the earlier node's last second, which the conversation's file does not have, whether or not
     /// it has anything else that waits, or is there at all. The words are shown again under the prompt's own id with the notice that nobody
     /// knows whether they arrived; one that certainly did not go is said dropped, with its words; one that went is not spoken of.
@@ -1702,7 +1805,11 @@ mod board_tests {
                     .filter(|e| e.role == ChatRole::User as i32 && e.text != "hello")
                     .map(words)
                     .collect();
-                assert_eq!(users, [(going, "going".to_string())], "{case}");
+                assert_eq!(
+                    users,
+                    [(sent, "sent".to_string()), (going, "going".to_string())],
+                    "{case}"
+                );
                 let mut said: Vec<_> = shown
                     .iter()
                     .filter(|e| !e.code.is_empty())
@@ -1773,7 +1880,7 @@ mod board_tests {
         let shown = new.snapshot(&a);
         let users = shown.iter().filter(|e| e.role == ChatRole::User as i32);
         let users: Vec<_> = users.map(|e| (e.entry_id, e.queued)).collect();
-        assert_eq!(users, [(written, false), (going, false)]);
+        assert_eq!(users, [(written, false), (sent, false), (going, false)]);
     }
 
     /// t-18269: the prompts' file of an earlier run says nothing about the last one's conversation: that run's prompts were told of when it
