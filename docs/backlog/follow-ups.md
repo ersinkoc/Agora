@@ -19,12 +19,21 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **Starting an agent in an existing worktree is described but refused** (t-17846, from reading, 2026-12-30). `AgentStart.worktree_id` in `schema/agora/v1/commands.proto` says a nonempty ID reuses a worktree, but `Cmd::AgentStart` in `crates/agora-node/src/control/execute.rs` refuses it with `agent.start.existing_worktree`. Decide whether to implement reuse or correct the published comment; a schema change needs the maintainer's explicit OK.
 
-- **Opening Machines passes 50 ms with fifty machines** (t-16340, t-18291, 2026-12-31). Twenty warm Home → Machines presses, four runs,
-  Chrome on a Mac, production build, seeded machines drawn as connected: 5 machines / 30 agents p95 26 to 27 ms (inside the budget);
-  50 / 500 p95 62 to 63 ms, and 79 to 80 ms two frames after the press. The largest part is the style and layout of all fifty rows of
-  the main list before the first picture (about 37 of 62 ms), while about six are in sight; without them p95 is 29 to 39 ms. Drawing
-  only the rows in sight, as the agents' list does, is not tried. `content-visibility` on the rows brings 39 ms, but 64 to 66 ms two
-  frames after the press.
+- **Opening Machines passes 50 ms from about forty machines on** (t-16340, t-18291, t-18304, 2026-12-31). Twenty warm Home → Machines
+  presses, two runs, Chrome on a Mac, production build, 10 agents a machine, seeded machines drawn as connected; p95 in ms, today and
+  with `content-visibility: auto` on the rows of the main list, so that rows far from the view wait with their layout:
+
+  | Machines | List laid out | First picture |
+  | --- | --- | --- |
+  | 50 | 59 to 61, with it 38 to 39 | 76 to 77, with it 62 to 63 |
+  | 40 | 52 to 53, with it 34 | 65 to 66, with it 58 to 59 |
+  | 30 | 47, with it 31 to 33 | 55 to 58, with it 56 to 58 |
+  | 20 | 40 to 41, with it 31 | 47 to 49, with it 50 to 51 |
+
+  Decided: the rule stays out. It gains only from 40 machines on, the first picture still passes 50 ms there, and Chromium then tells a
+  screen reader of a far row only that it is there, without its links, agents and figures. The rule, its check (tips, focus rings, search,
+  Tab, uneven rows) and the measuring script are kept with agent-36 on the mac (patch 79aaab94d460). What the rest of the first picture's
+  time goes on is not known. The agents' way, taking far rows out of the page, was not tried: the browser's search would not find them.
 
 - **On Windows a prompt for a program that never reads its input shows as sent** (t-17908, from reading by agent-169, 2026-12-31). The
   console host takes input whether or not the program reads it, so the write ends at once (`conpty.rs`) and nothing tells the node that the
