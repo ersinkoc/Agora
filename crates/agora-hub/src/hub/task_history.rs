@@ -268,6 +268,7 @@ impl Hub {
         if row.owner.is_empty() || row.done {
             return Err(invalid("task_state"));
         }
+        // The claim's number above says the same already, as each claim has its own: a second guard, so no test turns red without it.
         if row.owner != owner {
             return Err(Error::new(ErrorCode::TaskNotOwner).with("task_id", task));
         }
@@ -328,11 +329,18 @@ impl Hub {
                 .map_err(|_| invalid("arguments_json"))?;
             let task = args["task_id"].as_str().ok_or_else(|| invalid("task_id"))?;
             ids(project, task)?;
-            let revision = args["claim_revision"]
-                .as_str()
-                .and_then(|s| s.parse().ok())
-                .ok_or_else(|| invalid("claim_revision"))?;
             let agent = crate::projection::qualified(node, &call.from_agent);
+            // t-18337: a machine whose claim got no answer knows no revision. It names the give by the digest of its reference, and typed
+            // nothing. A claim that is not found may still be on its way, so the machine asks again.
+            let revision = match args["dispatch_digest"].as_str() {
+                Some(digest) => self
+                    .claim_of_give(project, task, digest)
+                    .ok_or_else(|| missing(task))?,
+                None => args["claim_revision"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .ok_or_else(|| invalid("claim_revision"))?,
+            };
             if !g
                 .view
                 .agents
@@ -399,8 +407,12 @@ impl Hub {
                     self.untyped_give_waits(project, sha256, task, now_ms);
                 }
                 (Ok(()), Some((_, false, _))) if reason == NotDelivered => {}
+                // Not paused: the word is about an earlier start of the flow, or the flow's end has passed here too.
+                (Ok(()), Some((_, false, _))) if reason == FlowStopped => crate::log_line!(
+                    "flow: {project}: task {task}: {agent}'s machine had stopped the flow before the prompt went out; back at the flow's give"
+                ),
                 (Ok(()), Some((_, false, _))) => crate::log_line!(
-                    "flow: {project}: task {task}: its time was over there before its prompt went out; back at the flow's give"
+                    "flow: {project}: task {task}: the flow's time was over on {agent}'s machine before the prompt went out; back at the flow's give"
                 ),
                 (Err(_), Some((_, _, before))) => self.boards.restore(project, before),
                 (_, None) => {}

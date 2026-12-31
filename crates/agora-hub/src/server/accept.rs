@@ -723,7 +723,7 @@ pub(super) async fn run_shared_flows(hub: Arc<Hub>) {
                     .ok()
                     .and_then(Result::ok);
                 let answer = crate::hub::GiveAnswer::of(resp.as_ref());
-                if answer == crate::hub::GiveAnswer::Wait {
+                if answer.may_go_later() {
                     use agora_protocol::v1::command_response::Result as R;
                     let why = match resp.as_ref().and_then(|r| r.result.as_ref()) {
                         Some(R::Err(info)) => info.code.as_str(),

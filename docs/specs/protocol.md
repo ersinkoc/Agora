@@ -4473,7 +4473,12 @@ revision to its dispatch reference. The node builds the prompt with earlier note
 A confirmed prompt failure sends back the exact shared claim revision. A node's own claim for a give it carries out with
 no dispatch reference (a leader's give, ADR-0155) adds `claim_revision_wanted: true` to the `task_claim` arguments, and the
 hub answers it with the claim revision as for a dispatched claim, so a give the node drops (another leader, its prompt never
-delivered) is given back the same way (t-4725); an older hub ignores the word. The node retries failed notifications on reconnect
+delivered) is given back the same way (t-4725); an older hub ignores the word. A node whose claim for a flow's give got no answer knows
+no revision (t-18337). Its `task_dispatch_release` then has `dispatch_digest` instead of `claim_revision`: the SHA-256 of the give's
+reference in lowercase hex, never the reference. The call is the machine's own, so its arguments are the machine's and no agent's. The hub
+keeps that digest with the claim, on the flow's card, and releases at the
+claim's own revision, so the same checks hold. A digest it does not find is `task.not_found`, and the node asks again for a while. An
+older hub answers `protocol.invalid_message` (`field` `claim_revision`) and changes nothing. The node retries failed notifications on reconnect
 while the daemon stays up. A stale release leaves a later assignment alone. The hub binds new dispatch provenance to a digest
 of its own reference. Older provenance remains as stored when a later dispatch reply arrives without a matching digest.
 

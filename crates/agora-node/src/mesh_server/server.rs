@@ -142,6 +142,7 @@ impl MeshServer {
             ids_file,
             dispatches: Arc::default(),
             failed_dispatches: Arc::default(),
+            unanswered_claims: Arc::default(),
             release_link: AtomicBool::new(false),
             unreleased: Mutex::new(Vec::new()),
             host_notices: Arc::default(),
@@ -870,6 +871,131 @@ impl MeshServer {
         for failed in &pending {
             self.give_back_again(&failed.given, failed.reason, failed.lost, None);
         }
+        let unanswered = std::mem::take(
+            &mut *self
+                .unanswered_claims
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        for claim in unanswered {
+            self.give_back_unanswered(claim);
+        }
+    }
+
+    /// t-18337: watches the claim of the give of `task` to `agent` under `flow`, made with `reference`. When this node gave up on it and
+    /// the hub did not refuse it, it is given back.
+    pub(super) fn watch_claim(
+        &self,
+        project: &str,
+        agent: &AgentId,
+        task: &str,
+        flow: [u8; 32],
+        reference: &[u8],
+    ) -> Arc<ClaimWatch> {
+        let claim = UnansweredClaim {
+            given: crate::task_dispatch::Given {
+                agent: agent.clone(),
+                task_id: task.to_owned(),
+                shared: true,
+                anchor: Some(crate::task_dispatch::DispatchAnchor {
+                    project: project.to_owned(),
+                    revision: 0,
+                    previous: None,
+                }),
+                leader: Some(crate::task_dispatch::LeaderTag {
+                    with_skips: false,
+                    flow_ends: 0,
+                    project: project.to_owned(),
+                    grant_version: 0,
+                    expires_at_ms: 0,
+                    flow: Some(flow),
+                    run: None,
+                }),
+            },
+            digest: crate::device_trust::hex(
+                ring::digest::digest(&ring::digest::SHA256, reference).as_ref(),
+            ),
+            noted: self
+                .hub_statements()
+                .and_then(|teams| teams.noted_give(project, task)),
+            lost: None,
+        };
+        let (queue, dispatches) = (
+            Arc::clone(&self.unanswered_claims),
+            Arc::clone(&self.dispatches),
+        );
+        Arc::new(ClaimWatch {
+            state: Mutex::default(),
+            settle: Box::new(move |said| {
+                let mut claim = claim.clone();
+                match (said, claim.given.anchor.as_mut()) {
+                    (ClaimSaid::Refused, _) => return,
+                    (ClaimSaid::Made(revision), Some(anchor)) => anchor.revision = revision,
+                    _ => {}
+                }
+                claim.wait_for_the_hub(&queue, &dispatches);
+            }),
+        })
+    }
+
+    /// Gives back a claim that got no answer. Nothing of it runs or waits here, so only its row and the give's record go.
+    fn give_back_unanswered(&self, mut claim: UnansweredClaim) {
+        let (queue, dispatches) = (
+            Arc::clone(&self.unanswered_claims),
+            Arc::clone(&self.dispatches),
+        );
+        let link = self
+            .remote
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let (Some(link), Some(anchor)) = (link, claim.given.anchor.clone()) else {
+            return claim.wait_for_the_hub(&queue, &dispatches);
+        };
+        let (agent, task) = (claim.given.agent.clone(), claim.given.task_id.clone());
+        let args = if anchor.revision == 0 {
+            json!({"task_id": task, "dispatch_digest": claim.digest})
+        } else {
+            json!({"task_id": task, "claim_revision": anchor.revision.to_string()})
+        };
+        let teams = self.hub_statements().map(Arc::clone);
+        let project = anchor.project;
+        let of = project.clone();
+        link.release_dispatch(
+            agent.as_str(),
+            &project,
+            &args.to_string(),
+            agora_protocol::v1::DispatchFailureReason::Refused,
+            Box::new(move |result| match released(&result) {
+                Released::Yes => {
+                    crate::log_line!(
+                        "task {}: its claim for {} got no answer in time; given back",
+                        claim.given.task_id,
+                        claim.given.agent.as_str()
+                    );
+                    let flow = claim.given.leader.as_ref().and_then(|t| t.flow);
+                    if let (Some(teams), Some(flow)) = (teams, flow) {
+                        let task = &claim.given.task_id;
+                        if teams.noted_give(&of, task) == claim.noted {
+                            let agent = claim.given.agent.as_str();
+                            teams.forget_flow_give(&of, &flow, task, agent, Default::default());
+                        }
+                    }
+                    claim.settled(&dispatches);
+                }
+                Released::No => claim.settled(&dispatches),
+                Released::NotFound => {
+                    let lost = NotFound::once_more(claim.lost, std::time::Instant::now());
+                    if lost.for_good() {
+                        claim.settled(&dispatches);
+                    } else {
+                        claim.lost = Some(lost);
+                        claim.wait_for_the_hub(&queue, &dispatches);
+                    }
+                }
+                Released::Unknown => claim.wait_for_the_hub(&queue, &dispatches),
+            }),
+        );
     }
 
     pub(crate) fn hub_disconnected(&self) {
@@ -3592,6 +3718,16 @@ impl MeshServer {
     ) {
         for row in self.dispatches().kept.open(data) {
             let (given, reason) = row.given();
+            if let Some(digest) = row.digest() {
+                let claim = UnansweredClaim {
+                    given,
+                    digest: digest.to_owned(),
+                    noted: None,
+                    lost: None,
+                };
+                claim.wait_for_the_hub(&self.unanswered_claims, &self.dispatches);
+                continue;
+            }
             if !row.stands_for(run_of(&given.agent)) {
                 self.dispatches().kept.settled(&given);
                 continue;
@@ -4441,9 +4577,34 @@ impl MeshServer {
         }
         let claim_args = args.to_string();
         let claimed = match dispatch {
-            Some((reference, run)) => self.board_route(project, |link, done| {
-                link.claim_dispatched(agent.as_str(), project, &claim_args, run, reference, done)
-            }),
+            Some((reference, run)) => {
+                let watch =
+                    flow.map(|flow| self.watch_claim(project, agent, task_id, flow, reference));
+                let told = watch.clone();
+                let route = self.board_route(project, |link, done| {
+                    let done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send> = match told {
+                        Some(watch) => Box::new(move |answer| {
+                            let said = ClaimSaid::of(&answer);
+                            done(answer);
+                            watch.answered(said);
+                        }),
+                        None => done,
+                    };
+                    link.claim_dispatched(
+                        agent.as_str(),
+                        project,
+                        &claim_args,
+                        run,
+                        reference,
+                        done,
+                    )
+                });
+                let heard = matches!(&route, BoardRoute::Shared(v) if tool_text(v).is_some());
+                if let Some(watch) = watch.filter(|_| !heard) {
+                    watch.given_up();
+                }
+                route
+            }
             None => self.board_route(project, |link, done| {
                 link.board(agent.as_str(), project, "task_claim", &claim_args, done)
             }),

@@ -1494,7 +1494,7 @@ impl Hub {
                 events.extend(self.flow_claimed(
                     project,
                     bound,
-                    claim_revision,
+                    (claim_revision, &call.dispatch_ref),
                     closed_review,
                     &mut given_back,
                     now_ms,

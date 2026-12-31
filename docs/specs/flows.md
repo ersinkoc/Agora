@@ -354,6 +354,9 @@ note.
   still in force, the hub writes one commit in which the card is open and the run stands at that give again, paused (refused), and tells the
   leader why. The owner enabling the flow gives the card again. A give of a review task goes to the next reviewer instead, as one left
   without a word does. A machine that says no reason is read as before.
+  Said of a give claimed under an earlier start of the flow (t-18337; the word of a Stop that came late), it pauses nothing: the card is
+  given again under the start in force, whose machine says no then if it still does. A claim stored by an earlier hub names no start and
+  is read as before.
 - **A give whose machine sees the flow's time end first** (t-16103; `EXPIRED`, or `FLOW_STOPPED` read past the end) is not read that way
   either, on both boards: the card is open and the run stands at that give again in one commit, not paused. Only the board's own writer
   ends the flow, at the end it keeps, with the card in hand: the leader hears that the time is over, and the flow started again gives the card
@@ -384,6 +387,16 @@ note.
 - **A shared give is recorded before the card is claimed** (t-15678), since a check runs only for the agent recorded. When the record
   cannot be written nothing is claimed or typed, and the hub gives the card again 5 seconds later (`board.not_saved`).
   The record goes only when the hub refused the claim or answered that it took the card back at that claim; no answer leaves it.
+- **A claim whose answer does not reach the machine** (t-18337: the link was cut, or the hub took longer than 10 seconds) may be stored
+  all the same. The machine types nothing and refuses the give (`board.unavailable`). It gives the claim back as `REFUSED`: at its revision
+  when the answer comes late, otherwise by the SHA-256 of the give's reference (`dispatch_digest` of `task_dispatch_release`,
+  `protocol.md`) once that call has ended and a link is up, also after a restart. While the hub does not find the claim, it is
+  asked again for ten minutes at least. The hub does the same itself when the refusal reaches it. Either way the card is open and the run
+  stands at that give again, as for a give its agent cannot take. It happens only while that very claim holds the card: a report, a
+  hand-over, a Take back or a new claim since stays. A give without any answer from the machine opens nothing, as its prompt may have
+  gone out.
+  An older machine with a newer hub: the card goes back when the refusal arrives, and stays claimed when the link was cut. A newer machine
+  with an older hub: the card goes back when the claim's answer comes late, and otherwise stays claimed.
 - **A node that stops lets a prompt being typed finish**, for at most half a second (t-15678). One its agent does not read is cut off
   then: the node's log says so, and its next start gives the card back (t-15701).
 - **A machine's board handed to the hub** (t-15709): before the board is frozen, every give on it that has not reached its agent is taken

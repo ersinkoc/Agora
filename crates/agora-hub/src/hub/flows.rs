@@ -302,6 +302,8 @@ pub(crate) enum GiveAnswer {
     Done,
     /// Not taken yet, for a reason that may pass (the agent busy or gone, the machine behind on the team or the flow, no answer).
     Wait,
+    /// t-18337: put off, as the machine got no answer to its claim: it typed nothing, though the claim may be stored here.
+    Unclaimed,
     /// Refused for good there: the run waits for the owner. The text is the machine's own reason (the `policy` parameter of its
     /// refusal: `off`, or `skip_permissions` for an agent that acts without asking when the flow was not enabled for those), empty
     /// when it gave none.
@@ -309,6 +311,11 @@ pub(crate) enum GiveAnswer {
 }
 
 impl GiveAnswer {
+    /// Whether the give is made again later, by this agent or another.
+    pub(crate) fn may_go_later(&self) -> bool {
+        matches!(self, Self::Wait | Self::Unclaimed)
+    }
+
     /// The answer `resp` (`None`: none in time) to a routed give.
     pub(crate) fn of(resp: Option<&v1::CommandResponse>) -> Self {
         use v1::command_response::Result as R;
@@ -326,9 +333,9 @@ impl GiveAnswer {
                     | ErrorCode::MeshRecipientUnknown
                     | ErrorCode::MeshRateLimited
                     | ErrorCode::NodeOffline
-                    | ErrorCode::BoardUnavailable
                     | ErrorCode::BoardNotSaved
                     | ErrorCode::Internal => Self::Wait,
+                    ErrorCode::BoardUnavailable => Self::Unclaimed,
                     code => {
                         let why = match info.params.get("policy").and_then(|p| p.value.as_ref()) {
                             Some(v1::param_value::Value::Str(text)) => text.clone(),
@@ -338,9 +345,15 @@ impl GiveAnswer {
                     }
                 }
             }
+            // Never `Unclaimed`: the prompt may have gone out.
             None => Self::Wait,
         }
     }
+}
+
+fn digest_of(reference: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(reference).into()
 }
 
 /// A kept flow, read: its record as it was, its statement and its steps.
@@ -3757,6 +3770,9 @@ impl Hub {
         now_ms: u64,
     ) {
         self.dispatch_answered(reference, answer == GiveAnswer::Done);
+        if answer == GiveAnswer::Unclaimed {
+            self.give_back_unclaimed(project, before, reference, now_ms);
+        }
         let mut g = self.lock();
         let next = {
             let mut pending = self
@@ -3777,7 +3793,7 @@ impl Hub {
             // asked, and only with none left does the run wait for the owner.
             match answer {
                 GiveAnswer::Done => false,
-                GiveAnswer::Wait => {
+                GiveAnswer::Wait | GiveAnswer::Unclaimed => {
                     let wait_ms = self
                         .note_asked(project, before, Asked::note_put_off)
                         .unwrap_or(GIVE_RETRY_MS);
@@ -3856,10 +3872,70 @@ impl Hub {
         }
     }
 
+    /// t-18337: the revision of the claim of `task` that the give with the reference of `digest` (SHA-256, in hex) made, while its flow has
+    /// the card in hand and no later give of it was claimed. Whether it still holds the card is the release's to check.
+    pub(super) fn claim_of_give(&self, project: &str, task: &str, digest: &str) -> Option<u64> {
+        self.boards
+            .runs_of(project)
+            .iter()
+            .filter_map(|(_, flow)| flow.deliveries.get(task))
+            .find(|d| {
+                d.digest
+                    .is_some_and(|d| crate::board::teams::hex(&d) == digest)
+            })
+            .map(|d| d.claim)
+    }
+
+    /// t-18337: the machine gave up on the claim of the give that carried `reference` and typed nothing. If the claim was stored here all
+    /// the same, the card goes back at that very claim, as a machine gives back a prompt its agent could not take.
+    fn give_back_unclaimed(
+        &self,
+        project: &str,
+        before: &FlowRuntime,
+        reference: &[u8],
+        now_ms: u64,
+    ) {
+        let digest = crate::board::teams::hex(&digest_of(reference));
+        let mut cards = [&before.task, &before.review_task].into_iter().flatten();
+        let made = cards.find_map(|task| {
+            let claim = self.claim_of_give(project, task, &digest)?;
+            let holder = self.boards.board_task(project, task).ok()?.owner?;
+            Some((task, holder.as_str().to_owned(), claim))
+        });
+        let Some((task, holder, claim)) = made else {
+            return;
+        };
+        let Some((node, agent)) = holder.split_once('/') else {
+            return;
+        };
+        crate::log_line!(
+            "flow: {project}: task {task}: {holder} never heard of its claim {claim}; given back"
+        );
+        let answer = self.board_call(
+            node,
+            &v1::BoardCall {
+                project_id: project.to_owned(),
+                from_agent: agent.to_owned(),
+                tool: "task_dispatch_release".into(),
+                arguments_json: serde_json::json!({
+                    "task_id": task, "claim_revision": claim.to_string(),
+                })
+                .to_string(),
+                dispatch_failure_reason: v1::DispatchFailureReason::Refused as i32,
+                ..Default::default()
+            },
+            now_ms,
+        );
+        for notice in &answer.notices {
+            crate::server::board_notice(self, notice);
+        }
+    }
+
     /// The machine of `agent` gives `task` back before its prompt went out, and nobody said no to the card: the run that gave it stands at
     /// that give again. Set in the boards only: the caller stores it with the card's release, or puts the boards back. Why decides the rest:
     /// - `FlowStopped` (t-16033: its `flow` policy, the agent's mode, the device the flow was started on): the run is paused as refused, and
-    ///   the owner enabling the flow gives the card once more.
+    ///   the owner enabling the flow gives the card once more. Said of a give claimed under an earlier start of the flow (t-18337), it is
+    ///   that start's end: not paused, and the start in force gives the card again.
     /// - `Expired`, or this hub's own end is past (t-16103): not paused. Only the runner ends the flow, at the end this hub holds. A machine
     ///   whose clock is ahead, or that still keeps an earlier end, does not end it; it refuses the next give before any claim, so the hub
     ///   asks again later and later.
@@ -3948,7 +4024,13 @@ impl Hub {
                 }
             }
         }
-        let paused = why == FlowStopped && now_ms < kept.expires_at_ms;
+        let earlier_start = || {
+            let runs = self.boards.runs_by(project, &kept.sha256);
+            runs.as_ref()
+                .and_then(|f| f.deliveries.get(task))
+                .is_some_and(|d| d.claim == revision && d.start.is_some_and(|s| s != kept.version))
+        };
+        let paused = why == FlowStopped && now_ms < kept.expires_at_ms && !earlier_start();
         if paused {
             flow.run.run.as_mut()?.paused = Some(agora_core::flow_run::Pause::Refused);
             flow.run.refused_why = Some(CheckRefusal::NotAllowed);
@@ -4204,14 +4286,14 @@ impl Hub {
         agora_mesh::flow_drive::had_it_last(lines, &name, &bound.taken)
     }
 
-    /// S3d-3b: the claim of a flow's give is made (at `claim_revision`, when the board numbered it): the run with the give in it is set,
-    /// and the history of the steps it took is `project`'s to store with the claim (`by`: who enabled it), with a line on `closed`, the
-    /// refused review task closed with it (t-15676).
+    /// S3d-3b: the claim of a flow's give is made with `reference` (at `claim_revision`, when the board numbered it): the run with the
+    /// give in it is set, and the history of the steps it took is `project`'s to store with the claim (`by`: who enabled it), with a line on
+    /// `closed`, the refused review task closed with it (t-15676).
     pub(super) fn flow_claimed(
         &self,
         project: &str,
         bound: &crate::dispatch_ref::FlowBound,
-        claim_revision: Option<u64>,
+        (claim_revision, reference): (Option<u64>, &[u8]),
         closed: Option<&str>,
         given_back: &mut Option<String>,
         now_ms: u64,
@@ -4255,6 +4337,8 @@ impl Hub {
                             retry: false,
                             text: bound.note.as_ref().is_some_and(|n| n.text.is_some()),
                             tail: bound.note.as_ref().is_some_and(|n| n.tail.is_some()),
+                            start: Some(kept.version),
+                            digest: Some(digest_of(reference)),
                         },
                     );
                 }

@@ -1720,6 +1720,175 @@ mod tests {
         }
     }
 
+    /// A hub whose answer to the claim is lost (`answer` `None`: its link was cut) or refused; it notes what is given back.
+    #[derive(Default)]
+    struct LostLink {
+        refuses: bool,
+        released: Mutex<Vec<(String, v1::DispatchFailureReason)>>,
+        found: std::sync::atomic::AtomicBool,
+        /// Runs just before the hub's yes to a give-back is read.
+        meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    }
+
+    impl crate::mesh_server::RemoteLink for LostLink {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Err("node.offline".into()));
+        }
+
+        fn board(&self, _: &str, _: &str, _: &str, _: &str, done: Done) {
+            let card = serde_json::json!([
+                {"task_id": "t-1", "title": "a card", "detail": "", "status": "open"}
+            ]);
+            CardLink::answer(done, &card);
+        }
+
+        fn claim_dispatched(&self, _: &str, _: &str, _: &str, _: [u8; 16], _: &[u8], done: Done) {
+            if self.refuses {
+                let no = Error::new(ErrorCode::TaskNotOpen);
+                let no = agora_mesh::mcp::protocol_error_result(&no).to_string();
+                return done(Ok(crate::mesh_server::BoardReply {
+                    shared: true,
+                    result_json: no,
+                }));
+            }
+            done(Err(crate::mesh_server::BoardError::Link("node.offline")));
+        }
+
+        fn release_dispatch(
+            &self,
+            _: &str,
+            _: &str,
+            args: &str,
+            why: v1::DispatchFailureReason,
+            done: Done,
+        ) {
+            self.released.lock().unwrap().push((args.into(), why));
+            if self.found.load(std::sync::atomic::Ordering::Relaxed) {
+                if let Some(first) = self.meanwhile.lock().unwrap().take() {
+                    first();
+                }
+                return CardLink::answer(done, &serde_json::json!({"ok": true}));
+            }
+            let no = Error::new(ErrorCode::TaskNotFound);
+            done(Ok(crate::mesh_server::BoardReply {
+                shared: true,
+                result_json: agora_mesh::mcp::protocol_error_result(&no).to_string(),
+            }));
+        }
+    }
+
+    /// t-18337: a claim whose answer is lost may be stored at the hub. The machine types nothing, and gives the claim back by the digest
+    /// of the give's reference once a link is up, again while the hub does not find it, until it took it. A refused claim is not given back,
+    /// and the record of a give made since stays.
+    #[test]
+    fn a_claim_whose_answer_was_lost_is_given_back_by_its_digest() {
+        for (refuses, given_since) in [(false, false), (false, true), (true, false)] {
+            let dir = dir_of(&format!("lost-claim-{refuses}-{given_since}"));
+            let repo = dir.join("proj");
+            std::fs::create_dir_all(&repo).unwrap();
+            let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+            let fake = serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
+            let mut sup = supervisor();
+            sup.register(
+                agora_adapters::Manifest::parse(&format!(
+                    "kind = \"chat\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n\
+                     [adapter]\ncommand = [{fake}, \"--adapter\", \"--turns\"]\n"
+                ))
+                .unwrap(),
+            );
+            let request = crate::supervisor::StartRequest {
+                kind: "chat".into(),
+                checkout: repo.clone(),
+                worktree_root: repo.clone(),
+                name: "chat".into(),
+                base: None,
+            };
+            let agent = sup
+                .start_in_directory(&request, project.clone(), std::time::Instant::now())
+                .unwrap();
+            let project = project.to_string();
+            let n = node_with(dir, sup, repo);
+            statements(&n, &project);
+            started(&n, &project, agent.as_str(), 7);
+            n.mesh
+                .take_team_statement(&team(&project, agent.as_str()))
+                .unwrap();
+            n.mesh
+                .mesh()
+                .lock()
+                .unwrap()
+                .register(agora_mesh::broker::AgentInfo {
+                    id: agent.clone(),
+                    kind: "chat".into(),
+                    node: "n".into(),
+                    project: project.clone(),
+                    label: "chat".into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                });
+            let now = crate::grants::now_ms();
+            let s = flow(&n.owner, &project, agent.as_str(), now + HOUR, true);
+            n.mesh.hub_statements().unwrap().take_flow(&s, now).unwrap();
+            let hub = Arc::new(LostLink {
+                refuses,
+                ..Default::default()
+            });
+            n.mesh.set_remote(hub.clone());
+            let d = give(&s, "developer", agent.as_str());
+            let given = hub_flow_dispatch(&n.ctx, &d, now, true, &mut |_, _| true);
+            let refused = if refuses {
+                ErrorCode::TaskNotOpen
+            } else {
+                ErrorCode::BoardUnavailable
+            };
+            assert_eq!(given.map(|_| ()).map_err(|e| e.code), Err(refused));
+            assert!(n.mesh.dispatches().is_empty(), "nothing waits to be typed");
+            assert!(hub.released.lock().unwrap().is_empty(), "no link yet");
+            let link = [agora_protocol::handshake::BOARD_HISTORY_V1.to_string()];
+            n.mesh.hub_welcomed(&link);
+            if refuses {
+                assert!(hub.released.lock().unwrap().is_empty());
+                continue;
+            }
+            let digest = ring::digest::digest(&ring::digest::SHA256, &d.dispatch_ref);
+            let digest = hex(digest.as_ref());
+            let by_digest = (
+                serde_json::json!({"task_id": "t-1", "dispatch_digest": digest}).to_string(),
+                v1::DispatchFailureReason::Refused,
+            );
+            assert_eq!(
+                *hub.released.lock().unwrap(),
+                std::slice::from_ref(&by_digest)
+            );
+            let holder = || n.mesh.flow_task_holder(&project, "t-1");
+            assert_eq!(holder().as_ref(), Some(&agent), "the claim may stand");
+            hub.found.store(true, std::sync::atomic::Ordering::Relaxed);
+            if given_since {
+                let teams = Arc::clone(n.mesh.hub_statements().unwrap());
+                let (project, sha256, agent) =
+                    (project.clone(), s.flow_sha256.clone(), agent.clone());
+                *hub.meanwhile.lock().unwrap() = Some(Box::new(move || {
+                    let again = teams.record_flow_give(&project, &sha256, "t-1", agent.as_str());
+                    assert!(matches!(again, Ok(true)));
+                }));
+            }
+            n.mesh.retry_releases();
+            assert_eq!(hub.released.lock().unwrap().len(), 2, "asked again");
+            assert_eq!(hub.released.lock().unwrap()[1], by_digest);
+            let left = given_since.then_some(&agent);
+            assert_eq!(holder().as_ref(), left, "given since: {given_since}");
+            n.mesh.retry_releases();
+            assert_eq!(hub.released.lock().unwrap().len(), 2, "and then no more");
+        }
+    }
+
     /// t-17692: when a person cancels an agent's turn and throws its queue away (`drop_queue: true`), a queued shared-flow dispatch
     /// goes back as `Unspecified` on purpose (so it stops for the person), unlike an agent that merely ended (`Refused`).
     #[test]

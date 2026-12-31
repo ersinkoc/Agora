@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 /// The most members one stored team holds (the writer's own cap).
 const MAX_MEMBERS: usize = 256;
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -122,6 +122,10 @@ pub(crate) struct Delivery {
     /// Only a return of this exact claim before delivery opens the reason to a retry.
     pub(crate) reason: Option<String>,
     pub(crate) retry: bool,
+    /// t-18337: the start of the flow (its version) the give was claimed under; `None` in a row of an earlier hub.
+    pub(crate) start: Option<u64>,
+    /// The SHA-256 of the give's reference, by which a machine names a claim it got no answer to; `None` likewise.
+    pub(crate) digest: Option<[u8; 32]>,
 }
 
 impl Delivery {
@@ -142,6 +146,11 @@ impl Delivery {
             text: value["text"].as_bool()?,
             tail: value["tail"].as_bool()?,
             again: value["again"].as_u64()?.try_into().ok()?,
+            start: value["start"].as_u64(),
+            digest: value["digest"]
+                .as_str()
+                .and_then(unhex)
+                .and_then(|d| d.try_into().ok()),
         })
     }
 }
@@ -244,6 +253,12 @@ fn run_json(sha256: [u8; 32], flow: Option<&HubRuns>) -> Value {
             if let Some(reason) = &d.reason {
                 stored["deliveries"][task]["reason"] = json!(reason);
                 stored["deliveries"][task]["retry"] = json!(d.retry);
+            }
+            if let Some(start) = d.start {
+                stored["deliveries"][task]["start"] = json!(start);
+            }
+            if let Some(digest) = d.digest {
+                stored["deliveries"][task]["digest"] = json!(hex(&digest));
             }
         }
         stored["by"] = json!(f.by);

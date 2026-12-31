@@ -3228,6 +3228,209 @@ fn a_flow_started_again_with_a_later_end_goes_on_whatever_the_machine_said_of_th
     }
 }
 
+/// t-18337: as above, when the machine took the prompt back for the Stop itself and its word comes late. The owner has started the flow
+/// since: it is not paused for a machine that allows it, and nobody is told so.
+#[test]
+fn a_late_word_about_an_earlier_stop_does_not_pause_the_flow_started_since() {
+    for road in ["while-stopped", "after-the-start"] {
+        let (mut s, task) = waits_on_its_machine(&format!("late-stop-{road}"));
+        let claim = claim_of(&s, &task);
+        let gone = v::DispatchFailureReason::FlowStopped;
+        let word = |s: &Stand| assert!(done(&given_back_untyped(s, &task, claim, gone)));
+        let sha256 = s.hub.boards.flow("p").unwrap().0.sha256;
+        stop(&s, &sha256);
+        if road == "while-stopped" {
+            word(&s);
+        }
+        s.now += 10_000;
+        s.enable().unwrap();
+        posts(&mut s);
+        if road == "after-the-start" {
+            word(&s);
+        }
+        assert_eq!(s.run().paused_why(), "", "{road}");
+        s.drive(2_000);
+        assert_eq!(why_given_back(&s, &task), "", "{road}");
+        assert_eq!(s.claimed(), task, "{road}: given again");
+        // Under the start in force the same word is the machine's no.
+        s.now += 10_000;
+        s.drive(0);
+        let claim = claim_of(&s, &task);
+        assert!(done(&given_back_untyped(&s, &task, claim, gone)), "{road}");
+        assert_eq!(s.run().paused_why(), "not_allowed", "{road}");
+        s.end();
+    }
+}
+
+/// The machine of the give out claims its card, and the hub's answer to that claim is lost. Returns the give, its machine and the run it
+/// was made from.
+fn claimed_unheard(
+    s: &mut Stand,
+) -> (String, v::TaskDispatch, agora_mesh::flow_drive::FlowRuntime) {
+    let (mut gives, _) = s.sent();
+    assert_eq!(gives.len(), 1, "one give");
+    let (node, d) = gives.remove(0);
+    let before = s.run();
+    let args = format!(r#"{{"task_id":"{}"}}"#, d.task_id);
+    let a = s.call_with(&node, &d.agent_id, "task_claim", &args, &d.dispatch_ref);
+    assert!(done(&a), "stored: {:?}", a.verdict);
+    (node, d, before)
+}
+
+fn never_claimed(s: &Stand, node: &str, d: &v::TaskDispatch, at: u64) -> crate::board::Answer {
+    let digest = ring::digest::digest(&ring::digest::SHA256, &d.dispatch_ref);
+    let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    let call = v::BoardCall {
+        from_agent: d.agent_id.clone(),
+        project_id: "p".into(),
+        tool: "task_dispatch_release".into(),
+        arguments_json: format!(r#"{{"task_id":"{}","dispatch_digest":"{hex}"}}"#, d.task_id),
+        dispatch_failure_reason: v::DispatchFailureReason::Refused as i32,
+        ..Default::default()
+    };
+    s.hub.board_call(node, &call, s.now + at)
+}
+
+/// t-18337: the hub stored a give's claim, and its answer never reached the machine, which typed nothing. Once the machine says so, in its
+/// answer to the give or, after the link was cut, by the digest of the give's reference, the card is given again. No answer alone opens nothing.
+#[test]
+fn a_claim_whose_answer_was_lost_is_given_again_once_its_machine_says_so() {
+    for road in ["refused", "refused-late", "link-cut", "hub-restarted"] {
+        let mut s = Stand::new(
+            &format!("lost-{road}"),
+            &format!("{HOLD}take\"\n"),
+            D2,
+            false,
+        );
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        let (node, d, before) = claimed_unheard(&mut s);
+        if road != "refused" {
+            // The run has gone on to wait for the report.
+            s.drive(1_000);
+        }
+        if road.starts_with("refused") {
+            let no = GiveAnswer::of(Some(&v::CommandResponse {
+                result: Some(v::command_response::Result::Err(v::ErrorInfo {
+                    code: ErrorCode::BoardUnavailable.as_str().into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }));
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, no, s.now + 2_000);
+        } else {
+            let none = GiveAnswer::of(None);
+            s.hub
+                .flow_give_answered("p", &d.dispatch_ref, &before, none, s.now + 2_000);
+            if road == "hub-restarted" {
+                again(&mut s, None);
+            }
+            for at in 3..90 {
+                s.drive(at * 1_000);
+            }
+            assert_eq!(
+                s.status(&task),
+                TaskStatus::Claimed,
+                "{road}: it may be at work"
+            );
+            assert!(s.sent().0.is_empty(), "{road}");
+            s.now += 90_000;
+            assert!(
+                !done(&never_claimed(
+                    &s,
+                    "n1",
+                    &v::TaskDispatch {
+                        agent_id: "d1".into(),
+                        ..d.clone()
+                    },
+                    0
+                )),
+                "{road}: not its claim"
+            );
+            let other = v::TaskDispatch {
+                dispatch_ref: vec![9; 24],
+                ..d.clone()
+            };
+            assert!(!done(&never_claimed(&s, &node, &other, 0)), "{road}");
+            assert_eq!(s.status(&task), TaskStatus::Claimed, "{road}");
+            assert!(done(&never_claimed(&s, &node, &d, 0)), "{road}");
+        }
+        assert_eq!(s.status(&task), TaskStatus::Open, "{road}");
+        assert_eq!(
+            why_given_back(&s, &task),
+            "",
+            "{road}: nobody said no to it"
+        );
+        assert_eq!(s.run().paused_why(), "", "{road}");
+        // Its own claim now: the word about the earlier one, said again, takes nothing from it.
+        let mut given = Vec::new();
+        for at in 3..90 {
+            s.drive(at * 1_000);
+            given = s.sent().0;
+            if !given.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(given.len(), 1, "{road}: given again");
+        let (to, next) = &given[0];
+        let before = s.run();
+        let args = format!(r#"{{"task_id":"{task}"}}"#);
+        let a = s.call_with(to, &next.agent_id, "task_claim", &args, &next.dispatch_ref);
+        assert!(done(&a), "{road}: {:?}", a.verdict);
+        s.hub
+            .flow_give_answered("p", &next.dispatch_ref, &before, GiveAnswer::Done, s.now);
+        assert!(!done(&never_claimed(&s, &node, &d, 90_000)), "{road}");
+        assert_eq!(s.status(&task), TaskStatus::Claimed, "{road}");
+        s.end();
+    }
+}
+
+/// t-18337: what happened to the card since that claim stands: a report, a hand-over (also one that came back to the same agent) or the
+/// person's Take back.
+#[test]
+fn a_lost_claim_is_not_taken_back_over_what_happened_since() {
+    for since in ["reported", "handed-over", "handed-back", "taken-back"] {
+        let mut s = Stand::new(
+            &format!("since-{since}"),
+            &format!("{HOLD}take\"\n"),
+            D2,
+            false,
+        );
+        let task = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.drive(0);
+        let (node, d, before) = claimed_unheard(&mut s);
+        s.drive(1_000);
+        s.hub
+            .flow_give_answered("p", &d.dispatch_ref, &before, GiveAnswer::of(None), s.now);
+        if since == "reported" {
+            let args = format!(r#"{{"task_id":"{task}","summary":"done"}}"#);
+            assert!(done(&s.call(&node, &d.agent_id, "task_complete", &args)));
+        } else if since.starts_with("handed") {
+            let hand = |to: &str| format!(r#"{{"to":"{to}","task_id":"{task}","summary":"half"}}"#);
+            assert!(done(&s.call(&node, &d.agent_id, "handoff", &hand("n1/d1"))));
+            if since == "handed-back" {
+                let back = hand(&format!("{node}/{}", d.agent_id));
+                assert!(done(&s.call("n1", "d1", "handoff", &back)));
+            }
+        } else {
+            let request = v::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: task.clone(),
+                claim_revision: claim_of(&s, &task),
+                ..Default::default()
+            };
+            s.hub.task_take_back("owner", &request, s.now).unwrap();
+        }
+        let (run, status) = (s.run(), s.status(&task));
+        assert!(!done(&never_claimed(&s, &node, &d, 2_000)), "{since}");
+        assert_eq!((s.run(), s.status(&task)), (run, status), "{since}");
+        s.end();
+    }
+}
+
 /// t-16033: while the flow stood, the person put the card back in the Backlog. The owner enabling the flow does not give it over their
 /// head; the flow goes on with the next card, and takes this one once it is in To do again.
 #[test]

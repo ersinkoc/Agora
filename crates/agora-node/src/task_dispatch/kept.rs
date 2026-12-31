@@ -71,6 +71,10 @@ pub(crate) struct Row {
     /// The board could not take the give-back, whose reason this is (`DispatchFailureReason`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     back: Option<i32>,
+    /// t-18337: the digest (SHA-256, in hex) of the reference of a flow's give whose claim got no answer, with no revision (0): the hub
+    /// finds the claim by it. An older node gives such a row back at revision 0, which the hub refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    digest: Option<String>,
     /// Only while the prompt cannot have reached its agent. Missing on older rows and on immediate pastes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     queued: bool,
@@ -96,6 +100,7 @@ impl Row {
             flow: flow.and_then(|t| Some((t.project.clone(), hex(&t.flow?)))),
             step: None,
             back: None,
+            digest: None,
             queued: false,
         })
     }
@@ -107,6 +112,12 @@ impl Row {
             && self.shared == other.shared
             && self.project == other.project
             && self.revision == other.revision
+            && self.digest == other.digest
+    }
+
+    /// The digest that names a claim without an answer.
+    pub(crate) fn digest(&self) -> Option<&str> {
+        self.digest.as_deref()
     }
 
     /// Whether it still waited for its agent's run `now` when it was written, or the agent does not run (`None`). A row of another run
@@ -327,6 +338,23 @@ impl Kept {
         self.put(row);
     }
 
+    /// t-18337: the claim of `given`, whose reference has `digest`, got no answer, and nothing was typed.
+    pub(crate) fn unanswered(&self, given: &Given, digest: &str) {
+        self.put(Row::of(given, None).map(|mut row| {
+            row.back = Some(DispatchFailureReason::Refused as i32);
+            row.digest = Some(digest.to_owned());
+            row
+        }));
+    }
+
+    /// The hub answered for good about that claim.
+    pub(crate) fn unanswered_settled(&self, given: &Given, digest: &str) {
+        self.take_off(Row::of(given, None).map(|mut row| {
+            row.digest = Some(digest.to_owned());
+            row
+        }));
+    }
+
     fn write(&self, path: &Path, file: &File) -> bool {
         #[cfg(test)]
         if self.full.load(std::sync::atomic::Ordering::Relaxed) {
@@ -378,7 +406,11 @@ impl Kept {
     /// The prompt of `given` went out or goes out now, or its card is given back or no longer the agent's: nothing is left to do at a
     /// start.
     pub(crate) fn settled(&self, given: &Given) {
-        let (Some(file), Some(row)) = (self.file.get(), Row::of(given, None)) else {
+        self.take_off(Row::of(given, None));
+    }
+
+    fn take_off(&self, row: Option<Row>) {
+        let (Some(file), Some(row)) = (self.file.get(), row) else {
             return;
         };
         let mut rows = self.rows();
@@ -461,6 +493,27 @@ mod tests {
         let rows = Kept::default().open(&dir);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].given().0, task);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unanswered_claim_is_known_after_a_restart_until_it_is_settled() {
+        let dir = dir("unanswered");
+        let (first, second) = ("03", "04");
+        let task = given("t-1", 0);
+        let kept = Kept::default();
+        kept.open(&dir);
+        kept.unanswered(&task, first);
+        kept.unanswered(&task, second);
+        kept.settled(&task);
+        kept.unanswered_settled(&task, first);
+        let rows = Kept::default().open(&dir);
+        assert_eq!(rows.len(), 1, "the other claim's row");
+        assert_eq!(rows[0].digest(), Some(second));
+        assert!(rows[0].stands_for(Some([9; 16])), "whatever runs now");
+        assert_eq!(rows[0].given().1, DispatchFailureReason::Refused);
+        kept.unanswered_settled(&task, second);
+        assert!(Kept::default().open(&dir).is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -2698,6 +2698,8 @@ pub struct MeshServer {
     /// ADR-0095: the dispatches that have not reached their agent yet.
     dispatches: Arc<crate::task_dispatch::Dispatches>,
     failed_dispatches: Arc<Mutex<Vec<FailedDispatch>>>,
+    /// t-18337: the claims of flows' gives that got no answer in time, given back like [`Self::failed_dispatches`].
+    unanswered_claims: Arc<Mutex<Vec<UnansweredClaim>>>,
     /// Whether the hub of the link that is up takes [`Self::failed_dispatches`] (`board.history.v1`).
     release_link: AtomicBool,
     /// t-15677: give-backs on this node's own boards that could not be written: the agent, its task and the claim they undo.
@@ -2848,6 +2850,114 @@ struct FailedDispatch {
     lost: Option<NotFound>,
 }
 
+/// t-18337: a flow's give whose claim got no answer in time, so nothing was typed; the hub may have stored the claim. `given` has the
+/// claim's revision when a late answer brought it, and 0 otherwise: then the hub is asked by the `digest` of the give's reference.
+#[derive(Clone)]
+struct UnansweredClaim {
+    given: crate::task_dispatch::Given,
+    digest: String,
+    /// The give's record ([`hub_team::HubTeams::noted_give`]): one made since stays.
+    noted: Option<u64>,
+    lost: Option<NotFound>,
+}
+
+impl UnansweredClaim {
+    /// Keeps it for the next try, on disk too.
+    fn wait_for_the_hub(
+        self,
+        queue: &Mutex<Vec<Self>>,
+        dispatches: &crate::task_dispatch::Dispatches,
+    ) {
+        const MAX: usize = 128;
+        if self.revision() == 0 {
+            dispatches.kept.unanswered(&self.given, &self.digest);
+        } else {
+            let refused = agora_protocol::v1::DispatchFailureReason::Refused;
+            dispatches.kept.not_taken(&self.given, refused);
+        }
+        let mut rows = queue.lock().unwrap_or_else(|e| e.into_inner());
+        if rows.len() == MAX {
+            // Its row on disk stays: the node's next start tries it again.
+            let oldest = rows.remove(0);
+            crate::log_line!(
+                "task {}: the give-back of its unanswered claim waits for the node's next start, too many wait for the hub",
+                oldest.given.task_id
+            );
+        }
+        rows.push(self);
+    }
+
+    fn settled(&self, dispatches: &crate::task_dispatch::Dispatches) {
+        if self.revision() == 0 {
+            let kept = &dispatches.kept;
+            kept.unanswered_settled(&self.given, &self.digest);
+        } else {
+            dispatches.kept.settled(&self.given);
+        }
+    }
+
+    fn revision(&self) -> u64 {
+        self.given.anchor.as_ref().map_or(0, |a| a.revision)
+    }
+}
+
+/// What the hub said of such a claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClaimSaid {
+    Made(u64),
+    /// Nothing, or nothing that can be read: it may be stored.
+    Nothing,
+    Refused,
+}
+
+impl ClaimSaid {
+    fn of(answer: &Result<BoardReply, BoardError>) -> Self {
+        let Ok(reply) = answer else {
+            return Self::Nothing;
+        };
+        if !reply.shared {
+            return Self::Refused;
+        }
+        let result: Value = serde_json::from_str(&reply.result_json).unwrap_or_default();
+        match tool_text(&result) {
+            Some((_, true)) => Self::Refused,
+            Some((text, false)) => serde_json::from_str::<Value>(text)
+                .ok()
+                .and_then(|v| v["claim_revision"].as_str()?.parse().ok())
+                .map_or(Self::Nothing, Self::Made),
+            None => Self::Nothing,
+        }
+    }
+}
+
+/// The wait for the answer to such a claim. The hub's answer and the end of the wait come from two threads, in either order; `settle`
+/// runs once, when both came. A call that never ends (its link never took it) asks for nothing.
+struct ClaimWatch {
+    state: Mutex<(bool, Option<ClaimSaid>)>,
+    settle: Box<dyn Fn(ClaimSaid) + Send + Sync>,
+}
+
+impl ClaimWatch {
+    fn answered(&self, said: ClaimSaid) {
+        self.step(|state| state.1 = Some(said));
+    }
+
+    fn given_up(&self) {
+        self.step(|state| state.0 = true);
+    }
+
+    fn step(&self, change: impl FnOnce(&mut (bool, Option<ClaimSaid>))) {
+        let said = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            change(&mut state);
+            state.1.filter(|_| state.0)
+        };
+        if let Some(said) = said {
+            (self.settle)(said);
+        }
+    }
+}
+
 /// t-15701: how often, and for how long, the hub did not find a give-back's card or agent. It says the same of a card that is gone and
 /// of an agent it has not heard of yet, so only its staying so tells: a bad line can bring many links in a minute.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2871,6 +2981,145 @@ impl NotFound {
 
     fn for_good(self) -> bool {
         self.times >= Self::TIMES && self.last.duration_since(self.first) >= Self::FOR
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod claim_watch_tests {
+    use super::*;
+
+    #[test]
+    fn a_claim_given_up_is_settled_once_by_whatever_the_hub_says_of_it() {
+        let reply = |shared, result: Value| {
+            Ok(BoardReply {
+                shared,
+                result_json: result.to_string(),
+            })
+        };
+        let no = agora_protocol::Error::new(agora_protocol::ErrorCode::TaskNotOpen);
+        for (answer, said) in [
+            (
+                reply(
+                    true,
+                    agora_mesh::mcp::ok_tool_result(&json!({"claim_revision": "7"})),
+                ),
+                ClaimSaid::Made(7),
+            ),
+            (reply(true, json!({})), ClaimSaid::Nothing),
+            (Err(BoardError::Link("node.offline")), ClaimSaid::Nothing),
+            (
+                reply(true, agora_mesh::mcp::protocol_error_result(&no)),
+                ClaimSaid::Refused,
+            ),
+            (reply(false, json!({})), ClaimSaid::Refused),
+        ] {
+            assert_eq!(ClaimSaid::of(&answer), said);
+        }
+        for late in [false, true] {
+            let settled = Arc::new(Mutex::new(Vec::new()));
+            let seen = Arc::clone(&settled);
+            let watch = ClaimWatch {
+                state: Mutex::default(),
+                settle: Box::new(move |said| seen.lock().unwrap().push(said)),
+            };
+            if late {
+                watch.given_up();
+            } else {
+                watch.answered(ClaimSaid::Made(7));
+            }
+            assert!(settled.lock().unwrap().is_empty(), "late {late}");
+            if late {
+                watch.answered(ClaimSaid::Made(7));
+            } else {
+                watch.given_up();
+            }
+            assert_eq!(*settled.lock().unwrap(), [ClaimSaid::Made(7)]);
+        }
+    }
+
+    /// A node of its own with agent `a` in project `p`, and the claims it still has to give back.
+    fn node(tag: &str) -> (MeshServer, impl Fn(&MeshServer) -> usize) {
+        let dir = std::env::temp_dir().join(format!("claim-watch-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.mesh.lock().unwrap().register(AgentInfo {
+            id: AgentId::new("a"),
+            node: "n".into(),
+            project: "p".into(),
+            kind: "fixture".into(),
+            label: "a".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        (server, |s: &MeshServer| {
+            s.unanswered_claims.lock().unwrap().len()
+        })
+    }
+
+    /// The hub's answer comes after this node gave up on the claim: one that may be stored is given back, a refused one is not.
+    #[test]
+    fn a_claim_refused_after_the_wait_is_not_given_back() {
+        let (server, waits) = node("late");
+        for (said, kept) in [
+            (ClaimSaid::Refused, 0),
+            (ClaimSaid::Nothing, 1),
+            (ClaimSaid::Made(7), 2),
+        ] {
+            let watch = server.watch_claim("p", &AgentId::new("a"), "t-1", [1; 32], b"reference");
+            watch.given_up();
+            watch.answered(said);
+            assert_eq!(waits(&server), kept, "{said:?}");
+        }
+    }
+
+    /// A hub that takes the claim at once.
+    struct Takes;
+
+    impl RemoteLink for Takes {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Err("node.offline".into()));
+        }
+
+        fn board(
+            &self,
+            _: &str,
+            _: &str,
+            tool: &str,
+            _: &str,
+            done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+        ) {
+            let answer = if tool == "task_list" {
+                json!([{"task_id": "t-1", "title": "a card", "detail": "", "status": "open"}])
+            } else {
+                json!({"claim_revision": "7"})
+            };
+            done(Ok(BoardReply {
+                shared: true,
+                result_json: agora_mesh::mcp::ok_tool_result(&answer).to_string(),
+            }));
+        }
+    }
+
+    /// A claim whose answer came in time stands: nothing gives it back.
+    #[test]
+    fn a_claim_answered_in_time_is_not_given_back() {
+        let (server, waits) = node("in-time");
+        server.set_remote(Arc::new(Takes));
+        let reference: Option<(&[u8], [u8; 16])> = Some((b"reference", [2; 16]));
+        let claim = server
+            .dispatch_claim_at("p", &AgentId::new("a"), "t-1", reference, 0, Some([1; 32]))
+            .unwrap();
+        assert_eq!(claim.anchor.map(|a| a.revision), Some(7));
+        assert_eq!(waits(&server), 0);
     }
 }
 
