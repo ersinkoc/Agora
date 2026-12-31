@@ -1,0 +1,1 @@
+- When a flow retries a prompt that never reached an agent, the next attempt includes the reason the previous agent gave the card back.

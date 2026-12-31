@@ -303,7 +303,11 @@ members in the team's order, those holding no card first, or the one agent bound
 an agent that acts without asking unless the statement names `include_skip_permissions`. It is counted against the give rates (one a
 second per giver in a project, 30 a minute per project, shared with leaders) as `flow:<name>`, which is also the give's `by_user` in
 `TaskDispatched`; flows of one name in two projects are two givers (t-15758). The card's claim and the run that records the give are one durable commit, so a restart never gives twice, and any
-reason the card was given back with is cleared, and goes into the prompt as untrusted data (t-15894). The prompt is the task's, then Agora's own line on what the flow does with the answer
+reason the card was given back with is cleared, and goes into the prompt as untrusted data (t-15894).
+The hub keeps the reason with the claim until the holder reports, hands off or gives the card back, or the run lets the card go.
+If the machine returns that exact claim because the prompt never went out, the next attempt at the same give carries the reason again,
+even after a restart (t-18271). The person's Return note stays separate.
+The prompt is the task's, then Agora's own line on what the flow does with the answer
 (t-15894: after a report it goes on by itself; a review is passed with `task_complete` and sent back with `task_release`, so a reviewer that
 cannot do it uses neither and tells the leader), then the note the last edge carried in a block of its own
 (a check's output tail, from S3b-3c, in another, as untrusted data). Work a reviewer gave back carries the reviewer's reason too, in a

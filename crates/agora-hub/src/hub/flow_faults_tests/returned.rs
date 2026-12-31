@@ -51,6 +51,113 @@ fn report(s: &Stand, node: &str, agent: &str, task: &str) {
     assert!(done(&s.call(node, agent, "task_complete", &report)));
 }
 
+/// A give's claim takes the release reason off the card. Only the next prompt that gets through should consume it.
+fn lost_reason(tag: &str, why: v::DispatchFailureReason) {
+    let rest =
+        format!("{HOLD}take\"\ngiven_back = {{ to = \"give\", max = 2, note = \"Try again\" }}\n");
+    let mut s = Stand::new(tag, &rest, D2, false);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    assert_eq!(s.claimed(), task);
+    s.drive(1_000);
+    let no = format!(r#"{{"task_id":"{task}","reason":"Missing input"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_release", &no)));
+    let next = |s: &mut Stand| {
+        for _ in 0..60 {
+            s.now += 1_000;
+            s.drive(0);
+            if let Some((node, give)) = s.sent().0.pop() {
+                let before = s.run();
+                let said = claim(s, &node, &give.agent_id, &give.task_id, &give.dispatch_ref);
+                return (give, before, said);
+            }
+        }
+        panic!("no give");
+    };
+    let (give, before, first) = next(&mut s);
+    assert_eq!(give.task_id, task);
+    assert_eq!(first["flow_given_back"], "Missing input", "{first}");
+    assert_eq!(why_given_back(&s, &task), "");
+    let revision = claim_of(&s, &task);
+    let restart = why == v::DispatchFailureReason::NotDelivered;
+    if restart {
+        // A successful answer can mean only queued. The hub restarts before the node returns the untyped claim.
+        s.hub
+            .flow_give_answered("p", &give.dispatch_ref, &before, GiveAnswer::Done, s.now);
+        s.drive(1_000);
+        again(&mut s, None);
+        s.now += 4_000;
+    }
+    assert!(done(&given_back_untyped(&s, &task, revision, why)));
+    if !restart {
+        let reply = if why == v::DispatchFailureReason::Refused {
+            GiveAnswer::Wait
+        } else {
+            GiveAnswer::Done
+        };
+        s.hub
+            .flow_give_answered("p", &give.dispatch_ref, &before, reply, s.now + 1_500);
+    }
+    s.now += 20_000;
+    let (give, before, retry) = next(&mut s);
+    assert_eq!(give.task_id, task);
+    assert_eq!(retry["flow_note"], "Try again", "{retry}");
+    assert_eq!(retry["flow_given_back"], "Missing input", "{retry}");
+    assert_eq!(why_given_back(&s, &task), "");
+    s.hub
+        .flow_give_answered("p", &give.dispatch_ref, &before, GiveAnswer::Done, s.now);
+    assert!(
+        !done(&given_back_untyped(&s, &task, revision, why)),
+        "stale claim"
+    );
+    s.drive(1_000);
+    let saved = |s: &Stand| {
+        s.hub
+            .boards
+            .runs_by("p", &before.sha256)
+            .unwrap()
+            .deliveries[&task]
+            .reason
+            .clone()
+    };
+    assert_eq!(saved(&s).as_deref(), Some("Missing input"));
+    // A real release consumes the previous reason. Only the new words go round the same edge.
+    let no = format!(r#"{{"task_id":"{task}","reason":"New reason"}}"#);
+    assert!(done(&s.call("n2", "d2", "task_release", &no)));
+    assert_eq!(saved(&s), None);
+    if restart {
+        again(&mut s, None);
+        assert_eq!(saved(&s), None, "release cleared the stored receipt");
+        s.now += 4_000;
+    }
+    let (give, _, later) = next(&mut s);
+    assert_eq!(give.task_id, task);
+    assert_eq!(later["flow_given_back"], "New reason", "{later}");
+    report(&s, "n2", "d2", &task);
+    assert_eq!(saved(&s), None);
+    if restart {
+        again(&mut s, None);
+        assert_eq!(saved(&s), None, "report cleared the stored receipt");
+    }
+    s.end();
+}
+
+#[test]
+fn release_reason_after_refusal() {
+    lost_reason("reason-refused", v::DispatchFailureReason::Refused);
+}
+
+#[test]
+fn release_reason_after_expiry() {
+    lost_reason("reason-expired", v::DispatchFailureReason::Expired);
+}
+
+#[test]
+fn release_reason_after_restart_before_delivery() {
+    lost_reason("reason-restart", v::DispatchFailureReason::NotDelivered);
+}
+
 /// The flow's next give carries the words to the machine that gives it, also over a restart of the hub and when a prompt was lost: under their
 /// own key to one that knows it, and where the prompt already shows why a card came back to one that does not. A newer report ends them.
 #[test]
@@ -97,6 +204,9 @@ fn the_next_give_carries_what_the_person_wrote() {
             let said = claim(&s, &node, &give.agent_id, &card, &give.dispatch_ref);
             let keys = ["returned_note", "flow_given_back"].map(|k| said[k].as_str());
             assert_eq!(keys, want, "lost={lost}: {said}");
+            // An older machine sees the Return in the reason slot only in the reply.
+            let runs = s.hub.boards.runs_by("p", &s.run().sha256).unwrap();
+            assert!(runs.deliveries[&card].reason.is_none());
         }
 
         report(&s, "n2", "d2", &card);

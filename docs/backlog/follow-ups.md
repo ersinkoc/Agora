@@ -806,10 +806,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The hub read the request and wrote the response at 9,992 ms. WebKit saw the response at 9,995 ms. During the wait all 24 parallel
   curl probes of the same local hub returned HTTP 200 in at most 4.2 ms. The delay preceded the matching accept. The measurements
   do not distinguish WebKit, macOS and the loopback connection.
-- **An earlier release reason can be missing from a retried prompt** (agent-69 and agent-38, 2026-12-30, t-15894 and t-17357).
-  The hub takes an agent's reason off the card when the next agent claims it (`flow_take_given_back`). If the prompt never reaches
-  that agent, a later attempt can carry the flow's note and check output without the earlier reason. Check a refusal, expiry and a
-  restart before delivery. Keep the reason for the next attempt only while the same run still holds the card.
+- **A refusal of a run's first give can lose the release reason** (t-18271). When the run returns to holding no card, it drops the card's receipt and the reason with it.
 - **The walk's row `phone.tap.column` guesses a wide phone** (agent-38, WebKit, 2026-12-29). It turns the phone to 844 × 390 and folds out a
   board column (`[data-lane-unfold]`). At 640 × 320 the board shows tabs instead (up to 699 px), so the row times out there; the tab itself
   answers a tap. Only a walk at a size of one's own meets it: pick the column by its tab when there is no fold.

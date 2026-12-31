@@ -1404,6 +1404,29 @@ impl Hub {
             moved_from = Some((holder, task.to_owned()));
         }
         settings.extend(draft);
+        // Only an action on this card confirms delivery. A queued prompt may still come back untyped.
+        if matches!(tool, "task_release" | "task_complete" | "handoff")
+            && matches!(
+                a.verdict,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            )
+        {
+            if let Some(task) = serde_json::from_str::<serde_json::Value>(args)
+                .ok()
+                .as_ref()
+                .and_then(|v| v["task_id"].as_str())
+                .filter(|id| {
+                    events
+                        .iter()
+                        .any(|e| matches!(e, Body::TaskChanged(c) if c.task_id == *id))
+                })
+            {
+                self.boards.forget_delivery_reason(project, task);
+            }
+        }
         // t-15676: what the give's prompt says of a review: the task the card reviews, for a review a flow made, and the refused
         // review's task and its reviewer's reason, for work sent back.
         let (mut flow_reviews, mut refused_review, mut given_back) = (None, None, None);
@@ -1473,6 +1496,7 @@ impl Hub {
                     bound,
                     claim_revision,
                     closed_review,
+                    &mut given_back,
                     now_ms,
                 ));
             }

@@ -110,19 +110,33 @@ pub(crate) struct HubRuns {
     pub(crate) by: String,
 }
 
-/// ADR-0169 I: the claim made by a give, and how to stand there again. No prompt or note content.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// ADR-0169 I: the claim made by a give, and how to stand there again. The card's release reason stays separate from the signed flow.
+/// The reason can contain an agent's own words. Never log it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Delivery {
     pub(crate) claim: u64,
     pub(crate) step: usize,
     pub(crate) text: bool,
     pub(crate) tail: bool,
     pub(crate) again: u8,
+    /// Only a return of this exact claim before delivery opens the reason to a retry.
+    pub(crate) reason: Option<String>,
+    pub(crate) retry: bool,
 }
 
 impl Delivery {
     fn read(value: &Value) -> Option<Self> {
+        let reason = value["reason"]
+            .as_str()
+            .map(|s| {
+                let end = s.floor_char_boundary(agora_mesh::mcp::TASK_RELEASE_REASON_BYTES);
+                &s[..end]
+            })
+            .filter(|s| !s.is_empty() && agora_core::text::visible(s) == *s)
+            .map(str::to_owned);
         Some(Self {
+            retry: reason.is_some() && value["retry"] == true,
+            reason,
             claim: value["claim"].as_u64()?,
             step: value["step"].as_u64()?.try_into().ok()?,
             text: value["text"].as_bool()?,
@@ -227,6 +241,10 @@ fn run_json(sha256: [u8; 32], flow: Option<&HubRuns>) -> Value {
             stored["deliveries"][task] = json!({
                 "claim": d.claim, "step": d.step, "text": d.text, "tail": d.tail, "again": d.again
             });
+            if let Some(reason) = &d.reason {
+                stored["deliveries"][task]["reason"] = json!(reason);
+                stored["deliveries"][task]["retry"] = json!(d.retry);
+            }
         }
         stored["by"] = json!(f.by);
     }
@@ -829,6 +847,19 @@ impl super::Boards {
         self.step_with_delivery(project, before, after, |_| {})
     }
 
+    /// A report, handoff or ordinary release confirms that the holder acted on the card.
+    pub(crate) fn forget_delivery_reason(&self, project: &str, task: &str) {
+        let mut flows = self.flows.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(runs) = flows.get_mut(project) {
+            for run in runs.values_mut() {
+                if let Some(d) = run.deliveries.get_mut(task) {
+                    d.reason = None;
+                    d.retry = false;
+                }
+            }
+        }
+    }
+
     /// The delivery record and the step succeed or fail together under the same lock.
     pub(crate) fn step_with_delivery(
         &self,
@@ -1382,6 +1413,39 @@ mod tests {
             "t-102": {"claim": 9, "step": 1, "text": false, "tail": false, "again": 1}
         });
         assert_eq!(read(&with_receipts).rows(), read(&two).rows());
+        // An older hub still reads a receipt with the optional retry reason beside its original fields.
+        let receipt = |t: &Value| {
+            let board = json!({ "team": t });
+            super::flow_of(&board, &team_of(&board).unwrap())
+                .unwrap()
+                .deliveries
+        };
+        let old = receipt(&with_receipts);
+        let mut newer = with_receipts.clone();
+        let card = &mut newer["flow"]["deliveries"]["t-1"];
+        card["reason"] = json!("Needs input");
+        card["retry"] = json!(true);
+        let new = receipt(&newer);
+        assert_eq!(old["t-1"].claim, new["t-1"].claim);
+        assert_eq!(old["t-1"].again, new["t-1"].again);
+        assert_eq!(old["t-102"], new["t-102"]);
+        assert_eq!(read(&newer).rows(), read(&two).rows());
+        assert_eq!(old["t-1"].reason, None);
+        assert!(!old["t-1"].retry);
+        assert_eq!(new["t-1"].reason.as_deref(), Some("Needs input"));
+        assert!(new["t-1"].retry);
+        let mut both = super::flow_of(&json!({"team":newer}), &with_flow).unwrap();
+        assert_eq!(
+            super::flow_json(&with_flow, Some(&both)).unwrap()["deliveries"],
+            newer["flow"]["deliveries"]
+        );
+        both.runs.stop_task("t-1").unwrap();
+        both.retain_held();
+        assert!(!both.deliveries.contains_key("t-1"));
+        assert_eq!(both.deliveries["t-102"], new["t-102"]);
+        let prefix = "a".repeat(511);
+        newer["flow"]["deliveries"]["t-1"]["reason"] = json!(format!("{prefix}日"));
+        assert_eq!(receipt(&newer)["t-1"].reason.as_ref(), Some(&prefix));
         for others in [
             json!("t-2"),
             json!([{ "card": { "task": "t-0" } }]),

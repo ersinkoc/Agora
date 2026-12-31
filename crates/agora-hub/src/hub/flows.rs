@@ -3889,11 +3889,11 @@ impl Hub {
         let read = self.flow_read(project, &kept)?;
         flow.run.run.as_ref().filter(|r| r.paused.is_none())?;
         if why == NotDelivered {
-            let mut d = *self
+            let mut d = self
                 .boards
                 .runs_by(project, &kept.sha256)?
                 .deliveries
-                .get(task)?;
+                .remove(task)?;
             let run = flow.run.run.as_mut()?;
             let review = run.given_to == agora_core::flow_run::Holder::Review;
             // The owner's decision or the deadline may precede the next pass of the runner.
@@ -3923,6 +3923,7 @@ impl Hub {
                 return None;
             }
             d.again += 1;
+            d.retry = d.reason.is_some();
             return self
                 .boards
                 .step_with_delivery(project, &before, &flow.run, |f| {
@@ -3953,7 +3954,11 @@ impl Hub {
             flow.run.refused_why = Some(CheckRefusal::NotAllowed);
         }
         self.boards
-            .step_flow(project, &before, &flow.run)
+            .step_with_delivery(project, &before, &flow.run, |f| {
+                if let Some(d) = f.deliveries.get_mut(task).filter(|d| d.claim == revision) {
+                    d.retry = d.reason.is_some();
+                }
+            })
             .then_some((kept.sha256, paused))
     }
 
@@ -4208,6 +4213,7 @@ impl Hub {
         bound: &crate::dispatch_ref::FlowBound,
         claim_revision: Option<u64>,
         closed: Option<&str>,
+        given_back: &mut Option<String>,
         now_ms: u64,
     ) -> Vec<Body> {
         let Some((kept, flow)) = self.boards.flow_stands(project, &bound.before) else {
@@ -4232,13 +4238,21 @@ impl Hub {
                     agora_core::flow_run::Holder::Review => &run.review_task,
                 };
                 if let Some(task) = task {
-                    let again = f.deliveries.get(task).map_or(0, |d| d.again);
+                    let prior = f.deliveries.remove(task);
+                    let again = prior.as_ref().map_or(0, |d| d.again);
+                    if given_back.is_none() {
+                        *given_back = prior
+                            .filter(|d| d.retry && d.step == state.step)
+                            .and_then(|d| d.reason);
+                    }
                     f.deliveries.insert(
                         task.clone(),
                         crate::board::teams::Delivery {
                             claim,
                             step: state.step,
                             again,
+                            reason: given_back.clone(),
+                            retry: false,
                             text: bound.note.as_ref().is_some_and(|n| n.text.is_some()),
                             tail: bound.note.as_ref().is_some_and(|n| n.tail.is_some()),
                         },
