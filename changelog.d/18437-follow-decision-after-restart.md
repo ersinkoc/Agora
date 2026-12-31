@@ -1,1 +1,2 @@
-- Fix: a person's Accept or Return given while a flow check ran is followed after a restart instead of pausing the run as check lost.
+- After a restart, a flow follows your **Accept** or **Return to Backlog** decision made while a check was running,
+  instead of pausing because the check result was lost.

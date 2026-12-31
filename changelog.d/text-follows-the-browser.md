@@ -1,2 +1,3 @@
-- With a larger text size set in the browser, every text in the window grows. Before, about half of it kept its size: an agent's answers,
-  names in the lists, tabs and most of Usage. On a small phone, Agents and Usage make room for it.
+- Text in conversations, lists, tabs and Usage now follows the browser's text size, instead of staying at its old size.
+  Agents and Usage make room for larger text on small phones. Terminal text keeps the size you chose in Terminal
+  settings.

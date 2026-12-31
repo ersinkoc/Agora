@@ -1,1 +1,2 @@
-- A task you give to an agent no longer stays in Doing with that agent when the give failed because its claim got no answer: the agent's machine gives the claim back once it can reach the hub again.
+- If giving a task to an agent fails because no delivery confirmation comes back, the agent's machine now releases that
+  failed assignment when it can reach the hub again, instead of leaving it in Doing.

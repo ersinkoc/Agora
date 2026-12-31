@@ -1,1 +1,2 @@
-- With larger text or a narrow list, Start again on a stopped agent shows its whole words on a desktop too.
+- The **Start again** button on a stopped agent stays fully readable with larger text or a narrow list, including on
+  desktop.

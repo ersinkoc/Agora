@@ -1,2 +1,2 @@
-- `agora update` checks the very copy that takes the old program's place, right before it does. If the check fails, the program you have stays
-  as it is.
+- `agora update` now verifies the actual replacement file immediately before installing it. If verification fails, the
+  current program is kept.

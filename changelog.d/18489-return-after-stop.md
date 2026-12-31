@@ -1,1 +1,2 @@
-- On a machine's own board, a person's Return of work that failed its check is followed as a Return, also when the machine stopped at the moment the check's result was being saved.
+- On a machine's own board, a flow now follows your **Return to Backlog** decision even if the machine stopped while
+  saving the failed check result.
