@@ -9066,6 +9066,47 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert_eq!(review.reviewer_id, "flow:checked");
     }
 
+    /// t-18307: in Review this board counts a reported card as current whatever number the run names, also none (t-17882). A card
+    /// handed to an agent outside the slot and reported there before the flow looks left the run (`elsewhere`): no check judges that
+    /// report, nothing takes it back, and nothing gives it to the run's agent. The card stays in Review for the person.
+    #[test]
+    fn a_card_reported_outside_the_slot_is_neither_checked_nor_given_again() {
+        let (n, gives, ..) = checking("flow-reported-elsewhere", "exit 1");
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+        // `a` is the leader, not of the slot `developer`.
+        n.mesh
+            .board_change_for_test(P, |m| {
+                let now = crate::grants::now_ms();
+                m.handoff(&AgentId::new("b"), "a", Some(&task), "yours", &[], now)
+                    .map_err(|_| invalid("task"))?;
+                m.task_complete(&AgentId::new("a"), &task, "done")
+                    .map_err(|_| invalid("task"))
+            })
+            .unwrap();
+        let flow = drive_until(&n, &mut cache, |f| {
+            f["run"].is_null()
+                || f["run"]["paused"].is_string()
+                || gives.prompts.lock().unwrap().len() > 1
+        });
+        assert!(flow["run"].is_null(), "the run let the card go: {flow}");
+        assert_eq!(gives.prompts.lock().unwrap().len(), 1, "{flow}");
+        let card = task_of(&n, &task);
+        assert_eq!(
+            card.status,
+            agora_mesh::broker::TaskStatus::Review,
+            "{flow}"
+        );
+        assert_eq!(holder(&n, &task), None);
+        assert!(
+            card.review
+                .as_ref()
+                .is_none_or(|r| r.metadata.reviewer_id != "flow:checked"),
+            "no check judged it: {flow}"
+        );
+    }
+
     // docs/specs/flows.md: a refused check pauses its run. A failed board write
     // must not lose the answer and leave the run waiting for a second one.
     #[test]
