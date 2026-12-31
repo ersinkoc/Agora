@@ -86,7 +86,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `NodeTrustedDevices` carries ids only, so the window sees the device as trusted. That one needs a schema change.
 - **A shared flow that was stopped, or reached its end date, while an agent works on a card pauses at that card's check when it is started
   again** (t-15822, **decision**, 2026-12-27). The hub keeps the run, but the machine drops the record of whom it gave the card to, and refuses the
-  check. Keeping the record aside changes ADR-0169 Amendment A decision 2, so it waits for the maintainer's word.
+  check. Only cards reported before the new start, checks after the review and pinned flows (Amendment K covers
+  the rest). ADR-0169 Amendment L (Proposed) keeps the record aside; it waits for the maintainer's word.
 - **A check after the review waits for the owner when fresh pins name another developer while the review is out** (t-15835, from reading,
   2026-12-27). The run goes on, but the machine gave the card to the old developer, whom the new pins do not name, so it refuses the check
   at each start. The way out: Stop for this task, then To do.

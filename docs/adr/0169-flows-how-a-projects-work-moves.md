@@ -1139,3 +1139,100 @@ Decision 2's last sentence, "that record is the holder of decision 4", would add
 
 **Question for the maintainer.** May an agent's own report of a card, on its own machine, stand for the flow's give when a check asks who has
 the card (recommended)?
+
+## Amendment L (Proposed): a flow stopped or ended and started again goes on with the cards in hand
+
+Status: Proposed 2026-12-31 by aero/agent-5 for the project leader (t-15822; the idea is white/agent-169's). White/agent-169 read the points
+about the code. Nothing of it is built.
+
+### Today
+
+The owner stops a shared flow, or its end date passes, while agents have its cards. The hub keeps each card's run where it stood, and
+starting the same flow again goes on with it (t-6003 Q4). The machine drops, with the flow, its record of whom it gave each card to
+(decision 2 of Amendment A). So after the new start it refuses the check of such a card (`checkout`), the run pauses, and every further
+start ends the same. The person accepts or returns each card by hand, or uses Stop for this task and moves it to To do. A flow signed for a
+day meets this every day with whatever is in hand.
+
+It does not hit every card. One that its agent reports after the new start has its check, by that report (Amendment K). It hits a card
+reported before the new start, a check that comes after the review, and every card of a pinned flow (ADR-0185). A machine's own board is not
+hit: it asks its own board who has the card. Nor is a flow started again while it is still in force (t-15822, built).
+
+### Decisions
+
+1. **The machine keeps the records aside.** When a kept flow ends by the hub's word (a Stop, or the end date), its give records, and the
+   notes of an agent's own report (Amendment K) that end with it, move to a list of their own in the same file, each with the flow's hash.
+   The list is on disk, so it outlives a restart of the machine's program. While a record is there it counts for nothing: no check runs by
+   it, no agent counts as at work by it.
+2. **Only the owner's new signature brings them back.** When the machine takes a newer statement of the very same flow (the same hash), they
+   return, marked as after a start without a Stop today: each counts only while the new statement and the team bind that agent, by its first
+   run, on this machine, and for a pinned flow only as the new pins allow. The old statement sent again is refused, as today.
+3. **What ends a record that is aside.** Whichever comes first:
+   - the machine takes a newer statement of another flow of the project: the hub forgets the stopped flow's cards at that moment too. A
+     newer team statement alone ends nothing;
+   - the card leaves the agent: it gave the card back, the owner took it back, it was handed on (as for a record in force, t-17708);
+   - there is no room: aside and in force together a project keeps at most 256 give records and 64 notes, those aside go first, the oldest
+     first.
+
+   No clock ends it. After a weekend the same start must do the same as after a minute.
+4. **What the Stop takes back stays taken back.** A check that runs ends without an answer. A prompt that was not typed is withdrawn and its
+   card given back, and its record goes, also from the list aside. Neither comes back with the new start.
+5. **A flow that checks a card given back** (its `given_back` way leads to a check) keeps the record at a give-back today, since the check
+   is for that very agent. The machine notes that fact with the record when it puts it aside, from the statement it kept and had checked,
+   never from a word that comes after the Stop.
+6. **No schema, no capability, nothing new for the hub.**
+
+### Why a stopped flow still gives nothing
+
+A give, a check and a prompt are each judged against the owner's statement the machine keeps. That statement goes at the Stop, as today, and
+its hash is noted as ended. What stays aside is a card's name, an agent's name and its first run. It says who had the card, not that
+anything may run.
+
+### What a person sees
+
+| The owner | Today | With this |
+|---|---|---|
+| stops the flow | nothing new is given; agents finish what they have | the same |
+| starts the same flow again | each card reported before the start, or at a check after its review, pauses; moved by hand | the card goes on where it stood |
+| takes a card back meanwhile | the card leaves the flow | the same; no check runs for the agent that had it |
+| hands it on meanwhile | the run follows an agent of the same slot; its check needs that agent's own report after the start | the same: reported before the start it still pauses |
+| changes the flow, then starts it | another flow: the cards in hand stay with their agents | the same |
+| never starts it again | nothing | nothing; at most 256 short lines stay in the machine's file |
+
+### Older versions
+
+An older hub needs nothing: it already keeps the run and asks for the check. An older machine drops the records and pauses such a card, as
+today. A machine put back to an older version does not know the list: it reads the file without it and writes it without it. The two do not
+harm each other, and nobody has to update first.
+
+### Security
+
+The hub gains no statement, no agent and no command. A hub that lies can have a check run that the owner signed again, in the folder of an
+agent this machine itself gave that card under that very flow, and that the new statement still binds. It can do so today with a flow
+started again without a Stop. A record the hub no longer knows a card for (an older store put back) is harmless: no check is asked for it,
+and it goes by decision 3. One gap stays as it is today: when the word that the owner took a card back does not reach the machine, the
+record stays until the next cause of decision 3. T143 changes "dropped with it" to say this.
+
+### The Accepted text it changes
+
+Amendment A decision 2, "as long as the flow is kept", becomes: "as long as the flow is kept; when it is stopped or ends, the record is kept
+aside, counts for nothing, and returns only with a newer statement of the same flow (Amendment L)". Amendment K decision 6, "They end with
+the last such flow", gets the same addition. `docs/specs/flows.md`, "A Stop or the end date drops it", follows with the code.
+
+### Tests, red first
+
+- Two machines, one hub: reported, stopped, started again: one check, and the card goes all the way. The same past the end date, for a check
+  after the review, for a pinned flow, and with the node started again while the flow stands still.
+- While it stands still: a check, a give and the old statement sent again are refused.
+- Refused after the new start: an agent no longer bound, another first run, a card taken back or handed on meanwhile, another flow started
+  in between, a give whose prompt was never typed.
+- The last release's program reads and writes the file; back on the new one, the kept flows are as they were.
+
+### Not chosen
+
+- **Leave it.** It fails closed and loses nothing, but the person moves every such card by hand, each time.
+- **Let the hub's word name the holder after a start.** Decision 4 of Amendment A excludes it.
+- **Keep the flow's statement too, marked as stopped.** Then one forgotten look at the mark lets a stopped flow give.
+- **The hub gives the card again at the start.** The agent would get the prompt of work it has already done.
+
+**Question for the maintainer.** May the machine keep aside whom it gave a card to when a flow is stopped or ends, so that starting the same
+flow again goes on with its cards (recommended)?
