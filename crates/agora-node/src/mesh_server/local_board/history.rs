@@ -272,6 +272,42 @@ impl LocalBoards {
         undo
     }
 
+    /// t-18156: a queued give was dropped. Use the committed card view at this claim, without
+    /// stepping the run, spending its budget or naming a replacement flow.
+    pub(in crate::mesh_server) fn record_dropped_give(
+        &mut self,
+        task: &str,
+        flow: &[u8; 32],
+        now_ms: u64,
+    ) -> Option<Undo> {
+        let run = self.flow_runs.get(task)?;
+        if run.flow_sha256.as_slice() != flow {
+            return None;
+        }
+        // The run can already be at wait. The latest give at this claim names the actual step.
+        let given = self
+            .history
+            .get(task)?
+            .iter()
+            .rev()
+            .find(|line| assignees::given(line))?;
+        if given.flow != run.name {
+            return None;
+        }
+        let name = run.name.clone();
+        let taken = Taken {
+            task: task.to_owned(),
+            step_id: given.text.split_once(" · ")?.0.to_owned(),
+            why: agora_mesh::flow_word::StepWord::NotDelivered,
+            went_back: run.loop_count,
+        };
+        Some(self.record_steps(&StepsTaken {
+            flow: &name,
+            taken: &[taken],
+            now_ms,
+        }))
+    }
+
     /// t-17734: adds to the history of `task` that it is open again because the node started again before `agent` was told of it, before the
     /// commit that opens it. Returns what to put back ([`Self::undo_history`]) if that commit fails or changes nothing.
     pub(in crate::mesh_server) fn record_not_delivered(

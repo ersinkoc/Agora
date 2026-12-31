@@ -2564,12 +2564,13 @@ pub(crate) fn keep_untold_gone(batch: &Mutex<UntoldGone>, item: UntoldNotice) {
     }
 }
 
-/// A give-back this node's own board could not write: the agent, its task, the claim it undoes, and why.
+/// A give-back this node's own board could not write, including the flow whose queued prompt was dropped, if any.
 type Unreleased = (
     AgentId,
     String,
     crate::task_dispatch::DispatchAnchor,
     agora_protocol::v1::DispatchFailureReason,
+    Option<[u8; 32]>,
 );
 
 pub struct MeshServer {

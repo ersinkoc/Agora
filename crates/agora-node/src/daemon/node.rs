@@ -2263,12 +2263,22 @@ impl Node {
                                 SupervisorEvent::Exited { agent, status }
                                     if status.success() && !crate::stop_or_shutdown() =>
                                 {
-                                    mesh.leave_ended(agent, "finished", &ledger_tick);
+                                    mesh.leave_ended_with_events(
+                                        agent,
+                                        "finished",
+                                        &ledger_tick,
+                                        &events,
+                                    );
                                 }
                                 SupervisorEvent::GaveUp { agent, .. }
                                     if !crate::stop_or_shutdown() =>
                                 {
-                                    mesh.leave_ended(agent, "crashed", &ledger_tick);
+                                    mesh.leave_ended_with_events(
+                                        agent,
+                                        "crashed",
+                                        &ledger_tick,
+                                        &events,
+                                    );
                                 }
                                 _ => {}
                             }

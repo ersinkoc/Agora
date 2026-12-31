@@ -602,9 +602,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Who may wake an idle agent is set only in a file** (2026-12-25). `mesh.wake_terminal = off | leader | any` is a line of the node policy,
   read when the node starts; the window neither shows it nor offers to change it, so a person whose agents stay asleep cannot see why.
   Showing it needs a field in the node's snapshot, and changing it from the window is a policy change the node must check itself (ADR-0020).
-- **On a machine's own board, a queued flow task dropped when its agent stops leaves no `NotDelivered` history line** (t-17752,
-  2026-12-30). `dispatch_release_for` writes that history line only for `NotDelivered` (restart-lost prompts, t-17734), so a stopped
-  agent's queued task on a local board still goes the way of an ordinary give-back.
+- **A failed give-back can lose its history across a node restart** (t-18156, 2026-12-31). If the local board cannot write the
+  release of a queued flow task when its agent stops, an in-memory retry knows the flow. If the node exits before it can retry,
+  the saved refusal lacks that context. The card can reopen without the flow's `not_delivered` line. If an agent exits after the owner
+  stops the whole flow but before the node withdraws the queued task, the history can show both the stop and the missed delivery.
 - **A phone's machine card clips the memory bar and the healthy count** (t-17965, 2026-12-31). At 320 px with 200% text in Turkish, the right edge cuts off part of the memory bar and 'Sorunsuz 1' in both themes, before and after the warning wraps.
 - **The threat model lacks a row its Turkish page cannot have yet** (2026-12-30). The website's build holds both pages to the same rows and
   code words, and `website/` is changed only with the maintainer's word. So T174 (the pictures kept on the agent's machine) stands in

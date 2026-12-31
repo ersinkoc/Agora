@@ -1,0 +1,1 @@
+- On a machine's own board, a task's history now says when the agent stopped before it received the task that a flow had queued for it.

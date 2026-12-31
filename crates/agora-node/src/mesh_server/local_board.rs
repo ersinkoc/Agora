@@ -107,6 +107,8 @@ pub(super) struct LocalBoards {
     projects: BTreeSet<String>,
     revision: u64,
     failed: bool,
+    #[cfg(test)]
+    pub(super) fail_next_write: bool,
     committed: Option<ring::digest::Digest>,
     committed_rows: BTreeMap<String, Row>,
     row_sizes: BTreeMap<String, usize>,
@@ -763,6 +765,8 @@ impl LocalBoards {
             projects,
             revision: 0,
             failed: false,
+            #[cfg(test)]
+            fail_next_write: false,
             committed: None,
             committed_rows: BTreeMap::new(),
             row_sizes: BTreeMap::new(),
@@ -1208,6 +1212,56 @@ impl LocalBoards {
         aside.extend(damaged.into_iter().map(|(row, reason)| (row.id, reason)));
         aside.sort();
         Ok((kept, aside))
+    }
+
+    /// t-18156: the general release at departure can open the cards before the queue events
+    /// are handled. Record only the claims it actually opens, with that same board write.
+    pub(super) fn release_ending(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        agent: &AgentId,
+        dropped: &BTreeMap<String, (crate::task_dispatch::DispatchAnchor, [u8; 32])>,
+    ) -> Result<(), agora_protocol::Error> {
+        self.mutate_and_commit(
+            mesh,
+            project,
+            None,
+            |m| {
+                m.release_agent_claims(agent);
+                Ok(())
+            },
+            |board, candidate| {
+                let mut undo = Vec::new();
+                for (task, (anchor, flow)) in dropped {
+                    if anchor.project == project
+                        && board.assignment_is_current(task, anchor.revision)
+                        && board
+                            .committed_rows
+                            .get(task)
+                            .and_then(|r| r.owner.as_deref())
+                            == Some(agent.as_str())
+                        && candidate
+                            .board_task(project, task)
+                            .is_ok_and(|t| t.status == TaskStatus::Open)
+                    {
+                        undo.extend(board.record_dropped_give(task, flow, crate::grants::now_ms()));
+                    }
+                }
+                let mut result = board.commit_project(project, candidate, None);
+                // After leave the in-memory claim is gone. Retry a transient refusal here while
+                // this candidate and the exact claim still stand, never a frozen board.
+                if result.is_err() && !undo.is_empty() && !board.failed {
+                    result = board.commit_project(project, candidate, None);
+                }
+                if result.is_err() {
+                    for lines in undo {
+                        board.undo_history(lines);
+                    }
+                }
+                result
+            },
+        )
     }
 
     pub(super) fn mutate<T>(
@@ -2121,6 +2175,10 @@ impl LocalBoards {
     fn commit_rows(&mut self, next: u64, mut rows: Vec<Row>) -> io::Result<()> {
         if self.failed {
             return Err(io::Error::other("local board is frozen"));
+        }
+        #[cfg(test)]
+        if std::mem::take(&mut self.fail_next_write) {
+            return Err(NotSaved::of(io::Error::other("first board write refused")));
         }
         self.requests.settle().map_err(NotSaved::of)?;
         let revision = self.revision.checked_add(1).ok_or_else(invalid)?;

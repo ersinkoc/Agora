@@ -38,7 +38,7 @@ pub(super) fn valid_agent(agent: &str) -> bool {
         && !agent.chars().any(char::is_control)
 }
 
-fn given(line: &Line) -> bool {
+pub(super) fn given(line: &Line) -> bool {
     !line.reopened
         && line.text.split(" · ").nth(1) == Some(agora_mesh::flow_word::StepWord::Given.as_str())
 }

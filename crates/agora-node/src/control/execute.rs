@@ -3210,7 +3210,7 @@ pub(super) fn stopped_on_request(ctx: &ControlContext, id: &AgentId, events: &[S
             if mesh.is_dormant(id) {
                 mesh.forget_dormant(id);
             }
-            mesh.unregister_because(id, "stopped");
+            mesh.unregister_stopped(id, events);
         }
     }
     if let Some(s) = &ctx.spawn {
@@ -3252,9 +3252,7 @@ pub(super) fn stopped_on_request(ctx: &ControlContext, id: &AgentId, events: &[S
             // ADR-0095, t-17752: a dispatch prompt that waited in the stopped agent's queue never reached it; give the task back as Refused
             // so a shared flow asks another agent of the slot instead of parking the card as Blocked.
             if let Some(mesh) = &ctx.mesh {
-                for g in mesh.dispatches().dropped(agent, tags) {
-                    mesh.give_back_with_reason(&g, v1::DispatchFailureReason::Refused);
-                }
+                mesh.give_back_dropped(agent, tags);
             }
         }
     }

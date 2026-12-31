@@ -868,7 +868,7 @@ impl MeshServer {
                 .unwrap_or_else(|e| e.into_inner()),
         );
         for failed in &pending {
-            self.give_back_again(&failed.given, failed.reason, failed.lost);
+            self.give_back_again(&failed.given, failed.reason, failed.lost, None);
         }
     }
 
@@ -3435,7 +3435,30 @@ impl MeshServer {
         given: &crate::task_dispatch::Given,
         reason: agora_protocol::v1::DispatchFailureReason,
     ) {
-        self.give_back_again(given, reason, None);
+        self.give_back_again(given, reason, None, None);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fail_next_board_write(&self) {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(board) = boards.as_mut() else {
+            panic!("test needs a local board");
+        };
+        board.fail_next_write = true;
+    }
+
+    /// The agent stopped with these prompts still in its queue. A shared flow can try another
+    /// agent (t-17752). On this node's own board the give's history says it never arrived.
+    pub(crate) fn give_back_dropped(&self, agent: &AgentId, tags: &[u64]) {
+        for g in self.dispatches().dropped(agent, tags) {
+            let flow = g.leader.as_ref().and_then(|tag| tag.flow);
+            self.give_back_again(
+                &g,
+                agora_protocol::v1::DispatchFailureReason::Refused,
+                None,
+                flow,
+            );
+        }
     }
 
     /// [`Self::give_back_with_reason`]; `lost`: the hub answered before that it does not find the card or its agent.
@@ -3444,6 +3467,7 @@ impl MeshServer {
         given: &crate::task_dispatch::Given,
         reason: agora_protocol::v1::DispatchFailureReason,
         lost: Option<NotFound>,
+        dropped_flow: Option<[u8; 32]>,
     ) {
         crate::log_line!(
             "task {}: given back from {}, claim {} ({reason:?})",
@@ -3456,7 +3480,13 @@ impl MeshServer {
             .forget(&given.agent, &given.task_id);
         self.dispatches().task_over(&given.agent, &given.task_id);
         if !given.shared {
-            self.dispatch_release_for(&given.agent, &given.task_id, given.anchor.as_ref(), reason);
+            self.dispatch_release_for(
+                &given.agent,
+                &given.task_id,
+                given.anchor.as_ref(),
+                reason,
+                dropped_flow,
+            );
             return;
         }
         let Some(claim) = &given.anchor else { return };
@@ -3581,6 +3611,7 @@ impl MeshServer {
                 &given.task_id,
                 given.anchor.as_ref(),
                 reason,
+                None,
             ) {
                 self.tell_leader_untyped(&given);
             }
@@ -4469,7 +4500,7 @@ impl MeshServer {
     /// ADR-0095: give back a task claimed on the node's own broker whose prompt was not sent (open again if `agent` still holds it).
     pub fn dispatch_release(&self, agent: &AgentId, task_id: &str) -> bool {
         let reason = agora_protocol::v1::DispatchFailureReason::Unspecified;
-        self.dispatch_release_for(agent, task_id, None, reason)
+        self.dispatch_release_for(agent, task_id, None, reason, None)
     }
 
     /// t-15677: tries again the give-backs the board could not take (its disk full, its file held). One whose card was claimed anew,
@@ -4477,8 +4508,8 @@ impl MeshServer {
     /// one, or its answer may never have come, on a link that stays up for days.
     pub(crate) fn retry_releases(&self) {
         let left = std::mem::take(&mut *self.unreleased.lock().unwrap_or_else(|e| e.into_inner()));
-        for (agent, task, anchor, reason) in left {
-            self.dispatch_release_for(&agent, &task, Some(&anchor), reason);
+        for (agent, task, anchor, reason, flow) in left {
+            self.dispatch_release_for(&agent, &task, Some(&anchor), reason, flow);
         }
         self.retry_shared_releases();
     }
@@ -4491,6 +4522,7 @@ impl MeshServer {
         task_id: &str,
         anchor: Option<&crate::task_dispatch::DispatchAnchor>,
         reason: agora_protocol::v1::DispatchFailureReason,
+        dropped_flow: Option<[u8; 32]>,
     ) -> bool {
         // t-15701: what the node's next start knows of this claim.
         let given = crate::task_dispatch::Given {
@@ -4524,8 +4556,12 @@ impl MeshServer {
                     task: task_id.to_owned(),
                     previous: anchor.previous.clone(),
                 });
-                let said = (reason == agora_protocol::v1::DispatchFailureReason::NotDelivered)
-                    .then(|| boards.record_not_delivered(task_id, agent.as_str(), now_ms()));
+                let said = if reason == agora_protocol::v1::DispatchFailureReason::NotDelivered {
+                    Some(boards.record_not_delivered(task_id, agent.as_str(), now_ms()))
+                } else {
+                    dropped_flow
+                        .and_then(|flow| boards.record_dropped_give(task_id, &flow, now_ms()))
+                };
                 let released =
                     boards.mutate_with_anchor(&self.mesh, &project, edit.as_ref(), |m| {
                         Ok(m.task_release(agent, task_id))
@@ -4546,7 +4582,13 @@ impl MeshServer {
                         );
                         // t-15677: its prompt is gone, so a card left claimed would wait for good: tried again, at its very claim only.
                         if let Some(anchor) = anchor {
-                            let row = (agent.clone(), task_id.to_owned(), anchor.clone(), reason);
+                            let row = (
+                                agent.clone(),
+                                task_id.to_owned(),
+                                anchor.clone(),
+                                reason,
+                                dropped_flow,
+                            );
                             let mut left =
                                 self.unreleased.lock().unwrap_or_else(|e| e.into_inner());
                             if !left.contains(&row) {
@@ -4882,14 +4924,26 @@ impl MeshServer {
     /// [`Self::unregister`] saying why, for the `presence` notice the other agents of its project get: a fixed word (`finished`,
     /// `stopped`, `crashed`, `left`).
     pub fn unregister_because(&self, agent: &AgentId, reason: &'static str) {
-        self.leave_as(agent, reason, None);
+        self.leave_as(agent, reason, None, &[]);
+    }
+
+    pub(crate) fn unregister_stopped(
+        &self,
+        agent: &AgentId,
+        events: &[crate::supervisor::SupervisorEvent],
+    ) {
+        self.leave_as(agent, "stopped", None, events);
     }
 
     /// t-6322 (ADR-0167 Amendment B): [`Self::unregister_because`] for a run that ended by itself and may be resumed for mail: its
     /// inbox and read mark are kept until `until_ms` (`agora_mesh::broker::Mesh::leave_dormant`), and its durable copy is that of
     /// `run`, the run that ended, so it is still there after a restart of the node ([`Self::restore_dormant`]).
     pub fn go_dormant(&self, agent: &AgentId, reason: &'static str, run: [u8; 16], until_ms: u64) {
-        self.leave_as(agent, reason, Some(until_ms));
+        self.leave_as(agent, reason, Some(until_ms), &[]);
+        self.keep_dormant_run(agent, run);
+    }
+
+    fn keep_dormant_run(&self, agent: &AgentId, run: [u8; 16]) {
         let dormant = self
             .mesh
             .lock()
@@ -4961,17 +5015,28 @@ impl MeshServer {
         mesh.restore_handoff_inbox(agent, messages.into_iter());
     }
 
+    /// A departure without a batch of supervisor events.
+    pub fn leave_ended(
+        &self,
+        agent: &AgentId,
+        reason: &'static str,
+        ledger: &crate::ledger::Ledger,
+    ) {
+        self.leave_ended_with_events(agent, reason, ledger, &[]);
+    }
+
     /// t-6322 (ADR-0167 Amendment B): `agent`'s run ended (`reason`, the presence word): it goes dormant when the machine's
     /// `mesh.wake_resume` is not off, the ledger says the run ended by itself and which run it was, and the owner did not decline
     /// standby for that run; otherwise it leaves the mesh as before. The ledger has learned the end already (the exit's event is
     /// written before the supervision loop gets here). t-11462 (Amendment C point 2): a run that ended within [`PERSON_CLOSE_MS`] of
     /// the person's last input to it (a typed `exit`, `/exit` or Ctrl-D) is the person's close: the ledger keeps it as asked for,
     /// whatever the line, so it is never resumed for mail, not even after the node starts again with the line turned on.
-    pub fn leave_ended(
+    pub(crate) fn leave_ended_with_events(
         &self,
         agent: &AgentId,
         reason: &'static str,
         ledger: &crate::ledger::Ledger,
+        events: &[crate::supervisor::SupervisorEvent],
     ) {
         let now = now_ms();
         if self.leave_paused(agent, reason, ledger) {
@@ -5002,9 +5067,14 @@ impl MeshServer {
         if ended_by_itself.is_some() && keep.is_none() {
             ledger.end_by_request(agent.as_str(), now);
         }
-        match keep {
-            Some(run) => self.go_dormant(agent, reason, run, now.saturating_add(DORMANT_KEEP_MS)),
-            None => self.unregister_because(agent, reason),
+        self.leave_as(
+            agent,
+            reason,
+            keep.map(|_| now.saturating_add(DORMANT_KEEP_MS)),
+            events,
+        );
+        if let Some(run) = keep {
+            self.keep_dormant_run(agent, run);
         }
     }
 
@@ -5371,7 +5441,13 @@ impl MeshServer {
         self.hold_ended_run(&agent, run);
     }
 
-    fn leave_as(&self, agent: &AgentId, reason: &'static str, dormant_until: Option<u64>) {
+    fn leave_as(
+        &self,
+        agent: &AgentId,
+        reason: &'static str,
+        dormant_until: Option<u64>,
+        events: &[crate::supervisor::SupervisorEvent],
+    ) {
         self.take_next.starting_run(agent, None);
         // ADR-0039: closing the endpoint can take a while (its connections are joined); nothing of the agent is renewed meanwhile.
         self.renewals.lock().agent_leaving(agent);
@@ -5411,6 +5487,29 @@ impl MeshServer {
                 crate::agent_socket::forget(&s.path);
             }
         }
+        // t-18156: only look up the local gives the supervisor says were dropped. Leave their
+        // tags alone: chat_event needs them in event order, after the agent's last words.
+        let mut dropped = std::collections::BTreeMap::new();
+        for e in events {
+            if let crate::supervisor::SupervisorEvent::PromptsDropped { agent: who, tags } = e {
+                if who != agent {
+                    continue;
+                }
+                for tag in tags {
+                    if let Some(g) = self
+                        .dispatches()
+                        .queued_as(agent, *tag)
+                        .filter(|g| !g.shared)
+                    {
+                        if let (Some(anchor), Some(flow)) =
+                            (g.anchor, g.leader.and_then(|l| l.flow))
+                        {
+                            dropped.insert(g.task_id, (anchor, flow));
+                        }
+                    }
+                }
+            }
+        }
         {
             let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
             let project = {
@@ -5420,10 +5519,7 @@ impl MeshServer {
                     .filter(|p| mesh.durable_board(p))
             };
             if let (Some(boards), Some(project)) = (boards.as_mut(), project) {
-                if let Err(error) = boards.mutate(&self.mesh, &project, |m| {
-                    m.release_agent_claims(agent);
-                    Ok(())
-                }) {
+                if let Err(error) = boards.release_ending(&self.mesh, &project, agent, &dropped) {
                     crate::log_line!(
                         "local board: could not settle an agent's claims: {}",
                         error.code.as_str()

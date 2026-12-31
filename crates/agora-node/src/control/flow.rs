@@ -3804,7 +3804,15 @@ next = "take"
     #[test]
     fn a_kept_back_give_is_given_back_when_its_agent_is_cancelled_stopped_restarted_or_ends() {
         use crate::supervisor::SupervisorEvent as E;
-        for by in ["cancel", "stop", "end", "restart"] {
+        for by in [
+            "cancel",
+            "stop",
+            "end",
+            "restart",
+            "retry",
+            "stop-retry",
+            "end-retry",
+        ] {
             let w = with_agent(&format!("flow-kept-back-{by}"));
             let (n, ctx) = (&w.n, &w.n.ctx);
             let (_, sent) = super::super::actions::submit_to_adapter_inner(
@@ -3821,7 +3829,7 @@ next = "take"
             let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
             n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
             let tag = n.mesh.dispatches().queued_flow_gives()[0].0;
-            if by == "restart" {
+            if matches!(by, "restart" | "retry") {
                 let (_, typed) = super::super::actions::submit_to_adapter_inner(
                     ctx,
                     ctx.sup(),
@@ -3845,7 +3853,13 @@ next = "take"
                 assert!(std::time::Instant::now() < end, "{by}: its turn never came");
                 tick();
             }
+            let run = n.mesh.card_run_for_test(&task).unwrap();
+            let flows = n.mesh.board_flow_events_for_test(true);
+            assert!(!flows.is_empty());
             let agent_id: String = w.agent.as_str().into();
+            if by.ends_with("-retry") {
+                n.mesh.fail_next_board_write();
+            }
             match by {
                 "cancel" => {
                     let c = Cmd::AgentCancelTurn(v1::AgentCancelTurn {
@@ -3854,7 +3868,7 @@ next = "take"
                     });
                     super::super::execute::execute(ctx, &c).unwrap();
                 }
-                "stop" => {
+                "stop" | "stop-retry" => {
                     let c = Cmd::AgentStop(v1::AgentStop {
                         agent_id,
                         ..Default::default()
@@ -3862,7 +3876,13 @@ next = "take"
                     super::super::execute::execute(ctx, &c).unwrap();
                 }
                 // t-17689: the give is held for its turn, the person's message waits behind it.
-                "restart" => {
+                "restart" | "retry" => {
+                    let store = n.dir.join("data/local-task-boards.json");
+                    let aside = store.with_extension("aside");
+                    if by == "retry" {
+                        std::fs::rename(&store, &aside).unwrap();
+                        std::fs::create_dir(&store).unwrap();
+                    }
                     for first in [true, false] {
                         let events = ctx.sup().restart_without_exit(&w.agent);
                         let mut dropped = false;
@@ -3887,6 +3907,18 @@ next = "take"
                         }
                         assert!(started, "{events:?}");
                         assert_eq!(dropped, first, "{events:?}");
+                    }
+                    if by == "retry" {
+                        std::fs::remove_dir(&store).unwrap();
+                        std::fs::rename(&aside, &store).unwrap();
+                        assert!(holder(n, &task).is_some());
+                        let card = n.mesh.read_own_board(P, &task).unwrap();
+                        assert!(!card
+                            .history
+                            .iter()
+                            .any(|e| e.text.contains("· not_delivered ·")));
+                        n.mesh.retry_releases();
+                        n.mesh.retry_releases();
                     }
                     let entries = ctx.chat.snapshot(&w.agent);
                     assert!(entries.iter().all(|e| !e.queued));
@@ -3915,14 +3947,79 @@ next = "take"
                             .collect();
                     }
                     assert_eq!(dropped, [tag]);
-                    // As the node's loop does with that event.
-                    for g in n.mesh.dispatches().dropped(&w.agent, &dropped) {
-                        n.mesh.give_back(&g);
+                    // The departure pass comes before the transcript pass. The last reply
+                    // must still precede both notices, including the person's retained text.
+                    let now = crate::grants::now_ms();
+                    dropped.push(
+                        ctx.chat
+                            .push_queued(&w.agent, "my next message".into(), now),
+                    );
+                    let events = [
+                        E::Adapter {
+                            agent: w.agent.clone(),
+                            event: agora_adapters::host::AdapterEvent::Chat {
+                                session_id: String::new(),
+                                item: agora_adapters::host::ChatItem::Text("last reply".into()),
+                                cuts: vec![],
+                                cuts_ignored: 0,
+                            },
+                        },
+                        E::Exited {
+                            agent: w.agent.clone(),
+                            status: agora_platform::ExitStatus {
+                                code: Some(0),
+                                signal: None,
+                            },
+                        },
+                        E::PromptsDropped {
+                            agent: w.agent.clone(),
+                            tags: dropped,
+                        },
+                    ];
+                    n.mesh.leave_ended_with_events(
+                        &w.agent,
+                        "finished",
+                        ctx.ledger.as_ref().unwrap(),
+                        &events,
+                    );
+                    assert!(n.mesh.dispatches().is_queued(&w.agent, tag));
+                    for e in &events {
+                        crate::daemon::chat_event(&ctx.chat, &n.mesh, e, now);
                     }
+                    let entries = ctx.chat.snapshot(&w.agent);
+                    let last = entries.iter().position(|e| e.text == "last reply").unwrap();
+                    let notices: Vec<_> = entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, e)| e.code == crate::chat::QUEUE_DROPPED)
+                        .map(|(i, e)| {
+                            assert!(i > last);
+                            e.text.as_str()
+                        })
+                        .collect();
+                    assert_eq!(notices, ["", "my next message"]);
                 }
             }
+            n.mesh.retry_releases();
+            n.mesh.retry_releases();
             assert!(n.mesh.dispatches().is_empty(), "{by}");
             assert_eq!(holder(n, &task), None, "{by}: the card is open again");
+            // t-18156: a dropped give is neither a deliberate cancellation nor a node restart.
+            assert_eq!(n.mesh.card_run_for_test(&task).unwrap(), run, "{by}");
+            assert_eq!(n.mesh.board_flow_events_for_test(true), flows, "{by}");
+            let card = n.mesh.read_own_board(P, &task).unwrap();
+            let missed = card.history.iter().filter(|e| {
+                e.kind() == v1::TaskHistoryKind::FlowStep
+                    && e.actor_agent_id == "flow:give"
+                    && e.text == "give · not_delivered · went back 0"
+            });
+            assert_eq!(
+                missed.count(),
+                usize::from(by != "cancel"),
+                "{by}: {:?}",
+                card.history
+            );
+            assert!(not_delivered(n, &task).is_empty(), "{by}");
         }
     }
 

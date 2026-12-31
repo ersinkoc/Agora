@@ -1830,9 +1830,7 @@ pub(crate) fn chat_event(
             // F519067: a dispatch prompt's task goes back to the board, so its notice keeps no words; the person's own keep theirs.
             // t-17752: never reached the agent; give back as Refused so a shared flow asks another agent of the slot.
             chat.drop_queued_split(agent, tags, now, |t| mesh.dispatches().is_queued(agent, t));
-            for g in mesh.dispatches().dropped(agent, tags) {
-                mesh.give_back_with_reason(&g, agora_protocol::v1::DispatchFailureReason::Refused);
-            }
+            mesh.give_back_dropped(agent, tags);
         }
         SupervisorEvent::OutputDropped { agent, bytes } => {
             chat.output_dropped(agent, *bytes, now);
