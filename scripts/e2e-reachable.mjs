@@ -615,14 +615,22 @@ try {
     await page.goto(`${origin}/#/agent/laptop%2Fagent-3`);
     await page.locator('.xterm-screen').first().waitFor({ timeout: 30000 });
     await page.waitForTimeout(1500);
-    const before = await size();
-    const client = await meshRelay(stack.bin, stack.home, shellId, 'reachable-mail');
-    const sent = await client.tool('send_message', { to: 'agent-3', body: 'The notes are ready.' });
-    client.close();
-    if (sent.error || sent.rpcError) throw new Error('seed message: ' + JSON.stringify(sent));
-    await page.locator('.phone__top button[aria-label$="unread"]').waitFor({ timeout: 15000 });
-    await page.waitForTimeout(500);
-    const after = await size();
+    // Its machine says once, two minutes after the agent's start, that no mail can reach it, and the phone gives that its own line. When
+    // that falls between the two looks, the size changed for the line and not for the message: a second message is measured then.
+    const noMail = () => page.locator('[data-phone-mail=none]').count();
+    let before, after, line;
+    for (let i = 1; i <= 2; i++) {
+      line = await noMail();
+      before = await size();
+      const client = await meshRelay(stack.bin, stack.home, shellId, 'reachable-mail');
+      const sent = await client.tool('send_message', { to: 'agent-3', body: 'The notes are ready.' });
+      client.close();
+      if (sent.error || sent.rpcError) throw new Error('seed message: ' + JSON.stringify(sent));
+      await page.locator(`.phone__top button[aria-label*="${i}"][aria-label$="unread"]`).waitFor({ timeout: 15000 });
+      await page.waitForTimeout(500);
+      after = await size();
+      if (await noMail() === line) break;
+    }
     check(before === after, `phone: a message leaves the open terminal's size (${before}, then ${after})`);
     await page.goto(`${origin}/#/`);
   }
