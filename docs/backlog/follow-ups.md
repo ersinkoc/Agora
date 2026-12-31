@@ -1041,6 +1041,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `box_not_empty`. The sender should hear the same: nothing was typed, the box holds words, finish or clear them there and send again; and
   the message box keeps the text. Open: a kind whose box the node cannot read stays as it is, and a prompt of the node's own that still
   stands there (`left_prompt.rs`) is no person's text and must not refuse the next one.
+- **An agent that gives a held card back can still be handed its text** (t-18075, agent-335, by reading). A task given to a terminal agent
+  that is busy waits in the node (`held` in `task_dispatch.rs`). When that agent releases, completes or hands on the card meanwhile,
+  `task_over` forgets only that it runs the card, not the waiting text. Another agent can claim the card, and the first one still gets the
+  text once it is idle. Mend, with part 2 of t-18075: the waiting text is barred before the board is asked, and goes or comes back by its
+  answer.
 - **Shift-F3 pressed while the node types a prompt does not keep its Enter back** (t-17908, agent-335). In a terminal that key and the
   answer to "where is the cursor" have the same bytes (`ESC [ 1 ; 2 R`), and the node takes them for the answer. No letter of the person's is
   sent by it. Telling them apart needs the window to say which it was.
