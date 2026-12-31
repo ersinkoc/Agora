@@ -1871,7 +1871,8 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ? (selected.managed ? projectNames.get(`${selected.nodeId}\0${selected.projectId}`) ?? projectNames.get(selected.projectId) : undefined)
         ?? lastSegment(selected.gitRoot || selected.path)
       : wt ? lastSegment(v.checkouts.get(wt.checkoutId)?.path ?? '') : '';
-    const branch = selected?.branch || wt?.branch || '';
+    // A new folder can be bound before AgentStarted drops the previous worktree.
+    const branch = selected?.branch || (wt && (!selected || selected.path === wt.path) ? wt.branch : '');
     // A closed agent is finished, whatever state it had when its machine lost it (a blocked one that ended is not waiting for anyone).
     const known = uiState(a.state);
     // F518971: a plain shell has no state for its machine to know. A new one is shown as idle (the hub starts every run there), so one its

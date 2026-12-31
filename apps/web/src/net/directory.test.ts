@@ -21,6 +21,29 @@ it('keeps workspace binding through reload and identifies shared folders without
   const restored=fromSnapshot(agora.v1.Snapshot.create({pos:6,nodes:[{nodeId:'n',online:true}],workspaces:[{workspaceId:'n/d',nodeId:'n',path:'/selected',projectId:'id:p'}],agentWorkspaces:[{agentId:'n/a',workspaceId:'n/d'}],agents:[{agentId:'n/a',nodeId:'n',kind:'codex',running:true}]}));expect(tiles(restored)[0]?.workspace).toBe('/selected');
 });
 
+// The folder binding arrives before the next AgentStarted clears the previous worktree.
+it.each([
+  ['/notes', '', '', ''],
+  ['/detached', '/detached', '', ''],
+  ['/new', '/new', 'topic', 'topic'],
+  ['/old', '/old', '', 'main'],
+])('shows only a branch belonging to %s between binding and start, live and on reload', (path, gitRoot, branch, expected) => {
+  const agent = { agentId: 'n/a', nodeId: 'n', worktreeId: 'n/wt', kind: 'codex', running: true };
+  const old = { worktreeId: 'n/wt', path: '/old', branch: 'main' };
+  const folder = { nodeId: 'n', path, gitRoot, branch };
+  const live = fromSnapshot(agora.v1.Snapshot.create({ pos: 1, agents: [agent], worktrees: [old] }));
+  expect(tiles(live)[0]?.worktree).toEqual({ path: '/old', branch: 'main' });
+  applyEvent(live, 2, { producerId: 'n', body: 'workspaceRegistered', workspaceRegistered: { ...folder, workspaceId: 'd' } });
+  applyEvent(live, 3, { producerId: 'n', body: 'agentWorkspaceBound', agentWorkspaceBound: { agentId: 'a', workspaceId: 'd' } });
+  const reload = fromSnapshot(agora.v1.Snapshot.create({ pos: 3, agents: [agent], worktrees: [old],
+    workspaces: [{ ...folder, workspaceId: 'n/d' }], agentWorkspaces: [{ agentId: 'n/a', workspaceId: 'n/d' }] }));
+  for (const view of [live, reload]) {
+    expect.soft(tiles(view)[0]?.worktree).toEqual({ path, branch: expected });
+    applyEvent(view, 4, { producerId: 'n', body: 'agentStarted', agentStarted: { agentId: 'a', nodeId: 'n', kind: 'codex' } });
+    expect(tiles(view)[0]?.worktree).toEqual({ path, branch });
+  }
+});
+
 it('groups portable copies across machines by project without merging their sessions or folders', () => {
   const v = emptyView();
   let pos = 0;
