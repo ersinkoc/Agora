@@ -47,6 +47,28 @@ the full role. An agent with no role has no chip.
 The ring below an agent's mark tells you its state without colour. A half ring means **Idle** and a full ring
 means **Finished**. On a phone, the screen reader names the open conversation or terminal.
 
+## Find agents and helpers
+
+The ring on the left counts working and idle agents. Open it for the list, with the longest-idle agents first,
+their machine and project, and **Last task** when known. A phone's Home shows the counts too.
+Choose **Settings → Notifications → Tell me when → An agent finishes** for the short line in front or an enabled
+notification in the background. It waits for at least two idle minutes; work resuming cancels it. Sound, if enabled,
+comes at once. A desktop notification for a program that ends successfully does not wait those two minutes.
+At the top of **Agents**, **Add a project** sits beside **Start an agent**; in a narrow list it is a folder icon.
+
+Helpers appear below the agent that started them only within the same visible group. If that agent is elsewhere or
+not shown, the helper names it instead. Use the helper count to fold the family; helpers waiting for you stay visible.
+In **Table**, families appear only when sorting by **Agent**. Other columns sort every helper by that column.
+
+## Plan resets
+
+In **Usage**, open **Reset timeline** for the reset times reported by plans, over **24 hours** or **7 days**.
+The first reset in the top bar opens the same timeline. On a phone, open the agent's **⋯** menu and choose
+**Reset timeline** when a reset time is known.
+An agent's **Plan limits** shows the time remaining. The agent's pane head shows it when there is room,
+as does the status line on a phone.
+A reset time is a report, not a new reading: after it passes, the window says when no new reading has arrived.
+
 ## When a machine goes offline
 
 In **Machines**, choose the offline machine to see when it was last seen and how many agents were running then.
@@ -66,6 +88,9 @@ If the page reloads while you send a message, expand the delivery warning in **T
 the copy with your recent messages before sending again. A text match alone does not confirm delivery. **Dismiss this copy** removes only the local copy.
 
 If a machine disconnects before answering a command, the action may already have happened. Check its state before repeating the command. If the machine was offline before you sent it, nothing was done.
+
+If a chat message fails after you leave its conversation, the warning waits there when you return.
+**Send again** puts the earlier words before your current draft. It does not send them: read the combined text, then choose **Send**.
 
 ## Message everyone
 

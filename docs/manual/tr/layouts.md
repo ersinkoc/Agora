@@ -14,6 +14,17 @@ Web penceresi ve terminal istemcisi aynı dosyayı okuyup yazabildiğinden birin
 
 İçe aktarılan dosya yerleşim değilse pencere ilk hatalı alanı veya dosyanın fazla derin iç içe olduğunu belirtir.
 
+## Pencerede bölme açma
+
+Ajanın bölme başlığında, varsa projesi, makinesi ve Git dalı görünür. Dar bölmede veya telefonda bu bilgiler
+ikinci satıra geçer. Bir ajan seçtiğinizde seçimi izleyen bölme öne gelir.
+Seçimi izleyen bölme yoksa ajan odaktaki bölmede açılır.
+
+32 bölme açıkken yenisini açmak için bir bölme kapatın. Liste **En uzun süredir kullanılmayanlar önce** sırasındadır.
+Önerilen bölmede **Önce bu kapanır** yazar. Bunu kullanmak için **Bunu kapat ve aç** düğmesini seçin veya başka bir bölmeyi kapatın.
+Öneri; yanıt bekleyen istekleri, gönderilmemiş taslakları ve kaydedilmemiş düzenleme içerebilecek görünümleri atlar.
+Uygun bölme yoksa kendiniz seçin. Bölmeyi kapatsanız da ajan çalışmaya devam eder.
+
 ## Dosya biçimi, sürüm 1
 
 ```

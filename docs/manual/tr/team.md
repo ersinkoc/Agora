@@ -50,6 +50,29 @@ Dar pencerelerde, telefonun ana ekranında ve yan çubuk dar olduğunda listede 
 Ajanın simgesinin altındaki halkadan durumunu renkleri ayırt etmeden de anlayabilirsiniz. Yarım halka **Boşta**,
 tam halka **Bitti** anlamına gelir. Telefonda ekran okuyucu açık konuşmanın veya terminalin adını söyler.
 
+## Ajanları ve yardımcıları bulma
+
+Soldaki halka çalışan ve boşta olan ajanları sayar. Listeyi açtığınızda en uzun süredir boşta olanlar önce gelir;
+makineleri, projeleri ve biliniyorsa **Son görev** görünür. Telefonun ana ekranında da sayılar bulunur.
+**Ayarlar → Bildirimler → Bana haber ver → Bir ajan işini bitirdiğinde** seçeneğini açın. Pencere öndeyken kısa satır,
+arka plandaysa bildirimler de açıksa bildirim gösterilir. En az iki dakika boşta kalmasını bekler; yeniden çalışırsa iptal olur.
+Ses açıksa hemen çalar. Masaüstünde, başarıyla kapanan bir programın bildirimi bu iki dakikayı beklemez.
+**Ajanlar** listesinin üstünde **Ajan başlat** yanında **Proje ekle** bulunur; dar listede klasör simgesi olarak görünür.
+
+Yardımcılar yalnızca aynı görünür grup içindeyken kendilerini başlatan ajanın altında gösterilir. Başlatan ajan
+başka yerdeyse veya görünmüyorsa yardımcının satırında başlatan ajanın adı yazar. Yardımcı sayısıyla aileyi katlayabilirsiniz;
+sizi bekleyen yardımcılar görünür kalır. **Tablo** görünümünde aileler yalnızca **Ajan** sütununa göre sıralamada oluşur.
+Diğer sütunlar tüm yardımcıları o sütuna göre sıralar.
+
+## Planların sıfırlanması
+
+**Kullanım** bölümünde **Sıfırlanma takvimi** planların bildirdiği sıfırlanma saatlerini **24 saat** veya **7 gün** boyunca gösterir.
+Üst çubuktaki ilk sıfırlanma aynı takvimi açar. Telefonda ajanın **⋯** menüsünü açın;
+sıfırlanma saati biliniyorsa **Sıfırlanma takvimi** seçeneğini kullanın.
+Ajanın **Plan limitleri** kalan süreyi gösterir. Yer varsa süre ajanın bölme başlığında,
+telefonda da durum satırında görünür.
+Sıfırlanma saati yeni bir ölçüm değildir. Saat geçtiğinde henüz yeni ölçüm gelmediyse pencere bunu belirtir.
+
 ## Bir makine çevrimdışı olduğunda
 
 **Makineler** bölümünde çevrimdışı makineyi seçin. Makinenin en son ne zaman görüldüğünü ve o sırada kaç ajanın
@@ -71,6 +94,9 @@ Mesaj gönderirken sayfa yeniden yüklenirse **Ekip sohbeti** bölümündeki gö
 göstermez. **Bu kopyayı kaldır** yalnızca yerel kopyayı siler.
 
 Makinenin bağlantısı bir komuta yanıt vermeden kesilirse işlem yapılmış olabilir. Komutu tekrarlamadan önce makinenin durumunu kontrol edin. Siz komutu göndermeden önce makine çevrimdışıysa hiçbir işlem yapılmamıştır.
+
+Sohbet mesajını gönderdikten sonra konuşmadan ayrılırsanız ve gönderim başarısız olursa döndüğünüzde uyarı görünür.
+**Yeniden gönder** önceki metni geçerli taslağınızın başına koyar. Kendiliğinden göndermez; birleşen metni okuyup **Gönder** düğmesini seçin.
 
 ## Herkese mesaj gönderme
 

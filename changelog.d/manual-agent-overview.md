@@ -1,0 +1,1 @@
+- The English and Turkish manual explain plan reset times, working and idle agents, helper groups, pane headings and limits, terminal colours, adding a project and recovering a failed chat message.

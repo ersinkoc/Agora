@@ -18,6 +18,12 @@ Kapanan ajanların çıkış kodunu ve çalışma süresini görmek için **Çal
 Tasarımı bu cihazda kullanmak için **Uygula** düğmesine basın. Tasarımları düzenlediyseniz **Kaydet ve uygula** veya **Değişiklikleri kaydet (N) ve uygula** seçeneğini kullanın.
 Belirli bir ajan, proje veya makine için ajanın satırında **⋯ → Kart tasarımı seç** yolunu izleyin.
 
+## Pencerede terminal renkleri
+
+**Ayarlar → Terminal → Terminal renkleri** bölümünde **Pencereyle aynı**, **Her zaman koyu** veya **Her zaman açık** seçin.
+Bu ayar terminal renklerini pencerenin geri kalanından bağımsız değiştirir. Renk düzeni güncellemesi isteyen programlara
+değişiklik bildirilir; ancak çalışan program başlarken seçtiği renklerde kalabilir. Seçim bu cihazda saklanır.
+
 ## Dosyanın konumu
 
 - **Terminal istemcisi** için dosyayı Agora klasörüne (`$AGORA_HOME`, tanımlı değilse `~/.agora`) `themes/NAME.json` olarak kaydedin.

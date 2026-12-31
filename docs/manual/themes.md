@@ -20,6 +20,12 @@ use across the machine. **Overdue changes** shows how long files and commits hav
 Choose **Apply** to use the design on this device. If you edited designs, choose **Save and apply** or **Save edits (N) and apply**.
 For a specific agent, project or machine, open **⋯ → Choose card design** on the agent’s row.
 
+## Terminal colours in the window
+
+Open **Settings → Terminal → Terminal colours** and choose **As the window**, **Always dark** or **Always light**.
+This changes terminal colours independently of the rest of the window. Programs that request colour-scheme updates
+are notified when it changes, but a running program can keep its initial colours. The choice is kept on this device.
+
 ## Where it goes
 
 - **Terminal client:** save it as `themes/NAME.json` in the Agora folder (`$AGORA_HOME`, else `~/.agora`). Every `*.json` file

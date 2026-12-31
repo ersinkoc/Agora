@@ -14,6 +14,17 @@ file, so a layout made in one opens in the other.
 
 If an imported file is not a layout, the window names the first invalid field or says when the file is nested too deeply.
 
+## Open panes in the window
+
+An agent's pane head shows its project, machine and Git branch when available. On a narrow pane or a phone,
+these fit on a second line. Choosing an agent brings the pane that follows the selection to the front.
+If no pane follows the selection, the agent opens in the pane in focus.
+
+At 32 open panes, choose a pane to close before opening another. The list is **Longest unused first**.
+**Closes first** marks the suggested pane; choose **Close this pane and open** to use it, or close a different pane.
+The suggestion skips waiting requests, unsent drafts and views that may hold unsaved edits.
+If none is suitable, choose one yourself. Closing a pane keeps its agent running.
+
 ## Format, version 1
 
 ```
