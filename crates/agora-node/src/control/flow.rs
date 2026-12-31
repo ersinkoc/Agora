@@ -6269,6 +6269,11 @@ next = "take"
 
     /// A flow whose `ask` sends returned work back to its developer `b`, and tells of a card given back on the way there.
     fn asking(tag: &str) -> (Node, Arc<ClaimFirst>) {
+        asking_with(tag, "returned = \"give-developer\"\n")
+    }
+
+    /// [`asking`] with `returned`, the `ask`'s way for a Return and any steps it needs, in place of the give to the developer.
+    fn asking_with(tag: &str, returned: &str) -> (Node, Arc<ClaimFirst>) {
         let head = REVIEWED
             .split("[[steps]]\nid = \"wait-developer\"")
             .next()
@@ -6276,7 +6281,8 @@ next = "take"
         let flow = head.replace("\"developer\", \"reviewer\"", "\"developer\"")
             + "[[steps]]\nid = \"wait-developer\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"ask\"\ngiven_back = \"say\"\n\n\
                [[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"look\"\nnext = \"ask\"\n\n\
-               [[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = \"give-developer\"\n";
+               [[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n"
+            + returned;
         let n = led(tag);
         guarded(&n);
         n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
@@ -6357,6 +6363,58 @@ next = "take"
         }
         assert_eq!(holder(&n, &task).as_deref(), Some("b"), "given again");
         assert_eq!(gives.prompts.lock().unwrap().len(), 2);
+    }
+
+    /// t-18489 (row t-17325), on a machine's own board: the person returns the work and the flow reads it. Until the run has gone the way
+    /// drawn for a Return, the card is the flow's and any other claim of it is refused, so no second Return can come between two looks.
+    /// Once the run is over, the leader was told once, nobody was given the card, and it is in the Backlog.
+    #[test]
+    fn no_second_return_can_come_while_the_first_is_followed() {
+        let back = "returned = \"back\"\n\n[[steps]]\nid = \"back\"\nkind = \"message\"\nto = \"leader\"\n\
+                    text = \"came back\"\nnext = \"take\"\n";
+        let (n, gives) = asking_with("flow-second-return", back);
+        let now = crate::grants::now_ms();
+        let task = agent_task(&n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+        report(&n, &task);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        assert_eq!(stored_flow(&n)["run"]["step"], 4, "it waits at the ask");
+        let decide = v1::LocalTaskReviewDecide {
+            project_id: P.into(),
+            task_id: task.clone(),
+            report_revision: 1,
+            decision: v1::TaskReviewDecision::Return as i32,
+            authorization: None,
+            return_note: String::new(),
+        };
+        n.mesh
+            .local_review_decide(&decide, "dev-1", now + 1500)
+            .unwrap();
+        let mut at = 2;
+        while !stored_flow(&n)["run"].is_null() {
+            assert!(
+                n.mesh.flow_gives_next_for_test(P, &task),
+                "at {at}: the flow's"
+            );
+            n.mesh.drive_flows(now + at * 1000, &mut cache);
+            at += 1;
+            assert!(at < 20, "the run ends");
+        }
+        let told = flow_notices(&n, "a")
+            .iter()
+            .filter(|b| b.contains("came back"))
+            .count();
+        assert_eq!(told, 1, "told once");
+        assert!(!n.mesh.flow_gives_next_for_test(P, &task));
+        assert_eq!(holder(&n, &task), None);
+        assert_eq!(
+            task_of(&n, &task).fields.unwrap().stage,
+            0,
+            "in the Backlog"
+        );
+        assert_eq!(gives.prompts.lock().unwrap().len(), 1, "given to nobody");
     }
 
     /// t-15675 (E17): the person returns the work while the flow waits for a free reviewer. The work never goes to the reviewer as a

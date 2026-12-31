@@ -6132,3 +6132,75 @@ fn t18379_a_check_settled_from_an_old_copy_dispatches_nothing() {
     assert_eq!(s.hub.boards.behind("p"), vec![task.clone()]);
     s.end();
 }
+
+/// t-18489 (row t-17325): the person returns the work and the flow reads it. On the hub's board, until the run has gone the way drawn for
+/// a Return, the agent's own claim of the card is refused, so no second Return can come between two looks. Once the run is over, the
+/// leader was told once, nobody was given the card, it is in the Backlog, and the agent may take it.
+#[test]
+fn t18489_no_second_return_can_come_while_the_first_is_followed() {
+    let ask = "ask\"\n\n[[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = \"say\"\n\n\
+        [[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"came back\"\nnext = \"take\"\n";
+    let mut s = Stand::new("second-return", ask, D2, true);
+    let task = s.add("First", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.drive(0);
+    s.claimed();
+    s.drive(1_000);
+    // What went to the machines since: the gives, and the leader's posts that tell of the Return. Each owed notice is answered.
+    let drained = |s: &mut Stand| {
+        let (mut gives, mut told) = (0, 0);
+        for (_, rx) in s.links.iter_mut() {
+            while let Ok(item) = rx.try_recv() {
+                if let crate::router::ToNode::Command { request, .. } = item {
+                    match request.command {
+                        Some(Cmd::TaskDispatch(_)) => gives += 1,
+                        Some(Cmd::MeshPost(p))
+                            if p.to == "lead" && p.body.contains("came back") =>
+                        {
+                            told += 1
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        take_all(&s.hub, s.now);
+        (gives, told)
+    };
+    report(&s, &task);
+    s.drive(2_000);
+    assert_eq!(drained(&mut s), (0, 0));
+    assert_eq!(s.run().run.map(|r| r.step), Some(2), "it waits at the ask");
+    review(&s, &task, v::TaskReviewDecision::Return);
+    let args = format!(r#"{{"task_id":"{task}"}}"#);
+    let mut seen = (0, 0);
+    let mut at = 3;
+    while s.run().run.is_some() {
+        let crate::board::Verdict::Done {
+            result,
+            is_error: true,
+        } = s.call("n2", "d2", "task_claim", &args).verdict
+        else {
+            panic!("at {at}: the agent's own claim went through");
+        };
+        let said = result.to_string();
+        assert!(
+            said.contains("flow.not_enabled") && said.contains("giving"),
+            "at {at}: the card is the flow's: {said}"
+        );
+        s.drive(at * 1_000);
+        let (g, t) = drained(&mut s);
+        seen = (seen.0 + g, seen.1 + t);
+        at += 1;
+        assert!(at < 20, "the run ends");
+    }
+    assert_eq!(seen, (0, 1), "told once, given to nobody");
+    let card = s.hub.boards.board_task("p", &task).unwrap();
+    assert_eq!(card.status, TaskStatus::Open);
+    assert_eq!(card.fields.unwrap().stage, 0, "in the Backlog");
+    assert!(
+        done(&s.call("n2", "d2", "task_claim", &args)),
+        "theirs to take now"
+    );
+    s.end();
+}

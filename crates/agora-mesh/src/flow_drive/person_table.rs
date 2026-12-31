@@ -2079,3 +2079,38 @@ fn a_decision_right_after_the_last_failed_check_is_read_before_the_block() {
     assert_eq!((card.0, card.1, card.2.as_str()), (TaskStatus::Open, 0, ""));
     assert!(!told(&t), "{:?}", t.did);
 }
+
+/// t-18489 (row t-17325): the person returns the work and the flow reads it. From that pass until the run has gone the way drawn for a
+/// Return, the card is the flow's: no agent may take it by itself (both boards refuse the claim), so no second Return can come between two
+/// looks. Once the run is over, the card is the person's, in the Backlog, and anybody may take it.
+#[test]
+fn no_second_return_can_come_while_the_first_is_followed() {
+    let steps = give("give", "d", "ask")
+        + &step(
+            "ask",
+            "ask",
+            "for = \"review\"\nnext = \"take\"\nreturned = \"say\"",
+        )
+        + "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"came back\"\nnext = \"take\"\n";
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    assert_eq!(t.at(), "ask", "{:?}", t.did);
+    t.decide("t-1", false);
+    t.since();
+    let keeps = |t: &Table| keeps_for_its_give(&t.flow, &t.rt, &t.mesh, "p", true, "t-1");
+    let mut passes = 0;
+    while t.rt.run.is_some() {
+        assert!(keeps(&t), "pass {passes}, at {}: {:?}", t.at(), t.did);
+        assert!(t.pass(), "the run goes on: {:?}", t.did);
+        passes += 1;
+        assert!(passes < 10, "{:?}", t.did);
+    }
+    let told = t.did.iter().filter(|d| d.contains("came back")).count();
+    assert_eq!(told, 1, "{:?}", t.did);
+    assert!(!keeps(&t));
+    let (status, stage, _) = t.card("t-1");
+    assert_eq!((status, stage), (TaskStatus::Open, 0), "{:?}", t.did);
+    assert!(t.mesh.check_task_claim(&AgentId::new("a"), "t-1").is_ok());
+}
