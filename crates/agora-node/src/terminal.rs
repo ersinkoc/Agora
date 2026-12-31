@@ -422,6 +422,7 @@ fn append_modes(out: &mut String, m: &Modes) {
     private_mode(out, 1004, m.focus_reporting);
     private_mode(out, 1007, m.alternate_scroll);
     private_mode(out, 2004, m.bracketed_paste);
+    private_mode(out, 2031, m.scheme_reporting);
     private_mode(out, 1, m.application_cursor);
     // DECKPAM or DECKPNM.
     out.push_str(if m.application_keypad {
@@ -2126,8 +2127,19 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn repaint_restores_or_clears_the_programs_colour_reports() {
+        let size = Size { cols: 16, rows: 4 };
+        let (_, on) = source(size, b"\x1b[?2004;2031;1004h");
+        at(&on, "\x1b[?2031h");
+        let (_, off) = source(size, b"\x1b[?2031h\x1b[?2031l");
+        at(&off, "\x1b[?2031l");
+        let (_, fresh) = source(size, b"");
+        at(&fresh, "\x1b[?2031l");
+    }
+
     /// Every switch the program can make, all on (and an alternate screen with its own text).
-    const ALL_ON: &[u8] = b"main\x1b[?1049h\x1b[HALT\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?1h\x1b=\x1b[4h\x1b[20h\x1b[>5u\x1b[5 q\x1b[2;3H";
+    const ALL_ON: &[u8] = b"main\x1b[?1049h\x1b[HALT\x1b[?1002h\x1b[?1006h\x1b[?1004h\x1b[?2031h\x1b[?2004h\x1b[?1h\x1b=\x1b[4h\x1b[20h\x1b[>5u\x1b[5 q\x1b[2;3H";
     /// The opposite of every power-on mode (autowrap and alternate scroll are on at power-on).
     const ALL_OFF: &[u8] = b"\x1b[?7l\x1b[?1007l\x1b[?25l";
 
@@ -2194,6 +2206,7 @@ mod tests {
             assert_eq!(t.pen(), agora_vt::Style::default());
         }
         let text = String::from_utf8_lossy(&reset);
+        assert!(text.contains("\x1b[?2031l"), "{text:?}");
         assert!(
             text.contains("\x1b[?1015l") && text.contains("\x1b[?9l"),
             "{text:?}"

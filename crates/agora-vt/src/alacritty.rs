@@ -49,31 +49,19 @@ enum Scan {
     Osc(usize),
     /// After `ESC [`: `>` makes it a kitty keyboard push (`CSI > flags u`), `<` a pop (`CSI < n u`).
     Csi,
+    /// After ESC [ ?: read the primary parameters of DECSET/DECRST across chunks.
+    Private(PrivateModes),
     /// Inside `ESC [ >`, reading the parameters.
     Push,
     /// Inside `ESC [ <`, reading the count (digits only: a pop in any other form is not counted, which only overstates the depth).
     Pop(u16),
 }
 
-/// Whether the private mode list at the start of `rest` (after `ESC [ ?`) may name 1049, the one mode the backend switches screens
-/// for. Over-approximates (any number 1049, sub-parameters included) and says yes when the list runs past the chunk.
-fn may_name_1049(rest: &[u8]) -> bool {
-    let mut n: u32 = 0;
-    for &b in rest {
-        match b {
-            b'0'..=b'9' => n = n.saturating_mul(10).saturating_add(u32::from(b - b'0')),
-            b';' | b':' => {
-                if n == 1049 {
-                    return true;
-                }
-                n = 0;
-            }
-            // Executed or ignored inside the sequence by `vte`, which stays in it.
-            0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => {}
-            _ => return n == 1049,
-        }
-    }
-    true
+#[derive(Clone, Copy, Default)]
+struct PrivateModes {
+    value: u32,
+    sub: bool,
+    scheme: bool,
 }
 
 /// A kitty keyboard stack change the scan found.
@@ -169,6 +157,8 @@ pub struct AlacrittyTerminal {
     listener: Listener,
     size: Size,
     scan: Scan,
+    /// Mode 2031 is understood by the window, but not by the backend.
+    scheme_reporting: bool,
     /// The backend's settings, to empty the keyboard stacks with (see [`PUSH_LIMIT`]).
     config: Config,
     /// Entries on each screen's kitty keyboard stack (main, alternate), as the backend keeps one per screen: a push adds one and a
@@ -220,6 +210,7 @@ impl AlacrittyTerminal {
             listener,
             size,
             scan: Scan::Text,
+            scheme_reporting: false,
             config,
             depth: [0; 2],
             screen: 0,
@@ -290,6 +281,39 @@ impl AlacrittyTerminal {
         self.depth = [0; 2];
     }
 
+    /// Consume the list after ESC [ ? in one pass. Keep only an unfinished list across reads.
+    fn private_modes(&mut self, bytes: &[u8], mut list: PrivateModes) -> usize {
+        for (i, &b) in bytes.iter().enumerate() {
+            match b {
+                b'0'..=b'9' => {
+                    list.value = list
+                        .value
+                        .saturating_mul(10)
+                        .saturating_add(u32::from(b - b'0'));
+                }
+                // Executed or ignored by the backend without interrupting the list.
+                0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff => {}
+                _ => {
+                    // Count any possible screen switch, including sub-parameters as before.
+                    self.screen_stale |= list.value == 1049;
+                    list.scheme |= !list.sub && list.value == 2031;
+                    if matches!(b, b';' | b':') {
+                        list.value = 0;
+                        list.sub = b == b':';
+                        continue;
+                    }
+                    if list.scheme && matches!(b, b'h' | b'l') {
+                        self.scheme_reporting = b == b'h';
+                    }
+                    self.scan = if b == 0x1b { Scan::Escape } else { Scan::Text };
+                    return i + 1;
+                }
+            }
+        }
+        self.scan = Scan::Private(list);
+        bytes.len()
+    }
+
     /// Gives `bytes` to the parser, leaving out OSC payload bytes past [`MAX_OSC`].
     fn advance_bounded(&mut self, bytes: &[u8]) {
         let mut start = 0;
@@ -305,12 +329,9 @@ impl AlacrittyTerminal {
                 // takes the scan back to `Text` (see the `Scan::Csi` arms), so step over all three at once.
                 if bytes.get(i + 1) == Some(&b'[') {
                     match bytes.get(i + 2) {
-                        // A private mode list: if it may name 1049 (or runs past this chunk), the backend may switch screens.
                         Some(&b'?') => {
-                            if may_name_1049(&bytes[i + 3..]) {
-                                self.screen_stale = true;
-                            }
                             i += 3;
+                            i += self.private_modes(&bytes[i..], PrivateModes::default());
                             continue;
                         }
                         Some(&(0x20..=0x3b | 0x3d | 0x40..=0x7e)) => {
@@ -348,6 +369,7 @@ impl AlacrittyTerminal {
                 (Scan::Escape, b'[') => Scan::Csi,
                 // A full reset (RIS) empties both stacks and leaves the alternate screen.
                 (Scan::Escape, b'c') => {
+                    self.scheme_reporting = false;
                     self.depth = [0; 2];
                     self.screen_stale = true;
                     Scan::Text
@@ -367,10 +389,10 @@ impl AlacrittyTerminal {
                 }
                 (Scan::Csi, b'>') => Scan::Push,
                 (Scan::Csi, b'<') => Scan::Pop(0),
-                // A private mode list the fast path above did not see (split by the chunk, or controls before it): it may switch.
-                (Scan::Csi, b'?') => {
-                    self.screen_stale = true;
-                    Scan::Text
+                (Scan::Csi, b'?') => Scan::Private(PrivateModes::default()),
+                (Scan::Private(list), _) => {
+                    i += self.private_modes(&bytes[i..], list);
+                    continue;
                 }
                 // Executed or ignored inside a CSI sequence by `vte`, which stays in it.
                 (Scan::Csi, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff) => Scan::Csi,
@@ -611,6 +633,7 @@ impl Terminal for AlacrittyTerminal {
             mouse_tracking,
             mouse_encoding,
             focus_reporting: m.contains(TermMode::FOCUS_IN_OUT),
+            scheme_reporting: self.scheme_reporting,
             alternate_scroll: m.contains(TermMode::ALTERNATE_SCROLL),
             autowrap: m.contains(TermMode::LINE_WRAP),
             origin: m.contains(TermMode::ORIGIN),
@@ -628,6 +651,52 @@ impl Terminal for AlacrittyTerminal {
 #[cfg(test)]
 mod osc_tests {
     use super::*;
+
+    #[test]
+    fn reading_between_chunks_keeps_the_next_keyboard_push_on_the_right_screen() {
+        for cut in 0..b"\x1b[?1049h".len() {
+            let mut t = AlacrittyTerminal::new(Size { cols: 20, rows: 2 });
+            t.feed(b"\x1b[>1u");
+            for (bytes, before, depth) in [
+                (b"\x1b[?1049h", false, [1, 1]),
+                (b"\x1b[?1049l", true, [2, 1]),
+            ] {
+                t.feed(&bytes[..cut]);
+                assert_eq!(t.modes().alt_screen, before);
+                assert_eq!(t.read_screen(), usize::from(before));
+                t.feed(&bytes[cut..]);
+                t.feed(b"\x1b[>1u");
+                assert_eq!(t.depth, depth, "cut {cut}, before {before}");
+            }
+        }
+    }
+
+    #[test]
+    fn scheme_reports_follow_only_complete_mode_changes() {
+        for bytes in [
+            b"\x1b[?2031h".as_slice(),
+            b"\x1b[?2004;2031;1004h",
+            // xterm's Params.toArray() gives the window [2031, [1]]: 2031 is a primary parameter.
+            b"\x1b[?2031:1h",
+            b"\x1b[?25;2031h",
+        ] {
+            for cut in 0..bytes.len() {
+                let mut t = AlacrittyTerminal::new(Size { cols: 20, rows: 2 });
+                t.feed(&bytes[..cut]);
+                assert!(!t.modes().scheme_reporting);
+                t.feed(&bytes[cut..]);
+                assert!(t.modes().scheme_reporting);
+                t.feed(b"\x1b[?2031$p\x1b[?1:2031l\x1b[?2031\x18l\x1b[?20310l");
+                assert!(t.modes().scheme_reporting);
+                for byte in b"\x1b[?2031;25l" {
+                    t.feed(std::slice::from_ref(byte));
+                }
+                assert!(!t.modes().scheme_reporting);
+                t.feed(b"\x1b[?2031h\x1bc");
+                assert!(!t.modes().scheme_reporting);
+            }
+        }
+    }
 
     /// An OSC payload is kept up to `MAX_OSC` bytes, however long the program makes it and however it is split (F704).
     #[test]

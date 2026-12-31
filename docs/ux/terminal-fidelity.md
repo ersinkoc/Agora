@@ -360,6 +360,10 @@ fresh dwell and terminal replacement; the older fidelity runner also checks Canc
 
 ## The terminal's own replies and the typing grant (t-679)
 
+The node tracks mode 2031 alongside the emulator and includes its current setting in the repaint. After a reload the window can
+report the next change without the program asking again. A change while the window was closed is not replayed.
+As with focus reports, the node switches it off when the terminal's process ends (t-18065).
+
 A program can ask the terminal things it answers by itself: the focus (DECSET 1004), the cursor position, the device attributes,
 modes, colours, whether it is dark or light (`CSI ? 996 n`, and a change of it to a program that switched mode 2031 on;
 `terminal/schemeReport.ts`), its name, and the progressive keyboard flags the window answers itself (`CSI ? u`, which crossterm-based

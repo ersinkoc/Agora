@@ -125,6 +125,8 @@ pub struct Modes {
     pub mouse_encoding: MouseEncoding,
     /// 1004: the program is told when it gains or loses the keyboard.
     pub focus_reporting: bool,
+    /// 2031: report changes between dark and light.
+    pub scheme_reporting: bool,
     /// 1007: the wheel sends arrow keys on the alternate screen.
     pub alternate_scroll: bool,
     /// DECAWM (on by default).
@@ -151,6 +153,7 @@ impl Default for Modes {
             mouse_tracking: MouseTracking::Off,
             mouse_encoding: MouseEncoding::Default,
             focus_reporting: false,
+            scheme_reporting: false,
             alternate_scroll: false,
             autowrap: true,
             origin: false,

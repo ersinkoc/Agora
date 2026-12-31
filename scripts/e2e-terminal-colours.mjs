@@ -124,16 +124,26 @@ try {
     localStorage.setItem('agora.terminal.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('agora.terminal.prefs')), colours }));
     window.dispatchEvent(new StorageEvent('storage', { key: 'agora.terminal.prefs' }));
   }, c);
-  await colours('dark');
-  await page.keyboard.type(`${wipe}; stty -echo raw min 1 time 0; printf '\\033[?2031h\\033[?996n'; a=$(dd bs=64 count=1 2>/dev/null); printf 'asked-%s\\r\\n' "$(printf %s "$a" | tr -d '\\033')"; b=$(dd bs=64 count=1 2>/dev/null); printf '\\033[?2031l'; stty sane; echo "told-$(printf %s "$b" | tr -d '\\033')"\n`, { delay: 1 });
   const row = (text) => rows.locator(':scope > div').filter({ hasText: text });
-  await row(/^asked-\[\?997;1n\s*$/).waitFor();
-  await colours('light');
-  await row(/^told-\[\?997;2n\s*$/).waitFor();
-  await colours('dark');
-  await page.keyboard.type('echo quiet-after\n', { delay: 1 });
-  await row(/^quiet-after\s*$/).waitFor();
-  assert.equal(await rows.getByText('997;1n').count(), 1, 'nothing is written to a program that asked no more');
+  for (const mode of ['live', 'reload', 'alternate']) {
+    // A previous answer can still be on screen while the shell reads the next command. Wait for this run's answer.
+    const askedNow = row(new RegExp('^asked-' + mode + '-\\[\\?997;1n\\s*$'));
+    const screen = mode === 'alternate' ? '\\033[?1049h\\033[H' : '';
+    await colours('dark');
+    await page.keyboard.type(`${wipe}; stty -echo raw min 1 time 0; printf '${screen}\\033[?2031h\\033[?996n'; a=$(dd bs=64 count=1 2>/dev/null); printf 'asked-${mode}-%s\\r\\n' "$(printf %s "$a" | tr -d '\\033')"; b=$(dd bs=64 count=1 2>/dev/null); printf '\\033[?2031l'; stty sane; echo "told-$(printf %s "$b" | tr -d '\\033')"\n`, { delay: 1 });
+    await askedNow.waitFor();
+    if (mode !== 'live') {
+      await page.reload();
+      await askedNow.waitFor();
+      await host.locator('.xterm-helper-textarea').focus();
+    }
+    await colours('light');
+    await row(/^told-\[\?997;2n\s*$/).waitFor();
+    await colours('dark');
+    await page.keyboard.type('echo quiet-after\n', { delay: 1 });
+    await row(/^quiet-after\s*$/).waitFor();
+    assert.equal(await rows.getByText('997;1n').count(), 1, 'nothing is written to a program that asked no more');
+  }
   console.log('PASS: the terminal keeps its own colours, the window its own, and a program hears what is drawn.');
 } finally {
   await stack.close();
