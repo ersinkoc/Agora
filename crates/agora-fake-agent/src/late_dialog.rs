@@ -64,6 +64,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mut chunk = [0u8; 4096];
     let mut dialog = false;
     let mut worked = false;
+    let mut first_done = false;
     let mut rest = !held.is_empty();
     loop {
         // `cut`: what came with the mark is here already.
@@ -142,6 +143,31 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
                     pause();
                     draw(&mut out, &mode, &text, false)?;
                     pause();
+                } else if c == '\r' && mode == "work-empty" {
+                    writeln!(record, "submitted {}", text.replace('\n', "|"))?;
+                    text.clear();
+                    first_done = true;
+                    // Box is drawn with Codex's placeholder while working (`WORKING:` makes both `ready` and `typed` false).
+                    write!(
+                        out,
+                        "\x1b[2J\x1b[HWORKING:\r\nBOOT-FOOTER\r\n> Ask Codex to do anything"
+                    )?;
+                    out.flush()?;
+                } else if c == '\r' && mode == "no-box" {
+                    writeln!(record, "submitted {}", text.replace('\n', "|"))?;
+                    text.clear();
+                    // No box at all while working.
+                    write!(out, "\x1b[2J\x1b[HWORKING:\r\n")?;
+                    out.flush()?;
+                } else if c == '\r' && mode == "half-draw-200" {
+                    if piece.len() > 1 {
+                        text.push('\n');
+                        continue;
+                    }
+                    writeln!(record, "submitted {}", text.replace('\n', "|"))?;
+                    text.clear();
+                    write!(out, "\x1b[2J\x1b[HWORKING:\r\nBOOT-FOOTER\r\n> ")?;
+                    out.flush()?;
                 } else if c == '\r' {
                     write!(out, "\x1b[2J\x1b[HSUBMITTED: {text}\r\n")?;
                     out.flush()?;
@@ -158,7 +184,17 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
             }
             if !text.is_empty() || piece.contains('\u{7f}') {
                 dialog = mode.starts_with("after-first");
-                draw(&mut out, &mode, &text, dialog)?;
+                if mode == "work-empty" && first_done {
+                    let shown = if text.is_empty() {
+                        "Ask Codex to do anything"
+                    } else {
+                        text.as_str()
+                    };
+                    write!(out, "\x1b[2J\x1b[HWORKING:\r\nBOOT-FOOTER\r\n> {shown}")?;
+                    out.flush()?;
+                } else {
+                    draw(&mut out, &mode, &text, dialog)?;
+                }
             }
         }
     }
@@ -172,6 +208,18 @@ fn draw(out: &mut impl Write, mode: &str, text: &str, dialog: bool) -> io::Resul
         write!(out, "\x1b[2J\x1b[HDIALOG: t trusts, q quits")?;
     } else if let Some(cols) = wrongstack {
         draw_wrongstack(out, cols, text)?;
+    } else if mode == "half-draw-200" {
+        let drawn = text.replace('\n', "\r\n  ");
+        if !text.is_empty() {
+            write!(out, "\x1b[2J\x1b[H")?;
+            out.flush()?;
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            write!(out, "BOOT-FOOTER\r\n> {drawn}")?;
+        } else {
+            write!(out, "\x1b[2J\x1b[HBOOT-FOOTER\r\n> ")?;
+        }
+    } else if matches!(mode, "work-empty" | "no-box") {
+        write!(out, "\x1b[2J\x1b[HBOOT-FOOTER\r\n> {text}")?;
     } else {
         let text = if mode == "turn-end" && text.chars().count() > 800 {
             "[Pasted text #1]".to_owned()

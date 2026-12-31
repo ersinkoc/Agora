@@ -293,6 +293,20 @@ fn deliver(
         expanded = crate::attachments::with_paths(text, &images);
         &expanded
     };
+    // t-18075: when a draft key is known and no box can be read right now (e.g. a cleared / half-drawn screen), wait outside the
+    // supervisor lock for up to `NO_BOX` before settling notice_typing, check, startup_gate, control, and check_box_for_prompt
+    // under one unbroken lock below. A prompt with no known key never drops the lock.
+    if sup.box_unreadable_with_draft(id, text) {
+        drop(sup);
+        let until = std::time::Instant::now() + crate::supervisor::left_prompt::NO_BOX;
+        sup = loop {
+            std::thread::sleep(crate::supervisor::left_prompt::LOOK_EVERY);
+            let now = ctx.sup();
+            if !now.box_unreadable_with_draft(id, text) || std::time::Instant::now() >= until {
+                break now;
+            }
+        };
+    }
     // ADR-0147 (review F3): while the node types a notice of waiting messages into it (half a second or so, from its first look
     // to its Enter), the prompt waits for that to end, so the two never share the input box; still under way after
     // `NOTICE_WAIT`, it is refused as one in the startup window is (`agent.blocked`, `reason = not_ready`), nothing typed.

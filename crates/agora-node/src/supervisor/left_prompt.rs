@@ -33,9 +33,9 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(3);
 const LAST_LOOKS: u8 = 40;
 const LAST_LOOK_EVERY: Duration = Duration::from_millis(5);
 /// How long the sender waits after the Enter for a box that cannot be read at all: nobody can know more by waiting longer.
-const NO_BOX: Duration = Duration::from_millis(500);
+pub(crate) const NO_BOX: Duration = Duration::from_millis(500);
 /// How far apart the sender's looks are: close at first, since most programs take a prompt at once.
-const LOOK_EVERY: Duration = Duration::from_millis(25);
+pub(crate) const LOOK_EVERY: Duration = Duration::from_millis(25);
 const LOOK_LATER: Duration = Duration::from_millis(100);
 
 /// What the node typed into an agent's box and still looks after.
@@ -190,7 +190,9 @@ impl Supervisor {
         let Some(w) = &e.left else {
             return false;
         };
-        if w.foreign || (e.prompts_typing == 0 && wrote_else(e, w)) {
+        // Checked even while `prompts_typing > 0` so a foreign key typed behind A keeps A standing (note: while another prompt B is
+        // being typed, `wrote_else` also sees B's write as someone else's until B's Enter lands).
+        if w.foreign || wrote_else(e, w) {
             let squash = |s: &str| s.split_whitespace().collect::<String>();
             return self.screen_check(id, text).is_some_and(|c| c.holds)
                 && self.inspect_input_box(id, |t| squash(t).contains(&squash(text))) == Some(true);
@@ -199,9 +201,49 @@ impl Supervisor {
             && self.left_look(id, &w.texts).and_then(|l| l.holds) == Some(true)
     }
 
+    /// What the live screen says about `id`'s input box right now (t-18075): `Holds` when `[[typed]]` matched, `Readable` when `[[ready]]`
+    /// matched or `input_box` captured a box (whatever placeholder stands in it), and `Unreadable` when none of the three read a box.
+    fn read_box(&self, id: &AgentId, text: &str) -> BoxRead {
+        let Some(e) = self.agents.get(id) else {
+            return BoxRead::Unreadable;
+        };
+        let has_input_box = self
+            .kinds
+            .get(&e.agent.kind)
+            .is_some_and(|k| k.manifest.input_box.is_some());
+        let Some(check) = self.screen_check(id, text) else {
+            return BoxRead::Unreadable;
+        };
+        if check.holds {
+            return BoxRead::Holds;
+        }
+        if check.ready || (has_input_box && self.inspect_input_box(id, |_| ()).is_some()) {
+            return BoxRead::Readable;
+        }
+        BoxRead::Unreadable
+    }
+
+    /// t-18075: whether a draft key is known on `id` (with `prompts_typing == 0` and an `input_box` manifest rule) and no box can be
+    /// read right now (e.g. a cleared / half-drawn screen).
+    pub(crate) fn box_unreadable_with_draft(&self, id: &AgentId, text: &str) -> bool {
+        self.agents.get(id).is_some_and(|e| {
+            let has_input_box = self
+                .kinds
+                .get(&e.agent.kind)
+                .is_some_and(|k| k.manifest.input_box.is_some());
+            e.prompts_typing == 0
+                && has_input_box
+                && e.terminal
+                    .as_ref()
+                    .is_some_and(|t| t.draft_snap(false).at.is_some())
+                && self.read_box(id, text) == BoxRead::Unreadable
+        })
+    }
+
     /// t-18075: checks whether `id`'s live box holds somebody's unsent draft at look time, returning a [`crate::terminal::DraftSnap`]
     /// to be re-checked under `InputLine::writer` right before writing.
     /// When `prompts_typing > 0`, returns `Ok(Some(snap))` so the late check catches any key typed after the previous node write (`A+x+B`).
+    /// Refuses only on `check.holds` (as in 72); a readable box with `holds` false (even with a placeholder while working) goes through.
     pub(crate) fn check_box_for_prompt(
         &self,
         id: &AgentId,
@@ -215,14 +257,17 @@ impl Supervisor {
         };
         let typing = e.prompts_typing > 0;
         let snap = term.draft_snap(typing);
-        if typing {
-            // While another prompt is being typed, the box holds that prompt; only keys after its write count.
+        if typing || snap.at.is_none() {
             return Ok(Some(snap));
         }
-        if snap.at.is_none() {
+        let has_input_box = self
+            .kinds
+            .get(&e.agent.kind)
+            .is_some_and(|k| k.manifest.input_box.is_some());
+        if !has_input_box {
             return Ok(Some(snap));
         }
-        if !self.screen_check(id, text).is_some_and(|c| c.holds) {
+        if self.read_box(id, text) != BoxRead::Holds {
             return Ok(Some(snap));
         }
         if let Some(w) = &e.left {
@@ -423,6 +468,17 @@ pub(crate) enum TypedIn {
     Draft,
 }
 
+/// Result of reading the live input box (t-18075).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoxRead {
+    /// `[[typed]]` matched (box holds text).
+    Holds,
+    /// `[[ready]]` matched or `input_box` captured a box (whatever placeholder stands in it), with `holds` false.
+    Readable,
+    /// Neither `[[ready]]`, `[[typed]]`, nor `input_box` could read a box right now.
+    Unreadable,
+}
+
 /// What the sender of a prompt hears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoxAnswer {
@@ -456,6 +512,9 @@ pub(crate) fn ask_the_box(
     };
     let began = Instant::now();
     let mut seen = false;
+    // t-18075: when the box was first read without `text` after `seen` and `done`, and when it first became unreadable.
+    let mut empty_at: Option<Instant> = None;
+    let mut unreadable_since: Option<Instant> = None;
     // Since when the Enter is written, and whether any look read a box.
     let (mut since, mut read) = (None, false);
     // The last look and what it was a look at: a screen that stands still is not read again.
@@ -468,7 +527,7 @@ pub(crate) fn ask_the_box(
             Some(TypedIn::Entered) => true,
             None => false,
         };
-        let (stands, box_read) = {
+        let (stands, box_read, foreign) = {
             let sup = supervisor.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(e) = sup.agents.get(id) else {
                 return ended();
@@ -495,17 +554,46 @@ pub(crate) fn ask_the_box(
                 Some((same, look)) if same == at => look,
                 _ => {
                     let stands = sup.stands(id, text);
-                    let look = (
-                        stands,
-                        stands || sup.inspect_input_box(id, |_| ()).is_some(),
-                    );
+                    let box_read = stands || sup.read_box(id, text) != BoxRead::Unreadable;
+                    let foreign = sup
+                        .agents
+                        .get(id)
+                        .and_then(|e| {
+                            let w = e.left.as_ref()?;
+                            Some(w.foreign || wrote_else(e, w))
+                        })
+                        .unwrap_or(false);
+                    let look = (stands, box_read, foreign);
                     last = Some((at, look));
                     look
                 }
             }
         };
-        if done && seen && !stands {
-            return BoxAnswer::Went;
+        if done && seen {
+            if box_read && !stands {
+                unreadable_since = None;
+                // Confirm the box is really empty on two looks `LOOK_EVERY` apart when someone else wrote; without a foreign key,
+                // return `Went` at once as in 72 (0 ms extra on ordinary prompts).
+                if !foreign {
+                    return BoxAnswer::Went;
+                }
+                let first = *empty_at.get_or_insert_with(Instant::now);
+                if first.elapsed() >= LOOK_EVERY {
+                    return BoxAnswer::Went;
+                }
+            } else if !box_read && foreign {
+                // Unreadable screen with a foreign key written: hold back `Went` for up to NO_BOX (half-drawn screen).
+                empty_at = None;
+                if unreadable_since.get_or_insert_with(Instant::now).elapsed() >= NO_BOX {
+                    return BoxAnswer::Went;
+                }
+            } else if !box_read {
+                // Unreadable screen with no foreign key (e.g. a dialog or boxless working screen): `Went` at once as in 72.
+                return BoxAnswer::Went;
+            } else {
+                empty_at = None;
+                unreadable_since = None;
+            }
         }
         read |= box_read;
         if done && !read && since.get_or_insert_with(Instant::now).elapsed() >= NO_BOX {

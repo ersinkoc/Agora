@@ -78,6 +78,9 @@ impl Env {
             "box-bare",
             "box-one",
             "turn-end",
+            "half-draw-200",
+            "work-empty",
+            "no-box",
         ] {
             let launch = serde_json::to_string(&[
                 &fake_agent_bin::path(),
@@ -87,13 +90,20 @@ impl Env {
             ])
             .unwrap();
             let mut rules = rules("BOOT-FOOTER");
-            if mode == "turn-end" {
+            if matches!(mode, "turn-end" | "half-draw-200") {
                 // Its box has more than one line.
                 let lines = "([^\\n]*(?:\\n  \\S[^\\n]*)*)[^\\S\\n]*$";
                 rules = rules.replacen("([^\\n]*?)[^\\S\\n]*$", lines, 1);
                 assert!(rules.contains(lines));
                 rules.push_str(
                     "[paste_fold]\nover = 800\nplaceholder = '\\[Pasted text #[0-9]+\\]'\n",
+                );
+            }
+            if mode == "work-empty" {
+                // Like Codex's `not = "esc to interrupt"`: `ready` and `typed` are both false while working, even with an empty box.
+                rules = rules.replace(
+                    "all = [{ contains = \"BOOT-FOOTER\" }]",
+                    "all = [{ contains = \"BOOT-FOOTER\" }]\nnot = [{ contains = \"WORKING:\" }]",
                 );
             }
             std::fs::write(
@@ -1177,8 +1187,12 @@ fn a_prompt_after_a_person_sent_their_own_words_goes_through() {
     assert_eq!(env.prompt(&id, "second"), Ok(()));
 }
 
-/// t-18075: A + x + B on a real terminal: A is typed, the person types `x` before A's Enter, and B arrives while A is still in flight.
-/// B must be refused with `box_not_empty` (or `typed` if A's own Enter was held back), and `A + x + B` must never be submitted together.
+/// t-18075: A + x + B on a real terminal: A is typed, the person types `x` as soon as `> alpha` is visible, and B arrives.
+/// Both orders are strict:
+/// - If `x` beat A's Enter (`typed_only(&ra)`): A stays kept, nothing past `"submitted first"` is submitted, and B is refused.
+/// - If A's Enter beat `x` (`ra.is_ok()`): `"submitted alpha"` went alone, never `"alphax"`, and B is refused while `x` stands.
+///
+/// In neither order is `"beta"` or `A + x + B` ever submitted together.
 #[test]
 fn a_plus_x_plus_b_never_submits_all_three_together() {
     let (env, id) = in_a_turn("after-a-x-b");
@@ -1190,14 +1204,168 @@ fn a_plus_x_plus_b_never_submits_all_three_together() {
         let b = s.spawn(|| env.prompt(&id, "beta"));
         (a.join().unwrap(), b.join().unwrap())
     });
-    assert!(typed_only(&ra), "A should stay kept: {ra:?}");
     assert!(
         box_not_empty(&rb),
         "B should be refused with box_not_empty: {rb:?}"
     );
     let sub = submitted(&env);
+    // The node's own second Enter in `turn-end` sends `"alpha"` with its line break, which `late_dialog.rs` writes as `|`.
+    let norm: Vec<&str> = sub.iter().map(|l| l.trim_end_matches('|')).collect();
+    assert!(
+        !norm.iter().any(|l| l.contains("beta")),
+        "beta must never be submitted: {sub:?}"
+    );
+    assert!(
+        !norm.iter().any(|l| l.contains("alphax")),
+        "a person's letter went out with A's Enter: the known window, see follow-ups: {sub:?}"
+    );
+    if typed_only(&ra) {
+        assert_eq!(
+            norm,
+            vec!["submitted first"],
+            "kept A must not be submitted: {sub:?}"
+        );
+    } else if ra.is_ok() {
+        assert_eq!(
+            norm,
+            vec!["submitted first", "submitted alpha"],
+            "A submitted before x must be alpha alone: {sub:?}"
+        );
+    } else {
+        panic!("unexpected A outcome: {ra:?}");
+    }
+}
+
+/// t-18075: fixed-order counterpart of `a_plus_x_plus_b_never_submits_all_three_together`: A is submitted and confirmed alone before
+/// the person types `x`, then B arrives while `x` stands in the box and is refused with `box_not_empty`.
+#[test]
+fn a_submitted_before_x_still_refuses_b_with_x_in_the_box() {
+    let (env, id) = in_a_turn("after-a-then-x-b");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    assert_eq!(env.prompt(&id, "alpha"), Ok(()));
+    env.wait_screen(&id, "the box ready after alpha", ready_box);
+    let before = submitted(&env);
+    let before_norm: Vec<&str> = before.iter().map(|l| l.trim_end_matches('|')).collect();
+    assert_eq!(
+        before_norm,
+        vec!["submitted first", "submitted alpha"],
+        "alpha must be submitted alone: {before:?}"
+    );
+    input_of(&env, &id).write_input(b"x").unwrap();
+    env.wait_screen(&id, "x in box", |sc| sc.contains("> x"));
+    let rb = env.prompt(&id, "beta");
+    assert!(
+        box_not_empty(&rb),
+        "B should be refused with box_not_empty while x stands: {rb:?}"
+    );
+    let sub = submitted(&env);
+    // The node's own second Enter in `turn-end` sends `"alpha"` with its line break, which `late_dialog.rs` writes as `|`.
+    let norm: Vec<&str> = sub.iter().map(|l| l.trim_end_matches('|')).collect();
+    assert_eq!(
+        norm,
+        vec!["submitted first", "submitted alpha"],
+        "only alpha must be submitted: {sub:?}"
+    );
+}
+
+/// t-18075 R1 (empirical check): when the box holds `"alpha\nx"` drawn whole (`> alpha\r\n  x`), B must be refused with
+/// `box_not_empty` and `"beta"` must never be submitted.
+#[test]
+fn r1_two_line_box_drawn_whole_refuses_b() {
+    let (env, id) = in_a_turn("r1-two-line");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    // Coalesce Enter and `x` into one write so `turn-end` stores `"alpha\nx"` and draws `> alpha\r\n  x`.
+    input_of(&env, &id).write_input(b"alpha\rx").unwrap();
+    env.wait_screen(&id, "two-line box drawn whole", |sc| {
+        sc.contains("> alpha") && sc.contains("  x")
+    });
+    let rb = env.prompt(&id, "beta");
+    let sub = submitted(&env);
+    eprintln!("R1: rb={rb:?} sub={sub:?}");
+    assert!(
+        box_not_empty(&rb),
+        "R1: B must be refused on two-line box drawn whole: {rb:?}"
+    );
     assert!(
         !sub.iter().any(|l| l.contains("beta")),
-        "beta must never be submitted: {sub:?}"
+        "R1: beta must never be submitted: {sub:?}"
+    );
+}
+
+/// t-18075 (a): `half-draw-200` clears the screen, flushes, waits 200 ms, then draws `BOOT-FOOTER\r\n> ...`.
+/// With a known draft key (`x`) written, B arrives during the 200 ms clear gap: B must wait for the redraw and be refused with
+/// `box_not_empty`, never typed into the cleared screen.
+#[test]
+fn r2a_half_drawn_screen_waits_and_refuses_b_with_draft() {
+    let env = Env::new("r2a-half-draw");
+    let id = env.launch("half-draw-200");
+    env.wait_screen(&id, "empty box", ready_box);
+    assert_eq!(env.prompt(&id, "first"), Ok(()));
+    env.wait_screen(&id, "empty box after first", ready_box);
+    input_of(&env, &id).write_input(b"x").unwrap();
+    env.wait_screen(&id, "cleared screen", |sc| !sc.contains("BOOT-FOOTER"));
+    let rb = env.prompt(&id, "beta");
+    let keys = env.keys("half-draw-200");
+    eprintln!("R2a: rb={rb:?} keys={keys:?}");
+    assert!(
+        box_not_empty(&rb),
+        "R2a: B must be refused after waiting for half-drawn screen: {rb:?}"
+    );
+    assert!(
+        !keys.iter().any(|l| l.contains("beta")),
+        "R2a: beta must never be typed: {keys:?}"
+    );
+}
+
+/// t-18075 (b): a program that hides its box while it works (`no-box`). After the first prompt's Enter is pressed, the sender must
+/// hear `Ok(())` in about `NO_BOX` (~500 ms), not wait the full 3 s `ANSWER_WITHIN` and get `typed`.
+#[test]
+fn r2b_no_box_while_working_returns_ok_near_no_box() {
+    let env = Env::new("r2b-no-box");
+    let id = env.launch("no-box");
+    env.wait_screen(&id, "empty box", ready_box);
+    let t0 = std::time::Instant::now();
+    let r = env.prompt(&id, "first");
+    let elapsed = t0.elapsed();
+    eprintln!("R2b: r={r:?} elapsed={elapsed:?}");
+    assert_eq!(r, Ok(()), "no-box prompt must succeed: {r:?}");
+    assert!(
+        elapsed < std::time::Duration::from_millis(2000),
+        "no-box prompt must return near NO_BOX (~500 ms), not 3 s: {elapsed:?}"
+    );
+}
+
+/// t-18075 (c): like Codex working with its placeholder drawn (`ready` false, `typed` false, `input_box` readable with placeholder).
+/// After a person types a letter and clears it with backspace (setting `snap.at = Some`), B must still go through (`Ok(())`).
+#[test]
+fn r2c_working_empty_box_after_arrow_key_lets_b_through() {
+    let env = Env::new("r2c-work-empty");
+    let id = env.launch("work-empty");
+    env.wait_screen(&id, "empty box", ready_box);
+    assert_eq!(env.prompt(&id, "first"), Ok(()));
+    // Working screen with Codex's placeholder drawn (`ready` and `typed` are false because `not = [{ contains = "WORKING:" }]`).
+    env.wait_screen(&id, "working box with placeholder", |sc| {
+        sc.contains("WORKING:") && sc.contains("Ask Codex to do anything")
+    });
+    // A letter and its backspace set `DraftState.at = Some(...)` while leaving the placeholder drawn.
+    input_of(&env, &id).write_input(b"a\x7f").unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !env.keys("work-empty").iter().any(|l| l.contains("a\u{7f}")) {
+        assert!(
+            std::time::Instant::now() < until,
+            "timed out waiting for a+backspace: {:?}",
+            env.keys("work-empty")
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    env.wait_screen(&id, "working placeholder after backspace", |sc| {
+        sc.contains("WORKING:") && sc.contains("Ask Codex to do anything")
+    });
+    let rb = env.prompt(&id, "beta");
+    eprintln!("R2c: rb={rb:?} keys={:?}", env.keys("work-empty"));
+    assert_eq!(
+        rb,
+        Ok(()),
+        "R2c: B must go through when box is readable with placeholder while working: {rb:?}"
     );
 }

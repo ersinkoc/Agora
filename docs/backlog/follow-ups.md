@@ -1023,6 +1023,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   again only after one read of the screen shows it alone in the box and the agent idle, with the terminal's writer held. That keeps a
   person's keys out, not the program: what it draws between the read and the key is not seen (`tick` in
   `crates/agora-node/src/supervisor/left_prompt.rs`). It can only be closed by a program that says itself what it takes.
+- **A letter typed while the program is not reading yet is not seen by the draft check** (t-18075, known limit of looking at the screen).
+  While the program has not drawn the key yet and the old empty box is still on screen, `check_box_for_prompt` reads the old box as empty
+  and lets B go behind it; a screen cleared in the few milliseconds between the pre-lock unreadable wait and the lock in `images.rs` is
+  taken as an empty box too. Mend: wait for output after the key's write.
 - **A key typed between the look and the paste of a dispatched task can still go with the task** (t-18075, small form). Held and direct
   gives check the box and wait while a draft stands (`box_holds_task` in `crates/agora-node/src/supervisor/left_prompt.rs`), and
   `deliver_held` rechecks `is_running` and `given_claim_is_current` before pasting; closing the last millisecond gap between look and paste
