@@ -1719,6 +1719,90 @@ fn an_agent_that_comes_back_keeps_its_card_in_a_flow() {
     s.end();
 }
 
+/// t-15779: a machine that has more to say than fits in [`LINK_SETTLED_MS`] is judged by what came so far. Each history is cut after every
+/// event and judged there: only a card the whole history gives back too is ever given back early.
+#[test]
+fn a_machine_judged_before_it_has_said_all_gives_back_no_other_card() {
+    type History = fn(&str, &str, u8) -> Vec<Body>;
+    fn new_run(node: &str, agent: &str, first: u8) -> Body {
+        let Body::AgentStarted(mut start) = started(node, agent, first) else {
+            unreachable!("a start")
+        };
+        start.run_id = vec![first + 150; 16];
+        Body::AgentStarted(start)
+    }
+    fn resume_word(agent: &str) -> Body {
+        Body::AgentReachChanged(v::AgentReachChanged {
+            agent_id: agent.into(),
+            reach: "resume".into(),
+            ..Default::default()
+        })
+    }
+    fn paused(agent: &str) -> Body {
+        Body::AgentExited(v::AgentExited {
+            agent_id: agent.into(),
+            restartable: true,
+            resumable: true,
+            paused: true,
+            pause_id: "pause-1".into(),
+            ..Default::default()
+        })
+    }
+    let histories: [(&str, bool, History); 8] = [
+        ("exit", false, |_, a, _| vec![ended(a)]),
+        ("exit-new-run", false, |n, a, f| {
+            vec![ended(a), new_run(n, a, f)]
+        }),
+        ("exit-resumed", false, |n, a, f| {
+            vec![ended(a), resume_word(a), new_run(n, a, f)]
+        }),
+        ("restart-kept", true, |n, a, f| {
+            vec![online(n, &[(a, f)]), started(n, a, f)]
+        }),
+        ("restart-kept-exit", false, |n, a, f| {
+            vec![online(n, &[(a, f)]), started(n, a, f), ended(a)]
+        }),
+        ("restart-lost", false, |n, a, f| {
+            vec![online(n, &[]), new_run(n, a, f)]
+        }),
+        ("paused", true, |n, a, f| vec![paused(a), new_run(n, a, f)]),
+        ("paused-restart", true, |n, a, f| {
+            vec![paused(a), online(n, &[]), new_run(n, a, f)]
+        }),
+    ];
+    for (name, stays, history) in histories {
+        for cut in 0.. {
+            let (s, card, _, node, agent) = held(&format!("late-{name}-{cut}"));
+            let first = if agent == "d1" { 3 } else { 5 };
+            let mut said = history(&node, &agent, first);
+            if cut > said.len() {
+                s.end();
+                break;
+            }
+            let later = said.split_off(cut);
+            say(&s, &node, said);
+            s.drive(31_000);
+            let early = s.status(&card);
+            say(&s, &node, later);
+            s.drive(62_000);
+            let expected = if stays {
+                TaskStatus::Claimed
+            } else {
+                TaskStatus::Open
+            };
+            assert_eq!(
+                s.status(&card),
+                expected,
+                "{name}, all said, judged at {cut}"
+            );
+            if stays {
+                assert_eq!(early, TaskStatus::Claimed, "{name}, judged at {cut}");
+            }
+            s.end();
+        }
+    }
+}
+
 /// t-15781: the person decides the work while its reviewer has the review: the run goes on in that pass, the reviewer keeps the card,
 /// and its late no closes the card and moves nothing.
 #[test]

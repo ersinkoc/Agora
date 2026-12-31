@@ -74,10 +74,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the snapshot, and only a card paused as `expired` still says it. A window that was open at the end does show it. Keeping the last ended
   flow in the snapshot needs a field in `schema/`.
 
-- **A flow judges by the clock whether a machine that linked again has told the hub all it missed** (t-15779, 2026-12-27). A card whose agent
-  ended is given back once the machine's link has been up for 30 seconds here (`LINK_SETTLED_MS`, `crates/agora-hub/src/hub/flows.rs`). No
-  message says "that was all": a machine that needs longer to send what the hub missed can still be judged early, and then the card is open
-  again and given anew. A real mark needs a field in `schema/`.
+- **A paused agent that went on while its machine was away can lose its card after seven days** (t-15779, 2026-12-31, from reading, never
+  seen). The hub counts the seven days of a paused agent's cards by its own clock. When the agent goes on before they are over but its
+  machine links again only after, the first look at the board that comes before its start arrives gives the card back: any board call,
+  or a flow's pass from 30 seconds after the link (`LINK_SETTLED_MS`). Nothing else a late machine still has to say gives a card back
+  too early (`a_machine_judged_before_it_has_said_all_gives_back_no_other_card`), so no message has to say "that was all".
 - **A card says only "Waiting" while its machine refuses the give because its own clock is past the flow's end** (t-16103, **decision**,
   2026-12-28). The machine's clock is ahead of the hub's, or it still keeps an earlier end. The hub asks it again less and less often, up to each
   minute, and after ten minutes the leader hears that no agent takes the card, which is not the cause. The reason on the card needs a word in
