@@ -33,15 +33,17 @@ const user = (id: number): ChatLine => ({ id, atMs: 0, role: 'user', kind: 'text
 const chunk = (id: number): ChatLine => ({ id, atMs: 0, role: 'agent', kind: 'text', text: 'x', path: '' });
 
 // jsdom has no layout: every drawn child of the log is 100 px tall, the log is 500 px tall unless a test resizes it, and it remembers its
-// own scrollTop (clamped to its end, as a browser does).
-function layout(log: HTMLElement) {
+// own scrollTop (clamped to its end, as a browser does). `room` is the log's height where something beside it decides that: every read then
+// lays the log out first, as a browser's does, and the offset is cut to the way there is.
+function layout(log: HTMLElement, room?: () => number) {
   let top = 0;
   let height = 500;
   let extra = 0; // content that grew in place (a fold opened)
   const scrollHeight = () => (log.firstElementChild?.children.length ?? log.children.length) * 100 + extra;
   Object.defineProperty(log, 'scrollHeight', { get: scrollHeight });
-  Object.defineProperty(log, 'clientHeight', { get: () => height });
-  Object.defineProperty(log, 'scrollTop', { get: () => top, set: (v: number) => { top = Math.max(0, Math.min(v, scrollHeight() - height)); } });
+  const laid = () => { if (room) { height = room(); top = Math.max(0, Math.min(top, scrollHeight() - height)); } };
+  Object.defineProperty(log, 'clientHeight', { get: () => { laid(); return height; } });
+  Object.defineProperty(log, 'scrollTop', { get: () => { laid(); return top; }, set: (v: number) => { laid(); top = Math.max(0, Math.min(v, scrollHeight() - height)); } });
   return { resize: (h: number) => { height = h; }, grow: (px: number) => { extra += px; } };
 }
 const gap = (log: HTMLElement) => log.scrollHeight - log.scrollTop - log.clientHeight;
@@ -181,6 +183,50 @@ describe('following through a resize', () => {
     resizeObserved();
     expect(gap(log)).toBe(150); // what they opened stays under the pointer
     expect(pill()).toBe(true); // and the log has left the tail
+  });
+  // t-18152: the message box measures its text by going back to its rows for a moment. The log is taller in that moment, the browser cuts
+  // its offset, and the box is as high as before when anyone looks: no observer fires, only a scroll event comes.
+  const typing = (up: number, wrapped: number) => {
+    const source: ChatSource = { connect(on) { on(Array.from({ length: 20 }, (_, i) => user(i + 1)), true); return { close() {} }; } };
+    act(() => root.render(<PromptBox agent={agent()} source={source} send={async () => true} />));
+    const log = host.querySelector<HTMLElement>('[role=log]') as HTMLElement;
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    // The box is 20 px at rest and `wrapped` px with its text, and the log has what the box leaves. A read of either lays both out.
+    const boxHeight = () => (box.style.height ? parseFloat(box.style.height) : 20);
+    layout(log, () => 520 - boxHeight());
+    const read = () => { void log.scrollTop; return boxHeight(); };
+    Object.defineProperty(box, 'clientHeight', { get: read });
+    Object.defineProperty(box, 'scrollHeight', { get: () => Math.max(read(), wrapped) });
+    const type = (words: string) => act(() => {
+      (Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value') as PropertyDescriptor).set?.call(box, words);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    type('a request that wraps');
+    expect(box.style.height).toBe(`${wrapped}px`);
+    resizeObserved(); // the box did grow: the log is shorter now, and stays on its newest entry
+    expect(gap(log)).toBe(0);
+    if (up > 0) scroll(log, log.scrollTop - up);
+    const top = log.scrollTop;
+    type('a request that wraps, one key on');
+    act(() => { log.dispatchEvent(new Event('scroll')); });
+    expect(box.style.height).toBe(`${wrapped}px`);
+    return { log, top };
+  };
+  it('stays at the newest entry while a request of several lines is typed', () => {
+    const { log } = typing(0, 80); // three lines more than at rest: 60 px, which still counts as "at the end"
+    expect(gap(log)).toBe(0);
+    expect(pill()).toBe(false);
+  });
+  it('goes on following when the request is longer than what counts as "at the end"', () => {
+    const { log } = typing(0, 140);
+    expect(gap(log)).toBe(0);
+    expect(pill()).toBe(false);
+  });
+  it('leaves a reader who scrolled up where they are while they type', () => {
+    const { log, top } = typing(90, 140);
+    expect(log.scrollTop).toBe(top);
+    expect(gap(log)).toBe(90);
+    expect(pill()).toBe(true);
   });
   it('lets the reader scroll away while entries stream in', () => {
     const { log, push } = following();

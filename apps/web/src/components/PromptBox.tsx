@@ -888,10 +888,17 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (!el) return;
     let width = el.clientWidth;
     const fit = () => {
+      // Measuring takes the box back to its rows for a moment. The log above is taller in that moment, and the browser cuts its offset to
+      // the shorter way; the box then has its height again, no size has changed for an observer to see, and the log would stand that much
+      // above its end (t-18152). Its offset is put back as it was, for a reader who scrolled up as well as for one at the end.
+      const above = el.style.height !== '' ? log.current : null;
+      const offset = above?.scrollTop ?? 0;
       el.style.height = '';
       if (el.scrollHeight > el.clientHeight + 1) el.style.height = `${el.scrollHeight}px`;
       const line = parseFloat(getComputedStyle(el).lineHeight);
       if (line > 0 && el.scrollHeight > (COMPOSER_ROWS + 0.9) * line) setGrown(true);
+      // Only a cut is undone: an offset past either end (a phone's bounce) is left to the browser, whose glide a write would stop.
+      if (above && above.scrollTop < Math.min(offset, above.scrollHeight - above.clientHeight)) above.scrollTop = offset;
     };
     // Fitted, the box may show its whole text: the plugin's read-to-end hold is measured again then, or its line would ask to scroll a
     // text that has nothing left to scroll. A box that is not drawn (0 px) shows nobody anything.
