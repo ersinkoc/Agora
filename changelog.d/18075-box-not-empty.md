@@ -1,0 +1,1 @@
+- A message sent from a window is no longer typed behind words that somebody left unsent in the agent's terminal box: it is refused and stays in the message box. Before, both were sent as one.

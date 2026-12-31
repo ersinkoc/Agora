@@ -1092,7 +1092,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     let typing = PromptTyping(Arc::clone(&ctx.supervisor), id.clone());
                     let _ = control.then(prompt.len(), move |c| {
                         // Letters typed meanwhile keep the Enter back: the text stands in the box, for the person at that terminal.
-                        typing.type_in(c, &prompt);
+                        typing.type_in(c, &prompt, None, None);
                     });
                 } else if !has_terminal {
                     let _ = submit_to_adapter(ctx, ctx.sup(), &id, &a.prompt, |_| {});
@@ -1826,10 +1826,17 @@ impl PromptTyping {
         self,
         control: &crate::terminal::InputHandle,
         text: &str,
+        seen_draft: Option<crate::terminal::DraftSnap>,
+        start: Option<&crate::terminal::PromptStart>,
     ) -> crate::supervisor::left_prompt::TypedIn {
         use crate::supervisor::left_prompt::TypedIn;
-        let Ok((before, after)) = crate::task_dispatch::type_prompt_counted(control, text) else {
+        let Ok(outcome) =
+            crate::task_dispatch::type_prompt_counted(control, text, seen_draft, start)
+        else {
             return TypedIn::Failed;
+        };
+        let Some((before, after)) = outcome else {
+            return TypedIn::Draft;
         };
         self.0
             .lock()

@@ -930,20 +930,25 @@ fn a_prompt_in_a_box_a_person_types_in_gets_no_enter() {
 }
 
 /// What `ask` gives while a person types letters into the agent's terminal all the time.
-fn with_letters<T>(env: &Env, id: &str, ask: impl FnOnce() -> T) -> T {
+fn with_letters<T: Send>(env: &Env, id: &str, text: &str, ask: impl FnOnce() -> T + Send) -> T {
     let hands = input_of(env, id);
     let done = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|s| {
-        s.spawn(|| {
-            while !done.load(std::sync::atomic::Ordering::Acquire) {
-                hands.write_input(b"x").unwrap();
-                std::thread::sleep(Duration::from_millis(20));
-            }
+        let asked = s.spawn(ask);
+        env.wait_screen(id, "the text in the box", |scr| {
+            scr.lines().any(|l| l.starts_with('>') && l.contains(text))
         });
-        std::thread::sleep(Duration::from_millis(100));
-        let answer = ask();
-        done.store(true, std::sync::atomic::Ordering::Release);
-        answer
+        std::thread::scope(|inner| {
+            inner.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    hands.write_input(b"x").unwrap();
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let answer = asked.join().unwrap();
+            done.store(true, std::sync::atomic::Ordering::Release);
+            answer
+        })
     })
 }
 
@@ -955,7 +960,23 @@ fn letters_typed_with_a_prompt_are_never_sent_by_the_node() {
     env.wait_screen(&id, "the end of the turn", ready_box);
     // Past the moment in which the program reads nothing: a prompt goes at once now.
     std::thread::sleep(Duration::from_millis(2500));
-    let answer = with_letters(&env, &id, || env.prompt(&id, "second"));
+    let answer = std::thread::scope(|s| {
+        let asked = s.spawn(|| env.prompt(&id, "second"));
+        env.wait_screen(&id, "the text in the box", |s| s.contains("> second"));
+        let done = std::sync::atomic::AtomicBool::new(false);
+        let hands = input_of(&env, &id);
+        std::thread::scope(|inner| {
+            inner.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Acquire) {
+                    hands.write_input(b"x").unwrap();
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let answer = asked.join().unwrap();
+            done.store(true, std::sync::atomic::Ordering::Release);
+            answer
+        })
+    });
     assert!(typed_only(&answer), "{answer:?}");
     std::thread::sleep(Duration::from_secs(3));
     assert_eq!(submitted(&env), ["submitted first"]);
@@ -969,18 +990,15 @@ fn taken_back(tag: &str, letters: usize, left: &str) {
     // Past the moment in which the program reads nothing: a prompt goes at once now.
     std::thread::sleep(Duration::from_millis(2500));
     let hands = input_of(&env, &id);
-    let end = Instant::now() + Duration::from_secs(10);
     let answer = std::thread::scope(|s| {
         let asked = s.spawn(|| env.prompt(&id, "second"));
-        // Letters before the text, with it and behind it, until the moment of its Enter is over.
-        let mut seen = None;
-        while seen.is_none_or(|at: Instant| at.elapsed() < Duration::from_millis(250)) {
-            assert!(Instant::now() < end, "{:?}", env.screen(&id));
+        // Letters while the text stands in the box and behind it, until the moment of its Enter is over (t-18075: letters already in
+        // the box before the prompt are refused with box_not_empty).
+        env.wait_screen(&id, "the text in the box", |s| s.contains("> second"));
+        let until = Instant::now() + Duration::from_millis(250);
+        while Instant::now() < until {
             hands.write_input(b"x").unwrap();
             std::thread::sleep(Duration::from_millis(20));
-            if seen.is_none() && env.screen(&id).contains("second") {
-                seen = Some(Instant::now());
-            }
         }
         std::thread::sleep(Duration::from_millis(100));
         let screen = env.screen(&id);
@@ -1028,6 +1046,8 @@ fn an_image_of_a_prompt_left_in_the_box_stays_the_agents() {
         .unwrap()
         .unwrap();
     env.wait_screen(&id, "the end of the turn", ready_box);
+    // Past the moment in which the program reads nothing: a prompt goes at once now.
+    std::thread::sleep(Duration::from_millis(2500));
     let ask = || {
         env.client()
             .call(Cmd::AgentPrompt(v1::AgentPrompt {
@@ -1039,7 +1059,145 @@ fn an_image_of_a_prompt_left_in_the_box_stays_the_agents() {
             .map(|_| ())
             .map_err(|e| e.code)
     };
-    let answer = with_letters(&env, &id, ask);
+    let answer = with_letters(&env, &id, "look", ask);
     assert_eq!(answer, Err("agent.blocked".into()));
     assert_eq!(ask(), Err("attach.unknown".into()));
+}
+
+fn box_not_empty(r: &Result<(), (String, String)>) -> bool {
+    matches!(r, Err((code, reason)) if code == "agent.blocked" && reason.contains("box_not_empty"))
+}
+
+/// t-18075: once past startup, a prompt into a box that already holds a person's unsent text is refused with `box_not_empty` and nothing
+/// is typed into the terminal.
+#[test]
+fn a_prompt_behind_a_persons_words_is_refused_with_box_not_empty() {
+    let (env, id) = in_a_turn("after-person-draft");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    input_of(&env, &id).write_input(b"my draft").unwrap();
+    env.wait_screen(&id, "the person's draft", |s| s.contains("> my draft"));
+    let answer = env.prompt(&id, "from window");
+    assert!(box_not_empty(&answer), "{answer:?}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(submitted(&env), ["submitted first"]);
+    assert!(!env.screen(&id).contains("from window"));
+}
+
+/// t-18075: an attached image stays with the sender when the prompt is refused for `box_not_empty`, and can be sent once the box is clear.
+#[test]
+fn a_prompt_with_an_image_behind_a_persons_words_keeps_its_image() {
+    let (env, id) = in_a_turn("after-image-draft");
+    let image = vec![9u8; 16];
+    env.client()
+        .call(Cmd::AgentAttach(v1::AgentAttach {
+            agent_id: id.clone(),
+            attachment_id: image.clone(),
+            mime: "image/gif".into(),
+            index: 0,
+            total: 1,
+            size: 6,
+            data: b"GIF89a".to_vec(),
+        }))
+        .unwrap()
+        .unwrap();
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    input_of(&env, &id).write_input(b"draft").unwrap();
+    env.wait_screen(&id, "the person's draft", |s| s.contains("> draft"));
+    let send = || {
+        env.client()
+            .call(Cmd::AgentPrompt(v1::AgentPrompt {
+                attachment_ids: vec![image.clone()],
+                agent_id: id.clone(),
+                text: "look".into(),
+            }))
+            .unwrap()
+            .map(|_| ())
+            .map_err(|e| {
+                let reason = e
+                    .params
+                    .get("reason")
+                    .and_then(|p| p.value.as_ref())
+                    .map(|v| format!("{v:?}"))
+                    .unwrap_or_default();
+                (e.code, reason)
+            })
+    };
+    let refused = send();
+    assert!(box_not_empty(&refused), "{refused:?}");
+    input_of(&env, &id)
+        .write_input(b"\x7f\x7f\x7f\x7f\x7f")
+        .unwrap();
+    env.wait_screen(&id, "the cleared box", ready_box);
+    assert_eq!(send(), Ok(()));
+}
+
+/// t-18075: an empty box after startup still takes the prompt normally.
+#[test]
+fn a_prompt_into_an_empty_box_after_startup_goes_through() {
+    let (env, id) = in_a_turn("after-empty-box");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    assert_eq!(env.prompt(&id, "second"), Ok(()));
+    wait_submitted(&env, &["submitted first", "submitted second|"]);
+}
+
+/// t-18075: a standing prompt of the node's own does not block the next prompt with `box_not_empty`.
+#[test]
+fn a_prompt_behind_the_nodes_own_standing_prompt_goes_through() {
+    let (env, id) = in_a_turn("after-own-standing");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let first = env.prompt(&id, "second");
+    assert!(first.is_ok() || typed_only(&first), "{first:?}");
+    let next = env.prompt(&id, "third");
+    assert!(!box_not_empty(&next), "{next:?}");
+}
+
+/// t-18075: letters typed and deleted, then a prompt sent (node's Enter clears the mark), then a second prompt: both go through.
+#[test]
+fn letters_typed_and_deleted_do_not_block_the_prompt_after_the_nodes_enter() {
+    let (env, id) = in_a_turn("after-deleted-draft");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    input_of(&env, &id).write_input(b"ab").unwrap();
+    env.wait_screen(&id, "the letters", |s| s.contains("> ab"));
+    input_of(&env, &id).write_input(b"\x7f\x7f").unwrap();
+    env.wait_screen(&id, "the cleared box", ready_box);
+    assert_eq!(env.prompt(&id, "second"), Ok(()));
+    wait_submitted(&env, &["submitted first", "submitted second"]);
+    assert_eq!(env.prompt(&id, "third"), Ok(()));
+}
+
+/// t-18075: when a person typed and sent their own words with Enter, the next prompt goes through normally.
+#[test]
+fn a_prompt_after_a_person_sent_their_own_words_goes_through() {
+    let (env, id) = in_a_turn("after-person-sent");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    input_of(&env, &id).write_input(b"hi").unwrap();
+    env.wait_screen(&id, "the person's text", |s| s.contains("> hi"));
+    input_of(&env, &id).write_input(b"\r").unwrap();
+    wait_submitted(&env, &["submitted first", "submitted hi"]);
+    assert_eq!(env.prompt(&id, "second"), Ok(()));
+}
+
+/// t-18075: A + x + B on a real terminal: A is typed, the person types `x` before A's Enter, and B arrives while A is still in flight.
+/// B must be refused with `box_not_empty` (or `typed` if A's own Enter was held back), and `A + x + B` must never be submitted together.
+#[test]
+fn a_plus_x_plus_b_never_submits_all_three_together() {
+    let (env, id) = in_a_turn("after-a-x-b");
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let (ra, rb) = std::thread::scope(|s| {
+        let a = s.spawn(|| env.prompt(&id, "alpha"));
+        env.wait_screen(&id, "alpha in box", |sc| sc.contains("> alpha"));
+        input_of(&env, &id).write_input(b"x").unwrap();
+        let b = s.spawn(|| env.prompt(&id, "beta"));
+        (a.join().unwrap(), b.join().unwrap())
+    });
+    assert!(typed_only(&ra), "A should stay kept: {ra:?}");
+    assert!(
+        box_not_empty(&rb),
+        "B should be refused with box_not_empty: {rb:?}"
+    );
+    let sub = submitted(&env);
+    assert!(
+        !sub.iter().any(|l| l.contains("beta")),
+        "beta must never be submitted: {sub:?}"
+    );
 }

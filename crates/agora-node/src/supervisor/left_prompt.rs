@@ -199,6 +199,45 @@ impl Supervisor {
             && self.left_look(id, &w.texts).and_then(|l| l.holds) == Some(true)
     }
 
+    /// t-18075: checks whether `id`'s live box holds somebody's unsent draft at look time, returning a [`crate::terminal::DraftSnap`]
+    /// to be re-checked under `InputLine::writer` right before writing.
+    /// When `prompts_typing > 0`, returns `Ok(Some(snap))` so the late check catches any key typed after the previous node write (`A+x+B`).
+    pub(crate) fn check_box_for_prompt(
+        &self,
+        id: &AgentId,
+        text: &str,
+    ) -> Result<Option<crate::terminal::DraftSnap>, ()> {
+        let Some(e) = self.agents.get(id) else {
+            return Ok(None);
+        };
+        let Some(term) = e.terminal.as_ref() else {
+            return Ok(None);
+        };
+        let typing = e.prompts_typing > 0;
+        let snap = term.draft_snap(typing);
+        if typing {
+            // While another prompt is being typed, the box holds that prompt; only keys after its write count.
+            return Ok(Some(snap));
+        }
+        if snap.at.is_none() {
+            return Ok(Some(snap));
+        }
+        if !self.screen_check(id, text).is_some_and(|c| c.holds) {
+            return Ok(Some(snap));
+        }
+        if let Some(w) = &e.left {
+            let same_launch = term.launch() == w.launch;
+            if !w.foreign
+                && same_launch
+                && !wrote_else(e, w)
+                && self.left_look(id, &w.texts).and_then(|l| l.holds) == Some(true)
+            {
+                return Ok(Some(snap));
+            }
+        }
+        Err(())
+    }
+
     fn left_look(&self, id: &AgentId, texts: &[String]) -> Option<Look> {
         // The box may have let the first ones go before the last was typed.
         let mut last = None;
@@ -362,6 +401,8 @@ pub(crate) enum TypedIn {
     Kept,
     /// Nothing: the terminal takes no more writes.
     Failed,
+    /// t-18075: nothing was written because somebody typed a draft key between the look and the write.
+    Draft,
 }
 
 /// What the sender of a prompt hears.
@@ -376,6 +417,8 @@ pub(crate) enum BoxAnswer {
     Untyped,
     /// It was not written: the program has ended.
     Gone,
+    /// t-18075: it was not written because somebody typed a draft key between the look and the write.
+    Draft,
 }
 
 /// Waits for what the sender of the prompt `text`, queued on the input line of `id`, has to be told. `entered` is set once its typing
@@ -402,6 +445,7 @@ pub(crate) fn ask_the_box(
     loop {
         let done = match entered.get() {
             Some(TypedIn::Failed) => return BoxAnswer::Gone,
+            Some(TypedIn::Draft) => return BoxAnswer::Draft,
             Some(TypedIn::Kept) => return BoxAnswer::Stands,
             Some(TypedIn::Entered) => true,
             None => false,

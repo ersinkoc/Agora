@@ -1034,13 +1034,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   again only after one read of the screen shows it alone in the box and the agent idle, with the terminal's writer held. That keeps a
   person's keys out, not the program: what it draws between the read and the key is not seen (`tick` in
   `crates/agora-node/src/supervisor/left_prompt.rs`). It can only be closed by a program that says itself what it takes.
-- **A prompt is typed behind words a person left in the agent's box, and both are sent as one** (t-17908, by reading). Who sends: a person
-  from the message box of a window or the terminal client, once the agent is past its startup window (`deliver` in
-  `crates/agora-node/src/control/execute/images.rs`). What the box holds: what that person, or another one in another window, typed into
-  the terminal and did not send. The node types the message behind it and presses Enter. The startup path refuses there with
-  `box_not_empty`. The sender should hear the same: nothing was typed, the box holds words, finish or clear them there and send again; and
-  the message box keeps the text. Open: a kind whose box the node cannot read stays as it is, and a prompt of the node's own that still
-  stands there (`left_prompt.rs`) is no person's text and must not refuse the next one.
+- **Held tasks, flow tasks, and mail do not yet wait for a draft left in the agent's box** (t-18075, part 2). Window prompts refuse with
+  `box_not_empty`; `takes_held` (`crates/agora-node/src/daemon/workers.rs`) follows in part 2 so held tasks wait like a busy agent.
 - **An agent that gives a held card back can still be handed its text** (t-18075, agent-335, by reading). A task given to a terminal agent
   that is busy waits in the node (`held` in `task_dispatch.rs`). When that agent releases, completes or hands on the card meanwhile,
   `task_over` forgets only that it runs the card, not the waiting text. Another agent can claim the card, and the first one still gets the

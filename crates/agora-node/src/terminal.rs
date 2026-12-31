@@ -736,6 +736,8 @@ pub struct InputLine {
     writer: Mutex<u64>,
     /// The last write that was typed ([`Wrote::Typed`]). Changed only with the writer held.
     typed: std::sync::atomic::AtomicU64,
+    /// t-18075: unsent-draft tracking updated only after a successful PTY write while `writer` is held.
+    draft: Mutex<DraftState>,
     /// The first characters of a text the node typed on their own, and the write they were ([`InputHandle::keep_piece`]).
     piece: Mutex<Option<(u64, String)>>,
 }
@@ -761,7 +763,14 @@ impl InputLine {
         self.write_as(Wrote::Typed, action)
     }
 
+    fn draft(&self) -> MutexGuard<'_, DraftState> {
+        self.draft
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Every write counts; what `wrote` says decides whether it was typed and whether a kept piece is still the last thing typed.
+    #[cfg(test)]
     fn write_as<R>(&self, wrote: Wrote, action: impl FnOnce() -> R) -> R {
         let mut generation = self.write_generation();
         let before = *generation;
@@ -777,6 +786,32 @@ impl InputLine {
         action()
     }
 
+    /// Like [`Self::write_as`], updating [`DraftState`] only after a `Wrote::Typed` write succeeds (still holding `writer`).
+    fn write_as_draft(
+        &self,
+        wrote: Wrote,
+        bytes: &[u8],
+        action: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let mut generation = self.write_generation();
+        let before = *generation;
+        *generation = generation.wrapping_add(1);
+        let gen = *generation;
+        if wrote == Wrote::Typed {
+            self.typed.store(gen, Ordering::Relaxed);
+        }
+        if wrote == Wrote::Focus {
+            if let Some((at, _)) = self.piece().as_mut().filter(|(at, _)| *at == before) {
+                *at = gen;
+            }
+        }
+        let result = action();
+        if result.is_ok() && wrote == Wrote::Typed {
+            self.draft().record(gen, bytes);
+        }
+        result
+    }
+
     fn piece(&self) -> MutexGuard<'_, Option<(u64, String)>> {
         self.piece
             .lock()
@@ -786,39 +821,233 @@ impl InputLine {
     fn write_if_unchanged<R>(
         &self,
         expected: u64,
+        bytes: &[u8],
         ready: impl FnOnce() -> bool,
-        action: impl FnOnce() -> R,
-    ) -> Option<(u64, R)> {
+        action: impl FnOnce() -> io::Result<R>,
+    ) -> Option<(u64, io::Result<R>)> {
         let generation = self.try_writer()?;
         if *generation != expected || !ready() {
             return None;
         }
-        Some(self.write_next(generation, action))
+        Some(self.write_next(generation, bytes, false, action))
     }
 
     /// [`Self::write_if_unchanged`] for a caller that minds only what was typed: `expected` is the last write that was.
     fn write_if_untyped<R>(
         &self,
         expected: u64,
+        bytes: &[u8],
         ready: impl FnOnce() -> bool,
-        action: impl FnOnce() -> R,
-    ) -> Option<(u64, R)> {
+        action: impl FnOnce() -> io::Result<R>,
+    ) -> Option<(u64, io::Result<R>)> {
         let generation = self.try_writer()?;
         if self.typed.load(Ordering::Relaxed) != expected || !ready() {
             return None;
         }
-        Some(self.write_next(generation, action))
+        Some(self.write_next(generation, bytes, false, action))
     }
 
     /// A write that fails may have changed what the terminal received, so the attempt is counted before it.
+    /// Draft state is updated while `generation` is still held, so no concurrent key can slip in between.
     fn write_next<R>(
         &self,
         mut generation: MutexGuard<'_, u64>,
-        action: impl FnOnce() -> R,
-    ) -> (u64, R) {
+        bytes: &[u8],
+        is_node_write: bool,
+        action: impl FnOnce() -> io::Result<R>,
+    ) -> (u64, io::Result<R>) {
         *generation = generation.wrapping_add(1);
-        self.typed.store(*generation, Ordering::Relaxed);
-        (*generation, action())
+        let gen = *generation;
+        self.typed.store(gen, Ordering::Relaxed);
+        let result = action();
+        if result.is_ok() {
+            let mut draft = self.draft();
+            if is_node_write {
+                draft.last_node_write = gen;
+            }
+            draft.record_enter_ok(bytes);
+        }
+        (gen, result)
+    }
+
+    /// t-18075: shared implementation of [`InputHandle::write_typed_checked`].
+    fn write_typed_checked_line(
+        &self,
+        bytes: &[u8],
+        seen: Option<DraftSnap>,
+        start: Option<&PromptStart>,
+        action: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<Option<(u64, u64)>> {
+        let writer = self.write_generation();
+        if let Some(snap) = seen {
+            if snap.blocked_by(&self.draft()) {
+                if let Some(s) = start {
+                    s.mark_draft();
+                }
+                return Ok(None);
+            }
+        }
+        if let Some(s) = start {
+            if !s.try_begin() {
+                return Ok(None);
+            }
+        }
+        let before = self.typed.load(Ordering::Relaxed);
+        let (after, wrote) = self.write_next(writer, bytes, true, action);
+        wrote.map(|()| Some((before, after)))
+    }
+}
+
+/// t-18075: shared handoff between a prompt job waiting for `writer` and its sender timing out after `ANSWER_WITHIN`.
+/// Only one side wins: `try_begin` (job, under `writer`, after the draft check) or `try_give_up` (sender, when `cancel()` is false).
+#[derive(Default)]
+pub(crate) struct PromptStart(std::sync::atomic::AtomicU8);
+
+const START_WAITING: u8 = 0;
+const START_BEGUN: u8 = 1;
+const START_GIVEN_UP: u8 = 2;
+const START_DRAFT: u8 = 3;
+
+impl PromptStart {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Job calls under `writer` after the draft check passes, right before writing bytes.
+    pub(crate) fn try_begin(&self) -> bool {
+        self.0
+            .compare_exchange(
+                START_WAITING,
+                START_BEGUN,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    /// Job calls under `writer` if the draft check refuses the write.
+    pub(crate) fn mark_draft(&self) {
+        let _ = self.0.compare_exchange(
+            START_WAITING,
+            START_DRAFT,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
+    /// Sender calls after `waiting.cancel()` returns false. Returns `true` if the job was stopped before writing any byte.
+    pub(crate) fn try_give_up(&self) -> bool {
+        self.0
+            .compare_exchange(
+                START_WAITING,
+                START_GIVEN_UP,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    pub(crate) fn is_draft(&self) -> bool {
+        self.0.load(Ordering::Acquire) == START_DRAFT
+    }
+}
+
+/// t-18075: snapshot of [`DraftState`] taken at the look under the supervisor lock and re-checked under `InputLine::writer`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct DraftSnap {
+    /// Generation of the last unsent draft write, if any.
+    pub(crate) at: Option<u64>,
+    /// Generation of the last node `write_typed`, used when `prompts_typing > 0` (`A + x + B`).
+    pub(crate) node_write: u64,
+    /// Whether another prompt was already being typed when the look ran.
+    pub(crate) typing: bool,
+}
+
+impl DraftSnap {
+    fn blocked_by(self, cur: &DraftState) -> bool {
+        let Some(at) = cur.at else {
+            return false;
+        };
+        if self.typing {
+            at > self.node_write
+        } else {
+            Some(at) != self.at
+        }
+    }
+}
+
+/// t-18075: tracks whether somebody typed or pasted without submitting Enter since the last Enter succeeded.
+/// Bracketed paste (`ESC [ 200 ~` .. `ESC [ 201 ~`) and `ESC` before `\r` are tracked across packet cuts.
+#[derive(Debug, Default)]
+struct DraftState {
+    at: Option<u64>,
+    in_paste: bool,
+    esc_pending: bool,
+    marker: [u8; 6],
+    marker_len: usize,
+    last_node_write: u64,
+}
+
+const PASTE_START: &[u8; 6] = b"\x1b[200~";
+const PASTE_END: &[u8; 6] = b"\x1b[201~";
+
+impl DraftState {
+    fn record(&mut self, gen: u64, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let mut saw_draft = false;
+        let mut saw_submit = false;
+        for &b in bytes {
+            let prev_esc = self.esc_pending;
+            self.esc_pending = b == 0x1b;
+            // Track bracketed paste start/end markers across arbitrary packet boundaries.
+            if self.marker_len < self.marker.len() {
+                if b == PASTE_START[self.marker_len] || b == PASTE_END[self.marker_len] {
+                    self.marker[self.marker_len] = b;
+                    self.marker_len += 1;
+                    if self.marker_len == 6 {
+                        if &self.marker == PASTE_START {
+                            self.in_paste = true;
+                        } else if &self.marker == PASTE_END {
+                            self.in_paste = false;
+                        }
+                        self.marker_len = 0;
+                    }
+                    saw_draft = true;
+                    continue;
+                }
+                self.marker_len = 0;
+            }
+            if b == 0x1b {
+                self.marker[0] = 0x1b;
+                self.marker_len = 1;
+                saw_draft = true;
+                continue;
+            }
+            if self.in_paste {
+                saw_draft = true;
+                continue;
+            }
+            // A plain `\r` outside a paste and not preceded by `ESC` (Shift+Enter) submits.
+            if b == b'\r' && !prev_esc {
+                saw_submit = true;
+                saw_draft = false;
+            } else {
+                saw_draft = true;
+            }
+        }
+        if saw_submit && !saw_draft {
+            self.at = None;
+        } else if saw_draft {
+            self.at = Some(gen);
+        }
+    }
+
+    fn record_enter_ok(&mut self, bytes: &[u8]) {
+        if !self.in_paste && bytes.ends_with(b"\r") && !bytes.ends_with(b"\x1b\r") {
+            self.at = None;
+        }
     }
 }
 
@@ -1011,16 +1240,21 @@ impl InputHandle {
 
     /// Send input to the process (see [`PtyControl::write_input`]), counted once it was written.
     pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
+        let wrote = Wrote::of(bytes);
         self.line
-            .write_as(Wrote::of(bytes), || self.write_counted(bytes))
+            .write_as_draft(wrote, bytes, || self.write_counted(bytes))
     }
 
-    /// Types `bytes` for the node: the last write that was typed before it, and its own ([`Self::try_typed_generation`]).
-    pub(crate) fn write_typed(&self, bytes: &[u8]) -> io::Result<(u64, u64)> {
-        let writer = self.line.write_generation();
-        let before = self.line.typed.load(Ordering::Relaxed);
-        let (after, wrote) = self.line.write_next(writer, || self.write_counted(bytes));
-        wrote.map(|()| (before, after))
+    /// t-18075: types `bytes` for the node, refusing with `Ok(None)` (nothing written) if a later draft key arrived after `seen`
+    /// or if the sender already gave up via `start`.
+    pub(crate) fn write_typed_checked(
+        &self,
+        bytes: &[u8],
+        seen: Option<DraftSnap>,
+        start: Option<&PromptStart>,
+    ) -> io::Result<Option<(u64, u64)>> {
+        self.line
+            .write_typed_checked_line(bytes, seen, start, || self.write_counted(bytes))
     }
 
     /// Types `bytes` when nobody typed since the write `typed`, waiting its turn behind a write under way. `None`: somebody did.
@@ -1029,7 +1263,9 @@ impl InputHandle {
         if self.line.typed.load(Ordering::Relaxed) != typed {
             return Ok(None);
         }
-        let (after, wrote) = self.line.write_next(writer, || self.write_counted(bytes));
+        let (after, wrote) = self
+            .line
+            .write_next(writer, bytes, false, || self.write_counted(bytes));
         wrote.map(|()| Some(after))
     }
 
@@ -1073,7 +1309,7 @@ impl InputHandle {
     ) -> io::Result<Option<u64>> {
         match self
             .line
-            .write_if_untyped(typed, ready, || self.write_counted(bytes))
+            .write_if_untyped(typed, bytes, ready, || self.write_counted(bytes))
         {
             Some((next, result)) => result.map(|()| Some(next)),
             None => Ok(None),
@@ -1090,7 +1326,7 @@ impl InputHandle {
     ) -> io::Result<Option<u64>> {
         match self
             .line
-            .write_if_unchanged(generation, ready, || self.write_counted(bytes))
+            .write_if_unchanged(generation, bytes, ready, || self.write_counted(bytes))
         {
             Some((next, result)) => result.map(|()| Some(next)),
             None => Ok(None),
@@ -1493,6 +1729,16 @@ impl TerminalHandle {
             return Ok(None);
         }
         agora_platform::process_name(front).map(Some)
+    }
+
+    /// t-18075: current draft state snapshot (used at the supervisor look before queueing a prompt).
+    pub(crate) fn draft_snap(&self, typing: bool) -> DraftSnap {
+        let d = self.line.draft();
+        DraftSnap {
+            at: d.at,
+            node_write: d.last_node_write,
+            typing,
+        }
     }
 
     /// A handle that writes input without the terminal (or whatever lock reached it): clone it, let go of the locks, then
@@ -2043,8 +2289,12 @@ mod tests {
         let typed = line.typed.load(Ordering::Relaxed);
         line.write_as(Wrote::Report, || {});
         line.write_as(Wrote::Focus, || {});
-        assert!(line.write_if_untyped(typed, || true, || {}).is_some());
-        assert!(line.write_if_untyped(typed, || true, || {}).is_none());
+        assert!(line
+            .write_if_untyped(typed, b"", || true, || Ok(()))
+            .is_some());
+        assert!(line
+            .write_if_untyped(typed, b"", || true, || Ok(()))
+            .is_none());
     }
 
     #[test]
@@ -2052,7 +2302,10 @@ mod tests {
     fn a_persons_key_can_interrupt_reviewed_submission_without_waiting_for_its_echo() {
         let line = Arc::new(InputLine::default());
         let before = *line.write_generation();
-        let (paste, ()) = line.write_if_unchanged(before, || true, || {}).unwrap();
+        let (paste, res) = line
+            .write_if_unchanged(before, b"", || true, || Ok(()))
+            .unwrap();
+        res.unwrap();
         let other = InputLine::default();
         other.write(|| {});
         assert_eq!(*line.write_generation(), paste);
@@ -2064,10 +2317,17 @@ mod tests {
         person.join().unwrap().unwrap();
 
         assert!(line
-            .write_if_unchanged(paste, || true, || panic!("interleaved Enter"))
+            .write_if_unchanged(
+                paste,
+                b"",
+                || true,
+                || -> io::Result<()> { panic!("interleaved Enter") },
+            )
             .is_none());
         let current = *line.write_generation();
-        assert!(line.write_if_unchanged(current, || true, || {}).is_some());
+        assert!(line
+            .write_if_unchanged(current, b"", || true, || Ok(()))
+            .is_some());
     }
 
     #[test]
@@ -3242,5 +3502,222 @@ mod tests {
         // Second attach is ignored (OnceLock) and does not notify again.
         attach_exit_wake(&i, &wake);
         assert!(!wake.wait_timeout(Duration::from_millis(20), &mut last));
+    }
+
+    #[test]
+    fn draft_state_tracks_enter_paste_and_split_markers() {
+        type DraftCase<'a> = (&'a str, &'a [(&'a [u8], bool)]);
+        let cases: &[DraftCase<'_>] = &[
+            ("plain enter", &[(b"\r", false)]),
+            ("abc + enter", &[(b"abc\r", false)]),
+            ("newline", &[(b"a\nb", true)]),
+            ("esc cr (shift+enter)", &[(b"\x1b\r", true)]),
+            ("paste with cr inside", &[(b"\x1b[200~a\rb\x1b[201~", true)]),
+            ("paste + enter", &[(b"\x1b[200~a\rb\x1b[201~\r", false)]),
+            ("enter then abc", &[(b"\rabc", true)]),
+            (
+                "split paste across 3 packets",
+                &[(b"\x1b[200~", true), (b"hi\r", true), (b"x\x1b[201~", true)],
+            ),
+            (
+                "split paste then enter",
+                &[
+                    (b"\x1b[200~hi", true),
+                    (b"\r\x1b[201~", true),
+                    (b"\r", false),
+                ],
+            ),
+            (
+                "split marker itself",
+                &[(b"\x1b[2", true), (b"00~hi\r\x1b[20", true), (b"1~", true)],
+            ),
+        ];
+        for (name, steps) in cases {
+            let mut d = DraftState::default();
+            for (i, (c, want_draft)) in steps.iter().enumerate() {
+                d.record(i as u64 + 1, c);
+                assert_eq!(d.at.is_some(), *want_draft, "{name} step {i}: {d:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn draft_snap_blocks_a_plus_x_plus_b_and_late_keys() {
+        // Prompt A written at gen 10.
+        let mut d = DraftState {
+            last_node_write: 10,
+            ..Default::default()
+        };
+        let snap_while_typing = DraftSnap {
+            at: None,
+            node_write: 10,
+            typing: true,
+        };
+        // No key yet: allowed.
+        assert!(!snap_while_typing.blocked_by(&d));
+        // Person types `x` at gen 11 while A is in flight -> B must be blocked.
+        d.record(11, b"x");
+        assert!(snap_while_typing.blocked_by(&d));
+        // Older key (gen 5 <= 10) must not block when typing.
+        d.at = Some(5);
+        assert!(!snap_while_typing.blocked_by(&d));
+        // When not typing, any change since look blocks.
+        let snap_idle = DraftSnap {
+            at: None,
+            node_write: 10,
+            typing: false,
+        };
+        assert!(snap_idle.blocked_by(&d));
+        // Failed enter leaves draft set.
+        d.at = Some(12);
+        d.record_enter_ok(b"\x1b\r");
+        assert_eq!(d.at, Some(12));
+        d.record_enter_ok(b"\r");
+        assert_eq!(d.at, None);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn failed_enter_write_leaves_draft_mark_set() {
+        let line = InputLine::default();
+        line.write_as_draft(Wrote::Typed, b"draft", || Ok(()))
+            .unwrap();
+        let before = line.draft().at;
+        assert!(before.is_some());
+        let err = line.write_as_draft(Wrote::Typed, b"\r", || {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"))
+        });
+        assert!(err.is_err());
+        assert_eq!(line.draft().at, before);
+        // Once Enter actually succeeds, the mark clears.
+        line.write_as_draft(Wrote::Typed, b"\r", || Ok(())).unwrap();
+        assert_eq!(line.draft().at, None);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn late_key_between_look_and_write_blocks_write_with_typing_false() {
+        let line = InputLine::default();
+        // Look while idle: no draft, typing = false.
+        let snap = {
+            let d = line.draft();
+            DraftSnap {
+                at: d.at,
+                node_write: d.last_node_write,
+                typing: false,
+            }
+        };
+        assert_eq!(snap.at, None);
+        // Late key arrives between the look and the write.
+        line.write_as_draft(Wrote::Typed, b"x", || Ok(())).unwrap();
+        assert!(line.draft().at.is_some());
+        // The check under `writer` (same condition as `InputHandle::write_typed_checked`) refuses without running the write.
+        let mut wrote = false;
+        let refused = {
+            let _writer = line.write_generation();
+            if snap.blocked_by(&line.draft()) {
+                None
+            } else {
+                wrote = true;
+                Some(())
+            }
+        };
+        assert_eq!(refused, None);
+        assert!(!wrote);
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn write_next_updates_draft_before_releasing_writer() {
+        let line = Arc::new(InputLine::default());
+        line.write_as_draft(Wrote::Typed, b"draft", || Ok(()))
+            .unwrap();
+        assert!(line.draft().at.is_some());
+        let (entered, in_write) = std::sync::mpsc::channel();
+        let (go, release) = std::sync::mpsc::channel();
+        let line_a = Arc::clone(&line);
+        let node = std::thread::spawn(move || {
+            let guard = line_a.write_generation();
+            let (gen, res) = line_a.write_next(guard, b"\r", true, || {
+                entered.send(()).unwrap();
+                release.recv().unwrap();
+                Ok(())
+            });
+            res.unwrap();
+            gen
+        });
+        in_write.recv_timeout(Duration::from_secs(2)).unwrap();
+        let line_b = Arc::clone(&line);
+        let person = std::thread::spawn(move || {
+            line_b
+                .write_as_draft(Wrote::Typed, b"x", || Ok(()))
+                .unwrap();
+        });
+        // Give the person's thread a moment to block on `writer`.
+        std::thread::sleep(Duration::from_millis(20));
+        go.send(()).unwrap();
+        let node_gen = node.join().unwrap();
+        person.join().unwrap();
+        let d = line.draft();
+        assert_eq!(d.last_node_write, node_gen);
+        // Because `write_next` cleared the old draft before releasing `writer`, the person's `x` stands after `node_gen`.
+        assert!(d.at.is_some_and(|at| at > node_gen), "{d:?}");
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn prompt_start_only_one_side_wins() {
+        let s = PromptStart::new();
+        assert!(s.try_give_up());
+        assert!(!s.try_begin());
+        assert!(!s.is_draft());
+
+        let s2 = PromptStart::new();
+        assert!(s2.try_begin());
+        assert!(!s2.try_give_up());
+        assert!(!s2.is_draft());
+
+        let s3 = PromptStart::new();
+        s3.mark_draft();
+        assert!(s3.is_draft());
+        assert!(!s3.try_give_up());
+        assert!(!s3.try_begin());
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn stuck_writer_give_up_writes_no_prompt_bytes() {
+        let line = Arc::new(InputLine::default());
+        let start = Arc::new(PromptStart::new());
+        let (in_key, key_entered) = std::sync::mpsc::channel();
+        let (go, release) = std::sync::mpsc::channel();
+        let line_k = Arc::clone(&line);
+        let holder = std::thread::spawn(move || {
+            line_k
+                .write_as_draft(Wrote::Typed, b"x", || {
+                    in_key.send(()).unwrap();
+                    release.recv().unwrap();
+                    Ok(())
+                })
+                .unwrap();
+        });
+        key_entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        let wrote = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (line_p, start_p, wrote_p) =
+            (Arc::clone(&line), Arc::clone(&start), Arc::clone(&wrote));
+        let prompt = std::thread::spawn(move || {
+            line_p.write_typed_checked_line(b"hello", None, Some(&start_p), || {
+                wrote_p.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+        });
+        // Give the prompt thread a moment to block on `writer`.
+        std::thread::sleep(Duration::from_millis(30));
+        // Sender times out and gives up while the prompt is still waiting for `writer`.
+        assert!(start.try_give_up());
+        go.send(()).unwrap();
+        holder.join().unwrap();
+        assert_eq!(prompt.join().unwrap().unwrap(), None);
+        assert!(!wrote.load(Ordering::SeqCst));
     }
 }

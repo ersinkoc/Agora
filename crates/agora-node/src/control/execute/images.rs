@@ -341,16 +341,22 @@ fn deliver(
     // it: a program that is not reading would otherwise hold this call until it reads (macOS's input queue takes about
     // 1 KiB). The call waits at most 3 s for the box to let the text go; a program that ends first shows as ended. A line already
     // full (a program that does not read, sent to again and again) refuses it at once with nothing queued.
+    // t-18075: never type behind words somebody left in the box. Checked under the supervisor lock before `prompt_typing_begin`,
+    // `person_input`, `queued`, and `*given = true`, and re-checked under `InputLine::writer` right before writing.
+    let seen_draft = sup
+        .check_box_for_prompt(id, text)
+        .map_err(|()| crate::spawn::StartupRefusal::BoxNotEmpty.error(id))?;
     // ADR-0147 (verification 3): counted, under the same lock as the check above, until its Enter was written, so no notice begins
     // and lands after the person's Enter (or in the box with the text).
     sup.prompt_typing_begin(id);
     drop(sup);
     let typing = PromptTyping(Arc::clone(&ctx.supervisor), id.clone());
     let entered = Arc::new(std::sync::OnceLock::new());
-    let (typed, done) = (text.to_owned(), Arc::clone(&entered));
+    let start = Arc::new(crate::terminal::PromptStart::new());
+    let (typed, done, start_job) = (text.to_owned(), Arc::clone(&entered), Arc::clone(&start));
     let waiting = control
         .then_cancellable(text.len(), move |c| {
-            let _ = done.set(typing.type_in(c, &typed));
+            let _ = done.set(typing.type_in(c, &typed, seen_draft, Some(start_job.as_ref())));
         })
         .map_err(|e| match e {
             crate::terminal::LineError::Full => line_full(),
@@ -366,10 +372,13 @@ fn deliver(
     let refusal = match ask_the_box(&ctx.supervisor, id, text, &entered) {
         BoxAnswer::Went => None,
         BoxAnswer::Stands => Some(StartupRefusal::Typed),
+        BoxAnswer::Draft => Some(StartupRefusal::BoxNotEmpty),
         BoxAnswer::Gone => Some(StartupRefusal::Gone),
         // Still behind an earlier write the program does not read: taken off the line, so it never lands after its sender heard that
-        // it was not sent. One whose write began is on its way into the box.
+        // it was not sent. One whose write began is on its way into the box, unless we stop it before it starts writing.
         BoxAnswer::Untyped if waiting.cancel() => Some(StartupRefusal::NotReady),
+        BoxAnswer::Untyped if start.try_give_up() => Some(StartupRefusal::NotReady),
+        BoxAnswer::Untyped if start.is_draft() => Some(StartupRefusal::BoxNotEmpty),
         BoxAnswer::Untyped => Some(StartupRefusal::Typed),
     };
     // Once typed, the images' paths are the agent's, also when the text waits in its box.

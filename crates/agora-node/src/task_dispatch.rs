@@ -136,10 +136,18 @@ pub fn type_prompt(control: &crate::terminal::InputHandle, text: &str) -> io::Re
 pub(crate) fn type_prompt_counted(
     control: &crate::terminal::InputHandle,
     text: &str,
-) -> io::Result<(u64, Option<u64>)> {
-    let (before, typed) = control.write_typed(text.as_bytes())?;
+    seen_draft: Option<crate::terminal::DraftSnap>,
+    start: Option<&crate::terminal::PromptStart>,
+) -> io::Result<Option<(u64, Option<u64>)>> {
+    let Some((before, typed)) = control.write_typed_checked(text.as_bytes(), seen_draft, start)?
+    else {
+        return Ok(None);
+    };
     std::thread::sleep(Duration::from_millis(150));
-    Ok((before, control.write_behind(typed, b"\r").unwrap_or(None)))
+    Ok(Some((
+        before,
+        control.write_behind(typed, b"\r").unwrap_or(None),
+    )))
 }
 
 /// Result of pasting a dispatch prompt and pressing Enter (t-17217).
