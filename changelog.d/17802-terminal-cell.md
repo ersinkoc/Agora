@@ -1,1 +1,0 @@
-- A terminal now fits its pane again when the window moves to a screen with a different scale or the graphics card stops drawing it. Previously the last columns could be cut off until you resized the pane.

@@ -1,1 +1,0 @@
-- When a new connection from an agent to its node waits longer than five seconds for its first answer, the node's log now names what it waits for.

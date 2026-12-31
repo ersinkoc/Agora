@@ -1,1 +1,0 @@
-- An agent’s limits button now shows when its fullest plan limit resets. On a phone, find the time in the status line and the agent’s menu. Open the limits to see the reset timeline.

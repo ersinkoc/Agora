@@ -1,1 +1,0 @@
-- A task you take back stays with you when the machine it was handed to answers late. An agent whose machine was away no longer gets a task as new work after you took it back, finished it or gave it to another agent.

@@ -1,1 +1,0 @@
-- On the phone, putting a project back with the keyboard now keeps focus on that project in the list or on its page.

@@ -1,1 +1,0 @@
-- A Windows machine no longer keeps its agents and commands waiting while it looks for the installed agent programs.

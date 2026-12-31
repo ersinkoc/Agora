@@ -1,1 +1,0 @@
-- Agent panes and the phone show the project, machine and branch beside the agent’s name. Narrow panes keep the details on a second line. In project view, generated names leave more room for the branch.

@@ -1,1 +1,0 @@
-- On the phone, choosing Show more with the keyboard on Home now puts focus on the first newly shown item.

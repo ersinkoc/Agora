@@ -1,1 +1,0 @@
-- In the Office, choosing a search result with the keyboard now moves focus to the selected place. Press Tab to continue there in either 3D or Plan.

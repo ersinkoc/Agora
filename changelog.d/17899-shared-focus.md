@@ -1,1 +1,0 @@
-- In Shared settings, the keyboard follows the item you edit, save or cancel and stays in the file list when you remove a file.
