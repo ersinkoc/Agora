@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { pastThreshold, movesPanes } from '../layout/paneDrag';
 import type { BoardCard } from './boardChores';
 import type { ColumnId } from './boardColumns';
@@ -11,7 +11,8 @@ const INTERACTIVE = 'button, a, input, select, textarea, summary, [contenteditab
 
 interface Point { x: number; y: number }
 export interface BoardDrop { column: ColumnId; before?: string; after?: string; tab?: boolean }
-interface DragView { id: string; title: string; at: Point; target?: BoardDrop; allowed?: BoardMove }
+/** What the board draws of a drag. Where the pointer is stays out of it: that changes in every frame, and each change draws every card. */
+interface DragView { id: string; title: string; target?: BoardDrop; allowed?: BoardMove }
 interface DragActions {
   moveFor: (task: BoardCard, target: BoardDrop) => BoardMove | undefined;
   useTab: (column: ColumnId) => void;
@@ -65,6 +66,15 @@ export function useBoardDrag(root: RefObject<HTMLDivElement | null>, actions: Dr
   latest.current = actions;
   const stop = useRef<() => void>(undefined);
   const ignoreClick = useRef(false);
+  // The dragged card's picture follows the pointer by its own style.
+  const pointer = useRef<Point>({ x: 0, y: 0 });
+  const picture = useRef<HTMLElement | null>(null);
+  const follow = useCallback(() => {
+    if (!picture.current) return;
+    picture.current.style.left = `${pointer.current.x + 12}px`;
+    picture.current.style.top = `${pointer.current.y + 12}px`;
+  }, []);
+  const ghost = useCallback((el: HTMLElement | null) => { picture.current = el; follow(); }, [follow]);
   useEffect(() => () => stop.current?.(), [scope]);
 
   function start(event: ReactPointerEvent<HTMLElement>, task: BoardCard, trigger: HTMLElement, title: string) {
@@ -74,7 +84,7 @@ export function useBoardDrag(root: RefObject<HTMLDivElement | null>, actions: Dr
     if (!(['backlog', 'todo', 'doing', 'done'] as const).some(column => latest.current.moveFor(task, { column }))) return;
     const board = root.current;
     const from = { x: event.clientX, y: event.clientY };
-    const pointer = event.pointerId;
+    const held = event.pointerId;
     let at = from;
     let active = false;
     let frame = 0;
@@ -98,13 +108,15 @@ export function useBoardDrag(root: RefObject<HTMLDivElement | null>, actions: Dr
       const tab = target?.tab && allowed ? target.column : undefined;
       if (tab !== hovered) { hovered = tab; switchTabAt = now + TAB_HOVER_MS; }
       if (tab && now >= switchTabAt) { latest.current.useTab(tab); switchTabAt = Infinity; }
-      setView(previous => previous?.at === at && previous.target?.column === target?.column && previous.target?.before === target?.before
+      pointer.current = at;
+      follow();
+      setView(previous => previous && previous.target?.column === target?.column && previous.target?.before === target?.before
         && previous.target?.after === target?.after && previous.target?.tab === target?.tab && previous.allowed === allowed
-        ? previous : { id: task.id, title, at, target, allowed });
+        ? previous : { id: task.id, title, target, allowed });
       frame = requestAnimationFrame(draw);
     };
     const move = (e: PointerEvent) => {
-      if (e.pointerId !== pointer) return;
+      if (e.pointerId !== held) return;
       at = { x: e.clientX, y: e.clientY };
       if (!active && pastThreshold(from, at)) {
         active = true;
@@ -114,7 +126,7 @@ export function useBoardDrag(root: RefObject<HTMLDivElement | null>, actions: Dr
       if (active) e.preventDefault();
     };
     const up = (e: PointerEvent) => {
-      if (e.pointerId !== pointer) return;
+      if (e.pointerId !== held) return;
       if (active) {
         e.preventDefault();
         ignoreClick.current = true;
@@ -124,7 +136,7 @@ export function useBoardDrag(root: RefObject<HTMLDivElement | null>, actions: Dr
       }
       cleanup();
     };
-    const cancel = (e: PointerEvent) => { if (e.pointerId === pointer) cleanup(); };
+    const cancel = (e: PointerEvent) => { if (e.pointerId === held) cleanup(); };
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (active) { e.preventDefault(); e.stopImmediatePropagation(); }
@@ -139,5 +151,5 @@ export function useBoardDrag(root: RefObject<HTMLDivElement | null>, actions: Dr
     window.addEventListener('blur', cleanup);
   }
 
-  return { view, start, ignoreClick };
+  return { view, start, ignoreClick, ghost };
 }

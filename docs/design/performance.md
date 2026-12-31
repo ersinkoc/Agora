@@ -3593,6 +3593,29 @@ The phone's Machines → All gains less (390 px, processor slowed four times, 10
 set of three runs; in another 497, 524 and 357 became 461, 464 and 357. The first load is the same within its spread. `pickCost.test.ts`
 fails on a rule that asks the root what it holds.
 
+**A board with many cards (t-17870).** `scripts/perf-board.mjs` opens a board of 300 cards (90 drawn, 5 244 elements) among 500 agents,
+drags a card for 60 frames, opens and closes a card, and watches while agents work. AERO, Windows, headless Chrome 159, 1440 px, three
+rounds in turn, each change against the window without it; `x4` is the processor slowed four times.
+
+| Middle of a round | Before | After |
+| --- | --- | --- |
+| Open a card | 160, 141, 138 ms | 100, 89, 92 ms |
+| Open a card, x4 | 1272, 1228, 1497 ms | 772, 826, 800 ms |
+| Close a card | 212, 183, 206 ms | 193, 190, 182 ms |
+| Drag, script a frame | 8.1, 8.6, 8.8 ms | 3.0, 3.1, 3.1 ms |
+| Drag, all work a frame, x4 | 136, 115, 110 ms | 79, 83, 82 ms |
+
+- **One rule styled the page anew at every dialog.** `.flow-page-grid[data-many] > :last-child > :first-child` names neither the parent nor
+  the child it means, so an element put into the page's body, or taken out of it, made Chrome style everything again: 44 ms for one
+  empty `div`, 1.2 ms since the parent has a name. `pickCost.test.ts` fails on such a rule.
+- **The dragged card's picture moves by its own style.** The pointer's place was state of the board, so every frame drew every card. The
+  board is drawn now only when the place the card would drop on changes. On this board, one machine's own, a card has no place among the
+  others to drop on, so the figures hold no redraw for such a place.
+- **Keeping unchanged cards from being drawn again showed no gain** and is not in: a press costs style, not script, and comparing two tasks
+  by value can miss a change, since the view is written in place.
+- **What is left of a press is style too,** 230 to 295 ms of opening and closing once. A part is known: an open dialog sets
+  `pointer-events` on the body, which every element inherits, 45 ms each way.
+
 **A diff of 10 000 changed lines** is drawn as a window since #511, in the review screen and in `DiffDialog` (it uses the same
 `ChangesView`): `scripts/e2e-changes-large.mjs` opens a file rewritten whole (20 000 rows), Show all and side by side with **no
 main-thread task over 50 ms** and 72 rows in the DOM.

@@ -381,8 +381,8 @@ export function BoardColumns({ board, onNavigate, queryKey, tools, order, onOpen
       {batch.bar}
       {batch.dialog}
       {activeDialog}
-      {drag.view && <div aria-hidden data-board-drag-ghost className="kit-card pointer-events-none fixed z-50 max-w-64 border-line bg-surface-raised p-2 text-sm text-strong shadow-lg"
-        style={{ left: drag.view.at.x + 12, top: drag.view.at.y + 12 }} dir="auto">{drag.view.title}</div>}
+      {drag.view && <div ref={drag.ghost} aria-hidden data-board-drag-ghost className="kit-card pointer-events-none fixed z-50 max-w-64 border-line bg-surface-raised p-2 text-sm text-strong shadow-lg"
+        dir="auto">{drag.view.title}</div>}
     </div>
   );
 }
