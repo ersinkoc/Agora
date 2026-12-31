@@ -480,7 +480,11 @@ try {
       const beforeSize = page.viewportSize();
       try {
         await closeOverlays();
-        if (e.landscape) await page.setViewportSize({ width: 844, height: 390 });
+        // A phone on its side: `true` is 844 × 390, or a size of the row's own.
+        if (e.landscape) {
+          const [width, height] = e.landscape === true ? [844, 390] : e.landscape;
+          await page.setViewportSize({ width, height });
+        }
         if (e.steps.some(s => s.copied !== undefined)) await page.evaluate(() => { window.__reachableCopy = undefined; });
         for (const s of e.steps) {
           await step(s);

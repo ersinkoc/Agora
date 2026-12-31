@@ -801,9 +801,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   curl probes of the same local hub returned HTTP 200 in at most 4.2 ms. The delay preceded the matching accept. The measurements
   do not distinguish WebKit, macOS and the loopback connection.
 - **A refusal of a run's first give can lose the release reason** (t-18271). When the run returns to holding no card, it drops the card's receipt and the reason with it.
-- **The walk's row `phone.tap.column` guesses a wide phone** (agent-38, WebKit, 2026-12-29). It turns the phone to 844 × 390 and folds out a
-  board column (`[data-lane-unfold]`). At 640 × 320 the board shows tabs instead (up to 699 px), so the row times out there; the tab itself
-  answers a tap. Only a walk at a size of one's own meets it: pick the column by its tab when there is no fold.
 - **Check the reachable walk under high disk load** (t-14579, blackview, 2026-12-24). Since e01f2d368 the walk waits for
   the cleanup dialog before checking the folders, polls the restart peer's agent list after start and restart, counts
   tool lists and checks that the first job finished. The [readiness checks](../reviews/2026-12-24-reachable-readiness.md)
