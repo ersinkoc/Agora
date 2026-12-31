@@ -449,8 +449,9 @@ impl Supervisor {
             }),
             _ => None,
         };
-        if cfg.sandbox.is_some() && agora_platform::PRIVATE_TEMP {
-            let temp = crate::sandbox::agent_temp(worktree).display().to_string();
+        let temp = super::launch_temp(cfg.sandbox.as_ref(), worktree);
+        super::launch::log_missing_temp(cfg.sandbox.is_some(), temp.as_deref(), worktree);
+        if let Some(temp) = temp {
             cfg.env.push(("TMPDIR".into(), temp.clone()));
             cfg.env.push(("TEMP".into(), temp.clone()));
             cfg.env.push(("TMP".into(), temp));

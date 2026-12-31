@@ -1487,6 +1487,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("confined-powershell", _) => key!("doctor-confined-powershell"),
         ("confined-folder-unlabelable", _) => key!("doctor-confined-folder-unlabelable"),
         ("confined-shared-shm", _) => key!("doctor-confined-shared-shm"),
+        ("private-temp-missing", _) => key!("doctor-private-temp-missing"),
         ("shutdown-notice-missing", _) => key!("doctor-shutdown-notice-missing"),
         ("disk-low", Status::Fail) => key!("doctor-disk-full"),
         ("disk-low", _) => key!("doctor-disk-low"),

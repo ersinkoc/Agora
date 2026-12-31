@@ -863,11 +863,24 @@ pub(super) fn apply_state(
     changed
 }
 
-/// The private temporary folder a confined adapter in `worktree` is given, where the platform gives one: the adapter's own launch
-/// ([`adapter_config`]) and its jobs' recipe (ADR-0197) both take it from here.
-pub(super) fn adapter_temp(confined: bool, worktree: &Path) -> Option<String> {
-    (confined && agora_platform::PRIVATE_TEMP)
-        .then(|| crate::sandbox::agent_temp(worktree).display().to_string())
+/// The private temporary folder an agent in `worktree` that runs under `sandbox` is given, where it is granted one: a terminal agent's
+/// launch, an adapter's ([`adapter_config`]) and its jobs' recipe (ADR-0197) all take it from here.
+pub(crate) fn launch_temp(
+    sandbox: Option<&agora_platform::Sandbox>,
+    worktree: &Path,
+) -> Option<String> {
+    crate::sandbox::granted_temp(sandbox?, worktree).map(|temp| temp.display().to_string())
+}
+
+/// One line for the log at each confined start that gets no private temp folder where the platform gives one: the agent then works in the
+/// node's own, if it may. `agora doctor` says it too where there is no place for one (`private-temp-missing`).
+pub(super) fn log_missing_temp(confined: bool, temp: Option<&str>, worktree: &Path) {
+    if confined && agora_platform::PRIVATE_TEMP && temp.is_none() {
+        crate::log_line!(
+            "sandbox: no private temp folder for the agent in {}: other confined agents may open the one it uses",
+            worktree.display()
+        );
+    }
 }
 
 /// The adapter's process as the node starts it for an agent in `worktree` (`launch_adapter`), and for a sign-in of its kind (t-606):
@@ -928,7 +941,9 @@ pub(super) fn adapter_config(
         own_socket(profile, mesh.map(|m| m.socket.as_path()));
     }
     // A confined adapter works in its own private temporary folder, as a confined terminal agent does.
-    if let Some(temp) = adapter_temp(sandbox.is_some(), worktree) {
+    let temp = launch_temp(sandbox.as_ref(), worktree);
+    log_missing_temp(sandbox.is_some(), temp.as_deref(), worktree);
+    if let Some(temp) = temp {
         env.push(("TMPDIR".into(), temp.clone()));
         env.push(("TEMP".into(), temp.clone()));
         env.push(("TMP".into(), temp));

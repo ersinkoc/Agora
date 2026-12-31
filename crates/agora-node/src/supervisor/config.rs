@@ -2044,7 +2044,7 @@ impl Supervisor {
             &kind_env,
             &logins,
             confined,
-            super::launch::adapter_temp(confined, &planned.worktree).as_deref(),
+            super::launch_temp(planned.sandbox.as_ref(), &planned.worktree).as_deref(),
         )
     }
 

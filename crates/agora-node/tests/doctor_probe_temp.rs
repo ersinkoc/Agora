@@ -20,7 +20,7 @@ fn the_doctor_leaves_no_agent_temp_folder_behind() {
     let data = root.join("data");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("policy"), "sandbox = worktree\n").unwrap();
-    let probe = agora_node::sandbox::agent_temp(Path::new("/nonexistent-agora-doctor"));
+    let probe = agora_node::sandbox::agent_temp(Path::new("/nonexistent-agora-doctor")).unwrap();
     // One a doctor of an earlier version left: not this run's.
     let _ = std::fs::remove_dir_all(&probe);
     let checks = agora_node::doctor::run(&agora_node::doctor::Inputs {

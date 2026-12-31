@@ -994,6 +994,53 @@ fn real_or_future(p: &std::path::Path) -> Option<std::path::PathBuf> {
     }
 }
 
+/// The folder every confined agent may write as a whole (the node lists it for the programs that work there).
+const SHARED_TEMP: &str = "/tmp";
+
+/// [`crate::private_temp_base`]: `own` unless it leads into [`SHARED_TEMP`], or through a link that lies there (an agent may turn it
+/// elsewhere), or cannot be followed; else `user`'s folder under the same rule, which must exist.
+pub(crate) fn private_temp_base(
+    own: std::path::PathBuf,
+    user: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let shared = real_or_future(std::path::Path::new(SHARED_TEMP))?;
+    let closed = |p: &std::path::Path| {
+        // `..` after a folder in `/tmp` leads where that folder is, and an agent may put a link in its place.
+        p.is_absolute()
+            && !p.components().any(|c| c == std::path::Component::ParentDir)
+            && match walk(p, &|link, _| link.starts_with(&shared)) {
+                Ok(Walked { path: real, .. }) | Err(Walk::Missing(real)) => {
+                    !real.starts_with(&shared)
+                }
+                Err(_) => false,
+            }
+    };
+    if closed(&own) {
+        return Some(own);
+    }
+    user().filter(|p| closed(p) && p.is_dir())
+}
+
+/// The system's own temp folder for this user (`/var/folders/.../T/`), whatever `TMPDIR` says.
+pub(crate) fn user_temp_dir() -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: `buf` is writable for the length given; `confstr` writes at most that many bytes, the ending NUL among them.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    // 0: the system has no answer. More than the buffer: the answer was cut off.
+    if len == 0 || len > buf.len() {
+        return None;
+    }
+    buf.truncate(len - 1);
+    Some(std::ffi::OsString::from_vec(buf).into())
+}
+
 /// The system's unix sockets every confined agent may use under [`crate::Sandbox::confine_sockets`]: the name resolver (every network
 /// lookup goes through it; `/var/run` is `/private/var/run`, and a profile names the path the kernel resolved). A socket a real tool
 /// needs that is not here is a broken tool the owner lists in `sandbox.sockets` (ADR-0083).
@@ -2115,6 +2162,54 @@ mod sandbox_tests {
                 && text.contains("term-refused"),
             "alive {alive}: {text}"
         );
+    }
+
+    #[test]
+    fn a_private_temp_folder_is_never_made_where_every_confined_agent_may_write() {
+        use std::path::{Path, PathBuf};
+        let user = super::user_temp_dir().unwrap();
+        assert!(user.is_dir(), "{}", user.display());
+        let base = |own: &Path| super::private_temp_base(own.into(), || Some(user.clone()));
+        // The controls: the usual folder, and another place outside `/tmp`, are taken as they are.
+        assert_eq!(base(&user), Some(user.clone()));
+        assert_eq!(base(Path::new("/usr/share")), Some("/usr/share".into()));
+        let dir = PathBuf::from(format!("/tmp/agora-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A link in `/tmp` that leads out of it (an agent may turn it elsewhere), and one outside that leads into it.
+        let out = dir.join("out");
+        std::os::unix::fs::symlink(&user, &out).unwrap();
+        let into = user.join(format!("agora-base-{}", std::process::id()));
+        let _ = std::fs::remove_file(&into);
+        std::os::unix::fs::symlink(&dir, &into).unwrap();
+        let through = user.join(format!("agora-base-out-{}", std::process::id()));
+        let _ = std::fs::remove_file(&through);
+        std::os::unix::fs::symlink(&out, &through).unwrap();
+        let open = [
+            PathBuf::from("/tmp"),
+            "/private/tmp".into(),
+            "/PRIVATE/TMP".into(),
+            // The same folder as the Data volume has it.
+            "/System/Volumes/Data/private/tmp".into(),
+            "/usr/../tmp".into(),
+            "relative".into(),
+            dir.clone(),
+            dir.join("not-there-yet"),
+            out,
+            into.clone(),
+            through.clone(),
+        ];
+        let got: Vec<_> = open.iter().map(|p| base(p)).collect();
+        // No folder of the user's, or one that is open itself: none, never the open one.
+        let none = [None, Some(dir.clone()), Some(dir.join("not-there-yet"))]
+            .map(|u| super::private_temp_base("/tmp".into(), || u));
+        std::fs::remove_file(&into).unwrap();
+        std::fs::remove_file(&through).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        for (p, got) in open.iter().zip(got) {
+            assert_eq!(got, Some(user.clone()), "{}", p.display());
+        }
+        assert_eq!(none, [None, None, None]);
     }
 
     /// T16: a confined process cannot have LaunchServices start a program for it, which would run outside its sandbox, nor read or

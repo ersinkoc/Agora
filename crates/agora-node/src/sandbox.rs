@@ -653,12 +653,16 @@ impl SandboxPolicy {
                 .iter()
                 .any(|f| h.join("AppData").join(f).starts_with(&real))
         });
-        let temp = canonical(&std::env::temp_dir());
-        let in_temp = temp.starts_with(&real)
-            || real.strip_prefix(&temp).is_ok_and(|rest| {
-                rest.components()
-                    .next()
-                    .is_some_and(|c| is_agent_temp_name(c.as_os_str()))
+        let in_temp = std::iter::once(std::env::temp_dir())
+            .chain(agora_platform::private_temp_base())
+            .map(|temp| canonical(&temp))
+            .any(|temp| {
+                temp.starts_with(&real)
+                    || real.strip_prefix(&temp).is_ok_and(|rest| {
+                        rest.components()
+                            .next()
+                            .is_some_and(|c| is_agent_temp_name(c.as_os_str()))
+                    })
             });
         if holds_profile_data || in_temp {
             return None;
@@ -692,16 +696,20 @@ fn is_agent_temp_name(name: &OsStr) -> bool {
 }
 
 /// A stable private temp folder for the worktree's full path. The short name leaves room for a helper's Unix socket underneath it.
-/// The node points `TMPDIR`, `TEMP` and `TMP` at it where [`agora_platform::PRIVATE_TEMP`] is set.
-pub fn agent_temp(worktree: &Path) -> PathBuf {
+/// The node points `TMPDIR`, `TEMP` and `TMP` at it where [`agora_platform::PRIVATE_TEMP`] is set. `None` where there is no place the
+/// other agents cannot open ([`agora_platform::private_temp_base`]): the agent then has no private temp folder.
+pub fn agent_temp(worktree: &Path) -> Option<PathBuf> {
+    agora_platform::private_temp_base().map(|base| base.join(agent_temp_name(worktree)))
+}
+
+fn agent_temp_name(worktree: &Path) -> String {
     let digest = ring::digest::digest(
         &ring::digest::SHA256,
         worktree.as_os_str().as_encoded_bytes(),
     );
     // Six digest bytes encode to eight ASCII characters. Keep the first seven, or 42 bits.
     let encoded = URL_SAFE_NO_PAD.encode(&digest.as_ref()[..6]);
-    let name = format!("{AGENT_TEMP_PREFIX}{}", &encoded[..AGENT_TEMP_DIGEST_LEN]);
-    std::env::temp_dir().join(name)
+    format!("{AGENT_TEMP_PREFIX}{}", &encoded[..AGENT_TEMP_DIGEST_LEN])
 }
 
 /// The name a process kept through an upgrade may still be using.
@@ -728,12 +736,23 @@ fn make_agent_temp(temp: &Path) -> bool {
     }
 }
 
-/// Removes both temp names only after the worktree is removed. An agent kept across an upgrade may still use the old name.
+/// The private temp folder `sandbox` grants the agent in `worktree`: `None` where there is no place for one ([`agent_temp`]) or it could
+/// not be made. What the agent is told of its temp folder (`TMPDIR`), its sockets there and the log all follow this one answer.
+pub(crate) fn granted_temp(sandbox: &agora_platform::Sandbox, worktree: &Path) -> Option<PathBuf> {
+    agent_temp(worktree).filter(|temp| agora_platform::PRIVATE_TEMP && sandbox.write.contains(temp))
+}
+
+/// Removes every temp folder the worktree's agent may have, only after the worktree is removed. An agent kept across an upgrade may still
+/// use the old name, or the new one in the node's own temp folder where that is no longer taken ([`agora_platform::private_temp_base`]).
 pub(crate) fn remove_agent_temp(worktree: &Path) {
     if !agora_platform::PRIVATE_TEMP {
         return;
     }
-    remove_agent_temp_dir(&agent_temp(worktree));
+    let before = std::env::temp_dir().join(agent_temp_name(worktree));
+    if let Some(temp) = agent_temp(worktree).filter(|temp| *temp != before) {
+        remove_agent_temp_dir(&temp);
+    }
+    remove_agent_temp_dir(&before);
     remove_agent_temp_dir(&legacy_agent_temp(worktree));
 }
 
@@ -748,21 +767,26 @@ fn remove_agent_temp_dir(temp: &Path) {
 /// (making one makes the folder). A start the node refuses or that fails after that takes back only a folder its own profile made
 /// ([`Self::take_back`]): the folder of an agent that ran there before (a restart, a resume, another agent in the same worktree) stays.
 pub(crate) struct TempBefore {
-    temp: PathBuf,
+    /// `None` where the agent has none ([`agent_temp`]).
+    temp: Option<PathBuf>,
     existed: bool,
 }
 
 impl TempBefore {
     pub(crate) fn of(worktree: &Path) -> Self {
         let temp = agent_temp(worktree);
-        let existed = std::fs::symlink_metadata(&temp).is_ok();
+        let existed = temp
+            .as_ref()
+            .is_some_and(|t| std::fs::symlink_metadata(t).is_ok());
         Self { temp, existed }
     }
 
     /// Abort takes back only the new name it might have created, never a kept process's legacy folder.
     pub(crate) fn take_back(&self) {
-        if agora_platform::PRIVATE_TEMP && !self.existed {
-            remove_agent_temp_dir(&self.temp);
+        if let Some(temp) = self.temp.as_ref().filter(|_| !self.existed) {
+            if agora_platform::PRIVATE_TEMP {
+                remove_agent_temp_dir(temp);
+            }
         }
     }
 }
@@ -879,9 +903,7 @@ impl SandboxPolicy {
         // its private temp folder and what the owner listed, outside the node's own folders; the supervisor adds its mesh socket.
         sb.confine_sockets = true;
         sb.sockets.push(worktree.to_path_buf());
-        if agora_platform::PRIVATE_TEMP {
-            sb.sockets.push(agent_temp(worktree));
-        }
+        sb.sockets.extend(granted_temp(&sb, worktree));
         let protect: Vec<PathBuf> = self.protect.iter().map(|p| canonical(p)).collect();
         sb.sockets.extend(
             self.sockets
@@ -973,10 +995,7 @@ impl SandboxPolicy {
         );
         if agora_platform::PRIVATE_TEMP {
             // It must exist before the profile is made: the platform skips folders that do not.
-            let temp = agent_temp(worktree);
-            if make_agent_temp(&temp) {
-                write.push(temp);
-            }
+            write.extend(agent_temp(worktree).filter(|temp| make_agent_temp(temp)));
         }
         if agora_platform::GIT_CONFIG_READ_ONLY {
             let (git_write, git_read) = narrow_git(worktree);
@@ -1013,11 +1032,8 @@ impl SandboxPolicy {
         worktree: &Path,
         mut read: Vec<PathBuf>,
     ) -> agora_platform::Sandbox {
-        let temp = agent_temp(worktree);
         let mut write = vec![worktree.to_path_buf()];
-        if make_agent_temp(&temp) {
-            write.push(temp);
-        }
+        write.extend(agent_temp(worktree).filter(|temp| make_agent_temp(temp)));
         let (git_write, git_read) = narrow_git(worktree);
         write.extend(git_write);
         read.extend(git_read);
@@ -1205,7 +1221,7 @@ mod tests {
             .write
             .iter()
             .any(|w| w.starts_with(&their_common) || w == &their_admin));
-        let _ = std::fs::remove_dir_all(agent_temp(&mine)); // the profile made it (before, every run left one)
+        let _ = std::fs::remove_dir_all(agent_temp(&mine).unwrap()); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1257,7 +1273,7 @@ mod tests {
         .unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", bare.display())).unwrap();
         assert_eq!(git_dirs(&wt), None);
-        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
+        let _ = std::fs::remove_dir_all(agent_temp(&wt).unwrap()); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1279,7 +1295,7 @@ mod tests {
         assert!(!sb.write.contains(&common.join("logs")));
         assert!(!sb.write.contains(&common) && !sb.write.contains(&common.join("hooks")));
         assert!(sb.read.contains(&common));
-        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
+        let _ = std::fs::remove_dir_all(agent_temp(&wt).unwrap()); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1300,7 +1316,7 @@ mod tests {
     #[test]
     fn two_worktrees_of_the_same_name_never_share_a_private_temp_folder() {
         // Audit F841: two projects' `web` folders (a directory launch uses the folder itself as the worktree).
-        let t = |p: &str| agent_temp(Path::new(p));
+        let t = |p: &str| agent_temp(Path::new(p)).unwrap();
         assert_ne!(t("/work/client-a/web"), t("/work/client-b/web"));
         // The same worktree keeps its folder across restarts.
         assert_eq!(t("/work/client-a/web"), t("/work/client-a/web"));
@@ -1327,13 +1343,48 @@ mod tests {
     }
 
     #[test]
+    fn a_temp_folder_that_cannot_be_made_is_neither_granted_nor_named_to_the_agent() {
+        if !agora_platform::PRIVATE_TEMP || !agora_platform::sandbox_supported() {
+            return;
+        }
+        let wt = std::env::temp_dir().join(format!("agora-notemp-{}", std::process::id()));
+        std::fs::create_dir_all(&wt).unwrap();
+        let temp = agent_temp(&wt).unwrap();
+        let _ = std::fs::remove_dir_all(&temp);
+        let policy = SandboxPolicy {
+            level: Level::Worktree,
+            ..Default::default()
+        };
+        let answer = || {
+            let sb = policy.profile("shy", None, &wt, "sh").unwrap();
+            let told = crate::supervisor::launch_temp(Some(&sb), &wt);
+            (
+                sb.write.contains(&temp),
+                sb.sockets.contains(&temp),
+                told.map(PathBuf::from),
+            )
+        };
+        // A file is in its place: nothing can be made there.
+        std::fs::write(&temp, "x").unwrap();
+        let refused = answer();
+        std::fs::remove_file(&temp).unwrap();
+        // The control: free again, it is made, granted and named.
+        let made = answer();
+        let _ = std::fs::remove_dir_all(&temp);
+        let _ = std::fs::remove_dir_all(&wt);
+        assert_eq!(refused, (false, false, None));
+        assert_eq!(made, (true, true, Some(temp)));
+        assert_eq!(crate::supervisor::launch_temp(None, &wt), None);
+    }
+
+    #[test]
     fn a_failed_start_leaves_the_legacy_temp_until_the_worktree_is_removed() {
         if !agora_platform::PRIVATE_TEMP {
             return;
         }
         let worktree = std::env::temp_dir().join(format!("agora-t5285-{}", std::process::id()));
         let old = legacy_agent_temp(&worktree);
-        let current = agent_temp(&worktree);
+        let current = agent_temp(&worktree).unwrap();
         assert!(make_agent_temp(&old));
         let before = TempBefore::of(&worktree);
         assert!(make_agent_temp(&current));
@@ -1572,7 +1623,7 @@ mod tests {
             .write
             .iter()
             .all(|w| *w != out));
-        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
+        let _ = std::fs::remove_dir_all(agent_temp(&wt).unwrap()); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1872,7 +1923,7 @@ mod tests {
             "{:?}",
             sb.sockets
         );
-        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
+        let _ = std::fs::remove_dir_all(agent_temp(&wt).unwrap()); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2052,7 +2103,7 @@ mod tests {
         // On itself and its direct files only, never as a tree (npm's global folder holds every global package).
         let sb = p.profile("k", None, &wt, "cmd").unwrap();
         assert!(sb.read_here.contains(&dir) && !sb.read.contains(&dir));
-        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
+        let _ = std::fs::remove_dir_all(agent_temp(&wt).unwrap()); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&wt);
     }
 
@@ -2068,7 +2119,7 @@ mod tests {
         assert!(!sb.read.contains(&PathBuf::from("/")));
         let ctrl = p.profile("k", None, &wt, "/usr/local/bin/agent").unwrap();
         assert!(ctrl.read.contains(&PathBuf::from("/usr/local/bin")));
-        let _ = std::fs::remove_dir_all(agent_temp(&wt)); // the profile made it (before, every run left one)
+        let _ = std::fs::remove_dir_all(agent_temp(&wt).unwrap()); // the profile made it (before, every run left one)
         let _ = std::fs::remove_dir_all(&wt);
     }
 

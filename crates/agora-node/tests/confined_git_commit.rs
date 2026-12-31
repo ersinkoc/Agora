@@ -195,7 +195,7 @@ fn a_confined_agent_commits_in_its_own_worktree() {
                 let acls = [
                     dir.clone(),
                     worktree.clone(),
-                    agora_node::sandbox::agent_temp(&worktree),
+                    agora_node::sandbox::agent_temp(&worktree).unwrap(),
                     repo.join(".git"),
                 ]
                 .iter()

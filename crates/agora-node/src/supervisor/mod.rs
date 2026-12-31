@@ -71,6 +71,7 @@ pub use helpers::{
     OPEN_URL_SOCKET_ENV, OPEN_URL_TOKEN_ENV, QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV,
     REPORT_TOKEN_ENV,
 };
+pub(crate) use launch::launch_temp;
 use launch::*;
 #[cfg(test)]
 pub(crate) use tests::fake_agent_bin;

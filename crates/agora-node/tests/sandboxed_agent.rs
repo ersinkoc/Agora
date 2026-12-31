@@ -217,7 +217,7 @@ fn a_confined_agent_has_a_writable_temp_folder_of_its_own_where_the_system_one_i
     );
     assert_eq!(
         Path::new(tmpdir.trim()),
-        agent_temp(&dir.join("worktrees/a"))
+        agent_temp(&dir.join("worktrees/a")).unwrap()
     );
     drop(sup);
     remove_all(dir);
@@ -622,9 +622,11 @@ fn a_confined_agent_cannot_reach_another_agents_temp_folder() {
         level: Level::Worktree,
         ..Default::default()
     };
-    // Each agent says its temp folder, then waits for the path the test hands it in its own worktree and tries that folder.
+    // Each agent says its temp folder, then waits for the path the test hands it in its own worktree and tries that folder. The control:
+    // it writes its own.
     let script = r#"echo "$TMPDIR" > tmpdir; while [ ! -f target ]; do sleep 0.1; done; t=$(cat target);
-        ls "$t" > /dev/null 2>&1 && echo yes > listed; echo x > "$t/from-other" 2>/dev/null && echo yes > wrote;
+        echo x > "$TMPDIR/mine" && echo yes > own;
+        ls "$t" > /dev/null 2>&1 && echo "$t" > listed; echo x > "$t/from-other" 2>/dev/null && echo yes > wrote;
         echo done > finished; sleep 30"#;
     let (mut sup, req, dir) = setup_with("other-temp", script, policy);
     sup.start(&req, Instant::now()).unwrap();
@@ -638,16 +640,23 @@ fn a_confined_agent_cannot_reach_another_agents_temp_folder() {
     );
     let b_temp = std::fs::read_to_string(b_wt.join("tmpdir")).unwrap();
     let b_temp = b_temp.trim();
-    assert_eq!(Path::new(b_temp), agent_temp(&b_wt));
+    assert_eq!(Path::new(b_temp), agent_temp(&b_wt).unwrap());
     std::fs::write(Path::new(b_temp).join("b-file"), "b").unwrap();
-    std::fs::write(a_wt.join("target"), b_temp).unwrap();
+    // Renamed into place, so the agent never reads it half written.
+    std::fs::write(a_wt.join("target.new"), b_temp).unwrap();
+    std::fs::rename(a_wt.join("target.new"), a_wt.join("target")).unwrap();
     assert!(
         wait_for(&mut sup, &a_wt.join("finished"), 10),
         "agent a did not finish"
     );
     assert!(
-        !a_wt.join("listed").exists(),
-        "agent a listed agent b's temp folder"
+        a_wt.join("own").exists(),
+        "agent a could not write its own temp folder"
+    );
+    let listed = std::fs::read_to_string(a_wt.join("listed"));
+    assert!(
+        listed.is_err(),
+        "agent a listed agent b's temp folder: {listed:?}"
     );
     assert!(
         !a_wt.join("wrote").exists(),
@@ -656,6 +665,32 @@ fn a_confined_agent_cannot_reach_another_agents_temp_folder() {
     assert!(!Path::new(b_temp).join("from-other").exists());
     drop(sup);
     remove_all(dir);
+}
+
+/// The test above in a process whose temp folder lies in `/tmp`, which every confined agent may write as a whole: the private folders are
+/// then made elsewhere (`agora_platform::private_temp_base`). Before, each agent could open the others'.
+#[cfg(target_os = "macos")]
+#[test]
+fn nor_where_the_nodes_own_temp_folder_lies_in_the_shared_one() {
+    let base = PathBuf::from(format!("/tmp/agora-sbx-tmpdir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_confined_agent_cannot_reach_another_agents_temp_folder",
+            "--nocapture",
+        ])
+        .env("TMPDIR", &base)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&base);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
 }
 
 /// ADR-0134 Amendment A (t-603): with the node's usual layout, a confined agent with account A reads and writes A's folder (beside

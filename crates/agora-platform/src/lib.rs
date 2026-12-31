@@ -4637,6 +4637,20 @@ pub fn reaches_terminals(path: &std::path::Path) -> bool {
 /// shared `/tmp` is writable to the agent instead. Callers use this instead of a `cfg`.
 pub const PRIVATE_TEMP: bool = cfg!(any(windows, target_os = "macos"));
 
+/// The folder the private temp folders of confined agents are made in ([`PRIVATE_TEMP`]): the node's own temp folder. On macOS every
+/// confined agent may also write the whole of `/tmp`, so a node whose temp folder lies there takes the system's folder for this user
+/// instead. `None` when there is no such folder: an agent then gets no private temp folder, rather than one the others can open.
+pub fn private_temp_base() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::private_temp_base(std::env::temp_dir(), macos::user_temp_dir)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(std::env::temp_dir())
+    }
+}
+
 /// True when this machine can enforce a [`Sandbox`] (Linux with Landlock). `agora doctor` and the node ask before starting anything.
 pub fn sandbox_supported() -> bool {
     #[cfg(target_os = "linux")]

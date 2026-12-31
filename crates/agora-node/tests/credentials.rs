@@ -163,7 +163,9 @@ impl Drop for Setup {
             .flatten()
             .flatten()
         {
-            let _ = std::fs::remove_dir_all(agora_node::sandbox::agent_temp(&e.path()));
+            if let Some(temp) = agora_node::sandbox::agent_temp(&e.path()) {
+                let _ = std::fs::remove_dir_all(temp);
+            }
         }
         let _ = std::fs::remove_dir_all(&self.root);
     }
@@ -650,7 +652,7 @@ fn a_grant_that_reaches_the_secrets_folder_refuses_the_start() {
         "{e:?}"
     );
     // A refused start leaves nothing behind: not the agent's private temp folder either (follow-ups, agent-67 2026-12-07).
-    let temp = agora_node::sandbox::agent_temp(&s.worktree("g1"));
+    let temp = agora_node::sandbox::agent_temp(&s.worktree("g1")).unwrap();
     assert!(!temp.exists(), "a refused start left {}", temp.display());
 }
 
@@ -861,10 +863,12 @@ fn a_grant_that_reaches_the_secrets_folder_refuses_an_adapter_start_and_resume()
     ));
     assert!(!s.worktree("a2").join("read.txt").exists());
     // Nor its private temp folder; the resumed agent keeps its own, which its worktree still holds.
-    let temp = agora_node::sandbox::agent_temp(&s.worktree("a2"));
+    let temp = agora_node::sandbox::agent_temp(&s.worktree("a2")).unwrap();
     assert!(!temp.exists(), "a refused start left {}", temp.display());
     assert_eq!(
-        agora_node::sandbox::agent_temp(&s.worktree("a1")).exists(),
+        agora_node::sandbox::agent_temp(&s.worktree("a1"))
+            .unwrap()
+            .exists(),
         agora_platform::PRIVATE_TEMP
     );
 }
@@ -896,7 +900,7 @@ fn a_confined_adapter_start_that_fails_at_its_launch_leaves_no_temp_folder() {
     let e = sup
         .start_in_directory(&req, project, Instant::now())
         .unwrap_err();
-    let temp = agora_node::sandbox::agent_temp(&folder);
+    let temp = agora_node::sandbox::agent_temp(&folder).unwrap();
     let left = temp.exists();
     let _ = std::fs::remove_dir_all(&temp);
     assert!(!left, "a start that failed ({e:?}) left {}", temp.display());

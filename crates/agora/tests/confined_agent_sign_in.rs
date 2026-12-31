@@ -281,7 +281,9 @@ fn remove_agent_temps(root: &Path) {
             .into_iter()
             .flatten()
         {
-            let _ = std::fs::remove_dir_all(agora_node::sandbox::agent_temp(&d));
+            if let Some(temp) = agora_node::sandbox::agent_temp(&d) {
+                let _ = std::fs::remove_dir_all(temp);
+            }
         }
         if depth == 6 {
             continue;

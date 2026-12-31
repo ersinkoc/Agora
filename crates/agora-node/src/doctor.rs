@@ -485,6 +485,9 @@ pub fn run_reading(inputs: &Inputs) -> (Vec<Check>, Reading) {
             crate::holder_note::keeper_without_confined_start(&inputs.agora_home),
         ));
         out.extend(shm_check(namespaces));
+        out.extend(private_temp_check(
+            agora_platform::private_temp_base().is_some(),
+        ));
         // t-2858: the folder the doctor runs in (normally the project's), when a confined start there would be refused for its label
         // (`label_failed`, a data volume's default ACL): the one command that fits it, `agora confinement prepare-folder`.
         out.extend(unlabelable_folder_check(
@@ -1278,6 +1281,18 @@ fn shm_check(namespaces: agora_platform::NamespaceSupport) -> Option<Check> {
     (agora_platform::confined_agents_share_shm()
         && namespaces != agora_platform::NamespaceSupport::Yes)
         .then(|| check("confined-shared-shm", Status::Warn, ""))
+}
+
+/// A note where confined agents are meant to have a temp folder of their own and there is no place for one the others cannot open
+/// (`agora_platform::private_temp_base`): they then work in the node's own. The log says it at each start.
+fn private_temp_check(found: bool) -> Option<Check> {
+    (agora_platform::PRIVATE_TEMP && !found).then(|| {
+        check(
+            "private-temp-missing",
+            Status::Warn,
+            std::env::temp_dir().display().to_string(),
+        )
+    })
 }
 
 /// K19: a note (`shutdown-notice-missing`) when this machine does not announce a shutdown or reboot to the node (Linux with no logind on
@@ -2428,6 +2443,16 @@ mod tests {
         assert!(hold_keeper_check("macos", true, Some((42, V7)), None).is_none());
         assert!(hold_keeper_check("macos", false, Some((42, V7)), Some(42)).is_none());
         assert!(hold_keeper_check("linux", true, Some((42, V7)), Some(42)).is_none());
+    }
+
+    #[test]
+    fn the_owner_is_told_when_confined_agents_have_no_private_temp_folder() {
+        assert!(private_temp_check(true).is_none());
+        let c = private_temp_check(false);
+        assert_eq!(c.is_some(), agora_platform::PRIVATE_TEMP);
+        if let Some(c) = c {
+            assert_eq!((c.id, c.status), ("private-temp-missing", Status::Warn));
+        }
     }
 
     #[test]

@@ -4908,7 +4908,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     fn removing_a_worktree_removes_its_agents_private_temp_folder() {
         let r = Repo::new(None);
         create_worktree(&r.dir, &r.wt("tmpgo"), "agent/tmpgo", None).expect("create");
-        let temp = crate::sandbox::agent_temp(&r.wt("tmpgo"));
+        let temp = crate::sandbox::agent_temp(&r.wt("tmpgo")).expect("a temp folder");
         fs::create_dir_all(temp.join("sub")).expect("temp");
         fs::write(temp.join("sub").join("f"), "x").expect("write");
         // Refused (a change in the worktree): the temp folder stays with it.
@@ -4926,7 +4926,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     fn removing_a_worktree_never_follows_a_link_at_its_temp_folders_place() {
         let r = Repo::new(None);
         create_worktree(&r.dir, &r.wt("tmplink"), "agent/tmplink", None).expect("create");
-        let temp = crate::sandbox::agent_temp(&r.wt("tmplink"));
+        let temp = crate::sandbox::agent_temp(&r.wt("tmplink")).expect("a temp folder");
         let target = r.dir.with_extension("target");
         fs::create_dir_all(&target).expect("target");
         fs::write(target.join("keep.txt"), "x").expect("write");
