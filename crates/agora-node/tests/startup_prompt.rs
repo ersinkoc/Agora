@@ -787,19 +787,36 @@ fn prompts_of_one_connection_keep_their_order() {
         writer.send(Cmd::AgentPrompt(prompt)).unwrap();
     }
     let end = Instant::now() + Duration::from_secs(10);
-    let typed = || {
-        let keys = env.keys("box");
-        ["one", "two", "three"].map(|t| keys.iter().position(|k| k == &format!("box typed {t}")))
+    // `late_dialog.rs` trims a trailing `\r` from each recorded read, so the record cannot count every Enter; this test's promise is
+    // the order of the prompts. Join the recorded pieces without `\r` so PTY read boundaries cannot hide the order.
+    let joined = |keys: &[String]| {
+        keys.iter()
+            .filter_map(|k| {
+                k.strip_prefix("box typed ")
+                    .or_else(|| k.strip_prefix("box paste "))
+            })
+            .flat_map(str::chars)
+            .filter(|c| *c != '\r')
+            .collect::<String>()
     };
-    while typed().contains(&None) && Instant::now() < end {
+    assert_eq!(
+        joined(&["box typed one".into(), "box typed two".into()]),
+        "onetwo"
+    );
+    assert_eq!(
+        joined(&["box typed one".into(), "box typed \rtwo".into()]),
+        "onetwo"
+    );
+    assert_ne!(
+        joined(&["box typed two".into(), "box typed one".into()]),
+        "onetwo"
+    );
+    assert_ne!(joined(&["box typed one".into()]), "onetwo");
+    let wanted = "firstonetwothree";
+    while joined(&env.keys("box")) != wanted && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(50));
     }
-    let at = typed();
-    assert!(
-        !at.contains(&None) && at.is_sorted(),
-        "{:?}",
-        env.keys("box")
-    );
+    assert_eq!(joined(&env.keys("box")), wanted, "{:?}", env.keys("box"));
 }
 
 /// Someone who opens the agent's terminal to see why it sits idle only tells the program that it has the focus: the text still goes.
