@@ -246,13 +246,16 @@ export function personalRows(notices: readonly PersonalNoticeModel[], boards: re
 
 /** ADR-0169 Amendment B: the newest `limit` flow messages to this person as Team chat rows, with the task's title from the boards. */
 export function flowRows(flows: readonly FlowNoticeModel[], boards: readonly BoardModel[], limit = 5): NoticeRowModel[] {
-  const byProject = new Map(boards.map((b) => [foldProjectId(b.projectId), b]));
+  const byProject = new Map<string, BoardModel[]>();
+  for (const b of boards) byProject.set(foldProjectId(b.projectId), [...(byProject.get(foldProjectId(b.projectId)) ?? []), b]);
   return [...flows]
     .sort((a, b) => b.createdMs - a.createdMs || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
     .slice(0, limit)
     .map((n) => {
-      const board = byProject.get(foldProjectId(n.projectId));
-      const title = board?.tasks.find((t) => t.taskId === n.taskId)?.title;
+      const own = byProject.get(foldProjectId(n.projectId)) ?? [], board = own[0];
+      // The message does not say which board's flow wrote it: a number that two boards of the project have names no card.
+      const cards = own.flatMap((b) => b.tasks.filter((t) => t.taskId === n.taskId));
+      const title = cards.length === 1 ? cards[0]?.title : undefined;
       return {
         id: `flow-${n.id}`, channel: '', project: board?.project ?? n.projectId, atMs: n.createdMs, flow: { name: n.flowName, text: n.text },
         ...(title ? { title } : {}),

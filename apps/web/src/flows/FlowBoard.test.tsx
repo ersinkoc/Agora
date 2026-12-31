@@ -885,3 +885,10 @@ describe('the Flow page opened for a flow that ends', () => {
     expect(p.landed).toHaveBeenCalled();
   });
 });
+
+// t-18336: a machine's own board opened from a flow's notice stands on its Flow page.
+it('a project dialog opens on the tab asked for', () => {
+  mount(fixedFlowSource('p', AT), <BoardView board={board} start="flow" onClose={() => {}} />);
+  expect(document.querySelector('[data-project-tab="flow"]')?.getAttribute('aria-selected')).toBe('true');
+  expect(document.querySelector('[data-flow-page]')).not.toBeNull();
+});

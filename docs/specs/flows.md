@@ -273,6 +273,7 @@ card that waits on an unfinished dependency). So there (t-6003 Q9, which refines
     left by To do, which a flow's give sets on the review card with the claim (unseen while an agent holds it). So a review its agent left
     without a word stands in To do, not in the Backlog, until the flow gives it again; no flow takes a review card from there.
   - A change of the title, the text or the labels moves no run: a give not made yet carries the new text, and labels are read only by `take`.
+    Nor does it start the wait at that give again: a window counts its ten minutes from the run's last step (t-18336).
 
 **A flow that stands still says so** (t-15681, both boards, `crates/agora-mesh/src/flow_stand.rs`). A run paused for anything but the
 owner's own Stop, a flow that has done all the tasks allowed, and a card the flow could give to nobody for ten minutes are told to the

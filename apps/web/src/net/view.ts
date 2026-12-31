@@ -577,7 +577,12 @@ function recordLocalBoard(
   if (state === states.LOCAL_TASK_BOARD_STATE_PROMOTED) {
     board.tasks.clear();
     v.teams?.delete(teamKey(projectId, writer));
-  } else if (change.upsert?.taskId) board.tasks.set(change.upsert.taskId, atMs && change.upsert.flowRun ? { ...change.upsert, flowAtMs: atMs } : change.upsert);
+  } else if (change.upsert?.taskId) {
+    const row = change.upsert, was = board.tasks.get(change.upsert.taskId);
+    // An edit of the card is no move of its run: the time the run came to its step stays, unknown too.
+    const at = row.flowRun && was?.flowRun && sameFlowRun(flowRunOf(was.flowRun), flowRunOf(row.flowRun)) ? was.flowAtMs : atMs;
+    board.tasks.set(change.upsert.taskId, at && row.flowRun ? { ...row, flowAtMs: at } : row);
+  }
   else if (change.removeTaskId) board.tasks.delete(change.removeTaskId);
   boards.set(key, board);
 }
@@ -1753,7 +1758,7 @@ function applyAt(v: View, pos: number, ev: Ev): void {
         // its last transfer stays.
         ...(before?.lastTransfer ? { lastTransfer: before.lastTransfer } : {}),
         // ADR-0169 Amendment A: the hub's change says where the card stands in its flow; a machine's never moves a shared card's run.
-        ...(flowRun ? { flowRun, flowAtMs: producer === 'hub' ? num(ev.atMs) : before?.flowAtMs } : {}) });
+        ...(flowRun ? { flowRun, flowAtMs: producer === 'hub' && !sameFlowRun(before?.flowRun, flowRun) ? num(ev.atMs) : before?.flowAtMs } : {}) });
       break;
     }
     case 'taskCheckpointChanged': {

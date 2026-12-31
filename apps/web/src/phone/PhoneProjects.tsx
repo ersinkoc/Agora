@@ -2,7 +2,7 @@ import { DemoNavigation } from '../demoNavigation';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
-import { boardKey, projectBoard, visible, type ApprovalModel, type MachineModel } from '../net/view';
+import { projectBoard, visible, type ApprovalModel, type MachineModel } from '../net/view';
 import { sameProject } from '../terminal/typingGrant';
 import { Button, DetailTabs, ListGroup, ListRow, Tile } from '../components/kit';
 import { phoneBoardKey } from '../components/boardQuery';
@@ -11,6 +11,7 @@ import { Icon } from '../components/Icon';
 import { createPortal } from 'react-dom';
 import { ALL_BOARDS } from '../shell/place';
 import { BoardAddTask } from '../shell/BoardAddTask';
+import { chosenBoards, keepPhoneBoard, PHONE_BOARD_KEY, phoneBoardId } from './boardChoice';
 import { phoneProjectHash } from './nav';
 import { Details } from '../components/Inspector';
 import { changedFolders } from '../net/paneTools';
@@ -24,20 +25,6 @@ import { isProjectRemoved, putBackProject, useProjectList } from '../net/project
 
 // t-4361: the phone's Board is a project's tasks as the window's Board draws them (on a phone-narrow screen its columns are tabs with
 // their counts, and Add task where the board can be written), on the project chosen last on this device, else the first.
-const PHONE_BOARD_KEY = 'agora.shell.board.last';
-// The window reads that key as a project's id. Which of a project's boards it was (the shared one or a machine's own) the phone keeps
-// beside it, the last chosen first and one a project, so that a reload, a link and Back come to the board they left (t-16326).
-const PHONE_BOARDS_KEY = 'agora.phone.boards';
-const BOARDS_KEPT = 50;
-function chosenBoards(): string[] {
-  try {
-    const kept: unknown = JSON.parse(localStorage.getItem(PHONE_BOARDS_KEY) ?? '[]');
-    return Array.isArray(kept) ? kept.filter((id): id is string => typeof id === 'string').slice(0, BOARDS_KEPT) : [];
-  } catch { return []; }
-}
-function phoneBoardId(board: BoardModel) {
-  return board.writer ? boardKey(board) : board.projectId;
-}
 // S7b (t-11055, ADR-0024 Amendment C): a project on the phone has the window's tabs (`useProjectTabs`: Overview, Tasks, Flow, Team,
 // Workspaces, Changes, GitHub, Settings last) as the window's row (DetailTabs), which scrolls sideways and folds nothing into a menu. It
 // opens on Tasks from the bar (on a phone a project is opened to act; the window opens on Overview); an address names its tab
@@ -76,11 +63,8 @@ export function PhoneBoard({ boards: every, machines, agents, approvals, project
     }
   }, [list, board]);
   const remember = (next: BoardModel) => {
-    const others = exact.filter(id => !boards.some(b => phoneBoardId(b) === id && sameProject(b.projectId, next.projectId)));
-    const now = [phoneBoardId(next), ...others].slice(0, BOARDS_KEPT);
     setChosen(next.projectId);
-    setExact(now);
-    try { localStorage.setItem(PHONE_BOARD_KEY, next.projectId); localStorage.setItem(PHONE_BOARDS_KEY, JSON.stringify(now)); } catch { /* holds for this visit */ }
+    setExact(keepPhoneBoard(next, boards, exact));
   };
   const [detail, setDetail] = useState<{ project: string; page: BoardPage } | undefined>(() =>
     board && (asked || openFlow) ? { project: phoneBoardId(board), page: asked ?? 'flow' } : undefined);

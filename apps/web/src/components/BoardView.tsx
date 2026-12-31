@@ -22,9 +22,11 @@ import { BoardColumns } from './BoardBody';
 const PROJECT_TABS = { tasks: 'projects-tab-tasks', team: 'projects-tab-team', flow: 'flow-row', workspaces: 'projects-tab-workspaces', github: 'projects-tab-github', settings: 'projects-tab-settings' } as const;
 type ProjectTab = keyof typeof PROJECT_TABS;
 
-export function BoardView({ board, machines = board.folders.map(f => ({ id: f.nodeId, name: f.machine })), onClose, returnFocus, onNavigate }: {
+export function BoardView({ board, machines = board.folders.map(f => ({ id: f.nodeId, name: f.machine })), start = 'tasks', onClose, returnFocus, onNavigate }: {
   board: BoardModel;
   machines?: readonly { id: string; name: string }[];
+  /** The tab it opens on, where the board offers it. */
+  start?: ProjectTab;
   onClose: () => void;
   returnFocus?: HTMLElement | SVGElement;
   onNavigate?: () => void;
@@ -43,7 +45,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
   if (!board.writer && github) tabs.push('github');
   // ADR-0125 Amendment C: the owner turns a shared board's Review on or off there, so the tab is there with Review off too.
   if (!board.writer && (review || (board.reviewEnabled && (notices || pickup)))) tabs.push('settings');
-  const [selected, setSelected] = useState<ProjectTab>('tasks');
+  const [selected, setSelected] = useState<ProjectTab>(start);
   const active = tabs.includes(selected) ? selected : 'tasks';
   return (
     <Dialog.Root open onOpenChange={(o) => { if (!o) onClose(); }}>

@@ -12,6 +12,7 @@
 //   says that it went back once, and its details (read from desk) show the edge's note and the check's output.
 // - The Flow page, opened afresh, shows the two checks of this hour as desk's board counted them (ADR-0176's `FlowInForce.use`).
 // - Stop for this task on task 2's card (t-6653): its run ends with no refusal, and the flow goes on with task 3.
+// - Near its end, Needs you's Open flow opens desk's own board on its Flow page (t-18336).
 // - Stop from the window: the flow is stopped.
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist). Uses the window shell.
@@ -327,6 +328,55 @@ try {
   await moveToDo(page, 'e2e flow: third');
   const given3 = await until(async () => (await holder(t3)) === d, 30000);
   check(!!t3 && !!given3, `the flow, still running, takes task 3 and gives it to D (${said(await task(ml, t3))})`);
+
+  // ---- Needs you's Open flow (t-18336): the flow is on desk's own board, which the project's page does not show, so it opens that board's
+  // dialog on its Flow page. The window's clock is moved on after its link came, to the last hour of the flow's four; the new card makes it look.
+  await page.goto(`${origin}/#/`);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').first().waitFor({ state: 'detached' });
+  await goPlace(page, 'Home');
+  const ahead = () => page.evaluate(() => { const real = Date.now.bind(Date); window.agoraRealNow = Date.now; Date.now = () => real() + 3 * 3_600_000; });
+  await ahead();
+  await ml.tool('task_create', { title: 'e2e flow: not for the flow' });
+  const ending = page.locator('[data-flow-end="soon"]:visible').first();
+  const endTold = await ending.waitFor({ timeout: 90000 }).then(() => true, () => false);
+  check(endTold, 'Needs you says that the flow on desk\'s own board ends soon');
+  if (endTold) {
+    await ending.getByRole('button', { name: 'Open flow', exact: true }).click();
+    const opened = page.getByRole('dialog').locator('[data-flow-page="enabled"]');
+    check(await opened.first().waitFor({ timeout: 15000 }).then(() => true, () => false), 'Open flow opens desk\'s own board on its Flow page, with the flow it is about');
+    check(!!(await until(() => page.evaluate(() => !!document.activeElement?.closest('[data-flow-change]')), 5000)), 'with the focus on Change…');
+    await shoot('own-board-opened');
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog').first().waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+    check((await page.getByRole('dialog').count()) === 0, 'Escape closes it');
+  }
+  // The phone: the machine's own board becomes the project's chosen one, and its picker gives the shared one back with one choice.
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${origin}/#/board`);
+  await page.reload();
+  const picker = page.locator('[data-phone-board-project]');
+  await picker.waitFor({ timeout: 30000 });
+  const [shared, own1] = await picker.locator('option').evaluateAll((o, id) => [o.find((x) => x.value === id)?.value, o.find((x) => x.value !== id && x.value.includes(id))?.value], pid);
+  await picker.selectOption(shared);
+  await page.goto(`${origin}/#/`);
+  await ahead();
+  await ml.tool('task_create', { title: 'e2e flow: not for the flow either' });
+  const phoneEnding = page.locator('[data-flow-end="soon"]:visible').first();
+  const phoneTold = await phoneEnding.waitFor({ timeout: 90000 }).then(() => true, () => false);
+  check(phoneTold, 'the phone\'s Home says it too');
+  if (phoneTold) {
+    await phoneEnding.getByRole('button', { name: 'Open flow', exact: true }).click();
+    check(await page.locator('[data-phone-flow] [data-flow-page="enabled"]').first().waitFor({ timeout: 15000 }).then(() => true, () => false)
+      && !!own1 && (await picker.inputValue()) === own1, 'Open flow on the phone shows desk\'s own board on its Flow page');
+    await shoot('own-board-opened-phone');
+    await picker.selectOption(shared);
+    check(!!(await until(async () => (await picker.inputValue()) === shared, 5000)), 'the shared board is back with one choice');
+  }
+  await page.setViewportSize(wide);
+  await page.goto(`${origin}/#/`);
+  await page.reload();
 
   // ---- Stop, from the window.
   flowPage = await openFlow();

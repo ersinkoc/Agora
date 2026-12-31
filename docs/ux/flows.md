@@ -211,7 +211,9 @@ end. Both times come from the signed statement, so no message is sent for it, an
 card is in Home's list under the requests (in the main area while that list is folded), on the page of every request, in the side panel
 and on the phone's Home. It says how many tasks the flow has in hand and has **Open flow** (the Flow page, that flow chosen, with
 the focus on **Change…**, which gives it more time, or on **Set up again…** after the end) and **Later**, which holds in this browser until the
-next of the two. The card goes when the flow is set up again, stopped or replaced; nothing is prolonged by itself. It is a hint, not a request: a quiet card with the amber icon, and full
+next of the two. For a wait or a pause (below), Later holds for that one: once the window sees it end, the next one is told, and a reload
+changes nothing. **Open flow** leads to the board the flow is on: a machine's own board opens in its dialog on its Flow page, or, on the
+phone, as the project's chosen board. The card goes when the flow is set up again, stopped or replaced; nothing is prolonged by itself. It is a hint, not a request: a quiet card with the amber icon, and full
 amber only once tasks wait in a flow that has ended.
 
 It counts in Home's number, the tab title and the app badge. The needs-you sound plays when the moment comes, not in a window opened later. A
@@ -224,7 +226,8 @@ With **Tasks at once** above one, the board and Flow page count the work cards o
 Review cards that mirror the work and ended runs add nothing. The page shows places in use, then tasks waiting for the person
 and paused tasks, separately from the total budget. On a phone the tasks precede the steps. Each has its own Stop after the
 reason and a pending report opens in place. The owner sees one notice when every card has paused and no further task fits,
-and a notice per task waiting ten minutes for an agent at a give step. A wait for a report or the person does not qualify.
+and a notice per task waiting ten minutes for an agent at a give step, counted from when the flow came to that step: an edit of the card
+changes nothing. A window opened later reads that time from the card's history. A wait for a report or the person does not qualify.
 
 By default a flow works on one task at a time. While that task's run is paused (a refused step, a check whose result was lost), its writer still says
 the flow is enabled, but it takes nothing else. So the line of the board, the list of several flows and the Flow page say **Paused**, not

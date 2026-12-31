@@ -152,7 +152,7 @@ import { useHeldOverLink } from './net/overLink';
 import { boardNoticeApi, boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
 import { ChannelNotices } from './components/TeamChat';
-import { FlowEnds, useFlowEnds, type FlowEndsUi } from './components/FlowEndCard';
+import { FlowEnds, useAskedFlow, useFlowEnds, type FlowEndsUi } from './components/FlowEndCard';
 import { GiveNotices, type GiveNoticesUi } from './components/GiveRefusedCard';
 import { useGiveNotices } from './components/useGiveNotices';
 import { dismissGiveRefusal } from './net/giveRefused';
@@ -177,6 +177,9 @@ import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
 import { phonePages } from './phone/phonePages';
 import { PhonePlaces, usePhone } from './phone/PhoneFrame';
+import { flowEndPlace } from './net/flowEnds';
+import { BoardView } from './shell/DeferredBoard';
+import { keepPhoneBoard } from './phone/boardChoice';
 import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, chatHash, followHash, needsYou, phoneProjectHash, phoneScreen, type Trail } from './phone/nav';
 import { needsCount } from './net/homeQueue';
 import { ShellAnnouncesRequests } from './components/ApprovalRequest';
@@ -216,7 +219,7 @@ import { ariaKey, commandLabel, shownKey, useKeymap } from './keys/view';
 import { PluginsDialog, SafeModeNote } from './plugins/PluginsDialog';
 import { SAFE, safeAddress } from './plugins/safe';
 import { AGORA_VERSION, pluginStore } from './plugins/store';
-import { FlowContext, useFlowSourceOverLink, type FlowSource } from './flows/flowSource';
+import { FlowContext, flowKey, useFlowSourceOverLink, type FlowSource } from './flows/flowSource';
 import { signFlowEnable, signSpecialistFlowEnable, type FlowEnableRequestFields, type SpecialistEnableRequest } from './net/flowEnable';
 import { liveFlowSource } from './net/flowLive';
 import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
@@ -1619,7 +1622,7 @@ export function App() {
     setDirectory({ devices: [] }); setPrints(new Map()); setLater(new Set()); setSignInLater(new Set());
     setRecordDraft(undefined); setRecordLater(new Set()); setSigning(undefined); setProven(new Set()); setNotice(undefined);
     setUntrustedApprovals(new Map()); setStarting(false); setPublicNames([]); setAnchorWorkspaces(new Map());
-    setFlowsHidden(new Map()); setFlowAsked(undefined); setRich(new Set());
+    setFlowsHidden(new Map()); setFlowAsked(undefined); setFlowBoard(undefined); setRich(new Set());
   };
   // ADR-0199 step 2b: `attachmentIds` names images the composer uploaded to this agent's machine; set only when there are some (a composer
   // offers images only for a machine with `agent.attach.v1`, which reads the field).
@@ -1763,13 +1766,22 @@ export function App() {
   }), [giveNoticeList, api, signHere, owner, link, grants.ask]);
   // What needs the person (the one list the console, the panel and the phone bar show), for the attention layer's card, banner and notice.
   // t-15686: the owner's flows that end soon or have ended come last: nothing is answered on them.
-  const flowEndList = useFlowEnds(flowSource, boardList, boardEditing);
+  const flowEndList = useFlowEnds(flowSource, boardList, boardEditing, !hub || link === 'live');
   const [flowAsked, setFlowAsked] = useState<FlowEndsUi['asked']>();
+  useAskedFlow(flowAsked, () => setFlowAsked(undefined));
+  const [flowBoard, setFlowBoard] = useState<{ at: string; trigger?: HTMLElement }>();
   const flowEndsUi = useMemo<FlowEndsUi>(() => ({ ends: flowEndList, asked: flowAsked, onLanded: () => setFlowAsked(undefined), onOpen: (end) => {
     const { projectId } = end;
+    const place = flowEndPlace(boardList, end);
+    if (!place) return;
     setFlowAsked(end);
-    if (phone) go(phoneProjectHash(projectId, 'flow')); else { if (!atWindow) go('#/'); requestPlace('board', projectId, { section: 'flow' }); }
-  } }), [flowEndList, flowAsked, phone, go, atWindow]);
+    // A machine's own board has its Flow page in its own dialog here, and among the project's boards on the phone.
+    if (phone) { keepPhoneBoard(place.board, boardList); go(phoneProjectHash(projectId, 'flow')); }
+    else if (place.own) setFlowBoard({ at: end.at, trigger: document.activeElement instanceof HTMLElement ? document.activeElement : undefined });
+    else { if (!atWindow) go('#/'); requestPlace('board', projectId, { section: 'flow' }); }
+  } }), [flowEndList, flowAsked, phone, go, atWindow, boardList]);
+  const flowBoardOpen = flowBoard && !phone ? boardList.find((b) => flowKey(b) === flowBoard.at) : undefined;
+  useEffect(() => { if (flowBoard && !flowBoardOpen) setFlowBoard(undefined); }, [flowBoard, flowBoardOpen]);
   const attention = useMemo<NoticeItem[]>(() => [...attentionList(approvalsNow, agents, pairing.ui?.cards ?? []), ...flowEndList.map((end) => ({ kind: 'flow' as const, key: end.key, end }))],
     [approvalsNow, agents, pairing.ui?.cards, flowEndList]);
   // The full-size view and the phone's agent screen show one agent: it is the one on screen (the window's panes say theirs in Console).
@@ -2279,6 +2291,7 @@ export function App() {
       <LastReplyDialog agents={agents} access={lastReplyAccess} />
       {pluginsOpen && <PluginsDialog onClose={() => setPluginsOpen(false)} />}
       {SAFE && <SafeModeNote />}
+      {flowBoard && flowBoardOpen && <BoardView key={flowBoard.at} board={flowBoardOpen} start="flow" returnFocus={flowBoard.trigger} onClose={() => { setFlowBoard(undefined); setFlowAsked(undefined); }} />}
       {giving && giveApi && <GiveDialog key={giving.key} task={giving} give={giveApi} onClose={giveAsk.cancel} />}
       {hub && live && changes && waiting[0] && <DeviceRequest key={waiting[0].deviceId ?? ''}
         request={{ id: waiting[0].deviceId ?? '', name: deviceLabel(waiting[0].name, waiting[0].deviceId ?? ''), fingerprint: prints.get(waiting[0].deviceId ?? '') ?? '' }}

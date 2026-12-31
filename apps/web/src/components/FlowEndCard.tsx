@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import type { FlowSource } from '../flows/flowSource';
-import { flowEnds, flowEndsLater, type FlowEnd } from '../net/flowEnds';
+import { flowEnds, flowEndsLater, flowSince, type FlowEnd } from '../net/flowEnds';
 import { visible } from '../net/hidden';
 import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
@@ -25,8 +25,18 @@ export const FlowEnds = createContext<FlowEndsUi>({ ends: [], onOpen: () => {} }
 /** How many of them Needs you lists. */
 export const useFlowEndCount = (): number => useContext(FlowEnds).ends.length;
 
+/** How long Open flow waits for its page to come: a request that found none is let go, so it never moves the focus on a later visit. */
+export const ASKED_MS = 10_000;
+export function useAskedFlow(asked: FlowEndsUi['asked'], letGo: () => void): void {
+  useEffect(() => {
+    if (!asked) return;
+    const timer = setTimeout(letGo, ASKED_MS);
+    return () => clearTimeout(timer);
+  }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps -- one wait for each request
+}
+
 /** The ends to tell now, looked at again when the next stage comes (each minute at most apart: a computer that slept wakes up late). */
-export function useFlowEnds(source: FlowSource | undefined, boards: readonly BoardModel[], api?: BoardEditApi): readonly FlowEnd[] {
+export function useFlowEnds(source: FlowSource | undefined, boards: readonly BoardModel[], api?: BoardEditApi, live = true): readonly FlowEnd[] {
   const later = useSyncExternalStore(flowEndsLater.subscribe, flowEndsLater.get, flowEndsLater.get);
   const [history, setHistory] = useState(new Map<string, number>());
   const pending = useRef(new Map<string, object>());
@@ -34,6 +44,9 @@ export function useFlowEnds(source: FlowSource | undefined, boards: readonly Boa
   const now = source?.now ?? hubNow();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the clock is read when a stage comes (`tick`) or what it is read against changes
   const { ends, nextAt, reads } = useMemo(() => flowEnds(source, boards, now, later, history), [source, boards, later, tick, history]);
+  // Later holds for one wait or pause: once these boards show it over, the next one is told. A window whose link is down holds old boards,
+  // and must not let go what another window of this browser put off since.
+  useEffect(() => { if (live && source) flowEndsLater.settle(boards); }, [live, source, boards, later]);
   // One read on joining a waiting card. A reply for a card that moved on is no longer its clock.
   useEffect(() => {
     const active = pending.current;
@@ -49,7 +62,7 @@ export function useFlowEnds(source: FlowSource | undefined, boards: readonly Boa
       const remember = (time: number) => {
         if (active.get(key) === token) setHistory(old => new Map(old).set(key, time || joined));
       };
-      void read(project, task).then(result => remember((result.history ?? []).reduce((last, row) => Math.max(last, Number(row.atMs ?? 0)), 0)), () => remember(joined));
+      void read(project, task).then(result => remember(flowSince(result.history ?? [])), () => remember(joined));
     }
   }, [reads, api, history]);
   useEffect(() => {

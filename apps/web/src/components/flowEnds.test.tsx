@@ -14,7 +14,7 @@ import { changes } from '../net/finished';
 import { flowEnds, flowEndsLater, type FlowEnd } from '../net/flowEnds';
 import { needsCount } from '../net/homeQueue';
 import type { BoardModel } from '../net/view';
-import { FlowEndCards, FlowEnds, useFlowEnds } from './FlowEndCard';
+import { ASKED_MS, FlowEndCards, FlowEnds, useAskedFlow, useFlowEnds } from './FlowEndCard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const MIN = 60_000, HOUR = 60 * MIN, T0 = Date.UTC(2027, 0, 5, 9);
@@ -205,5 +205,41 @@ describe('the card', () => {
     const was = lists.at(-1);
     draw(s, [{ ...board }]);
     expect(lists.at(-1)).toBe(was);
+  });
+});
+
+// t-18336
+describe('a request to open a flow that finds no page', () => {
+  it('is let go after a while, and not before', () => {
+    vi.useFakeTimers();
+    const host = document.createElement('div'), root = createRoot(host), letGo = vi.fn();
+    const Ask = ({ asked }: { asked?: { at: string; sha: string } }) => { useAskedFlow(asked, letGo); return null; };
+    try {
+      act(() => root.render(<Ask asked={{ at: 'p', sha: 'aa' }} />));
+      vi.advanceTimersByTime(ASKED_MS - 1);
+      expect(letGo).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(letGo).toHaveBeenCalledTimes(1);
+      act(() => root.render(<Ask asked={{ at: 'p', sha: 'bb' }} />));
+      act(() => root.render(<Ask />));
+      vi.advanceTimersByTime(ASKED_MS);
+      expect(letGo).toHaveBeenCalledTimes(1);
+    } finally { act(() => root.unmount()); vi.useRealTimers(); }
+  });
+});
+
+describe('a window whose link is down', () => {
+  it('keeps what was put off, though its old boards show another step', () => {
+    const key = JSON.stringify(['flow-give', 'p', 'aa', 1, [['p/t-1', 'c', 0]]]);
+    const boards = [{ projectId: 'p', project: 'p', leases: [], folders: [], tasks: [{ id: 'p/t-1', taskId: 't-1', title: 'Fix', status: 'open', owner: '' }] }] as unknown as BoardModel[];
+    const source = { offered: () => false, owner: () => true, flow: () => undefined, flows: () => [], machines: () => [], version: 1 } as unknown as FlowSource;
+    const root = createRoot(document.createElement('div'));
+    const Window = ({ live }: { live: boolean }) => { useFlowEnds(source, boards, undefined, live); return null; };
+    act(() => flowEndsLater.add(key));
+    act(() => root.render(<Window live={false} />));
+    expect(flowEndsLater.get().has(key)).toBe(true);
+    act(() => root.render(<Window live />));
+    expect(flowEndsLater.get().has(key)).toBe(false);
+    act(() => root.unmount());
   });
 });
