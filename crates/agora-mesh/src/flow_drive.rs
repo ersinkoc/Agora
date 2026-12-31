@@ -1696,6 +1696,49 @@ fn decide_step(
             {
                 run.task_claim_revision = s.claim_revision;
             }
+            // t-18359: while the flow stood, an agent of the slot took the card the run is about to give: the run goes on with it, as with one
+            // handed on. Told by the newer claim, so a give of a card its agent still has is none of this. Nor is a give of the review, where
+            // a run is stored too: a reviewer that took the work itself would be read as having reviewed it.
+            let of_the_work = !runner.past_report(run.step) || runner.sent_back_here(&run);
+            if let (Some(Kind::Give { slot, .. }), Phase::At, None, Some(ours), Some(claim)) = (
+                flow.steps.get(run.step).map(|step| &step.kind),
+                &run.phase,
+                run.paused,
+                run.task_claim_revision,
+                s.claim_revision,
+            ) {
+                let taker = holder_of(mesh, project, &task).filter(|holder| {
+                    of_the_work
+                        && claim > ours
+                        && slot_agents(s.team, statement, slot, s.reach)
+                            .iter()
+                            .any(|i| s.reach.board_id(i) == *holder)
+                });
+                if let Some(taker) = taker {
+                    let given = Done::Given {
+                        claim_revision: claim,
+                        to: Holder::Task,
+                    };
+                    taken.push(Taken {
+                        task: task.clone(),
+                        step_id: id_of(run.step),
+                        why: StepWord::HandedOn,
+                        went_back: run.loop_count,
+                    });
+                    runner.complete(&mut run, given, &mut rt.used, now_ms);
+                    run.task_claim_revision = Some(claim);
+                    run.seen = last_report(mesh, project, &task);
+                    rt.given_agent = Some(taker.as_str().to_string());
+                    rt.run = Some(run);
+                    return Some(Decision::Write(Write {
+                        runtime: rt,
+                        set_aside,
+                        notices,
+                        taken,
+                        to_person,
+                    }));
+                }
+            }
             // t-17882: on a board without Review its writer takes a reported card back only under the claim the kept run names. So a claim
             // read together with its report is kept first, and the next look goes on from the report.
             let kept = before.run.as_ref().and_then(|r| r.task_claim_revision);
@@ -1832,6 +1875,18 @@ fn decide_step(
                     target: GiveTarget::Task { reopen },
                     note,
                 } => {
+                    // t-18359: what brought the run here (the person's decision, a no, a card given back) is kept before anybody is asked:
+                    // the give may wait for its agent, and the card says meanwhile where it stands. The next step makes the give.
+                    if before.run.as_ref() != Some(&run) {
+                        rt.run = Some(run);
+                        return Some(Decision::Write(Write {
+                            runtime: rt,
+                            set_aside,
+                            notices,
+                            taken,
+                            to_person,
+                        }));
+                    }
                     let mut given = run.clone();
                     let mut after = rt.clone();
                     runner.complete(

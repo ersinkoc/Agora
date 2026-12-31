@@ -587,6 +587,122 @@ fn work_the_person_returns_goes_to_its_author_when_free() {
     s.end();
 }
 
+/// t-18359: the person returns work while its only developer is at another card. The run is stored at the give it goes to, once, with the note
+/// for it, also over a restart of the hub; the leader hears after ten minutes; and the give is made once when the developer is free.
+#[test]
+fn returned_work_that_waits_for_its_developer_stands_at_its_give() {
+    let steps = REVIEWED.replace(
+        "for = \"reported\"\nnext = \"take\"\n",
+        "for = \"reported\"\nnext = \"ask\"\n",
+    )
+        + "\n[[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
+         returned = { to = \"work\", note = \"Changes asked.\", max = 2 }\n";
+    for (at_ask, restart) in [(false, false), (true, false), (false, true), (true, true)] {
+        let tag = format!("returned-busy-{at_ask}-{restart}");
+        let reviewers = [("n2", "r2", 9)];
+        let mut s = many_with(&tag, 2, &steps, &THREE[..1], &reviewers, None, true);
+        let first = s.add("Card 0", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.settle();
+        s.reports("n1/d1", &first);
+        s.settle();
+        let review_card = s.hands()["n2/r2"][0].clone();
+        let second = s.add("Card 1", v::TaskStage::Todo);
+        s.settle();
+        assert_eq!(s.hands()["n1/d1"], std::slice::from_ref(&second), "{tag}");
+        if at_ask {
+            s.reports("n2/r2", &review_card);
+            s.settle();
+        }
+        let run = |s: &Stand| s.runs().lane_named(Some(&first)).unwrap().run.unwrap();
+        assert_eq!(run(&s).step, if at_ask { 5 } else { 4 }, "{tag}");
+        review(&s, &first, v::TaskReviewDecision::Return);
+        assert!(s.pass().is_empty(), "{tag}: nobody is free");
+        let kept = run(&s);
+        assert_eq!(
+            (kept.step, &kept.phase, kept.loop_count),
+            (1, &agora_core::flow_run::Phase::At, 1),
+            "{tag}"
+        );
+        assert_eq!(kept.last_note.as_deref(), Some("Changes asked."), "{tag}");
+        let stored = |s: &Stand| {
+            crate::store::EventStore::setting(s.hub.store(), "board.p")
+                .unwrap()
+                .unwrap()
+        };
+        let once = stored(&s);
+        for _ in 0..3 {
+            assert!(s.pass().is_empty(), "{tag}: nobody is free");
+        }
+        assert_eq!(stored(&s), once, "{tag}: written once, not at every look");
+        if restart {
+            super::again(&mut s, None);
+            assert!(s.pass().is_empty(), "{tag}: nobody is free");
+            assert_eq!(run(&s), kept, "{tag}");
+        } else {
+            s.now += 601_000;
+            s.drive(0);
+            let told = posts(&mut s);
+            let waited = told.iter().filter(|(_, _, text)| {
+                text.contains("waited ten minutes") && text.contains(first.as_str())
+            });
+            assert_eq!(waited.count(), 1, "{tag}: {told:?}");
+        }
+        s.reports("n1/d1", &second);
+        let mut given = 0;
+        for _ in 0..4 {
+            for out in s.pass() {
+                given += usize::from(out.give.task_id == first);
+                assert!(s.claims(&out), "{tag}: {}", out.give.task_id);
+                s.answer(&out, GiveAnswer::Done);
+            }
+        }
+        assert_eq!(given, 1, "{tag}: one prompt");
+        assert_eq!(s.hands()["n1/d1"], std::slice::from_ref(&first), "{tag}");
+        assert_eq!(run(&s).loop_count, 1, "{tag}: one Return");
+        s.end();
+    }
+}
+
+/// t-18359: the returned work waits at its give, the owner stops the flow, and the developer takes the card by itself. Started again, the flow
+/// goes on with that agent: the run does not end or pause, and no second prompt goes out.
+#[test]
+fn returned_work_taken_while_the_flow_was_stopped_goes_on_with_its_agent() {
+    let steps = HELD.replace("next = \"take\"\n", "next = \"ask\"\n")
+        + "\n[[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
+         returned = { to = \"work\", max = 2 }\n";
+    let mut s = many_with("returned-taken", 2, &steps, &THREE[..1], &[], None, true);
+    let first = s.add("Card 0", v::TaskStage::Todo);
+    s.enable().unwrap();
+    s.settle();
+    s.reports("n1/d1", &first);
+    s.settle();
+    let second = s.add("Card 1", v::TaskStage::Todo);
+    s.settle();
+    review(&s, &first, v::TaskReviewDecision::Return);
+    assert!(s.pass().is_empty(), "nobody is free");
+    let run = |s: &Stand| s.runs().lane_named(Some(&first)).and_then(|rt| rt.run);
+    assert_eq!(run(&s).unwrap().step, 1);
+    let claim = format!(r#"{{"task_id":"{first}"}}"#);
+    let kept = s.call("n1", "d1", "task_claim", &claim);
+    assert!(!done(&kept), "the flow's while it runs");
+    let sha256 = s.hub.boards.flow("p").unwrap().0.sha256;
+    stop(&s, &sha256);
+    s.reports("n1/d1", &second);
+    s.says("n1/d1", "task_claim", &claim);
+    s.enable().unwrap();
+    for _ in 0..3 {
+        let gives = s.pass();
+        assert!(gives.iter().all(|out| out.give.task_id != first));
+    }
+    let on = run(&s).expect("the run goes on");
+    assert_eq!((on.step, on.paused, on.loop_count), (2, None, 1));
+    s.reports("n1/d1", &first);
+    s.settle();
+    assert_eq!(run(&s).unwrap().step, 3, "its next report is read");
+    s.end();
+}
+
 /// An agent whose own work waits for another one's review is a free hand: the flow takes the next card for it and it does not stand idle.
 #[test]
 fn an_author_whose_review_waits_gets_the_next_card() {

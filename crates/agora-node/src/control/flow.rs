@@ -5767,6 +5767,164 @@ next = "take"
         assert_eq!(holder(&n, &second).as_deref(), Some("a"));
     }
 
+    /// The person's Return of the first report, as their window sends it.
+    fn person_returns(n: &Node, task: &str, at: u64) {
+        let decide = v1::LocalTaskReviewDecide {
+            project_id: P.into(),
+            task_id: task.to_string(),
+            report_revision: 1,
+            decision: v1::TaskReviewDecision::Return as i32,
+            authorization: None,
+            return_note: String::new(),
+        };
+        n.mesh.local_review_decide(&decide, "dev-1", at).unwrap();
+    }
+
+    /// [`REVIEWED`] with a step that asks for the person's decision after the review; a Return goes back to the developer.
+    fn asking_after_review() -> String {
+        let asks = REVIEWED.replace(
+            "for = \"reported\"\nnext = \"tell\"\n",
+            "for = \"reported\"\nnext = \"decide\"\n\n[[steps]]\nid = \"decide\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"tell\"\n\
+             returned = { to = \"give-developer\", note = \"Changes asked.\", max = 2 }\n",
+        );
+        assert_ne!(asks, REVIEWED);
+        asks
+    }
+
+    /// t-18359: the person returns work, under its review or at the step that asks for it, while its developer can take nothing. The run is
+    /// stored at the give it goes to, once; the leader hears after ten minutes; then one prompt goes out, with the owner's note.
+    #[test]
+    fn returned_work_that_waits_for_its_developer_stands_at_its_give() {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
+        let asks = asking_after_review();
+        for at_ask in [false, true] {
+            let tag = format!("flow-returned-busy-{at_ask}");
+            let (n, gives) = reviewing_on(led(&tag), reviewer_a(), &asks);
+            let now = crate::grants::now_ms();
+            let (task, mut cache) = work_reported(&n, now);
+            n.mesh.drive_flows(now + 1000, &mut cache);
+            n.mesh.drive_flows(now + 2000, &mut cache);
+            let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+            assert_eq!(holder(&n, &review).as_deref(), Some("a"));
+            if at_ask {
+                n.mesh
+                    .board_change_for_test(P, |m| {
+                        m.task_complete(&AgentId::new("a"), &review, "fine")
+                            .map_err(|_| invalid("task"))
+                    })
+                    .unwrap();
+                n.mesh.drive_flows(now + 2200, &mut cache);
+            }
+            let waits_at = if at_ask { 5 } else { 4 };
+            assert_eq!(stored_flow(&n)["run"]["step"], waits_at, "{tag}");
+            *gives.refusal.lock().unwrap() = Some(Wait("busy"));
+            person_returns(&n, &task, now + 2500);
+            n.mesh.drive_flows(now + 3000, &mut cache);
+            let run = stored_flow(&n)["run"].clone();
+            assert_eq!(
+                (&run["step"], &run["phase"]["kind"], &run["loop_count"]),
+                (&1.into(), &"at".into(), &1.into()),
+                "{tag}: {run}"
+            );
+            let once = n.store().unwrap();
+            for pass in 4..9 {
+                n.mesh.drive_flows(now + pass * 1000, &mut cache);
+            }
+            assert_eq!(n.store().unwrap(), once, "{tag}: written once");
+            n.mesh.drive_flows(now + 604_000, &mut cache);
+            let told = flow_notices(&n, "a");
+            let waited = told.iter().filter(|t| t.contains("waited ten minutes"));
+            assert_eq!(waited.count(), 1, "{tag}: {told:?}");
+            let sent = gives.prompts.lock().unwrap().len();
+            *gives.refusal.lock().unwrap() = None;
+            n.mesh.drive_flows(now + 605_000, &mut cache);
+            n.mesh.drive_flows(now + 606_000, &mut cache);
+            assert_eq!(holder(&n, &task).as_deref(), Some("b"), "{tag}");
+            let prompts = gives.prompts.lock().unwrap();
+            assert_eq!(prompts.len(), sent + 1, "{tag}: one prompt");
+            assert!(
+                prompts[sent].contains("Changes asked."),
+                "{}",
+                prompts[sent]
+            );
+        }
+    }
+
+    /// t-18359: a give waits for its agent, the owner stops the flow, and somebody takes the card by hand. Started again, returned work its
+    /// developer took goes on with that agent and without a prompt; work its reviewer took is not read as given for review.
+    #[test]
+    fn a_card_taken_by_hand_while_the_flow_was_stopped_goes_on_with_an_agent_of_its_slot_only() {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
+        let asks = asking_after_review();
+        for at_review in [false, true] {
+            let tag = format!("flow-taken-stopped-{at_review}");
+            let (n, gives) = reviewing_on(led(&tag), reviewer_a(), &asks);
+            let now = crate::grants::now_ms();
+            let (task, mut cache) = work_reported(&n, now);
+            let wait = || *gives.refusal.lock().unwrap() = Some(Wait("busy"));
+            if at_review {
+                wait();
+            }
+            n.mesh.drive_flows(now + 1000, &mut cache);
+            n.mesh.drive_flows(now + 2000, &mut cache);
+            wait();
+            if !at_review {
+                person_returns(&n, &task, now + 2500);
+                n.mesh.drive_flows(now + 3000, &mut cache);
+            }
+            let stood = stored_flow(&n)["run"].clone();
+            let give = if at_review { 3 } else { 1 };
+            assert_eq!(
+                (&stood["step"], &stood["phase"]["kind"]),
+                (&give.into(), &"at".into()),
+                "{tag}: {stood}"
+            );
+            let flow = n.mesh.flow_info(P).unwrap();
+            info(&n, stop(&flow.flow_sha256)).unwrap();
+            if at_review {
+                // On the board itself: this board refuses the person's decision while the review waits for its agent.
+                n.mesh
+                    .board_change_for_test(P, |m| {
+                        m.review_decide(P, &task, 1, "dev-1", false, now + 2500)
+                            .map_err(|_| invalid("task"))
+                    })
+                    .unwrap();
+            }
+            let by = AgentId::new(if at_review { "a" } else { "b" });
+            n.mesh.dispatch_claim_bound(P, &by, &task, "n").unwrap();
+            let sent = gives.prompts.lock().unwrap().len();
+            *gives.refusal.lock().unwrap() = None;
+            let again = signed(
+                &n.owner,
+                "dev-1",
+                asks.clone().into_bytes(),
+                vec![role("developer", v1::TeamRole::Developer), reviewer_a()],
+                3,
+                |s| s.name = "reviewed".into(),
+            );
+            info(&n, again).unwrap();
+            n.mesh.drive_flows(now + 4000, &mut cache);
+            n.mesh.drive_flows(now + 5000, &mut cache);
+            assert_eq!(gives.prompts.lock().unwrap().len(), sent, "{tag}");
+            let on = stored_flow(&n);
+            if at_review {
+                assert_ne!(on["given_agent"], "a", "{tag}: {on}");
+                continue;
+            }
+            assert_eq!(
+                (&on["given_agent"], &on["run"]["step"]),
+                (&"b".into(), &2.into()),
+                "{tag}: {on}"
+            );
+            assert!(on["run"].get("paused").is_none(), "{tag}: {on}");
+            report(&n, &task);
+            n.mesh.drive_flows(now + 6000, &mut cache);
+            n.mesh.drive_flows(now + 7000, &mut cache);
+            let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+            assert_eq!(holder(&n, &review).as_deref(), Some("a"), "{tag}");
+        }
+    }
+
     /// t-15681: a pause is told to the project's leader once, on a machine's own board as it is run: here the time the owner gave
     /// ends while a card is out. Before, only the node's log said it.
     #[test]
