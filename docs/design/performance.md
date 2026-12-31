@@ -2059,6 +2059,11 @@ holds each field's test against its default and counts the fields; one that does
 bytes of every message type with the encoders as generated: each field at its zero and its ends, whole messages from a fixed seed, and the published fixtures.
 Encoding got a little quicker (Node: a terminal input in its command 0.29 to 0.25 µs, a 527 kB snapshot 0.70 to 0.60 ms).
 
+**Less in the built files (t-17982, 2026-12-30).** Build-only steps in `apps/web/vite.config.ts`; each stops the build when the library
+it reads has changed, and its test compares before and after. Bytes are of the embedded build, on the tree of round 67 (1,904,368).
+
+- `highlightWords.ts`: CSS and SCSS share one copy of highlight.js's word lists: 3,742.
+
 Two proposed cuts (t-7222) would change what we check. Removing Gallery and Catalog from release builds would make
 the visual checks of `#/gallery` run on a different build. In `net/view.ts`, `holdEarly` bounds the encoded events it
 keeps. Using the incoming frame length instead would measure different bytes.

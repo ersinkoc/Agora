@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { localeModule, runtimeLocale } from './localeBuild';
 import { pruneCodecs } from './pruneEncode';
 import { tableCodecs } from './codecTable';
+import { wordsOnce } from './highlightWords';
 
 // The release this window is part of (the workspace's version), so a plugin package can say the oldest Agora it runs in (ADR-0114).
 const version = /^version = "([^"]+)"/m.exec(readFileSync(new URL('../../Cargo.toml', import.meta.url), 'utf8'))?.[1] ?? '0.0.0';
@@ -23,6 +24,19 @@ const longWithoutWasm = {
     const out = code.replace(/try\s*\{\s*wasm\s*=\s*new WebAssembly\.Instance\([\s\S]*?\}\s*catch\s*(\(\w+\)\s*)?\{[^}]*\}/, '/* WebAssembly probe removed: the page policy refuses it */');
     if (out === code) throw new Error('long-without-wasm: the WebAssembly probe was not found; update the pattern');
     return { code: out, map: null };
+  },
+};
+
+// The word lists CSS and SCSS share are in the highlighter's chunk once (highlightWords.ts, t-17982).
+const highlightWordsOnce = {
+  name: 'highlight-words-once',
+  apply: 'build' as const,
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    const match = /[\\/]highlight\.js[\\/]es[\\/]languages[\\/](css|scss)\.js$/.exec(id);
+    if (!match) return null;
+    const other = readFileSync(id.replace(/s?css\.js$/, match[1] === 'css' ? 'scss.js' : 'css.js'), 'utf8');
+    return { code: match[1] === 'css' ? wordsOnce(code, other).css : wordsOnce(other, code).scss, map: null };
   },
 };
 
@@ -71,7 +85,7 @@ const windowInTwo = {
 
 export default defineConfig({
   build: { rolldownOptions: { output: { codeSplitting: { groups: windowChunks } } } },
-  plugins: [longWithoutWasm, themeFirst(), windowInTwo, react(), tailwindcss(), {
+  plugins: [longWithoutWasm, highlightWordsOnce, themeFirst(), windowInTwo, react(), tailwindcss(), {
     name: 'prune-unused-codecs',
     apply: 'build',
     enforce: 'pre',
