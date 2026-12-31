@@ -611,10 +611,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `docs/ux/image-paste.md` 5b, and a test in `chat/tests.rs` keeps the name `a_seed_keeps_at_most_six_well_formed_images_on_a_persons_text_entry`
   although it covers an agent's words and tool calls too. With that word: T174 goes back to the table, the test gets its true name, and the
   Turkish T164, which still says that no command reads an image by its id, is corrected.
-- **Every change pays for all agents, on every page** (measured 2026-12-30, `scripts/perf-board.mjs`, AERO, round 66). With 500 agents and
-  about five changes a second, the window works 105 to 116 ms of each second with Home open and nothing of the board drawn; with the
-  processor slowed four times it is 624 to 647 ms. That is the window's own work for a change (its lists of agents, boards and
-  notices are made again from the whole view), not the page's. A change should cost what it changes.
+- **A change still pays for all agents once** (measured 2026-12-31, `scripts/perf-board.mjs`, AERO). With 500 agents and about five changes
+  a second the window works 47 to 50 ms of each second with Home open (76 agents: 21 to 24 ms), after its list of agents is made once a
+  change and no longer seven times (t-17994). What is left is that one list, the boards and the drawing. A change should cost what it changes.
 - **A dialog styles the whole page twice because of one inherited word** (measured 2026-12-30, same board). An open dialog sets
   `pointer-events` on the body and takes it off again; every element inherits it, 45 ms each way at 5 244 elements. It is the dialog
   library's way to keep the page behind still. A way that no element inherits has to keep that, and the focus, as they are.

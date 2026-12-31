@@ -3623,6 +3623,19 @@ rounds in turn, each change against the window without it; `x4` is the processor
 - **What is left of a press is style too,** 230 to 295 ms of opening and closing once. A part is known: an open dialog sets
   `pointer-events` on the body, which every element inherits, 45 ms each way.
 
+**One change makes the list of agents once (t-17994).** The requests, the messages and the boards each made the whole list of agents again,
+seven times for one change, and that was half of the window's work. The window hands them the list it has just made; there is no cache,
+since the view is written in place. The command palette's rows are made only while it is open. `src/appOneChange.test.tsx` counts both.
+Main thread, ms of each second, about five changes a second, three rounds in turn (AERO, Windows, headless Chrome 159, 1440 px; light file
+work of another agent may have overlapped some samples):
+
+| Page and agents | Before | After |
+| --- | --- | --- |
+| Home, 500 agents | 123, 120, 128 | 50, 47, 49 |
+| Home, 76 agents | 31, 34, 34 | 21, 22, 24 |
+| A board of 90 cards, 500 agents | 196, 181, 186 | 117, 119, 119 |
+| A board of 90 cards, 76 agents | 72, 78, 68 | 53, 58, 54 |
+
 **A diff of 10 000 changed lines** is drawn as a window since #511, in the review screen and in `DiffDialog` (it uses the same
 `ChangesView`): `scripts/e2e-changes-large.mjs` opens a file rewritten whole (20 000 rows), Show all and side by side with **no
 main-thread task over 50 ms** and 72 rows in the DOM.

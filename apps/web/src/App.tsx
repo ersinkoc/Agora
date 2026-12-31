@@ -1376,7 +1376,7 @@ export function App() {
     return () => { current = false; };
   }, [anchorWorkspaceKeys]);
   // The development page and #/demo show sample boards (t-3703); a hub's window shows only its own.
-  const boardList = useMemo(() => { void agentNames; return live ? boards(live, anchorWorkspaces) : hub ? [] : demo?.demoBoards ?? []; }, [live, hub, agentNames, anchorWorkspaces, demo]);
+  const boardList = useMemo(() => live ? boards(live, anchorWorkspaces, agents) : hub ? [] : demo?.demoBoards ?? [], [live, hub, agents, anchorWorkspaces, demo]);
   // ADR-0130: the owner and members read accepted-task notices from their visible Review-enabled projects.
   const noticesOwner = !!api && role === 'owner';
   const noticeList = useProjectNotices(api?.command, live, role === 'owner' || role === 'member', link === 'live');
@@ -1549,9 +1549,9 @@ export function App() {
   useEffect(() => { if (live) noteCapabilities(machines(live)); }, [live]);
   const giveSupport = useGiveSupport(); // machines heard not to take tasks drop out of the palette too
   const current = hash.startsWith('#/agent/') ? decodeHash(hash.slice('#/agent/'.length)) : undefined;
-  const approvalsNow = live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? [];
+  const approvalsNow = live ? approvalList(live, agents) : hub ? [] : demo?.demoApprovals ?? [];
   // F518533: once the request is closed on its machine, by this answer or another way, an answer nobody confirmed needs no more words.
-  useEffect(() => { if (link === 'live' && live && noticeOver(notice, approvalList(live))) setNotice(undefined); }, [link, live, notice]);
+  useEffect(() => { if (link === 'live' && live && noticeOver(notice, approvalsNow)) setNotice(undefined); }, [link, live, notice]); // eslint-disable-line react-hooks/exhaustive-deps -- the requests are this view's
   // F518660: that an answer came too late is said where it was given, not on every place the person goes to next.
   useEffect(() => { setNotice((n) => (n?.answered ? undefined : n)); }, [hash]);
   // On a phone a notice's link to an approval opens the agent that asks (ADR-0046, ADR-0067); answered already, the list.
@@ -1946,6 +1946,7 @@ export function App() {
   const keymap = useKeymap();
   const commandsVersion = useCommandsVersion();
   const items: PaletteItem[] = useMemo(() => {
+    if (!palette) return [];
     // Every command on screen that can act now, with its key; in the order the palette listed them before rung 4, then the rest in the
     // registry's order.
     const placed = new Set<string>();
@@ -2205,14 +2206,14 @@ export function App() {
           loadDiff, loadHistory, filesOf, helperGrants, revokeGrant, resumeAgent, trail, previewFrom, clipboardFrom,
         })
         : current !== undefined
-        ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} onResolve={answerRequest} notice={noticeShown} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined}
+        ? <Focus agent={selectedAgent} approvals={approvalsNow} onResolve={answerRequest} notice={noticeShown} stale={hub ? link !== 'live' : false} machineAway={!!live && !!selectedAgent && machines(live).find((m) => m.id === selectedAgent.machineId)?.online === false} machineSeenMs={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.lastSeenMs : undefined}
           cpuCount={live && selectedAgent ? machines(live).find((m) => m.id === selectedAgent.machineId)?.machine?.cpuCount ?? 0 : 0} chatSource={fullChat} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal}
           helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined}
           helpers={selectedAgent ? agents.filter((c) => c.parentId === selectedAgent.id && !c.closed).length : 0} onBack={() => go('#/')}
           onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)}
           {...(previews ? { previews, machines: live ? machines(live) : shownDemoMachines, onPreview: () => { toWindow(); requestPanel('preview'); } } : {})} />
         : <Console agents={agents} machines={live ? machines(live) : shownDemoMachines} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
-          approvals={live ? approvalList(live) : hub ? [] : demo?.demoApprovals ?? []} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []} boards={boardList} locations={locations} terminalFor={terminalFor} cachedChat={id => (hub ? chats : demoChats).current.get(id)} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
+          approvals={approvalsNow} messages={live ? recentMessages(live, undefined, agents) : hub ? [] : demo?.demoMessages ?? []} heldMessages={live ? recentMessages(live, HELD_MESSAGES, agents) : hub ? [] : demo?.demoMessages ?? []} boards={boardList} locations={locations} terminalFor={terminalFor} cachedChat={id => (hub ? chats : demoChats).current.get(id)} chatOf={hub && api ? chatOf : !hub && import.meta.env.DEV ? demoChatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={noticeShown} link={hub ? initialConnection ?? link : 'live'} behind={!!hub && behind} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={openPalette} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}

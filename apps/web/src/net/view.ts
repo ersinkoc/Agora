@@ -2039,8 +2039,10 @@ function dropSkipCards(v: View, agentKey: string): void {
 }
 
 // What the approvals section shows: soonest to expire first.
-export function approvalList(v: View): ApprovalModel[] {
-  const names = new Map(tiles(v).map((t) => [t.id, t.name]));
+/** `made`: the agents of this view when the caller has them; making them again for every list was half of a change's work (t-17994). */
+export function approvalList(v: View, made?: readonly AgentTileModel[]): ApprovalModel[] {
+  if (v.approvals.size === 0) return [];
+  const names = new Map((made ?? tiles(v)).map((t) => [t.id, t.name]));
   return [...v.approvals.entries()]
     .map(([id, a]) => {
       const at = id.indexOf('/');
@@ -2196,8 +2198,10 @@ const CHANNEL_COPY_MS = 5_000;
 
 // The newest messages first, with agent names instead of ids. A message between two machines says so. Two or more copies of one channel
 // post are one row "to #name", its text without the prefix; a lone copy stays as it came (to its one agent, prefix and all).
-export function recentMessages(v: View, limit = 5): MessageModel[] {
-  const byId = new Map(tiles(v).map((t) => [t.id, t]));
+// `made`: as for `approvalList`.
+export function recentMessages(v: View, limit = 5, made?: readonly AgentTileModel[]): MessageModel[] {
+  if (v.messages.length === 0) return [];
+  const byId = new Map((made ?? tiles(v)).map((t) => [t.id, t]));
   let names: Map<string, string> | undefined;
   const label = (id: string) => byId.get(id)?.name ?? id;
   const machine = (id: string) => id.split('/')[0];
@@ -2406,8 +2410,9 @@ const localFields = (fields: agora.v1.TaskFields.$Properties | null | undefined,
   (fields?.releasedBy === `${writer}/flow` ? { ...fields, releasedBy: 'flow' } : fields ?? undefined);
 
 // A project has a board even before its first task or file lock. Agent names replace ids in its rows.
-export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new Map()): BoardModel[] {
-  const agents = new Map(tiles(v).map((t) => [t.id, t]));
+// `made`: as for `approvalList`.
+export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new Map(), made?: readonly AgentTileModel[]): BoardModel[] {
+  const agents = new Map((made ?? tiles(v)).map((t) => [t.id, t]));
   const machineIds = [...v.nodes].filter(([, node]) => !node.forgotten).map(([id]) => id);
   const label = (id: string) => agents.get(id)?.name ?? id;
   // Index once by logical identity; selected subdirectories in a Git checkout describe the same project root.

@@ -64,17 +64,17 @@ export interface PhonePages {
 }
 
 export function phonePages({ screenNow, phonePlace, phoneDetails, phoneOffice, phoneFlatMap, phonePreview, current, hash, hub, api, live, demo, link, initialConnection, changes, agents, selectedAgent, shownDemoMachines, boardList, approvalsNow, locations, noticeShown, untrustedOn, terminal, fullChat, previews, startWindow, pairing, go, open, openPalette, openStart, openPhonePreview, lockNow, answerRequest, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, helperGrants, revokeGrant, resumeAgent, trail, previewFrom, clipboardFrom }: PhonePages): ReactNode {
-  if (phoneDetails) return <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : shownDemoMachines} boards={boardList} messages={live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
+  if (phoneDetails) return <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} onCommand={openPalette} agents={agents} machines={live ? machines(live) : shownDemoMachines} boards={boardList} messages={live ? recentMessages(live, undefined, agents) : hub ? [] : demo?.demoMessages ?? []} onOpen={open} onBack={() => go(phoneDetails === 'clipboard' && clipboardFrom.current ? clipboardFrom.current : backOf(screenNow) ?? '#/')}
     {...(screenNow.kind === 'details' && screenNow.item !== undefined ? { item: screenNow.item } : {})}
     {...(screenNow.kind === 'details' && screenNow.message !== undefined ? { message: screenNow.message } : {})} onChat={(item, message) => go(chatHash(item, message))}
     {...(screenNow.kind === 'details' && screenNow.project !== undefined ? { project: screenNow.project } : {})}
     {...(screenNow.kind === 'details' && screenNow.page !== undefined ? { page: screenNow.page } : {})} approvals={approvalsNow}
-    heldMessages={live ? recentMessages(live, HELD_MESSAGES) : hub ? [] : demo?.demoMessages ?? []}
+    heldMessages={live ? recentMessages(live, HELD_MESSAGES, agents) : hub ? [] : demo?.demoMessages ?? []}
     // t-4269, S7a (t-11055): Projects and Team chat's folders are places of the phone's bottom bar.
     bottom={phonePlace === 'projects' || phonePlace === 'chat'} />;
   if (phoneOffice) return <PhoneOffice key={phoneFlatMap ? 'flat' : 'office'} flat={phoneFlatMap} onBack={() => go(phoneFlatMap ? trail.current.mapFrom ?? '#/machines' : backOf(screenNow) ?? '#/')} loadHistory={hub && api ? loadHistory : undefined} state={{
     fleet: agents, machines: live ? machines(live) : shownDemoMachines, approvals: approvalsNow, boards: boardList,
-    messages: live ? recentMessages(live) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: noticeShown,
+    messages: live ? recentMessages(live, undefined, agents) : hub ? [] : demo?.demoMessages ?? [], link: hub ? link : 'live', locations, notice: noticeShown,
   }} />;
   if (phonePreview) return <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : shownDemoMachines} agents={agents} preferredNode={previewFrom.current.node} />;
   if (current !== undefined) return <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} boards={boardList} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : shownDemoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={noticeShown}
