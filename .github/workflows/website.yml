@@ -38,14 +38,29 @@ jobs:
   build:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    outputs:
+      translations: ${{ steps.patch.outputs.changed }}
+      source: ${{ steps.patch.outputs.source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Include any translation commit made while this job was queued.
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --prefix website
+      - run: node --test website/sync-docs.test.mjs
+      - name: Identify changed English sections
+        id: plan
+        run: node website/sync-docs.mjs --plan
+      - name: Install local translator for changed text
+        if: steps.plan.outputs.needed == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/translator"
+          "$RUNNER_TEMP/translator/bin/python" -m pip install --only-binary=:all: -r website/translation-requirements.txt
+          echo "SITE_PYTHON=$RUNNER_TEMP/translator/bin/python" >> "$GITHUB_ENV"
       - run: node --check website/public/docs.js && node --check website/public/site.js && node --check website/public/demo.js
       - run: npm ci --prefix apps/web
       - run: sh scripts/gen-ts.sh
@@ -59,10 +74,55 @@ jobs:
             "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$tag" > "$RUNNER_TEMP/release.md"
           echo "SITE_CHANGELOG=$RUNNER_TEMP/release.md" >> "$GITHUB_ENV"
           echo "SITE_RELEASE=$tag" >> "$GITHUB_ENV"
-      - run: npm --prefix website run build
+      - name: Sync Turkish, check both editions and build the site
+        run: npm --prefix website run build
+      - name: Collect only translated documents and their source fingerprints
+        id: patch
+        run: |
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git add -- website/translations/sync.json 'website/translations/tr/*.md' 'docs/manual/tr/*.md' docs/guides/hub-operations-tr.md docs/guides/flow-trial-tr.md
+          if ! git diff --cached --quiet; then
+            git diff --cached --binary > "$RUNNER_TEMP/turkish.patch"
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.patch.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+        with:
+          name: turkish-docs
+          path: ${{ runner.temp }}/turkish.patch
+          retention-days: 1
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: website/dist
+  save-translations:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.translations == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.source }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: turkish-docs
+          path: ${{ runner.temp }}
+      - name: Keep the validated translation on main
+        run: |
+          git apply --index --include='website/translations/tr/*.md' --include='website/translations/sync.json' \
+            --include='docs/manual/tr/*.md' --include='docs/guides/hub-operations-tr.md' \
+            --include='docs/guides/flow-trial-tr.md' "$RUNNER_TEMP/turkish.patch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'docs(website): sync Turkish documentation'
+          git fetch origin main
+          if ! git diff --quiet HEAD^ FETCH_HEAD -- docs/guides docs/manual docs/getting-started.md docs/design/backup-restore.md docs/specs/mesh-tools.md docs/security/threat-model.md docs/skills/agora-mesh/SKILL.md 'docs/adr/0190-*.md' website/translations/; then
+            echo 'New documentation arrived. Leave it to the next website build.'
+            exit 0
+          fi
+          git rebase FETCH_HEAD
+          git push origin HEAD:main
   deploy:
     needs: build
     if: github.ref == 'refs/heads/main'

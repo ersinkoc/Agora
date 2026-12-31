@@ -1,7 +1,10 @@
 {
   "private": true,
   "scripts": {
-    "build": "node build.mjs && node build-demo.mjs"
+    "prebuild": "node sync-docs.mjs",
+    "build": "node build.mjs && node build-demo.mjs",
+    "sync:tr": "node sync-docs.mjs",
+    "test": "node --test sync-docs.test.mjs"
   },
   "devDependencies": {
     "marked": "4.3.0"

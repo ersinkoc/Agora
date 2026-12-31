@@ -1,0 +1,5 @@
+# CPU inference on the Pages runner. No API key or hosted translation service.
+ctranslate2==4.9.5
+sentencepiece==0.2.3
+numpy==2.6.0
+PyYAML==6.0.5

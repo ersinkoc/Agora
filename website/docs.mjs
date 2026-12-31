@@ -1,4 +1,5 @@
-import { readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { canonical, index, source, topics } from "./doc-sources.mjs";
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { posix } from "node:path";
 import { marked } from "marked";
 const escape = (s) =>
@@ -7,44 +8,14 @@ const escape = (s) =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
-const read = (file) =>
-  readFileSync("../docs/" + file, "utf8")
-    .replaceAll("\r", "")
-    .trim();
-const markdown = (folder) =>
-  readdirSync("../docs/" + folder)
-    .filter((f) => f.endsWith(".md"))
-    .sort()
-    .map((f) => folder + "/" + f);
-export function documentation(t, repo) {
+export function documentation(t, repo, candidates = new Map()) {
   const tr = Object.fromEntries(
     readFileSync("locales/tr.ftl", "utf8")
       .trim()
       .split(/\r?\n/)
       .map((line) => line.split(" = ")),
   );
-  // One ordered list drives both editions, including the originally Turkish flow guide.
-  const index = "guides/README.md";
-  const canonical = (path) =>
-    path.replace(/-tr\.md$/, ".md").replace("manual/tr/", "manual/");
-  const order = [...read(index).matchAll(/\]\(([\w-]+\.md)/g)].map((m) =>
-    canonical("guides/" + m[1]),
-  );
-  const files = [
-    ...new Set([
-      index,
-      "getting-started.md",
-      ...order,
-      ...markdown("guides").map(canonical),
-      ...markdown("manual"),
-      ...markdown("manual/tr").map(canonical),
-      "design/backup-restore.md",
-      "specs/mesh-tools.md",
-      "skills/agora-mesh/SKILL.md",
-      "security/threat-model.md",
-      "adr/0190-a-host-protocol-for-terminal-agents.md",
-    ]),
-  ];
+  const files = topics();
   const languages = ["en", "tr"];
   const groupOf = (file) =>
     file.startsWith("manual/")
@@ -52,27 +23,6 @@ export function documentation(t, repo) {
       : file.startsWith("guides/") || file === "getting-started.md"
         ? "guides"
         : "reference";
-  function source(file, lang) {
-    if (lang === "en" && file === index)
-      return read(index)
-        .replace(
-          "Your first flow, in Turkish](flow-trial-tr.md)",
-          "Your first flow](flow-trial.md)",
-        )
-        .replace(/^ +\[Türkçe rehber\].*$/m, "")
-        .replace(/\n\n11\./, "\n11.");
-    if (lang === "en" && file !== "guides/flow-trial.md") return read(file);
-    if (lang === "tr" && file.startsWith("manual/"))
-      return read(file.replace("manual/", "manual/tr/"));
-    if (
-      lang === "tr" &&
-      ["guides/flow-trial.md", "guides/hub-operations.md"].includes(file)
-    )
-      return read(file.replace(".md", "-tr.md")).replace(" (Türkçe)", "");
-    return readFileSync("translations/" + lang + "/" + file, "utf8")
-      .replaceAll("\r", "")
-      .trim();
-  }
   function page(file, lang) {
     let route = file.slice(0, -3).toLowerCase();
     if (lang === "tr")
@@ -82,17 +32,13 @@ export function documentation(t, repo) {
     const slug =
       file === index ? (lang === "en" ? "docs" : "docs/tr") : "docs/" + route;
     // Keep literal pipes in inline code from splitting a Markdown table cell.
-    const text = source(file, lang)
-      .replace(/^---\n[\s\S]*?\n---\n/, "")
-      .trim()
-      .replaceAll("Gemini CLI", "Antigravity")
-      .replace(
-        "agents only), same_workspace, working",
-        "agents only), `same_workspace, working",
-      )
-      .replace(/^ *\|.*$/gm, (row) =>
-        row.replace(/`[^`\n]*`/g, (code) => code.replace(/(?<!\\)\|/g, "\\|")),
-      );
+    const text = (
+      lang === "tr" && candidates.has(file)
+        ? candidates.get(file)
+        : source(file, lang)
+    ).replace(/^ *\|.*$/gm, (row) =>
+      row.replace(/`[^`\n]*`/g, (code) => code.replace(/(?<!\\)\|/g, "\\|")),
+    );
     const title = text.split("\n")[0].replace(/^# /, "");
     const headings = [];
     const renderer = new marked.Renderer();
@@ -120,22 +66,8 @@ export function documentation(t, repo) {
     // New translations keep code samples, command names, links and table rows intact.
     if (file.startsWith("manual/") || file === "guides/hub-operations.md")
       continue;
-    function structure(page) {
-      const values = [];
-      marked.walkTokens(marked.lexer(page.text), (token) => {
-        if (token.type === "codespan" || token.type === "code")
-          values.push(
-            token.type + " " + token.text.trim().replace(/\s+/g, " "),
-          );
-        if (token.type === "link") values.push("link " + token.href);
-        if (token.type === "table")
-          values.push("table " + token.header.length + " " + token.rows.length);
-        if (token.type === "list") values.push("list " + token.items.length);
-      });
-      return values.sort();
-    }
-    const left = structure(en),
-      right = structure(trPage);
+    const left = structure(en.text),
+      right = structure(trPage.text);
     const mismatch = Array.from(
       { length: Math.max(left.length, right.length) },
       (_, i) => i,
@@ -269,4 +201,18 @@ export function documentation(t, repo) {
       JSON.stringify(search[lang]),
     );
   return pages;
+}
+
+export function structure(text) {
+  const values = [];
+  marked.walkTokens(marked.lexer(text), (token) => {
+    if (token.type === "codespan" || token.type === "code")
+      values.push(token.type + " " + token.text.trim().replace(/\s+/g, " "));
+    if (token.type === "link" || token.type === "image")
+      values.push(token.type + " " + token.href);
+    if (token.type === "table")
+      values.push("table " + token.header.length + " " + token.rows.length);
+    if (token.type === "list") values.push("list " + token.items.length);
+  });
+  return values.sort();
 }
