@@ -9,7 +9,10 @@ export async function chooseFrame(context) {
 
 /** Phones use their own navigation. */
 export async function shellShown(page) {
-  await page.locator('nav.shell-bar, .phone').first().waitFor({ timeout: 30000 });
+  const frame = page.locator('nav.shell-bar, .phone'), full = page.locator('.focus-agent-head');
+  await frame.or(full).first().waitFor({ timeout: 30000 });
+  // An agent at full size takes the whole window, without the bar. A person leaves it by its first button, Back to Home (t-18084).
+  if (!(await frame.count()) && await full.count()) { await full.getByRole('button').first().click(); await frame.first().waitFor({ timeout: 30000 }); }
   return (await page.locator('nav.shell-bar').count()) > 0;
 }
 
