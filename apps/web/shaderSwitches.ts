@@ -20,6 +20,12 @@ export const OFF: ReadonlySet<string> = new Set([
 /** The programs of materials the Office does not have, by the name three's `ShaderChunk` gives them. */
 export const PROGRAMS_LEFT_OUT = ['linedashed', 'meshmatcap', 'meshnormal', 'meshphong', 'meshtoon', 'points', 'shadow', 'sprite'] as const;
 
+/** The pieces of shader that only those programs include. */
+export const PIECES_LEFT_OUT = [
+  'gradientmap_pars_fragment', 'lights_toon_fragment', 'lights_toon_pars_fragment', 'lights_phong_fragment', 'lights_phong_pars_fragment',
+  'map_particle_fragment', 'map_particle_pars_fragment', 'shadowmask_pars_fragment',
+] as const;
+
 /** The lines of the `#if`s that go on with an `#elif`. */
 function withElif(lines: readonly string[]): Set<number> {
   const open: number[] = [], out = new Set<number>();
@@ -60,12 +66,12 @@ export function withoutBranches(text: string, off: ReadonlySet<string> = OFF): s
   return out.join('\n');
 }
 
-/** The variables of three's module that hold the programs to leave out, read from its `ShaderChunk`. */
+/** The variables of three's module that hold the programs and pieces to leave out, read from its `ShaderChunk`. */
 export function leftOut(code: string): Set<string> {
-  const names = PROGRAMS_LEFT_OUT.flatMap((p) => ['vert', 'frag'].map((kind) => {
-    const found = new RegExp(`^\\t${p}_${kind}: ([\\w$]+),?$`, 'm').exec(code)?.[1];
-    if (!found) throw new Error(`shader-switches: three has no ${p}_${kind}; look at the new three`);
+  const names = [...PROGRAMS_LEFT_OUT.flatMap((p) => [`${p}_vert`, `${p}_frag`]), ...PIECES_LEFT_OUT];
+  return new Set(names.map((name) => {
+    const found = new RegExp(`^\\t${name}: ([\\w$]+),?$`, 'm').exec(code)?.[1];
+    if (!found) throw new Error(`shader-switches: three has no ${name}; look at the new three`);
     return found;
   }));
-  return new Set(names);
 }

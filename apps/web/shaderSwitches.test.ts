@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { leftOut, OFF, withoutBranches } from './shaderSwitches';
+import { leftOut, OFF, PIECES_LEFT_OUT, withoutBranches } from './shaderSwitches';
 import { lightShaders } from './shaderText';
 
 const three = readFileSync(new URL('./node_modules/three/build/three.module.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -55,9 +55,21 @@ describe('the shader branches the Office never turns on', () => {
     expect(() => withoutBranches('#ifdef USE_MAP\na')).toThrow(/without its #endif/);
   });
 
+  it('leave every piece that a program or the code still includes', () => {
+    const gone = leftOut(three);
+    const names = new Map([...three.matchAll(/^\t(\w+): ([\w$]+),?$/gm)].map((m) => [m[2]!, m[1]!]));
+    const left = texts.filter(({ name }) => !gone.has(name)).map(({ name, text }) => ({ name: names.get(name) ?? name, text: withoutBranches(text) }));
+    const code = three.replace(/^(?:var|const) [\w$]+ = ".*";$/gm, '');
+    const included = new Map([...left, { name: 'the code', text: code }].flatMap(({ name, text }) => [...text.matchAll(/#include +<(\w+)>/g)].map((m) => [m[1]!, name] as const)));
+    expect(included.size).toBeGreaterThan(80);
+    for (const piece of PIECES_LEFT_OUT) expect(included.get(piece), `${piece} is still included by`).toBeUndefined();
+    // three also asks for pieces by name (`ShaderChunk[ 'x' ]`).
+    for (const m of code.matchAll(/ShaderChunk(?:\.(\w+)|\[ '(\w+)' \])/g)) expect(PIECES_LEFT_OUT, m[0]).not.toContain(m[1] ?? m[2]);
+  });
+
   it('leave the programs of the three materials it has', () => {
     const gone = leftOut(three);
-    expect(gone.size).toBe(16);
+    expect(gone.size).toBe(24);
     const light = lightShaders(three);
     for (const kept of ['meshbasic', 'meshphysical', 'meshlambert', 'depth', 'cube', 'background', 'backgroundCube', 'equirect']) for (const kind of ['vert', 'frag']) {
       const name = new RegExp(`^\\t${kept}_${kind}: ([\\w$]+),?$`, 'm').exec(three)![1]!;

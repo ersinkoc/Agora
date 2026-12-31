@@ -9,6 +9,7 @@ import { pruneCodecs } from './pruneEncode';
 import { tableCodecs } from './codecTable';
 import { wordsOnce } from './highlightWords';
 import { lightShaders } from './shaderText';
+import { withoutJson } from './threeJson';
 
 // The release this window is part of (the workspace's version), so a plugin package can say the oldest Agora it runs in (ADR-0114).
 const version = /^version = "([^"]+)"/m.exec(readFileSync(new URL('../../Cargo.toml', import.meta.url), 'utf8'))?.[1] ?? '0.0.0';
@@ -48,6 +49,16 @@ const shadersWithoutIndents = {
   enforce: 'pre' as const,
   transform(code: string, id: string) {
     return /[\\/]node_modules[\\/]three[\\/]build[\\/]three\.module\.js$/.test(id) ? { code: lightShaders(code), map: null } : null;
+  },
+};
+
+// The 3D library without the methods that write and read its own file format (threeJson.ts, t-17982).
+const threeWithoutJson = {
+  name: 'three-without-json',
+  apply: 'build' as const,
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    return /[\\/]node_modules[\\/]three[\\/]build[\\/]three\.core\.js$/.test(id) ? { code: withoutJson(code), map: null } : null;
   },
 };
 
@@ -96,7 +107,7 @@ const windowInTwo = {
 
 export default defineConfig({
   build: { rolldownOptions: { output: { codeSplitting: { groups: windowChunks } } } },
-  plugins: [longWithoutWasm, highlightWordsOnce, shadersWithoutIndents, themeFirst(), windowInTwo, react(), tailwindcss(), {
+  plugins: [longWithoutWasm, highlightWordsOnce, shadersWithoutIndents, threeWithoutJson, themeFirst(), windowInTwo, react(), tailwindcss(), {
     name: 'prune-unused-codecs',
     apply: 'build',
     enforce: 'pre',
