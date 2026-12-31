@@ -142,10 +142,11 @@ pub fn tool_word(tool: &str) -> bool {
 /// ADR-0200 layer 1 (agent-249's M1): whether terminal input `data` holds something a person typed, once the reports the window's
 /// terminal sends on its own are taken out: focus in/out (`ESC [ I`, `ESC [ O`), mouse reports (SGR `ESC [ < … M|m`, X10
 /// `ESC [ M` and three bytes, urxvt `ESC [ b;x;y M`), and replies to the program's queries (cursor position `ESC [ r;c R`, device
-/// attributes `ESC [ ? … c` / `ESC [ > … c`, status `ESC [ 0 n` / `ESC [ 3 n`, window reports `ESC [ … ; … t`, mode reports
-/// `ESC [ ? … $ y`, and OSC/DCS strings ended by BEL or `ESC \`). Several may come in one write. Anything else (a lone `Esc`, a digit,
-/// Enter, an arrow, a Ctrl key, pasted text, a sequence cut short) is a person's. A key whose bytes read as a report (Shift-F3's
-/// `ESC [ 1 ; 2 R`) leaves the question open: the tool ends its hook on the key, and the node sees the hook go.
+/// attributes `ESC [ ? … c` / `ESC [ > … c`, status `ESC [ 0 n` / `ESC [ 3 n`, dark or light `ESC [ ? 997 ; 1|2 n`, the keyboard's
+/// flags `ESC [ ? … u`, window reports `ESC [ … ; … t`, mode reports `ESC [ ? … $ y`, and OSC/DCS strings ended by BEL or `ESC \`).
+/// Several may come in one write. Anything else (a lone `Esc`, a digit, Enter, an arrow, a Ctrl key, pasted text, a sequence cut short)
+/// is a person's. A key whose bytes read as a report (Shift-F3's `ESC [ 1 ; 2 R`) leaves the question open: the tool ends its hook on the
+/// key, and the node sees the hook go.
 pub fn typed_by_person(data: &[u8]) -> bool {
     let mut at = 0;
     while at < data.len() {
@@ -198,6 +199,8 @@ fn csi_report_len(d: &[u8]) -> Option<usize> {
         (Some(b'?' | b'>'), (0, b'c')) => true,
         (Some(b'?') | None, (0, b'R')) => fields >= 1,
         (None, (0, b'n')) => params == b"0" || params == b"3",
+        (Some(b'?'), (0, b'n')) => params == b"997;1" || params == b"997;2",
+        (Some(b'?'), (0, b'u')) => !params.is_empty() && fields == 0,
         (None, (0, b'M')) => fields == 2,
         (None, (0, b't')) => fields >= 1,
         (Some(b'?') | None, (b'$', b'y')) => fields == 1,
@@ -971,6 +974,9 @@ mod tests {
             b"\x1b[0n",
             b"\x1b[8;40;120t",
             b"\x1b[?2004;1$y",
+            b"\x1b[?997;1n",
+            b"\x1b[?997;2n",
+            b"\x1b[?0u",
             b"\x1b]11;rgb:0000/0000/0000\x07",
             b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\",
             b"\x1bP1$r0m\x1b\\",
@@ -998,6 +1004,8 @@ mod tests {
             b"\x1b[M a",
             b"\x1b]11;rgb:0000",
             b"\x1b[5n",
+            b"\x1b[97;5u",
+            b"\x1b[?u",
         ] {
             assert!(typed_by_person(typed), "{typed:?}");
         }
