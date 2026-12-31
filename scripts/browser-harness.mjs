@@ -513,7 +513,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       };
       return { run: nodeRun, startStandby, env: nodeEnv, home: nodeHome, signal: (signal) => child.kill(signal), stop: () => child.kill(), restart };
     };
-    return { hubPid: hub?.pid, nodePid: node.pid, page, run, start, addNode, errors, close, env, bin, origin, port, work, proj, home, hubDir, userHome, stopHub, startHub };
+    return { hubPid: hub?.pid, nodePid: node.pid, page, run, start, addNode, errors, close, env, bin, origin, port, work, proj, home, hubDir, userHome, stopHub, startHub, trust };
   } catch (e) {
     await close();
     throw e;

@@ -8,6 +8,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **While a machine is away, the owner cannot read how the flow on its own board stood** (t-18367, 2026-12-31). The project has no Flow tab
+  then, Home tells nothing of the flow, and a card says only which flow it is in and that this window does not know the step. Nothing of it is
+  untrue, and all of it is back with the machine; the last known step, marked as such, is not kept.
+
+- **decision** **A machine's own board has no box for the reason of a Return** (t-18367, 2026-12-31). The machine takes the words and states
+  `board.review_note.v1` since 0.3.112, but the hub does not pass that word on: it is not in `PUBLISHED_CAPABILITIES`
+  (`crates/agora-hub/src/projection.rs`), which holds 48 words and may hold no more. The larger bound is the maintainer's word. With it,
+  `NOT_OFFERED_YET` in `apps/web/src/net/publishedCapabilities.test.ts` loses its entry. On a shared board the box is there.
+
 - **The words of a prompt sent in a node's last second can be missing from the conversation** (t-17901, t-18269, 2026-12-31). The prompts'
   file remembers only the id of one that was sent, so if the node ends before the entry reached the conversation's file, nothing shows it.
 
