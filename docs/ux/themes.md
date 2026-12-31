@@ -98,7 +98,7 @@ No other field is allowed.
   follow the scheme. Format 2 has `motion` and `shadow` chrome values.
 
 Sizes stay relative to the browser's own text size: `text-16: 20px` makes the root font size 125 % of the browser's, and the
-window's text and spacing (rem-based) grow with it. The terminals keep their own text size (A−/A+).
+window's text and spacing grow with it: the page holds `--text-16` as `1rem`, and the other steps are counted from it. The terminals keep their own text size (A−/A+).
 
 ## Format, version 2
 

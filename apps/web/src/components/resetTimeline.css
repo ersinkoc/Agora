@@ -94,6 +94,11 @@
   .reset-axis span:nth-child(2), .reset-axis span:nth-last-child(2) { display: none; }
   .reset-legend span:last-child { margin-inline-start: 0; }
 }
+/* A small phone with very large text: when it starts anew stands under the bar, so a limit's name keeps its words whole. */
+@container reset (max-width: 14rem) {
+  .reset-window { grid-template-columns: minmax(0, 1fr); }
+  .reset-window time { grid-row: 3; flex-flow: row wrap; justify-content: start; align-items: baseline; gap: 0 var(--space-2); }
+}
 
 /* Return the end group's extra gap when the slot has no room. Nothing else moves when a minute changes. */
 [data-reset-slot] {

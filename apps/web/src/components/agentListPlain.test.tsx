@@ -98,7 +98,7 @@ describe("a group's head", () => {
     expect(wide.querySelector('[aria-label^="Same project"]')).not.toBeNull();
     // The name keeps a floor of 12 characters (its own length when shorter).
     const name = head.querySelector('[data-group-name]') as HTMLElement;
-    expect(name.style.minWidth).toBe('7ch');
+    expect(name.style.minWidth).toBe('min(7ch, max(30%, 100% - 6.5rem))');
   });
 
   it('folds its counts into one, what needs you with its shape, when they and the name\'s floor do not both fit', () => {

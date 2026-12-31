@@ -18,9 +18,10 @@
   --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
   /* A theme sets the base text size and the spacing unit; the rest of each scale follows (docs/ux/themes.md). The root font size
-     is the browser's own times the theme's scale, so every rem-based size (Tailwind's text and spacing) grows with it. */
+     is the browser's own times the theme's scale, so every rem-based size (Tailwind's text and spacing) grows with it.
+     `--text-16` is that root size, never px: in px it and the steps counted from it would stand still while the rest grows (t-18441). */
   --text-scale: 1;
-  --text-16: 16px;
+  --text-16: 1rem;
   --text-12: calc(var(--text-16) * 0.75);
   --text-13: calc(var(--text-16) * 0.8125);
   --text-14: calc(var(--text-16) * 0.875);

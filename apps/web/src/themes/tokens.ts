@@ -395,6 +395,8 @@ export function cssVariables(theme: Pick<Theme, 'tokens'>, scheme: Scheme = 'dar
   for (const n of TOKEN_NAMES) vars[`--${n}`] = theme.tokens[n];
   for (const [n, v] of Object.entries(deriveColours(theme.tokens, scheme, flat))) vars[`--${n}`] = v;
   vars['--text-scale'] = String(pxOf(theme.tokens['text-16']) / 16);
+  // The root already has the theme's size, times the browser's: said in px here, half of the window's words would stand still.
+  vars['--text-16'] = '1rem';
   vars['--space-1'] = `${pxOf(theme.tokens['space-1']) / 16}rem`;
   for (const [n, v] of Object.entries(agentColours(theme.tokens))) vars[`--agent-${n}`] = v;
   return vars;

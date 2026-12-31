@@ -235,7 +235,7 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
         <section key={g.id} className="phone-section" aria-label={visible(g.name)}>
           <h2 className="phone-section__title">
             <span aria-hidden className={`size-2 flex-none rounded-full ${g.online ? 'bg-finished' : 'bg-unknown'}`} />
-            <span className="min-w-0 flex-1 wrap-anywhere">{visible(g.name)}</span>
+            <span className="min-w-[min(8ch,100%)] flex-1 wrap-anywhere">{visible(g.name)}</span>
             {!g.online && <Tag>{t('phone-offline')}</Tag>}
           </h2>
           {g.agents.length === 0 ? <p className="muted m-0 px-1">{t('phone-no-agents')}</p>

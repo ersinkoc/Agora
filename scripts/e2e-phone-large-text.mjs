@@ -1,11 +1,13 @@
-// With the text at 200 % nothing on a small phone is cut off at the edge (t-18037). The demo window, Turkish (the longer words), on a
+// With the text at 200 % every text grows, and nothing on a small phone is cut off at the edge (t-18037, t-18441). The size is the browser's
+// own letter size, as a person sets it (WebKit has no switch for it: there the page's scale stands in, which comes to the same). The demo window, Turkish (the longer words), on a
 // touch screen 320 and 390 px wide, page by page: Home, Agents, Projects, a project's tabs, Team chat, Machines, a machine's pages, an
 // agent, More, Settings and its sections. On each page it lists
 //   1. every text, picture and control that ends beyond the page's edge, or beyond a box that cuts what does not fit;
 //   2. every button whose words stand outside it;
 //   3. every control that lies over another one of the same layer;
 //   4. every picture, mark or count that wrapping has left alone on a line, away from the words it belongs to;
-//   5. every word of at most eight letters in a machine's name that is broken in two (t-18401): the name has the line, its buttons the next.
+//   5. every word of at most eight letters that is broken in two (t-18401, t-18441): it needs the line, and what stands beside it the next;
+//   6. every text whose size does not follow the page's (t-18441), however well it fits.
 // What stands in a strip or a table a finger scrolls sideways is no fault, and neither is a line that ends in an ellipsis on purpose.
 //
 //   cd apps/web && npm ci && npm run gen
@@ -15,7 +17,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { launch } from './e2e-engine.mjs';
+import { engine, launch } from './e2e-engine.mjs';
 import { createServer } from './vite-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -157,10 +159,25 @@ function faults() {
     if (kids.length < 2 || kids.every(({ el }) => mark(el))) continue;
     for (const { el, r } of kids) if (mark(el) && !kids.some((k) => k.el !== el && k.r.top < r.bottom - 1 && k.r.bottom > r.top + 1)) alone.push(`alone on a line of ${say(row)}: ${say(el)}`);
   }
+  // Half the page's scale halves every text: one that stays has a size of its own in px, and does not grow with the browser's either.
+  // The terminal has the person's own size, and a key of its bar holds no more than its 44 px.
+  const texts = [];
+  const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (all.nextNode()) {
+    const el = all.currentNode.parentElement;
+    if (all.currentNode.data.trim() && !el.closest('script, style, .xterm, .key-bar') && shown(el, el.getBoundingClientRect())) texts.push([el, parseFloat(getComputedStyle(el).fontSize)]);
+  }
+  const page = document.documentElement.style;
+  const own = [page.getPropertyValue('--text-scale'), page.getPropertyPriority('--text-scale')];
+  page.setProperty('--text-scale', String(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--text-scale')) / 2), 'important');
+  const still = texts.filter(([el, was]) => parseFloat(getComputedStyle(el).fontSize) > was * 0.75).map(([el, was]) => `does not grow, ${was} px: ${say(el)}`);
+  page.setProperty('--text-scale', ...own);
   const broken = [];
-  for (const name of document.querySelectorAll('.machine-phone-row__name')) {
+  for (const name of new Set(texts.map(([el]) => el))) {
+    // A request's words and where they stand are the maintainer's to change (docs/backlog/follow-ups.md).
+    if (name.closest('pre, code, .phone-req')) continue;
     const texts = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
-    while (texts.nextNode()) for (const word of texts.currentNode.data.matchAll(/\S{2,8}(?!\S)/g)) {
+    while (texts.nextNode()) if (texts.currentNode.parentElement === name) for (const word of texts.currentNode.data.matchAll(/[^\s-]{2,8}(?!\S)/g)) {
       if (word.index && /\S/.test(texts.currentNode.data[word.index - 1])) continue; // the end of a longer word
       const range = document.createRange();
       range.setStart(texts.currentNode, word.index);
@@ -174,7 +191,7 @@ function faults() {
   const seen = new Map();
   for (const one of out) if (!seen.has(one.el) || seen.get(one.el).over < one.over) seen.set(one.el, one);
   return {
-    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...overlaps, ...alone, ...broken],
+    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...overlaps, ...alone, ...broken, ...new Set(still)],
     page: Math.round(document.documentElement.scrollWidth - width),
     texts: document.body.innerText.trim().length,
     small,
@@ -189,7 +206,7 @@ await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
 let failed = 0;
 let walked = 0;
-const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox', `--blink-settings=defaultFontSize=${16 * scale}`] });
 try {
   for (const scheme of shots ? ['dark', 'light'] : ['dark']) {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: touch, colorScheme: scheme, reducedMotion: 'reduce' });
@@ -201,7 +218,7 @@ try {
       await page.setViewportSize({ width, height: 844 });
       await page.goto(`${base}#/demo`, { timeout: 120_000 });
       await page.waitForSelector('.phone__bottom', { timeout: 120_000 });
-      await page.evaluate((to) => document.documentElement.style.setProperty('--text-scale', to, 'important'), scale);
+      if (engine === 'webkit') await page.evaluate((to) => document.documentElement.style.setProperty('--text-scale', to, 'important'), scale);
       for (const [name, hash] of PAGES) {
         await page.evaluate((to) => { location.hash = to; }, hash);
         await page.evaluate(async () => { await document.fonts.ready; });

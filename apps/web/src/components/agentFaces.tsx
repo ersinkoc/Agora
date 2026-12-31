@@ -132,7 +132,7 @@ function LineFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
 }
 
 const StateLine = ({ agent: a, age }: Pick<FaceProps, 'agent' | 'age'>) =>
-  <span className="flex h-4 min-w-0 items-baseline gap-1.5 text-xs leading-4 font-normal" data-agent-state-words>
+  <span className="flex h-4 min-w-0 items-baseline gap-1.5 text-xs leading-4 font-normal @max-[10rem]:h-auto @max-[10rem]:flex-wrap @max-[10rem]:whitespace-normal" data-agent-state-words>
     <span className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
     {age && <span className="flex-none text-muted">{age}</span>}
   </span>;

@@ -512,8 +512,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const groupCounts = (list: readonly AgentTileModel[], open: boolean, sp?: ProjectSpread) => <GroupCounts list={list} open={open} spread={sp} />;
   // The group's line (agentTree.css) joins its agents: a group with one draws none.
   const treeOf = (count: number) => count > 1 ? { 'data-tree': '' } : {};
-  // A group's name keeps 12 characters (its own length when shorter) before its counts fold (t-4238).
-  const groupName = (title: string) => <span className="flex min-w-0 flex-1 items-baseline truncate" style={{ minWidth: `${Math.min(12, [...title].length)}ch` }} data-group-name><MiddleEllipsis name={title} /></span>;
+  // A group's name keeps 12 characters (its own length when shorter) before its counts fold (t-4238), and with very large text only what
+  // the folded counts leave.
+  const groupName = (title: string) => <span className="flex min-w-0 flex-1 items-baseline truncate" style={{ minWidth: `min(${Math.min(12, [...title].length)}ch, max(30%, 100% - 6.5rem))` }} data-group-name><MiddleEllipsis name={title} /></span>;
   // A group head's + and ⋯ take no room while hidden: they lie over the head's end on hover or focus, as an agent card's do; on a touch
   // screen, where they always show, they have room of their own.
   const groupActions = projectRowActions;

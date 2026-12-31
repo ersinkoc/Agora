@@ -50,7 +50,18 @@ describe('theme tokens', () => {
       }
     }
     const root = block(':root {');
-    for (const n of ['font-ui', 'font-mono', 'text-16', 'radius-xs', 'radius-s', 'radius-m', 'radius-l'] as const) expect(value(root, n), n).toBe(baseTokens('dark')[n]);
+    for (const n of ['font-ui', 'font-mono', 'radius-xs', 'radius-s', 'radius-m', 'radius-l'] as const) expect(value(root, n), n).toBe(baseTokens('dark')[n]);
+  });
+
+  it('counts every text size from the page\'s own, so none stands still when the browser\'s grows (t-18441)', () => {
+    const css = readFileSync('src/design/tokens.css', 'utf8');
+    expect(/--text-16:\s*([^;]+);/.exec(css)?.[1]).toBe('1rem');
+    for (const n of ['12', '13', '14', '20', '28']) expect(new RegExp(`--text-${n}:\\s*([^;]+);`).exec(css)?.[1], n).toMatch(/^calc\(var\(--text-16\) \* [\d.]+\)$/);
+    // A theme's own size is the page's scale alone: said twice it would count twice.
+    const large = BUILT_IN.find((t) => t.id === 'large-text');
+    expect(large?.tokens['text-16']).toBe('20px');
+    const vars = cssVariables(large ?? BUILT_IN[0]!);
+    expect([vars['--text-scale'], vars['--text-16']]).toEqual(['1.25', '1rem']);
   });
 
   it('draws agent colours from one list, visible on the surfaces of every theme (at least 3:1)', () => {

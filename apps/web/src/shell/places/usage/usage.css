@@ -30,6 +30,13 @@
   .shell-usage__bars { grid-template-columns: minmax(0, min(30%, 7rem)) minmax(0, 1fr) max-content max-content; }
   .shell-usage__bars li { grid-column: 1 / -1; grid-template-columns: subgrid; }
 }
+/* A small phone with very large text: the name and its bar have a line, the numbers the next. */
+@container usage (max-width: 14rem) {
+  .shell-usage__cardhead { flex-wrap: wrap; }
+  .shell-usage__bars { grid-template-columns: minmax(0, 1fr); }
+  .shell-usage__bars li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .shell-usage__bars .shell-usage__num { text-align: start; white-space: normal; }
+}
 .shell-usage__track { display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: var(--surface-2); }
 .shell-usage__num { white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums; font-size: var(--text-12); }
 .shell-usage__ctx li { display: flex; min-width: 0; align-items: center; gap: var(--space-2); }
