@@ -208,6 +208,8 @@ describe('updating all agents', () => {
       goBtn.click();
       goBtn.click();
     });
+    // The start comes behind the plan's answer, on a busy machine later than any fixed wait; a second one would come right behind it.
+    await until(() => start.mock.calls.length > 0);
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
     expect(plan).toHaveBeenCalledTimes(1);
     expect(start).toHaveBeenCalledTimes(1);
