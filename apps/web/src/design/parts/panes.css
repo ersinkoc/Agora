@@ -307,17 +307,17 @@
   .pane-head--bar [data-head-view='agent'] ~ .pane-views { flex: 0 1 auto; min-width: 0; }
   .pane-head--bar [data-head-view='agent'] ~ .pane-views > .pane-head__btn { flex: 0 1 auto; justify-content: center; width: 2rem; min-width: min-content; }
 }
-/* t-4585: there the empty spacer goes (its gap with it; the views keep to the end on their own margin) and the grip's gap halves, so the
+/* t-4585: there the empty spacer goes (its gap with it; the views keep to the end on their own margin), so the
    avatar with the state's mark, the whole views and ⋯ with Close still fit a card of 13rem. The card itself is the query's container,
    so its own gap cannot change here. */
 @container pane-head (max-width: 18.5rem) {
   .pane-head--bar > .flex-1 { display: none; }
   .pane-head--bar .pane-views { margin-inline-start: auto; }
-  .pane-head--bar .pane-head__who { gap: var(--space-1); }
 }
 /* The Conversation view is one more button in every terminal agent's card (ADR-0186), room the grip no longer had at 13rem: in the narrowest
    card the state's mark goes (the ring and the tooltip keep the state), the view buttons and the tools close up to 20 and 24 px, and the grip holds the avatar's 3 px outer margin. */
 @container pane-head (max-width: 16.5rem) {
+  .pane-head--bar .pane-head__who { gap: var(--space-1); }
   .pane-head--bar [data-head-view='agent'] .pane-head__mark { display: none; }
   .pane-head--bar [data-head-view='agent'] { padding-inline-end: 3px; }
   .pane-head--bar .pane-views .pane-head__btn { padding-inline: 3px; }

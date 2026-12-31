@@ -105,6 +105,9 @@
 :is([data-pane-who-name], [data-agent-title]) .pane-name__front { flex: 0 0 max-content; }
 .agent-location > span > :is(svg, [data-project-colour]) { flex: none; }
 .agent-location .agent-location__name { color: var(--text); font-weight: 600; }
+/* In project view the logo identifies the tool. Let the branch use the prefix's space. */
+.agent-location:has([data-pane-who-branch]) .pane-name__front { @apply sr-only; }
+.agent-location .agent-location__name:has(.pane-name__front) { flex-shrink: 0; max-width: 32%; }
 .pane-head[data-pane-head] .pane-head__who { flex: 1 1 auto; }
 .pane-head[data-pane-head] .pane-head__names { flex: 1 1 auto; }
 .pane-head[data-pane-head] :is(.pane-head__name, .pane-head__project) { flex: 0 1 auto; min-width: min(6rem, 35%); max-width: 40%; }

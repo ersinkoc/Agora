@@ -293,7 +293,9 @@ A pane has one strip, 36 px, that holds its tabs and its tools (it replaces toda
   and send a command to the wrong one. A click on the card's name (or Enter on the agent's mark) turns the card of every pane on this device to its
   project's name beside the project's coloured folder (ADR-0113), with the agent's name in the project’s former place.
   The two headings use the same size and weight. A second click turns them back. The agent first is the default, and the choice
-  is kept in the browser (`agora.paneHead.v1`). A generated name can drop its tool prefix to keep its distinguishing colour word.
+  is kept in the browser (`agora.paneHead.v1`). In project view with a branch, a generated name shows its colour word
+  without the tool prefix so the branch has more room. The full name remains in the tooltip and accessible text.
+  Names given by the person keep their prefix.
   A drag of the name still moves the pane and
   turns nothing, its context menu is the same, and a click leaves the focus on the pane
   (screens `docs/ux/screens/pane-head-card/project-first-{dark,light}.png`).
