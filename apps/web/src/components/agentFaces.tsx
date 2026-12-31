@@ -137,6 +137,10 @@ const StateLine = ({ agent: a, age }: Pick<FaceProps, 'agent' | 'age'>) =>
     {age && <span className="flex-none text-muted">{age}</span>}
   </span>;
 
+/** What the agent does, on one line; what it asks the person for is read whole and takes the lines it needs (t-15741). */
+const DoingLine = ({ agent: a, doing }: { agent: AgentTileModel; doing: string }) =>
+  <span className={`min-w-0 text-xs leading-4 font-normal text-ink ${a.state === 'needs-you' ? 'line-clamp-3 whitespace-normal' : 'truncate'}`} dir="auto" data-agent-doing>{visible(doing)}</span>;
+
 /** Card: everything Classic says, and in words the state, since when, and what the agent does or asks. An idle agent keeps two lines. */
 function CardFace({ agent: a, number, role, doing, age, figure, title, old, unread, mail }: FaceProps) {
   const idle = a.state === 'idle';
@@ -151,7 +155,7 @@ function CardFace({ agent: a, number, role, doing, age, figure, title, old, unre
       </span>
       {idle ? <span className="sr-only" data-agent-state-words>{stateWords(a)}{age ? ` · ${age}` : ''}</span>
         : <StateLine agent={a} age={age} />}
-      {doing && !idle && <span className="min-w-0 truncate text-xs leading-4 font-normal text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
+      {doing && !idle && <DoingLine agent={a} doing={doing} />}
       <span className="flex h-4 min-w-0 items-center gap-2 overflow-hidden text-xs leading-4 font-normal text-muted" data-agent-facts>
         {mail && <span className="flex-none text-ink" data-agent-mail>{mail}</span>}
         <ModelFacts agent={a} figure={figure} title={title} old={old} />
@@ -189,7 +193,7 @@ function DetailFace(face: FaceProps) {
         {!mail && <Unread count={unread} />}
       </span>
       <StateLine agent={a} age={age} />
-      {doing && <span className="min-w-0 truncate text-xs leading-4 font-normal text-ink" dir="auto" data-agent-doing>{visible(doing)}</span>}
+      {doing && <DoingLine agent={a} doing={doing} />}
       {mail && <span className="text-xs font-normal text-ink" data-agent-mail>{mail}</span>}
       {task?.task && <Fact icon="board" what="task" words={[task.taskId, visible(plain(task.task, 160))].filter(Boolean).join(' ')} />}
       {a.plan && <Fact icon="step" what="plan" words={t('fleet-tile-plan-said', { ...a.plan })} />}

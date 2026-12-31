@@ -47,6 +47,10 @@ describe('Card', () => {
     expect(text('ask', '[data-agent-state-words]')).toBe('Needs you5 min');
     expect(text('ask', '[data-agent-doing]')).toBe('wants to change package.json');
     expect(text('work', '[data-agent-doing]')).toBe('Running the tests');
+    // t-15741: what it asks the person for may take another line; what it does stays on one.
+    const line = (id: string) => row(id).querySelector('[data-agent-doing]')?.className;
+    expect(line('ask')).toContain('whitespace-normal');
+    expect(line('work')).toContain('truncate');
     for (const id of ['ask', 'work', 'idle']) {
       expect(text(id, '[data-agent-model-line]')).toBe('GPT-5· high');
       expect(text(id, '[data-agent-use-line]')).toBe('12% · 1.2 GB');

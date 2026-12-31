@@ -93,6 +93,18 @@ describe("Home's queue", () => {
     expect(sub?.querySelector('[data-ask-left]')?.textContent).toContain('left');
   });
 
+  it('says what the agent wants whole, and cuts only a long machine name (t-15741)', () => {
+    act(() => setLanguage('tr'));
+    try {
+      draw({ approvals: [{ ...ask('r1', 'amber'), action: 'Edit', machineName: 'Production quality assurance workstation' }] });
+      const wish = rowNamed('claude · amber')?.querySelector('[data-home-wish]');
+      expect(wish?.lastChild?.textContent).toBe('bir dosyayı değiştirmek istiyor');
+      expect(wish?.className).toContain('whitespace-normal');
+      expect(wish?.className).not.toMatch(/truncate|line-clamp/);
+      expect(wish?.querySelector('.middle-ellipsis')?.textContent).toBe('Production quality assurance workstation');
+    } finally { act(() => setLanguage('en')); }
+  });
+
   it('leaves out a group with nothing in it, and has no projects or machines of its own', () => {
     draw({ item: HOME_OVERVIEW, approvals: [], boards: [], messages: [] });
     // Only amber, which waits in its terminal, and the Overview: no Review and no Unread group.

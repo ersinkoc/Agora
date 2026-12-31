@@ -8,6 +8,7 @@ import { Fragment, useContext, useEffect, useMemo } from 'react';
 import { t } from '../i18n';
 import { AskTimes } from '../components/AskTimes';
 import { askKind, askTitle } from '../components/ApprovalRequest';
+import { MiddleEllipsis } from '../components/MiddleEllipsis';
 import { BoardEditContext } from '../components/boardContexts';
 import { waitsForReview } from '../net/boardEdit';
 import { BoardReview } from '../components/BoardReview';
@@ -83,16 +84,15 @@ export function HomeSecond(p: PlaceProps) {
           onClick={() => choose(HOME_NEEDS_ALL)}>{t('home-needs-all')}</button>} />}
       {needs.map((it) => {
         if (it.kind === 'approval') {
-          // The asking agent's avatar (the bell when the window does not know it); the second line names the machine first, so a narrow
-          // list cuts the request's words, not where it runs (t-5394).
+          // The asking agent's avatar (the bell when the window does not know it). Under the name: the machine (t-5394), then what the
+          // agent wants, whole: it takes another line in a narrow list, and only a long machine name is cut, in its middle (t-15741).
           const x = it.approval;
-          const detail = `${x.machineName ? `${visible(x.machineName)} · ` : ''}${t(`office-asks-${askKind(x)}`)}`;
           const a = it.agent;
           return <ListRow key={it.key} current={nav.item === homeNeedsItem(it.key)} onClick={() => choose(homeNeedsItem(it.key))} menu={a ? menuFor(a) : undefined}
             leading={a ? <StateAvatar agent={a} say /> : <Icon name="bell" className="size-4 text-needs-you" />}
             label={visible(x.agentName || x.machineName || x.action)}
             sub={<span className="flex min-w-0 items-baseline gap-1">
-              <span className="min-w-0 truncate" title={detail}>{detail}</span>
+              <span className="min-w-0 whitespace-normal" data-home-wish="">{x.machineName && <><span className="inline-flex max-w-full align-bottom"><MiddleEllipsis name={x.machineName} /><span className="flex-none whitespace-pre"> ·</span></span>{' '}</>}{t(`office-asks-${askKind(x)}`)}</span>
               <AskTimes approval={x} className="shell-meta shrink-0" />
             </span>}
             meta={<span aria-hidden className="shell-dot shell-dot--needs" />} />;
