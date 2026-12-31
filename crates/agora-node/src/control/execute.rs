@@ -1472,7 +1472,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             let call = match call {
                 Ok(c) => c,
                 Err(e) => {
-                    if approvals.flight_ended(&id) {
+                    if approvals.flight_not_made(&id) {
                         settle.cancelled();
                     }
                     return Err(sup_err(e));

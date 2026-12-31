@@ -11,7 +11,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The words of a prompt sent in a node's last second can be missing from the conversation** (t-17901, t-18269, 2026-12-31). The prompts'
   file remembers only the id of one that was sent, so if the node ends before the entry reached the conversation's file, nothing shows it.
 
-- **Check a turn stopped before delivery starts** (t-17902, 2026-12-30). A decision can leave the queue just before a turn stops and enter `flight_begin` just after. Verify whether a timeout can restore that request. The stop tracks calls that have begun.
+- **A request can outlive the turn that asked it** (t-18277, by reading, 2026-12-31). When a prompt is answered the ACP bridge cancels every open permission (`acp/agent.rs`, `cancel_permissions`) without telling the node, so the card stays until someone answers it, which is refused, or for ten minutes. Two prompts at once make it likelier. The answer cannot reach a later turn. The mend is a word from the adapter that a request is closed, a new message of the adapter protocol (ADR first); taking cards away on `idle` would miss the case with two prompts.
+
+- **A stop can record "cancelled" for an answer the agent got** (t-18277, by reading, 2026-12-31). An answer that ran out of its ten seconds is still followed while its card waits again. A stop then withdraws the card and records it as cancelled at once (`recorded_by_caller` in `crates/agora-node/src/approvals.rs`), and a late success after that is not recorded. Leaving the record to the followed call would be right, but the card would then have no outcome until that call ends. Decide together with the unknown outcome below.
 
 - **An interrupted permission request can have an unknown outcome** (t-17902, 2026-12-30). If the agent got the answer just before the machine stopped, the saved conversation can still say pending. Restoring it as cancelled says too much. Older windows show an unspecified outcome as pending with a link to the request. Plan a capability and a schema addition for an unknown outcome before changing recovery.
 

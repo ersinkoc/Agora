@@ -1313,6 +1313,8 @@ pub struct NodeApprovals {
 struct Flight {
     /// The route is gone while the decision is being delivered. A stop still has to find this agent's calls.
     agent: agora_core::AgentId,
+    /// Decisions that took the request out of the queue and whose call is still to be made (t-18277).
+    decided: u32,
     /// Calls made and not ended (a call followed after the node's wait counts until its thread ends).
     calls: u32,
     /// One of them is followed after the node's wait ran out (at most one per request, N1).
@@ -1345,11 +1347,38 @@ pub(crate) enum PutBack {
     Cancel,
 }
 
+impl Flight {
+    /// What may still deliver an answer: the calls made, and the decided ones to be made.
+    fn running(&self) -> u32 {
+        self.calls.saturating_add(self.decided)
+    }
+}
+
 impl Flights {
+    /// t-18277: a decision took request `id` out of the queue, and its call follows ([`NodeApprovals::flight_begin`], or
+    /// [`NodeApprovals::flight_not_made`]). One recorded already (a late answer won just before) is never recorded again.
+    fn decided(&mut self, id: &str, agent: &agora_core::AgentId) {
+        let recorded = self.recorded.iter().any(|r| r == id);
+        let e = self.entry(id, agent);
+        e.decided += 1;
+        e.settled |= recorded;
+    }
+
+    fn entry(&mut self, id: &str, agent: &agora_core::AgentId) -> &mut Flight {
+        self.map.entry(id.to_string()).or_insert_with(|| Flight {
+            agent: agent.clone(),
+            decided: 0,
+            calls: 0,
+            watched: false,
+            settled: false,
+            owed: false,
+        })
+    }
+
     /// Drops the entry of `id` once nothing runs and nothing is owed; a recorded one is remembered.
     fn tidy(&mut self, id: &str) {
         let Some(e) = self.map.get(id) else { return };
-        if e.calls == 0 && (e.settled || !e.owed) {
+        if e.running() == 0 && (e.settled || !e.owed) {
             if e.settled {
                 self.recorded.push_back(id.to_string());
                 while self.recorded.len() > RECORDED_MEMORY {
@@ -2299,6 +2328,8 @@ impl NodeApprovals {
         // under one hold of the routes' lock (taken before the queue's, never the other way round). A request without a route is
         // refused before anything is consumed: every request is routed as it is raised, so one decided before that, or a route put
         // in between the check and the take, can never skip the device's limits.
+        // t-18277: the flights are held around it (their lock comes first), so a stop finds the request either in the queue or here.
+        let mut flights = self.fl();
         let mut routes = self.r();
         let Some((agent, _)) = routes.get(&r.approval_id).cloned() else {
             return Err(ApprovalError::Unknown);
@@ -2321,9 +2352,20 @@ impl NodeApprovals {
             Err(e) => return Err(e),
         };
         let route = routes.remove(&r.approval_id);
+        if let Some((agent, adapter_id)) = &route {
+            // Only what an adapter asked: its answer call follows ([`Self::flight_begin`]), or the word that none can be made
+            // ([`Self::flight_not_made`]).
+            if !is_reserved_action(&request.action)
+                && adapter_id != HOOK_ROUTE
+                && adapter_id != HOST_ROUTE
+            {
+                flights.decided(&r.approval_id, agent);
+            }
+        }
         // Before the device trust store and the skip records are touched (a skip request is raised under its records' lock, then
         // this one).
         drop(routes);
+        drop(flights);
         self.used(&r.signer_device_id);
         let skip = if request.action == SKIP_ACTION {
             self.sk().asks.remove(&r.approval_id)
@@ -2395,8 +2437,9 @@ impl NodeApprovals {
     /// (the stop sees the card) or sees the debt and leaves the outcome to the last call. Never invent a flight.
     fn stopping(&self, agent: &agora_core::AgentId) -> std::sync::MutexGuard<'_, Flights> {
         let mut f = self.fl();
+        // Also one decided whose call is still to be made (t-18277).
         for e in f.map.values_mut() {
-            if &e.agent == agent && e.calls > 0 && !e.settled {
+            if &e.agent == agent && !e.settled {
                 e.owed = true;
             }
         }
@@ -2455,13 +2498,8 @@ impl NodeApprovals {
     /// of the request is).
     pub fn flight_begin(&self, id: &str, agent: &agora_core::AgentId) -> bool {
         let mut f = self.fl();
-        let e = f.map.entry(id.to_string()).or_insert_with(|| Flight {
-            agent: agent.clone(),
-            calls: 0,
-            watched: false,
-            settled: false,
-            owed: false,
-        });
+        let e = f.entry(id, agent);
+        e.decided = e.decided.saturating_sub(1);
         e.calls += 1;
         !e.watched
     }
@@ -2499,10 +2537,22 @@ impl NodeApprovals {
         })
     }
 
+    /// t-18277: a decision of `id` was taken and its call cannot be made (the agent is gone). As [`Self::flight_ended`], for that decision.
+    pub fn flight_not_made(&self, id: &str) -> bool {
+        let mut f = self.fl();
+        if let Some(e) = f.map.get_mut(id) {
+            e.decided = e.decided.saturating_sub(1);
+        }
+        Self::ended(&mut f, id)
+    }
+
     /// S2: request `id` ended without a call (it expired, or its agent's run ended while it was kept). True when it is to be
     /// recorded as cancelled now; false when a call that may still deliver an answer runs (that call records it) or it was recorded.
     pub fn flight_ended(&self, id: &str) -> bool {
-        let mut f = self.fl();
+        Self::ended(&mut self.fl(), id)
+    }
+
+    fn ended(f: &mut Flights, id: &str) -> bool {
         let Some(e) = f.map.get_mut(id) else {
             // R2: no call runs; recorded already only if remembered so.
             return !f.recorded.iter().any(|r| r == id);
@@ -2514,7 +2564,7 @@ impl NodeApprovals {
     }
 
     fn owed_now(e: &mut Flight) -> bool {
-        if e.settled || !e.owed || e.calls > 0 {
+        if e.settled || !e.owed || e.running() > 0 {
             return false;
         }
         e.settled = true;
@@ -5238,6 +5288,173 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// t-18277: the decision took the request out of the queue, the turn stopped, and only then its answer call began.
+    #[test]
+    fn a_turn_stopped_between_a_decision_and_its_call_never_reopens_the_request() {
+        for whole_agent in [false, true] {
+            for outcome in [
+                "delivered",
+                "late",
+                "timeout",
+                "not sent",
+                "refused",
+                "no call",
+            ] {
+                let n = NodeApprovals::new("node-1", Box::new(Nonced));
+                let agent = agora_core::AgentId::new("agent-1");
+                let p = n.request(&agent, "ap-1", "run_command", "ls", 1).unwrap();
+                let answer = n.resolve_request(&nonced(&p.id, true, 1), 2).unwrap();
+                let cancelled = if whole_agent {
+                    n.cancel_agent(&agent)
+                } else {
+                    n.cancel_adapter_requests(&agent)
+                };
+                assert!(
+                    cancelled.is_empty(),
+                    "the call says how it ended: {outcome}"
+                );
+                if outcome == "no call" {
+                    assert!(n.flight_not_made(&p.id), "cancelled, once");
+                } else {
+                    assert!(n.flight_begin(&p.id, &agent));
+                }
+                match outcome {
+                    "delivered" => assert!(n.flight_delivered(&p.id, false)),
+                    "refused" => assert!(n.flight_undelivered(&p.id, true, false)),
+                    "not sent" => {
+                        assert_eq!(n.restore_unless_recorded(&answer, 3, true), PutBack::Cancel)
+                    }
+                    "late" | "timeout" => {
+                        n.flight_watched(&p.id);
+                        assert_eq!(
+                            n.restore_unless_recorded(&answer, 3, false),
+                            PutBack::Closed,
+                            "{outcome}"
+                        );
+                        if outcome == "late" {
+                            assert!(n.flight_delivered(&p.id, true));
+                        } else {
+                            assert!(n.flight_undelivered(&p.id, false, true));
+                        }
+                    }
+                    _ => {}
+                }
+                assert!(n.waiting().is_empty(), "{outcome}");
+                assert!(n.agent_of(&p.id).is_none(), "{outcome}");
+                assert!(!n.flight_ended(&p.id), "recorded once: {outcome}");
+                assert!(n.fl().map.is_empty(), "{outcome}");
+            }
+        }
+    }
+
+    /// t-18277: answer A timed out and is followed, the card is back and B decides it. A ends between B's decision and B's call: the
+    /// request is recorded once, whatever B's call then says, and never comes back after a stop.
+    #[test]
+    fn a_followed_answer_that_ends_before_the_next_ones_call_leaves_one_record() {
+        for a_delivers in [true, false] {
+            for stopped in [None, Some("before a"), Some("after a")] {
+                for b in ["delivered", "refused", "not sent", "timeout", "no call"] {
+                    let case = format!("A delivers {a_delivers}, stop {stopped:?}, B {b}");
+                    let n = NodeApprovals::new("node-1", Box::new(Nonced));
+                    let agent = agora_core::AgentId::new("agent-1");
+                    let p = n.request(&agent, "ap-1", "run_command", "ls", 1).unwrap();
+                    let first = n.resolve_request(&nonced(&p.id, true, 1), 2).unwrap();
+                    assert!(n.flight_begin(&p.id, &agent));
+                    n.flight_watched(&p.id);
+                    assert_eq!(
+                        n.restore_unless_recorded(&first, 3, false),
+                        PutBack::Waiting
+                    );
+                    let second = n.resolve_request(&nonced(&p.id, true, 2), 4).unwrap();
+                    let stop = |at| {
+                        if stopped == Some(at) {
+                            assert!(n.cancel_adapter_requests(&agent).is_empty(), "{case}");
+                        }
+                    };
+                    let mut records = 0;
+                    stop("before a");
+                    if a_delivers {
+                        records += u32::from(n.flight_delivered(&p.id, true));
+                        assert!(!n.take_pending(&p.id));
+                    } else {
+                        records += u32::from(n.flight_undelivered(&p.id, false, true));
+                    }
+                    assert_eq!(records, u32::from(a_delivers), "{case}");
+                    stop("after a");
+                    let mut waits = false;
+                    if b == "no call" {
+                        records += u32::from(n.flight_not_made(&p.id));
+                    } else {
+                        assert!(n.flight_begin(&p.id, &agent), "{case}");
+                        match b {
+                            "delivered" => records += u32::from(n.flight_delivered(&p.id, false)),
+                            "refused" => {
+                                records += u32::from(n.flight_undelivered(&p.id, true, false));
+                            }
+                            "not sent" => match n.restore_unless_recorded(&second, 5, true) {
+                                PutBack::Cancel => records += 1,
+                                PutBack::Waiting => waits = true,
+                                _ => {}
+                            },
+                            _ => {
+                                n.flight_watched(&p.id);
+                                waits = n.restore_unless_recorded(&second, 5, false)
+                                    == PutBack::Waiting;
+                                records += u32::from(n.flight_undelivered(&p.id, false, true));
+                            }
+                        }
+                    }
+                    // Only a request nobody stopped and no answer reached may wait again.
+                    let may_wait =
+                        !a_delivers && stopped.is_none() && matches!(b, "not sent" | "timeout");
+                    assert_eq!(waits, may_wait, "{case}");
+                    assert_eq!(n.waiting().len(), usize::from(may_wait), "{case}");
+                    assert_eq!(records, u32::from(!may_wait), "{case}");
+                    assert!(n.fl().map.is_empty(), "{case}");
+                }
+            }
+        }
+    }
+
+    /// t-18277: the late answer was recorded, and the card is decided again before the late thread takes it out.
+    #[test]
+    fn a_decision_right_after_a_recorded_late_answer_records_nothing_more() {
+        let n = NodeApprovals::new("node-1", Box::new(Nonced));
+        let agent = agora_core::AgentId::new("agent-1");
+        let p = n.request(&agent, "ap-1", "run_command", "ls", 1).unwrap();
+        let first = n.resolve_request(&nonced(&p.id, true, 1), 2).unwrap();
+        assert!(n.flight_begin(&p.id, &agent));
+        n.flight_watched(&p.id);
+        assert_eq!(
+            n.restore_unless_recorded(&first, 3, false),
+            PutBack::Waiting
+        );
+        assert!(n.flight_delivered(&p.id, true));
+        n.resolve_request(&nonced(&p.id, true, 2), 4).unwrap();
+        assert!(!n.take_pending(&p.id));
+        n.flight_begin(&p.id, &agent);
+        assert!(!n.flight_undelivered(&p.id, true, false));
+        assert!(n.waiting().is_empty());
+        assert!(n.fl().map.is_empty());
+    }
+
+    /// t-18277: a card that is not an adapter's has no answer call, so nothing of it stays among the calls.
+    #[test]
+    fn only_an_adapters_request_is_kept_for_its_call() {
+        let n = NodeApprovals::new("node-1", Box::new(Nonced));
+        let agent = agora_core::AgentId::new("agent-1");
+        let p = n.request(&agent, "ap-1", "run_command", "ls", 1).unwrap();
+        assert!(n.resolve_request(&nonced("unknown", true, 1), 2).is_err());
+        assert!(n.fl().map.is_empty(), "a refused decision keeps nothing");
+        n.resolve_request(&nonced(&p.id, true, 1), 2).unwrap();
+        assert_eq!(n.fl().map.len(), 1);
+        let hook = n
+            .request_hook(&agent, "Bash", "ls", 3, DEFAULT_TTL_MS)
+            .unwrap();
+        n.resolve_request(&nonced(&hook.id, true, 2), 4).unwrap();
+        assert_eq!(n.fl().map.len(), 1, "a hook's card is answered to the hook");
     }
 
     #[test]
