@@ -13,6 +13,16 @@ try {
   const rows = host.locator('.xterm-rows');
   await rows.getByText(/\$\s*$/).first().waitFor();
   const back = page.url();
+  // WebKit can cancel a reload while the preceding hash navigation is still in progress.
+  const reloadAt = async (hash) => {
+    await page.evaluate(async (target) => {
+      if (location.hash === target) return;
+      const changed = new Promise((resolve) => window.addEventListener('hashchange', () => resolve(), { once: true }));
+      location.hash = target;
+      await changed;
+    }, hash);
+    await page.reload();
+  };
   const agent = decodeURIComponent(new URL(back).hash.split('/').at(-1));
   const shot = async (name) => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
   // The brightness (0 to 255) of a computed `rgb(…)`.
@@ -83,9 +93,8 @@ try {
       localStorage.setItem('agora.workspace.v1', JSON.stringify({ version: 1, touched: true, focus: 'p0', layout: { version: 1, root: { type: 'split', direction: 'row', ratios: [0.5, 0.5], children: [
         { type: 'pane', panel: 'agent', id: 'p0', bind: { agent } }, { type: 'pane', panel: 'conversation', id: 'p1', bind: { agent } }] } } }));
       localStorage.setItem('agora.shell.place', 'agents');
-      location.hash = '#/';
     }, agent);
-    await page.reload();
+    await reloadAt('#/');
     const past = page.locator('[data-terminal-history]');
     await past.locator('.terminal-text').getByText('done-painting').first().waitFor();
     const kept = await past.evaluate((e) => {
@@ -95,8 +104,7 @@ try {
     });
     assert.deepEqual(kept, { frame: window === 'dark', title: window !== 'dark', lines: other === 'dark', words: other !== 'dark' });
     await shot(`${window}-always-${other}-history`);
-    await page.evaluate((u) => { location.hash = new URL(u).hash; }, back);
-    await page.reload();
+    await reloadAt(new URL(back).hash);
     await host.waitFor();
     await rows.getByText('done-painting', { exact: true }).last().waitFor();
     await terminal(other === 'dark', window);
