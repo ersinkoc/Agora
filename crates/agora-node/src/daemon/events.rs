@@ -1260,6 +1260,13 @@ impl EventSink {
                             ..now.clone()
                         }),
                 ),
+                // t-18240 (t-17991 follow-up): a restated binding for a folder removed since the announcement copied `reported`
+                // records nothing and does not put the gone folder back into `reported.bound`.
+                (Body::AgentWorkspaceBound(b), Known::Restated)
+                    if !reported.workspaces.contains_key(&b.workspace_id) =>
+                {
+                    return Ok(false);
+                }
                 _ => None,
             };
             match taken {

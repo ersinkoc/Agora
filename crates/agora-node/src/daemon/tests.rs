@@ -1204,6 +1204,66 @@ pub(super) mod announce_tests {
         assert!(announced(&s).is_empty());
     }
 
+    /// t-18240 (t-17991 follow-up): an announcement never restates `AgentWorkspaceBound` for a folder removed after the
+    /// announcement took its copy, nor puts that binding back into `reported.bound`; a binding for a folder still registered is
+    /// still restated.
+    #[test]
+    fn an_announcement_never_binds_an_agent_to_a_removed_folder() {
+        let s = sink("announce-bound-removed");
+        let gone = v1::WorkspaceRegistered {
+            workspace_id: "directory:/w/gone".into(),
+            node_id: "n1".into(),
+            project_id: "p1".into(),
+            path: "/w/gone".into(),
+            branch: "main".into(),
+            ..Default::default()
+        };
+        let live = v1::WorkspaceRegistered {
+            workspace_id: "directory:/w/live".into(),
+            node_id: "n1".into(),
+            project_id: "p1".into(),
+            path: "/w/live".into(),
+            branch: "main".into(),
+            ..Default::default()
+        };
+        s.record(Body::WorkspaceRegistered(gone));
+        s.record(Body::WorkspaceRegistered(live));
+        let gone_bind = v1::AgentWorkspaceBound {
+            agent_id: "a-gone".into(),
+            workspace_id: "directory:/w/gone".into(),
+        };
+        let live_bind = v1::AgentWorkspaceBound {
+            agent_id: "a-live".into(),
+            workspace_id: "directory:/w/live".into(),
+        };
+        s.record(Body::AgentWorkspaceBound(gone_bind.clone()));
+        s.record(Body::AgentWorkspaceBound(live_bind.clone()));
+        // Removed after the announcement took its copy of `reported`.
+        s.record(Body::WorktreeRemoved(v1::WorktreeRemoved {
+            worktree_id: "/w/gone".into(),
+        }));
+        let mark = s.next_seq() - 1;
+        s.restate(Body::AgentWorkspaceBound(gone_bind));
+        assert!(
+            said(&s, mark).is_empty(),
+            "a removed folder must not be bound again"
+        );
+        assert!(
+            !s.reported
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .bound
+                .contains_key("a-gone"),
+            "reported.bound must not keep a binding to a removed folder"
+        );
+        s.restate(Body::AgentWorkspaceBound(live_bind.clone()));
+        assert_eq!(
+            said(&s, mark),
+            vec![Body::AgentWorkspaceBound(live_bind)],
+            "a still-registered folder's binding is still restated"
+        );
+    }
+
     /// ADR-0190 Amendment E: the count says `wake_turn` only while the run says that its last notice began a turn and that notice covered
     /// the newest direct item: a newer item, another run and an empty inbox leave it unsaid.
     #[test]
