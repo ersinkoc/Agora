@@ -23,9 +23,12 @@ export function failure(node: string, e: unknown): ActionResult {
   return err.code ? refusalCode(err.code, err.params) : false;
 }
 
-// Keep the one flow refusal that tells the person how to take this card.
+// Keep the one flow refusal that tells the person how to take this card, and the card whose last state the board does not know (t-18379:
+// a hub opened from an older copy holds it until a person decides it).
 export function refusalCode(code: string, params?: Record<string, string>): string {
-  return code === 'flow.not_enabled' && params?.reason === 'giving' ? 'flow.not_enabled.giving' : code;
+  if (code === 'flow.not_enabled' && params?.reason === 'giving') return 'flow.not_enabled.giving';
+  if ((code === 'task.not_open' || code === 'task.not_owner') && params?.reason === 'behind') return 'task.behind';
+  return code;
 }
 
 const KEYS: Record<string, string> = {
@@ -42,6 +45,8 @@ const KEYS: Record<string, string> = {
   // their parameters or that only giving a task gives, such as `mesh.recipient_unknown`).
   'flow.not_enabled.giving': 'refusal-flow-giving',
   'task.not_open': 'refusal-task-taken',
+  // t-18379: `task.not_open` or `task.not_owner` with reason `behind` (see `refusalCode`).
+  'task.behind': 'refusal-task-behind',
   'task.blocked': 'refusal-task-blocked',
   // ADR-0163 Amendment A: Mark done on a parent whose subtasks are not all done.
   'task.finish_has_open_subtasks': 'refusal-task-open-subtasks',

@@ -4044,6 +4044,7 @@ refusal-skip-agent-limit = This agent has too many requests waiting for your OK.
 refusal-agent-gone = That agent is no longer running.
 refusal-flow-giving = A flow is preparing to assign this card to an agent. To take it yourself, first choose “Stop for this task”.
 refusal-task-taken = This task was already taken by an agent, or it is done.
+refusal-task-behind = This board was opened from an older copy and does not know this task's last state. Decide it first: Take back, Mark done, Archive or move it to To do; if it is in Review, Accept it or Return to Backlog.
 refusal-task-blocked = This task waits for another task to be done first.
 refusal-task-open-subtasks = Its subtasks aren’t all done yet. Finish or archive them first.
 refusal-task-gone = This task is no longer on the board.
