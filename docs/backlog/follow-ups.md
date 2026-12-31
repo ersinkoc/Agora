@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A folder can briefly show the previous branch** (t-17966, 2026-12-31). When an agent id moves from a legacy worktree to a
+  detached or non-Git folder, between `AgentWorkspaceBound` and `AgentStarted` the header can pair the new path with the old branch.
+  A snapshot in that interval does the same. The completed start clears it. Check `tiles` in `apps/web/src/net/view.ts` with that
+  event sequence and let a known folder's empty branch take precedence over the legacy one.
+
 - **A prompt being sent when the node ended is not called unsure if its entry never reached the conversation's file** (t-17901, agent-205's
   reading, 2026-12-30). For an agent the start does not take up, `ChatBoard::close_waiting` settles the prompts its file says went or were
   going (`chat/entries.rs` `close_left`), but only those whose entries the transcript holds: one kept above the file's highest id, which a
