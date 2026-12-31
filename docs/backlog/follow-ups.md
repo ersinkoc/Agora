@@ -951,6 +951,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   source by patterns, so each update of three can stop the build; the patch is 5-t16954a (sha256 3b5413ea51fd, tree b04d6ad24ba9), if the room is needed.
   Also on the shelf: the message classes as a table saves 34,782 bytes, but the largest paint comes about 20 to 30 ms later and 163 lines read
   generated code by its shape. The trial is the patch 5-t16954t. Next, if room is needed: a lighter Office floor picture (about 7 KB).
+  On the shelf since 2026-12-31 (t-17982): the agent icons' points on a grid of at least 1,200 steps across saves 5,575 bytes, but some edge
+  pixels change (more than 8 of 255: 61 of 9,268 at 24 px, 329 of 31,358 at 48 px, all icons together; one more decimal: 8 and 7, saving
+  about 2,900). The patch is T17982-ICONS (sha256 3ebe8ae6fdb2, tree c916c3398f9e), 111 lines that rewrite the icons' paths in the build.
   Tried and dropped on 2026-12-29: writing what all encoders and decoders share only once saves 2,478 bytes, about 1.2 KB of it by calls that
   make an almost empty message about 10 ns slower to read. Fields the window never names stay too (about 4 KB, estimated): a message that
   the window reads and sends on would lose them without a word. Release builds are packed about 4 % smaller than the check counts.
