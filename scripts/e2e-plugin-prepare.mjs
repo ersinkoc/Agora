@@ -214,8 +214,9 @@ try {
     return own ? own.getBoundingClientRect().width / all.reduce((a, b) => a + b, 0) : 0;
   });
   const panes = await page.locator('[data-pane]').count();
-  check(panes === 3 && share > 0.3 && await forms.nth(at).locator('[data-plugin-draft-more]').count() === 0,
-    `the agent brought forward has a fair share of its row and reads its text whole (${panes} panes, ${Math.round(share * 100)}% of the row, box ${width} px, no scrolling asked)`);
+  const asked = await forms.nth(at).locator('[data-plugin-draft-more]').count();
+  check(panes === 3 && share > 0.3 && asked === 0,
+    `the agent brought forward has a fair share of its row and reads its text whole (${panes} panes, ${Math.round(share * 100)}% of the row, box ${width} px, ${asked ? 'scrolling asked' : 'no scrolling asked'})`);
   // The dwell from when the text came: the person in the box at once still finds Send off.
   await personInBox();
   check(await send().isDisabled(), 'the person in the box at once: Send is off for the dwell since the text came');

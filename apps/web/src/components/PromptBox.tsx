@@ -552,6 +552,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     if (!el || pluginSeen) return;
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 2) setPluginSeen(true);
   };
+  const readNow = useRef(readToEnd);
+  readNow.current = readToEnd;
   useLayoutEffect(readToEnd);
   const pluginRisky = !!fromPlugin && (!!agent.skipsPermissions || actsFreely(agent.session));
   /** Whether a plugin's text is held back: the person has not put the keyboard in the box yet, or the dwell since it arrived runs. */
@@ -891,11 +893,15 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
       const line = parseFloat(getComputedStyle(el).lineHeight);
       if (line > 0 && el.scrollHeight > (COMPOSER_ROWS + 0.9) * line) setGrown(true);
     };
-    fitBox.current = fit;
-    fit();
+    // Fitted, the box may show its whole text: the plugin's read-to-end hold is measured again then, or its line would ask to scroll a
+    // text that has nothing left to scroll. A box that is not drawn (0 px) shows nobody anything.
+    fitBox.current = () => { fit(); if (el.clientHeight > 0) readNow.current(); };
+    fitBox.current();
     if (typeof ResizeObserver === 'undefined') return;
-    // A new width wraps the text again; a height change is the fit's own.
-    const ro = new ResizeObserver(() => { if (el.clientWidth !== width) { width = el.clientWidth; fit(); } });
+    // A new width wraps the text again; a height change is the fit's own, or a higher window's, which can show the text whole.
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== width) { width = el.clientWidth; fitBox.current(); } else if (el.clientHeight > 0) readNow.current();
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, [text, rowCount, large, boxShown]);

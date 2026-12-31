@@ -145,6 +145,54 @@ describe('a prepared prompt', () => {
     expect(sendButton().disabled).toBe(false);
   });
 
+  // A box with the sizes of a drawn one: `cap` is the most the window lets it show, `text` the height its text wraps to.
+  function sized(of: { cap: number; text: number }) {
+    const own = () => Math.min(of.cap, Math.max(40, parseFloat(box().style.height) || 0));
+    Object.defineProperty(box(), 'clientHeight', { configurable: true, get: () => own() });
+    Object.defineProperty(box(), 'scrollHeight', { configurable: true, get: () => Math.max(own(), of.text) });
+  }
+  function observed() {
+    const all = new Set<() => void>(), before = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class { run: () => void; constructor(run: () => void) { this.run = run; } observe() { all.add(this.run); } unobserve() {} disconnect() { all.delete(this.run); } } as never;
+    return { resize: () => act(() => { for (const run of [...all]) run(); }), restore: () => { globalThis.ResizeObserver = before; } };
+  }
+  const more = () => host.querySelector('[data-plugin-draft-more]');
+
+  it('a text the box grows to show whole asks for no scrolling from its first drawing', () => {
+    draw(agent());
+    sized({ cap: 200, text: 90 });
+    act(() => drafts.put('n/chat', 'One line that wraps to a few rows', { name: 'P', dev: false }));
+    expect(box().style.height).toBe('90px');
+    expect(more()).toBeNull();
+  });
+
+  it.each([['wider', { cap: 100, text: 60 }, 500], ['higher', { cap: 300, text: 150 }, 0]])('a box made %s until the whole text shows asks for no scrolling any more', async (_, then, width) => {
+    const watch = observed();
+    try {
+      draw(agent());
+      const of = { cap: 100, text: 150 };
+      sized(of);
+      act(() => drafts.put('n/chat', 'A text that wraps', { name: 'P', dev: false }));
+      act(() => { box().focus(); });
+      await wait(ATTENTION_DWELL_MS + 50);
+      expect(more()).not.toBeNull();
+      // Still too long for it: nothing is let go.
+      of.text = 140;
+      watch.resize();
+      expect(more()).not.toBeNull();
+      expect(sendButton().disabled).toBe(true);
+      // Not drawn at all (its pane is hidden): nobody read anything.
+      Object.assign(of, { cap: 0, text: 0 });
+      watch.resize();
+      expect(more()).not.toBeNull();
+      Object.assign(of, then);
+      Object.defineProperty(box(), 'clientWidth', { configurable: true, get: () => width });
+      watch.resize();
+      expect(more()).toBeNull();
+      expect(sendButton().disabled).toBe(false);
+    } finally { watch.restore(); }
+  });
+
   it('is not taken by a box of another agent, a viewer\'s window or an ended agent', () => {
     act(() => root.render(<PromptBox agent={agent({ id: 'n/other' })} send={async () => true} />));
     act(() => drafts.put('n/chat', 'for chat', { name: 'P', dev: false }));
