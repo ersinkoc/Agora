@@ -1,4 +1,6 @@
 .machine-phone-list { min-width: 0; }
+/* One column no wider than the page: an auto column grows to its widest line (large text, t-18037). */
+.machine-phone-list, .machine-phone-list .machine-health-side--main, .machine-phone-list .ide-group__body, .machine-phone-row { grid-template-columns: minmax(0, 1fr); }
 .machine-phone-list .ide-group__body { display: grid; gap: var(--space-1); }
 .machine-phone-list .ide-group__head { font-size: var(--text-caption); }
 .machine-phone-row { display: grid; gap: 0; padding: var(--space-1); border-bottom: 1px solid var(--edge); }
@@ -10,11 +12,11 @@
 .machine-phone-row__version { color: var(--text-muted); font-size: var(--text-caption); overflow-wrap: anywhere; max-width: 10ch; }
 .machine-phone-row__facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-caption); }
 .machine-phone-row__facts > :last-child { min-width: 0; overflow-wrap: anywhere; }
-.machine-phone-row__second { display: flex; align-items: center; min-width: 0; }
+.machine-phone-row__second { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
 .machine-phone-row__agents { display: flex; align-items: center; min-height: var(--tap); min-width: var(--tap); width: max-content; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-caption); }
 .machine-phone-row__faces { display: flex; align-items: center; }
 .machine-phone-row__faces > :not(:first-child) { margin-inline-start: calc(-1 * var(--space-2)); }
-.machine-phone-row .machine-card__actions { flex: 0 0 auto; flex-wrap: nowrap; gap: 0; margin-inline-start: auto; }
+.machine-phone-row .machine-card__actions { flex: 0 1 auto; flex-wrap: wrap; gap: 0; margin-inline-start: auto; }
 .machine-phone-row .kit-btn { flex-shrink: 0; min-width: var(--tap); min-height: var(--tap); padding: var(--space-1); }
 .machine-phone-row .machine-health-meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 5em), 1fr)); gap: var(--space-2); width: 100%; }
 .machine-phone-row .machine-health-meter__words { flex-wrap: wrap; white-space: normal; overflow: visible; overflow-wrap: anywhere; font-size: var(--text-caption); }

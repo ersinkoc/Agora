@@ -3,6 +3,10 @@
 .view-menu__button { min-width: 0; max-width: 100%; gap: var(--space-1); }
 .view-menu__word { color: var(--text-muted); font-weight: 400; }
 @container shell-side (max-width: 20rem) { .view-menu__word { display: none; } }
+/* An agent's unread count wider than its line ends in an ellipsis, not in the middle of a letter. */
+.phone-agents [data-agent-mail] { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* On a phone with large text the word before the view's name gives way, not the name, and neither stands outside the button (t-18037). */
+.phone-agents .view-menu__word { flex-shrink: 999; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .view-picture { width: 32px; height: 22px; flex: none; border-radius: var(--radius-xs); background: var(--surface-0); fill: var(--text-muted); }
 .view-picture [data-card] { fill: var(--surface-2); }
 .view-picture [data-first] { fill: var(--accent); }

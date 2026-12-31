@@ -82,6 +82,10 @@
   @media (max-width: 699px) {
     [data-settings-corners] .kit-pictures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
+  /* A settings card with large text on a small phone: as many pictures beside each other as have room for their words (t-18037). */
+  @container (max-width: 12rem) {
+    :is([data-settings-corners], [data-settings-room], [data-settings-agent-look]) .kit-pictures { inline-size: 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr)); }
+  }
   .kit-picture { @apply relative grid gap-1 rounded-s p-1 text-caption text-ink disabled:opacity-50; min-width: 6rem; }
   .kit-picture__preview { @apply overflow-hidden rounded-xs; }
   .kit-picture[aria-checked='true'] { box-shadow: inset 0 0 0 2px var(--accent); }

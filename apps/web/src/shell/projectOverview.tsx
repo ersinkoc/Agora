@@ -43,7 +43,7 @@ export function ProjectOverview({ board, state, onNeeds, onOpen }: {
   const files = changed.reduce((n, a) => n + (a.filesChanged ?? 0), 0);
   const tokens = useMemo(() => projectsOf(usageView(agentsOfProject(state.fleet, board.projectId, true), state.now)).reduce((n, p) => n + p.tokens, 0), [state.fleet, board.projectId, state.now]);
   return <div className="mt-3 grid gap-4" data-project-overview="">
-    <div className="grid grid-cols-2 gap-3 sm:max-w-md">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-3 sm:max-w-md">
       <StatTile value={needs} label={t('attention-title')} tone="needs" onPress={onNeeds} />
       <StatTile value={review} label={t('board-col-review')} onPress={() => onOpen('columns')} />
     </div>

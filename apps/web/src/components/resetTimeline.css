@@ -19,7 +19,7 @@
   padding: var(--space-3); background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
 .reset-first svg { flex: none; color: var(--accent); }
-.reset-first span { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere; }
+.reset-first span { flex: 1 1 min(13rem, 100% - 2.5rem); min-width: 0; overflow-wrap: anywhere; }
 .reset-first strong { color: var(--accent); font-weight: 600; }
 .reset-headings, .reset-plan, .reset-window { display: grid; align-items: center; column-gap: var(--gap); }
 .reset-headings, .reset-plan { padding-inline: var(--pad); }

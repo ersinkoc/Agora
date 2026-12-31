@@ -398,7 +398,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
                     {/* It did not finish: it stopped with its machine (real-machine run 2026-12-03, RM-20). Neutral, as a stop is. */}
                     <StatusMark {...(a.interrupted?.stillRunning ? { state: 'unknown', label: t('interrupted-running') } : { state: 'idle', label: t('interrupted-state') })} />
                   </button>
-                  {onResume && <button type="button" className="ide-chip me-1 min-w-0 max-w-[50%] flex-none overflow-hidden whitespace-nowrap hover:text-ink" disabled={resuming === a.id} onClick={() => onResume(a, a.interrupted?.stillRunning ? 'stop' : a.interrupted?.resumable ? 'resume' : 'again')}>
+                  {onResume && <button type="button" className="ide-chip resume-chip me-1 min-w-0 max-w-[50%] flex-none overflow-hidden whitespace-nowrap hover:text-ink" disabled={resuming === a.id} onClick={() => onResume(a, a.interrupted?.stillRunning ? 'stop' : a.interrupted?.resumable ? 'resume' : 'again')}>
                     {t(a.interrupted?.stillRunning ? 'action-stop-old' : a.interrupted?.resumable ? 'action-resume' : 'action-start-again')}
                   </button>}
                 </div>

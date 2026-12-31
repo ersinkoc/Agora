@@ -30,13 +30,15 @@
 }
 [data-setting-revealed] { background: var(--tint-accent); outline: 2px solid var(--accent); outline-offset: -2px; }
 
-/* Settings on a phone (audit §A): the groups and their sections as one full-width list of 48 px rows, and a
-   section as its own screen. */
+/* Settings on a phone (audit §A): the groups and their sections as one full-width list of rows (44 px high
+   on a phone, 48 px in a wider window), and a section as its own screen. */
 .set-screens { display: grid; gap: var(--space-3); min-width: 0; }
 .set-screens__list { display: grid; gap: var(--space-3); }
 .set-screens__group { display: grid; gap: 1px; }
 .set-screens__title { margin: 0; padding: var(--space-1) var(--space-2); color: var(--text-muted); font-size: var(--text-caption); font-weight: 600; }
-.set-screens__list .kit-row { min-height: 48px; font-size: var(--text-body); }
+.set-screens__list .kit-row { font-size: var(--text-body); }
+/* `:where` keeps this below phone.css's 44 px, whichever of the two sheets loads last. */
+:where(.set-screens__list) .kit-row { min-height: 48px; }
 .set-screens__section { display: grid; gap: var(--space-4); min-width: 0; outline: none; }
 /* The gallery's sheet of every section, in its groups. */
 .set-sheet { display: grid; gap: var(--space-6, 1.5rem); min-width: 0; }

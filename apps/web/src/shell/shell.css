@@ -464,7 +464,7 @@
 .shell-group-label { padding: var(--space-3) var(--space-3) var(--space-1); font-size: var(--text-caption); font-weight: 600; color: var(--text-muted); } /* sentence case, as every section title (ADR-0024 Amendment B, S4) */
 .chat-mailbox { flex: 1; height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; outline: none; }
 .chat-mailbox__list-pane { container: chat-list / inline-size; display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface-0); }
-.chat-mailbox__head { flex: none; display: grid; gap: var(--space-3); padding: var(--space-4); background: var(--surface-0); }
+.chat-mailbox__head { flex: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-4); background: var(--surface-0); }
 .chat-mailbox__title { min-width: 0; }
 .chat-mailbox__title h2 { font-size: var(--text-20); letter-spacing: -0.01em; }
 .chat-mailbox__title :is(h2, p) { unicode-bidi: isolate; }

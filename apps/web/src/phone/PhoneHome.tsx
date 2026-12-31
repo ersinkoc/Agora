@@ -64,7 +64,7 @@ function AgentRowButton({ agent: a, doing, onOpen, interrupted }: { agent: Agent
   interrupted?: boolean }) {
   const roles = useAgentRoles();
   return (
-      <button type="button" className={`phone-row${a.closed ? ' phone-row--closed' : ''} min-w-0 flex-1`} onClick={() => onOpen(a.id)}>
+      <button type="button" className={`phone-row phone-row--agent${a.closed ? ' phone-row--closed' : ''} min-w-0 flex-1`} onClick={() => onOpen(a.id)}>
         <StateAvatar agent={a} size="m" role={roles.get(a.id)} needsYou={a.state === 'needs-you' && !a.closed} />
         <span className="min-w-0 flex-1">
           {/* t-5806: its team role after the name, one letter (the word is its accessible name and tooltip); the name gives way first. */}
@@ -74,7 +74,7 @@ function AgentRowButton({ agent: a, doing, onOpen, interrupted }: { agent: Agent
           </span>
           {/* Line two: what it is doing now (ADR-0161), then where it works; the facts at its end are cut first, so the row stays one
               size. */}
-          <span className="flex min-w-0 text-caption text-muted">
+          <span className="phone-row__facts flex min-w-0 text-caption text-muted">
             {showsUnread(a) && <span className="me-1.5 flex-none text-ink" data-phone-unread>{t('agent-unread', { count: a.unreadMessages ?? 0 })}</span>}
             {doing && <span className="min-w-[5rem] max-w-[70%] shrink truncate text-ink" dir="auto" data-phone-doing>{visible(doing)}</span>}
             <span className={`${doing ? 'phone-doing ms-1.5 ' : ''}min-w-0 flex-1 truncate`}>{a.runsInside && !a.closed ? `${t('agent-runs-inside', { name: visible(a.runsInside.name) })} · ` : ''}{visible(a.project || a.workspace)}{a.branch ? ` · ${visible(a.branch)}` : ''}{modelWords(a) ? ` · ${modelWords(a)?.short}` : ''}</span>

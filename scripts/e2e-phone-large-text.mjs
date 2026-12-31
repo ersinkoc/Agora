@@ -1,0 +1,217 @@
+// With the text at 200 % nothing on a small phone is cut off at the edge (t-18037). The demo window, Turkish (the longer words), on a
+// touch screen 320 and 390 px wide, page by page: Home, Agents, Projects, a project's tabs, Team chat, Machines, a machine's pages, an
+// agent, More, Settings and its sections. On each page it lists
+//   1. every text, picture and control that ends beyond the page's edge, or beyond a box that cuts what does not fit;
+//   2. every button whose words stand outside it;
+//   3. every control that lies over another one of the same layer;
+//   4. every picture, mark or count that wrapping has left alone on a line, away from the words it belongs to.
+// What stands in a strip or a table a finger scrolls sideways is no fault, and neither is a line that ends in an ellipsis on purpose.
+//
+//   cd apps/web && npm ci && npm run gen
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-phone-large-text.mjs
+//   AGORA_SCREENSHOTS=<dir> … also writes large-text-<page>-<width>-<theme>.png; LARGE_TEXT_ONLY=machines,home walks only those pages.
+import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launch } from './e2e-engine.mjs';
+import { createServer } from './vite-server.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
+const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
+if (shots) mkdirSync(shots, { recursive: true });
+const only = process.env.LARGE_TEXT_ONLY?.split(',');
+// 1 walks with the usual text size, to hold two versions' pictures side by side: what is mended for large text changes nothing there.
+const scale = process.env.LARGE_TEXT_SCALE ?? '2';
+// 0 walks as a narrow window with a mouse, where nothing is grown for a finger.
+const touch = process.env.LARGE_TEXT_TOUCH !== '0';
+
+const PAGES = Object.entries({
+  home: '#/', needs: '#/needs', agents: '#/agents', agent: '#/agent/a1', 'agent-asks': '#/agent/a2',
+  projects: '#/projects', 'project-overview': '#/projects/demo-login', 'project-tasks': '#/projects/demo-login/tasks',
+  'project-changes': '#/projects/demo-login/changes', 'project-settings': '#/projects/demo-login/settings', flow: '#/board/flow',
+  chat: '#/messages', 'chat-all': '#/messages/all',
+  machines: '#/machines', machine: '#/machines/laptop', 'machine-updates': '#/machines/laptop/updates',
+  'machine-permissions': '#/machines/laptop/permissions', 'machine-settings': '#/machines/laptop/settings',
+  more: '#/more', changes: '#/changes', usage: '#/usage', clipboard: '#/clipboard',
+  settings: '#/settings',
+  ...Object.fromEntries(['appearance', 'notifications', 'terminal', 'keyboard', 'sign-in', 'devices', 'agents', 'helpers', 'shared', 'plugins',
+    'audit', 'about', 'advanced'].map((id) => [`settings-${id}`, `#/settings/${id}`])),
+}).filter(([name]) => !only || only.includes(name));
+
+/** Runs in the page: the faults of what is drawn now, each said once by the outermost element that has it. */
+function faults() {
+  const width = document.documentElement.clientWidth;
+  const say = (el) => {
+    const words = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    const cls = typeof el.className === 'string' ? el.className.split(/\s+/).filter(Boolean).slice(0, 3).join('.') : '';
+    return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''} "${words}"`;
+  };
+  // Words for a screen reader only stand in a box of one pixel.
+  const unseen = (el) => { const box = el.closest('.sr-only'); return !!box && getComputedStyle(box).position === 'absolute'; };
+  const shown = (el, r) => r.width > 1 && r.height > 1 && !unseen(el) && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  // What the box round an element does with its width: it scrolls, it cuts, or neither.
+  const frameOf = (el, own = false) => {
+    for (let box = own ? el : el.parentElement; box && box !== document.body; box = box.parentElement) {
+      const style = getComputedStyle(box);
+      if (/auto|scroll/.test(style.overflowX) && box.scrollWidth > box.clientWidth + 1) return { scrolls: box };
+      if (/hidden|clip/.test(style.overflowX)) return { box, ellipsis: style.textOverflow === 'ellipsis' };
+    }
+    return {};
+  };
+  // A page's own scrolling box that grew wider than the page is the fault itself, not a strip: a strip is shorter than half the screen.
+  const strip = (box) => box.clientHeight < innerHeight / 2 || box.matches('pre, table, [role="table"]') || box.querySelector(':scope > table');
+  const out = [];
+  const beyond = (el, r, own = false) => {
+    if (!shown(el, r)) return;
+    const frame = frameOf(el, own);
+    if (frame.box && frame.box.clientWidth <= 1) return; // words kept for a screen reader
+    if (frame.ellipsis || (frame.scrolls && strip(frame.scrolls))) return;
+    const edge = frame.box?.getBoundingClientRect();
+    const right = Math.min(width, edge ? edge.right : width);
+    const left = Math.max(0, edge ? edge.left : 0);
+    const over = Math.round(Math.max(r.right - right, left - r.left));
+    if (over > 1) out.push({ el, over, by: frame.box && edge.right < width - 1 ? say(frame.box) : 'page' });
+  };
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (!node.data.trim() || node.parentElement.closest('script, style, svg, .xterm, canvas')) continue;
+    if (getComputedStyle(node.parentElement).textOverflow === 'ellipsis') continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const control = node.parentElement.closest('button, a.kit-btn, [role="tab"]');
+    const box = control?.getBoundingClientRect();
+    for (const r of range.getClientRects()) {
+      beyond(node.parentElement, r, true);
+      if (!box || !shown(node.parentElement, r)) continue;
+      const over = Math.round(Math.max(r.right - box.right, box.left - r.left));
+      if (over > 2 && !control.contains(frameOf(node.parentElement, true).box ?? null)) out.push({ el: control, over, by: 'its own button' });
+    }
+  }
+  const CONTROL = 'button, a[href], input, select, textarea, [role="button"], [role="switch"], [role="tab"]';
+  const controls = [...document.querySelectorAll(CONTROL)].filter((el) => shown(el, el.getBoundingClientRect()));
+  for (const el of [...controls, ...document.querySelectorAll('img, svg, meter, progress, [role="meter"], [role="progressbar"]')]) {
+    beyond(el, el.getBoundingClientRect());
+  }
+  // The part of an element a person can see: what no box round it cuts away (a list scrolled under the bar at the bottom is no overlap).
+  const seenPart = (el, r = el.getBoundingClientRect()) => {
+    let { left, right, top, bottom } = r;
+    for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+      const style = getComputedStyle(box);
+      if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
+      const b = box.getBoundingClientRect();
+      left = Math.max(left, b.left); right = Math.min(right, b.right); top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom);
+    }
+    return { left, right, top, bottom };
+  };
+  const layerOf = (el) => {
+    for (let box = el; box; box = box.parentElement) if (/fixed|sticky/.test(getComputedStyle(box).position)) return box;
+    return null;
+  };
+  // A card that is a button has its own ⋯ standing in it on purpose: there only the card's words count.
+  const wordsOf = (el) => {
+    const range = document.createRange();
+    const all = [];
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const at = texts.currentNode;
+      if (!at.data.trim() || !shown(at.parentElement, at.parentElement.getBoundingClientRect())) continue;
+      range.selectNodeContents(at);
+      const own = at.parentElement.getBoundingClientRect();
+      const cuts = getComputedStyle(at.parentElement).overflowX !== 'visible';
+      for (const r of range.getClientRects()) {
+        const part = seenPart(at.parentElement, r);
+        all.push(cuts ? { ...part, left: Math.max(part.left, own.left), right: Math.min(part.right, own.right) } : part);
+      }
+    }
+    return all;
+  };
+  const parts = controls.map((el) => ({ el, box: seenPart(el), layer: layerOf(el) }));
+  const meet = (p, q) => [Math.min(p.right, q.right) - Math.max(p.left, q.left), Math.min(p.bottom, q.bottom) - Math.max(p.top, q.top)];
+  const overlaps = [];
+  parts.forEach((a, i) => parts.slice(i + 1).forEach((b) => {
+    if (a.el.contains(b.el) || b.el.contains(a.el) || a.layer !== b.layer) return;
+    if (a.el.closest('label') && a.el.closest('label') === b.el.closest('label')) return;
+    const [x, y] = meet(a.box, b.box);
+    if (x <= 2 || y <= 2) return;
+    // A finger-sized ⋯ may stand a little over its card's edge: its middle says whether it stands in the card.
+    const inside = (p, q) => {
+      const [mx, my] = [(q.left + q.right) / 2, (q.top + q.bottom) / 2];
+      return q.right - q.left < (p.right - p.left) / 2 && mx > p.left && mx < p.right && my > p.top && my < p.bottom;
+    };
+    const [big, small] = inside(a.box, b.box) ? [a, b] : inside(b.box, a.box) ? [b, a] : [];
+    if (big && !wordsOf(big.el).some((w) => { const [dx, dy] = meet(w, small.box); return dx > 2 && dy > 2; })) return;
+    overlaps.push(`over ${say(a.el)} and ${say(b.el)} (${Math.round(x)} x ${Math.round(y)} px)`);
+  }));
+  // An arrow under its row's name, a count under its room, a portrait over its agent's name: nothing is cut, and still it reads wrong. A percentage says what it is.
+  const alone = [];
+  const mark = (el) => !el.matches(CONTROL) && !el.querySelector(CONTROL) && /^[\d\s.,+]*$/.test([...el.querySelectorAll('.sr-only')].reduce((words, hidden) => words.replace(hidden.textContent, ''), el.textContent));
+  for (const row of document.querySelectorAll('body *')) {
+    const style = getComputedStyle(row);
+    if (style.display !== 'flex' || style.flexWrap === 'nowrap' || style.flexDirection !== 'row') continue;
+    const kids = [...row.children].map((el) => ({ el, r: el.getBoundingClientRect() })).filter(({ el, r }) => shown(el, r) && !/absolute|fixed/.test(getComputedStyle(el).position));
+    if (kids.length < 2 || kids.every(({ el }) => mark(el))) continue;
+    for (const { el, r } of kids) if (mark(el) && !kids.some((k) => k.el !== el && k.r.top < r.bottom - 1 && k.r.bottom > r.top + 1)) alone.push(`alone on a line of ${say(row)}: ${say(el)}`);
+  }
+  // Said, not failed: a control under 24 px either way (WCAG 2.5.8), to hold two versions side by side. A link in a sentence is exempt.
+  const small = controls.filter((el) => !(el.matches('a') && getComputedStyle(el).display === 'inline')).map((el) => [el, el.getBoundingClientRect()])
+    .filter(([, r]) => r.width < 23.5 || r.height < 23.5).map(([el, r]) => `${Math.round(r.width)} x ${Math.round(r.height)} px ${say(el)}`);
+  const seen = new Map();
+  for (const one of out) if (!seen.has(one.el) || seen.get(one.el).over < one.over) seen.set(one.el, one);
+  return {
+    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...overlaps, ...alone],
+    page: Math.round(document.documentElement.scrollWidth - width),
+    texts: document.body.innerText.trim().length,
+    small,
+  };
+}
+
+// The development server, not a build: the sample pages are there, and a build needs gigabytes of memory for the same drawing.
+const web = join(root, 'apps/web');
+const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error',
+  server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false, watch: null } });
+await server.listen();
+const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
+let failed = 0;
+let walked = 0;
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
+try {
+  for (const scheme of shots ? ['dark', 'light'] : ['dark']) {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: touch, colorScheme: scheme, reducedMotion: 'reduce' });
+    await ctx.clock.setFixedTime(new Date('2026-12-31T10:00:00Z')); // two versions' pictures differ by what they draw, not by the hour
+    const page = await ctx.newPage();
+    page.on('pageerror', (error) => { failed++; console.log(`FAIL ${scheme} ${error.message}`); });
+    await page.addInitScript(() => localStorage.setItem('ui.language', 'tr'));
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`${base}#/demo`, { timeout: 120_000 });
+      await page.waitForSelector('.phone__bottom', { timeout: 120_000 });
+      await page.evaluate((to) => document.documentElement.style.setProperty('--text-scale', to, 'important'), scale);
+      for (const [name, hash] of PAGES) {
+        await page.evaluate((to) => { location.hash = to; }, hash);
+        await page.evaluate(async () => { await document.fonts.ready; });
+        await page.waitForLoadState('networkidle'); // a page's own part loads on its first visit
+        await page.waitForTimeout(350);
+        const size = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
+        const { faults: found, page: wider, texts, small } = await page.evaluate(faults);
+        const ok = found.length === 0 && wider <= 1 && size === `${16 * scale}px` && texts > 20;
+        walked++;
+        if (!ok) failed++;
+        if (scheme === 'dark' || !ok) console.log(`${ok ? 'ok  ' : 'FAIL'} ${width} ${name}${wider > 1 ? `, the page is ${wider} px too wide` : ''}${size === `${16 * scale}px` ? '' : `, text ${size}`}`);
+        for (const line of ok ? [] : found.slice(0, 40)) console.log(`       ${line}`);
+        if (!ok && found.length > 40) console.log(`       and ${found.length - 40} more`);
+        if (scheme === 'dark') for (const line of small) console.log(`  small ${line}`);
+        if (shots) await page.screenshot({ path: join(shots, `large-text-${name}-${width}-${scheme}.png`) });
+      }
+    }
+    await ctx.close();
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
+console.log(`${walked - failed} of ${walked} pages whole`);
+process.exit(failed ? 1 : 0);
