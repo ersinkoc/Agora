@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A bounded Windows helper can stay suspended if its launcher ends at creation** (t-18507, agent-12, by reading, 2026-12-31).
+  `windows::spawn_bounded_child` creates the process suspended and only then puts it into its kill-on-close job. The timed change counter
+  no longer has this gap (`wingit::start_in_job`, t-17218); five `git status` left suspended on WHITE began before that mend. A general one
+  that keeps any `Command`'s pipes and std's `Child` waits for a stable `CommandExt::spawn_with_attributes`, or for a child type of our own.
+  `PROC_THREAD_ATTRIBUTE_JOB_LIST` needs Windows 10 or Server 2016: refuse an older system before the helper is made.
+
 - **A board taken over with cards held behind tells nobody when no flow is enabled** (t-18379, 2026-12-31). The cards are held and refused
   as with a flow, but the leader's notice goes out only with the stopped flow's notice; without an enabled flow there is only a log line.
 
