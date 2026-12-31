@@ -170,28 +170,40 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
   const online = adding.machines.filter((m) => m.online);
   const [draft] = useState(() => {
     const saved = folderDraft();
-    return saved && (!initialNode || saved.node === initialNode) && online.some((m) => m.id === saved.node) ? saved : undefined;
+    return saved && (!initialNode || saved.node === initialNode) ? saved : undefined;
   });
   const era = useRef(draftsCleared());
-  useEffect(() => { if (draft) keepDraft('project-folder', undefined); }, [draft]);
-  const [node, setNode] = useState(() => draft?.node ?? online.find((m) => m.id === initialNode)?.id ?? online[0]?.id ?? '');
+  // Until the person types or chooses, the machine follows the list, which may come after the dialog. From then on it is that one: a folder
+  // never goes over to another machine, and one that is away stays in the choice and says so.
+  const [picked, setPicked] = useState(draft?.node);
+  const node = picked ?? (online.find((m) => m.id === initialNode) ?? online[0])?.id ?? '';
+  const away = !online.some((m) => m.id === node);
+  const machine = adding.machines.find((m) => m.id === node);
   const [path, setPath] = useState(draft?.path ?? '');
   useUnsavedForm(!!path);
   const [info, setInfo] = useState<DirectoryInfo>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [pin, setPin] = useState(draft?.pin ?? false);
+  const keep = (at: string) => {
+    if (era.current !== draftsCleared()) return;
+    if (at) keepDraft('project-folder', { node, path: at, pin } satisfies FolderDraft);
+    else if (folderDraft()?.node === node) keepDraft('project-folder', undefined);
+  };
+  // Kept while the person types, not only at Cancel: the dialog can also go with the page it stands on.
+  useEffect(() => keep(path), [node, path, pin]);
   const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean }>();
   const asked = useRef(0);
   const busyRef = useRef(false);
   useEffect(() => () => { asked.current++; busyRef.current = false; }, []);
   const closeControl = useRef<HTMLButtonElement>(null);
   const forgetting = useKnownFolderForget(adding.forgetFolder, () => closeControl.current);
-  const known = knownFolders(adding.known, node, online.find((m) => m.id === node)?.os).filter((p) => forgetting.shown(node, p.path));
-  const changeNode = (id: string) => { asked.current++; busyRef.current = false; setNode(id); setInfo(undefined); setError(undefined); setBrowse(undefined); setBusy(false); };
+  const known = knownFolders(adding.known, node, machine?.os).filter((p) => forgetting.shown(node, p.path));
+  const changeNode = (id: string) => { asked.current++; busyRef.current = false; setPicked(id); setInfo(undefined); setError(undefined); setBrowse(undefined); setBusy(false); };
   const choose = async (at = path.trim()) => {
-    if (!at || !node || busyRef.current) return;
+    if (!at || away || busyRef.current) return;
     busyRef.current = true;
+    setPicked(node);
     const mine = ++asked.current;
     setBusy(true); setError(undefined);
     try {
@@ -208,7 +220,8 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
     }
   };
   const look = async (at: string) => {
-    if (!adding.list) return;
+    if (!adding.list || away) return;
+    setPicked(node);
     const mine = ++asked.current;
     setError(undefined);
     setBrowse((b) => ({ ...b, busy: true }));
@@ -223,20 +236,19 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
       } else setBrowse((b) => ({ ...b, busy: false, failed: true }));
     }
   };
-  const dismiss = () => {
-    if (path) { if (era.current === draftsCleared()) keepDraft('project-folder', { node, path, pin } satisfies FolderDraft); }
-    else if (folderDraft()?.node === node) keepDraft('project-folder', undefined);
-    onClose();
-  };
   const add = () => {
     if (!info || !keepable(info.projectId)) return;
     keepDraft('project-folder', undefined);
     addProject(info.projectId, lastPart(info.gitRoot || info.path), { node, path: info.path }, pin);
     onClose();
   };
-  const machineName = (m: MachineModel) => visible(m.name);
+  const items = online.map((m) => ({ value: m.id, label: visible(m.name), title: visible(m.name) }));
+  if (node && away) {
+    const name = t('map-machine-offline', { name: visible(machine?.name ?? node) });
+    items.push({ value: node, label: name, title: name });
+  }
 
-  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) dismiss(); }}>
+  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content aria-describedby={undefined} data-project-add=""
@@ -246,11 +258,11 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
           <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{t('project-add')}</Dialog.Title>
           <Dialog.Close ref={closeControl} className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
-        {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
+        {!items.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
           <div className="grid gap-2">
             <h2 className="m-0 text-caption font-medium text-muted normal-case tracking-normal">{t('start-machine')}</h2>
             <div><SegmentedControl label={t('start-machine')} value={node} disabled={busy} onChange={(id) => { if (id !== node) changeNode(id); }}
-              items={online.map((m) => ({ value: m.id, label: machineName(m), title: machineName(m) }))} /></div>
+              items={items} /></div>
           </div>
           <div className="grid gap-2">
             <h2 className="m-0 text-caption font-medium text-muted normal-case tracking-normal">{t('project-add-folder')}</h2>
@@ -265,15 +277,15 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
             </div> : <>
               <div className="flex gap-2">
                 <input value={path} disabled={busy} autoFocus className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} placeholder={t('start-directory-placeholder')}
-                  onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && path.trim() && !busy) void choose(); }} />
-                <Button variant="primary" disabled={!path.trim() || busy} onClick={() => void choose()}>{t('start-select-directory')}</Button>
+                  onChange={(e) => { setPicked(node); setPath(e.target.value); keep(e.target.value); /* now: the dialog may close before these words are drawn */ }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && path.trim() && !busy) void choose(); }} />
+                <Button variant="primary" disabled={!path.trim() || busy || away} onClick={() => void choose()}>{t('start-select-directory')}</Button>
               </div>
-              {adding.list && !browse && <Button variant="ghost" size="sm" className="justify-self-start" disabled={busy} onClick={() => void look(absolute(path.trim()) ? path.trim() : '')}><Icon name="folder" className="size-4" />{t('start-browse')}</Button>}
+              {adding.list && !browse && <Button variant="ghost" size="sm" className="justify-self-start" disabled={busy || away} onClick={() => void look(absolute(path.trim()) ? path.trim() : '')}><Icon name="folder" className="size-4" />{t('start-browse')}</Button>}
               {browse && <div className="grid gap-1 rounded-m border border-edge bg-surface-1 p-2" aria-busy={browse.busy}>
                 <div className="flex items-center gap-1.5">
                   <button type="button" className="ide-iconbtn" disabled={!browse.listing?.parent || browse.busy} onClick={() => void look(browse.listing?.parent ?? '')} aria-label={t('start-browse-up')} title={t('start-browse-up')}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" /></button>
                   <code dir="ltr" className="min-w-0 flex-1 truncate text-caption" title={visible(browse.listing?.path ?? '')}>{browse.listing ? visible(browse.listing.path) : '…'}</code>
-                  <Button variant="primary" size="sm" disabled={!browse.listing || busy} onClick={() => { const p = browse.listing?.path ?? ''; setBrowse(undefined); setPath(p); void choose(p); }}>{t('start-select-directory')}</Button>
+                  <Button variant="primary" size="sm" disabled={!browse.listing || busy || away} onClick={() => { const p = browse.listing?.path ?? ''; setBrowse(undefined); setPath(p); void choose(p); }}>{t('start-select-directory')}</Button>
                   <button type="button" className="ide-iconbtn" onClick={() => setBrowse(undefined)} aria-label={t('start-browse-close')} title={t('start-browse-close')}><Icon name="close" className="size-4" /></button>
                 </div>
                 {browse.failed && <p role="alert" className="m-0 text-caption text-danger">{t('start-browse-failed')}</p>}
@@ -288,7 +300,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
               {known.length > 0 && !browse && <div className="grid min-w-0 grid-cols-1 gap-1">
                 <span className="text-caption text-muted">{t('ide-folder-known')}</span>
                 <ul className="m-0 grid grid-cols-1 max-h-44 list-none gap-0.5 overflow-y-auto p-0">
-                  {known.map((p) => <li key={p.path} className="flex min-w-0 items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy} onClick={() => { setPath(p.path); void choose(p.path); }}>
+                  {known.map((p) => <li key={p.path} className="flex min-w-0 items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy || away} onClick={() => { setPath(p.path); void choose(p.path); }}>
                     <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
                   </button>
                   {forgetting.button(node, p, false, busy)}</li>)}
@@ -298,13 +310,13 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
             </>}
           </div>
           {error === 'approval-not-trusted' ? <p role="alert" className="m-0 break-words">
-            {t('project-add-trust', { machine: visible(online.find((m) => m.id === node)?.name ?? node) })}{' '}
-            <a className="font-medium text-accent underline" href="#/device/devices" onClick={dismiss}>{t('shell-settings-devices')}</a>
+            {t('project-add-trust', { machine: visible(machine?.name ?? node) })}{' '}
+            <a className="font-medium text-accent underline" href="#/device/devices" onClick={onClose}>{t('shell-settings-devices')}</a>
           </p> : error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
           <label className="touch-row flex items-center gap-2 text-body"><input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />{t('project-pin-on-add')}</label>
           <p className="m-0 text-caption text-muted">{t('project-add-note')}</p>
           <div className="flex flex-wrap justify-end gap-2">
-            <Button onClick={dismiss} disabled={busy}>{t('start-cancel')}</Button>
+            <Button onClick={onClose} disabled={busy}>{t('start-cancel')}</Button>
             <Button variant="primary" disabled={!info || busy || !keepable(info.projectId)} onClick={add} data-project-add-confirm="">{t('project-add-confirm')}</Button>
           </div>
         </div>}

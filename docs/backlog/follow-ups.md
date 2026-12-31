@@ -614,6 +614,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   measured on Windows, AERO, 2026-12-30). After the first accepted connection, fast reconnect rounds remember that address and try it
   first for the same hub record (`t-18252`), but the memory lives in the process only, so a freshly started node (and slow rounds after
   five minutes without the hub) still tries addresses in their original order.
+- **The first letters typed in Add project can be lost in WebKit, seldom** (t-18239, agent-69, 2026-12-31). 1 of 150 openings on 73's web
+  with a light log (2 of 74 before): the browser's `input` event came and the focus stayed in the field, but React did not call `onChange`,
+  and its next drawing 4 ms later put the old, empty value back. Words are kept from `onChange` on, so those were gone, also when the dialog
+  was opened again. Not known: why React let the event go, and whether another field can lose one the same way. Next: a log of who empties the
+  field, whether a commit runs then, and the same openings with another field (`AddProjectDialog`, `SidebarProjects.tsx`).
 - **"Finished and idle" can be missed or said twice in rare moments** (t-17930, read in the code, 2026-12-30). An agent that stops within three
   seconds after a lost link came back is not told, since the window cannot tell it from one that stopped during the gap. With two windows in
   the background, the one that tells (`net/tellOnce.ts`) may have been opened after the agent stopped and never saw it, and then nobody tells;

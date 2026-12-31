@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearReloadDrafts, setDraftOwner } from '../net/reloadDrafts';
+import { t } from '../i18n';
+import { resetProjectList } from '../net/projectList';
 import { AddProjectDialog, useRemovedForgetsFolder } from './SidebarProjects';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -13,11 +15,12 @@ describe('AddProjectDialog choose guard', () => {
     clearReloadDrafts();
   });
 
-  /** The dialog of one window: `open` draws it with that inspect callback, `close` presses Escape. */
+  const laptop = { id: 'm1', name: 'Laptop', online: true, os: 'linux' }, server = { ...laptop, id: 'm2', name: 'Server' };
+  /** The dialog of one window: `draw` shows it with that inspect callback and those machines, `close` presses Escape. */
   const dialog = () => {
     const root = createRoot(document.body.appendChild(document.createElement('div')));
-    const draw = (inspect: unknown, shown = true) => act(async () => { root.render(shown && <AddProjectDialog onClose={() => {}} adding={{
-      machines: [{ id: 'm1', name: 'Laptop', online: true, os: 'linux' }], known: [], inspect } as never} />); });
+    const draw = (inspect: unknown, shown = true, machines: unknown = [laptop]) => act(async () => {
+      root.render(shown && <AddProjectDialog onClose={() => {}} adding={{ machines, known: [], inspect } as never} />); });
     const input = () => document.querySelector<HTMLInputElement>('[data-project-add] input:not([type])')!;
     return { draw, input,
       type: (words: string) => act(async () => {
@@ -41,6 +44,114 @@ describe('AddProjectDialog choose guard', () => {
     // Only the words are kept: the folder is looked at again before it can be added.
     expect(document.querySelector<HTMLButtonElement>('[data-project-add-confirm]')!.disabled).toBe(true);
     expect(after).not.toHaveBeenCalled();
+    d.end();
+  });
+
+  const chosen = () => document.querySelector('[data-project-add] [role=radio][aria-checked=true]')?.textContent;
+  const press = (label: string) => act(async () => { [...document.querySelectorAll<HTMLButtonElement>('[data-project-add] button')].find((b) => b.textContent === label)!.click(); });
+
+  it('takes the machine from a list that comes after the dialog, and keeps what is typed then', async () => {
+    const d = dialog(), inspect = vi.fn(() => new Promise(() => {}));
+    await d.draw(inspect, true, []);
+    await d.draw(inspect);
+    await d.type('/work/unsent');
+    await press(t('start-select-directory'));
+    expect(inspect).toHaveBeenCalledExactlyOnceWith('m1', '/work/unsent', false);
+    await d.draw(inspect, false);
+    await d.draw(inspect);
+    expect(d.input().value).toBe('/work/unsent');
+    d.end();
+  });
+
+  it('shows a typed folder while its machine is away, never under another machine', async () => {
+    const d = dialog(), inspect = vi.fn();
+    await d.draw(inspect, true, [server, laptop]);
+    await press('Laptop');
+    await d.type('/work/unsent');
+    const gone = [server, { ...laptop, online: false }];
+    for (const machines of [gone, [server], []]) {
+      // While it stands open, and when it is opened again.
+      for (const reopened of [false, true]) {
+        if (reopened) await d.draw(inspect, false);
+        await d.draw(inspect, true, machines);
+        expect(d.input().value).toBe('/work/unsent');
+        expect(chosen()).toBe(t('map-machine-offline', { name: machines === gone ? 'Laptop' : 'm1' }));
+        await press(t('start-select-directory'));
+      }
+    }
+    expect(inspect).not.toHaveBeenCalled();
+    await d.draw(inspect, true, [server, laptop]);
+    expect(chosen()).toBe('Laptop');
+    await press(t('start-select-directory'));
+    expect(inspect).toHaveBeenCalledExactlyOnceWith('m1', '/work/unsent', false);
+    d.end();
+  });
+
+  it('lets the person take the words to another machine when theirs is gone for good', async () => {
+    const d = dialog(), inspect = vi.fn(() => new Promise(() => {}));
+    await d.draw(inspect, true, [server, laptop]);
+    await press('Laptop');
+    await d.type('/work/unsent');
+    await d.draw(inspect, true, [server]);
+    await press('Server');
+    expect(chosen()).toBe('Server');
+    expect(document.querySelectorAll('[data-project-add] [role=radio]')).toHaveLength(1);
+    expect(d.input().value).toBe('/work/unsent');
+    await press(t('start-select-directory'));
+    expect(inspect).toHaveBeenCalledExactlyOnceWith('m2', '/work/unsent', false);
+    d.end();
+  });
+
+  it('forgets the folder once it is added, also when the dialog is drawn once more before it goes', async () => {
+    const d = dialog(), inspect = vi.fn(async (_node: string, path: string) => ({ path, projectId: 'id:added', gitRoot: path, branch: 'main', portable: false }));
+    await d.draw(inspect);
+    await d.type('/work/added');
+    await press(t('start-select-directory'));
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-project-add-confirm]')!.click(); });
+    await d.draw(vi.fn());
+    await d.draw(inspect, false);
+    await d.draw(inspect);
+    expect(d.input().value).toBe('');
+    d.end();
+    localStorage.clear();
+    resetProjectList();
+  });
+
+  it('keeps a typed folder when the page takes the dialog away, and forgets it once cleared', async () => {
+    const d = dialog(), inspect = vi.fn();
+    await d.draw(inspect);
+    await d.type('/work/unsent');
+    await d.draw(inspect, false);
+    await d.draw(inspect);
+    expect(d.input().value).toBe('/work/unsent');
+    await d.type('');
+    await d.draw(inspect, false);
+    await d.draw(inspect);
+    expect(d.input().value).toBe('');
+    d.end();
+  });
+
+  it('keeps words the dialog had no time to draw before it closed', async () => {
+    const d = dialog(), inspect = vi.fn();
+    await d.draw(inspect);
+    // Typed while React commits something else: it cannot draw the words at once and puts the old, empty value back into the field.
+    let left: string | undefined;
+    const Busy = () => {
+      useLayoutEffect(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(d.input(), '/work/unsent');
+        d.input().dispatchEvent(new Event('input', { bubbles: true }));
+        left = d.input().value;
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      }, []);
+      return null;
+    };
+    const other = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => { other.render(<Busy />); });
+    expect(left).toBe('');
+    await d.draw(inspect, false);
+    await d.draw(inspect);
+    expect(d.input().value).toBe('/work/unsent');
+    act(() => other.unmount());
     d.end();
   });
 
@@ -83,7 +194,7 @@ describe('AddProjectDialog choose guard', () => {
     }
   });
 
-  it('opens device settings without granting trust and restores the folder once', async () => {
+  it('opens device settings without granting trust and restores the folder until it is cleared or added', async () => {
     const inspect = vi.fn().mockRejectedValue({ code: 'approval.signature_invalid' });
     const onClose = vi.fn();
     const host = document.createElement('div');
@@ -112,7 +223,7 @@ describe('AddProjectDialog choose guard', () => {
     expect(inspect).toHaveBeenCalledOnce();
     close();
     await open();
-    expect(input().value).toBe('');
+    expect(input().value).toBe('/work/repo');
     act(() => root.unmount());
   });
 
