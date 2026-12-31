@@ -35,7 +35,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
 - **A card cannot show that the agent has yet to confirm receipt** (t-15886). The board needs a delivery acknowledgement in the snapshot to distinguish a pending handoff from work in progress.
 - **A waiting check does not say why it waits** (t-15886). The window says that its machine is offline where it knows which machine it is (t-17233). The reason itself, and the machine after a review by another part, need a field in the snapshot.
-- **The terminal shows a flow step’s ID but not its kind** (t-15886). The task snapshot needs the step kind so the terminal can distinguish a check from a wait without guessing from the ID.
 - **A flow that ended with no card in hand is not shown to a window opened later** (t-15686, from reading, 2026-12-27). An ended flow leaves
   the snapshot, and only a card paused as `expired` still says it. A window that was open at the end does show it. Keeping the last ended
   flow in the snapshot needs a field in `schema/`.

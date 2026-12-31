@@ -325,6 +325,9 @@ The terminal board names a paused flow and its known reason before the counts. I
 when every online machine with a running agent bound to a part reports that it does not trust the signing device. A missing
 trust list does not count as a refusal. A paused card takes precedence when all unfinished runs of this version are paused.
 
+The terminal's task details explain a waiting step when the flow version and step ID match a flow the client can read.
+A timed wait shows its configured limit. If the definition is missing or does not match, the step ID stays on its own.
+
 In the terminal client (`agora tui`), a board with two or more active flows shows their count and names (cut at the end when long so the
 count stays visible), and `X` opens a picker showing every active flow's full name to choose which one to stop. `x` stops the selected
 card's own flow run (even if the board's flow is already stopped; the hub or node refuses if the run is over). Hourly checks are shown

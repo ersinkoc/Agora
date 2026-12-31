@@ -1179,7 +1179,16 @@ tui-task-flow = Akış · { $name } · { $state }
 tui-task-flow-step = Adım · { $step }
 tui-task-flow-waits-for = { $who } bekleniyor
 tui-task-review-of = { $id } görevinin incelemesi
-tui-task-flow-your-review = İncelemeni bekliyor
+tui-task-flow-your-review = İncelemenizi bekliyor
+tui-task-flow-wait-check = Denetim bekleniyor
+tui-task-flow-wait-hours = { $hours } sa
+tui-task-flow-wait-seconds = { $seconds } sn
+# The terminal and window load separate catalogs. Keep these flow messages in sync with web.ftl.
+tui-flow-step-wait-reported = Raporlanmasını bekle
+tui-flow-step-wait-given-back = Geri verilmesini bekle
+tui-flow-step-wait-review-decided = İncelemenin karara bağlanmasını bekle
+tui-flow-run-waiting-you = Sizi bekliyor
+tui-flow-use-up-to = en çok { $limit }
 tui-flow-plan-limit = { $who }: plan sınırı ({ $window }), { $time } sonra sıfırlanır
 tui-task-flow-went-back = { $count } kez geri döndü
 tui-task-flow-note = Son not

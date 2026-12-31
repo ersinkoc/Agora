@@ -1,0 +1,1 @@
+- In the terminal, a waiting task now says what its flow is waiting for when the step is known. A timed wait shows its limit.

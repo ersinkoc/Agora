@@ -1258,6 +1258,15 @@ tui-task-flow-step = Step · { $step }
 tui-task-flow-waits-for = Waiting for { $who }
 tui-task-review-of = Review of { $id }
 tui-task-flow-your-review = Waiting for your review
+tui-task-flow-wait-check = Waiting for a check
+tui-task-flow-wait-hours = { $hours } h
+tui-task-flow-wait-seconds = { $seconds } s
+# The terminal and window load separate catalogs. Keep these flow messages in sync with web.ftl.
+tui-flow-step-wait-reported = Wait until it is reported
+tui-flow-step-wait-given-back = Wait until it is given back
+tui-flow-step-wait-review-decided = Wait until its Review is decided
+tui-flow-run-waiting-you = Waiting for you
+tui-flow-use-up-to = up to { $limit }
 tui-flow-plan-limit = { $who }: plan limit ({ $window }), resets in { $time }
 tui-task-flow-went-back = Went back { $count } { $count ->
         [one] time

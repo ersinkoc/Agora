@@ -340,8 +340,7 @@ pub fn read_flows<'a>(s: &'a Snapshot, project_id: &str, writer: Option<&str>) -
         .collect()
 }
 
-/// What the waiting `run` of a card waits for: the person's decision on a report handed in (`in_review`), or the part its give is for,
-/// with the plan limit when every agent of it is at one. `None` where the client cannot tell.
+/// What the matching step waits for. A wait's timeout is its configured limit, never a countdown.
 pub fn run_waits_for(
     s: &Snapshot,
     (project_id, writer, flows): (&str, Option<&str>, &[Read<'_>]),
@@ -369,14 +368,39 @@ pub fn run_waits_for(
                 },
             )
         }
-        Kind::Ask {
-            on: agora_core::flow::AskFor::Review,
-            ..
-        } => Some(t(key!("tui-task-flow-your-review"), &[])),
-        Kind::Wait {
-            on: WaitFor::ReviewDecided,
-            ..
-        } if in_review => Some(t(key!("tui-task-flow-your-review"), &[])),
+        Kind::Check(_) => Some(t(key!("tui-task-flow-wait-check"), &[])),
+        Kind::Ask { on, .. } => Some(t(
+            match on {
+                agora_core::flow::AskFor::Review => key!("tui-task-flow-your-review"),
+                agora_core::flow::AskFor::GoOn => key!("tui-flow-run-waiting-you"),
+            },
+            &[],
+        )),
+        Kind::Wait { on, seconds, .. } => {
+            let word = match on {
+                WaitFor::Reported => key!("tui-flow-step-wait-reported"),
+                WaitFor::GivenBack => key!("tui-flow-step-wait-given-back"),
+                WaitFor::ReviewDecided if in_review => key!("tui-task-flow-your-review"),
+                WaitFor::ReviewDecided => key!("tui-flow-step-wait-review-decided"),
+            };
+            let mut line = t(word, &[]);
+            if let Some(s) = *seconds {
+                let (unit, arg, n) = if s.is_multiple_of(3600) {
+                    (key!("tui-task-flow-wait-hours"), "hours", s / 3600)
+                } else if s.is_multiple_of(60) {
+                    (key!("tui-quota-span-minutes"), "minutes", s / 60)
+                } else {
+                    (key!("tui-task-flow-wait-seconds"), "seconds", s)
+                };
+                let limit = t(unit, &[(arg, Arg::Num(i64::from(n)))]);
+                line.push_str(" · ");
+                line.push_str(&t(
+                    key!("tui-flow-use-up-to"),
+                    &[("limit", Arg::Str(limit))],
+                ));
+            }
+            Some(line)
+        }
         _ => None,
     }
 }
@@ -842,6 +866,131 @@ mod tests {
     }
 
     #[test]
+    fn terminal_wait_words_match_the_window_in_both_languages() {
+        for (locale, source) in [
+            ("en", include_str!("../../../../locales/en/web.ftl")),
+            ("tr", include_str!("../../../../locales/tr/web.ftl")),
+        ] {
+            let tui = agora_i18n::Catalog::for_locale(locale);
+            let mut web = agora_i18n::Catalog::default();
+            web.add_source(source);
+            for id in [
+                "flow-run-waiting-you",
+                "flow-step-wait-reported",
+                "flow-step-wait-given-back",
+                "flow-step-wait-review-decided",
+                "flow-use-up-to",
+            ] {
+                assert_eq!(
+                    tui.source(&format!("tui-{id}")),
+                    Some(web.source(id).unwrap()),
+                    "{locale}: {id}"
+                );
+            }
+            assert_eq!(
+                tui.source("tui-task-flow-your-review"),
+                Some(web.source("flow-run-your-review").unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn timed_wait_names_the_limit_instead_of_counting_down() {
+        let flow = include_str!("../../../../manifests/flows/timed-dev-review.toml");
+        let run = run("wait-developer", TaskFlowRunState::Waiting);
+        for (seconds, en, tr) in [
+            (7200, "2 h", "2 sa"),
+            (120, "2 min", "2 dk"),
+            (61, "61 s", "61 sn"),
+        ] {
+            let s = snapshot(vec![], &flow.replace("7200", &seconds.to_string()));
+            let flows = read_flows(&s, "p", None);
+            for (locale, expected) in [
+                ("en", format!("Wait until it is reported · up to {en}")),
+                ("tr", format!("Raporlanmasını bekle · en çok {tr}")),
+            ] {
+                let lang = agora_i18n::Catalog::for_locale(locale);
+                let say = |id: &str, args: &[(&str, Arg)]| lang.render(id, args).unwrap();
+                let line = run_waits_for(&s, ("p", None, &flows), (&run, false), &[], NOW, &say);
+                assert_eq!(line.as_deref(), Some(expected.as_str()));
+            }
+        }
+    }
+
+    #[test]
+    fn waiting_card_detail_names_the_step_in_both_languages() {
+        use agora_protocol::v1::TaskSnapshot;
+        use ratatui::layout::Rect;
+        let mut s = snapshot(vec![], TOML);
+        s.tasks.push(TaskSnapshot {
+            task_id: "t-1".into(),
+            project_id: "p".into(),
+            flow_run: Some(run("tests", TaskFlowRunState::Waiting)),
+            ..Default::default()
+        });
+        let mut missing = Vec::new();
+        for (locale, wait, step) in [
+            ("en", "Waiting for a check", "Step · tests"),
+            ("tr", "Denetim bekleniyor", "Adım · tests"),
+        ] {
+            let language = agora_i18n::Catalog::for_locale(locale);
+            let say = |id: &str, args: &[(&str, Arg)]| language.render(id, args).unwrap();
+            let mut board = super::super::board(&s, "p", &[], &say);
+            board.say_flow_waits(&s, &[], NOW, &say);
+            let card = board.cards()[0].1;
+            let body = super::super::tasks::detail_lines(
+                Some(card),
+                &Default::default(),
+                None,
+                NOW,
+                &str::to_owned,
+                &say,
+            );
+            for width in [80, 120] {
+                let area = Rect::new(0, 0, width, 24);
+                let (page, ..) = crate::app::text_page(area, &[], &body, 0, &[]);
+                let (_, rows) = crate::app::dialog_layout(area, &page);
+                assert!(rows.iter().any(|r| r.trim() == step), "{rows:?}");
+                if !rows
+                    .windows(2)
+                    .any(|r| r[0].trim() == wait && r[1].trim() == step)
+                {
+                    missing.push((locale, width, rows));
+                }
+            }
+        }
+        assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    #[test]
+    fn only_a_matching_wait_explains_the_step() {
+        let s = snapshot(vec![], TOML);
+        let mut r = run("tests", TaskFlowRunState::Waiting);
+        r.flow_sha256.clear();
+        assert_eq!(says(&s, &r, false, &[]), "");
+        for (step, state) in [
+            ("check", TaskFlowRunState::Waiting),
+            ("tests", TaskFlowRunState::Running),
+            ("tests", TaskFlowRunState::Paused),
+        ] {
+            assert_eq!(says(&s, &run(step, state), false, &[]), "");
+        }
+        let ask = TOML.replace("for = \"review\"", "for = \"go_on\"\ntext = \"Continue?\"");
+        let r = run("review", TaskFlowRunState::Waiting);
+        assert_eq!(
+            says(&snapshot(vec![], &ask), &r, false, &[]),
+            "Waiting for you"
+        );
+        let r = run("wait-developer", TaskFlowRunState::Waiting);
+        let back = TOML.replacen("\"reported\"", "\"given_back\"", 1);
+        assert_eq!(
+            says(&snapshot(vec![], &back), &r, false, &[]),
+            "Wait until it is given back"
+        );
+        assert_eq!(says(&s, &r, false, &[]), "Wait until it is reported");
+    }
+
+    #[test]
     fn a_report_handed_in_waits_for_the_person_where_the_flow_waits_for_the_decision() {
         // A `wait` has no `returned` way (t-17355): the ready flow's line goes with the question.
         let returned = TOML.lines().find(|l| l.starts_with("returned = ")).unwrap();
@@ -854,7 +1003,7 @@ mod tests {
         let agents = vec![agent("alpha/agent-1", "")];
         let s = snapshot(agents.clone(), &decided);
         assert_eq!(says(&s, &r, true, &[]), "Waiting for your review");
-        assert_eq!(says(&s, &r, false, &[]), "");
+        assert_eq!(says(&s, &r, false, &[]), "Wait until its Review is decided");
         assert_eq!(
             says(&snapshot(agents, TOML), &r, true, &[]),
             "Waiting for your review"
