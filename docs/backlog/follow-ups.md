@@ -961,6 +961,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   On the shelf since 2026-12-31 (t-17982): the agent icons' points on a grid of at least 1,200 steps across saves 5,575 bytes, but some edge
   pixels change (more than 8 of 255: 61 of 9,268 at 24 px, 329 of 31,358 at 48 px, all icons together; one more decimal: 8 and 7, saving
   about 2,900). The patch is T17982-ICONS (sha256 3ebe8ae6fdb2, tree c916c3398f9e), 111 lines that rewrite the icons' paths in the build.
+  Next, when room is needed (measured 2026-12-31 on round 69's built files, no patch written): three's `toJSON`/`fromJSON`, 59 methods the
+  Office never calls, about 6,570 bytes, and the 8 shader texts only Toon, Phong, Points and Shadow included, about 510. First show with a
+  throwing stand-in that nothing reads a `toJSON`. Looked at and left: three's VR support (3,110; the renderer asks it in every frame),
+  methods of three that nothing names (3,440) and xterm's (870).
   Tried and dropped on 2026-12-29: writing what all encoders and decoders share only once saves 2,478 bytes, about 1.2 KB of it by calls that
   make an almost empty message about 10 ns slower to read. Fields the window never names stay too (about 4 KB, estimated): a message that
   the window reads and sends on would lose them without a word. Release builds are packed about 4 % smaller than the check counts.
