@@ -113,7 +113,7 @@
     .ide-card[data-view]:not([data-view='line'], [data-view='table']) [data-agent-state-words].sr-only { position: static; width: auto; height: 1rem; clip: auto; clip-path: none; white-space: nowrap; color: var(--text-muted); font-size: var(--text-12); font-weight: 400; line-height: 1rem; }
     .ide-card[data-view]:not([data-view='line'], [data-view='table'], [data-view='tiles']) [data-agent-age] { display: none; }
     .ide-card[data-view]:not([data-view='line'], [data-view='table'], [data-view='tiles']) [data-agent-state-words] { margin-top: min(0px, calc((1.25rem - var(--tap)) / 2)); padding-inline-end: calc(var(--row-tools) - var(--space-2)); }
-    .ide-card[data-view]:not([data-view='line'], [data-view='table']) > :is(.state-ring, .kit-avatar) { margin-top: calc((var(--tap) - 1.75rem) / 2); }
+    .ide-card[data-view]:not([data-view='line'], [data-view='table']) > :is(.state-ring, .kit-avatar) { margin-top: max(var(--space-1), calc((var(--tap) - 1.75rem) / 2)); }
     .ide-card[data-view]:not([data-view='line'], [data-view='table']) > [data-no-ask] { align-self: flex-end; }
     /* Tiles and the Table: the menu and More stand there without a pointer over them; Rename is in More. */
     .group.group:has(> .ide-card.ide-card:is([data-view='tiles'], [data-view='table'])) > [data-agent-actions] > * { display: grid; }

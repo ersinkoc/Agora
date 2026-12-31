@@ -11,7 +11,8 @@
   /* The visible dot stays smaller than its button. Adjacent touch targets meet without overlapping. */
   .machine-colour { gap: 0; }
   .machine-colour__swatch { width: var(--tap); height: var(--tap); border-radius: 0; }
-  .machine-colour__swatch > span { width: 1.75rem; height: 1.75rem; }
+  /* Large text does not grow the dot out of its button; the chosen one's ring keeps its room (t-18318). */
+  .machine-colour__swatch > span { width: min(1.75rem, var(--tap) - 10px); height: min(1.75rem, var(--tap) - 10px); }
 }
 @layer components {
   /* My machines (redesign PR 9): a header with Add a machine, request cards, the strip of counts, one card per machine. No diagram. */

@@ -119,6 +119,14 @@
 .phone__top:has(> [data-agent-title]) { position: relative; }
 .phone__top:has(> [data-agent-title]) > :not(.agent-location) { margin-block-end: 1.25rem; }
 .phone__top > .agent-location { position: absolute; inset-inline: var(--space-3); bottom: var(--space-1); }
+/* With large text on a small phone the name had one letter left beside the buttons: it takes a line of its own between them and the place
+   line (t-18318). At the usual text size no phone is that narrow. */
+.phone__top:has(> [data-agent-title]) { container: agent-top / inline-size; }
+@container agent-top (max-width: 11rem) {
+  .phone__top:has(> [data-agent-title]) > :not(.agent-location, [data-agent-title]) { margin-block-end: 3.25rem; }
+  .phone__top:has(> [data-agent-title]) > .state-ring { margin-inline-end: auto; }
+  .phone__top:has(> [data-agent-title]) > [data-agent-title] { position: absolute; inset-inline: var(--space-3); bottom: calc(1.5rem + var(--space-1)); margin: 0; line-height: 1.5; }
+}
 @container pane-head (max-width: 26rem) {
   .pane-head .pane-views { padding-inline: 0; }
   .pane-head[data-pane-head] .pane-head__names { gap: var(--space-1); }

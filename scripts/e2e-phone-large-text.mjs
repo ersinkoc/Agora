@@ -9,7 +9,10 @@
 //   3. every control that lies over another one of the same layer;
 //   4. every picture, mark or count that wrapping has left alone on a line, away from the words it belongs to;
 //   5. every word of at most eight letters that is broken in two (t-18401, t-18441): it needs the line, and what stands beside it the next;
-//   6. every text whose size does not follow the page's (t-18441), however well it fits.
+//   6. every text whose size does not follow the page's (t-18441), however well it fits;
+//   7. every portrait, picture or control whose top or bottom its card cuts off, and every picture that stands outside its card;
+//   8. every choice of a row (a colour's dot) drawn larger than its own button, so that it lies over the next one;
+//   9. every name an ellipsis leaves less than two letters' room, and every word of the page's head above the screen.
 // What stands in a strip or a table a finger scrolls sideways is no fault, and neither is a line that ends in an ellipsis on purpose.
 //
 //   cd apps/web && npm ci && npm run gen
@@ -235,13 +238,49 @@ function faults() {
       if (shown(name, name.getBoundingClientRect()) && new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) broken.push(`the word "${word[0]}" is broken in ${say(name)}`);
     }
   }
+  const more = [];
+  const PICTURE = 'img, svg, .state-ring, .kit-avatar';
+  for (const el of [...controls, ...document.querySelectorAll(PICTURE)]) {
+    const r = el.getBoundingClientRect();
+    if (!shown(el, r) || el.parentElement.closest(PICTURE)) continue;
+    for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+      const style = getComputedStyle(box);
+      if (/auto|scroll/.test(style.overflowY)) break; // a finger brings the rest
+      if (!/hidden|clip/.test(style.overflowY)) continue;
+      const b = box.getBoundingClientRect();
+      const over = Math.round(Math.max(b.top - r.top, r.bottom - b.bottom));
+      if (b.width > 1 && over > 1 && box.closest('li, button, .kit-card')) more.push(`cut ${over} px in height by ${say(box)}: ${say(el)}`);
+      break;
+    }
+    const card = !el.matches(CONTROL) && el.closest('.kit-card')?.getBoundingClientRect();
+    const out = card ? Math.round(Math.max(r.right - card.right, card.left - r.left)) : 0;
+    if (out > 1 && !/auto|scroll/.test(getComputedStyle(el.closest('.kit-card')).overflowX)) more.push(`${out} px outside its card: ${say(el.closest(CONTROL) ?? el)}`);
+  }
+  for (const choice of document.querySelectorAll('[role="radio"]')) {
+    const box = choice.getBoundingClientRect();
+    for (const dot of choice.children) {
+      if (getComputedStyle(dot).position === 'absolute') continue; // a tick on the corner stands out on purpose
+      const r = dot.getBoundingClientRect();
+      if (shown(dot, r) && Math.max(r.right - box.right, box.left - r.left, r.bottom - box.bottom, box.top - r.top) > 2) more.push(`larger than its button: ${say(choice)}`);
+    }
+  }
+  for (const el of document.querySelectorAll('h1, b, .pane-name, .pane-name__last, [data-pane-who-name], .phone-row__name, .kit-row__label, [data-agent-title]')) {
+    const style = getComputedStyle(el);
+    if (style.textOverflow !== 'ellipsis' || !shown(el, el.getBoundingClientRect()) || el.scrollWidth <= el.clientWidth + 1) continue;
+    if (el.clientWidth < 2 * parseFloat(style.fontSize)) more.push(`${el.clientWidth} px left for the name: ${say(el)}`);
+  }
+  for (const el of document.querySelectorAll('header *')) {
+    const words = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());
+    const r = el.getBoundingClientRect();
+    if (words && shown(el, r) && r.top < -1) more.push(`${Math.round(-r.top)} px above the screen: ${say(el)}`);
+  }
   // Said, not failed: a control under 24 px either way (WCAG 2.5.8), to hold two versions side by side. A link in a sentence is exempt.
   const small = controls.filter((el) => !(el.matches('a') && getComputedStyle(el).display === 'inline')).map((el) => [el, el.getBoundingClientRect()])
     .filter(([, r]) => r.width < 23.5 || r.height < 23.5).map(([el, r]) => `${Math.round(r.width)} x ${Math.round(r.height)} px ${say(el)}`);
   const seen = new Map();
   for (const one of out) if (!seen.has(one.el) || seen.get(one.el).over < one.over) seen.set(one.el, one);
   return {
-    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...pills, ...overlaps, ...alone, ...broken, ...new Set(still)],
+    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...pills, ...overlaps, ...alone, ...broken, ...new Set(still), ...new Set(more)],
     page: Math.round(document.documentElement.scrollWidth - width),
     texts: document.body.innerText.trim().length,
     small,

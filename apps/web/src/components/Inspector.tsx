@@ -324,8 +324,8 @@ function ChangesRowText({ a }: { a: AgentTileModel }) {
   const lead = [visible(a.machine), a.shared ? t('changes-shared') : a.branch && visible(a.branch)].filter(Boolean).join(' · ');
   // Keep the count beside the heading so the path can use the full row, even above a held-work notice.
   return <span className="min-w-0 basis-full">
-    <span className="flex items-center justify-between gap-3">
-      <span className="flex min-w-0 items-baseline gap-1.5"><b className="truncate font-medium">{title}</b>{a.shared && a.branch && <span className="truncate text-xs text-muted">{visible(a.branch)}</span>}</span>
+    <span className="changes-row__head flex items-center justify-between gap-3">
+      <span className="changes-row__name flex min-w-0 items-baseline gap-1.5"><b className="truncate font-medium">{title}</b>{a.shared && a.branch && <span className="truncate text-xs text-muted">{visible(a.branch)}</span>}</span>
       <span className="kit-tag flex-none">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>
     </span>
     <span className="flex min-w-0 flex-wrap text-xs text-muted"><span className="max-w-full flex-none truncate whitespace-pre">{`${lead} · `}</span><FolderPath path={visible(a.workspace)} /></span>

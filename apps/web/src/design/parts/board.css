@@ -79,5 +79,7 @@ button.project-faces { cursor: pointer; border-radius: var(--pill-in); }
 @media (pointer: coarse) {
   .board-card__head { min-height: 1.75rem; margin-block: calc(-1 * var(--space-1)) 0; }
   .board-card__head > * { margin-block: calc(-1 * var(--space-2)); }
-  .board-card__head > [data-task-number] { justify-content: flex-start; }
+  .board-card__head > [data-task-number] { justify-content: flex-start; min-width: var(--tap); min-height: var(--tap); }
+  /* A finger's size, not the text's: with large text the ⋯ stood outside the card (t-18318). */
+  .board-card__head [aria-haspopup='menu'] { width: var(--tap); height: var(--tap); }
 }

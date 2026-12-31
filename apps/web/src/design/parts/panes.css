@@ -60,6 +60,10 @@
   @media (min-width: 700px) and (max-width: 1023.98px) {
     .inspector__panel { position: static; inset: auto; z-index: auto; flex: none; width: min(45vw, clamp(16rem, 32vw, 22rem)); box-shadow: none; }
   }
+  /* A changed folder's row: with less than 11rem of room (large text) the count goes under the name, which had one or two letters left
+     (t-18318). At the usual text size the narrowest column has more. */
+  .changes-row__head { flex-wrap: wrap; row-gap: 0; }
+  .changes-row__name { flex: 1 1 clamp(0rem, (11rem - 100%) * 999, 100%); }
   .rail { @apply flex flex-col items-center gap-1; }
   .rail-frame { @apply flex w-11 flex-none flex-col items-center gap-1 border-s border-edge bg-surface-1 py-2; }
   .rail__btn { @apply relative inline-grid size-9 place-items-center rounded-s text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink; }

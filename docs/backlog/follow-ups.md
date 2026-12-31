@@ -632,9 +632,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A request's words are three or four letters wide on a small phone with large text** (t-18037, 2026-12-31). At 320 px with 200% text
   the card on Home keeps its two icons beside the words. Nothing is cut. Below the icons the words would have the whole width; the card's
   words, order and buttons would stay. Where a request's parts stand is the maintainer's to decide.
-- **Small things that look wrong on a phone with large text** (t-18037, 2026-12-31). At 320 px with 200% text, seen in pictures and as old
-  as before t-18037: on Agents the top of each portrait is cut by its card; in a machine's Settings the frame colours lie over each other;
-  on Tasks a card's ⋯ stands half outside the card; on Changes and in an agent's header with a quota ring the agent's name has one letter left.
+- **The desktop window's least width does not know Windows' text size** (t-18441, 2026-12-31). WebView2 multiplies the monitor's scale by
+  Accessibility > Text size (`RasterizationScale`, learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller3),
+  so the page gets fewer CSS px. `minWidth` 480 in `tauri.conf.json` is then 320 at 150 % and 213 at 225 %, narrower than any width that is
+  tested. Computed from the document, not measured.
 - **The threat model lacks a row its Turkish page cannot have yet** (2026-12-30). The website's build holds both pages to the same rows and
   code words, and `website/` is changed only with the maintainer's word. So T174 (the pictures kept on the agent's machine) stands in
   `docs/ux/image-paste.md` 5b, and a test in `chat/tests.rs` keeps the name `a_seed_keeps_at_most_six_well_formed_images_on_a_persons_text_entry`
