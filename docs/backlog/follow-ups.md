@@ -620,7 +620,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   library's way to keep the page behind still. A way that no element inherits has to keep that, and the focus, as they are.
 - **The website's build belongs before a round is frozen** (2026-12-30). It ran last in round 64 and found two pages that differ from their
   Turkish ones when the tree was already under test on five machines. It takes a quarter of a minute.
-- **A change of screen scale can leave the graphics card's drawing unchecked** (t-17802, by reading). When the terminal still fits the same rows and columns, xterm sends no resize. Check the canvas width again at the new scale (`checkGpu` in `apps/web/src/terminal/renderer.ts`).
 - **A machine away from home still waits about a second for each dead address ahead of the one that works** (t-17817, measured on
   Windows, AERO, 2026-12-30). A hub's record holds up to eight addresses besides the link's own (`MAX_ADDRESSES`), and a hub with a LAN,
   IPv6 and container bridges names several this machine cannot reach. The round starts one address a second, three at a time, each given
