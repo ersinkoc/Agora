@@ -608,13 +608,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   change and no longer seven times (t-17994). What is left is that one list, the boards and the drawing. A change should cost what it changes.
 - **The website's build belongs before a round is frozen** (2026-12-30). It ran last in round 64 and found two pages that differ from their
   Turkish ones when the tree was already under test on five machines. It takes a quarter of a minute.
-- **A machine away from home still waits about a second for each dead address ahead of the one that works** (t-17817, measured on
-  Windows, AERO, 2026-12-30). A hub's record holds up to eight addresses besides the link's own (`MAX_ADDRESSES`), and a hub with a LAN,
-  IPv6 and container bridges names several this machine cannot reach. The round starts one address a second, three at a time, each given
-  up after 3 s (10 s every third round): the working one won at 1.0 s behind one dead address and at 2.0 s behind two, refused or
-  hanging alike. Three hanging addresses first hold all three places, so the working one starts at 3 s, and in the 10 s round at 10 s; eight
-  take about 8 s. Remember the address that connected last and try it first in the next round (`dial_round` in
-  `crates/agora-node/src/uplink_client.rs`).
+- **A freshly started node away from home still waits about a second for each dead address ahead of the one that works** (t-17817,
+  measured on Windows, AERO, 2026-12-30). After the first accepted connection, fast reconnect rounds remember that address and try it
+  first for the same hub record (`t-18252`), but the memory lives in the process only, so a freshly started node (and slow rounds after
+  five minutes without the hub) still tries addresses in their original order.
 - **"Finished and idle" can be missed or said twice in rare moments** (t-17930, read in the code, 2026-12-30). An agent that stops within three
   seconds after a lost link came back is not told, since the window cannot tell it from one that stopped during the gap. With two windows in
   the background, the one that tells (`net/tellOnce.ts`) may have been opened after the agent stopped and never saw it, and then nobody tells;

@@ -964,10 +964,19 @@ fn refusal_note(path: &Path) -> Option<(String, u64, u64, String, u64)> {
 /// once; after a takeover (a record of epoch 2 or more) the record's addresses first, since the link's own is the old hub's. Every one
 /// is still checked against the pinned CA and the certificate's names, as the link's own is.
 pub fn dial_urls(link_url: &str, dir: Option<&Path>) -> Vec<String> {
+    dial_urls_with_record(link_url, dir).0
+}
+
+/// [`dial_urls`], together with the hash of the hub record read for it (t-18252), from the same read so the list and the hash match.
+pub(crate) fn dial_urls_with_record(
+    link_url: &str,
+    dir: Option<&Path>,
+) -> (Vec<String>, Option<String>) {
     if !link_url.starts_with("wss://") {
-        return vec![link_url.to_string()];
+        return (vec![link_url.to_string()], None);
     }
     let record = dir.and_then(|d| follows(d).ok().flatten());
+    let hash = record.as_ref().map(record_hash);
     let mut out = Vec::new();
     let takeover = record.as_ref().is_some_and(|r| r.epoch >= 2);
     if !takeover {
@@ -984,7 +993,7 @@ pub fn dial_urls(link_url: &str, dir: Option<&Path>) -> Vec<String> {
     if takeover && !out.iter().any(|u| u == link_url) {
         out.push(link_url.to_string());
     }
-    out
+    (out, hash)
 }
 
 #[cfg(test)]

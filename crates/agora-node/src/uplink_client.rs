@@ -1430,27 +1430,102 @@ pub async fn run_once(
         &AtomicBool::new(false),
         offers,
         None,
+        None,
         Pace::ONE_BY_ONE,
     )
     .await
 }
 
+/// t-18252: the last address the hub accepted this process on, tied to the signed hub record it came from (in memory only: never
+/// written to disk). Used only to put that address first on the next fast dial of the same record; never adds an address or skips a check.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct LastDial {
+    record: Option<String>,
+    url: String,
+}
+
+impl LastDial {
+    /// Moves the remembered address to index 0 when `pace` is not `ONE_BY_ONE` (a slow 25 s one-by-one round keeps the original
+    /// order), `record` matches, and the address is still in `urls`; all other addresses keep their order behind it. A changed record
+    /// or an address no longer in `urls` forgets the memory and leaves `urls` as given.
+    fn prefer(&mut self, pace: Pace, record: Option<&str>, urls: &mut [String]) {
+        if self.url.is_empty() {
+            return;
+        }
+        if self.record.as_deref() != record {
+            self.clear();
+            return;
+        }
+        if pace == Pace::ONE_BY_ONE {
+            return;
+        }
+        if let Some(pos) = urls.iter().position(|u| u == &self.url) {
+            urls[..=pos].rotate_right(1);
+        } else {
+            self.clear();
+        }
+    }
+
+    /// Updates memory after a dial run: remembers the address if the hub accepted this node; clears it if an address answered
+    /// (`connected` is `Some`) but did not accept us (so the next round tries the link's own address first instead of ending on the
+    /// remembered one again). If no address answered at all, keeps the memory for fast retries against a restarting hub.
+    fn finish(&mut self, accepted: bool, connected: Option<(String, Option<String>)>) {
+        match (accepted, connected) {
+            (true, Some((url, record))) => {
+                self.record = record;
+                self.url = url;
+            }
+            (false, Some(_)) => self.clear(),
+            _ => {}
+        }
+    }
+
+    fn clear(&mut self) {
+        self.record = None;
+        self.url.clear();
+    }
+}
+
+/// The `(url, record_hash)` of the address that answered the current dial, kept under one lock so both match.
+type ConnectedDial = std::sync::Mutex<Option<(String, Option<String>)>>;
+
 /// [`run_once`], and sets `accepted` once the hub has taken this connection (its `ResumeOk` arrived).
+#[allow(clippy::too_many_arguments)]
 async fn run_once_noting(
     link: &HubLink,
     sink: &Arc<EventSink>,
     stop: &AtomicBool,
     accepted: &AtomicBool,
     offers: PolicyOffers,
-    connected_url: Option<&std::sync::Mutex<Option<String>>>,
+    connected: Option<&ConnectedDial>,
+    last_dial: Option<&mut LastDial>,
     pace: Pace,
+) -> Result<(), LinkError> {
+    run_once_noting_with_together(
+        link, sink, stop, accepted, offers, connected, last_dial, pace, None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_once_noting_with_together(
+    link: &HubLink,
+    sink: &Arc<EventSink>,
+    stop: &AtomicBool,
+    accepted: &AtomicBool,
+    offers: PolicyOffers,
+    connected: Option<&ConnectedDial>,
+    last_dial: Option<&mut LastDial>,
+    pace: Pace,
+    together_override: Option<bool>,
 ) -> Result<(), LinkError> {
     // ADR-0086 step 2: the link's own address first, then the addresses of the hub record this node keeps; the first that answers
     // with the pinned CA's certificate for its name is used. A node without a record dials as before.
     if let Some(dir) = link.state_dir.as_deref().filter(|_| link.devices.is_some()) {
         crate::hub_record::follows(dir).map_err(|e| LinkError::RecordUnreadable(e.to_string()))?;
     }
-    let urls = crate::hub_record::dial_urls(&link.url, link.state_dir.as_deref());
+    let (mut urls, record_hash) =
+        crate::hub_record::dial_urls_with_record(&link.url, link.state_dir.as_deref());
     // ADR-0197 (agent-249's M1, agent-258): the job runner turns on only after its machine check, at most its probe's limit after the
     // node's start (a node with jobs off has said so before its first dial: no wait). A `turn_on` later than the wait is offered from
     // the next connection. Before dialling, and never with a hub waiting for this node's first message, wait for that answer, asleep on the
@@ -1471,11 +1546,19 @@ async fn run_once_noting(
     // are dialled together and the first to answer is used. One after the other, each refused address cost a `LOOPBACK_ATTEMPT` of
     // every redial on Windows. Another machine's addresses keep the order, each with a head start (`pace`).
     let pace = pace.over(urls.len());
+    if let Some(last) = last_dial {
+        last.prefer(pace, record_hash.as_deref(), &mut urls);
+    }
     // The names are looked up for this, which may hang away from home as a connection does: then they are not this machine's.
-    let together = urls.len() > 1
-        && tokio::time::timeout(pace.limit, all_on_this_machine(&urls))
-            .await
-            .unwrap_or(false);
+    let together = match together_override {
+        Some(t) => t,
+        None => {
+            urls.len() > 1
+                && tokio::time::timeout(pace.limit, all_on_this_machine(&urls))
+                    .await
+                    .unwrap_or(false)
+        }
+    };
     dial_round(
         &urls,
         (together, pace),
@@ -1484,8 +1567,8 @@ async fn run_once_noting(
         |url: String| async move { connect_hub(&url).await },
         async |url: &str, tcp: TcpStream| secure_in_time(link, url, tcp).await,
         async |url: &str, stream: Dialled| {
-            if let Some(mut pending) = connected_url.and_then(|url| url.lock().ok()) {
-                *pending = Some(url.to_string());
+            if let Some(mut pending) = connected.and_then(|c| c.lock().ok()) {
+                *pending = Some((url.to_string(), record_hash.clone()));
             }
             talk_at(link, sink, stop, accepted, offers, url, stream).await
         },
@@ -5181,6 +5264,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                 rt.block_on(async {
                     let mut redial = Redial::default();
                     let mut away = Away::default();
+                    let mut last_dial = LastDial::default();
                     // t-6238: the hub's refusals of one of this node's events in a row (`EventRefused`); a link the hub took and ended
                     // otherwise starts it over, a dial that failed does not.
                     let mut refusals = 0u32;
@@ -5329,15 +5413,16 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                         };
                         away.dialling();
                         // `up` is written as soon as the hub has taken the connection, not when it ends.
+                        let connected = std::sync::Mutex::new(None);
                         let r = {
-                            let connected_url = std::sync::Mutex::new(None);
                             let run = run_once_noting(
                                 &dialled,
                                 &sink,
                                 &stop,
                                 &accepted,
                                 dialled_offers,
-                                Some(&connected_url),
+                                Some(&connected),
+                                Some(&mut last_dial),
                                 redial.pace(std::time::Instant::now()),
                             );
                             let up = async {
@@ -5353,7 +5438,10 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                     }));
                                 }
                                 if let Some(dir) = dialled.state_dir.clone() {
-                                    let url = connected_url.lock().ok().and_then(|url| url.clone());
+                                    let url = connected
+                                        .lock()
+                                        .ok()
+                                        .and_then(|c| c.as_ref().map(|(u, _)| u.clone()));
                                     let ca = dialled.ca_pem.clone();
                                     let node = sink.node_id().to_string();
                                     notes.write(Some(NOTE_AGAIN), move || match &url {
@@ -5389,6 +5477,10 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                         };
                         // ADR-0200 layer 1 (D1): the run ended, whichever way.
                         sink.set_hub_link(crate::daemon::HubLinkState::Down);
+                        last_dial.finish(
+                            accepted.load(Ordering::Acquire),
+                            connected.lock().ok().and_then(|mut c| c.take()),
+                        );
                         if stop.load(Ordering::Acquire) {
                             break;
                         }
@@ -6551,6 +6643,329 @@ mod tests {
         assert_eq!(r.pace(at(300)), Pace::ONE_BY_ONE);
         r.next(true, at(400), 0);
         assert_eq!(r.pace(at(400)), Pace::SIDE_BY_SIDE);
+    }
+
+    /// t-18252: within the same hub record, the remembered address moves to index 0 and all others keep their order behind it.
+    #[test]
+    fn last_dial_moves_working_address_first_preserving_order() {
+        let mut last = LastDial::default();
+        let rec = Some("rec-1".to_string());
+        last.finish(true, Some(("wss://c:9".into(), rec.clone())));
+        let mut urls: Vec<String> = ["wss://a:9", "wss://b:9", "wss://c:9", "wss://d:9"]
+            .map(String::from)
+            .into();
+        last.prefer(Pace::SIDE_BY_SIDE, rec.as_deref(), &mut urls);
+        assert_eq!(
+            urls,
+            vec!["wss://c:9", "wss://a:9", "wss://b:9", "wss://d:9"]
+        );
+        // Already first: unchanged.
+        last.prefer(Pace::SIDE_BY_SIDE, rec.as_deref(), &mut urls);
+        assert_eq!(
+            urls,
+            vec!["wss://c:9", "wss://a:9", "wss://b:9", "wss://d:9"]
+        );
+    }
+
+    /// t-18252: a changed hub record or a URL no longer in the record forgets the remembered address and leaves the order as given.
+    #[test]
+    fn last_dial_forgets_on_changed_record_or_removed_address() {
+        let mut last = LastDial::default();
+        last.finish(true, Some(("wss://c:9".into(), Some("rec-1".into()))));
+        let mut urls: Vec<String> = ["wss://a:9", "wss://b:9", "wss://c:9"]
+            .map(String::from)
+            .into();
+        last.prefer(Pace::SIDE_BY_SIDE, Some("rec-2"), &mut urls);
+        assert_eq!(urls, vec!["wss://a:9", "wss://b:9", "wss://c:9"]);
+        assert_eq!(last, LastDial::default(), "changed record forgets it");
+
+        last.finish(true, Some(("wss://gone:9".into(), Some("rec-2".into()))));
+        let mut urls: Vec<String> = ["wss://a:9", "wss://b:9"].map(String::from).into();
+        last.prefer(Pace::SIDE_BY_SIDE, Some("rec-2"), &mut urls);
+        assert_eq!(urls, vec!["wss://a:9", "wss://b:9"]);
+        assert_eq!(last, LastDial::default(), "removed address forgets it");
+    }
+
+    /// t-18252 (agent-69 MUST 1): if a run ends with an address answered (`connected` is `Some`) but not accepted, the memory is
+    /// cleared so the next round tries the link's own address first instead of ending on the remembered one again. If no address
+    /// answered (`connected` is `None`), the memory stays for fast retries against a restarting hub.
+    #[test]
+    fn last_dial_clears_when_an_answered_run_is_not_accepted() {
+        let mut last = LastDial::default();
+        let rec = Some("rec-1".to_string());
+        last.finish(true, Some(("wss://second:9".into(), rec.clone())));
+        // No address answered (restarting hub): keep memory.
+        last.finish(false, None);
+        let mut urls: Vec<String> = ["wss://first:9", "wss://second:9"].map(String::from).into();
+        last.prefer(Pace::SIDE_BY_SIDE, rec.as_deref(), &mut urls);
+        assert_eq!(urls[0], "wss://second:9");
+
+        // An address answered and refused before ResumeOk: clear memory.
+        last.finish(false, Some(("wss://second:9".into(), rec.clone())));
+        assert_eq!(last, LastDial::default());
+        let mut urls: Vec<String> = ["wss://first:9", "wss://second:9"].map(String::from).into();
+        last.prefer(Pace::SIDE_BY_SIDE, rec.as_deref(), &mut urls);
+        assert_eq!(urls, vec!["wss://first:9", "wss://second:9"]);
+    }
+
+    /// t-18252 (agent-69 MUST 2): slow `ONE_BY_ONE` rounds keep the original order (no 25 s wait on a stale LAN address), while
+    /// preserving the memory for a later fast round if the record has not changed. A changed record still clears it.
+    #[test]
+    fn last_dial_is_not_preferred_in_one_by_one_rounds() {
+        let mut last = LastDial::default();
+        let rec = Some("rec-1".to_string());
+        last.finish(true, Some(("wss://second:9".into(), rec.clone())));
+
+        let mut urls: Vec<String> = ["wss://first:9", "wss://second:9"].map(String::from).into();
+        last.prefer(Pace::ONE_BY_ONE, rec.as_deref(), &mut urls);
+        assert_eq!(
+            urls,
+            vec!["wss://first:9", "wss://second:9"],
+            "ONE_BY_ONE keeps the original order"
+        );
+        assert_ne!(
+            last,
+            LastDial::default(),
+            "memory is kept for later fast rounds"
+        );
+        // Fast round still prefers it.
+        last.prefer(Pace::SIDE_BY_SIDE, rec.as_deref(), &mut urls);
+        assert_eq!(urls, vec!["wss://second:9", "wss://first:9"]);
+
+        // Changed record clears even in ONE_BY_ONE.
+        let mut urls: Vec<String> = ["wss://first:9", "wss://second:9"].map(String::from).into();
+        last.prefer(Pace::ONE_BY_ONE, Some("rec-2"), &mut urls);
+        assert_eq!(last, LastDial::default());
+        assert_eq!(urls, vec!["wss://first:9", "wss://second:9"]);
+    }
+
+    /// t-18252 (agent-305): when the remembered address hangs (not refused) on a new network, the working address second in line still
+    /// connects after one head start, as early as an unremembered dead address ahead of it today.
+    #[tokio::test]
+    async fn a_remembered_address_that_hangs_still_lets_the_second_connect_as_early_as_today() {
+        let mut last = LastDial::default();
+        let rec = Some("rec-1".to_string());
+        last.finish(true, Some(("wss://hang:9".into(), rec.clone())));
+        let mut urls: Vec<String> = ["wss://work:9", "wss://hang:9", "wss://other:9"]
+            .map(String::from)
+            .into();
+        last.prefer(Pace::SIDE_BY_SIDE, rec.as_deref(), &mut urls);
+        assert_eq!(urls[0], "wss://hang:9");
+        assert_eq!(urls[1], "wss://work:9");
+
+        let start = tokio::time::Instant::now();
+        let winner = Arc::new(std::sync::Mutex::new(None));
+        let winner_talk = Arc::clone(&winner);
+        let r = dial_round(
+            &urls,
+            (false, QUICK),
+            &AtomicBool::new(false),
+            async |_: &[String]| Err(LinkError::Closed),
+            |url: String| async move {
+                if url == "wss://hang:9" {
+                    std::future::pending::<()>().await;
+                }
+                Ok(url)
+            },
+            async |_: &str, tcp: String| Ok(tcp),
+            async move |url: &str, _: String| {
+                *winner_talk.lock().unwrap() = Some(url.to_string());
+                Ok(())
+            },
+        )
+        .await;
+        let elapsed = start.elapsed();
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(winner.lock().unwrap().as_deref(), Some("wss://work:9"));
+        // `QUICK` has `head_start = 50 ms` and `limit = 200 ms`: second connects well before `limit`.
+        assert!(
+            elapsed < QUICK.limit,
+            "working second address waited too long behind hanging remembered one: {elapsed:?}"
+        );
+    }
+
+    /// t-18252 (agent-69): end-to-end through `run_once_noting_with_together` with a real TLS hub and a kept `HubRecord`. The hub
+    /// accepts the node on the second address; on the next fast reconnect, the second address is dialled first and accepted before the
+    /// first address gets any connection.
+    #[tokio::test]
+    async fn a_reconnect_tries_the_second_record_address_first_before_the_first() {
+        use crate::hub_notify::tests::{leaf, test_ca};
+        use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+
+        let dir = std::env::temp_dir().join(format!("agora-last-dial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let ca = test_ca("hub");
+        let (server_cert, server_key) = leaf(&ca, true);
+        let (client_cert, client_key) = leaf(&ca, false);
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut roots = rustls::RootCertStore::empty();
+        roots
+            .add(
+                CertificateDer::pem_slice_iter(ca.pem.as_bytes())
+                    .next()
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap();
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(roots),
+            Arc::clone(&provider),
+        )
+        .build()
+        .unwrap();
+        let tls_cfg = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(
+                CertificateDer::pem_slice_iter(server_cert.as_bytes())
+                    .collect::<Result<_, _>>()
+                    .unwrap(),
+                PrivateKeyDer::from_pem_slice(server_key.as_bytes()).unwrap(),
+            )
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls_cfg));
+
+        let first = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_port = first.local_addr().unwrap().port();
+        let first_hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let first_hits_task = Arc::clone(&first_hits);
+        let first_task = tokio::spawn(async move {
+            while let Ok((tcp, _)) = first.accept().await {
+                first_hits_task.fetch_add(1, Ordering::SeqCst);
+                drop(tcp);
+            }
+        });
+
+        let second = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second_port = second.local_addr().unwrap().port();
+        let accepted = Arc::new(AtomicBool::new(false));
+        let accepted_srv = Arc::clone(&accepted);
+        let second_task = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (tcp, _) = second.accept().await.unwrap();
+                let tls = acceptor.accept(tcp).await.unwrap();
+                let mut c = ws::accept(tls).await.unwrap();
+                let hello = c.recv().await.unwrap().unwrap();
+                assert_eq!(hello.kind, kinds::HELLO);
+                let welcome = Welcome {
+                    chosen_generation: 1,
+                    ..Default::default()
+                };
+                c.send(&frame(
+                    STREAM_CONTROL,
+                    kinds::WELCOME,
+                    welcome.encode_to_vec(),
+                ))
+                .await
+                .unwrap();
+                let resume = c.recv().await.unwrap().unwrap();
+                assert_eq!(resume.kind, kinds::RESUME);
+                c.send(&frame(
+                    STREAM_CONTROL,
+                    kinds::RESUME_OK,
+                    ResumeOk { from_seq: 1 }.encode_to_vec(),
+                ))
+                .await
+                .unwrap();
+                // Wait until the client has observed ResumeOk before closing the socket.
+                while !accepted_srv.load(Ordering::Acquire) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                drop(c);
+            }
+        });
+
+        // Epoch 1 keeps the link's own address (`first`) ahead of the record's address (`second`).
+        let record = agora_protocol::v1::HubRecord {
+            group_id: "0123456789abcdef0123456789abcdef".into(),
+            epoch: 1,
+            serial: 1,
+            hub_name: "hub".into(),
+            addresses: vec![format!("localhost:{second_port}")],
+            ..Default::default()
+        };
+        agora_platform::write_private_durable(
+            &dir.join(crate::hub_record::FILE),
+            &record.encode_to_vec(),
+        )
+        .unwrap();
+
+        let link = HubLink {
+            shared: None,
+            mesh_out: None,
+            url: format!("wss://localhost:{first_port}"),
+            ca_pem: ca.pem.clone(),
+            cert_pem: client_cert,
+            key_pem: client_key,
+            commands: None,
+            grants: None,
+            mesh: None,
+            devices: None,
+            state_dir: Some(dir.clone()),
+            certs: None,
+            spawner: None,
+            holder_confined: None,
+        };
+        let sink = Arc::new(EventSink::open(&dir.join("events"), "n1").unwrap());
+        let mut last_dial = LastDial::default();
+
+        // Round 1: `first` is tried first and drops TCP, so `second` answers and accepts.
+        accepted.store(false, Ordering::Release);
+        let connected = std::sync::Mutex::new(None);
+        let r1 = run_once_noting_with_together(
+            &link,
+            &sink,
+            &AtomicBool::new(false),
+            &accepted,
+            PolicyOffers::default(),
+            Some(&connected),
+            Some(&mut last_dial),
+            Pace::SIDE_BY_SIDE,
+            Some(false),
+        )
+        .await;
+        assert!(
+            accepted.load(Ordering::Acquire),
+            "round 1 must be accepted (got {r1:?})"
+        );
+        assert!(
+            first_hits.load(Ordering::SeqCst) >= 1,
+            "round 1 must try the first address first"
+        );
+        last_dial.finish(true, connected.lock().unwrap().take());
+
+        // Round 2: `second` is now remembered, so it connects and is accepted before `first` gets any hit.
+        first_hits.store(0, Ordering::SeqCst);
+        accepted.store(false, Ordering::Release);
+        let connected = std::sync::Mutex::new(None);
+        let r2 = run_once_noting_with_together(
+            &link,
+            &sink,
+            &AtomicBool::new(false),
+            &accepted,
+            PolicyOffers::default(),
+            Some(&connected),
+            Some(&mut last_dial),
+            Pace::SIDE_BY_SIDE,
+            Some(false),
+        )
+        .await;
+        assert!(
+            accepted.load(Ordering::Acquire),
+            "round 2 must be accepted (got {r2:?})"
+        );
+        assert_eq!(
+            first_hits.load(Ordering::SeqCst),
+            0,
+            "round 2 must connect to the remembered second address before trying the first"
+        );
+
+        first_task.abort();
+        second_task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// t-12911: one address after the other, the round's error is the most telling one in either order; alike, the later.
