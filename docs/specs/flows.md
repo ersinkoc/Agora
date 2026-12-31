@@ -427,9 +427,9 @@ note.
   task, linked to it (`reviews`) and created by `flow`, written in one commit with the run that names it, then gives it as above. Its
   prompt says which task it reviews, that the work is done and not to be done again, and the reviewer's two answers: `task_complete`
   passes the work, whatever its summary says (no step reads an agent's words); `task_release` with a reason sends it back along the
-  `wait`'s `given_back` edge, by default to Blocked. The give that returns the work closes (archives) the refused review task in the
-  same commit, its reason kept on it, and the next report gets a review task of its own (t-15676). A shared board is the same: the
-  hub's answer to the claim names the reviewed task (`flow_reviews`), the refused review (`flow_review_task`) and its reason
+  `wait`'s `given_back` edge, by default to Blocked. The give that returns the work closes the refused review task in the
+  same commit. It appears under Done on a machine's own board and is archived on a shared board. Both keep its reason.
+  The next report gets a review task of its own (t-15676). On a shared board the hub's answer to the claim names the reviewed task (`flow_reviews`), the refused review (`flow_review_task`) and its reason
   (`flow_review_note`), and why the card itself was given back before (`flow_given_back`, t-15894); an older hub sends none, and the prompt then lacks only that. A refused claim closes no review. A review card a
   person or an agent made by hand is given with its own words only. An agent that held the task never takes it: the slot's other agents come first, and with only
   such agents bound the run pauses (refused), the review task left open. A restart gives the review task the run made, never a
@@ -478,7 +478,8 @@ each time up to 30 seconds. A machine that still does not have it after five min
 on) pauses the run (refused), and the leader is told that once (t-15829). The answer comes back on the
 check's own thread and the next step takes it, only for the check the run waits on, once: its outcome picks the `branch`'s way, and
 an edge with `tail = true` keeps the output tail for the next give's prompt. If the board write fails, the next pass tries the same
-answer again only if the run still waits for it, without running the check again. A check this machine refuses or that runs past its time
+answer again only if the run still waits for it, without running the check again. If the person has already accepted or returned
+the work, that decision takes precedence over a lost check, a missing checkout or a timeout. Otherwise a refusal or timeout
 (`flow.policy_off`, `flow.check_refused`, `flow.check_timeout`, `flow.budget_spent`) pauses the run (refused, t-6003 Q5) at the check's step, so
 enabling the same flow again sends the check again (t-6269); the code is in the node's log. Stop, another flow in its place, the expiry and a run paused or ended otherwise end the check still running, and its
 answer is dropped (ADR-0169 decision 7); the same flow enabled again sends the check again, with a new id (t-6451).
@@ -573,7 +574,9 @@ hold a pinned flow's check is judged by the owner's statement in force, at the c
 agent it names without a pin may hold it on any run), so fresh pins confirm an
 agent that was restarted (ADR-0185, t-15835). A Stop or the end date drops it, and so does the end of the agent's hold on the card: the agent
 gave it back, the owner took it back, or it was handed on (t-17708), unless the flow draws a check on the way of a card given back. Its result, taken once and only for that check, moves
-the run along the check's branch with the history entry `<check> · passed` or `failed`; a refusal pauses the run, refused, at the check's step, so the owner enabling the flow again sends it again; no answer
+the run along the check's branch with the history entry `<check> · passed` or `failed`; a decision already made by the person takes
+precedence over a lost check, a missing checkout or a timeout, as on a machine's own board. Otherwise a refusal pauses the run
+at the check's step, so the owner enabling the flow again sends it again. No answer
 by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost: it is never sent again
 by itself, and the owner enabling the flow again resumes it. An answer the hub's store does not take (a full disk) is kept in memory
 and taken again every second. A check no run waits on any more (a pause, a Stop, another flow in its

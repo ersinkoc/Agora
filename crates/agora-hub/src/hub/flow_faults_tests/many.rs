@@ -823,3 +823,81 @@ fn t18371_a_stale_board_cannot_give_again_in_a_free_lane() {
     assert_eq!(s.runs().state(), FlowState::Stopped);
     s.end();
 }
+
+/// A Return is stored before the developer is free. The first claim's reply never reaches the machine, so it types nothing.
+#[test]
+fn t18395_a_return_survives_an_unheard_claim() {
+    let steps = HELD.replace("next = \"take\"\n", "next = \"ask\"\n")
+        + "\n[[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n\
+         returned = { to = \"work\", note = \"Changes asked.\", max = 2 }\n";
+    for restart in [false, true] {
+        let tag = format!("unheard-return-{restart}");
+        let mut s = many_with(&tag, 2, &steps, &THREE[..1], &[], None, true);
+        let first = s.add("First", v::TaskStage::Todo);
+        s.enable().unwrap();
+        s.settle();
+        s.reports("n1/d1", &first);
+        s.settle();
+        let second = s.add("Second", v::TaskStage::Todo);
+        s.settle();
+        assert_eq!(s.hands()["n1/d1"], std::slice::from_ref(&second));
+        let decide = v::TaskReviewDecide {
+            project_id: "p".into(),
+            task_id: first.clone(),
+            report_revision: 1,
+            decision: v::TaskReviewDecision::Return as i32,
+            return_note: "Cover the empty input.".into(),
+        };
+        s.hub.task_review_decide("owner", &decide, s.now).unwrap();
+        assert!(s.pass().is_empty(), "{tag}: no free developer");
+        let run = |s: &Stand| s.runs().lane_named(Some(&first)).unwrap().run.unwrap();
+        assert_eq!(run(&s).last_note.as_deref(), Some("Changes asked."));
+        s.reports("n1/d1", &second);
+        let mut sent = s.pass();
+        assert_eq!(sent.len(), 1, "{tag}");
+        let lost = sent.remove(0);
+        assert_eq!(lost.give.task_id, first);
+        assert!(s.claims(&lost));
+        s.answer(&lost, GiveAnswer::of(None));
+        if restart {
+            super::again(&mut s, None);
+            s.now += 3_000;
+        }
+        assert!(s.pass().is_empty());
+        assert_eq!(s.status(&first), TaskStatus::Claimed);
+        assert!(done(&never_claimed(&s, &lost.node, &lost.give, 0)));
+        assert_eq!(s.status(&first), TaskStatus::Open);
+        let mut prompts = 0;
+        for _ in 0..15 {
+            for out in s.pass() {
+                let d = &out.give;
+                assert_eq!(d.task_id, first);
+                assert_ne!(d.dispatch_ref, lost.give.dispatch_ref);
+                let args = format!(r#"{{"task_id":"{first}"}}"#);
+                let a = s.call_with(&out.node, &d.agent_id, "task_claim", &args, &d.dispatch_ref);
+                assert!(done(&a), "{tag}: {:?}", a.verdict);
+                let crate::board::Verdict::Done { result, .. } = a.verdict else {
+                    unreachable!()
+                };
+                let body: serde_json::Value =
+                    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(body["flow_note"], "Changes asked.", "{tag}");
+                assert_eq!(body["returned_note"], decide.return_note, "{tag}");
+                s.answer(&out, GiveAnswer::Done);
+                prompts += 1;
+            }
+        }
+        assert_eq!(prompts, 1, "{tag}");
+        assert_eq!(run(&s).loop_count, 1);
+        let request = v::TaskRead {
+            project_id: "p".into(),
+            task_id: first.clone(),
+        };
+        let history = s.hub.task_read(&request, None, s.now).unwrap().history;
+        let decisions = history
+            .iter()
+            .filter(|e| e.text.contains("· review_returned ·"));
+        assert_eq!(decisions.count(), 1, "{tag}: {history:?}");
+        s.end();
+    }
+}
