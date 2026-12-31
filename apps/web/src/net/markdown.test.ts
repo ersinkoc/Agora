@@ -31,6 +31,11 @@ describe('agent markdown', () => {
     expect(t).toMatchObject({ kind: 'table', text: '| a | b |\n|---|---|\n| 1 | `2` |', head: [[{ text: 'a' }], [{ text: 'b' }]], rows: [[[{ text: '1' }], [{ kind: 'code', text: '2' }]]] });
     expect(blocks('| a | b |\n| 1 | 2 |')).toEqual([{ kind: 'table', text: '| a | b |\n| 1 | 2 |' }]);
   });
+  it('takes each column\'s side from the separator row, and nothing else of it (t-18414)', () => {
+    expect(blocks('| a | b | c | d |\n|---|:--|:-:|--:|\n| 1 | 2 | 3 | 4 |')[0]).toMatchObject({ align: [undefined, 'left', 'center', 'right'] });
+    expect(blocks('| a |\n|---|\n| 1 |')[0]).not.toHaveProperty('align');
+    expect(blocks('| a |\n|--:x|\n| 1 |')[0]).toEqual({ kind: 'table', text: '| a |\n|--:x|\n| 1 |' });
+  });
   it('draws web links as links and nothing else (no javascript:, data:, file: or credentials)', () => {
     expect(inlines('see [the docs](https://example.com/a?b=1) now')).toEqual([
       { kind: 'text', text: 'see ' }, { kind: 'link', text: 'the docs', href: 'https://example.com/a?b=1' }, { kind: 'text', text: ' now' },

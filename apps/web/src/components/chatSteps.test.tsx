@@ -66,6 +66,11 @@ describe('a group of tool calls (ADR-0138)', () => {
       ['step-kind-read', 'step-kind-read', 'step-kind-search', 'step-kind-edit', 'step-kind-failed', 'step-kind-plain'],
     );
     expect(h.querySelector('[data-failed-pill]')?.textContent).toBe('1 failed');
+    // t-18414: the count stands beside the words that are shortened, never inside them, and before the arrow.
+    const pill = h.querySelector('[data-failed-pill]') as HTMLElement;
+    expect(pill.closest('.truncate')).toBeNull();
+    expect((pill.parentElement as HTMLElement).classList.contains('flex-none')).toBe(true);
+    expect(pill.parentElement?.nextElementSibling?.tagName).toBe('svg');
     // Each step's own bar says the same as its work line's, and a failed call's is the red whatever its kind.
     expect(rows(h).map((r) => [...(r.querySelector('.step-bar')?.classList ?? [])].find((c) => c.startsWith('step-kind-'))))
       .toEqual(['step-kind-read', 'step-kind-search', 'step-kind-edit', 'step-kind-failed', 'step-kind-plain']);

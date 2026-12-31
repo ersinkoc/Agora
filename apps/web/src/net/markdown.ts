@@ -10,8 +10,10 @@ export type Block =
   | { kind: 'list'; ordered: boolean; start: number; items: Inline[][] }
   | { kind: 'quote'; inlines: Inline[] }
   | { kind: 'code'; lang: string; text: string }
-  /** `text` is the table as written (the fallback); `head` and `rows` are its cells when it has a header and a separator row. */
-  | { kind: 'table'; text: string; head?: Inline[][]; rows?: Inline[][][] };
+  /** `text` is the table as written (the fallback); `head` and `rows` are its cells when it has a header and a separator row. `align`: the
+   *  side its separator row names for each column, only one of three words, whatever else stands there; absent when it names none. */
+  | { kind: 'table'; text: string; head?: Inline[][]; rows?: Inline[][][]; align?: (Side | undefined)[] };
+export type Side = 'left' | 'center' | 'right';
 
 const BARE_LINK = /https?:\/\/[^\s<>()[\]"']+/y;
 const SPACE = /\s/;
@@ -144,13 +146,16 @@ function separator(row: string): boolean {
   return t.split('|').every((c) => SEPARATOR_CELL.test(c.trim()));
 }
 
+const side = (cell: string): Side | undefined => (cell.endsWith(':') ? (cell.startsWith(':') ? 'center' : 'right') : cell.startsWith(':') ? 'left' : undefined);
+
 const cells = (row: string): string[] => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
 
 // A table with a header and a separator row becomes cells; anything else stays as the text it was.
 function table(rows: string[]): Block {
   const text = rows.join('\n');
   if (rows.length >= 2 && separator(rows[1] as string)) {
-    return { kind: 'table', text, head: cells(rows[0] as string).map(inlines), rows: rows.slice(2).map((r) => cells(r).map(inlines)) };
+    const align = cells(rows[1] as string).map(side);
+    return { kind: 'table', text, head: cells(rows[0] as string).map(inlines), rows: rows.slice(2).map((r) => cells(r).map(inlines)), ...(align.some(Boolean) ? { align } : {}) };
   }
   return { kind: 'table', text };
 }

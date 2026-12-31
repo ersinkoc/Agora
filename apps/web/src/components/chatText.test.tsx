@@ -21,6 +21,23 @@ afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(
 const reply = (text: string) => act(() => root.render(<Item item={{ kind: 'reply', id: 'r7', text, atMs: 0 }} notice={() => null} />));
 
 describe('the text of a reply', () => {
+  it('sets a column to the side the agent asked for, and breaks no right-aligned cell (t-18414)', () => {
+    reply('| Basket | Paid | State |\n|---|---:|:-:|\n| one | 9,00 TL | ok |\n| two | 243,00 TL | ok |');
+    const cells = [...host.querySelectorAll('tr')].map((row) => [...row.children] as HTMLElement[]);
+    const has = (word: string) => cells.map((row) => row.map((cell) => cell.classList.contains(word)));
+    expect(has('text-right')).toEqual([[false, true, false], [false, true, false], [false, true, false]]);
+    expect(has('text-center').map((row) => row[2])).toEqual([true, true, true]);
+    expect(has('text-start').map((row) => row[0])).toEqual([true, true, true]);
+    expect(has('whitespace-nowrap')).toEqual([[false, false, false], [false, true, false], [false, true, false]]);
+    expect(host.querySelector('table')?.classList.contains('tabular-nums')).toBe(true);
+  });
+  it('wraps a right-aligned cell that holds more than a few words, however they are marked (t-18414)', () => {
+    const whole = (cell: string) => { reply(`| A | B |\n|---|--:|\n| x | ${cell} |`); return host.querySelector('td + td')?.classList.contains('whitespace-nowrap'); };
+    expect(whole('123456789 123456789 1234')).toBe(true);
+    expect(whole('123456789 123456789 12345')).toBe(false);
+    expect(whole('**123456789** `123456789 1`')).toBe(true);
+    expect(whole('The agent wrote **a whole sentence** into this column, as agents do.')).toBe(false);
+  });
   it('wraps code only when asked, and copies it either way', () => {
     reply('```ts\nconst a = 1;\n```');
     const pre = () => host.querySelector('[data-code-block] pre') as HTMLElement;

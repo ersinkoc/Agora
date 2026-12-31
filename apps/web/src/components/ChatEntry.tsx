@@ -6,8 +6,8 @@ import { getLanguage, t } from '../i18n';
 import { useLanguage } from '../useLanguage';
 import type { CallStatus, ChatLine } from '../net/chat';
 import { SentImages } from './ChatImages';
-import { parseHunks } from '../net/diff';
-import { blocks, inlines, type Block, type Inline } from '../net/markdown';
+import { hunkName, parseHunks } from '../net/diff';
+import { blocks, inlines, type Block, type Inline, type Side } from '../net/markdown';
 import { titleSays, toolView, type ToolAction } from '../net/tool';
 import { actionOf, changedFiles, stepsSummary, type GroupFlag, type TranscriptItem, type WorkThought } from '../net/transcript';
 import { changesInSight, callMs, currentStep, foldReads, outputTail, pathParts, planBars, planProgress, planSteps, stepColour, type StepColour, type StepRow, type StepStatus } from '../net/chatView';
@@ -103,6 +103,12 @@ function CodeBlock({ lang, text }: { lang: string; text: string }) {
   );
 }
 
+// A column's side as the agent wrote it: right is right in every language, so the numbers' last digits stand under one another.
+const SIDE: Record<Side | 'none', string> = { none: 'text-start', left: 'text-left', center: 'text-center', right: 'text-right' };
+// A right-aligned cell of a few words ("27,00 TL") is never broken in two; a sentence in such a column wraps as anywhere.
+const SHORT_CELL = 24;
+const isShort = (cell: readonly Inline[]): boolean => cell.reduce((n, part) => n + part.text.length, 0) <= SHORT_CELL;
+
 function BlockView({ block }: { block: Block }) {
   switch (block.kind) {
     case 'heading': return <p className="m-0 mt-1 text-[0.9375rem] font-semibold text-ink"><Inlines parts={block.inlines} /></p>;
@@ -115,9 +121,9 @@ function BlockView({ block }: { block: Block }) {
     case 'table': return block.head && block.rows ? (
       // A link in its last row reaches past it to a finger on a touch screen (#1073): that must not make the table scroll up and down.
       <ScrollBox label={t('chat-table')} className="overflow-x-auto pointer-coarse:overflow-y-hidden">
-        <table className="w-full border-collapse text-start text-[0.8125rem]">
-          <thead><tr>{block.head.map((c, i) => <th key={i} className="border-b border-line py-1.5 pe-3.5 text-start align-bottom text-xs font-semibold text-muted last:pe-0"><Inlines parts={c} /></th>)}</tr></thead>
-          <tbody>{block.rows.map((r, i) => <tr key={i} className="border-t border-line first:border-t-0">{r.map((c, j) => <td key={j} className="py-2 pe-3.5 align-top last:pe-0"><Inlines parts={c} /></td>)}</tr>)}</tbody>
+        <table className="w-full border-collapse text-start text-[0.8125rem] tabular-nums">
+          <thead><tr>{block.head.map((c, i) => <th key={i} className={`border-b border-line py-1.5 pe-3.5 align-bottom text-xs font-semibold text-muted last:pe-0 ${SIDE[block.align?.[i] ?? 'none']}`}><Inlines parts={c} /></th>)}</tr></thead>
+          <tbody>{block.rows.map((r, i) => <tr key={i} className="border-t border-line first:border-t-0">{r.map((c, j) => <td key={j} className={`py-2 pe-3.5 align-top last:pe-0 ${SIDE[block.align?.[j] ?? 'none']} ${block.align?.[j] === 'right' && isShort(c) ? 'whitespace-nowrap' : ''}`}><Inlines parts={c} /></td>)}</tr>)}</tbody>
         </table>
       </ScrollBox>
     ) : <ScrollBox label={t('chat-table')} className="overflow-x-auto"><pre dir="ltr" className="m-0 w-max min-w-full font-mono text-xs leading-5">{visible(block.text)}</pre></ScrollBox>;
@@ -254,15 +260,26 @@ function inlineTitle(title: string): Inline[] {
 const CHEVRON = 'size-3 flex-none text-muted transition-transform motion-reduce:transition-none rtl:rotate-180 group-open:rotate-90!';
 
 // The lines of a change: a hunk bar, then each line with its number; added and deleted lines say so by glyph and bar as well as colour.
+// Where a change goes on elsewhere in its file (t-18414): the lines beside it carry their numbers, so the header's own are not said again.
+// Before the first part stands nothing, between two a thin gap, with the function's name if the header has one. A header that cannot be read
+// leaves its lines without numbers, so it is shown as it is.
+function HunkGap({ header }: { header: string }) {
+  const words = hunkName(header) ?? header;
+  return words
+    ? <div className="truncate bg-surface-2 ps-[3.75rem] pe-3.5 text-[0.75rem] text-muted" data-hunk>{visible(words)}</div>
+    : <div role="separator" className="h-1.5 bg-surface-2" data-hunk />;
+}
+
 const DIFF_CAP = 200;
-function DiffLines({ lines: all, fallback }: { lines: ReturnType<typeof parseHunks>['lines']; fallback: string }) {
+function DiffLines({ lines: given, fallback }: { lines: ReturnType<typeof parseHunks>['lines']; fallback: string }) {
+  const all = given[0]?.kind === 'hunk' && hunkName(given[0].text) !== undefined ? given.slice(1) : given;
   const [full, setFull] = useState(false);
   const lines = full ? all : all.slice(0, DIFF_CAP);
   if (all.length === 0) return <pre dir="ltr" className="m-0 max-h-60 overflow-auto bg-surface-0 p-2 font-mono text-xs">{visible(fallback)}</pre>;
   return (
     <pre dir="ltr" className="m-0 max-h-80 overflow-auto bg-surface-0 font-mono text-xs leading-5">
       {lines.map((l, i) => l.kind === 'hunk'
-        ? <div key={i} className="bg-surface-2 px-3.5 py-1 text-muted">{visible(l.text)}</div>
+        ? <HunkGap key={i} header={l.text} />
         : (
           <div key={i} className={`grid grid-cols-[3rem_minmax(0,1fr)] ${l.kind === 'add' ? 'bg-finished/10 diff-bar-add' : l.kind === 'del' ? 'bg-removed/10 diff-bar-del' : ''}`}>
             <span aria-hidden className="pe-2.5 text-end text-muted select-none">{l.kind === 'del' ? l.oldNo : l.newNo}</span>
@@ -586,10 +603,13 @@ export const ToolSteps = memo(function ToolSteps({ lines, thoughts = NO_THOUGHTS
   return (
     <details open={start || flagged || opens ? true : undefined} className="@container/steps group/steps max-w-3xl" data-steps={sum.total} data-flag={flag}>
       <summary className="relative -mx-2 grid min-w-0 cursor-pointer list-none content-center gap-0.5 rounded-m px-2 py-0.5 text-[0.8125rem] text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink group-open/steps:bg-surface-2 motion-reduce:transition-none pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
-        <span className={`min-h-6 min-w-0 items-center gap-2.5 ${text ? 'flex' : 'hidden group-open/steps:flex'}`}>
-          <span aria-hidden className="flex flex-none gap-0.5" data-strip>{bars.slice(-BARS).map((c, i) => <span key={i} className={`step-bar ${COLOUR[c]}`} />)}</span>
+        <span className={`min-h-6 min-w-0 items-center gap-2.5 @max-[14rem]/steps:flex-wrap @max-[14rem]/steps:gap-y-0 ${text ? 'flex' : 'hidden group-open/steps:flex'}`}>
+          <span aria-hidden className="flex min-w-0 shrink gap-0.5 overflow-hidden @max-[14rem]/steps:max-w-[20%]" data-strip>{bars.slice(-BARS).map((c, i) => <span key={i} className={`step-bar ${COLOUR[c]}`} />)}</span>
           {showRing && <Ring />}
-          <span className="min-w-0 truncate"><span data-kinds>{text || (now && t(`activity-${now.action}-none`))}</span>{failed > 0 && <>, <b className="font-semibold text-danger" data-failed-pill>{t('chat-steps-failed-pill', { count: failed })}</b></>}</span>
+          <span className="min-w-0 shrink-[999] truncate @max-[14rem]/steps:grow @max-[14rem]/steps:basis-[60%]"><span data-kinds>{text || (now && t(`activity-${now.action}-none`))}</span></span>
+          {/* Never cut away with the words before it (t-18414): where room runs out those go first, then the bars; in a very
+              narrow place, or with very large text, it has the next line. */}
+          {failed > 0 && <span className="-ms-2.5 flex-none @max-[14rem]/steps:ms-0"><span className="@max-[14rem]/steps:sr-only">, </span><b className="font-semibold text-danger" data-failed-pill>{t('chat-steps-failed-pill', { count: failed })}</b></span>}
           {inside > 0 && <span className="flex-none text-xs group-open/steps:hidden @max-[22rem]/steps:sr-only" data-changes-inside>{t('chat-steps-changes-inside', { count: inside })}</span>}
           {flag && (flag !== 'call-failed' || failed === 0) && <span className={`flex flex-none items-center gap-1 text-xs font-medium ${flag === 'needs-you' ? 'text-needs-you' : 'text-danger'}`}><Icon name="warn" className="size-3" /><span className="@max-[22rem]/steps:sr-only">{flag === 'call-failed' ? t('chat-steps-call-failed', { count: 1 }) : t(flag === 'failed' ? 'chat-steps-failed' : 'chat-steps-needs-you')}</span></span>}
           <Icon name="chevron" className="size-3 flex-none transition-transform motion-reduce:transition-none rtl:rotate-180 group-open/steps:rotate-90!" />

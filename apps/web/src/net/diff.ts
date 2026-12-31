@@ -220,6 +220,9 @@ function gitHeaderPath(rest: string): string {
 // Git separates patch records with LF; a hunk heading can contain other line separators.
 const HUNK = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?([^\n]*)$/;
 
+/** What stands behind a hunk header's numbers (the function it is in, often nothing); undefined for a header that cannot be read. */
+export const hunkName = (header: string): string | undefined => HUNK.exec(header)?.[5]?.trim();
+
 // One file's change as a conversation shows it: the hunks of a diff with or without git's `diff --git` line (a chat agent's diff
 // starts at `---`), counted. Headers are skipped; lines before the first `@@` are not part of the change.
 export function parseHunks(text: string): Pick<DiffFile, 'added' | 'removed' | 'lines'> {

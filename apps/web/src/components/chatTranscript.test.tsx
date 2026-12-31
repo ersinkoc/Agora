@@ -104,15 +104,28 @@ describe('the conversation as drawn', () => {
     const big = `@@ -1,500 +1,500 @@\n${Array.from({ length: 500 }, (_, i) => `+line ${i}`).join('\n')}\n`;
     const html = renderToStaticMarkup(<ToolSteps open lines={[line(1, '{"tool":"Edit","arguments":{"file_path":"a.rs","old_string":"a"}}', { kind: 'tool' })]} diffs={new Map([[1, line(2, big, { kind: 'diff', path: 'a.rs' })]])} />);
     expect(html.match(/grid-cols-\[3rem_minmax/g)?.length).toBeLessThanOrEqual(200);
-    expect(html).toContain('Show all 501 lines');
+    expect(html).toContain('Show all 500 lines');
   });
-  it('shows an edit with its diff inside the row, with line numbers and a hunk header', () => {
+  it('shows an edit with its diff inside the row, with line numbers and no line of hunk numbers', () => {
     const html = renderToStaticMarkup(<ToolSteps open lines={[line(1, '{"tool":"Edit","arguments":{"file_path":"src/a.rs","old_string":"a","new_string":"b"}}', { kind: 'tool' })]}
       diffs={new Map([[1, line(2, '@@ -39,2 +39,2 @@ fn f\n keep\n-old\n+new\n', { kind: 'diff', path: 'src/a.rs' })]])} />);
     expect(html).toContain('data-diff-path="src/a.rs"');
-    expect(html).toContain('@@ -39,2 +39,2 @@ fn f');
+    expect(html).not.toContain('@@');
+    expect(html).not.toContain('data-hunk');
     expect(html).toContain('>39<');
     expect(html).toContain('>40<');
+  });
+  it('marks where a change goes on elsewhere in the file by a gap, named by the function when the header says one (t-18414)', () => {
+    const diff = '@@ -1,1 +1,1 @@ fn first\n-a\n+b\n@@ -40,1 +40,1 @@ fn total\n-c\n+d\n@@ -90,1 +90,1 @@\n-e\n+f\n';
+    const at = document.createElement('div');
+    at.innerHTML = draw([line(1, diff, { kind: 'diff', path: 'src/a.rs' })]);
+    const pre = at.querySelector('pre') as HTMLElement;
+    expect(pre.textContent).not.toMatch(/@@|fn first/);
+    expect([...pre.children].map((row) => (row.hasAttribute('data-hunk') ? `gap ${row.textContent}` : row.textContent)))
+      .toEqual(['1− a', '1+ b', 'gap fn total', '40− c', '40+ d', 'gap ', '90− e', '90+ f']);
+    // A header nobody can read leaves its lines without numbers: it is shown as it came.
+    at.innerHTML = draw([line(1, '@@ odd @@\n-a\n+b\n', { kind: 'diff', path: 'src/a.rs' })]);
+    expect(at.querySelector('[data-hunk]')?.textContent).toBe('@@ odd @@');
   });
   it('draws a thinking block folded, with its time only when known, and the text as text', () => {
     const html = renderToStaticMarkup(<Thought text="<b>x</b>" seconds={9} />);
@@ -218,7 +231,7 @@ describe('the conversation as drawn', () => {
     expect(html).not.toContain('\u202e');
   });
   it('verifies diff content across isolate, private-use and control characters', () => {
-    const html = draw([line(1, '@@ -1 +1 @@ işi\u2066\n-ça\ue000\n+模型\u0001\n', { kind: 'diff', path: 'src/a.rs' })]);
+    const html = draw([line(1, '@@ -1 +1 @@\n-x\n+y\n@@ -9 +9 @@ işi\u2066\n-ça\ue000\n+模型\u0001\n', { kind: 'diff', path: 'src/a.rs' })]);
     for (const shown of ['işi\\u{2066}', 'ça\\u{e000}', '模型\\u{1}']) expect(html).toContain(shown);
     expect([...html].filter((c) => ['\u2066', '\ue000', '\u0001'].includes(c))).toEqual([]);
   });
