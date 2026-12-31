@@ -208,7 +208,7 @@ impl Hub {
             // Operational log, not UI text.
             crate::log_line!("board: {project}: held behind the log: {behind:?}");
         }
-        self.boards.hold_behind(project, &behind);
+        self.boards.hold_behind(&g.view, project, &behind);
         self.boards.adopt_given_back(&g.view, project, |task| {
             g.task_history.agents_of(project, task)
         });
@@ -302,7 +302,7 @@ impl Hub {
                 return Err(unavailable());
             }
             // The folded board alone, read again: judged again too, and its cards the log knows more of held again.
-            self.boards.hold_behind(project, &behind);
+            self.boards.hold_behind(&g.view, project, &behind);
             self.boards.adopt_given_back(&g.view, project, |task| {
                 g.task_history.agents_of(project, task)
             });

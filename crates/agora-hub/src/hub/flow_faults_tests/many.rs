@@ -1126,6 +1126,82 @@ fn t18379_open_then_claimed() {
     s.end();
 }
 
+/// A board copied while X had claimed a card, `after` done to that card before the hub was taken over from the copy; then three cards and
+/// the flow started again, with `at_once`: whom the board showed on the card after the load, and whom the flow gave one.
+fn given_after(
+    tag: &str,
+    at_once: u8,
+    review_on: bool,
+    after: fn(&Stand, &str),
+) -> (Option<String>, Vec<String>) {
+    let tag = format!("t18548-{tag}-{at_once}");
+    let mut s = many_with(&tag, at_once, HELD, THREE, &[], None, review_on);
+    let own = s.add("Own", v::TaskStage::Unspecified);
+    claim(&s, X, &own);
+    let rows = board_rows(&s);
+    after(&s, &own);
+    again_loaded(&mut s, Some(rows));
+    s.now += 3_000;
+    assert_eq!(held(&s), vec![own.clone()], "{tag}");
+    let shown = holder(&s, &own);
+    for n in 0..3 {
+        s.add(&format!("Card {n}"), v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    let hands = s.hands().into_keys().collect();
+    s.end();
+    (shown, hands)
+}
+
+/// t-18548: of a card held behind the log's word counts, not the copy's. X, whom the board still shows on a card the log says they reported,
+/// has free hands. A card the log says another took since is shown on nobody (the load keeps a claim only with the log's word): X is free, Y
+/// is not.
+#[test]
+fn t18548_a_claim_only_the_copy_knows_is_no_work_in_hand() {
+    for (at_once, reported, handed) in [(1, vec![X], vec![X]), (3, vec![X, Z, Y], vec![X, Z])] {
+        let (shown, gave) = given_after("reported", at_once, true, |s, own| s.reports(X, own));
+        assert_eq!(shown.as_deref(), Some(X), "the copy's word on the board");
+        assert_eq!(gave, reported, "reported, {at_once}");
+        let (shown, gave) = given_after("handed", at_once, false, |s, own| {
+            release(s, X, own);
+            claim(s, Y, own);
+        });
+        assert_eq!(shown, None);
+        assert_eq!(gave, handed, "another has it, {at_once}");
+    }
+}
+
+/// t-18548: the holder of a card held behind has work in hand: a flow with several cards takes none for it, one with a single card goes to
+/// another agent first, until a person decided the held card.
+#[test]
+fn t18548_a_claim_only_the_log_knows_is_work_in_hand() {
+    for at_once in [1, 3] {
+        let tag = format!("t18548-{at_once}");
+        let mut s = many(&tag, at_once, HELD, THREE, &[], None);
+        let own = s.add("Own", v::TaskStage::Unspecified);
+        let rows = board_rows(&s);
+        claim(&s, X, &own);
+        again_loaded(&mut s, Some(rows));
+        s.now += 3_000;
+        assert_eq!(held(&s), vec![own.clone()], "{tag}");
+        for n in 0..3 {
+            s.add(&format!("Card {n}"), v::TaskStage::Todo);
+        }
+        s.enable().unwrap();
+        s.settle();
+        let hands = s.hands();
+        assert!(!hands.contains_key(X), "{tag}: a second card: {hands:?}");
+        assert_eq!(hands.len(), usize::from(at_once).min(2), "{tag}: {hands:?}");
+        assert_eq!(s.runs().cards(), hands.len(), "{tag}: none waits for it");
+        take_back(&s, &own, claim_of(&s, &own)).unwrap();
+        s.settle();
+        let free_again = s.hands().contains_key(X);
+        assert_eq!(free_again, at_once == 3, "{tag}: {:?}", s.hands());
+        s.end();
+    }
+}
+
 /// The same, with a Mark done at the first press, and an edit of its text refused while it is held.
 #[test]
 fn t18379_open_then_claimed_marked_done() {

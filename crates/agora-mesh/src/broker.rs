@@ -995,8 +995,9 @@ pub struct Mesh {
     tasks: BTreeMap<TaskId, TaskRec>,
     /// t-18379: cards whose claim or report the hub's log knows and this board does not (a board taken over from an older copy). Nobody
     /// claims one and no flow takes one, and no change of one is published, until a person decides it ([`Self::adopt`]). Held
-    /// in memory only: the hub finds them again at each load, by comparing the board with its log.
-    behind: BTreeSet<TaskId>,
+    /// in memory only: the hub finds them again at each load, by comparing the board with its log. Each with who the log says holds it
+    /// by a claim, if someone does.
+    behind: BTreeMap<TaskId, Option<AgentId>>,
     task_revision: u64,
     retained_claims: BTreeMap<TaskId, AgentId>,
     /// ADR-0124 Amendment B: agents whose leases are kept while they are off the board, each with the run (the hub's `run_since`)
@@ -1075,7 +1076,7 @@ impl Mesh {
             created: BTreeMap::new(),
             asks: BTreeMap::new(),
             tasks: BTreeMap::new(),
-            behind: BTreeSet::new(),
+            behind: BTreeMap::new(),
             task_revision: 0,
             retained_claims: BTreeMap::new(),
             retained_lease_runs: BTreeMap::new(),
@@ -1524,7 +1525,7 @@ impl Mesh {
         // t-18379: nothing of a card held behind is said from this board, whenever it was queued.
         if !self.behind.is_empty() {
             let behind = &self.behind;
-            events.retain(|event| !behind.iter().any(|id| event_names(event, id.as_str())));
+            events.retain(|event| !behind.keys().any(|id| event_names(event, id.as_str())));
         }
         events
     }
@@ -3876,7 +3877,7 @@ impl Mesh {
     fn task_changed(&mut self, id: &TaskId) {
         self.task_revision = self.task_revision.wrapping_add(1);
         // t-18379: a card held behind is not stated from this board: the log's word on it stands until it is laid in.
-        if self.behind.contains(id) {
+        if self.behind.contains_key(id) {
             return;
         }
         if let Some(t) = self.tasks.get_mut(id) {
@@ -4203,8 +4204,8 @@ impl Mesh {
         candidate.behind = self
             .behind
             .iter()
-            .filter(|id| candidate.tasks.contains_key(*id))
-            .cloned()
+            .filter(|(id, _)| candidate.tasks.contains_key(*id))
+            .map(|(id, holder)| (id.clone(), holder.clone()))
             .collect();
         candidate
     }
@@ -4600,11 +4601,11 @@ impl Mesh {
         // t-18379: the log says someone holds or reported it; the board may show it open. A review of work held behind waits too: who
         // may review it is not known until a person decides the work.
         if !matches!(rec.task.state(), TaskState::Open)
-            || self.behind.contains(&tid)
+            || self.behind.contains_key(&tid)
             || rec
                 .reviews
                 .as_ref()
-                .is_some_and(|work| self.behind.contains(work))
+                .is_some_and(|work| self.behind.contains_key(work))
         {
             return Err(MeshError::TaskNotOpen(id.to_owned()));
         }
@@ -4612,22 +4613,38 @@ impl Mesh {
         Ok(tid)
     }
 
-    /// t-18379: the cards of this board that the hub's log knows more of (a board taken over from an older copy), replacing any held.
-    pub fn hold_behind(&mut self, ids: impl IntoIterator<Item = TaskId>) {
-        self.behind = ids
+    /// t-18379: the cards of this board that the hub's log knows more of (a board taken over from an older copy), replacing any held, each
+    /// with who holds it by the log ([`Self::has_work`]).
+    pub fn hold_behind(&mut self, cards: impl IntoIterator<Item = (TaskId, Option<AgentId>)>) {
+        self.behind = cards
             .into_iter()
-            .filter(|id| self.tasks.contains_key(id))
+            .filter(|(id, _)| self.tasks.contains_key(id))
             .collect();
     }
 
     /// Whether the hub's log knows more of card `id` than this board ([`Self::hold_behind`]).
     pub fn is_behind(&self, id: &str) -> bool {
-        self.behind.contains(&TaskId::new(id))
+        self.behind.contains_key(&TaskId::new(id))
     }
 
     /// The cards held behind, in id order.
     pub fn behind(&self) -> impl Iterator<Item = &TaskId> {
-        self.behind.iter()
+        self.behind.keys()
+    }
+
+    /// Who the log says holds card `id` by a claim, while it is held behind.
+    pub(crate) fn holder_behind(&self, id: &str) -> Option<&AgentId> {
+        self.behind.get(&TaskId::new(id))?.as_ref()
+    }
+
+    /// t-18548: whether `agent` has a card in its hands. Of a card held behind only the log's word counts, whoever this board still shows
+    /// on it, until a person decided it.
+    pub fn has_work(&self, agent: &AgentId) -> bool {
+        self.behind.values().any(|h| h.as_ref() == Some(agent))
+            || self.tasks.iter().any(|(id, row)| {
+                matches!(row.task.state(), TaskState::Claimed(a) if a == agent)
+                    && !self.behind.contains_key(id)
+            })
     }
 
     /// t-18379: card `id`, held behind, takes the log's word: its holder, state, review and archive mark become exactly `logged`, as a
@@ -4636,7 +4653,7 @@ impl Mesh {
     /// revision this board does not have comes with an empty summary and no refs: the log keeps no words of it. Whether it was held.
     pub fn adopt(&mut self, id: &str, logged: &Logged) -> bool {
         let tid = TaskId::new(id);
-        if !self.behind.contains(&tid) {
+        if !self.behind.contains_key(&tid) {
             return false;
         }
         let Some(mut entry) = self.tasks.get(&tid).map(|rec| self.entry(&tid, rec)) else {

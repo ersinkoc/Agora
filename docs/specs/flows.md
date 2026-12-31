@@ -612,7 +612,9 @@ covered: a claim of the last moment before the hub was lost (about 50 ms), which
 ended runs are given back, beside the hub's own row of it in the log. A card whose holder, done mark, review (its revision and state) or
 archive mark differs (claimed, reported, decided, archived or released after the copy) is held behind, in memory only, so it is found
 again at every load until a person decides it; a store of the board does not hide it. One the log shows given back (open, held by
-nobody, not archived, with no report on it) takes the log's word at once. Nobody claims a card held behind, no flow takes it and no pickup rule gives it. Every agent's call
+nobody, not archived, with no report on it) takes the log's word at once. Nobody claims a card held behind, no flow takes it and no pickup rule gives it. Until
+then whom the log shows holding one by a claim has work in hand for every flow, and whom only the old copy shows on it has not (t-18548).
+The room an archive needs is never made by removing one. Every agent's call
 naming it is refused, its holder's too (until a person acts it cannot report it), with `task.not_open` (a claim) or `task.not_owner`
 (any other call) and `reason` `behind`, a `task_checkpoint` too.
 Nothing of the card is said from the board, whenever the change was made (a claim the load gave back as its run ended, too), so the log's

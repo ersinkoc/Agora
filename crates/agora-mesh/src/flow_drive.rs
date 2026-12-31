@@ -864,7 +864,13 @@ impl Hands {
     ) -> Self {
         let (given, asked): (BTreeSet<String>, Vec<String>) = on_the_way.into_iter().unzip();
         let held = all.into_iter().flat_map(|runs| runs.held());
-        let holders = held.filter_map(|id| holder_of(mesh, project, id));
+        let holders = held.filter_map(|id| {
+            if mesh.is_behind(id) {
+                mesh.holder_behind(id).cloned()
+            } else {
+                holder_of(mesh, project, id)
+            }
+        });
         let waits = runs.rows().into_iter().filter_map(|rt| {
             // One whose give is out has found its hand.
             let task = rt.task.filter(|task| !given.contains(task))?;
@@ -894,7 +900,7 @@ impl Hands {
         let is_free = |id: &AgentId| {
             self.free.contains(id.as_str())
                 && !self.carry.contains(id.as_str())
-                && mesh.claimed_task(id).is_none()
+                && !mesh.has_work(id)
         };
         let waits: Vec<Vec<AgentId>> = self
             .waits
@@ -1942,10 +1948,7 @@ fn decide_step(
                     let author = s.hands.and_then(|_| author_of(mesh, project, &task));
                     candidates.sort_by_key(|i| {
                         let id = s.reach.board_id(i);
-                        (
-                            mesh.claimed_task(&id).is_some(),
-                            author.as_ref() != Some(&id),
-                        )
+                        (mesh.has_work(&id), author.as_ref() != Some(&id))
                     });
                     // Recorded with the claim that makes the give (the hub's and a machine's own board's history, t-6661).
                     if reopen {
@@ -2005,7 +2008,7 @@ fn decide_step(
                         (
                             mesh.check_task_claim(&id, &review).is_err(),
                             rt.given_agent.as_deref() == Some(id.as_str()),
-                            mesh.claimed_task(&id).is_some(),
+                            mesh.has_work(&id),
                         )
                     });
                     taken.push(acted(StepWord::Given, &run));

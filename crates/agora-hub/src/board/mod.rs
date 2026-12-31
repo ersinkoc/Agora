@@ -2598,11 +2598,14 @@ impl Boards {
         mesh.take_events()
     }
 
-    /// t-18379: holds `ids` of `project`'s board behind (the log knows more of them than the board), replacing any held.
-    pub(crate) fn hold_behind(&self, project: &str, ids: &BTreeSet<String>) {
+    /// t-18379: holds `ids` of `project`'s board behind (the log, as `view` shows it, knows more of them than the board), replacing any held.
+    pub(crate) fn hold_behind(&self, view: &View, project: &str, ids: &BTreeSet<String>) {
         let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(mesh) = boards.get_mut(project) {
-            mesh.hold_behind(ids.iter().map(|id| TaskId::new(id.as_str())));
+            mesh.hold_behind(ids.iter().map(|id| {
+                let holder = logged_holder(view, project, id).map(AgentId::new);
+                (TaskId::new(id.as_str()), holder)
+            }));
         }
     }
 

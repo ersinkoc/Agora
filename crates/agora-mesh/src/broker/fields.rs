@@ -336,10 +336,14 @@ impl Mesh {
                     .chain(row.reviews.iter())
             })
             .collect();
+        // A card held behind stays until a person decides it (t-18548): the log may say that someone works on it.
         let mut eligible: Vec<_> = rows
             .into_iter()
             .filter(|(id, row)| {
-                row.is_archived() && !protected.contains(id) && !protect.contains(id)
+                row.is_archived()
+                    && !protected.contains(id)
+                    && !protect.contains(id)
+                    && !self.behind.contains_key(*id)
             })
             .map(|(id, _)| id.clone())
             .collect();
@@ -941,7 +945,9 @@ impl Mesh {
         let label = label.map(|l| l.trim().to_lowercase());
         self.tasks
             .iter()
-            .filter(|(id, _)| !skip.iter().any(|s| s == id.as_str()) && !self.behind.contains(*id))
+            .filter(|(id, _)| {
+                !skip.iter().any(|s| s == id.as_str()) && !self.behind.contains_key(*id)
+            })
             .filter(|(_, row)| {
                 row.project == project
                     && !row.is_archived()
@@ -1564,6 +1570,18 @@ mod tests {
         mesh.edit_board("p", "owner", archive(&one_more, true), 4)
             .unwrap();
         assert_eq!(archived_cards(mesh), ARCHIVED, "the bound is kept");
+    }
+
+    /// t-18548: room in the archive is never made by removing a card held behind: the next one goes, and its holder still has work.
+    #[test]
+    fn t18548_a_full_archive_keeps_a_card_held_behind() {
+        let (mut mesh, _) = full_archive("reviews");
+        let holder = agent(&mut mesh, "node/a");
+        let (held, next) = (TaskId::new("t-10000"), TaskId::new("t-10001"));
+        mesh.hold_behind([(held.clone(), Some(holder.clone()))]);
+        archive_one_more(&mut mesh);
+        assert!(mesh.tasks.contains_key(&held) && !mesh.tasks.contains_key(&next));
+        assert!(mesh.is_behind(held.as_str()) && mesh.has_work(&holder));
     }
 
     /// Evidence audit, T10 (G020): a fixed-seed sweep of every call that writes a string every window's snapshot carries whole (task
