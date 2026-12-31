@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Menu } from '../layout/Menu';
 import { LimitChip } from './Quota';
 import { t } from '../i18n';
@@ -48,11 +48,13 @@ export function giveMenu(tasks: readonly GiveTask[], pick: (task: GiveTask) => v
   });
 }
 
-export function AgentBack({ agent, menu, items, id, request, give, sheet, onLess, onGone, onDone }: { agent: AgentTileModel; menu?: ReactNode; items: readonly MenuItem[]; id: string; request?: string; give?: readonly MenuItem[]; sheet?: boolean; onLess: () => void; onGone: () => void; onDone: () => void }) {
+export function AgentBack({ agent, menu, items, id, request, give, sheet, restoreFocus, onLess, onGone, onDone }: { agent: AgentTileModel; menu?: ReactNode; items: readonly MenuItem[]; id: string; request?: string; give?: readonly MenuItem[]; sheet?: boolean; restoreFocus?: () => boolean; onLess: () => void; onGone: () => void; onDone: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const gone = useRef(onGone);
   gone.current = onGone;
-  useEffect(() => { box.current?.querySelector<HTMLElement>('[data-back-action]')?.focus(); }, []);
+  const restored = useRef(false);
+  useLayoutEffect(() => { restored.current = restoreFocus?.() ?? false; }, [restoreFocus]);
+  useEffect(() => { if (!restored.current) box.current?.querySelector<HTMLElement>('[data-back-action]')?.focus(); }, []);
   // A back the list has scrolled out of view closes (docs/ux/agent-cards.md section 3); focus stays where the person put it.
   useEffect(() => {
     const el = box.current;

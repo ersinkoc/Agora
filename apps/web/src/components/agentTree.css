@@ -1,16 +1,43 @@
 /* A group and its agents read as one tree (t-15767): the agents stand further in than their title, and one thin line runs from the title's
    arrow down to the last of them. It is the only line in the list, drawn once per group, never for a group with one agent or a folded one. */
-.shell-side {
+:is(.shell-side, .phone-agents) {
   --tree-line: color-mix(in srgb, var(--text) 26%, transparent);
+}
+.shell-side {
   .ide-group { margin-bottom: 6px; }
   .ide-group__head > .ide-row { gap: 6px; padding-inline: var(--space-1) 6px; }
   .ide-group__body { position: relative; padding-inline-start: var(--space-4); }
   .ide-group[data-tree] > .ide-group__body::before { content: ''; position: absolute; inset-block: 0 1.25rem; inset-inline-start: 10px; border-inline-start: 1px solid var(--tree-line); }
   .ide-card:not([data-frame]) { padding-inline-start: var(--space-1); }
   .ide-tree-folder + ul { margin-inline-start: var(--space-1); }
-  /* A helper stands under the agent that started it, with a line of its own from that agent's mark. */
-  [data-helper]::before { content: ''; position: absolute; inset-block: 0 50%; inset-inline-start: -1px; border-inline-start: 1px solid var(--tree-line); }
-  [data-helper]:has(+ [data-helper])::before { bottom: 0; }
+}
+/* Family cells keep their helpers below their starter even when other tiles stand side by side. */
+.helper-family > ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+.helper-row { --helper-indent: calc(var(--helper-depth, 0) * var(--space-4)); --helper-step: var(--space-4); --helper-origin: calc(-1 * var(--space-2)); --helper-gap: 0px; --helper-stroke: color-mix(in srgb, var(--text) 26%, var(--surface-1)); margin-inline-start: var(--helper-indent); }
+.helper-family > ul > .helper-row { --helper-gap: var(--space-1); }
+.helper-row[data-helper-capped] { --helper-step: 0px; }
+.helper-toggle { display: flex; inline-size: 100%; min-block-size: var(--space-6); align-items: center; gap: var(--space-1); padding: 0 var(--space-1); color: var(--text-muted); font-size: var(--text-12); text-align: start; }
+button.helper-toggle:is(:hover, :focus-visible) { color: var(--text); }
+.helper-waiting { color: var(--state-needs-you); }
+.helper-parent { padding-inline: var(--space-2); }
+/* The branch already names the relationship visually. Explorer keeps it once in the row's accessible name and its tooltip. */
+.helper-row[data-helper]:not([data-helper-deep]) [data-agent-parent] { display: none; }
+.helper-row[data-helper]:not([data-helper-next]) > .group::before { content: ''; position: absolute; pointer-events: none; z-index: 1; inset-block: 0 50%; inset-inline-start: calc(var(--helper-origin) - 1px); border-inline-start: 1px solid var(--helper-stroke); }
+/* Paint above the table's full-width row background. Each segment owns only the following gap. */
+.helper-row[data-helper-next]::before { content: ''; position: absolute; pointer-events: none; z-index: 1; inset-block: 0 auto; block-size: calc(100% + var(--helper-gap)); inset-inline-start: calc(var(--helper-origin) - 1px); border-inline-start: 1px solid var(--helper-stroke); }
+.helper-row[data-helper] > .group::after { content: ''; position: absolute; pointer-events: none; z-index: 1; inset-block-start: 50%; inset-inline-start: calc(var(--helper-origin) - 1px); inline-size: var(--space-2); border-block-start: 1px solid var(--helper-stroke); }
+.helper-stem, .helper-continuation { position: absolute; pointer-events: none; z-index: 1; border-inline-start: 1px solid var(--helper-stroke); }
+.helper-stem { inset-block: 100% calc(-1 * var(--helper-gap)); inset-inline-start: calc(var(--helper-origin) + var(--helper-step) - 1px); }
+/* A table's small state ring is 24 px tall; start below its lower edge, rather than through its centre. */
+[data-list-view='table'] .helper-row[data-helper]:not([data-wide]) > .helper-stem { inset-block-start: calc(50% + var(--space-3)); }
+.helper-continuation { inset-block: 0 calc(-1 * var(--helper-gap)); inset-inline-start: calc(var(--helper-origin) + (var(--helper-line) - var(--helper-depth)) * var(--space-4) - 1px); }
+/* Indent the table's name, leaving every other column aligned with its head. */
+[data-list-view='table'] .helper-row { --helper-origin: calc(var(--helper-indent) + var(--space-1) - var(--space-2)); margin-inline-start: 0; }
+[data-list-view='table'] .helper-row [data-agent-name-cell] { padding-inline-start: var(--helper-indent); }
+[data-list-view='table'] .helper-row [data-agent-row] > :is(.state-ring, .kit-avatar) { position: relative; inset-inline-start: var(--helper-indent); }
+[data-list-view='table'] .helper-toggle { padding-inline-start: calc(var(--helper-indent) + var(--space-1)); }
+@media (pointer: coarse) {
+  .helper-toggle { min-block-size: var(--tap); }
 }
 /* A project inside a machine: a quiet word, not one more agent. Its folder turns into the arrow under the pointer and the keyboard, and
    where a touch screen shows neither, while it is folded. */
@@ -19,9 +46,12 @@
 .ide-tree-folder__mark { display: inline-flex; flex: none; }
 .ide-tree-folder:not(:hover, :focus-visible) .ide-tree-folder__mark > :last-child { display: none; }
 .ide-tree-folder:is(:hover, :focus-visible) .ide-tree-folder__mark > :first-child { display: none; }
-@media (prefers-contrast: more) { .shell-side { --tree-line: var(--border); } }
+@media (prefers-contrast: more) { :is(.shell-side, .phone-agents) { --tree-line: var(--border); } }
+@media (prefers-contrast: more) { .helper-row { --helper-stroke: var(--border); } }
 /* A machine's online dot stays a dot, and the group's count stays whole beside the buttons a touch screen always shows. */
 @media (forced-colors: active) { .shell-side { --tree-line: CanvasText; .ide-group__head .bg-finished { forced-color-adjust: none; background: Highlight; } } }
+@media (forced-colors: active) { .phone-agents { --tree-line: CanvasText; } }
+@media (forced-colors: active) { .helper-row { --helper-stroke: CanvasText; } }
 @media (hover: none) {
   .ide-tree-folder[aria-expanded=false] .ide-tree-folder__mark > :first-child { display: none; }
   .ide-tree-folder[aria-expanded=false] .ide-tree-folder__mark > :last-child:last-child { display: inline; }

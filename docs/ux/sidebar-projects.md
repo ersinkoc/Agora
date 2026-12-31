@@ -44,8 +44,28 @@ Unlock to return to the default order by activity and urgency. Status marks and 
    There **a group reads as one tree** (t-15767, the maintainer's choice of 2026-12-28, drawing B): the title has the group's mark in
    its colour (a machine's screen, a project's folder, a kind's logo, a state's mark), its agents stand about 16 px further in, and one
    1 px line in the text's colour at 26 % (contrast 2.0:1 on the dark ground, 1.7:1 on the light one) runs from the title's arrow to
-   the last of them. It is the only line in the list. A folded group and a group with one agent have none, rows have none of their own,
-   and 6 px part two groups. A helper stands a step further in, with a short line from the agent that started it.
+   the last of them. A folded group and a group with one agent have none; ordinary rows have none of their own,
+   and 6 px part two groups. A helper stands immediately below the agent that started it, a step further in with a joining line, in every
+   grouping and view, including Tiles, Table and a person's card design. Nested helpers form one family; sorting and leader priority move
+   the family together. Table joins families only when sorted by Agent, in both directions; every other column stays strictly sorted,
+   flat and unfolded, with the starter named on each helper. A family takes the urgency of its most urgent visible member. A starter's arrow folds its helpers and counts what
+   it can hide; a descendant that needs the person stays visible. Counts still describe the assigned agents and their own states.
+   By project, a family may join across machines and folders. By machine, a helper stays on its own machine and names its starter.
+   By state, Needs you contains only agents that need the person. A missing, filtered or ended starter leaves a top-level helper naming
+   its own starter, as does a project the person removed from the list. An existing project row, its start control and menu stay when its
+   last helper joins a starter in another project. Family folds use a separate bounded device preference and never evict project folds.
+   The old frame's Needs you section keeps its flat decision order; Other agents keeps the order of its roots. Kind and folder headings
+   keep their previous order, including the kind ordering that already followed Needs you. Drawn indentation stops after three
+   steps so a deep family remains readable on a phone; accessible levels keep the true depth. Folding follows the starter's identity.
+   Family updates keep the focused control, an open back and an unfinished rename. A hidden helper's back closes; unfolding never reopens it.
+   A joined helper's ready-made face does not repeat "started by" while the branch shows that relationship; its accessible name and
+   tooltip still name the starter. A helper at the top level or beyond the three drawn steps keeps the visible note. The person's
+   saved card design keeps its chosen parent fields. A visible note yields before the name and stays whole in the tooltip.
+   A family in Tiles occupies one full-width block; ordinary tiles continue after it. The starter aligns with ordinary root cards.
+   Only the top-level starter has a quiet fold row below its card, with the total number of helpers. When folded, an amber count says
+   how many descendants need the person; while open, their own cards say it. Older inner fold preferences never hide a descendant.
+   The action's accessible name says how many can be hidden. A family containing only waiting agents has a plain summary instead.
+   The row is 44 px on touch and the list's compact height with a pointer; its joining line begins below the summary.
    Open, a title counts what needs you and all its agents; folded, what works too; its tooltip has every count in words in both.
    Under a machine a project is a quiet button, not one more agent: it folds its agents and then shows the same counts as a title. Its
    folder becomes the arrow under the pointer and the keyboard; on a touch screen while it is folded. High contrast draws the line in

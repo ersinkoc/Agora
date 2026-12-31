@@ -55,7 +55,7 @@ function NameCell({ agent: a, number, role }: Pick<FaceProps, 'agent' | 'number'
     <AgentNumber label={number} fit className="ms-1.5 shrink-[999]" />
     {/* t-5806: its team role in a word, one letter where the row is narrow (the word stays its accessible name and tooltip). */}
     <RoleBadge {...role} fit="row" className="ms-1.5 self-center" />
-    {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
+    {a.parentName && <span data-agent-parent className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
       {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
       <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block"><Icon name="helper" className="me-0.5 inline size-3 align-[-0.125em] rtl:-scale-x-100" />{t('helper-started-by', { name: visible(a.parentName) })}</span>
     </span>}
@@ -226,7 +226,7 @@ function TileFace({ agent: a, number, role, age, unread, mail }: FaceProps) {
     <span className="grid min-w-0"><NameCell agent={{ ...a, parentName: undefined }} number={number} role={role} /></span>
     <span className="flex min-w-0 items-baseline gap-1.5 text-xs font-normal" data-agent-state-words><span className="agent-state-word" data-shown={shownState(a).state}>{stateWords(a)}</span>
       {age && <span className="min-w-0 truncate text-muted" data-agent-age>{age}</span>}
-      {a.parentName && <span className="flex min-w-0 text-muted" title={t('helper-started-by', { name: visible(a.parentName) })}><Icon name="helper" className="size-3 rtl:-scale-x-100" /><span className="sr-only">{t('helper-started-by', { name: visible(a.parentName) })}</span></span>}</span>
+      {a.parentName && <span data-agent-parent className="flex min-w-0 text-muted" title={t('helper-started-by', { name: visible(a.parentName) })}><Icon name="helper" className="size-3 rtl:-scale-x-100" /><span className="sr-only">{t('helper-started-by', { name: visible(a.parentName) })}</span></span>}</span>
     {context !== undefined && <span className="agent-tile__context" title={t('session-context', { percent: context })}>
       <span className="agent-meter__track" aria-hidden><span style={{ inlineSize: `${context > 0 ? Math.max(context, 2) : 0}%` }} /></span>
       <span className="sr-only">{t('list-view-context')}</span><span className="tabular-nums" data-warn={context >= CONTEXT_WARN_PERCENT || undefined}>{contextWord(a)}</span></span>}

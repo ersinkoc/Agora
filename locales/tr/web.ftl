@@ -186,6 +186,16 @@ start-summary-more = { $count ->
    *[other] { $count } satır daha
 }
 helper-started-by = { $name } tarafından başlatıldı
+helper-family-show = { $name } ajanının { $count } yardımcısını göster
+helper-family-hide = { $name } ajanının { $count } yardımcısını gizle
+helper-family-count = { $count ->
+    [one] { $count } yardımcı
+   *[other] { $count } yardımcı
+}
+helper-family-waiting = { $count ->
+    [one] { $count } sizi bekliyor
+   *[other] { $count } sizi bekliyor
+}
 helper-grants = Yardımcı izinleri
 helper-grant-line = Sormadan hâlâ { $count } { $kind } başlatabilir, klasör:
 helper-grant-revoke = Geri al

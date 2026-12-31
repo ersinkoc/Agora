@@ -14,6 +14,7 @@ const AMBER =
   /\b(?:text|bg|border|ring|fill|stroke|outline|from|to|via|shadow|divide|decoration|caret|accent)-needs-you\b|--(?:state|color)-needs-you\b|\b(?:tint|line)-needs\b|\bkit-tone-needs\b|\bphone-card--needs\b|\btone(?:=["']|=\{[^}\n]*['"]|:\s*['"])needs['"]|(['"`])needs?\1|--(?:needs-fill|on-needs)\b|\bkit-btn--need\b/g;
 
 const ALLOWED: Record<string, { uses: number; why: string }> = {
+  'components/agentTree.css': { uses: 1, why: 'the folded family summary counts only descendants actually waiting for the person, never working or idle helpers (t-17931)' },
   'components/agentViews.css': { uses: 5, why: 'an agent that needs the person in the Agents list: its state word and its card\'s edge; and a context nearly full, its figure alone in Detailed, Tiles and the Table (t-15603)' },
   'components/cardThemes.css': { uses: 2, why: 'the state stripe and request on a card waiting for the person, and the same request on its back' },
   'office/office.css': { uses: 17, why: 'waiting agents and their timers, the machine and floor waiting badges, the request card, Answer and the phone waiting summary' },

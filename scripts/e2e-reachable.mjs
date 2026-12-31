@@ -713,7 +713,10 @@ try {
         const original = JSON.stringify(route.request().url() + '?original');
         return route.fulfill({ contentType: 'text/javascript', body: `
           export * from ${original};
-          import { demoMessages, demoQuota, demoMachines, demoApprovals, demoRestartCapabilities, galleryMachines, galleryPairing } from ${original};
+          import { demoAgents, demoMessages, demoQuota, demoMachines, demoApprovals, demoRestartCapabilities, galleryMachines, galleryPairing } from ${original};
+          // A helper only in this isolated acceptance window, leaving the product's samples unchanged.
+          const starter = demoAgents.find(a => a.id === 'a1'), helper = demoAgents.find(a => a.id === 'a4');
+          if (starter && helper) { helper.parentId = starter.id; helper.parentName = starter.name; }
           if (new URL(location.href).searchParams.has('demo-machines')) {
           if (location.hash !== '#/gallery') demoApprovals.splice(0);
           for (const machine of demoMachines) {

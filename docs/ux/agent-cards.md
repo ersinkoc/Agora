@@ -235,6 +235,15 @@ A view changes what a row says, never what it does: a press opens the agent, and
 without asking, the plan limit and who started it stay in every view. No view has an answer to a request in it: a press opens the agent, where
 the request is read before it is answered.
 
+Helpers stand below their starter, joined by a line, in every view. Tiles give each family a full-width block, with ordinary tiles after it.
+The table keeps families together only when sorted by Agent, in either direction. Every other column keeps its strict column order:
+rows are flat, name their starter, and ignore family folds. No indentation, branch or fold summary is drawn in those orders. While its pointer
+or keyboard order is held, a newly arrived helper stands at the end naming its starter if joining would move an existing target; it
+joins when the reading leaves. A family fold never hides a descendant that needs the person. The same row controls, personal marks,
+card designs and keyboard actions remain available. Regrouping keeps focus, the open phone sheet, and pending rename text and selection.
+`scripts/e2e-helper-families.mjs` checks the real list and captures Turkish project, machine and tile views at desktop and phone widths
+in both themes; `helperFamilies.test.tsx` covers every grouping and view, filters, counts, folds and window boundaries.
+
 The choice is kept on this device under `fleet.listView.v1`, `{ v: 1, view, working, sort }` (`net/listView.ts`), a key of its own because an older window
 that saves the designs drops fields it does not know. Without one, a person who chose a design, or set one for a state, an agent, a project or
 a machine, keeps the list they had; all others have Card. Choosing a design shows it, choosing a view leaves the designs as they are.

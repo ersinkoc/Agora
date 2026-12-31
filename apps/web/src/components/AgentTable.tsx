@@ -48,14 +48,18 @@ export function inHeldOrder(agents: readonly AgentTileModel[], ids: readonly str
 const FINGER_MS = 600;
 /** The rows in the table's order. While the pointer or the keyboard is in them the order stays, so a reading never puts another agent under a
  *  press; it is made anew when they leave, or at a press on a head. */
-export function TableRows({ agents, work, children }: { agents: readonly AgentTileModel[]; work?: ReadonlyMap<string, NonNullable<Facts['work']>>; children: (rows: AgentTileModel[]) => ReactNode }) {
+export function TableRows({ agents, work, order, children }: { agents: readonly AgentTileModel[]; work?: ReadonlyMap<string, NonNullable<Facts['work']>>; order?: (rows: AgentTileModel[], sort: Sort) => AgentTileModel[]; children: (rows: AgentTileModel[], sort: Sort, held: boolean) => ReactNode }) {
   const { by: column, down } = useTableSort();
   const by = `${column} ${down}`;
   const [held, setHeld] = useState<{ by: string; ids: readonly string[] }>();
   const inside = useRef({ pointer: false, keys: false });
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const sorted = useMemo(() => inTableOrder(agents, { by: column, down }, work), [agents, column, down, work]);
+  const sorted = useMemo(() => {
+    const sort = { by: column, down };
+    const rows = inTableOrder(agents, sort, work);
+    return order ? order(rows, sort) : rows;
+  }, [agents, column, down, work, order]);
   const rows = useMemo(() => held?.by === by ? inHeldOrder(sorted, held.ids) : sorted, [sorted, held, by]);
   const enter = (who: 'pointer' | 'keys') => {
     clearTimeout(timer.current);
@@ -71,7 +75,7 @@ export function TableRows({ agents, work, children }: { agents: readonly AgentTi
   };
   return <div onPointerEnter={() => enter('pointer')} onPointerLeave={(e: PointerEvent) => leave('pointer', e.pointerType === 'mouse' ? 0 : FINGER_MS)}
     onFocus={(e: FocusEvent) => { if (e.target.matches(':focus-visible')) enter('keys'); }}
-    onBlur={(e: FocusEvent<HTMLElement>) => { if (inside.current.keys && !e.currentTarget.contains(e.relatedTarget)) leave('keys'); }}>{children(rows)}</div>;
+    onBlur={(e: FocusEvent<HTMLElement>) => { if (inside.current.keys && !e.currentTarget.contains(e.relatedTarget)) leave('keys'); }}>{children(rows, { by: column, down }, held?.by === by)}</div>;
 }
 
 export function TableHead() {

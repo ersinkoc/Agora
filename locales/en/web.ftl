@@ -193,6 +193,22 @@ start-summary-more = { $count ->
    *[other] { $count } more lines
 }
 helper-started-by = started by { $name }
+helper-family-show = { $count ->
+    [one] Show one helper of { $name }
+   *[other] Show { $count } helpers of { $name }
+}
+helper-family-hide = { $count ->
+    [one] Hide one helper of { $name }
+   *[other] Hide { $count } helpers of { $name }
+}
+helper-family-count = { $count ->
+    [one] { $count } helper
+   *[other] { $count } helpers
+}
+helper-family-waiting = { $count ->
+    [one] { $count } needs you
+   *[other] { $count } need you
+}
 helper-grants = Helper permissions
 helper-grant-line = Can still start { $count } { $kind } without asking in
 helper-grant-revoke = Revoke

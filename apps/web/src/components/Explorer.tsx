@@ -2,7 +2,7 @@ import { searchFold } from '../searchFold';
 import { QuietNote, StateAvatar } from './StateAvatar';
 import { RestartClosed } from './RestartClosed';
 import { foldProjectId } from '../terminal/typingGrant';
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useAgentMenu, useAgentPanel } from './agentMenu';
 import { AgentBack, giveMenu } from './AgentBack';
 import { AgentSheet } from './AgentSheet';
@@ -14,7 +14,10 @@ import { getLanguage, t } from '../i18n';
 import { forgetWords } from '../net/forget';
 import type { Refusal } from '../net/errorText';
 import { resumeReasonKey } from '../net/directory';
-import { interruptedNow, agentKind, endedWithError, helperTree, machineKey, sharesName, type AgentTileModel, type ResumeAction } from '../model';
+import { interruptedNow, agentKind, endedWithError, machineKey, sharesName, type AgentTileModel, type ResumeAction } from '../model';
+import { familyGroups, familyOrder, projectFamilies, type HelperRow } from '../net/helperFamilies';
+import { AgentFamilies } from './AgentFamilies';
+import { useAgentListFocus } from './useAgentListFocus';
 import { kindWords, visible, type MachineModel } from '../net/view';
 import { ago, agoShort } from '../net/time';
 import { Icon } from './Icon';
@@ -30,6 +33,7 @@ import { MiddleEllipsis } from './MiddleEllipsis';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
 import { assignProjectColours, useProjectColourOf } from '../net/projectColour';
 import { toggleFolded, useFoldedGroups } from '../net/foldedGroups';
+import { toggleHelperFold, useHelperFolds } from '../net/helperFolds';
 import { modelWords } from './ModelChip';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
 import { agentKindOf, groupFleet, workingCounts, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
@@ -193,6 +197,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // t-2346: each agent's number after its name, with its machine where two shown agents share one.
   const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   const roles = useAgentRoles();
+  const listFocus = useAgentListFocus(fleet);
   const [designFor, setDesignFor] = useState<string>();
   const cards = useCards();
   const look = useCardLook();
@@ -204,16 +209,18 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const machineOf = useMemo(() => new Map(machines.map(m => [m.id, m])), [machines]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const windowed = fleet.length >= LARGE_FLEET && typeof IntersectionObserver === 'function' && typeof ResizeObserver === 'function';
-  const rowWindow = { viewport, current, windowed };
   const columns = useTileColumns(viewport, listView === 'tiles');
-  const tileWindow = { ...rowWindow, columns };
   const foldedKeys = useFoldedGroups();
+  const helperFolds = useHelperFolds();
   // A search opens every group, so a fold kept from another day hides no result; what is folded during it is its own and goes with it.
   const searching = filter.trim() !== '';
   const [searchFolds, setSearchFolds] = useState<readonly string[]>([]);
   useEffect(() => { if (!searching) setSearchFolds([]); }, [searching]);
-  const folded = useMemo(() => new Set(searching ? searchFolds : foldedKeys), [searching, searchFolds, foldedKeys]);
-  const fold = (key: string) => (searching ? setSearchFolds((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key])) : toggleFolded(key));
+  const folded = useMemo(() => new Set(searching ? searchFolds : [...foldedKeys, ...helperFolds]), [searching, searchFolds, foldedKeys, helperFolds]);
+  // Family order is made before the table holds its rows under a pointer or a keyboard reading.
+  const tableOrder = useMemo(() => (rows: AgentTileModel[], sort: { by: string }) => sort.by === 'agent'
+    ? familyOrder(rows).map(row => row.agent) : rows, []);
+  const fold = (key: string) => (searching ? setSearchFolds((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key])) : key.startsWith('~helper:') ? toggleHelperFold(key) : toggleFolded(key));
   // t-571: a project's colour, the same function for the folder rows, the Project headings and an agent's header.
   const projectColour = useProjectColourOf(fleet);
   // How this grouping's heads look, and the colour a head takes as a card (net/groupTitles.ts). One project alone has a colour here too.
@@ -232,11 +239,31 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // and by its place, since in the old frame an agent that needs you is listed twice (in Needs you and in its group) and only the card
   // whose pencil was pressed becomes the field.
   const [naming, setNaming] = useState<{ id: string; place: CardPlace } | undefined>();
+  const namingDraft = useRef<{ id: string; place: CardPlace; value: string; start: number | null; end: number | null; first: boolean; focused: boolean } | undefined>(undefined);
   const namingDone = useRef(false);
   useEffect(() => {
-    if (naming !== undefined && !fleet.some((a) => !a.closed && a.id === naming.id)) setNaming(undefined);
+    if (naming !== undefined && !fleet.some((a) => !a.closed && a.id === naming.id)) { namingDraft.current = undefined; setNaming(undefined); }
   }, [fleet, naming]);
-  const startNaming = (id: string, place: CardPlace) => { namingDone.current = false; setNaming({ id, place }); };
+  const startNaming = (id: string, place: CardPlace) => {
+    namingDone.current = false;
+    namingDraft.current = { id, place, value: fleet.find(a => a.id === id)?.name ?? '', start: null, end: null, first: true, focused: false };
+    setNaming({ id, place });
+  };
+  const namingRef = useMemo(() => {
+    let previous: HTMLInputElement | null = null;
+    return (node: HTMLInputElement | null) => {
+      const draft = namingDraft.current;
+      if (!draft || !naming || draft.id !== naming.id || draft.place !== naming.place) { previous = node; return; }
+      if (!node && previous) {
+        draft.value = previous.value; draft.start = previous.selectionStart; draft.end = previous.selectionEnd; draft.focused = document.activeElement === previous;
+      }
+      previous = node;
+      if (!node) return;
+      node.value = draft.value;
+      if (draft.first) { draft.first = false; node.focus(); node.select(); }
+      else if (draft.focused) { node.focus(); if (draft.start !== null) node.setSelectionRange(draft.start, draft.end); }
+    };
+  }, [naming?.id, naming?.place]);
   const agentMenu = useAgentMenu('row');
   const agentPanel = useAgentPanel('row');
   // The card turned to its back (More): one at a time, by id and place as naming is, and closed when its agent goes.
@@ -244,6 +271,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   useEffect(() => {
     if (more !== undefined && !fleet.some((a) => !a.closed && a.id === more.id)) setMore(undefined);
   }, [fleet, more]);
+  useLayoutEffect(() => {
+    if (more && viewport && ![...viewport.querySelectorAll<HTMLElement>('[data-agent-entry]')].some(entry => entry.dataset.agentEntry === more.id && entry.dataset.agentPlace === more.place)) setMore(undefined);
+  });
   // The back holds the menu's items and what the hover ⋯ holds besides: this agent's card design and a session's title, before Close agent.
   const backItems = (a: AgentTileModel, place: CardPlace, sessionAction: MenuItem | undefined): MenuItem[] => {
     const own = agentPanel(a, () => startNaming(a.id, place));
@@ -264,19 +294,22 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const isMore = (id: string, place: CardPlace) => more?.id === id && more.place === place;
   const lessOf = (a: AgentTileModel, place: CardPlace, focus: boolean) => {
     setMore(undefined);
-    if (focus) requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('[data-agent-more]')]
+    if (focus) requestAnimationFrame(() => [...(viewport?.querySelectorAll<HTMLElement>('[data-agent-more]') ?? [])]
       .find((el) => el.dataset.agentMore === a.id && !!el.closest('[data-needs-you]') === (place === 'waiting'))?.focus());
   };
   const isNaming = (id: string, place: CardPlace) => naming?.id === id && naming.place === place;
   const endNaming = (a: AgentTileModel, place: CardPlace, value: string | undefined) => {
     if (namingDone.current) return; // Enter or Escape already ended it; the blur that follows does nothing
     namingDone.current = true;
+    namingDraft.current = undefined;
     // A name left as it was is not the person's own: the automatic name stays automatic.
     if (value !== undefined && cleanAgentName(value) !== a.name) setAgentName(a.id, value);
     setNaming(undefined);
-    requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('[data-agent-row]')]
+    requestAnimationFrame(() => [...(viewport?.querySelectorAll<HTMLElement>('[data-agent-row]') ?? [])]
       .find((el) => el.dataset.agentRow === a.id && !!el.closest('[data-needs-you]') === (place === 'waiting'))?.focus());
   };
+  const rowWindow = { viewport, current, windowed, retained: listFocus.retained, kept: [more?.id, naming?.id].filter((id): id is string => !!id) };
+  const tileWindow = { ...rowWindow, columns };
   const tree = useMemo(() => {
     const q = searchFold(filter.trim());
     const groups = new Map<string, Map<string, AgentTileModel[]>>();
@@ -290,6 +323,9 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       folders.set(key, [...(folders.get(key) ?? []), a]);
       groups.set(machineKey(a), folders);
     }
+    const folders = [...groups].flatMap(([machine, rows]) => [...rows].map(([key, agents]) => ({ machine, key, agents })));
+    for (const rows of groups.values()) rows.clear();
+    for (const folder of familyGroups(folders, 'machine')) if (folder.agents.length) groups.get(folder.machine)!.set(folder.key, folder.agents);
     return groups;
   }, [fleet, machines, filter]);
   // Closed agents wait in their own section until the owner clears them.
@@ -314,7 +350,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     if (by === 'machine' || by === 'project') return [];
     const q = searchFold(filter.trim());
     const live = fleet.filter((a) => (!a.closed || interruptedNow(a)) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => searchFold(x).includes(q)) || matchesAgentNumber(a.id, q)));
-    return groupFleet(sortByUrgency(live), [], by);
+    return familyGroups(groupFleet(sortByUrgency(live), [], by), by).filter(g => g.agents.length > 0);
   }, [fleet, filter, by]);
   // docs/ux/sidebar-projects.md (ADR-0157): grouped by project, the list is the person's projects (added, pinned) and every project an
   // agent runs in; a project they removed shows no row and its agents are listed under Other agents.
@@ -323,7 +359,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   const pickable = useMemo(() => projects.filter(([id]) => id === project || !isProjectRemoved(kept, id)), [projects, project, kept]);
   const rows = useMemo(() => {
     if (by !== 'project') return undefined;
-    return sidebarProjects(fleet.filter((a) => !a.closed || !!a.interrupted), kept, filter, fixedOrder);
+    return projectFamilies(sidebarProjects(fleet.filter((a) => !a.closed || !!a.interrupted), kept, filter, fixedOrder));
   }, [fleet, kept, filter, by, fixedOrder]);
   const adding = useProjectAdding();
   // docs/ux/sidebar-projects.md: + and the menu's start entries on a project row, where this window may start agents.
@@ -379,7 +415,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   // has every fact in words. Each line stays one line and is cut at its end. The card in front is an accent tint and ring, never a bar on its edge.
   // Naming: the pencil beside the card (on hover or focus, always on a touch screen) or F2 on the card turns its name into a field. Enter
   // or leaving the field keeps the name, Escape keeps the old one, an empty field gives back the automatic name.
-  const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list', underMachine = false) => {
+  const agentRow = (a: AgentTileModel, depth: number, place: CardPlace = 'list', underMachine = false, helpers = 0, branch?: HelperRow) => {
     // t-15613: under its machine's head the row does not name the machine again.
     const number = underMachine ? numberAlone(numbers.get(a.id)) : numbers.get(a.id);
     const doing = doingOf?.(a);
@@ -390,23 +426,42 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     const { layout, titles } = own ?? { layout: undefined, titles: false };
     const view = own ? 'design' : rowView(listView, workingDetail, a.state);
     const session = titles && !watching ? sessionFor(a, machine) : undefined;
-    const gives = isMore(a.id, place) ? giveItems(a, place) : undefined;
+    const gives = !sheet && isMore(a.id, place) ? giveItems(a, place) : undefined;
     const use = !a.closed ? a.resources : undefined;
     // The back: turned in place on the desktop list; on the phone (`sheet`) it is a bottom sheet over the list, whose row stays.
     const menu = <CloseAgentMenu agent={a} where="row" session={session?.action} onDesign={setDesignFor} />;
-    const back = isMore(a.id, place) ? <AgentBack menu={sheet ? undefined : menu} agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
+    const back = !sheet && isMore(a.id, place) ? <AgentBack restoreFocus={listFocus.restore} menu={menu} agent={a} id={`agent-back-${place}-${a.id}`} items={backItems(a, place, session?.action)}
       {...(a.state === 'needs-you' ? { request: visible(doing || t('state-needs-you')) } : {})}
       {...(gives ? { give: gives } : {})} {...(sheet ? { sheet: true } : {})}
       onLess={() => lessOf(a, place, true)} onGone={() => { if (!sheet) lessOf(a, place, false); }} onDone={() => lessOf(a, place, false)} /> : undefined;
-    return <li key={a.id} data-wide={(back && !sheet) || isNaming(a.id, place) || undefined} data-helper={listView === 'tiles' ? undefined : depth || undefined} className={depth === 0 || listView === 'tiles' ? undefined : depth === 1 ? 'relative ms-4' : 'relative ms-8'}>
+    const familyKey = `~helper:${a.id}`;
+    const helperWords = helpers > 0 ? t(folded.has(familyKey) ? 'helper-family-show' : 'helper-family-hide', { name: visible(a.name), count: helpers }) : undefined;
+    const totalHelpers = branch?.total ?? helpers;
+    const waitingHelpers = branch?.waiting ?? 0;
+    const waitingWords = helpers > 0 && waitingHelpers > 0 && folded.has(familyKey) ? t('helper-family-waiting', { count: waitingHelpers }) : undefined;
+    const familySummary = branch?.familyRoot && totalHelpers > 0 && <>
+      <span>{t('helper-family-count', { count: totalHelpers })}</span>
+      {helpers > 0 && <Icon name="chevron" className={`size-3 ${folded.has(familyKey) ? 'rtl:rotate-180' : 'rotate-90'}`} />}
+      {waitingWords && <span className="helper-waiting ms-2">{waitingWords}</span>}
+    </>;
+    const ownParent = layout?.lines.some(line => line.includes('parent'));
+    const speaksParent = a.parentName && !ownParent && ((depth > 0 && depth <= 3) || view === 'table');
+    const orphanWords = (depth === 0 || depth > 3) && a.parentName && (view === 'tiles' || view === 'table' || (layout && !ownParent))
+      ? t('helper-started-by', { name: visible(a.parentName) }) : undefined;
+    return <li key={a.id} data-agent-entry={a.id} data-agent-place={place} data-wide={(back && !sheet) || isNaming(a.id, place) || undefined}
+      data-helper={Math.min(3, depth) || undefined} data-helper-deep={depth > 3 || undefined} data-helper-capped={depth >= 3 || undefined} data-helper-family-row={depth > 0 || helpers > 0 || branch?.children || undefined} data-helper-next={branch?.more || undefined} aria-level={a.parentId || helpers ? depth + 1 : undefined}
+      className="helper-row relative min-w-0" style={{ '--helper-depth': Math.min(3, depth) } as CSSProperties}>
+    {branch?.continuations?.map((line, i) => <span key={i} aria-hidden="true" className="helper-continuation" style={{ '--helper-line': line } as CSSProperties} />)}
+    {branch?.children && <span aria-hidden="true" className="helper-stem" />}
     <div className="group relative flex items-center">
     {back && !sheet ? back
     : isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <StateAvatar agent={a} needsYou={a.state === 'needs-you'} say />
-      <input type="text" autoFocus defaultValue={a.name} maxLength={MAX_AGENT_NAME * 2} placeholder={visible(a.autoName ?? a.name)}
+      <input ref={namingRef} type="text" defaultValue={namingDraft.current?.id === a.id ? namingDraft.current.value : a.name} maxLength={MAX_AGENT_NAME * 2} placeholder={visible(a.autoName ?? a.name)}
         aria-label={t('agent-rename-field', { name: visible(a.autoName ?? a.name) })} title={t('agent-rename-hint')}
         className="min-w-0 flex-1 rounded-xs px-1 py-0 text-[0.8125rem]"
         onFocus={(e) => e.currentTarget.select()}
+        onChange={(event) => { if (namingDraft.current?.id === a.id) namingDraft.current.value = event.currentTarget.value; }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); endNaming(a, place, e.currentTarget.value); }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endNaming(a, place, undefined); }
@@ -419,6 +474,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
           age={a.since && !stale && !a.away ? agoShort(a.since, now) : undefined}
           figure={use && figureShortWords(use)} old={use && staleResources(use, now)}
           title={use && figureTitle(use, machine?.machine?.cpuCount ?? 0, now)} />}
+      {speaksParent && <span className="sr-only" data-helper-started-by>{t('helper-started-by', { name: visible(a.parentName!) })}</span>}
     </button>}
     {/* Rename and Close agent: the target is this card's agent. Shown on hover, while the card or they have keyboard focus (t-4157: Tab goes
         card, Rename, ⋯) and while the ⋯ menu is open; always on a touch screen. Where they show only
@@ -427,7 +483,6 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         (T15), or until it switches back (t-12780). The chip draws that same sign first: a picture with the same tooltip on hover, not a control (aria-hidden, no Tab stop, a
         click does nothing; the card's own sign keeps the name). Where the chip has room of its own (a touch screen, the phone) the card's
         sign is not covered and the copy is not drawn. */}
-    {back && sheet && <AgentSheet agent={a} onClose={() => lessOf(a, place, true)}>{back}</AgentSheet>}
     {!isNaming(a.id, place) && !(back && !sheet) && <span data-agent-actions className={`absolute inset-y-0 end-0 my-auto me-1 flex h-fit ${layout ? '' : '[@media(hover:hover)]:min-h-8'} flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100`}>
       <span aria-hidden data-no-ask-copy className="flex size-6 flex-none items-center justify-center empty:hidden [@media(hover:none)]:hidden"><CardNoAsk agent={a} /></span>
       <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
@@ -436,15 +491,26 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         aria-label={t('agent-more-for', { name: visible(a.name) })} title={t('agent-more')}><Icon name="chevronDown" className="size-3.5" /></button>
     </span>}
     </div>
+    {familySummary && (helpers > 0 ? <button type="button" className="helper-toggle" data-helper-toggle={a.id}
+      aria-expanded={!folded.has(familyKey)} aria-label={[helperWords, waitingWords].filter(Boolean).join(' · ')} title={[helperWords, waitingWords].filter(Boolean).join(' · ')}
+      onClick={event => { event.currentTarget.focus(); fold(familyKey); }}>{familySummary}</button>
+      : <div className="helper-toggle" data-helper-summary={a.id}>{familySummary}</div>)}
+    {orphanWords && <span data-helper-parent aria-hidden={!!speaksParent || (!layout && view === 'tiles') || undefined} className="helper-parent block truncate text-xs text-muted" title={orphanWords}>{orphanWords}</span>}
     {session?.notice && <p role="status" className="m-0 px-2 text-xs text-muted">{session.notice}</p>}
     <CloseConfirm agent={a} where="row" />
   </li>; };
 
+  const showFamilies = (agents: readonly AgentTileModel[], underMachine = false, place: CardPlace = 'list', scope: GroupBy | 'all' = by, heldOrder = false, preserveOrder = false) => {
+    return <AgentFamilies agents={agents} roles={roles} folded={folded} by={scope === 'all' ? undefined : scope}
+      urgency={scope !== 'all' && (scope !== 'project' || !fixedOrder)} ordered={heldOrder} preserveOrder={preserveOrder} tiles={listView === 'tiles'} window={tileWindow}
+      wide={id => (!sheet && isMore(id, place)) || isNaming(id, place)} renderRow={(row, helpers) => agentRow(row.agent, row.depth, place, underMachine, helpers, row)} />;
+  };
+
   // The old frame's agents that need you, first and in every grouping but by state (which already puts them first): the decision the person owes.
   // In the window shell it is not repeated (t-4238): the rail's Needs you place and the status bar say it, and each such agent is first in
   // its group with its ask on its card; a folded group's head still counts it.
-  const waiting = by === 'state' || embedded || table ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
-    && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(searchFold(filter.trim()))) || matchesAgentNumber(a.id, searchFold(filter.trim())))));
+  const waiting = useMemo(() => by === 'state' || embedded || table ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
+    && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => searchFold(x).includes(searchFold(filter.trim()))) || matchesAgentNumber(a.id, searchFold(filter.trim()))))), [by, embedded, table, fleet, filter]);
   const groupCounts = (list: readonly AgentTileModel[], open: boolean, sp?: ProjectSpread) => <GroupCounts list={list} open={open} spread={sp} />;
   // The group's line (agentTree.css) joins its agents: a group with one draws none.
   const treeOf = (count: number) => count > 1 ? { 'data-tree': '' } : {};
@@ -461,7 +527,6 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
     const title = visible(row.name) || t('fleet-no-project');
     // The most urgent first: in the window shell no Needs you group above repeats them (t-4238).
     const active = row.agents.filter((a) => !a.closed);
-    const live = fixedOrder ? active : sortByUrgency(active);
     const stopped = row.agents.filter((a) => a.closed);
     return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="ide-group" {...treeOf(row.agents.length)} {...headOf(row.key)}>
       <div className="ide-group__head group relative flex items-center">
@@ -488,8 +553,8 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       </div>
       {!folded.has(key) && <div className="ide-group__body">
         {starter && !watching && <ProjectStartNotes row={row} starter={starter} machines={machinesNow} />}
-        {live.length === 0 && stopped.length === 0 && !starter?.pending.has(row.key) && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
-        <ExplorerRows {...tileWindow} items={leaderFirst(live, roles)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+        {active.length === 0 && stopped.length === 0 && !starter?.pending.has(row.key) && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
+        {showFamilies(row.agents)}
         {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
           <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
           <ExplorerRows {...rowWindow} items={stopped} idOf={agentId} renderRow={stoppedRow} />
@@ -499,10 +564,15 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
   };
   const heading = (words: string, id: string) => <div className="px-2 pb-0.5 pt-2 text-xs text-muted" data-sidebar-heading={id}>{words}</div>;
   const canAdd = !!adding && !watching && by === 'project';
+  // The phone's portal belongs to the list, not a row that a regroup can unmount.
+  const phoneAgent = sheet && more ? fleet.find(a => !a.closed && a.id === more.id) : undefined;
+  const phoneOwn = phoneAgent && (listView === 'design' ? viewOf(phoneAgent) : drawsOwnDesign(listView) ? ownOf(phoneAgent) : undefined);
+  const phoneSession = phoneAgent && phoneOwn?.titles && !watching ? sessionFor(phoneAgent, machineOf.get(machineKey(phoneAgent))) : undefined;
+  const phoneGive = phoneAgent && more ? giveItems(phoneAgent, more.place) : undefined;
 
   // Under 1024 px the list stacks above the panes (Console.tsx): there it keeps a height of its own (up to about a third of the window,
   // never less than its tools and a few rows) and its agents scroll inside it, so the panes' tab bar never slides over its rows (#1069).
-  return <aside data-region="sidebar" className={embedded ? 'flex min-h-0 flex-1 flex-col text-ink' : 'flex min-h-0 flex-col border-sidebar-line bg-sidebar text-sidebar-ink max-lg:max-h-[max(35dvh,16rem)] max-lg:flex-none max-lg:border-b lg:border-e'} aria-label={t('console-agents')}>
+  return <aside data-region="sidebar" onFocusCapture={listFocus.onFocusCapture} onBlurCapture={listFocus.onBlurCapture} className={embedded ? 'flex min-h-0 flex-1 flex-col text-ink' : 'flex min-h-0 flex-col border-sidebar-line bg-sidebar text-sidebar-ink max-lg:max-h-[max(35dvh,16rem)] max-lg:flex-none max-lg:border-b lg:border-e'} aria-label={t('console-agents')}>
     {!embedded && <div className="flex h-9 flex-none items-center gap-1 border-b border-line ps-3 pe-1">
       <h2 className="m-0 flex-1">{t(by === 'project' ? 'sidebar-projects-title' : 'console-agents')}</h2>
       {canAdd && <button type="button" className="ide-iconbtn" onClick={() => setAddOpen(true)} aria-label={t('project-add')} title={t('project-add')} data-project-add-open="header"><Icon name="folder" /></button>}
@@ -538,9 +608,11 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>
         <div className="ide-group__head flex items-center gap-2 px-2 py-1 font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-xs font-normal text-muted">{waiting.length}</span></div>
-        <div className="ide-group__body"><ExplorerRows {...tileWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, 'waiting')} /></div>
+        <div className="ide-group__body">{showFamilies(waiting, false, 'waiting', 'state', true)}</div>
       </section>}
-      {table && <TableRows agents={tableRows} work={work}>{(rows) => <ExplorerRows {...rowWindow} items={rows} idOf={agentId} renderRow={a => agentRow(a, 0)} />}</TableRows>}
+      {table && <TableRows agents={tableRows} work={work} order={tableOrder}>{(rows, sort, held) => sort.by === 'agent'
+        ? showFamilies(rows, false, 'list', 'all', true, held)
+        : <ExplorerRows {...rowWindow} items={rows} idOf={agentId} renderRow={a => agentRow(a, 0)} />}</TableRows>}
       {table && tableStopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
         <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
         <ExplorerRows {...rowWindow} items={tableStopped} idOf={agentId} renderRow={stoppedRow} />
@@ -553,7 +625,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {rows && rows.other.length > 0 && <section data-sidebar-other className="ide-group" aria-label={t('sidebar-other-agents')}>
         <div className="ide-group__head px-2 py-1 font-medium" data-sidebar-heading="other">{t('sidebar-other-agents')}</div>
         <div className="ide-group__body">
-          <ExplorerRows {...tileWindow} items={rows.other.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+          {showFamilies(rows.other, false, 'list', 'all', true)}
           <ExplorerRows {...rowWindow} items={rows.other.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
         </div>
       </section>}
@@ -573,7 +645,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
             {colour && <span className={groupActions} data-group-actions><ProjectColourMenu projectId={g.key} name={title} colour={colour} className="ide-iconbtn size-6" /></span>}
           </div>
           {!folded.has(key) && <div className="ide-group__body">
-            <ExplorerRows {...tileWindow} items={leaderFirst(g.agents.filter((a) => !a.closed), roles)} idOf={agentId} renderRow={a => agentRow(a, 0)} />
+            {showFamilies(g.agents)}
             {g.agents.some((a) => a.closed) && <div role="group" aria-label={t('interrupted-section')}>
               <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
               <ExplorerRows {...rowWindow} items={g.agents.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
@@ -621,8 +693,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
                 {groupName(title)}
                 {shut ? groupCounts(list, false, sp) : sharedAcross(sp) && <ProjectChip spread={sp} compact />}
               </button>
-              {!shut && <ExplorerRows {...tileWindow} items={helperTree(leaderFirst(list, roles))} idOf={row => row.agent.id}
-                renderRow={({ agent: a, depth }) => agentRow(a, depth, 'list', true)} />}
+              {!shut && showFamilies(list, true)}
             </div>;
           })}
           {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
@@ -665,6 +736,12 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
       {fleet.length > 0 && (table ? tableRows.length + tableStopped.length === 0 : by === 'machine' ? tree.size === 0 : rows ? rows.pinned.length + rows.recent.length + rows.other.length === 0 : flat.length === 0) && closed.length === 0 && <p className="muted px-3 py-2">{t('filter-none')}</p>}
       {fleet.length === 0 && machines.length > 0 && !(rows && rows.pinned.length + rows.recent.length > 0) && <p className="muted px-3 py-2">{t(watching ? 'fleet-watch-empty' : 'fleet-empty')}</p>}
     </nav>
+    {phoneAgent && more && <AgentSheet key={`${more.place}:${phoneAgent.id}`} agent={phoneAgent} onClose={() => lessOf(phoneAgent, more.place, true)}>
+      <AgentBack agent={phoneAgent} id={`agent-back-${more.place}-${phoneAgent.id}`} items={backItems(phoneAgent, more.place, phoneSession?.action)} sheet restoreFocus={listFocus.restore}
+        {...(phoneAgent.state === 'needs-you' ? { request: visible(doingOf?.(phoneAgent) || t('state-needs-you')) } : {})}
+        {...(phoneGive ? { give: phoneGive } : {})} onLess={() => lessOf(phoneAgent, more.place, true)}
+        onGone={() => {}} onDone={() => lessOf(phoneAgent, more.place, false)} />
+    </AgentSheet>}
     {canAdd && <div className="flex-none border-t border-line p-1 max-lg:hidden">
       <button type="button" className="ide-row text-muted hover:text-ink" onClick={() => setAddOpen(true)} data-project-add-open="foot"><Icon name="plus" className="size-3.5" />{t('project-add')}</button>
     </div>}

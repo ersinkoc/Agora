@@ -1,6 +1,6 @@
 import { cloneElement, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement } from 'react';
 
-const ROWS_PER_CHUNK = 12;
+export const ROWS_PER_CHUNK = 12;
 const NEAR_VIEWPORT = '240px 0px';
 const LIST_CLASS = 'm-0 list-none p-0';
 
@@ -9,18 +9,34 @@ type Rows<T> = {
   idOf: (item: T) => string;
   renderRow: (item: T) => ReactElement<ComponentPropsWithoutRef<'li'>>;
   current?: string;
+  retained?: string | (() => string | undefined);
+  kept?: readonly string[];
+  /** Keep a visible helper's starter and nearby ancestors mounted across a window boundary. */
+  keepWith?: (item: T) => readonly string[];
+  /** A tile family is one cell whose height includes its visible agents. */
+  sizeOf?: (item: T) => number;
+  /** A family uses a whole tile row; ordinary tiles continue on the next row. */
+  fullRow?: (item: T) => boolean;
   viewport: HTMLElement | null;
   windowed: boolean;
   /** Rows side by side (the Tiles view): 1, 2 or 3, so a chunk of twelve ends a line. */
   columns?: number;
 };
 
-export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, windowed, columns = 1 }: Rows<T>) {
+export function ExplorerRows<T>({ items, idOf, renderRow, current, retained, kept = [], keepWith, sizeOf, fullRow, viewport, windowed, columns = 1 }: Rows<T>) {
   const list = useRef<HTMLUListElement>(null);
   const [near, setNear] = useState<ReadonlySet<number>>(new Set());
   const [focused, setFocused] = useState<string>();
   const [heights, setHeights] = useState<ReadonlyMap<number, { rows: number; pixels: number }>>(new Map());
-  const chunkCount = Math.ceil(items.length / ROWS_PER_CHUNK);
+  const cuts = [0];
+  let occupied = 0;
+  for (let i = 0; i < items.length; i++) {
+    const full = !!fullRow?.(items[i]!);
+    if (i - cuts.at(-1)! >= ROWS_PER_CHUNK && (occupied === 0 || full)) cuts.push(i);
+    occupied = full ? 0 : (occupied + 1) % columns;
+  }
+  if (items.length) cuts.push(items.length);
+  const chunkCount = cuts.length - 1;
 
   useLayoutEffect(() => {
     if (!viewport || !windowed || !list.current) return;
@@ -68,19 +84,39 @@ export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, win
   }, [chunkCount, viewport, windowed, columns]);
 
   const children: ReactElement[] = [];
+  const pinned = new Set([current, typeof retained === 'function' ? retained() : retained, focused, ...kept].filter((id): id is string => !!id));
+  if (keepWith) {
+    let chunk = 0;
+    for (let i = 0; i < items.length; i++) {
+      if (i >= cuts[chunk + 1]!) chunk++;
+      const item = items[i]!;
+      if (near.has(chunk) || pinned.has(idOf(item))) for (const id of keepWith(item)) pinned.add(id);
+    }
+  }
   let gridRow = 1;
   // Each row is keyed in the same list even when earlier updates move it across a chunk boundary.
   // Spacer items span those grid rows, keeping the observer's area and the list height while the rows are absent.
-  for (let start = 0; start < items.length; start += ROWS_PER_CHUNK) {
-    const batch = items.slice(start, start + ROWS_PER_CHUNK);
-    const chunk = start / ROWS_PER_CHUNK;
+  for (let chunk = 0; chunk < chunkCount; chunk++) {
+    const start = cuts[chunk]!;
+    const batch = items.slice(start, cuts[chunk + 1]!);
     const mounted = !windowed || near.has(chunk) || batch.some(item => {
       const id = idOf(item);
-      return id === current || id === focused;
+      return pinned.has(id);
     });
     const firstGridRow = gridRow;
-    const lines = Math.ceil(batch.length / columns);
-    const span = mounted ? lines : 1;
+    const positions: { row: number; column: number; full: boolean }[] = [];
+    const sizes: number[] = [];
+    let rowIndex = 0, column = 0;
+    for (const item of batch) {
+      const full = !!fullRow?.(item);
+      if (full && column > 0) { rowIndex++; column = 0; }
+      positions.push({ row: rowIndex, column: column + 1, full });
+      sizes[rowIndex] = Math.max(sizes[rowIndex] ?? 0, sizeOf?.(item) ?? 1);
+      if (full || ++column === columns) { rowIndex++; column = 0; }
+    }
+    const gridRows = rowIndex + (column > 0 ? 1 : 0);
+    const lines = sizes.reduce((sum, size) => sum + size, 0);
+    const span = mounted ? gridRows : 1;
     gridRow += span;
     if (windowed) {
       const measured = heights.get(chunk);
@@ -94,11 +130,13 @@ export function ExplorerRows<T>({ items, idOf, renderRow, current, viewport, win
     for (const [offset, item] of batch.entries()) {
       const id = idOf(item);
       const position = start + offset + 1;
-      children.push(cloneElement(renderRow(item), {
+      const element = renderRow(item);
+      const placement = positions[offset]!;
+      children.push(cloneElement(element, {
         key: `row:${id}`,
         'aria-posinset': position,
         'aria-setsize': items.length,
-        style: windowed ? { gridRow: firstGridRow + Math.floor(offset / columns), gridColumn: (offset % columns) + 1 } : undefined,
+        style: { ...element.props.style, ...(windowed || columns > 1 ? { gridRow: firstGridRow + placement.row, gridColumn: placement.full ? '1 / -1' : placement.column } : {}) },
         onFocusCapture: () => setFocused(id),
         onBlurCapture: event => {
           if (!event.currentTarget.contains(event.relatedTarget)) {

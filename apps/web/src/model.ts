@@ -137,17 +137,33 @@ export type ResumeAction = 'resume' | 'again' | 'stop';
 
 // ADR-0057: each helper right after the agent that started it, with how deep it sits. A helper whose parent is not in `list` stays in
 // its place at depth 0.
-export function helperTree<T extends { id: string; parentId?: string }>(list: readonly T[]): { agent: T; depth: number }[] {
+export function helperTree<T extends { id: string; parentId?: string }>(list: readonly T[], joins: (child: T, parent: T) => boolean = () => true): { agent: T; depth: number }[] {
   const out: { agent: T; depth: number }[] = [];
+  const agents = new Map(list.map(a => [a.id, a]));
+  const children = new Map<string, T[]>();
+  const parents = new Map<string, string>();
+  for (const a of agents.values()) {
+    const parent = a.parentId ? agents.get(a.parentId) : undefined;
+    if (!parent || !joins(a, parent)) continue;
+    parents.set(a.id, parent.id);
+    const siblings = children.get(parent.id);
+    if (siblings) siblings.push(a); else children.set(parent.id, [a]);
+  }
   const seen = new Set<string>();
-  const add = (a: T, depth: number) => {
-    if (seen.has(a.id) || depth > 8) return;
-    seen.add(a.id);
-    out.push({ agent: a, depth });
-    for (const c of list) if (c.parentId === a.id) add(c, depth + 1);
+  const add = (root: T) => {
+    const stack = [{ agent: root, depth: 0 }];
+    while (stack.length) {
+      const row = stack.pop()!; // The length guard above makes pop infallible.
+      if (seen.has(row.agent.id)) continue;
+      seen.add(row.agent.id);
+      out.push(row);
+      const next = children.get(row.agent.id) ?? [];
+      for (let i = next.length - 1; i >= 0; i--) stack.push({ agent: next[i]!, depth: row.depth + 1 });
+    }
   };
-  for (const a of list) if (!a.parentId || !list.some((p) => p.id === a.parentId)) add(a, 0);
-  for (const a of list) if (!seen.has(a.id)) out.push({ agent: a, depth: 0 });
+  for (const a of agents.values()) if (!parents.has(a.id)) add(a);
+  // A malformed cycle has no root. Break it at its first member, keeping every member once.
+  for (const a of agents.values()) if (!seen.has(a.id)) add(a);
   return out;
 }
 
