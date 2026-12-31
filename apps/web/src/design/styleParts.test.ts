@@ -5,11 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { readStyles } from './readStyles';
 
 const app = readFileSync('src/design/app.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-const imports = app.split('\n').map((l) => l.trim()).filter(Boolean);
+// The two folders Tailwind must not read, wherever the working tree lies (t-18037). By their words: no other line may join them.
+const NOT_READ = ["@source not '../../node_modules';", "@source not '../../dist';"];
+const lines = app.split('\n').map((l) => l.trim()).filter(Boolean);
+const imports = lines.filter((l) => !NOT_READ.includes(l));
 const part = (l: string) => /^@import '\.\/parts\/([\w-]+)\.css';$/.exec(l)?.[1];
 
 describe('the parts of the window’s styles', () => {
-  it('app.css holds imports only, Tailwind and the tokens first', () => {
+  it('app.css holds imports only, Tailwind and the tokens first, and at its end the two folders not to read', () => {
+    expect(lines.slice(-2)).toEqual(NOT_READ);
+    expect(lines).toHaveLength(imports.length + 2);
     expect(imports.slice(0, 2)).toEqual(["@import 'tailwindcss';", "@import './tokens.css';"]);
     expect(imports.slice(2).filter((l) => !part(l))).toEqual([]);
   });

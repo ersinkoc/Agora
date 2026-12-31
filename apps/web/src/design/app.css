@@ -18,3 +18,8 @@
 @import './parts/machines.css';
 @import './parts/settings.css';
 @import './parts/agentHeader.css';
+
+/* Said here too, though Git ignores both: in a working tree that itself lies in a folder Git ignores (`target/`), Tailwind reads them all,
+   the test runner's cache of gigabytes with them. */
+@source not '../../node_modules';
+@source not '../../dist';

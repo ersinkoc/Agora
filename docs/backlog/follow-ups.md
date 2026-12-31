@@ -640,13 +640,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **The production web build does not finish on AERO under the memory guard** (t-17992, 2026-12-30, Windows, tree `1832d5bca17c` of round
-  68). Generation, the type check and all 8,598 window tests passed there; the Vite build was stopped twice while it transformed, when
-  less than 10 GiB of memory was left to commit: 9.81 GiB with a 1 GiB Node heap and one Rayon thread, 9.65 GiB with the defaults. In the
-  second run `node.exe` alone held 5.7 GiB, from 15.4 GiB free at the start; which part of the build takes it is not known. No compiler
-  error and no finished bundle. Not run on Windows for rounds 67 and 68: sizes and licences, the walk, eight browser scripts, the node's
-  `git::` and `ledger::` tests. Next: sample the memory through the build with one setting changed at a time, then finish the build and
-  these checks on one tree before a release.
+- **The node's `git::` and `ledger::` tests have not run on Windows since round 66** (t-17992): AERO's memory guard stopped them, and round 69
+  ran the daemon's tests there only. Run them on one tree before a release.
 - **Git Bash's interactive shell loses the first key typed after a window resize** (t-15545, measured on WHITE 2026-12-26, Windows
   10.0.26300, GNU bash 5.3.15 of Git for Windows). Seen once as the red of `cli`'s `start_attach_stop_from_the_command_line` (the shell
   got `tty size`). The raw-reader controls lost none: straight into an `agora-platform` pseudo-console 19,800 keys over 3,382 resizes, and through
@@ -1038,3 +1033,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   side panel tell `net/needsPanel.ts` what they show, and `AttentionLayer` hides the banner while they show all it counts. Both are drawn
   only in the window's layout, where the banner is never drawn, or on a phone, which has none. Check that by eye, then take out the module,
   its two callers and its tests together.
+- **The test runner's cache grows to gigabytes** (2026-12-31, AERO). Vitest keeps every changed module it has read in
+  `apps/web/node_modules/.vitest-cache` (`fsModuleCache`, on by default): 81,144 files, 6.2 GB there, the oldest a week old.
+  `npx vitest --clearCache` empties it, when no tests run on the machine.
