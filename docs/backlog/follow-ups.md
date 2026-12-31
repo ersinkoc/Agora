@@ -1059,9 +1059,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   gets no answer is given back, but not when the machine's Agora ends within the 10 seconds it waits for that answer, before it wrote the
   claim down; and not when the flow let go of the card meanwhile (stopped for this task, or replaced), or the claim reached the hub only
   after the flow was stopped, since the hub then holds no digest of it. A person's **Take back** opens such a card.
-- **A person's or a leader's own give is not given back when its claim gets no answer** (t-18337, by reading, 2026-12-31). The giver sees that
-  the give failed, while the card can stand in Doing with that agent until somebody takes it back. The flow's mend (`UnansweredClaim`)
-  could carry a person's give, which has a reference too; a leader's has none.
+- **A leader's give without a reference is not given back when its claim gets no answer** (t-18337, narrowed by t-18528, 2026-12-31).
+  A person's give and a leader's give with a reference are given back by the digest of their reference since t-18528. A leader's give
+  that claims with `claim_revision_wanted` only carries no reference, so a node that never got its answer has nothing to name the claim by;
+  the card can stand in Doing with that agent until somebody takes it back. Naming it needs a reference for every leader's give, which is a
+  protocol change.
 - **A question drawn right after the node's last look can get its repeated Enter** (t-17908, agent-335, by reading). The node enters a prompt
   again only after one read of the screen shows it alone in the box and the agent idle, with the terminal's writer held. That keeps a
   person's keys out, not the program: what it draws between the read and the key is not seen (`tick` in
