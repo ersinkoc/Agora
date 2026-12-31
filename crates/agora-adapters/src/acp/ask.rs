@@ -328,6 +328,13 @@ impl Calls {
     pub(super) fn clear(&mut self) {
         self.open.clear();
     }
+
+    /// Ends the open call with this exact id (t-17598: when a `session/update` line that ended it was too long to read).
+    pub(super) fn end(&mut self, id: &str) {
+        if let Some(at) = self.open.iter().position(|(k, _)| k == id) {
+            self.open.remove(at);
+        }
+    }
 }
 
 fn call_id(u: &Value) -> Option<&str> {

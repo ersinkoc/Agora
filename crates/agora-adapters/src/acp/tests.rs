@@ -1,4 +1,4 @@
-fn bridge_with_buffered_chat() -> std::io::Result<super::Bridge<Vec<u8>>> {
+pub(super) fn bridge_with_buffered_chat() -> std::io::Result<super::Bridge<Vec<u8>>> {
     use super::*;
 
     let mut bridge = Bridge {
