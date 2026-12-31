@@ -1,0 +1,1 @@
+- **Add a project no longer loses a folder typed right after it opens.** In Safari this could still happen, very seldom.

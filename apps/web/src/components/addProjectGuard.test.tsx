@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, useLayoutEffect } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearReloadDrafts, setDraftOwner } from '../net/reloadDrafts';
@@ -134,7 +135,7 @@ describe('AddProjectDialog choose guard', () => {
   it('keeps words the dialog had no time to draw before it closed', async () => {
     const d = dialog(), inspect = vi.fn();
     await d.draw(inspect);
-    // Typed while React commits something else: it cannot draw the words at once and puts the old, empty value back into the field.
+    // Typed while React commits something else: it cannot draw the words at once.
     let left: string | undefined;
     const Busy = () => {
       useLayoutEffect(() => {
@@ -147,12 +148,64 @@ describe('AddProjectDialog choose guard', () => {
     };
     const other = createRoot(document.body.appendChild(document.createElement('div')));
     await act(async () => { other.render(<Busy />); });
-    expect(left).toBe('');
+    expect(left).toBe('/work/unsent');
     await d.draw(inspect, false);
     await d.draw(inspect);
     expect(d.input().value).toBe('/work/unsent');
     act(() => other.unmount());
     d.end();
+  });
+
+  it('keeps words typed just before a drawing that comes ahead of React\'s own listener (t-18239)', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    const draw = () => root.render(<AddProjectDialog onClose={() => {}} adding={{ machines: [laptop], known: [], inspect: vi.fn() } as never} />);
+    const field = () => document.querySelector<HTMLInputElement>('[data-project-add] input:not([type])')!;
+    await act(async () => draw());
+    // A browser may run waiting work between two listeners of one event; a page's script cannot, so the drawing is forced here.
+    const between = vi.fn(() => flushSync(draw));
+    addEventListener('input', between, { capture: true, once: true });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), '/work/unsent');
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(between).toHaveBeenCalledOnce();
+    expect(field().value).toBe('/work/unsent');
+    await act(async () => root.render(null));
+    await act(async () => draw());
+    expect(field().value).toBe('/work/unsent');
+    act(() => root.unmount());
+  });
+
+  it('shows the folder that was pressed or looked through, and leaves typed words after a refusal', async () => {
+    const root = createRoot(document.body.appendChild(document.createElement('div')));
+    const inspect = vi.fn(async (_node: string, path: string) => { if (path !== '/work/good') throw { code: 'directory.not_found' }; return { path: '/work/good/real', projectId: 'id:good', gitRoot: '', branch: '', portable: false }; });
+    const list = vi.fn(async () => ({ path: '/srv/seen', parent: '/srv', entries: [], truncated: false }));
+    await act(async () => { root.render(<AddProjectDialog onClose={() => {}}
+      adding={{ machines: [laptop], known: [{ node: 'm1', path: '/work/known', label: 'Known' }], inspect, list } as never} />); });
+    const field = () => document.querySelector<HTMLInputElement>('[data-project-add] input:not([type])')!;
+    const type = (words: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), words);
+      field().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const refused = () => document.querySelector('[data-project-add] [role=alert]');
+    await type('/work/typed');
+    await press(t('start-select-directory'));
+    expect(refused()).not.toBeNull();
+    expect(field().value).toBe('/work/typed');
+    await act(async () => { document.querySelector<HTMLButtonElement>('[data-project-add] li .kit-row')!.click(); });
+    expect(inspect).toHaveBeenLastCalledWith('m1', '/work/known', false);
+    expect(refused()).not.toBeNull();
+    expect(field().value).toBe('/work/known');
+    await press(t('start-browse'));
+    await act(async () => { [...document.querySelectorAll<HTMLButtonElement>('[data-project-add] [aria-busy] button')].find((b) => b.textContent === t('start-select-directory'))!.click(); });
+    expect(inspect).toHaveBeenLastCalledWith('m1', '/srv/seen', false);
+    expect(field().value).toBe('/srv/seen');
+    // A folder that was read is shown by its own path; Change gives the field back with it.
+    await type('/work/good');
+    await press(t('start-select-directory'));
+    await press(t('ide-folder-change'));
+    expect(field().value).toBe('/work/good/real');
+    act(() => root.unmount());
   });
 
   it('forgets a typed folder when this browser\'s device is removed, and what was typed until a new key takes its place', async () => {

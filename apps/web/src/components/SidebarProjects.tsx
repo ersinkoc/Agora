@@ -180,6 +180,10 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
   const away = !online.some((m) => m.id === node);
   const machine = adding.machines.find((m) => m.id === node);
   const [path, setPath] = useState(draft?.path ?? '');
+  // The field holds its own words: React writes a `value` over them when it draws between the browser's input event and onChange, and
+  // then never calls onChange (t-18239). A path that is not typed is put into the field here.
+  const field = useRef<HTMLInputElement>(null);
+  const putPath = (at: string) => { setPath(at); if (field.current) field.current.value = at; };
   useUnsavedForm(!!path);
   const [info, setInfo] = useState<DirectoryInfo>();
   const [error, setError] = useState<string>();
@@ -212,7 +216,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
     } catch (e) {
       if (mine === asked.current) {
         const reason = directoryReasonKey(refusalCode(e, 'DirectoryInspect'));
-        if (reason === 'approval-not-trusted') setPath(at);
+        if (reason === 'approval-not-trusted') putPath(at);
         setError(reason);
       }
     } finally {
@@ -276,7 +280,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
               <Button size="sm" onClick={() => setInfo(undefined)}>{t('ide-folder-change')}</Button>
             </div> : <>
               <div className="flex gap-2">
-                <input value={path} disabled={busy} autoFocus className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} placeholder={t('start-directory-placeholder')}
+                <input ref={field} defaultValue={path} disabled={busy} autoFocus className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} placeholder={t('start-directory-placeholder')}
                   onChange={(e) => { setPicked(node); setPath(e.target.value); keep(e.target.value); /* now: the dialog may close before these words are drawn */ }} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && path.trim() && !busy) void choose(); }} />
                 <Button variant="primary" disabled={!path.trim() || busy || away} onClick={() => void choose()}>{t('start-select-directory')}</Button>
               </div>
@@ -285,7 +289,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
                 <div className="flex items-center gap-1.5">
                   <button type="button" className="ide-iconbtn" disabled={!browse.listing?.parent || browse.busy} onClick={() => void look(browse.listing?.parent ?? '')} aria-label={t('start-browse-up')} title={t('start-browse-up')}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" /></button>
                   <code dir="ltr" className="min-w-0 flex-1 truncate text-caption" title={visible(browse.listing?.path ?? '')}>{browse.listing ? visible(browse.listing.path) : '…'}</code>
-                  <Button variant="primary" size="sm" disabled={!browse.listing || busy || away} onClick={() => { const p = browse.listing?.path ?? ''; setBrowse(undefined); setPath(p); void choose(p); }}>{t('start-select-directory')}</Button>
+                  <Button variant="primary" size="sm" disabled={!browse.listing || busy || away} onClick={() => { const p = browse.listing?.path ?? ''; setBrowse(undefined); putPath(p); void choose(p); }}>{t('start-select-directory')}</Button>
                   <button type="button" className="ide-iconbtn" onClick={() => setBrowse(undefined)} aria-label={t('start-browse-close')} title={t('start-browse-close')}><Icon name="close" className="size-4" /></button>
                 </div>
                 {browse.failed && <p role="alert" className="m-0 text-caption text-danger">{t('start-browse-failed')}</p>}
@@ -300,7 +304,7 @@ export function AddProjectDialog({ adding, onClose, initialNode }: { adding: Pro
               {known.length > 0 && !browse && <div className="grid min-w-0 grid-cols-1 gap-1">
                 <span className="text-caption text-muted">{t('ide-folder-known')}</span>
                 <ul className="m-0 grid grid-cols-1 max-h-44 list-none gap-0.5 overflow-y-auto p-0">
-                  {known.map((p) => <li key={p.path} className="flex min-w-0 items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy || away} onClick={() => { setPath(p.path); void choose(p.path); }}>
+                  {known.map((p) => <li key={p.path} className="flex min-w-0 items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy || away} onClick={() => { putPath(p.path); void choose(p.path); }}>
                     <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
                   </button>
                   {forgetting.button(node, p, false, busy)}</li>)}
