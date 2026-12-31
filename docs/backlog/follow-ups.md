@@ -26,6 +26,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   only the rows in sight, as the agents' list does, is not tried. `content-visibility` on the rows brings 39 ms, but 64 to 66 ms two
   frames after the press.
 
+- **On Windows a prompt for a program that never reads its input shows as sent** (t-17908, from reading by agent-169, 2026-12-31). The
+  console host takes input whether or not the program reads it, so the write ends at once (`conpty.rs`) and nothing tells the node that the
+  prompt was not taken. On macOS and Linux the write waits, and its sender hears that the prompt was not typed.
+
 - **Show all on a large diff can still pass 100 ms under load** (t-15908, t-16092, 2026-12-28; AERO, 20,000 rows, 12 CPU workers, five runs
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
 - **A card cannot show that the agent has yet to confirm receipt** (t-15886). The board needs a delivery acknowledgement in the snapshot to distinguish a pending handoff from work in progress.
