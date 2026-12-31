@@ -47,8 +47,9 @@ In the terminal client, Space chooses a Review card, `*` chooses all shown (or n
 On a Backlog card, choose **Give to an agent**. Pick a running agent from the project on a connected machine that
 can take tasks, or start a new one from the picker when that option is available. Check who will receive the task
 and confirm **Give the task**. A task whose dependencies are unfinished or that another agent has already claimed
-can be refused. A task given during the agent's current turn waits until that turn ends. The agent keeps its own
-settings and approval requirements.
+can be refused. A task waits until the agent is free. It also waits while words somebody typed into the agent's terminal
+are not sent yet: send or delete them. If it still waits after 15 minutes, the task comes back to the board; on a shared
+board its **Details** say so. The agent keeps its own settings and approval requirements.
 
 On a board kept on one machine (local Review), **Give to an agent** lists only that machine's agents, and it is offered once
 that machine runs a build that supports it. If the board changed since you opened it (for example it moved to the shared

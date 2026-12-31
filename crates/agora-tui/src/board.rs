@@ -2333,7 +2333,7 @@ pub fn stop_refusal_text(e: &ErrorInfo, flow: &FlowStopTarget, whole: bool, t: T
     t(key, &[])
 }
 
-/// What a given task came to: sent, or sent and waiting until the agent's current turn ends.
+/// What a given task came to: sent, or sent and waiting (for the agent's turn to end, or for unsent words to leave its box).
 pub fn result_text(r: Option<&TaskDispatchResult>, agent: &str, t: Text<'_>) -> String {
     let agent = [("agent", Arg::Str(one_line(agent, FULL)))];
     if r.is_some_and(|r| r.queued) {
@@ -4358,6 +4358,18 @@ mod tests {
             "tui-give-queued agent=a"
         );
         assert_eq!(result_text(None, "a", &text), "tui-give-sent agent=a");
+        // The words name both things a task waits for, and fit in one footer line.
+        for (locale, both) in [
+            ("en", ["busy", "unsent words"]),
+            ("tr", ["Meşgulken", "yarım yazısı"]),
+        ] {
+            let catalog = agora_i18n::Catalog::for_locale(locale);
+            let say = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            let notice = result_text(Some(&queued), "claude · amber", &say);
+            assert!(both.iter().all(|w| notice.contains(w)), "{notice}");
+            let wide = footer("", &notice, String::new()).width();
+            assert!(wide <= 80, "{wide}: {notice}");
+        }
         let s = snapshot();
         let mut lacking = Lacking::default();
         assert_eq!(

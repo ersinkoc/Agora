@@ -154,7 +154,7 @@ describe('Give to an agent on the board', () => {
     expect(dialog().querySelector('[role=status]')).not.toBeNull();
   });
   it('says it waits for the turn to end when it was queued', async () => {
-    expect(await sendWith({ ok: true, queued: true })).toContain('It waits until the agent\'s current turn ends.');
+    expect(await sendWith({ ok: true, queued: true })).toContain('It waits until the agent is free, with no unsent words in its terminal.');
   });
   it('shows the refusal sentence, and lets the person choose another agent', async () => {
     const text = await sendWith({ ok: false, ...giveRefusal('task.not_open') });
@@ -280,7 +280,7 @@ describe('review fixes', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(dialog()).not.toBeNull();
     await act(async () => { answer({ ok: true, queued: true }); await Promise.resolve(); });
-    expect(dialog().textContent).toContain('It waits until the agent\'s current turn ends.');
+    expect(dialog().textContent).toContain('It waits until the agent is free, with no unsent words in its terminal.');
     // Once the answer is there, Escape closes as usual (the same key that was held back while sending).
     key(document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -518,7 +518,7 @@ describe('start a new agent for the task', () => {
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]![0].id).toBe('n1/agent-9');
     expect(giveRequest(send.mock.calls[0]![0], send.mock.calls[0]![1])).toEqual({ node: 'n1', body: { taskDispatch: { projectId: 'p', taskId: 't-1', agentId: 'agent-9', byUser: '' } } });
-    expect(dialog().textContent).toContain('Sent to claude · agent-9. It waits until the agent is ready and its current turn ends.');
+    expect(dialog().textContent).toContain('Sent to claude · agent-9. It waits until the agent is ready and free, with no unsent words in its terminal.');
   });
 
   it('returns to the picker with the start\'s refusal when it failed, and sends nothing', async () => {

@@ -50,7 +50,8 @@ Terminal istemcisinde Boşluk bir İnceleme kartını seçer, `*` görünenlerin
 Bekleyen sütunundaki kartta **Bir ajana ver** seçeneğini kullanın.
 Bağlı bir makinede çalışan, görevi alabilecek bir proje ajanı seçin. Seçenek varsa aynı listeden yeni bir ajan da başlatabilirsiniz.
 Alıcıyı kontrol edin ve **Görevi ver** ile onaylayın. Bağımlılıkları tamamlanmamış veya başka bir ajanın üstlendiği görev reddedilebilir.
-Ajanın turu sürerken verdiğiniz görev o turun sonuna kadar bekler. Ajanın kendi ayarları ve onay gereklilikleri korunur.
+Görev, ajan boşalana kadar bekler. Ajanın terminaline yazılmış ama gönderilmemiş bir yazı varken de bekler: yazıyı gönderin ya da silin.
+15 dakika sonra hâlâ bekliyorsa görev panoya geri döner; paylaşılan panoda bu, kartın **Ayrıntılar** bölümünde yazar. Ajanın kendi ayarları ve onay gereklilikleri korunur.
 
 Tek makinede tutulan panoda (yerel İnceleme) **Bir ajana ver** yalnızca o makinenin ajanlarını listeler.
 Seçenek makine bunu destekleyen bir sürüm çalıştırdığında görünür. Panoyu açtığınızdan beri pano değiştiyse, örneğin paylaşılan panoya taşındıysa,

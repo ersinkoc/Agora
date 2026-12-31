@@ -74,7 +74,7 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   approvals). A running agent whose last turn is Finished is between turns and is offered; a closed or interrupted one is not. The
   confirmation names task, agent, kind, machine and project in full and, for an agent that acts without asking, says so; nothing is sent
   before "Give the task". The confirmation shows the agent as it is now (a switch to or from acting freely appears while it is open) and
-  checks it again when sending: an agent that stopped, was closed or interrupted, or left the project is not sent to, and the dialog says so. The answer is "Sent to <agent>", "Sent ... it waits until the agent's current turn ends" (queued), or the refusal
+  checks it again when sending: an agent that stopped, was closed or interrupted, or left the project is not sent to, and the dialog says so. The answer is "Sent to <agent>", "Sent ... it waits until the agent is free, with no unsent words in its terminal" (queued), or the refusal
   in plain words (taken or done, waits for another task, gone, not of this project, the agent's queue is full, the terminal program cannot
   take a pasted task, the board cannot be reached, too many tasks given in a minute). The hub publishes which machines support
   `task.dispatch` (ADR-0132). When support is unknown, the window remembers a refusal until the machine goes offline or the window
@@ -103,7 +103,7 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   the window stays on the board (it does not open the new agent) and, as soon as the new agent (that machine and id) shows up, the same
   confirmation follows for it; only "Give the task" sends it. After 60 seconds without it the dialog says it has not appeared yet and
   offers Back (it still follows the agent). An agent that is still starting gets it when it is ready (the machine holds it; the answer then says
-  "it waits until the agent is ready and its current turn ends"). Starting a helper under a parent is not offered: the window has no way
+  "it waits until the agent is ready and free, with no unsent words in its terminal"). Starting a helper under a parent is not offered: the window has no way
   for a person to start a helper (helpers are agent-made, ADR-0057), so decision 8's "start a new one under a parent" stays the agent's path.
 - **Helper first** (ADR-0096 step 2): in a window that can start agents, the picker's first entry is **Start Helper for this task** (the
   person's default ready agent, Settings → Helper; its own name when the person chose one of theirs), a 44 px accent card above the running
@@ -182,7 +182,7 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   when the agent acts without asking (the question, the task, that warning and the keys always come first; the other rows are
   left out when the window is small, and a window too small even for those says so and does not give the task); only a `g` pressed after it is on the screen gives the task (Enter, the key that chose the agent,
   never does, keys typed before it are set aside, and a paste or several keys at once never answer it). The footer then says "Sent to
-  ...", "... it waits until the agent's current turn ends", or the refusal in words; the agent is checked again when sending. The picker
+  ...", "... it waits while the agent is busy or has unsent words", or the refusal in words; the agent is checked again when sending. The picker
   leaves out machines whose snapshot capabilities omit `task.dispatch` (ADR-0132). When support is unknown, the terminal client
   remembers a capability refusal until the hub reports support, the machine goes offline or changes build or program, or the client
   loses its hub connection. A limited device is asked the console's one-hour grant question for that agent

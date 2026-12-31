@@ -120,7 +120,7 @@ try {
   await give.getByRole('button', { name: 'Give the task', exact: true }).click();
   await give.locator('[data-give-step="result"]').waitFor();
   const answer = await give.locator('[role=status]').innerText();
-  assert.match(answer, /^Sent to .+\.( It waits until the agent is ready and its current turn ends\.)?$/);
+  assert.match(answer, /^Sent to .+\.( It waits until the agent is ready and free, with no unsent words in its terminal\.)?$/);
   await shoot('sent');
   await give.getByRole('button', { name: 'Done', exact: true }).click();
   await give.waitFor({ state: 'detached' });
