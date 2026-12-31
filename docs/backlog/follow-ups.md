@@ -30,6 +30,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   console host takes input whether or not the program reads it, so the write ends at once (`conpty.rs`) and nothing tells the node that the
   prompt was not taken. On macOS and Linux the write waits, and its sender hears that the prompt was not typed.
 
+- **The glob package used to generate the web's protocol code has open advisories** (t-18316, `npm audit`, 2026-12-31). All moderate, for
+  glob 9.2.0 to 15.0.13; `apps/web/package-lock.json` holds 14.0.7, for `protobufjs-cli` alone, a development dependency that is not in the
+  window we ship and reads only our own schema. No 14.x is mended (14.0.9 is the last). 15.0.14 would need the override in `package.json`
+  moved to a new major version; whether `protobufjs-cli` works with it is not tried.
+
 - **Show all on a large diff can still pass 100 ms under load** (t-15908, t-16092, 2026-12-28; AERO, 20,000 rows, 12 CPU workers, five runs
   each). The longest task fell from 113 to 77 ms (median), but one run of five took 102 ms ([earlier measurement](../reviews/2026-12-27-changes-layout.md)).
 - **A card cannot show that the agent has yet to confirm receipt** (t-15886). The board needs a delivery acknowledgement in the snapshot to distinguish a pending handoff from work in progress.
