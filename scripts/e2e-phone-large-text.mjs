@@ -40,7 +40,7 @@ const WINDOWS = [
 
 const PAGES = Object.entries({
   home: '#/', needs: '#/needs', agents: '#/agents', agent: '#/agent/a1', 'agent-asks': '#/agent/a2',
-  projects: '#/projects', 'project-overview': '#/projects/demo-login', 'project-tasks': '#/projects/demo-login/tasks',
+  projects: '#/projects', 'project-overview': '#/projects/demo-login', 'project-tasks': '#/projects/demo-login/tasks', 'project-doing': '#/projects/demo-login/tasks',
   'project-changes': '#/projects/demo-login/changes', 'project-settings': '#/projects/demo-login/settings', flow: '#/board/flow',
   'agent-steps': '#/agent/a9', chat: '#/messages', 'chat-all': '#/messages/all',
   machines: '#/machines', machine: '#/machines/laptop', 'machine-updates': '#/machines/laptop/updates',
@@ -53,6 +53,10 @@ const PAGES = Object.entries({
 
 // What to press on a page before it is read: the agent's conversation, and every step in it opened.
 const PRESS = {
+  'project-doing': async (page) => {
+    const doing = page.locator('[data-lane-tab="doing"]');
+    if (await doing.isVisible()) await doing.click();
+  },
   'agent-steps': async (page) => {
     await page.locator('[data-view="chat"]').press('Enter');
     await page.locator('[data-live-step]').waitFor();
@@ -76,7 +80,7 @@ function withSteps() {
 }`;
 
 /** Runs in the page: the faults of what is drawn now, each said once by the outermost element that has it. */
-function faults() {
+function faults({ route, touch }) {
   const width = document.documentElement.clientWidth;
   const say = (el) => {
     const words = (el.getAttribute('aria-label') || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
@@ -277,10 +281,48 @@ function faults() {
   // Said, not failed: a control under 24 px either way (WCAG 2.5.8), to hold two versions side by side. A link in a sentence is exempt.
   const small = controls.filter((el) => !(el.matches('a') && getComputedStyle(el).display === 'inline')).map((el) => [el, el.getBoundingClientRect()])
     .filter(([, r]) => r.width < 23.5 || r.height < 23.5).map(([el, r]) => `${Math.round(r.width)} x ${Math.round(r.height)} px ${say(el)}`);
+  // The page can fit while a menu escapes its own card or a colour covers the next target.
+  const inside = [];
+  // What a task's card says stays in the card: the lane round it scrolls, so its edge alone does not say so.
+  for (const card of document.querySelectorAll('[data-task-id]')) {
+    const edge = card.getBoundingClientRect();
+    const out = new Set();
+    for (const el of card.querySelectorAll('*')) {
+      if (![...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim()) || !shown(el, el.getBoundingClientRect())) continue;
+      const cut = frameOf(el, true);
+      if (cut.box && card.contains(cut.box) && cut.box.getBoundingClientRect().right <= edge.right + 1) continue;
+      const over = Math.round(Math.max(...wordRects(el).map((r) => r.right)) - edge.right);
+      if (over > 1) out.add(`${over} px beyond its task's card: ${say(el)}`);
+    }
+    inside.push(...out);
+  }
+  if (route === 'machine-settings' && touch) {
+    const dots = [...document.querySelectorAll('.machine-colour__swatch > span')].filter((el) => shown(el, el.getBoundingClientRect()));
+    if (dots.length < 2) inside.push('no frame colour choices to check');
+    for (const dot of dots) {
+      const r = dot.getBoundingClientRect();
+      const b = dot.parentElement.getBoundingClientRect();
+      // Leave space for the selected colour's 3.5 px ring on every side.
+      if (Math.min(r.left - b.left, b.right - r.right, r.top - b.top, b.bottom - r.bottom) < 3.4)
+        inside.push(`frame colour and ring exceed target: ${r.width} in ${b.width}`);
+    }
+  }
+  if (route === 'project-tasks' || route === 'project-doing') {
+    const heads = [...document.querySelectorAll('.board-card__head')].filter((el) => shown(el, el.getBoundingClientRect()));
+    if (route === 'project-doing' && !heads.some((h) => h.querySelector(':scope > span.tabular-nums'))) inside.push('no elapsed time to check');
+    if (!heads.length) inside.push('no task cards to check');
+    for (const head of heads) {
+      const menu = head.querySelector('[aria-haspopup="menu"]');
+      const card = head.closest('[data-task-id]').getBoundingClientRect();
+      const r = menu?.getBoundingClientRect();
+      if (!r || r.left < card.left - 1 || r.right > card.right + 1 || (touch && Math.min(r.width, r.height) < 43.5))
+        inside.push(`task menu missing, too small or outside card: ${say(head)} (${r?.width} × ${r?.height}, right ${r?.right} vs ${card.right})`);
+    }
+  }
   const seen = new Map();
   for (const one of out) if (!seen.has(one.el) || seen.get(one.el).over < one.over) seen.set(one.el, one);
   return {
-    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...pills, ...overlaps, ...alone, ...broken, ...new Set(still), ...new Set(more)],
+    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...inside, ...pills, ...overlaps, ...alone, ...broken, ...new Set(still), ...new Set(more)],
     page: Math.round(document.documentElement.scrollWidth - width),
     texts: document.body.innerText.trim().length,
     small,
@@ -290,7 +332,11 @@ function faults() {
 // The development server, not a build: the sample pages are there, and a build needs gigabytes of memory for the same drawing.
 const web = join(root, 'apps/web');
 const server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error',
-  plugins: [{ name: 'more-steps', enforce: 'pre', transform: (code, id) => (id.split('?')[0].endsWith('/src/demoChat.ts')
+  plugins: [
+    // The sample tasks have owners but no claim time. Exercise the real elapsed-time label too.
+    { name: 'task-time', enforce: 'pre', transform: (code, id) => id.split('?')[0].endsWith('/src/fixtures.ts')
+      ? code + "\nfor (const task of demoBoards[0]?.tasks ?? []) if (task.status === 'claimed') task.claimAt = Date.now() - 3_720_000;" : undefined },
+    { name: 'more-steps', enforce: 'pre', transform: (code, id) => (id.split('?')[0].endsWith('/src/demoChat.ts')
     ? code.replace('export function demoTerminalConversation', 'function demoTerminalConversation') + moreSteps : undefined) }],
   server: { host: '127.0.0.1', port: 0, strictPort: false, hmr: false, watch: null } });
 await server.listen();
@@ -322,7 +368,7 @@ try {
             if (name !== 'agent-asks' && await later.count()) { await later.click(); await page.waitForTimeout(350); }
             if (PRESS[name]) { await PRESS[name](page); await page.waitForTimeout(350); }
             const size = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
-            const { faults: found, page: wider, texts, small } = await page.evaluate(faults);
+            const { faults: found, page: wider, texts, small } = await page.evaluate(faults, { route: name, touch });
             const ok = found.length === 0 && wider <= 1 && size === `${16 * scale}px` && texts > 20;
             walked++;
             if (!ok) failed++;

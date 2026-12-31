@@ -82,4 +82,19 @@ button.project-faces { cursor: pointer; border-radius: var(--pill-in); }
   .board-card__head > [data-task-number] { justify-content: flex-start; min-width: var(--tap); min-height: var(--tap); }
   /* A finger's size, not the text's: with large text the ⋯ stood outside the card (t-18318). */
   .board-card__head [aria-haspopup='menu'] { width: var(--tap); height: var(--tap); }
+
+  /* In a narrow board, give the time its own line below the number and menu.
+     The targets must no longer extend into the next line. */
+  @container (max-width: 13rem) {
+    .board-card__head:has(> span.tabular-nums) { flex-wrap: wrap; gap: var(--space-1); }
+    .board-card__head:has(> span.tabular-nums) > * { margin-block: 0; }
+    .board-card__head > span.tabular-nums { order: 1; flex-basis: 100%; }
+
+    /* Keep the portrait beside the name. The status, machine and action can use the full row. */
+    .board-who { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-1); }
+    .board-who > .grid { display: contents; }
+    .board-who .text-muted, .board-who > button { grid-column: 1 / -1; }
+    .board-who .text-muted { flex-wrap: wrap; }
+    .board-who .kit-word { max-width: 100%; overflow-wrap: anywhere; }
+  }
 }
