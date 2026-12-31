@@ -34,6 +34,7 @@
     {"id": "usage.palette-pane", "steps": [{"place": "Agents"}, {"key": "Control+K"}, {"key": "p"}, {"key": "a"}, {"key": "n"}, {"key": "e"}, {"click": ".palette [role=option]:has-text(\"Usage pane\")"}], "expect": "[data-pane] [data-usage-all=side]"}
   ],
   "demoPhone": [
+    {"id": "phone.machine.whole-reason", "steps": [{"click": "[data-phone-tab=machines]"}], "expect": "[data-phone-machine-row=build] .machine-phone-row__reason"},
     {"id": "demo.phone.agents", "steps": [{"click": "[data-phone-tab=agents]"}], "expect": ".phone-agents [data-agent-row]"},
     {"id": "demo.phone.preview-news", "steps": [{"click": "[data-phone-tab=agents]"}, {"click": ".phone-agents [data-agent-row='a1']"}, {"waitFor": "[data-phone-preview][aria-label*='5173'] .ide-iconbtn__dot"}, {"back": true}], "expect": "[data-phone-tab=agents][aria-current=page]"},
     {"id": "phone.agent.location", "steps": [{"click": "[data-phone-tab=agents]"}, {"click": ".phone-agents [data-agent-row='a8']"}, {"waitFor": ".phone__top [data-pane-who-branch]:has-text('fix/login')"}, {"back": true}], "expect": "[data-phone-tab=agents][aria-current=page]"},

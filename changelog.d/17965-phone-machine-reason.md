@@ -1,0 +1,1 @@
+- On a phone, the reason a machine needs attention now wraps so you can read it in full at larger text sizes.

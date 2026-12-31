@@ -90,6 +90,19 @@ try {
 
   const idle = await look();
   console.log(`idle ${JSON.stringify(idle)}`);
+  // Count what the terminal program actually received after its first settled size, including transient resizes.
+  check(idle.told > 0, 'the program logged its initial size');
+  for (let n = 1; n <= 3; n++) {
+    act('work' + n);
+    await said.waitFor();
+    await settled();
+    same(idle, await look(), 'the terminal stays put during turn ' + n);
+    act('idle' + n);
+    await line.waitFor({ state: 'detached' });
+    await settled();
+    same(idle, await look(), 'the terminal stays put after turn ' + n);
+  }
+  same([idle.size], lines('sizes').slice(idle.told - 1), 'one terminal size over three turns');
   act('begin');
   await said.waitFor();
   await settled();

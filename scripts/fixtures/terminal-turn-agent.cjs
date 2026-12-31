@@ -30,6 +30,21 @@ const steps = {
   end: () => { hook('PostToolUse', call('toolu_3')); agent([{ type: 'text', text: 'Done.' }]); setTimeout(() => hook('Stop'), 300); },
 };
 
+// Three ordinary turns with no request taking space. Use distinct tool calls and wait for each Stop in the driver.
+for (let n = 1; n <= 3; n++) {
+  const id = 'toolu_plain_' + n;
+  steps['work' + n] = () => {
+    person('check ' + n);
+    hook('UserPromptSubmit');
+    setTimeout(() => hook('PreToolUse', call(id)), 300);
+  };
+  steps['idle' + n] = () => {
+    hook('PostToolUse', call(id));
+    agent([{ type: 'text', text: 'Checked ' + n }]);
+    setTimeout(() => hook('Stop'), 300);
+  };
+}
+
 writeFileSync(session, `${JSON.stringify({ type: 'usage', cwd: process.cwd(), model: 'm', in: 1, out: 1 })}\n`);
 process.stdout.on('resize', size);
 size();

@@ -107,6 +107,19 @@ try {
         if (shots) await page.screenshot({ path: join(shots, `targets-machines-palette-${width}-${scheme}.png`), animations: 'disabled' });
         await page.keyboard.press('Escape');
         await palette.waitFor({ state: 'hidden' });
+        // The build server has a low-disk warning. Its last words include the free space, also at 200% text.
+        const reason = page.locator('[data-phone-machine-row="build"] .machine-phone-row__reason');
+        await reason.waitFor();
+        const large = await page.addStyleTag({ content: 'html { --text-scale: 2 !important; }' });
+        await reason.scrollIntoViewIfNeeded();
+        const whole = await reason.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return parseFloat(getComputedStyle(el).fontSize) >= 24 && el.scrollWidth <= el.clientWidth + 1 &&
+            el.scrollHeight <= el.clientHeight + 1 && box.left >= -1 && box.right <= innerWidth + 1;
+        });
+        check(whole, `machines ${width} ${scheme}: the whole warning fits at 200% text`);
+        if (shots) await page.screenshot({ path: join(shots, `machine-reason-200-${width}-${scheme}.png`), animations: 'disabled' });
+        await large.evaluate(el => el.remove());
         // Keep the original swatch-button check too, on the Settings page where those buttons still live.
         await page.goto(base + '#/machines/laptop/settings');
         const swatches = page.locator('.machine-colour__swatch');

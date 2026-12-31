@@ -20,7 +20,7 @@
 .machine-phone-row .machine-health-meter__words { flex-wrap: wrap; white-space: normal; overflow: visible; overflow-wrap: anywhere; font-size: var(--text-caption); }
 .machine-phone-row[data-stale] .machine-meter__bar > span { background: var(--text-muted); }
 .machine-phone-row__note { margin: 0; color: var(--text-muted); font-size: var(--text-caption); }
-.machine-phone-row__reason { display: block; margin: 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); font-size: var(--text-caption); }
+.machine-phone-row__reason { display: block; margin: 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; color: var(--text-muted); font-size: var(--text-caption); }
 .machine-phone-row__permissions { display: inline-flex; flex-direction: column; justify-content: center; align-items: center; gap: var(--space-1); min-height: var(--tap); min-width: var(--tap); color: var(--text-muted); text-decoration: none; }
 .machine-phone-row__permission-marks { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-caption); }
 .machine-phone-row__notices { display: flex; flex-wrap: wrap; gap: var(--space-2); }

@@ -605,9 +605,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **On a machine's own board, a queued flow task dropped when its agent stops leaves no `NotDelivered` history line** (t-17752,
   2026-12-30). `dispatch_release_for` writes that history line only for `NotDelivered` (restart-lost prompts, t-17734), so a stopped
   agent's queued task on a local board still goes the way of an ordinary give-back.
-- **At 200% text a phone's machine row cuts its reason** (round 64, 2026-12-30, seen at 320 and 390 px in both engines). The one line under the
-  three figures ("/ disk almost full, 2.4 GB free") ends in an ellipsis there; the figures and counts wrap since round 64. The whole sentence
-  is on the machine's Overview.
+- **A phone's machine card clips the memory bar and the healthy count** (t-17965, 2026-12-31). At 320 px with 200% text in Turkish, the right edge cuts off part of the memory bar and 'Sorunsuz 1' in both themes, before and after the warning wraps.
 - **The threat model lacks a row its Turkish page cannot have yet** (2026-12-30). The website's build holds both pages to the same rows and
   code words, and `website/` is changed only with the maintainer's word. So T174 (the pictures kept on the agent's machine) stands in
   `docs/ux/image-paste.md` 5b, and a test in `chat/tests.rs` keeps the name `a_seed_keeps_at_most_six_well_formed_images_on_a_persons_text_entry`
@@ -622,10 +620,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   library's way to keep the page behind still. A way that no element inherits has to keep that, and the focus, as they are.
 - **The website's build belongs before a round is frozen** (2026-12-30). It ran last in round 64 and found two pages that differ from their
   Turkish ones when the tree was already under test on five machines. It takes a quarter of a minute.
-- **On a phone a coding agent's terminal changes its size at every turn** (measured 2026-12-30 on Linux, 390 x 844, 0.3.111 and round 64
-  alike). The line that says what the agent does comes when a turn begins and goes when it ends, so the terminal below loses and gets back
-  one row: 45x38 <-> 45x37, six sizes in three turns, and the agent's program draws its screen again each time. The line's place should be
-  kept from the first drawing. The test for it counts the sizes the machine saw over three turns.
 - **A change of screen scale can leave the graphics card's drawing unchecked** (t-17802, by reading). When the terminal still fits the same rows and columns, xterm sends no resize. Check the canvas width again at the new scale (`checkGpu` in `apps/web/src/terminal/renderer.ts`).
 - **A machine away from home still waits about a second for each dead address ahead of the one that works** (t-17817, measured on
   Windows, AERO, 2026-12-30). A hub's record holds up to eight addresses besides the link's own (`MAX_ADDRESSES`), and a hub with a LAN,
