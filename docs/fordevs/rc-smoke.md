@@ -15,6 +15,7 @@ scripts/rc-smoke.sh /path/to/unpacked/agora
 The runner needs Bash, Git, Node.js, Chromium and `playwright-core` in
 `$PW_DIR/node_modules`. Set `AGORA_FAKE_AGENT` to an existing fake executable to
 skip the build or use a different target directory. There is no web build step.
+It runs in Chromium only: `E2E_ENGINE=webkit` is refused.
 
 On Windows, run the script itself with Node.js, naming both executables, with Git for
 Windows installed and its `usr\bin` first on `PATH` (the fake agents run the Usage check's
