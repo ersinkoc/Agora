@@ -1,0 +1,1 @@
+- On a phone with large text, the stage buttons over a project's tasks grow with their words.

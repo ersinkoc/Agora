@@ -4,7 +4,8 @@
 // Agents, Projects, a project's tabs, Team chat, Machines, a machine's pages, an agent, its conversation with a group of steps opened and
 // a step that runs, More, Settings and its sections. On each page it lists
 //   1. every text, picture and control that ends beyond the page's edge, or beyond a box that cuts what does not fit;
-//   2. every button whose words stand outside it;
+//   2. every button whose words stand outside it,
+//      or stand higher than the pill drawn behind them (t-18505);
 //   3. every control that lies over another one of the same layer;
 //   4. every picture, mark or count that wrapping has left alone on a line, away from the words it belongs to;
 //   5. every word of at most eight letters that is broken in two (t-18401, t-18441): it needs the line, and what stands beside it the next;
@@ -126,10 +127,26 @@ function faults() {
       if (over > 2 && !control.contains(frameOf(node.parentElement, true).box ?? null)) out.push({ el: control, over, by: 'its own button' });
     }
   }
+  const wordRects = (el) => {
+    const range = document.createRange();
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const all = [];
+    while (texts.nextNode()) if (texts.currentNode.data.trim()) { range.selectNodeContents(texts.currentNode); all.push(...range.getClientRects()); }
+    return all;
+  };
   const CONTROL = 'button, a[href], input, select, textarea, [role="button"], [role="switch"], [role="tab"]';
   const controls = [...document.querySelectorAll(CONTROL)].filter((el) => shown(el, el.getBoundingClientRect()));
   for (const el of [...controls, ...document.querySelectorAll('img, svg, meter, progress, [role="meter"], [role="progressbar"]')]) {
     beyond(el, el.getBoundingClientRect());
+  }
+  // A pill drawn behind a control's words (its ::before) grows with them, or they stand out of it above and below.
+  const pills = [];
+  for (const el of controls) {
+    const pill = getComputedStyle(el, '::before');
+    if (pill.content === 'none' || pill.position !== 'absolute' || (parseFloat(pill.borderTopWidth) === 0 && pill.backgroundColor === 'rgba(0, 0, 0, 0)')) continue;
+    if (parseFloat(pill.width) < el.clientWidth - 4) continue; // a mark, not a ground
+    const words = Math.max(0, ...wordRects(el).map((r) => r.height));
+    if (words > parseFloat(pill.height) + 1) pills.push(`words ${Math.round(words)} px high on a pill of ${Math.round(parseFloat(pill.height))} px: ${say(el)}`);
   }
   // The part of an element a person can see: what no box round it cuts away (a list scrolled under the bar at the bottom is no overlap).
   const seenPart = (el, r = el.getBoundingClientRect()) => {
@@ -224,7 +241,7 @@ function faults() {
   const seen = new Map();
   for (const one of out) if (!seen.has(one.el) || seen.get(one.el).over < one.over) seen.set(one.el, one);
   return {
-    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...overlaps, ...alone, ...broken, ...new Set(still)],
+    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...pills, ...overlaps, ...alone, ...broken, ...new Set(still)],
     page: Math.round(document.documentElement.scrollWidth - width),
     texts: document.body.innerText.trim().length,
     small,
