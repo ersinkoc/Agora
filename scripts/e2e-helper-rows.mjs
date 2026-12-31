@@ -53,6 +53,11 @@ const machines = [{ id: 'white', name: 'WHITE', os: 'windows', online: true, age
 const noop = () => {};
 const params = new URLSearchParams(location.search);
 const width = Number(params.get('w') ?? 272);
+// Only this extra page removes the starter: the seven-row geometry fixtures above stay unchanged.
+if (params.has('orphan')) {
+  const at = fleet.findIndex(a => a.id === 'white/a2');
+  if (at >= 0) fleet.splice(at, 1);
+}
 // An agent's session bar (the row under its prompt) after a switch to a mode that skips approvals.
 const opt = (id, name, skipsPermissions = false) => ({ id, name, description: '', skipsPermissions });
 const session = { modes: [opt('default', 'Default'), opt('bypassPermissions', 'Bypass permissions', true)], models: [opt('sonnet', 'Sonnet')], currentMode: 'bypassPermissions', currentModel: 'sonnet', contextTokens: 48000, contextWindow: 200000 };
@@ -223,32 +228,45 @@ try {
     }
     await page.close();
   }
-  // t-680: the parent note shows where it has room and gives way where it has none, the tooltip still naming the parent. Since the
-  // two-line card (f1427df81) the model and change count are on line two, so only the name and the card's width decide it.
-  const helperPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
-  await helperPage.goto(base + '?w=480');
-  const helper = helperPage.locator('[data-agent-row="white/a4"]');
-  await helper.waitFor();
-  for (const [width, noteShown] of [[440, true], [234, true], [200, false]]) {
-    const row = await helper.evaluate((el, width) => {
-      el.style.flex = 'none';
-      el.style.width = width + 'px';
-      const cell = el.querySelector('[data-agent-name-cell]');
-      // The innermost span that says it: since e30158c2d the note starts with the helper icon (an element with no text of its own).
-      const note = [...cell.querySelectorAll('span')].filter((s) => s.textContent.startsWith('started by ')).at(-1);
-      return { width: el.offsetWidth, display: getComputedStyle(note).display, note: note.clientWidth,
-        name: cell.querySelector('[data-agent-name]').clientWidth, title: el.title };
-    }, width);
-    const good = row.width === width && row.name >= MIN_SHOWN && row.title.includes('started by rm-helper · teal')
-      && (noteShown ? row.note >= 48 : row.display === 'none');
-    if (!good) failed++;
-    console.log(`${good ? 'ok  ' : 'FAIL'} ${width} px helper with model and changes: ${JSON.stringify(row)}`);
-    if (shots) for (const theme of ['light', 'dark']) {
-      await helperPage.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
-      await helper.screenshot({ path: join(shots, `agents-helper-note-${width}-${theme}.png`), animations: 'disabled' });
+  // t-680/t-17931: a joined helper says the starter once to screen readers and in its title; the branch supplies the visual relation.
+  // With the starter absent, retain the original wide/narrow note checks as well as every name/width/title check.
+  for (const orphan of [false, true]) {
+    const helperPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await helperPage.goto(base + '?w=480' + (orphan ? '&orphan=1' : ''));
+    const helper = helperPage.locator('[data-agent-row="white/a4"]');
+    await helper.waitFor();
+    const parentPresent = await helperPage.locator('[data-agent-row="white/a2"]').count();
+    for (const [width, noteShown] of [[440, true], [234, true], [200, false]]) {
+      const row = await helper.evaluate((el, width) => {
+        el.style.flex = 'none';
+        el.style.width = width + 'px';
+        const cell = el.querySelector('[data-agent-name-cell]');
+        const parentNote = cell?.querySelector('[data-agent-parent]');
+        const note = parentNote?.querySelector('span');
+        const entry = el.closest('[data-agent-entry]');
+        const spoken = [...el.querySelectorAll('[data-helper-started-by]')];
+        return { width: el.offsetWidth, display: note ? getComputedStyle(note).display : 'missing', parentDisplay: parentNote ? getComputedStyle(parentNote).display : 'missing', note: note?.clientWidth ?? 0,
+          noteText: note?.textContent ?? '', name: cell?.querySelector('[data-agent-name]')?.clientWidth ?? 0, title: el.title,
+          depth: Number(entry?.dataset.helper ?? 0), deep: entry?.hasAttribute('data-helper-deep') ?? false,
+          spokenCount: spoken.length, spoken: spoken.map(s => s.textContent).join(' ') };
+      }, width);
+      const named = (await helperPage.getByRole('button', { name: /started by rm-helper · teal/ }).evaluateAll(els => els.map(el => el.getAttribute('data-agent-row')))).includes('white/a4');
+      const common = row.width === width && row.name >= MIN_SHOWN && row.title.includes('started by rm-helper · teal')
+        && row.noteText.startsWith('started by rm-helper · teal');
+      const relation = orphan
+        ? parentPresent === 0 && row.depth === 0 && (noteShown ? row.note >= 48 && named : row.display === 'none')
+        : parentPresent === 1 && row.depth > 0 && !row.deep && row.parentDisplay === 'none'
+          && row.spokenCount === 1 && row.spoken.includes('started by rm-helper · teal') && named;
+      const good = common && relation;
+      if (!good) failed++;
+      console.log(`${good ? 'ok  ' : 'FAIL'} ${width} px ${orphan ? 'orphan' : 'joined'} helper with model and changes: ${JSON.stringify({ ...row, named })}`);
+      if (shots) for (const theme of ['light', 'dark']) {
+        await helperPage.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+        await helper.screenshot({ path: join(shots, `agents-helper-note-${orphan ? 'orphan-' : ''}${width}-${theme}.png`), animations: 'disabled' });
+      }
     }
+    await helperPage.close();
   }
-  await helperPage.close();
 
   // The session bar: switched to a mode that skips approvals, so the sign says it was switched and names the mode.
   for (const [scale, width] of [[1, 640], [1.25, 360]]) {
