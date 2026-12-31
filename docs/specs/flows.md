@@ -52,7 +52,9 @@ With `at_once` above 1 (ADR-0169 Amendment G) each card in hand has a run of its
   that `take` runs, carries no card and is not in a turn. A card that waits for such an agent comes before a new one. With no `give` before
   the next `wait` or `check` the number alone decides.
 - **An agent carries one card of the project's flows at a time**, as developer or as reviewer. A run whose slot has only busy agents waits,
-  the oldest first; after ten minutes the leader is told once. Of two flows the one enabled first goes first.
+  the oldest first; after ten minutes the leader is told once. Of two flows the one enabled first goes first. Words that somebody left in
+  the agent's box hold a task up like a turn that is still going on. After 15 minutes the task is given back; a flow then asks another agent
+  of the slot.
 - Work sent back goes to the agent that wrote it when that one is free, else to the next free one. A review waits for an agent of its slot that
   did not hold the work, also while only the author is free.
 - `tasks` and `checks_per_hour` are counted over all cards, `steps_per_task` for each. A card in hand goes on when `tasks` is used up; only

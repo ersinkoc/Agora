@@ -1034,13 +1034,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   again only after one read of the screen shows it alone in the box and the agent idle, with the terminal's writer held. That keeps a
   person's keys out, not the program: what it draws between the read and the key is not seen (`tick` in
   `crates/agora-node/src/supervisor/left_prompt.rs`). It can only be closed by a program that says itself what it takes.
-- **Held tasks, flow tasks, and mail do not yet wait for a draft left in the agent's box** (t-18075, part 2). Window prompts refuse with
-  `box_not_empty`; `takes_held` (`crates/agora-node/src/daemon/workers.rs`) follows in part 2 so held tasks wait like a busy agent.
-- **An agent that gives a held card back can still be handed its text** (t-18075, agent-335, by reading). A task given to a terminal agent
-  that is busy waits in the node (`held` in `task_dispatch.rs`). When that agent releases, completes or hands on the card meanwhile,
-  `task_over` forgets only that it runs the card, not the waiting text. Another agent can claim the card, and the first one still gets the
-  text once it is idle. Mend, with part 2 of t-18075: the waiting text is barred before the board is asked, and goes or comes back by its
-  answer.
+- **A key typed between the look and the paste of a dispatched task can still go with the task** (t-18075, small form). Held and direct
+  gives check the box and wait while a draft stands (`box_holds_task` in `crates/agora-node/src/supervisor/left_prompt.rs`), and
+  `deliver_held` rechecks `is_running` and `given_claim_is_current` before pasting; closing the last millisecond gap between look and paste
+  needs a different give lifecycle. For a give held by a draft the window still says "It waits until the agent's current turn ends". Mail
+  delivery is still separate.
 - **Shift-F3 pressed while the node types a prompt does not keep its Enter back** (t-17908, agent-335). In a terminal that key and the
   answer to "where is the cursor" have the same bytes (`ESC [ 1 ; 2 R`), and the node takes them for the answer. No letter of the person's is
   sent by it. Telling them apart needs the window to say which it was.

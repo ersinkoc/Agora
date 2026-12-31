@@ -8211,6 +8211,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             !crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, &held([0xee; 16])),
             "a held give pinned to another run is never pasted"
         );
+        n.mesh.dispatches().claimed(&target, "t-2", false);
         assert!(crate::daemon::deliver_held(
             &n.ctx.supervisor,
             &n.mesh,
@@ -8252,7 +8253,10 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             told: false,
             parent: None,
         };
-        let here = crate::pause::Running { project, seen };
+        let here = crate::pause::Running {
+            project: project.clone(),
+            seen,
+        };
         let agents = std::collections::BTreeMap::from([(target.as_str().to_string(), here)]);
         pauses.look(agents, &NoMail, |_: &str, _: &str| false, at);
         assert!(!crate::daemon::takes_held(&n.ctx.sup(), &target));
@@ -8263,6 +8267,599 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             assert!(std::time::Instant::now() < end, "typed, and still kept");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+        // Let the previous prompt's Enter (150 ms after its text) finish before snapshotting `inputs()`.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+
+        // t-18075 part 2 (b): HELD-ROW — a held card released before `deliver_held`'s job runs is settled and types nothing;
+        // another agent's claim on the same card stays untouched.
+        let other = AgentId::new("other-agent");
+        let released = crate::task_dispatch::Held {
+            prompt: "HELD_ROW_SECRET".into(),
+            given: crate::task_dispatch::Given {
+                agent: target.clone(),
+                task_id: "t-held-row".into(),
+                shared: false,
+                anchor: None,
+                leader: None,
+            },
+        };
+        n.mesh.dispatches().kept.waits(&released.given, Some(run));
+        n.mesh.dispatches().claimed(&target, "t-held-row", false);
+        // Simulate release by `target` and re-claim by `other`.
+        n.mesh.dispatches().task_over(&target, "t-held-row");
+        n.mesh.dispatches().claimed(&other, "t-held-row", false);
+        let inputs_before = n
+            .ctx
+            .sup()
+            .terminal(&target)
+            .map(|t| t.inputs())
+            .unwrap_or(0);
+        assert!(crate::daemon::deliver_held(
+            &n.ctx.supervisor,
+            &n.mesh,
+            &released
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert_eq!(
+            n.ctx
+                .sup()
+                .terminal(&target)
+                .map(|t| t.inputs())
+                .unwrap_or(0),
+            inputs_before,
+            "released held card must type zero bytes to the old agent"
+        );
+        assert!(
+            n.mesh.dispatches().is_running(&other, "t-held-row", false),
+            "other agent's claim must stay untouched"
+        );
+    }
+
+    /// t-18075 part 2 helper: starts a real terminal agent with a `[[typed]]` box (`BOOT-FOOTER\n> `) where a person's typed
+    /// words echo inside the box and Enter draws a fresh empty box.
+    fn spawn_draft_box(n: &Node) -> Option<AgentId> {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED
+            || !agora_platform::PTY_SUPPORTED
+            || !std::process::Command::new("sh")
+                .args(["-c", "true"])
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            return None;
+        }
+        let repo = n.dir.join(P);
+        if !repo.join(".git").exists() {
+            std::fs::create_dir_all(&repo).unwrap();
+            for args in [
+                &["init", "-q", "-b", "main"][..],
+                &[
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                    "-c",
+                    "maintenance.auto=false",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "init",
+                ][..],
+            ] {
+                assert!(std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&repo)
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+        }
+        let manifest = concat!(
+            "kind = \"draftbox\"\n",
+            "display_name = \"DraftBox\"\n",
+            "version = \"1\"\n",
+            "min_engine = 52\n",
+            "input_box = '^>[^\\S\\n]*([^\\n]*?)[^\\S\\n]*$'\n",
+            "[[rules]]\nid = \"idle\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '^>'\nall = [{ contains = \"BOOT-FOOTER\" }]\n",
+            "[[ready]]\nid = \"empty\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '^>[^\\S\\n]*$'\nall = [{ contains = \"BOOT-FOOTER\" }]\n",
+            "[[typed]]\nid = \"typed\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '^>[^\\S\\n]+\\S'\nall = [{ contains = \"BOOT-FOOTER\" }]\n",
+            "[process]\nlaunch = [\"sh\", \"-c\", \"printf '\\\\033[?2004h\\\\nBOOT-FOOTER\\\\n> '; while IFS= read -r _; do printf '\\\\nBOOT-FOOTER\\\\n> '; done\"]\n",
+        );
+        n.ctx
+            .sup()
+            .register(agora_adapters::Manifest::parse(manifest).unwrap());
+        let begun = super::super::execute::execute(
+            &n.ctx,
+            &Cmd::AgentStart(v1::AgentStart {
+                project_id: P.into(),
+                kind: "draftbox".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let Some(v1::command_ok::Result::AgentStart(begun)) = begun.result else {
+            panic!("not a start");
+        };
+        let target = AgentId::new(begun.agent_id);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < end {
+            let ready = {
+                let sup = n.ctx.sup();
+                sup.terminal(&target).is_some_and(|t| t.bracketed_paste())
+                    && sup
+                        .terminal_readiness(&target)
+                        .is_some_and(|(s, d)| crate::task_dispatch::between_turns(s, d))
+            };
+            if ready {
+                n.mesh
+                    .mesh()
+                    .lock()
+                    .unwrap()
+                    .register(agora_mesh::broker::AgentInfo {
+                        id: target.clone(),
+                        kind: "draftbox".into(),
+                        node: "n".into(),
+                        project: P.into(),
+                        label: "draftbox".into(),
+                        worktree: String::new(),
+                        state: "idle".into(),
+                    });
+                return Some(target);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("draftbox terminal never became ready");
+    }
+
+    fn type_and_wait_draft(n: &Node, target: &AgentId, draft: &str) {
+        let input = n
+            .ctx
+            .sup()
+            .terminal(target)
+            .unwrap()
+            .input_handle()
+            .unwrap();
+        input.write_input(draft.as_bytes()).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            let sup = n.ctx.sup();
+            if sup.check_box_for_prompt(target, "x").is_err() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        panic!("draft {draft:?} never matched [[typed]]");
+    }
+
+    fn send_enter_and_wait_empty(n: &Node, target: &AgentId) {
+        let input = n
+            .ctx
+            .sup()
+            .terminal(target)
+            .unwrap()
+            .input_handle()
+            .unwrap();
+        input.write_input(b"\r").unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < end {
+            let sup = n.ctx.sup();
+            if sup.check_box_for_prompt(target, "x").is_ok() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        panic!("box never cleared after Enter");
+    }
+
+    /// t-18075 part 2 (a-direct): with a real person's draft on screen (`check_box_for_prompt` says `Err`), a direct give via
+    /// `task_dispatch_claiming` is held with zero bytes typed; once the person empties the box with Enter, the task goes once.
+    #[test]
+    fn a_direct_give_waits_for_a_persons_draft_then_goes_once() {
+        let (n, _gives) = asking("flow-direct-draft");
+        guarded(&n);
+        let Some(target) = spawn_draft_box(&n) else {
+            return;
+        };
+        type_and_wait_draft(&n, &target, "mine");
+        let inputs_before = n.ctx.sup().terminal(&target).unwrap().inputs();
+        let mut claim =
+            |task: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
+                Ok(crate::mesh_server::DispatchClaim {
+                    prompt: format!("DIRECT_TASK_{task}"),
+                    shared: false,
+                    anchor: None,
+                })
+            };
+        let proj = n
+            .ctx
+            .sup()
+            .list()
+            .into_iter()
+            .find(|v| v.id == target)
+            .unwrap()
+            .project;
+        let dispatch = v1::TaskDispatch {
+            project_id: proj,
+            task_id: "t-dir".into(),
+            agent_id: target.as_str().into(),
+            local_board_node_id: n.ctx.node_id.clone(),
+            ..Default::default()
+        };
+        let ok = super::actions::task_dispatch_claiming(&n.ctx, &dispatch, None, Some(&mut claim))
+            .unwrap();
+        let Some(v1::command_ok::Result::TaskDispatch(res)) = ok.result else {
+            panic!("not a TaskDispatch result");
+        };
+        assert!(res.queued, "direct give on a draft must be held: {res:?}");
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        assert_eq!(
+            n.ctx.sup().terminal(&target).unwrap().inputs(),
+            inputs_before,
+            "direct give must type zero bytes while the person's draft stands"
+        );
+
+        send_enter_and_wait_empty(&n, &target);
+        let inputs_after_enter = n.ctx.sup().terminal(&target).unwrap().inputs();
+        let seen = [crate::task_dispatch::Seen {
+            id: target.clone(),
+            running: true,
+            terminal: true,
+            run_id: None,
+        }];
+        let now = std::time::Instant::now();
+        let back = n.mesh.dispatches().tick(
+            &seen,
+            now,
+            now,
+            |a| {
+                (
+                    crate::daemon::takes_held(&n.ctx.sup(), a),
+                    std::time::Duration::ZERO,
+                )
+            },
+            |h| crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h),
+        );
+        assert!(back.is_empty());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while n.ctx.sup().terminal(&target).unwrap().inputs() == inputs_after_enter {
+            assert!(
+                std::time::Instant::now() < end,
+                "task never typed after box emptied"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Let Enter (150 ms after text) finish, then verify a second tick types nothing more ("once").
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let inputs_once = n.ctx.sup().terminal(&target).unwrap().inputs();
+        let back = n.mesh.dispatches().tick(
+            &seen,
+            now + std::time::Duration::from_secs(1),
+            now + std::time::Duration::from_secs(1),
+            |a| {
+                (
+                    crate::daemon::takes_held(&n.ctx.sup(), a),
+                    std::time::Duration::ZERO,
+                )
+            },
+            |_| panic!("direct give must not be delivered twice"),
+        );
+        assert!(back.is_empty());
+        assert_eq!(n.ctx.sup().terminal(&target).unwrap().inputs(), inputs_once);
+    }
+
+    /// t-18075 part 2 (a-held): with a real person's draft on screen, a held give waits; once the person empties the box, it goes once.
+    #[test]
+    fn a_held_give_waits_for_a_persons_draft_then_goes_once() {
+        let (n, _gives) = asking("flow-held-draft");
+        guarded(&n);
+        let Some(target) = spawn_draft_box(&n) else {
+            return;
+        };
+        type_and_wait_draft(&n, &target, "mine");
+        let inputs_before = n.ctx.sup().terminal(&target).unwrap().inputs();
+        let t0 = std::time::Instant::now();
+        let tok = n.mesh.dispatches().reserve(&target, t0).unwrap();
+        let held = crate::task_dispatch::Held {
+            prompt: "HELD_TASK_SECRET".into(),
+            given: crate::task_dispatch::Given {
+                agent: target.clone(),
+                task_id: "t-held".into(),
+                shared: false,
+                anchor: None,
+                leader: None,
+            },
+        };
+        n.mesh.dispatches().claimed(&target, "t-held", false);
+        assert!(n.mesh.dispatches().fill(tok, held));
+        let seen = [crate::task_dispatch::Seen {
+            id: target.clone(),
+            running: true,
+            terminal: true,
+            run_id: None,
+        }];
+        let mut delivered = 0;
+        let back = n.mesh.dispatches().tick(
+            &seen,
+            t0,
+            t0,
+            |a| {
+                (
+                    crate::daemon::takes_held(&n.ctx.sup(), a),
+                    std::time::Duration::ZERO,
+                )
+            },
+            |h| {
+                delivered += 1;
+                crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h)
+            },
+        );
+        assert!(back.is_empty());
+        assert_eq!(
+            delivered, 0,
+            "held give must wait while person's draft stands"
+        );
+        assert_eq!(
+            n.ctx.sup().terminal(&target).unwrap().inputs(),
+            inputs_before
+        );
+
+        send_enter_and_wait_empty(&n, &target);
+        let inputs_after_enter = n.ctx.sup().terminal(&target).unwrap().inputs();
+        let t1 = t0 + std::time::Duration::from_secs(1);
+        let back = n.mesh.dispatches().tick(
+            &seen,
+            t1,
+            t1,
+            |a| {
+                (
+                    crate::daemon::takes_held(&n.ctx.sup(), a),
+                    std::time::Duration::ZERO,
+                )
+            },
+            |h| {
+                delivered += 1;
+                crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h)
+            },
+        );
+        assert!(back.is_empty());
+        assert_eq!(delivered, 1, "held give must go once box empties");
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while n.ctx.sup().terminal(&target).unwrap().inputs() == inputs_after_enter {
+            assert!(
+                std::time::Instant::now() < end,
+                "held task never typed after box emptied"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // Let Enter (150 ms after text) finish, then verify a second tick types nothing more ("once").
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let inputs_once = n.ctx.sup().terminal(&target).unwrap().inputs();
+        let t2 = t1 + std::time::Duration::from_secs(1);
+        let back = n.mesh.dispatches().tick(
+            &seen,
+            t2,
+            t2,
+            |a| {
+                (
+                    crate::daemon::takes_held(&n.ctx.sup(), a),
+                    std::time::Duration::ZERO,
+                )
+            },
+            |_| panic!("held give must not be delivered twice"),
+        );
+        assert!(back.is_empty());
+        assert_eq!(n.ctx.sup().terminal(&target).unwrap().inputs(), inputs_once);
+    }
+
+    /// t-18075 part 2 (c): on a plain board (no anchor), when the same agent releases a card and claims it anew, a stale
+    /// `deliver_held` job running while `is_running` is false settles without calling `give_back_with_reason`, so the real board
+    /// still says the card is claimed by that agent.
+    #[test]
+    fn stale_plain_board_job_leaves_same_agents_new_claim_alone() {
+        let (n, _gives) = asking("flow-plain-reclaim");
+        guarded(&n);
+        let Some(target) = spawn_draft_box(&n) else {
+            return;
+        };
+        let task = agent_task(&n, "plain-reclaim");
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_claim(&target, &task).map_err(|_| invalid("claim"))?;
+                if !m.task_release(&target, &task) {
+                    return Err(invalid("release"));
+                }
+                m.task_claim(&target, &task).map_err(|_| invalid("reclaim"))
+            })
+            .unwrap();
+        assert_eq!(holder(&n, &task).as_deref(), Some(target.as_str()));
+
+        let stale = crate::task_dispatch::Held {
+            prompt: "STALE_PLAIN_SECRET".into(),
+            given: crate::task_dispatch::Given {
+                agent: target.clone(),
+                task_id: task.clone(),
+                shared: false,
+                anchor: None,
+                leader: None,
+            },
+        };
+        n.mesh.dispatches().kept.open(&n.dir.join("data"));
+        n.mesh.dispatches().kept.waits(&stale.given, None);
+        assert!(
+            n.mesh.dispatches().kept.has(&stale.given),
+            "kept row must exist before deliver_held runs"
+        );
+        // Simulate the window after `task_over` before the new `claimed` was recorded.
+        n.mesh.dispatches().task_over(&target, &task);
+        let inputs_before = n.ctx.sup().terminal(&target).unwrap().inputs();
+        assert!(crate::daemon::deliver_held(
+            &n.ctx.supervisor,
+            &n.mesh,
+            &stale
+        ));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while n.mesh.dispatches().kept.has(&stale.given) {
+            assert!(std::time::Instant::now() < end, "stale row never settled");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            n.ctx.sup().terminal(&target).unwrap().inputs(),
+            inputs_before,
+            "stale plain-board job must type zero bytes"
+        );
+        assert_eq!(
+            holder(&n, &task).as_deref(),
+            Some(target.as_str()),
+            "plain board must still say claimed by the same agent"
+        );
+    }
+
+    /// t-18075 part 2 (d): on a durable board with an anchor, when a release was refused by the board after `task_over` cleared
+    /// `running`, the real `deliver_held` job gives the card back with `Refused` so the real board reopens it instead of leaving
+    /// it stuck claimed with its text gone.
+    #[test]
+    fn refused_release_with_anchor_reopens_the_card_on_the_board() {
+        let (n, _gives) = reviewing_on(led("flow-refused-rel"), reviewer_a(), REVIEWED);
+        guarded(&n);
+        let Some(target) = spawn_draft_box(&n) else {
+            return;
+        };
+        let task2 = agent_task(&n, "refused-rel-real");
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_claim(&AgentId::new("b"), &task2)
+                    .map_err(|_| invalid("claim"))
+            })
+            .unwrap();
+        n.mesh
+            .board_handoff_for_test(P, "b", target.as_str(), &task2)
+            .unwrap();
+        assert_eq!(holder(&n, &task2).as_deref(), Some(target.as_str()));
+        let rev2 = n.mesh.claim_revision_of(P, &task2).unwrap().unwrap();
+        let held2 = crate::task_dispatch::Held {
+            prompt: "REFUSED_REL_SECRET".into(),
+            given: crate::task_dispatch::Given {
+                agent: target.clone(),
+                task_id: task2.clone(),
+                shared: false,
+                anchor: Some(crate::task_dispatch::DispatchAnchor {
+                    project: P.into(),
+                    revision: rev2,
+                    previous: None,
+                }),
+                leader: None,
+            },
+        };
+        n.mesh.dispatches().kept.waits(&held2.given, None);
+        n.mesh.dispatches().claimed(&target, &task2, false);
+        // Simulate `task_over` having run before the board refused the release.
+        n.mesh.dispatches().task_over(&target, &task2);
+        let inputs_before = n.ctx.sup().terminal(&target).unwrap().inputs();
+        assert!(crate::daemon::deliver_held(
+            &n.ctx.supervisor,
+            &n.mesh,
+            &held2
+        ));
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while holder(&n, &task2).is_some() {
+            assert!(
+                std::time::Instant::now() < end,
+                "board must reopen the card after a refused release"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(
+            n.ctx.sup().terminal(&target).unwrap().inputs(),
+            inputs_before,
+            "refused release must type zero bytes"
+        );
+    }
+
+    /// t-18075 part 2 (e): with a real person's draft standing on screen, `tick` holds the task until `HOLD_FOR` expires, then
+    /// returns it once and `give_back_with_reason` reopens it on the real board.
+    #[test]
+    fn hold_for_with_a_real_draft_gives_the_task_back_once() {
+        let (n, _gives) = asking("flow-hold-for-draft");
+        guarded(&n);
+        let Some(target) = spawn_draft_box(&n) else {
+            return;
+        };
+        type_and_wait_draft(&n, &target, "mine");
+        let task = agent_task(&n, "hold-exp");
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.task_claim(&target, &task).map_err(|_| invalid("claim"))
+            })
+            .unwrap();
+        assert_eq!(holder(&n, &task).as_deref(), Some(target.as_str()));
+
+        let disp = crate::task_dispatch::Dispatches::default();
+        let t0 = std::time::Instant::now();
+        let tok = disp.reserve(&target, t0).unwrap();
+        let held = crate::task_dispatch::Held {
+            prompt: "HOLD_FOR_SECRET".into(),
+            given: crate::task_dispatch::Given {
+                agent: target.clone(),
+                task_id: task.clone(),
+                shared: false,
+                anchor: None,
+                leader: None,
+            },
+        };
+        assert!(disp.fill(tok, held));
+        let seen = [crate::task_dispatch::Seen {
+            id: target.clone(),
+            running: true,
+            terminal: true,
+            run_id: None,
+        }];
+        let before = t0 + crate::task_dispatch::HOLD_FOR - std::time::Duration::from_secs(1);
+        assert!(disp
+            .tick(
+                &seen,
+                before,
+                before,
+                |a| (
+                    crate::daemon::takes_held(&n.ctx.sup(), a),
+                    std::time::Duration::ZERO
+                ),
+                |_| panic!("must not deliver while person's draft stands"),
+            )
+            .is_empty());
+        assert_eq!(holder(&n, &task).as_deref(), Some(target.as_str()));
+
+        let at_expiry = t0 + crate::task_dispatch::HOLD_FOR;
+        let back = disp.tick(
+            &seen,
+            at_expiry,
+            at_expiry,
+            |a| {
+                (
+                    crate::daemon::takes_held(&n.ctx.sup(), a),
+                    std::time::Duration::ZERO,
+                )
+            },
+            |_| panic!("must not deliver at HOLD_FOR"),
+        );
+        assert_eq!(back.len(), 1);
+        n.mesh
+            .give_back_with_reason(&back[0], v1::DispatchFailureReason::Refused);
+        assert!(
+            holder(&n, &task).is_none(),
+            "card must be open on the real board after HOLD_FOR"
+        );
+        assert!(disp
+            .tick(
+                &seen,
+                at_expiry + std::time::Duration::from_secs(1),
+                at_expiry + std::time::Duration::from_secs(1),
+                |a| (
+                    crate::daemon::takes_held(&n.ctx.sup(), a),
+                    std::time::Duration::ZERO
+                ),
+                |_| panic!("must not deliver after expiry"),
+            )
+            .is_empty());
     }
 
     /// ADR-0169 decision 4 (t-6003 S3b-3c): once the developer reported the task, the check runs in its checkout. Passing, the run

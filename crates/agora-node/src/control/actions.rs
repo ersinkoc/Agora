@@ -286,7 +286,7 @@ pub(super) fn task_dispatch_claiming(
         let fresh = {
             let sup = ctx.sup();
             sup.terminal_readiness(&id).map(|(state, detects)| {
-                if sup.notice_typing(&id) {
+                if sup.notice_typing(&id) || sup.box_holds_task(&id) {
                     (agora_core::AgentState::Working, detects)
                 } else {
                     (state, detects)

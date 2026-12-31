@@ -238,6 +238,24 @@ impl Supervisor {
         Err(())
     }
 
+    /// t-18075 part 2 (small form): whether a dispatched task should wait rather than be pasted into `id`'s box now.
+    /// True while a window prompt is being typed (`prompts_typing > 0`), a person left an unsent draft matching `[[typed]]`,
+    /// or the node's own standing prompt still holds in the box (`left_look` holds — never `left.is_some()`).
+    pub(crate) fn box_holds_task(&self, id: &AgentId) -> bool {
+        let Some(e) = self.agents.get(id) else {
+            return false;
+        };
+        if e.prompts_typing > 0 || self.check_box_for_prompt(id, "x").is_err() {
+            return true;
+        }
+        if let Some(w) = &e.left {
+            if self.left_look(id, &w.texts).and_then(|l| l.holds) == Some(true) {
+                return true;
+            }
+        }
+        false
+    }
+
     fn left_look(&self, id: &AgentId, texts: &[String]) -> Option<Look> {
         // The box may have let the first ones go before the last was typed.
         let mut last = None;

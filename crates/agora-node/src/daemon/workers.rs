@@ -1852,11 +1852,13 @@ pub(crate) fn chat_event(
     }
 }
 
-/// ADR-0095: whether a prompt held for terminal agent `a` may be pasted now, by its live screen: between turns, no notice being typed into
-/// it (ADR-0147, review F3) and, t-15678, no pause that it is to wrap up for (ADR-0210): the prompt then waits as for a turn.
+/// ADR-0095 / t-18075 part 2: whether a prompt held for terminal agent `a` may be pasted now, by its live screen: between turns, no
+/// notice being typed into it (ADR-0147, review F3), t-15678, no pause that it is to wrap up for (ADR-0210), and no unsent draft,
+/// window prompt being typed, or standing node prompt in its box: the prompt then waits as for a turn.
 pub(crate) fn takes_held(sup: &Supervisor, a: &AgentId) -> bool {
     !sup.notice_typing(a)
         && !sup.pauses().holds_agent(a.as_str())
+        && !sup.box_holds_task(a)
         && sup
             .terminal_readiness(a)
             .is_some_and(|(state, detects)| crate::task_dispatch::between_turns(state, detects))
@@ -1906,6 +1908,25 @@ pub(crate) fn deliver_held(
     // task is given back as for a paste that cannot start.
     let (mesh, h, paste) = (Arc::clone(mesh), h.clone(), mesh.dispatches().paste());
     c.then(h.prompt.len(), move |c| {
+        // t-18075 part 2 (small form): if the claim ended while held or waiting in the line, drop the paste.
+        // With an anchor, give back as Refused (exact claim: no-op if ended, reopens if board refused the release);
+        // without an anchor (plain board), only settle and drop so a re-claim by the same agent keeps the card.
+        let still = mesh
+            .dispatches()
+            .is_running(&h.given.agent, &h.given.task_id, h.given.shared)
+            && (h.given.shared || mesh.given_claim_is_current(&h.given, None));
+        if !still {
+            if h.given.anchor.is_some() {
+                mesh.give_back_with_reason(
+                    &h.given,
+                    agora_protocol::v1::DispatchFailureReason::Refused,
+                );
+            } else {
+                mesh.dispatches().kept.settled(&h.given);
+            }
+            drop(paste);
+            return;
+        }
         mesh.paste_given(c, &h);
         drop(paste);
     })

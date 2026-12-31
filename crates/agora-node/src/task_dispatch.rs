@@ -298,6 +298,18 @@ impl Dispatches {
         self.st().running.contains_key(agent)
     }
 
+    /// t-18075 part 2 (small form): whether `(task_id, shared)` is still in `running` for `agent`.
+    /// Every give of a terminal agent goes through `task_dispatch_claiming`, which calls `claimed` (actions.rs:276) before the prompt
+    /// can be pasted or held; only `task_over` clears it (release/complete/handoff, transfer/take-back, or give-back). A late give-back
+    /// of an older give of the same card to the same agent can clear the newer one's mark too; then nothing is typed and the newer give
+    /// goes back as `Refused` (a delay, no loss).
+    pub(crate) fn is_running(&self, agent: &AgentId, task_id: &str, shared: bool) -> bool {
+        self.st()
+            .running
+            .get(agent)
+            .is_some_and(|tasks| tasks.contains(&(task_id.to_owned(), shared)))
+    }
+
     /// The tasks of the hub's shared boards that a dispatch claimed for an agent here and that are not over ([`Self::task_over`]), with it.
     pub(crate) fn shared_running(&self) -> Vec<(AgentId, String)> {
         let st = self.st();
@@ -1493,5 +1505,22 @@ mod tests {
             at_give_start,
             "pair (epoch, count) must never collide with (E, 1) after overflow"
         );
+    }
+
+    #[test]
+    fn is_running_tracks_claim_and_task_over_by_board() {
+        let d = Dispatches::default();
+        let a = AgentId::new("a1");
+        let b = AgentId::new("a2");
+        assert!(!d.is_running(&a, "t-1", false));
+        d.claimed(&a, "t-1", false);
+        assert!(d.is_running(&a, "t-1", false));
+        assert!(!d.is_running(&a, "t-1", true));
+        assert!(!d.is_running(&b, "t-1", false));
+        // Agent releases card -> removed from `running`; a new claim by another agent is untouched.
+        d.claimed(&b, "t-1", false);
+        d.task_over(&a, "t-1");
+        assert!(!d.is_running(&a, "t-1", false));
+        assert!(d.is_running(&b, "t-1", false));
     }
 }

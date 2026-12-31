@@ -3282,7 +3282,7 @@ impl MeshServer {
     /// Whether this exact claim still stands according to what the node holds:
     /// - Own board: `local_boards::assignment_is_current(task_id, anchor.revision)`.
     /// - Shared board: the `noted_give` counter recorded when the paste began has not changed.
-    fn given_claim_is_current(
+    pub(crate) fn given_claim_is_current(
         &self,
         given: &crate::task_dispatch::Given,
         shared_noted: Option<u64>,
