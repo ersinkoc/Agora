@@ -737,10 +737,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   On the same simulated link it cut the median from 317.2 to 67.6 ms and added 5.7% to page load time.
   Repeat on a link between two machines with a measured RTT baseline. The script's direct run uses loopback.
 
-- **The checkpoint's layout test does not cover a board task** (2026-12-30, agent-36): `the_layout_of_a_filled_view_is_the_one_format_names`
-  in `replay_checkpoint.rs` fills its view from a log without one, so a new field of `TaskView` (format 17) did not move its sum. Put a task
-  into that sample, with the format's next change.
-
 ## Flaky tests (fix with a proof)
 
 - **A test of a job's memory cap has a limit of 0.9 s that a loaded machine misses** (2026-12-31, blackview).
@@ -1006,6 +1002,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
   check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
   or could not finish …") and the leader is told, but neither says that updating the machine is the way on.
+  In 0.3.111, both a flow the machine cannot parse and a missing check step yield `flow.check_refused` with reason `step`
+  (`flow_checks.rs`, `start_since`). The hub logs the reason but sends only `refused` on the card. `TaskFlowRun` carries neither
+  the original error nor the machine that refused. Its current version cannot prove why a check failed. The word `earlier` is
+  reserved for work returned from Review. A distinct refusal for an unsupported flow and the machine it came from need a schema
+  change (t-18295).
 - **A question drawn right after the node's last look can get its repeated Enter** (t-17908, agent-335, by reading). The node enters a prompt
   again only after one read of the screen shows it alone in the box and the agent idle, with the terminal's writer held. That keeps a
   person's keys out, not the program: what it draws between the read and the key is not seen (`tick` in

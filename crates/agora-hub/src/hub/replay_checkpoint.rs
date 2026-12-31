@@ -794,6 +794,17 @@ mod tests {
         view.apply(&ev("n1", 7, Body::AgentsPauseChanged(pause)));
         assert!(!view.nodes["n1"].pauses.is_empty());
         assert!(view.agents.values().any(|a| a.paused.is_some()));
+        // Include a shared board task so the serialized fields of TaskView count towards the sum.
+        let hub = crate::ca::RESERVED_HUB_ID;
+        let task = agora_protocol::v1::TaskChanged {
+            project_id: "p".into(),
+            task_id: "t-1".into(),
+            title: "Work".into(),
+            claimed_by_agent_id: "n1/a".into(),
+            ..Default::default()
+        };
+        view.apply_at(8, &ev(hub, 1, Body::TaskChanged(task)));
+        assert_eq!(view.tasks["p/t-1"].board_revision, Some(1));
         let mut body = Vec::new();
         view.put(&mut body);
         History::default().put(&mut body);
@@ -802,7 +813,7 @@ mod tests {
             (FORMAT, sum.as_str()),
             (
                 17,
-                "05d18474ae2f688615dfa7b296f34f757f8b76ffd28ab4fb6ed54601cff32c1e"
+                "03b7a890e5374fe8bbae0d139eadace8276bae2c4df7a5fc4baa704cca0a1e60"
             ),
             "the view's layout changed: bump FORMAT and set the new sum"
         );
