@@ -171,16 +171,17 @@ flow's own text, shown as plain text and cut short. The terminal client shows it
 
 If the flow pauses, look on the card for a reason and the owner's next step. A check can continue after an update
 under the agent's original restrictions. If those restrictions changed, the machine can refuse the check.
-If Agora restarts on that machine during a check or the agent lets go of the card during the check,
-the flow treats the result as lost and pauses on that card. The same happens if no answer arrives within five minutes
-of the check’s deadline, excluding time the machine slept. Starting the same flow again repeats the check. Before retrying, verify which actions already took place.
+If, during a check, Agora restarts on that machine or the agent lets go of the card, the flow treats the result as lost and pauses on that card.
+The same happens if the check's result cannot be recovered. Starting the same flow again repeats the check.
+Before retrying, verify which actions already took place.
 
 If a check pauses because the task changed hands, accept or return the report in **Review** before restarting the flow in the web window.
 
 The terminal client shows active flows and their states under the board title.
 With one active flow, you can see how many tasks it has taken and how many checks it ran in the last hour, when available.
 The hourly count disappears when the flow stops or expires.
-Only the owner sees the limits. Starting the flow again resets the task and step counts. Checks from the last hour still count.
+Only the owner sees the limits. Setting up the same flow again refreshes its task allowance.
+A paused task's step count resets; checks from the last hour still count.
 
 Only the owner can stop a flow from the terminal client’s board.
 
@@ -217,8 +218,8 @@ task to stop just that run. The button at the top stops the whole flow.
 
 - By default a flow takes matching cards from **To do** in board order. Move cards created by agents there from **Backlog**.
 - A step that takes cards from **Blocked** picks up cards agents gave back with a reason.
-- If all agents for a step have reached their plan limit, the task waits. The card, the board’s flow line and the **Flow** page show the time left.
-  The terminal client shows it too. The flow continues automatically when the limit resets.
+- If the readings available to the flow show all eligible agents for a step at or near their plan limit, the task waits. The card, the board’s flow line and the **Flow** page show the time left.
+  The terminal client shows it too. The flow tries again automatically when one of those plans has room again.
 - If all eligible agents are busy, the flow waits. If no agent can take the card for ten minutes, the flow tries to notify the project leader.
 - The flow also tries to notify the leader when it pauses or reaches its task limit, but not when the owner stops it.
 - If you hand the card to an agent eligible for that step, the flow waits for the new agent. Otherwise the card leaves the flow. If the project leader is reachable, the flow sends them a notice.
@@ -227,7 +228,7 @@ task to stop just that run. The button at the top stops the whole flow.
 - To let the flow take a card again after you stopped its run or the flow set it aside, move it to **To do**, even if it is already there. In the web window, choose **Give back to the flow** on a card the flow blocked. In the terminal client’s task details, use `t` (**Move to To do**) when offered. Moving it to **Backlog** or editing it won’t return it to the flow.
 - Work returned from **Review** normally waits in **Backlog**. A flow with its own return rule may move or reassign it instead; read the note beside the decision. The same applies when you take a task back from its agent. A task the flow took from **To do** stays yours once you put it in **Backlog**, even if an agent previously gave it back with a reason: move it to **To do** for a flow to take it again.
 - If the local service restarts before a queued task reaches its agent, the task reopens. On a local board the flow can assign it again.
-- If a review reopens without a reason, the flow reassigns it up to three times per review step. A reviewer giving work back with a reason is different from your **Return** in Review: the flow follows a path drawn for work an agent gives back. Without such a path it cannot continue and tells the leader.
+- If a review reopens without a reason, the flow reassigns it up to three times per review step. A reviewer giving work back with a reason is different from your **Return to Backlog** in **Review**: the flow follows a path drawn for work an agent gives back. Without such a path it cannot continue and tells the leader.
 - If you accept or return the work, the flow acts on your decision without waiting for a review in progress. A late review cannot change your decision. The flow skips any review or check not yet started for that report.
 - If you **Send to review** yourself, the flow waits for your decision and asks no agent to check or review the work first. If you **Take back** or **Mark done** a review task created by a flow, it stops asking another reviewer: the work waits for your decision and the leader is told.
 - While an agent holds the task, reminders exclude time the machine hosting the board spent asleep. Time powered off counts.

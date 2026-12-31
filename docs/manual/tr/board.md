@@ -37,8 +37,9 @@ Dosya en çok 4.096 kart veya 16 MiB tutar. Eski bir sürüme dönüşte o sür�
 Başka bir görevi bekleyen açık kartlar **Engellenen** sütununda görünür. Panoda **Sıradaki** sütunu varsa oraya taşıdığınız kart da beklediği sürece **Engellenen** sütununda kalır.
 
 İnceleme sütununda **Raporu oku** ile özeti ve referansları açın. Sahip **Kabul et** veya **Bekleyenlere geri gönder** seçeneğini kullanır.
-Geri gönderilen görev yeniden açılır. Devam etmek isteyen ajan görevi tekrar üstlenmelidir.
-Geri gönderme kendi başına ajana görev talimatı iletmez. Ajan karar bekleyen görevleri `task_list` çağrısına `status: "review"` ekleyerek görebilir.
+Varsayılan olarak geri gönderilen görev **Bekleyen** sütununda yeniden açılır ve yeni bir görev talimatı gönderilmez; devam etmek isteyen ajan görevi tekrar üstlenir.
+Kendi geri gönderme kuralı olan akış işi yeniden atayıp yeni talimat gönderebilir. Geri göndermeden önce kararın yanındaki akış notunu okuyun.
+Ajan, karar bekleyen görevleri `task_list` çağrısına `status: "review"` ekleyerek görebilir.
 
 Birden fazla raporu birlikte kabul etmek için İnceleme sütunundaki kartların kutularını işaretleyin
 veya sütunun başındaki **Hepsini seç** kutusunu kullanın. Ardından **N görevi kabul et…** seçeneğini kullanın.
@@ -178,16 +179,17 @@ Akışın kendi notu kısaltılmış düz metin olarak gösterilir. Terminal ist
 
 Akış duraklarsa nedenini ve sahibinin ne yapabileceğini karttan kontrol edin. Güncellemeden sonra denetim, ajanın
 başlatıldığı sıradaki kısıtlamalarla sürdürülebilir. Kısıtlamalar değiştiyse makine denetimi reddedebilir.
-Denetim sırasında o makinede Agora yeniden başlarsa veya ajan kartı bırakırsa
-sonuç kayıp sayılır ve kartın akışı duraklar. Denetimin süresi dolduktan sonra makinenin uykuda geçirdiği süre hariç
-beş dakika içinde yanıt gelmezse de aynı şey olur. Aynı akışı yeniden başlatmak denetimi tekrarlar. Önce hangi işlemlerin gerçekleştiğine bakın.
+Denetim sırasında o makinede Agora yeniden başlarsa, ajan kartı bırakırsa veya denetimin sonucu alınamazsa
+sonuç kayıp sayılır ve kartın akışı duraklar. Aynı akışı yeniden başlatmak denetimi tekrarlar.
+Yeniden denemeden önce hangi işlemlerin gerçekleştiğine bakın.
 
 Görev el değiştirdiği için denetim durakladıysa akışı web penceresinde yeniden başlatmadan önce raporu **İnceleme** sütununda kabul edin veya geri gönderin.
 
 Terminal istemcisi pano başlığının altında etkin akışları ve durumlarını gösterir.
 Tek bir akış etkinse ve sayılar biliniyorsa aldığı görev sayısını ve son bir saatte yaptığı denetim sayısını görürsünüz.
 Akış durduğunda veya süresi dolduğunda saatlik denetim sayısı kaybolur.
-Sınırları yalnızca sahip görür. Akışı yeniden açınca görev ve adım sayıları sıfırlanır. Son bir saatteki denetimler sayılmaya devam eder.
+Sınırları yalnızca sahip görür. Aynı akışı yeniden kurmak görev hakkını yeniler.
+Duraklatılmış görevin adım sayacı sıfırlanır; son bir saatteki denetimler sayılmaya devam eder.
 
 Terminal istemcisinin panosunda akışı yalnızca sahip durdurabilir.
 
@@ -219,18 +221,19 @@ Makineye göre gruplama yalnızca proje en az iki makinedeyse görünür. Grupla
 
 - Varsayılan olarak akış, eşleşen kartları **Sıradaki** sütunundan panodaki sırayla alır. Ajanın oluşturduğu kartı **Bekleyen** sütunundan oraya taşıyın.
 - **Engellenen** sütunundan kart alan bir adım, ajanların gerekçe belirterek geri verdiği kartları alır.
-- Adımı üstlenebilecek tüm ajanlar plan sınırına ulaştıysa görev bekler. Kalan süreyi kartta, panodaki akış satırında ve **Akış** sayfasında görürsünüz.
-  Terminal istemcisi de bu süreyi gösterir. Sınır sıfırlanınca akış kendiliğinden devam eder.
+- Akışın görebildiği ölçümlere göre adımı üstlenebilecek tüm ajanların plan limiti dolmuş ya da dolmak üzereyse görev bekler. Kalan süreyi kartta, panodaki akış satırında ve **Akış** sayfasında görürsünüz.
+  Terminal istemcisi de bu süreyi gösterir. Bu planlardan birinde yer açıldığında akış kendiliğinden yeniden dener.
 - Uygun ajanlar meşgulse akış bekler. On dakika boyunca kartı alabilecek ajan bulunamazsa akış proje liderine bildirim göndermeyi dener.
 - Akış durakladığında veya görev hakkı bittiğinde de lidere bildirim göndermeyi dener. Sahip akışı durdurursa bildirim göndermez.
 - Kartı aynı adımda görev alabilecek bir ajana devrederseniz akış yeni ajanı bekler. Aksi halde kart akıştan çıkar. Akış, proje liderine ulaşabiliyorsa bildirim gönderir.
 - Akış açık bir kartı vermek üzereyken veya o kartın denetimi sürerken kartı başka kimse alamaz. Kartı kendiniz birine vermek için önce **Bu görev için durdur**’u seçin.
 - Akışı aynı rollerde aynı ajanlarla yeniden onaylarsanız akış kaldığı adımdan sürer. Kartı elinde tutan ajanın yerine başka birini seçerseniz kart ilk ajanda kalır ama akıştan çıkar.
-- Akışı bir kart için durdurduysanız ya da akış kartı ayırdıysa kartı **Sıradaki** sütununa taşıyın. Zaten oradaysa aynı sütuna yeniden taşıyın. Akışın engellediği kartta **Akışa geri ver** seçeneğini kullanın. Kartı **Bekleyen** sütununa taşımak veya düzenlemek onu akışa döndürmez.
-- **İnceleme** sütunundan geri verdiğiniz iş **Bekleyen** sütununa gider. Geri verilen iş için bir yol tanımlayan akış onu ajanına geri gönderir. Diğer akışlar kartı orada bırakır: işin yeniden yapılması için kartı **Sıradaki** sütununa taşıyın. Ajanından geri aldığınız görev için de aynısı geçerlidir.
+- Akışı bir kart için durdurduysanız ya da akış kartı ayırdıysa kartı **Sıradaki** sütununa taşıyın. Zaten oradaysa aynı sütuna yeniden taşıyın. Akışın engellediği kartta **Akışa geri ver** seçeneğini kullanın. Terminal istemcisinin görev ayrıntılarında, sunulduğunda `t` (**Sıradaki’ye taşı**) kullanın. Kartı **Bekleyen** sütununa taşımak veya düzenlemek onu akışa döndürmez.
+- **İnceleme** sütunundan geri verdiğiniz iş normalde **Bekleyen** sütununda bekler. Kendi geri gönderme kuralı olan akış onu taşıyabilir veya yeniden atayabilir; kararın yanındaki nota bakın. Ajanından geri aldığınız görev için de aynısı geçerlidir. Akışın **Sıradaki** sütunundan aldığı kartı **Bekleyen** sütununa koyarsanız, ajan daha önce gerekçeyle geri vermiş olsa bile kart sizde kalır; akışın yeniden alması için **Sıradaki** sütununa taşıyın.
 - Kuyruktaki görev ajana ulaşmadan yerel hizmet yeniden başlarsa görev yeniden açılır. Yerel panoda akış görevi yeniden atayabilir.
-- İnceleme görevi gerekçesiz olarak yeniden açılırsa akış her inceleme adımında en çok üç kez yeniden atama yapar. İnceleyici gerekçe belirterek görevi geri verirse akış doğrudan geri verme adımına geçer.
+- İnceleme görevi gerekçesiz olarak yeniden açılırsa akış her inceleme adımında en çok üç kez yeniden atama yapar. İnceleyicinin gerekçeyle geri vermesi, sizin **İnceleme** sütunundaki **Bekleyenlere geri gönder** kararınızdan farklıdır: akış, ajanın geri verdiği iş için çizilen yolu izler. Böyle bir yol yoksa ilerleyemez ve durumu lidere bildirir.
 - İşi kabul eder veya geri gönderirseniz akış süren incelemeyi beklemeden kararınızı uygular. Sonradan gelen inceleme sonucu kararınızı değiştirmez. Akış o rapor için henüz başlamamış inceleme ve denetimleri atlar.
+- Kendiniz **İncelemeye gönder** seçeneğini kullanırsanız akış kararınızı bekler; önce başka bir ajana denetim veya inceleme yaptırmaz. Akışın oluşturduğu inceleme görevinde **Geri al** veya **Bitti olarak işaretle** seçeneğini kullanırsanız başka bir inceleyiciye sormayı bırakır; iş sizin kararınızı bekler ve lidere haber verilir.
 - Ajan görevdeyken hatırlatma süresine panoyu tutan makinenin uykuda geçirdiği süre katılmaz. Makinenin kapalı kaldığı süre sayılır.
 - Görev hakkı bitse de akışı durdurup başka bir akışa yer açabilirsiniz. Sırada bekleyen görevler geri döner, ajanlar başladıkları işleri sürdürür.
 

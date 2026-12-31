@@ -1,0 +1,1 @@
+- The English and Turkish manual explain flow return paths, taking over a review, plan-limit waits, lost check results and which allowances refresh when the same flow is set up again.
