@@ -793,7 +793,16 @@ impl InputLine {
         bytes: &[u8],
         action: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
-        let mut generation = self.write_generation();
+        self.write_draft_locked(self.write_generation(), wrote, bytes, action)
+    }
+
+    fn write_draft_locked(
+        &self,
+        mut generation: MutexGuard<'_, u64>,
+        wrote: Wrote,
+        bytes: &[u8],
+        action: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         let before = *generation;
         *generation = generation.wrapping_add(1);
         let gen = *generation;
@@ -1243,6 +1252,22 @@ impl InputHandle {
         let wrote = Wrote::of(bytes);
         self.line
             .write_as_draft(wrote, bytes, || self.write_counted(bytes))
+    }
+
+    /// Check Stop only after acquiring the writer, before counting or writing any input.
+    pub(crate) fn write_paste_if(
+        &self,
+        bytes: &[u8],
+        start: impl FnOnce() -> bool,
+    ) -> io::Result<bool> {
+        let wrote = Wrote::of(bytes);
+        let writer = self.line.write_generation();
+        if !start() {
+            return Ok(false);
+        }
+        self.line
+            .write_draft_locked(writer, wrote, bytes, || self.write_counted(bytes))?;
+        Ok(true)
     }
 
     /// t-18075: types `bytes` for the node, refusing with `Ok(None)` (nothing written) if a later draft key arrived after `seen`

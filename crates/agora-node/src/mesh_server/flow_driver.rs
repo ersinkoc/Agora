@@ -215,7 +215,9 @@ pub(crate) struct FlowCache {
     waiting: HashMap<RunKey, &'static str>,
     /// t-15855: the cards whose give waits on plan limits that their flow's leader was told of, and when it may be told again (`u64::MAX`:
     /// once it was).
-    spent_told: HashMap<RunKey, u64>,
+    // The enable's team version and the next attempt. Re-enabling the same
+    // flow can name a different leader even though its hash did not change.
+    spent_told: HashMap<RunKey, (u64, u64)>,
     /// t-15681: the last thing a run could not write, so a full disk is said once, not each second; forgotten when it writes again.
     unwritten: HashMap<RunKey, String>,
     /// ADR-0185 step 10: when a pinned run was first not seen running, by flow.
@@ -227,6 +229,15 @@ pub(crate) struct FlowCache {
 }
 
 impl FlowCache {
+    pub(crate) fn slept(&mut self, parted: i64) {
+        self.standing.slept(parted);
+        for (_, until) in self.spent_told.values_mut() {
+            if *until != u64::MAX {
+                *until = until.saturating_add_signed(parted);
+            }
+        }
+    }
+
     /// Why the gives wait, for the tests.
     #[cfg(test)]
     pub(crate) fn why_waiting(&self) -> Vec<&'static str> {
@@ -333,7 +344,7 @@ impl MeshServer {
                     };
                     let now_ms = crate::grants::now_ms();
                     if let Some(parted) = clock.parted(now_ms, agora_platform::awake()) {
-                        cache.standing.slept(parted);
+                        cache.slept(parted);
                         me.flows_slept(parted);
                     }
                     me.drive_flows(now_ms, &mut cache);
@@ -974,7 +985,7 @@ impl MeshServer {
                 let staged = if w.notices.is_empty() {
                     Vec::new()
                 } else {
-                    board.stage_flow_notices(project, &rt, &w.notices, now_ms)
+                    board.stage_flow_notices(project, &before, &rt, &w.notices, now_ms)
                 };
                 let written = match w.set_aside {
                     Some((task, reason)) => {
@@ -1303,6 +1314,15 @@ impl MeshServer {
                     "flow: {project} {name}: check answered ({})",
                     if r.outcome { "true" } else { "false" }
                 ),
+                Err(_)
+                    if taken.iter().any(|entry| {
+                        matches!(entry.why, agora_mesh::flow_word::StepWord::DecidedBefore)
+                    }) =>
+                {
+                    crate::log_line!(
+                        "flow: {project} {name}: the person decided the work during its check"
+                    )
+                }
                 // The code and its parameters (the node's own words, such as `reason`), so the log says which refusal it was.
                 Err(error) => crate::log_line!(
                     "flow: {project}: check not run ({:?} {:?}): the run waits for the owner",
@@ -1512,7 +1532,12 @@ impl MeshServer {
     /// leader reached it is tried again [`SPENT_RETRY_MS`] later.
     fn tell_spent(&self, g: &PendingGive, now_ms: u64, cache: &mut FlowCache) {
         let card = (g.project.clone(), g.sha256, g.task.clone());
-        if cache.spent_told.get(&card).is_some_and(|a| now_ms < *a) {
+        let version = g.statement.team_version;
+        if cache
+            .spent_told
+            .get(&card)
+            .is_some_and(|&(enable, until)| enable == version && now_ms < until)
+        {
             return;
         }
         let leaders = {
@@ -1538,7 +1563,7 @@ impl MeshServer {
         } else {
             now_ms.saturating_add(SPENT_RETRY_MS)
         };
-        cache.spent_told.insert(card, again);
+        cache.spent_told.insert(card, (version, again));
     }
 
     /// t-15701: `given`, a flow's give on this node's own board at `at`, never reached its agent because the node ended: its card is open

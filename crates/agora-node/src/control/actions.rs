@@ -236,6 +236,11 @@ pub(super) fn task_dispatch_claiming(
         .then_some(run)
         .flatten()
         .map(|run| (d.dispatch_ref.as_slice(), run));
+    // A one-card Stop can race the claim, before a direct paste can be registered.
+    let stops = leader.as_ref().and_then(|tag| {
+        tag.flow
+            .map(|hash| dispatches.flow_task_ends(&tag.project, &hash, &d.task_id))
+    });
     let claimed = match (claim_with, bound) {
         (Some(claim), _) => claim(&project, &id),
         (None, Some(writer)) => mesh.dispatch_claim_bound(&project, &id, &d.task_id, writer),
@@ -330,17 +335,39 @@ pub(super) fn task_dispatch_claiming(
                             };
                             // t-15701: until its Enter is written, which a program that does not read can put off.
                             dispatches.kept.unmarked(&given, run);
+                            let start = dispatches.track_direct(&given);
+                            if let Some(tag) = given.leader.as_ref() {
+                                if let Some(hash) = tag.flow {
+                                    if dispatches.flow_ends(&tag.project, &hash) != tag.flow_ends
+                                        || Some(dispatches.flow_task_ends(
+                                            &tag.project,
+                                            &hash,
+                                            &d.task_id,
+                                        )) != stops
+                                    {
+                                        if start.take() {
+                                            mesh.give_back_with_reason(
+                                                &given,
+                                                v1::DispatchFailureReason::FlowStopped,
+                                            );
+                                        }
+                                        return Err(Error::new(ErrorCode::FlowNotEnabled));
+                                    }
+                                }
+                            }
                             let (mesh, paste) = (Arc::clone(mesh), dispatches.paste());
                             // A full line takes nothing: refused as `agent.queue_full`, and the task given back below.
-                            c.then(held.prompt.len(), move |c| {
-                                mesh.paste_given(c, &held);
-                                drop(paste);
-                            })
-                            .map(|()| (false, 0))
-                            .map_err(|e| match e {
-                                crate::terminal::LineError::Full => line_full(),
-                                crate::terminal::LineError::NoThread(_) => gone(),
-                            })
+                            match start.enqueue(|job| {
+                                c.then(held.prompt.len(), move |c| {
+                                    mesh.paste_given_if(c, &held, &job);
+                                    drop(paste);
+                                })
+                            }) {
+                                Ok(true) => Ok((false, 0)),
+                                Ok(false) => return Err(Error::new(ErrorCode::FlowNotEnabled)),
+                                Err(crate::terminal::LineError::Full) => Err(line_full()),
+                                Err(crate::terminal::LineError::NoThread(_)) => Err(gone()),
+                            }
                         }
                         Some((false, _)) => Err(capability_missing("terminal.bracketed_paste")),
                         _ => Err(gone()),
@@ -438,7 +465,7 @@ pub(super) fn task_dispatch_claiming(
             return Err(e);
         }
     };
-    // A terminal's paste is still on its way: its line takes the row off ([`crate::mesh_server::MeshServer::paste_given`]).
+    // A terminal's paste is still on its way: its line takes the row off ([`crate::mesh_server::MeshServer::paste_given_if`]).
     if !queued && !terminal {
         dispatches.kept.settled(&given);
     }

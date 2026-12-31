@@ -417,6 +417,9 @@ fn take_back_task_work(
     ended: &agora_mesh::flow_drive::StoppedRun,
 ) {
     for task in std::iter::once(&ended.task).chain(ended.review_task.as_ref()) {
+        if let Ok(hash) = sha256.try_into() {
+            mesh.dispatches().flow_task_ended(project, hash, task);
+        }
         let taken = mesh
             .dispatches()
             .take_flow_task_gives(project, sha256, task);
@@ -4787,6 +4790,57 @@ next = "take"
         }
     }
 
+    fn plan_wait(tag: &str) -> (Node, crate::mesh_server::flow_driver::FlowCache) {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal;
+        let (n, gives) = giving(tag);
+        *gives.refusal.lock().unwrap() = Some(FlowGiveRefusal::Wait("plan_limit"));
+        agent_task(&n, "waiting");
+        (n, Default::default())
+    }
+
+    #[test]
+    fn t18338_plan_warning_retries_after_clock_rollback() {
+        let (n, mut cache) = plan_wait("plan-rollback");
+        let now = crate::grants::now_ms();
+        let mesh = n.mesh.mesh();
+        let leader = AgentId::new("a");
+        let info = mesh.lock().unwrap().agent_info(&leader).unwrap().clone();
+        mesh.lock().unwrap().unregister(&leader, now);
+        n.mesh.drive_flows(now, &mut cache);
+        assert_eq!(cache.why_waiting(), ["plan_limit"]);
+        mesh.lock().unwrap().register(info);
+        let back = now - 3_600_000;
+        cache.slept(-3_600_000);
+        n.mesh.drive_flows(back + 59_999, &mut cache);
+        assert!(flow_msgs(&n.mesh).iter().all(|s| !s.contains("plan limit")));
+        n.mesh.drive_flows(back + 60_000, &mut cache);
+        assert_eq!(
+            flow_msgs(&n.mesh)
+                .iter()
+                .filter(|s| s.contains("plan limit"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn t18338_plan_warning_is_once_per_enable() {
+        let (n, mut cache) = plan_wait("plan-reenable");
+        let now = crate::grants::now_ms();
+        n.mesh.drive_flows(now, &mut cache);
+        let count = || {
+            flow_msgs(&n.mesh)
+                .iter()
+                .filter(|s| s.contains("plan limit"))
+                .count()
+        };
+        assert_eq!(count(), 1);
+        started_again(&n, 3_600_000, false);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        assert_eq!(count(), 2);
+    }
+
     /// t-15855: on a machine's own board the flow passes over an agent whose plan is spent, by what this machine read of it, and gives the
     /// card to the other one. With every one at its limit the card waits, the run is not paused, and the leader hears it once, in the
     /// hub's words; once a window has reset the card is given.
@@ -6630,6 +6684,66 @@ next = "take"
         assert_eq!(checks.running(), 0);
     }
 
+    // t-18338: the person decided the report after the check started. The real holder
+    // watcher stops the check because a decided report has no holder on this board.
+    #[test]
+    fn t18338_decision_during_check_is_not_a_lost_check() {
+        for accept in [false, true] {
+            let n = led(if accept {
+                "accept-running"
+            } else {
+                "return-running"
+            });
+            let mesh = Arc::downgrade(&n.mesh);
+            let (started, seen) = std::sync::mpsc::channel();
+            let line = if cfg!(windows) {
+                "ping -n 60 127.0.0.1 >NUL"
+            } else {
+                "sleep 60"
+            };
+            let (n, _, checks, _, _) = checking_on(
+                n,
+                line,
+                Box::new(move |agent, project, task, flow| {
+                    let holds = mesh
+                        .upgrade()
+                        .is_some_and(|m| m.flow_holder_is(project, task, agent, flow));
+                    if holds {
+                        let _ = started.send(());
+                    }
+                    holds
+                }),
+            );
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+            report(&n, &task);
+            drive_until(&n, &mut cache, |f| {
+                f["run"]["phase"]["kind"] == "check_sent"
+            });
+            seen.recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    m.review_decide(P, &task, 1, "dev-1", accept, crate::grants::now_ms())
+                        .map_err(|_| invalid("task"))
+                })
+                .unwrap();
+            let flow = drive_until(&n, &mut cache, |f| {
+                f["run"].is_null() || f["run"].get("paused").is_some()
+            });
+            assert_eq!(checks.running(), 0);
+            assert!(flow["run"].is_null(), "accept={accept}: {flow}");
+            assert!(n
+                .mesh
+                .read_own_board(P, &task)
+                .unwrap()
+                .history
+                .iter()
+                .any(|e| e.text == "tests · decided_before · went back 0"));
+        }
+    }
+
     /// t-15709 (H2): a check of the flow runs on through a hand-over that may still be refused, and is ended once the hub has accepted the
     /// board: the flow is the hub's from then on, and the check's answer would name a card that is no longer here.
     #[test]
@@ -8208,14 +8322,20 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             },
         };
         assert!(
-            !crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, &held([0xee; 16])),
+            !crate::daemon::deliver_held(
+                &n.ctx.supervisor,
+                &n.mesh,
+                &held([0xee; 16]),
+                Default::default()
+            ),
             "a held give pinned to another run is never pasted"
         );
         n.mesh.dispatches().claimed(&target, "t-2", false);
         assert!(crate::daemon::deliver_held(
             &n.ctx.supervisor,
             &n.mesh,
-            &held(run)
+            &held(run),
+            Default::default()
         ));
         // t-15678: while the agent is to wrap up for a pause, a held prompt waits, as for a turn; it goes once the pause is off.
         struct NoMail;
@@ -8297,7 +8417,8 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert!(crate::daemon::deliver_held(
             &n.ctx.supervisor,
             &n.mesh,
-            &released
+            &released,
+            Default::default()
         ));
         std::thread::sleep(std::time::Duration::from_millis(250));
         assert_eq!(
@@ -8517,7 +8638,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                     std::time::Duration::ZERO,
                 )
             },
-            |h| crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h),
+            |h| crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h, Default::default()),
         );
         assert!(back.is_empty());
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
@@ -8590,7 +8711,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             },
             |h| {
                 delivered += 1;
-                crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h)
+                crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h, Default::default())
             },
         );
         assert!(back.is_empty());
@@ -8618,7 +8739,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             },
             |h| {
                 delivered += 1;
-                crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h)
+                crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h, Default::default())
             },
         );
         assert!(back.is_empty());
@@ -8695,7 +8816,8 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert!(crate::daemon::deliver_held(
             &n.ctx.supervisor,
             &n.mesh,
-            &stale
+            &stale,
+            Default::default()
         ));
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while n.mesh.dispatches().kept.has(&stale.given) {
@@ -8758,7 +8880,8 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         assert!(crate::daemon::deliver_held(
             &n.ctx.supervisor,
             &n.mesh,
-            &held2
+            &held2,
+            Default::default()
         ));
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while holder(&n, &task2).is_some() {
@@ -9692,5 +9815,44 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             flow_steps_told(&n, "a"),
             vec![format!("[flow triage] Look at this task. (task {task})")]
         );
+    }
+
+    // Stop comes after tick took a ready paste out of the held slot but before its first byte.
+    #[test]
+    fn t18338_local_stop_takes_back_the_due_paste() {
+        let (n, _) = giving("local-stop-due");
+        let task = agent_task(&n, "work");
+        n.mesh
+            .drive_flows(crate::grants::now_ms(), &mut Default::default());
+        let d = n.mesh.dispatches();
+        let b = AgentId::new("b");
+        d.claimed(&b, &task, false);
+        assert!(hold_flow_give(&n, &task));
+        let now = std::time::Instant::now();
+        let seen = crate::task_dispatch::Seen {
+            id: b.clone(),
+            running: true,
+            terminal: true,
+            run_id: None,
+        };
+        let mut due = false;
+        let back = d.tick(
+            &[seen],
+            now,
+            now,
+            |_| (true, std::time::Duration::ZERO),
+            |_| {
+                due = true;
+                stop_card(&n, &task);
+                assert_eq!(
+                    holder(&n, &task),
+                    None,
+                    "Stop must reopen the card before any write"
+                );
+                assert!(!d.is_running(&b, &task, false));
+                true
+            },
+        );
+        assert!(due && back.is_empty());
     }
 }

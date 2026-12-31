@@ -1871,6 +1871,7 @@ pub(crate) fn deliver_held(
     sup: &Mutex<Supervisor>,
     mesh: &Arc<crate::mesh_server::MeshServer>,
     h: &crate::task_dispatch::Held,
+    start: crate::task_dispatch::PasteStart,
 ) -> bool {
     let control = {
         let s = sup.lock().unwrap_or_else(|e| e.into_inner());
@@ -1916,6 +1917,9 @@ pub(crate) fn deliver_held(
             .is_running(&h.given.agent, &h.given.task_id, h.given.shared)
             && (h.given.shared || mesh.given_claim_is_current(&h.given, None));
         if !still {
+            if !start.take() {
+                return;
+            }
             if h.given.anchor.is_some() {
                 mesh.give_back_with_reason(
                     &h.given,
@@ -1927,7 +1931,7 @@ pub(crate) fn deliver_held(
             drop(paste);
             return;
         }
-        mesh.paste_given(c, &h);
+        mesh.paste_given_if(c, &h, &start);
         drop(paste);
     })
     .is_ok()

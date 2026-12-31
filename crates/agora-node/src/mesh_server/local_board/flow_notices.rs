@@ -59,6 +59,13 @@ pub(super) fn digest(flow: &StoredFlow) -> Option<String> {
     Some(sha256_hex(&bytes))
 }
 
+// Distinguish the whole post-step flow from a single card of a larger flow.
+// In particular, B alone after A finishes must not match B in the old A+B.
+fn finished_digest(flow: &StoredFlow) -> Option<String> {
+    let bytes = serde_json::to_vec(&("finished", flow)).ok()?;
+    Some(sha256_hex(&bytes))
+}
+
 fn write_or_remove(store: &Path, owed: &[OwedNotice]) {
     let path = store.with_file_name(FILE);
     if owed.is_empty() {
@@ -99,6 +106,7 @@ pub(super) fn restore(store: &Path, stored: &[StoredFlow]) -> Vec<OwedNotice> {
         .iter()
         .flat_map(StoredFlow::each_card)
         .filter_map(|flow| digest(&flow))
+        .chain(stored.iter().filter_map(finished_digest))
         .collect();
     let before = raw.len();
     let kept: Vec<OwedNotice> = raw
@@ -117,13 +125,18 @@ pub(super) fn stage(
     held: &mut Vec<OwedNotice>,
     project: &str,
     runtime: &FlowRuntime,
+    finished: Option<&StoredFlow>,
     notices: &[Notice],
     now_ms: u64,
 ) -> Vec<OwedNotice> {
     if notices.is_empty() {
         return Vec::new();
     }
-    let Some(flow_digest) = digest(&flows::store_one(project, runtime)) else {
+    let bound = match finished {
+        Some(flow) => finished_digest(flow),
+        None => digest(&flows::store_one(project, runtime)),
+    };
+    let Some(flow_digest) = bound else {
         return Vec::new();
     };
     let mut next_ms = held
@@ -190,6 +203,53 @@ mod tests {
         }
     }
 
+    fn finish_one_of_two(committed: bool) {
+        use super::super::LocalBoards;
+        use agora_mesh::flow_runs::FlowRuns;
+        let dir =
+            std::env::temp_dir().join(format!("agora-18338-{}-{committed}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("local-task-boards.json");
+        let mut board = LocalBoards::empty(path.clone(), "n", BTreeSet::from(["p".to_string()]));
+        let free = flow(1, 2);
+        let mut first = free.clone();
+        first.task = Some("t-1".into());
+        let mut second = free.clone();
+        second.task = Some("t-2".into());
+        let runs = FlowRuns::of_cards(first.clone(), &[second]).unwrap();
+        board
+            .flows
+            .entry("p".into())
+            .or_default()
+            .insert(free.sha256, runs.clone());
+        let pending =
+            board.stage_flow_notices("p", &first, &free, &[notice("finished first")], 1000);
+        assert_eq!(pending.len(), 1);
+        if committed {
+            let after = runs.step(&first, &free).unwrap();
+            assert_eq!(after.cards(), 1);
+            board.flows.get_mut("p").unwrap().insert(free.sha256, after);
+        }
+        let restored = restore(&path, &flows::store(&board.flows));
+        remove_ids(&path, &mut board.flow_notices, &[pending[0].id.clone()]);
+        let _ = std::fs::remove_dir(&dir);
+        if committed {
+            assert_eq!(restored, pending);
+        } else {
+            assert!(restored.is_empty(), "notice before commit: {restored:?}");
+        }
+    }
+
+    #[test]
+    fn t18338_notice_after_commit_with_one_card_left() {
+        finish_one_of_two(true);
+    }
+
+    #[test]
+    fn t18338_no_notice_before_commit_with_two_cards() {
+        finish_one_of_two(false);
+    }
+
     #[test]
     fn empty_notices_write_no_file_and_restore_keeps_only_live_step() {
         let dir = std::env::temp_dir().join(format!("agora-17166-notices-{}", std::process::id()));
@@ -201,11 +261,19 @@ mod tests {
         // Limit 1: empty notices do not create the sidecar file.
         let mut held = Vec::new();
         let rt1 = flow(1, 1);
-        assert!(stage(&store, &mut held, "p", &rt1, &[], 1_000).is_empty());
+        assert!(stage(&store, &mut held, "p", &rt1, None, &[], 1_000).is_empty());
         assert!(!sidecar.exists());
 
         // Stage for committed step rt1, and simulate a restart where rt1 IS still stored.
-        let added1 = stage(&store, &mut held, "p", &rt1, &[notice("hello")], 1_000);
+        let added1 = stage(
+            &store,
+            &mut held,
+            "p",
+            &rt1,
+            None,
+            &[notice("hello")],
+            1_000,
+        );
         assert_eq!(added1.len(), 1);
         assert!(sidecar.exists());
         let restored = restore(&store, &[flows::store_one("p", &rt1)]);
@@ -213,7 +281,15 @@ mod tests {
 
         // Limit 3: same text on a later step gets a distinct id and at_ms.
         let rt2 = flow(1, 2);
-        let added2 = stage(&store, &mut held, "p", &rt2, &[notice("hello")], 1_000);
+        let added2 = stage(
+            &store,
+            &mut held,
+            "p",
+            &rt2,
+            None,
+            &[notice("hello")],
+            1_000,
+        );
         assert_eq!(added2.len(), 1);
         assert_ne!(added1[0].id, added2[0].id);
         assert_ne!(added1[0].at_ms, added2[0].at_ms);

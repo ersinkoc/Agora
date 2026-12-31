@@ -606,16 +606,54 @@ pub fn check_answered(
     if sent != run_id {
         return None;
     }
+    let runner = || {
+        let b = statement.budget.unwrap_or_default();
+        Some(Runner {
+            flow,
+            budget: Budget::resolve(b.tasks, b.steps_per_task, b.checks_per_hour)?,
+            expires_at_ms,
+            sends_reported_back: false,
+            takes_report_back: false,
+        })
+    };
+    // A decision removes the holder of a report. The watch can therefore stop a
+    // running check, or the final checkout check can refuse to start it.
+    if matches!(
+        answer,
+        Checked::Lost | Checked::Refused(Some(CheckRefusal::Checkout))
+    ) {
+        if let Some(card) = card.filter(|c| {
+            c.review.as_ref().is_some_and(|r| {
+                r.metadata.report_revision > run.seen
+                    && r.metadata.decided_at_ms >= at_ms
+                    && !r.metadata.reviewer_id.starts_with(Mesh::FLOW_DECIDER)
+            })
+        }) {
+            let returned = returned_at(card, at_ms);
+            let accepted = card.status == TaskStatus::Done
+                && card
+                    .review
+                    .as_ref()
+                    .is_some_and(|r| r.metadata.state() == v1::TaskReviewState::Accepted);
+            if returned || accepted {
+                let entry = Taken {
+                    task,
+                    step_id: flow.steps.get(run.step)?.id.clone(),
+                    why: StepWord::DecidedBefore,
+                    went_back: run.loop_count,
+                };
+                if returned {
+                    runner()?.returned_while_checked(run, now_ms);
+                } else {
+                    runner()?.accepted_while_checked(run, now_ms);
+                }
+                return Some(vec![entry]);
+            }
+        }
+    }
     match answer {
         Checked::Ran { outcome, tail } => {
-            let b = statement.budget.unwrap_or_default();
-            let runner = Runner {
-                flow,
-                budget: Budget::resolve(b.tasks, b.steps_per_task, b.checks_per_hour)?,
-                expires_at_ms,
-                sends_reported_back: false,
-                takes_report_back: false,
-            };
+            let runner = runner()?;
             let entry = Taken {
                 task,
                 step_id: flow.steps.get(run.step)?.id.clone(),

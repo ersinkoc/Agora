@@ -2323,7 +2323,7 @@ impl Node {
                                     run_id: v.run_id,
                                 })
                                 .collect();
-                            let back = mesh.dispatches().tick(
+                            let back = mesh.dispatches().tick_with_pastes(
                                 &seen,
                                 views_at,
                                 Instant::now(),
@@ -2342,7 +2342,7 @@ impl Node {
                                     }
                                     (ready, interval)
                                 },
-                                |h| deliver_held(&sup, &mesh, h),
+                                |h, start| deliver_held(&sup, &mesh, h, start),
                             );
                             for g in &back {
                                 // t-17766: never typed; Refused puts a shared flow back at its give (leader told after 10 min, 1 try/min).

@@ -3230,12 +3230,22 @@ impl MeshServer {
         crate::unread_keys::keys(self.unread_salt.get(), &unread.items)
     }
 
-    /// Pastes `held`'s prompt, on its terminal's input line. Its row on disk goes once the text and the Enter are written (t-15701): with
-    /// less than that the agent was not told, so the node's next start gives the card back, unless the agent runs another run by then.
+    #[cfg(test)]
     pub(crate) fn paste_given(
         self: &Arc<Self>,
         c: &crate::terminal::InputHandle,
         held: &crate::task_dispatch::Held,
+    ) {
+        self.paste_given_if(c, held, &Default::default());
+    }
+
+    /// Pastes `held`'s prompt, on its terminal's input line. Its row on disk goes once the text and the Enter are written (t-15701): with
+    /// less than that the agent was not told, so the node's next start gives the card back, unless the agent runs another run by then.
+    pub(crate) fn paste_given_if(
+        self: &Arc<Self>,
+        c: &crate::terminal::InputHandle,
+        held: &crate::task_dispatch::Held,
+        start: &crate::task_dispatch::PasteStart,
     ) {
         let shared_noted = held.given.shared.then(|| {
             held.given.leader.as_ref().and_then(|t| {
@@ -3243,7 +3253,7 @@ impl MeshServer {
                     .noted_give(&t.project, &held.given.task_id)
             })
         });
-        let outcome = crate::task_dispatch::paste_prompt(c, held);
+        let outcome = crate::task_dispatch::paste_prompt(c, held, start);
         let exited = if matches!(
             outcome,
             Ok(crate::task_dispatch::PasteOutcome::EnterPipeClosed)
@@ -3324,7 +3334,10 @@ impl MeshServer {
                 self.dispatches().kept.settled(&held.given);
                 false
             }
-            Ok(crate::task_dispatch::PasteOutcome::EnterMissed) => false,
+            Ok(
+                crate::task_dispatch::PasteOutcome::EnterMissed
+                | crate::task_dispatch::PasteOutcome::Withdrawn,
+            ) => false,
             Ok(crate::task_dispatch::PasteOutcome::EnterPipeClosed) => {
                 if self.dispatches().pastes_cut_off() {
                     return false;

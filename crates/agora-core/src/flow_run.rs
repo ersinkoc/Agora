@@ -1185,6 +1185,11 @@ impl Runner<'_> {
         self.go_to_decision(run, TaskFact::ReviewReturned, now_ms);
     }
 
+    /// A person's Accept, like a Return, can end the check by taking the report out of Review.
+    pub fn accepted_while_checked(&self, run: &mut RunState, now_ms: u64) {
+        self.go_to_decision(run, TaskFact::ReviewAccepted, now_ms);
+    }
+
     /// t-15675: the give a review task that was left goes back to from the wait `at`: the one give that leads to it. Counted with the
     /// run's loops, under a key no give has an edge for, so an earlier release reads it; `None` once this give was tried
     /// [`REVIEW_RETRIES`] times (another review step of the run is another job, with its own tries), or when several gives lead here.

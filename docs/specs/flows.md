@@ -89,7 +89,8 @@ stands before the `check` (t-15905).
 
 **The person may decide before the flow asks.** An Accept or a Return of the work that comes before the run reaches its `ask` stands: the
 run gives and checks nothing more, goes to the next step ahead that waits for that decision and takes its way there, or ends when there is
-none. A Return that comes while a check is out decides the way too, whatever the check answers, and a decision is read at once by a `wait` for
+none. A Return that comes while a check is out decides the way too, whatever the check answers. If an Accept or Return
+leaves the check without a holder, the decision still counts and the run does not pause as lost. A decision is read at once by a `wait` for
 `given_back`, also one with `seconds` (t-17137). The same holds for a decision that comes after a no to that report (a failed check, or its
 reviewer's) and before the flow gave the work again, also when it was the last no the edge's `max` allows: then nothing is blocked and the
 leader is not told (t-17882). The step it left undone stands in the card's history as `decided_before`, never as passed (t-15675). The same holds while the
@@ -323,7 +324,8 @@ note.
   sharing turned on: ADR-0169 decision 7's "when the project shares its plan limits" rules what leaves a machine, and here nothing does. With one login of
   the agent's kind on the machine every reading of the kind counts; with several only what a status line of the agent's own account said, and
   an agent nothing is known of is given the card. When every other agent is at its limit the give waits, goes on by itself once a
-  window has reset, and the leader on this machine is told once for the card (once more after a restart of the node).
+  window has reset, and the leader on this machine is told once for the card under each enable (once more after a restart of the node).
+  When the leader cannot be reached, the minute before another attempt counts time awake even if the clock changes.
 - **The agent that holds the run's card, or its review, ends its session** (t-15779): on a machine's own board the card is open again at
   once. On a shared board the hub looks at each pass whether that agent still keeps its card, by what a board call reads, and settles the
   whole board as a call does, so a flow does not wait for somebody to call. An agent that is paused, or that its machine kept over a restart
@@ -392,7 +394,9 @@ note.
   held prompt has.
 - **A give that waits for its agent's turn is asked again right before it is typed** (t-15678), and once after its claim: the machine's
   `flow` policy, the owner's statement and the device that signed it, the flow in force and, on a machine's own board, its run still
-  giving this card to this agent. Otherwise nothing is typed and the card goes back open. A shared project's give is held to the same
+  giving this card to this agent. If the give no longer stands, nothing is typed and the card goes back open.
+  On both local and shared boards, Stop can withdraw a card's terminal paste after it leaves the held slot, up to the point
+  where the input writer starts its first write. A shared project's give is held to the same
   policy and statement on the machine it waits on. The policy counts as off once it has read so for 5 seconds: until then no step
   runs, nothing is typed, a give in a structured agent's queue is held there, and nothing is paused or taken back.
   An agent that began to act without asking meanwhile gets nothing either, unless the statement includes such agents; the same holds for a
@@ -458,7 +462,8 @@ enabling the same flow again sends the check again (t-6269); the code is in the 
 answer is dropped (ADR-0169 decision 7); the same flow enabled again sends the check again, with a new id (t-6451).
 
 A `message` reaches this machine's agents only: the project's leader, or the agents bound to a slot, as a notice of kind `flow`
-(`[flow <name>] <text> (task <id>)`, t-15894). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. Each step is a
+(`[flow <name>] <text> (task <id>)`, t-15894). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. If a final step tells the leader, a restart just after the commit and before delivery preserves that notice even when another
+card is still in hand. A step that did not commit sends nothing. Each step is a
 line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged`, and the card in hand (and its review
 task) shows its run as `LocalTaskBoardRow.flow_run` (S3b-3c): the flow, the step, its loops, the last note and whether it runs, waits or
 is paused. The output of the check that sent the work back stays under that note until the agent reports the work again, though the give

@@ -60,8 +60,8 @@ impl StoredFlow {
         !self.others.is_empty()
     }
 
-    /// The forms [`store_one`] gives of this flow for the step just committed: with each card it has in hand, and without one, which a step
-    /// that ended its run leaves. The files beside the store are bound to one of them.
+    /// The individual cards actually present in this commit. A synthetic empty lane
+    /// would also match a step that has not committed yet.
     pub(super) fn each_card(&self) -> Vec<Self> {
         let alone = Self {
             others: Vec::new(),
@@ -70,13 +70,6 @@ impl StoredFlow {
         if self.others.is_empty() {
             return vec![alone];
         }
-        let none = Self {
-            task: None,
-            run: None,
-            given_agent: None,
-            review_task: None,
-            ..alone.clone()
-        };
         let others = self.others.iter().map(|card| Self {
             task: Some(card.task.clone()),
             run: card.run.clone(),
@@ -84,7 +77,7 @@ impl StoredFlow {
             review_task: card.review_task.clone(),
             ..alone.clone()
         });
-        others.chain([none, alone.clone()]).collect()
+        others.chain([alone.clone()]).collect()
     }
 
     /// ADR-0189: the project this flow is kept under, which the board's open may fold.
@@ -916,15 +909,31 @@ impl LocalBoards {
     pub(in crate::mesh_server) fn stage_flow_notices(
         &mut self,
         project: &str,
+        before: &FlowRuntime,
         runtime: &FlowRuntime,
         notices: &[agora_mesh::flow_drive::Notice],
         now_ms: u64,
     ) -> Vec<super::flow_notices::OwedNotice> {
+        // A final step leaves no row for its card. Bind it to the actual set
+        // of remaining cards, using the same transition as the pending commit.
+        let finished = if runtime.task.is_none() {
+            self.flows
+                .get(project)
+                .and_then(|flows| flows.get(&before.sha256))
+                .and_then(|runs| runs.step(before, runtime).ok())
+                .map(|runs| StoredFlow {
+                    others: agora_mesh::flow_store::store_others(&runs),
+                    ..store_one(project, &runs.oldest())
+                })
+        } else {
+            None
+        };
         super::flow_notices::stage(
             &self.path,
             &mut self.flow_notices,
             project,
             runtime,
+            finished.as_ref(),
             notices,
             now_ms,
         )

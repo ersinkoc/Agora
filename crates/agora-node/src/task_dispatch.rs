@@ -8,7 +8,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use agora_core::{AgentId, AgentState};
@@ -153,6 +154,8 @@ pub(crate) fn type_prompt_counted(
 /// Result of pasting a dispatch prompt and pressing Enter (t-17217).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PasteOutcome {
+    /// Stop took this give back before its first write. The caller of Stop owns its release.
+    Withdrawn,
     /// Both the prompt text and Enter were written.
     Entered,
     /// The prompt text was written, then Enter failed for a reason other than a closed input pipe (the agent may still be alive).
@@ -173,8 +176,11 @@ pub(crate) fn is_input_pipe_closed(e: &io::Error) -> bool {
 pub(crate) fn paste_prompt(
     control: &crate::terminal::InputHandle,
     given: &Held,
+    start: &PasteStart,
 ) -> io::Result<PasteOutcome> {
-    control.write_input(&paste_bytes(&given.prompt))?;
+    if !control.write_paste_if(&paste_bytes(&given.prompt), || start.take())? {
+        return Ok(PasteOutcome::Withdrawn);
+    }
     std::thread::sleep(Duration::from_millis(150));
     match control.write_input(b"\r") {
         Ok(()) => Ok(PasteOutcome::Entered),
@@ -205,8 +211,33 @@ struct Slotted {
     next_look: Instant,
 }
 
+/// Stop and the first write race for this one permission. Do not take the
+/// dispatch lock under the terminal writer, or hold either while releasing a card.
+#[derive(Clone, Default)]
+pub(crate) struct PasteStart(Option<Arc<AtomicBool>>);
+
+impl PasteStart {
+    /// False means Stop already took the card back. Only an error still
+    /// owned by the caller may reach the ordinary refusal path.
+    pub(crate) fn enqueue<E>(self, send: impl FnOnce(Self) -> Result<(), E>) -> Result<bool, E> {
+        match send(self.clone()) {
+            Ok(()) => Ok(true),
+            Err(_) if !self.take() => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(crate) fn take(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|open| open.swap(false, Ordering::AcqRel))
+    }
+}
+
 #[derive(Default)]
 struct State {
+    // Weak: a failed enqueue, a dropped job or a completed write needs no callback.
+    due: Vec<(Given, Weak<AtomicBool>)>,
     held: HashMap<AgentId, Slotted>,
     /// The last reservation token given.
     tokens: u64,
@@ -226,6 +257,18 @@ struct State {
     /// bounded to `MAX_FLOW_TASK_ENDS` entries with a fail-safe epoch bump when cleared.
     flow_task_ends: HashMap<(String, [u8; 32], String), u64>,
     flow_task_ends_epoch: u64,
+}
+
+impl State {
+    fn track_paste(&mut self, given: &Given) -> PasteStart {
+        if given.leader.as_ref().and_then(|tag| tag.flow).is_none() {
+            return PasteStart::default();
+        }
+        self.due.retain(|(_, token)| token.strong_count() != 0);
+        let token = Arc::new(AtomicBool::new(true));
+        self.due.push((given.clone(), Arc::downgrade(&token)));
+        PasteStart(Some(token))
+    }
 }
 
 /// Cap on per-card stop counters kept in memory (fail-safe epoch bump on overflow).
@@ -256,6 +299,10 @@ fn queue_full() -> Error {
 }
 
 impl Dispatches {
+    pub(crate) fn track_direct(&self, given: &Given) -> PasteStart {
+        self.st().track_paste(given)
+    }
+
     pub(crate) fn set_wake(&self, wake: Arc<crate::wake::SuperviseWake>) {
         if self.wake.set(Arc::clone(&wake)).is_ok() && !self.is_empty() {
             wake.notify();
@@ -550,12 +597,18 @@ impl Dispatches {
             .collect()
     }
 
-    /// t-15678: the flows' gives that have not reached their agents, held and queued.
+    /// t-15678: the flows' gives that have not reached their agents, including pastes still waiting for the writer.
     pub(crate) fn untyped_flow_gives(&self) -> Vec<Given> {
         let st = self.st();
         let held = st.held.values().filter_map(|s| s.held.as_ref());
         held.map(|h| &h.given)
             .chain(st.queued.values())
+            .chain(st.due.iter().filter_map(|(given, token)| {
+                token
+                    .upgrade()
+                    .filter(|open| open.load(Ordering::Acquire))
+                    .map(|_| given)
+            }))
             .filter(|g| g.leader.as_ref().is_some_and(|t| t.flow.is_some()))
             .cloned()
             .collect()
@@ -607,10 +660,22 @@ impl Dispatches {
             .filter(|(_, s)| s.held.as_ref().is_some_and(|h| matches(&h.given)))
             .map(|(a, _)| a.clone())
             .collect();
-        let held = held
+        let mut held: Vec<_> = held
             .into_iter()
             .filter_map(|a| st.held.remove(&a).and_then(|s| s.held).map(|h| h.given))
             .collect();
+        st.due.retain(|(given, token)| {
+            let Some(open) = token.upgrade() else {
+                return false;
+            };
+            if !matches(given) {
+                return open.load(Ordering::Acquire);
+            }
+            if open.swap(false, Ordering::AcqRel) {
+                held.push(given.clone());
+            }
+            false
+        });
         let queued = st
             .queued
             .iter()
@@ -686,8 +751,19 @@ impl Dispatches {
         agents: &[Seen],
         seen_at: Instant,
         now: Instant,
-        mut ready: impl FnMut(&AgentId) -> (bool, Duration),
+        ready: impl FnMut(&AgentId) -> (bool, Duration),
         mut deliver: impl FnMut(&Held) -> bool,
+    ) -> Vec<Given> {
+        self.tick_with_pastes(agents, seen_at, now, ready, |h, _| deliver(h))
+    }
+
+    pub(crate) fn tick_with_pastes(
+        &self,
+        agents: &[Seen],
+        seen_at: Instant,
+        now: Instant,
+        mut ready: impl FnMut(&AgentId) -> (bool, Duration),
+        mut deliver: impl FnMut(&Held, PasteStart) -> bool,
     ) -> Vec<Given> {
         let running: HashSet<&AgentId> =
             agents.iter().filter(|a| a.running).map(|a| &a.id).collect();
@@ -758,7 +834,7 @@ impl Dispatches {
                 (a, t, r && cleared, interval)
             })
             .collect();
-        let due: Vec<Held> = {
+        let due: Vec<(Held, PasteStart)> = {
             let mut st = self.st();
             let mut due = Vec::new();
             let mut ready = Vec::new();
@@ -774,14 +850,15 @@ impl Dispatches {
                 if same && !st.pasted.contains_key(&a) {
                     if let Some(Slotted { held: Some(h), .. }) = st.held.remove(&a) {
                         st.pasted.insert(a, now);
-                        due.push(h);
+                        let start = st.track_paste(&h.given);
+                        due.push((h, start));
                     }
                 }
             }
             due
         };
-        for h in due {
-            if !deliver(&h) {
+        for (h, start) in due {
+            if !deliver(&h, start.clone()) && start.take() {
                 back.push(h.given);
             }
         }
@@ -830,6 +907,51 @@ mod tests {
         d.task_over(&a, "t-2");
         assert!(!d.runs_dispatched(&a));
         assert!(d.is_empty());
+    }
+
+    #[test]
+    fn t18338_stop_and_first_write_exclude_each_other() {
+        let d = Dispatches::default();
+        let mut g = given("b", "t-1");
+        g.leader = Some(LeaderTag {
+            project: "p".into(),
+            grant_version: 1,
+            expires_at_ms: u64::MAX,
+            flow: Some([7; 32]),
+            run: None,
+            with_skips: false,
+            flow_ends: 0,
+        });
+        let stop = || d.take_flow_task_gives("p", &[7; 32], "t-1").0;
+        let old = d.track_direct(&g);
+        assert_eq!(d.untyped_flow_gives(), [g.clone()]);
+        assert_eq!(stop(), [g.clone()]);
+        let next = d.track_direct(&g);
+        assert!(!old.take());
+        assert!(next.take());
+        assert!(d.untyped_flow_gives().is_empty());
+        assert!(stop().is_empty());
+    }
+
+    #[test]
+    fn t18338_stop_and_queue_refusal_return_the_card_once() {
+        use crate::terminal::LineError;
+        for stop_first in [true, false] {
+            let start = PasteStart(Some(Arc::new(AtomicBool::new(true))));
+            let stop = start.clone();
+            let refused = start.enqueue(|_| {
+                if stop_first {
+                    assert!(stop.take());
+                }
+                Err(LineError::Full)
+            });
+            if stop_first {
+                assert!(matches!(refused, Ok(false)));
+            } else {
+                assert!(matches!(refused, Err(LineError::Full)));
+                assert!(!stop.take());
+            }
+        }
     }
 
     fn held(agent: &str, task: &str) -> Held {

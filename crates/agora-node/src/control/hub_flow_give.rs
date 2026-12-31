@@ -2869,4 +2869,61 @@ mod tests {
             }),
         );
     }
+
+    #[test]
+    fn t18338_hub_stop_takes_back_the_due_paste() {
+        let n = node("shared-stop-due");
+        let s = flow(&n.owner, P, "b", NOW + HOUR, false);
+        keep(&n, "b", &s);
+        let b = AgentId::new("b");
+        let sha: [u8; 32] = s.flow_sha256.as_slice().try_into().unwrap();
+        let d = n.mesh.dispatches();
+        let now = std::time::Instant::now();
+        let token = d.reserve(&b, now).unwrap();
+        d.claimed(&b, "t-1", true);
+        let given = crate::task_dispatch::Given {
+            agent: b.clone(),
+            task_id: "t-1".into(),
+            shared: true,
+            anchor: None,
+            leader: Some(crate::task_dispatch::LeaderTag {
+                with_skips: true,
+                flow_ends: 0,
+                project: P.into(),
+                grant_version: 3,
+                expires_at_ms: NOW + HOUR,
+                flow: Some(sha),
+                run: None,
+            }),
+        };
+        assert!(d.fill(
+            token,
+            crate::task_dispatch::Held {
+                prompt: "work".into(),
+                given
+            }
+        ));
+        let seen = crate::task_dispatch::Seen {
+            id: b.clone(),
+            running: true,
+            terminal: true,
+            run_id: None,
+        };
+        let mut due = false;
+        let back = d.tick(
+            &[seen],
+            now,
+            now,
+            |_| (true, std::time::Duration::ZERO),
+            |_| {
+                due = true;
+                let stop = || super::super::flow::withdraw_flow_task_gives(&n.ctx, P, &sha, "t-1");
+                assert_eq!(stop(), 1, "the hub's Stop must take the unwritten paste");
+                assert_eq!(stop(), 0, "a repeated Stop takes nothing");
+                assert!(!d.is_running(&b, "t-1", true));
+                true
+            },
+        );
+        assert!(due && back.is_empty());
+    }
 }
