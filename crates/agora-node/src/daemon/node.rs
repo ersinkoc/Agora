@@ -1018,7 +1018,11 @@ impl Node {
         // evidence again (that later start closes nothing more, so its file goes then).
         let mut closed = std::collections::BTreeSet::new();
         for e in ledger.interrupted().into_iter().chain(stopped) {
-            if chat.close_waiting(&agora_core::AgentId::new(e.agent_id.clone()), now_ms()) {
+            if chat.close_waiting(
+                &agora_core::AgentId::new(e.agent_id.clone()),
+                e.run,
+                now_ms(),
+            ) {
                 closed.insert(e.agent_id);
             }
         }

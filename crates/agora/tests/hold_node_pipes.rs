@@ -572,6 +572,77 @@ fn a_queued_prompt_being_sent_when_its_node_is_killed_is_not_sent_again() {
     );
 }
 
+/// t-18269: as above, but the agent and what kept it end with the node (a machine's sudden end), and the conversation's file never had
+/// the prompts. The next node cannot take the agent up: the person still reads both in the conversation, each once, also after one more
+/// start; nothing is sent.
+#[test]
+fn a_waiting_prompt_the_conversations_file_never_had_is_told_of_when_its_agent_ended_too() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::with_args("queued-lost", &["--turns"]);
+    let node = rig.node();
+    let id = started(&rig, &node);
+    prompt(&node, &id, "hold:one");
+    wait_for("the first turn's words", || agent_said(&node, &id, "one"));
+    wait_for("them on disk", || on_disk(&rig, &id, "one"));
+    let written = std::fs::read(transcript_file(&rig, &id)).unwrap();
+    assert!(typed(&node, &id, "hang"));
+    assert!(typed(&node, &id, "behind it"));
+    std::fs::write(rig.folder.join("go.txt"), "go").expect("go");
+    wait_for("the adapter to read the queued prompt", || {
+        rig.folder.join("hang.txt").exists()
+    });
+    let [going, waits] =
+        ["hang", "behind it"].map(|t| user_entry(&node, &id, t).expect("its entry").entry_id);
+    let (pid, holder) = (pid_of(&node, &id), holder_pid(&rig));
+    end_as_killed(&rig, node, &id);
+    std::fs::write(transcript_file(&rig, &id), written).unwrap();
+    for p in [holder, pid] {
+        let _ = agora_platform::terminate_process(p);
+    }
+    wait_for("both to end", || !alive(pid) && !alive(holder));
+    std::fs::remove_file(rig.folder.join("hang.txt")).unwrap();
+    for start in ["first", "second"] {
+        let node = rig.node();
+        assert!(!held(&node, &id), "control: it was not taken up");
+        let page = || node.chat.history(&AgentId::new(&id), u64::MAX, 100).0;
+        wait_for("the writer", || {
+            page().iter().any(|e| e.text == "behind it")
+        });
+        let all = page();
+        let mut told: Vec<_> = all
+            .iter()
+            .filter(|e| !e.code.is_empty())
+            .filter_map(|e| {
+                Some((
+                    e.code.as_str(),
+                    e.params.get("entries")?.clone(),
+                    e.text.as_str(),
+                ))
+            })
+            .collect();
+        told.sort();
+        assert_eq!(
+            told,
+            [
+                ("adapter.prompt_unsure", going.to_string(), "hang"),
+                ("adapter.queue_dropped", waits.to_string(), "behind it"),
+            ],
+            "{start}: {all:?}"
+        );
+        let mine: Vec<_> = all
+            .iter()
+            .filter(|e| e.text == "hang" && e.code.is_empty())
+            .map(|e| (e.entry_id, e.queued))
+            .collect();
+        assert_eq!(mine, [(going, false)], "{start}: {all:?}");
+        drop(node);
+    }
+    assert!(!rig.folder.join("hang.txt").exists(), "nothing was sent");
+}
+
 /// t-17018: a chat agent the holder keeps over its node's restart is still in its turn, so a prompt the person types right after the
 /// restart waits behind that turn, and goes out once when it ends. It was sent into the running turn: the new node took the agent for
 /// one at rest.

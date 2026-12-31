@@ -1339,7 +1339,10 @@ mod board_tests {
                 .sum();
             let new = ChatBoard::saving(Arc::clone(&s));
             let at = std::time::Instant::now();
-            let seeded = ids.iter().filter(|a| new.close_waiting(a, 1_000)).count();
+            let seeded = ids
+                .iter()
+                .filter(|a| new.close_waiting(a, Some([7; 16]), 1_000))
+                .count();
             eprintln!(
                 "MEASURE waiting={waiting}: 100 files, {bytes} bytes in all, {seeded} read in, {:?}",
                 at.elapsed()
@@ -1632,7 +1635,7 @@ mod board_tests {
         kept.going(&a, going).unwrap();
         assert!(kept.take_out(&a, &[sent], true));
         let new = ChatBoard::saving(Arc::clone(&s));
-        assert!(new.close_waiting(&a, 10));
+        assert!(new.close_waiting(&a, Some([7; 16]), 10));
         let entry = |id: u64| new.snapshot(&a).into_iter().find(|e| e.entry_id == id);
         assert!(entry(sent).is_some_and(|e| !e.queued), "it went");
         assert!(entry(going).is_some_and(|e| !e.queued), "it may have gone");
@@ -1655,7 +1658,7 @@ mod board_tests {
         // closed (as `daemon/node.rs` sweeps), so the next start closes it the same way.
         new.kept().unwrap().sweep(|agent| agent == "a");
         let again = ChatBoard::saving(Arc::clone(&s));
-        assert!(again.close_waiting(&a, 20));
+        assert!(again.close_waiting(&a, Some([7; 16]), 20));
         let entry = |id: u64| again.snapshot(&a).into_iter().find(|e| e.entry_id == id);
         assert!(entry(sent).is_some_and(|e| !e.queued), "it went, also now");
         let said = codes(&again, &a);
@@ -1663,7 +1666,130 @@ mod board_tests {
         // Written this time: the start after it closes nothing (and its sweep removes the file).
         save(&again);
         let third = ChatBoard::saving(Arc::clone(&s));
-        assert!(!third.close_waiting(&a, 30));
+        assert!(!third.close_waiting(&a, Some([7; 16]), 30));
+    }
+
+    /// t-18269: as above for prompts typed in the earlier node's last second, which the conversation's file does not have, whether or not
+    /// it has anything else that waits, or is there at all. The words are shown again under the prompt's own id with the notice that nobody
+    /// knows whether they arrived; one that certainly did not go is said dropped, with its words; one that went is not spoken of.
+    #[test]
+    fn an_agent_not_taken_up_is_told_of_a_prompt_its_file_never_had() {
+        for (case, before, asks) in [
+            ("asks", true, true),
+            ("quiet", true, false),
+            ("none", false, false),
+        ] {
+            let (_dir, s) = store(&format!("close-late-{case}"));
+            let a = AgentId::new("a");
+            let old = ChatBoard::saving(Arc::clone(&s));
+            if before {
+                old.push_user(&a, "hello".into(), 1);
+            }
+            if asks {
+                old.push_permission(&a, "node-ap-1", "run ls", 2);
+            }
+            save(&old);
+            let [sent, going, waits] = ["sent", "going", "waits"].map(|t| queue_kept(&old, &a, t));
+            let kept = old.kept().unwrap();
+            assert!(kept.take_out(&a, &[sent], true));
+            kept.going(&a, going).unwrap();
+            let read = |b: &ChatBoard| {
+                let shown = b.snapshot(&a);
+                assert!(shown.iter().all(|e| !e.queued), "{case}: {shown:?}");
+                let words = |e: &ChatEntry| (e.entry_id, e.text.clone());
+                let users: Vec<_> = shown
+                    .iter()
+                    .filter(|e| e.role == ChatRole::User as i32 && e.text != "hello")
+                    .map(words)
+                    .collect();
+                assert_eq!(users, [(going, "going".to_string())], "{case}");
+                let mut said: Vec<_> = shown
+                    .iter()
+                    .filter(|e| !e.code.is_empty())
+                    .map(|e| (e.code.clone(), e.params["entries"].clone(), e.text.clone()))
+                    .collect();
+                said.sort();
+                let says = |code: &str, id: u64, text: &str| {
+                    (code.to_string(), id.to_string(), text.to_string())
+                };
+                let mut want = [
+                    says(PROMPT_UNSURE, going, "going"),
+                    says(QUEUE_DROPPED, waits, "waits"),
+                ];
+                want.sort();
+                assert_eq!(said, want, "{case}");
+                assert!(
+                    shown
+                        .iter()
+                        .filter(|e| !e.code.is_empty())
+                        .all(|e| e.entry_id > waits),
+                    "{case}: {shown:?}"
+                );
+            };
+            let new = ChatBoard::saving(Arc::clone(&s));
+            assert!(new.close_waiting(&a, Some([7; 16]), 10), "{case}");
+            read(&new);
+            // The node ends before its writer wrote that: the next start says it, still once.
+            new.kept().unwrap().sweep(|agent| agent == "a");
+            let again = ChatBoard::saving(Arc::clone(&s));
+            assert!(again.close_waiting(&a, Some([7; 16]), 20), "{case}");
+            read(&again);
+            save(&again);
+            let third = ChatBoard::saving(Arc::clone(&s));
+            assert!(
+                !third.close_waiting(&a, Some([7; 16]), 30),
+                "{case}: said already"
+            );
+            assert!(third.seed_from_disk(&a, 31));
+            read(&third);
+        }
+    }
+
+    /// t-18269: the same words sent as several prompts are told apart by their ids: one that went, also by the conversation's file, never
+    /// stands for one that did not.
+    #[test]
+    fn prompts_with_the_same_words_are_each_told_of_by_their_own_id() {
+        let (_dir, s) = store("close-same-words");
+        let a = AgentId::new("a");
+        let old = ChatBoard::saving(Arc::clone(&s));
+        let written = queue_kept(&old, &a, "again");
+        old.unqueue(&a, written, 3);
+        save(&old);
+        let [sent, going, waits] = [(); 3].map(|()| queue_kept(&old, &a, "again"));
+        let kept = old.kept().unwrap();
+        assert!(kept.take_out(&a, &[written, sent], true));
+        kept.going(&a, going).unwrap();
+        let new = ChatBoard::saving(Arc::clone(&s));
+        assert!(new.close_waiting(&a, Some([7; 16]), 10));
+        let mut said = codes(&new, &a);
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                (PROMPT_UNSURE.to_string(), going.to_string()),
+                (QUEUE_DROPPED.to_string(), waits.to_string()),
+            ]
+        );
+        let shown = new.snapshot(&a);
+        let users = shown.iter().filter(|e| e.role == ChatRole::User as i32);
+        let users: Vec<_> = users.map(|e| (e.entry_id, e.queued)).collect();
+        assert_eq!(users, [(written, false), (going, false)]);
+    }
+
+    /// t-18269: the prompts' file of an earlier run says nothing about the last one's conversation: that run's prompts were told of when it
+    /// was closed, and a conversation started anew (whose file has none of their ids) must not hear of them again.
+    #[test]
+    fn a_prompts_file_of_an_earlier_run_brings_nothing_back() {
+        for run in [Some([8; 16]), None] {
+            let (_dir, s) = store(&format!("close-other-run-{}", run.is_some()));
+            let a = AgentId::new("a");
+            let old = ChatBoard::saving(Arc::clone(&s));
+            let going = queue_kept(&old, &a, "going");
+            old.kept().unwrap().going(&a, going).unwrap();
+            let new = ChatBoard::saving(Arc::clone(&s));
+            assert!(!new.close_waiting(&a, run, 10));
+            assert!(new.snapshot(&a).is_empty());
+        }
     }
 
     /// F519170 (t-13857): at a start, an interrupted agent's file is read in only when something in it waits: its open question is
@@ -1695,12 +1821,12 @@ mod board_tests {
         };
 
         let first = ChatBoard::saving(Arc::clone(&s));
-        assert!(first.close_waiting(&asked, 10));
+        assert!(first.close_waiting(&asked, Some([7; 16]), 10));
         assert_eq!(question(&first), [PermissionOutcome::Cancelled as i32]);
-        assert!(!first.close_waiting(&quiet, 10));
-        assert!(!first.close_waiting(&none, 10));
+        assert!(!first.close_waiting(&quiet, Some([7; 16]), 10));
+        assert!(!first.close_waiting(&none, Some([7; 16]), 10));
         // The queued prompt is gone, and a notice names exactly it.
-        assert!(first.close_waiting(&queued, 10));
+        assert!(first.close_waiting(&queued, Some([7; 16]), 10));
         let shown = first.snapshot(&queued);
         assert!(shown.iter().all(|e| e.entry_id != later && !e.queued));
         let dropped: Vec<_> = shown
@@ -1720,10 +1846,10 @@ mod board_tests {
 
         // The next start finds the question ended in the file: nothing waits, no ring is held for it.
         let second = ChatBoard::saving(Arc::clone(&s));
-        assert!(!second.close_waiting(&asked, 20));
+        assert!(!second.close_waiting(&asked, Some([7; 16]), 20));
         assert!(second.lock().get(&asked).is_none());
         assert!(
-            !second.close_waiting(&queued, 20),
+            !second.close_waiting(&queued, Some([7; 16]), 20),
             "nothing queued any more"
         );
         assert!(second.lock().get(&queued).is_none());

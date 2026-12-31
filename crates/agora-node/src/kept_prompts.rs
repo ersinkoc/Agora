@@ -263,13 +263,19 @@ impl KeptPrompts {
     }
 
     /// t-17901: what the file of an agent this start did not take up says, whatever run it was kept for (its process ended, or was not
-    /// found again after an update). Read only: the file goes with [`Self::sweep`], after the agent's conversation was closed by it.
-    pub(crate) fn left_behind(&self, agent: &AgentId) -> Found {
+    /// found again after an update), and whether that is the agent's last run, `run`. Read only: the file goes with [`Self::sweep`], after
+    /// the agent's conversation was closed by it.
+    pub(crate) fn left_behind(&self, agent: &AgentId, run: Option<[u8; 16]>) -> (Found, bool) {
         let book = path(&self.dir, agent).and_then(|p| read(&p)).ok().flatten();
-        book.map_or_else(Found::default, |b| Found {
-            prompts: b.prompts.clone(),
-            ended: b.ended.iter().copied().collect(),
-        })
+        let Some(b) = book else {
+            return Default::default();
+        };
+        let last_run = run == Some(b.run);
+        let found = Found {
+            prompts: b.prompts,
+            ended: b.ended.into_iter().collect(),
+        };
+        (found, last_run)
     }
 
     /// At a node's start: the files of agents it did not take up go, as their processes ended or are not this node's.

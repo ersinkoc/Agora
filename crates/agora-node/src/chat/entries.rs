@@ -12,24 +12,37 @@ pub(super) struct Settled {
     said: BTreeSet<u64>,
     /// No longer waiting: sent.
     went: BTreeSet<u64>,
+    /// Said to be unsure: its send had begun, and nobody knows whether it arrived.
+    unsure: BTreeSet<u64>,
 }
 
 impl Settled {
     pub(super) fn of(seed: &Seed) -> Self {
         let entries = || seed.entries.iter().map(|(e, _)| e);
-        let said: BTreeSet<u64> = entries()
-            .filter(|e| e.code == QUEUE_DROPPED)
-            .filter_map(|e| e.params.get("entries"))
-            .flat_map(|ids| ids.split(',').filter_map(|id| id.parse().ok()))
-            .collect();
+        let named = |code: &str| -> BTreeSet<u64> {
+            entries()
+                .filter(|e| e.code == code)
+                .filter_map(|e| e.params.get("entries"))
+                .flat_map(|ids| ids.split(',').filter_map(|id| id.parse().ok()))
+                .collect()
+        };
+        let said = named(QUEUE_DROPPED);
         Self {
             back: seed.removed.union(&said).copied().collect(),
             went: entries()
                 .filter(|e| !e.queued)
                 .map(|e| e.entry_id)
                 .collect(),
+            unsure: named(PROMPT_UNSURE),
             said,
         }
+    }
+
+    /// t-18269: whether the file says of one of the kept prompts neither that it went, nor that it was taken back, nor that nobody knows.
+    pub(super) fn leaves_unsaid(&self, found: &Found) -> bool {
+        let known = [&self.went, &self.back, &self.unsure];
+        let mut tags = found.prompts.iter().map(|p| p.tag);
+        tags.any(|tag| !known.iter().any(|ids| ids.contains(&tag)))
     }
 }
 
@@ -385,6 +398,19 @@ impl Transcript {
         self.drop_waiting(&kept, now_ms);
     }
 
+    /// t-18269: [`Self::close_left`] when the kept prompts are those of the agent's last run: settled as a take-up settles them (one the
+    /// conversation's file never had is shown again under its id), but none waits on: nothing sends it, so it is said dropped with its
+    /// words.
+    pub(super) fn close_last(&mut self, found: Found, settled: &Settled, high: u64, now_ms: u64) {
+        let (waiting, _) = self.restore(found, settled, high, true, now_ms);
+        for p in waiting {
+            if let Some(i) = self.index(p.tag) {
+                self.take_out(i);
+            }
+            self.say_words(QUEUE_DROPPED, p.tag, cut(p.text), p.images.len(), now_ms);
+        }
+    }
+
     /// t-17018: settles the prompts an earlier node kept for this very run, once the transcript was seeded from a file whose highest id is
     /// `high`; `filled`: it was, just now, so what else waits in it is dropped. Returns those that wait still, in order, and the ids of the
     /// others.
@@ -437,7 +463,9 @@ impl Transcript {
                 // Its send had begun: the agent may have it.
                 Some(true) if p.going => {
                     self.modify(p.tag, now_ms, false, |e| e.queued = false);
-                    self.say_words(PROMPT_UNSURE, p.tag, cut(p.text), p.images.len(), now_ms);
+                    if !settled.unsure.contains(&p.tag) {
+                        self.say_words(PROMPT_UNSURE, p.tag, cut(p.text), p.images.len(), now_ms);
+                    }
                 }
                 Some(true) if p.image_gone => {
                     if let Some(i) = self.index(p.tag) {

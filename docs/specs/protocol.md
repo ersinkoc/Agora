@@ -2227,7 +2227,8 @@ forwards either to a node that did not offer it.
   answered (while the file cannot be removed the command fails and drops nothing). Not kept, so dropped by a restart as before: a prompt
   that holds one of the node's secret values (or any while those cannot all be read), a task's prompt (its card goes back), any prompt of a
   node that keeps no conversation (`chat.history_max_bytes` 0), and one whose image is gone. An agent whose process ended gets none of
-  them. A prompt that would wait is at most 64 KiB
+  them: the next node says so in its conversation (t-18269), with the same two notices and the prompts' words, also for a prompt whose
+  entry was not written to the conversation's file yet. A prompt that would wait is at most 64 KiB
   (`protocol.invalid_message`, `field` `text`); one sent at once is not bounded here. The turn is an explicit state, `Idle` or
   `Busy`: a sent prompt makes it busy; the adapter's `working` or `blocked` marks the turn as running; its `idle` ends the turn only
   after that (a stray or repeated `idle` ends nothing and never sends a prompt into a running turn), or, for an adapter that never

@@ -177,10 +177,10 @@ impl ChatBoard {
 
     /// F519170 (t-13857): an agent a node's start found interrupted is not taken up, so its file is not read, and what in it waits for
     /// the person or for a turn (a pending permission, a queued prompt) waits for nothing now. Seeds the agent's ring from its file only
-    /// when the file holds such an entry: the seed ends them (cancelled, dropped) and the writer keeps that, so a later start finds
-    /// nothing waiting and holds no ring for it. An agent with nothing waiting, or no file, gets no slot (and is not marked taken up).
-    /// Returns whether it seeded.
-    pub fn close_waiting(&self, agent: &AgentId, now_ms: u64) -> bool {
+    /// when the file holds such an entry, or when a prompt of its last run (`run`) was kept that the file says nothing of (t-18269): the
+    /// seed ends them (cancelled, dropped, or said to be unsure) and the writer keeps that, so a later start finds nothing waiting and
+    /// holds no ring for it. An agent with nothing waiting gets no slot (and is not marked taken up). Returns whether it seeded.
+    pub fn close_waiting(&self, agent: &AgentId, run: Option<[u8; 16]>, now_ms: u64) -> bool {
         let Some(store) = &self.store else {
             return false;
         };
@@ -190,20 +190,40 @@ impl ChatBoard {
                 || (e.kind == ChatKind::Permission as i32
                     && e.permission_outcome == PermissionOutcome::Pending as i32)
         });
-        if !waits {
-            return false;
-        }
         // t-17901: what its prompts' file says went is not called dropped (read before the board's lock is taken).
-        let found = self
+        let (found, last_run) = self
             .kept
             .as_ref()
-            .map(|k| k.left_behind(agent))
+            .map(|k| k.left_behind(agent, run))
             .unwrap_or_default();
+        let settled = Settled::of(&seed);
+        // A file of an earlier run was told of when that run was closed, and its ids say nothing about a conversation started anew.
+        let unsaid = last_run && settled.leaves_unsaid(&found);
+        if !waits && !unsaid {
+            return false;
+        }
+        if last_run {
+            // ADR-0199 Amendment C, as for a take-up: what may have gone keeps its pictures.
+            for p in found.prompts.iter().filter(|p| p.going) {
+                self.settle_pictures(agent, p.images.iter().map(|i| i.id).collect(), true);
+            }
+        }
+        let high = seed.high;
+        let nothing = high == 0 && seed.conversation.is_none();
         let mut g = self.lock();
         let t = slot(&mut g, agent, self.wake.as_ref());
         let filled = t.fill(seed, now_ms);
         if filled {
-            t.close_left(&found, now_ms);
+            if nothing {
+                // As in [`Self::mark_taken_up`]: the words of a later resume may still continue what the earlier node held.
+                t.carry_open = true;
+                t.live.open = true;
+            }
+            if last_run {
+                t.close_last(found, &settled, high, now_ms);
+            } else {
+                t.close_left(&found, now_ms);
+            }
         }
         filled
     }
