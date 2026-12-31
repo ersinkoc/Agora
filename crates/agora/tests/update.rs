@@ -26,13 +26,18 @@ fn fresh_copy(program: &Path) {
     std::fs::copy(AGORA, program).unwrap();
 }
 
-/// Runs a program this test (or the update under test) has just written, and returns how it ended. Another test thread that forked
-/// while the file was still open for writing holds a copy of that descriptor until its child execs, and the program cannot start
-/// until then ("text file busy", t-6564): the start is tried again while it says so, up to a minute.
+/// Runs a program this test (or the update under test) has just written, and returns how it ended ([`when_free`]).
 fn output(cmd: &mut Command) -> std::process::Output {
+    when_free(|| cmd.output())
+}
+
+/// Starts a program this test (or the update under test) has just written. Another test thread that forked while the file was still open
+/// for writing holds a copy of that descriptor until its child execs, and the program cannot start until then ("text file busy",
+/// t-6564): the start is tried again while it says so, up to a minute.
+fn when_free<T>(mut start: impl FnMut() -> std::io::Result<T>) -> T {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
-        match cmd.output() {
+        match start() {
             Err(e)
                 if e.kind() == std::io::ErrorKind::ExecutableFileBusy
                     && std::time::Instant::now() < end =>
@@ -2923,7 +2928,8 @@ fn two_updates_at_once_without_a_data_folder_leave_each_others_copy_alone() {
     );
     let port = serve(files, "9.9.9");
     let start = || {
-        Command::new(&s.program)
+        let mut update = Command::new(&s.program);
+        update
             .arg("update")
             .args(["--release-key", &s.signers.to_string_lossy()])
             .env(
@@ -2936,9 +2942,8 @@ fn two_updates_at_once_without_a_data_folder_leave_each_others_copy_alone() {
             .env("AGORA_LANG", "en")
             .env("no_proxy", "127.0.0.1")
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap()
+            .stderr(std::process::Stdio::piped());
+        when_free(|| update.spawn())
     };
     let first = start();
     let asked = || {
