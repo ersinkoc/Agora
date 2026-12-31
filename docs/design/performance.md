@@ -2063,6 +2063,8 @@ Encoding got a little quicker (Node: a terminal input in its command 0.29 to 0.2
 it reads has changed, and its test compares before and after. Bytes are of the embedded build, on the tree of round 67 (1,904,368).
 
 - `highlightWords.ts`: CSS and SCSS share one copy of highlight.js's word lists: 3,742.
+- `shaderText.ts`: three's shader texts without indents and the spaces that part nothing: 1,630. ANGLE hands the driver the same text for
+  all 268 shaders of 14 materials, three kinds of shadow, with and without instances, fog and clipping.
 
 Two proposed cuts (t-7222) would change what we check. Removing Gallery and Catalog from release builds would make
 the visual checks of `#/gallery` run on a different build. In `net/view.ts`, `holdEarly` bounds the encoded events it

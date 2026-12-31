@@ -8,6 +8,7 @@ import { localeModule, runtimeLocale } from './localeBuild';
 import { pruneCodecs } from './pruneEncode';
 import { tableCodecs } from './codecTable';
 import { wordsOnce } from './highlightWords';
+import { lightShaders } from './shaderText';
 
 // The release this window is part of (the workspace's version), so a plugin package can say the oldest Agora it runs in (ADR-0114).
 const version = /^version = "([^"]+)"/m.exec(readFileSync(new URL('../../Cargo.toml', import.meta.url), 'utf8'))?.[1] ?? '0.0.0';
@@ -37,6 +38,16 @@ const highlightWordsOnce = {
     if (!match) return null;
     const other = readFileSync(id.replace(/s?css\.js$/, match[1] === 'css' ? 'scss.js' : 'css.js'), 'utf8');
     return { code: match[1] === 'css' ? wordsOnce(code, other).css : wordsOnce(other, code).scss, map: null };
+  },
+};
+
+// The 3D library's shader texts without their indents (shaderText.ts, t-17982).
+const shadersWithoutIndents = {
+  name: 'shaders-without-indents',
+  apply: 'build' as const,
+  enforce: 'pre' as const,
+  transform(code: string, id: string) {
+    return /[\\/]node_modules[\\/]three[\\/]build[\\/]three\.module\.js$/.test(id) ? { code: lightShaders(code), map: null } : null;
   },
 };
 
@@ -85,7 +96,7 @@ const windowInTwo = {
 
 export default defineConfig({
   build: { rolldownOptions: { output: { codeSplitting: { groups: windowChunks } } } },
-  plugins: [longWithoutWasm, highlightWordsOnce, themeFirst(), windowInTwo, react(), tailwindcss(), {
+  plugins: [longWithoutWasm, highlightWordsOnce, shadersWithoutIndents, themeFirst(), windowInTwo, react(), tailwindcss(), {
     name: 'prune-unused-codecs',
     apply: 'build',
     enforce: 'pre',
