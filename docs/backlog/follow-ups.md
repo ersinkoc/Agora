@@ -1016,10 +1016,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   confined test agent writes its own there. The variable is not simply moved: the nodes of one user look in that folder whether another
   still uses a shared folder's entry (`line_in_use_elsewhere`), so a test that cannot see the person's agents could take back one they
   need. If reading shows that a test's agent never gets the same line as a person's, `scratch_home` may move it.
-- **A flow's owed notice whose flow moved on while its reader was away is dropped on restart** (t-15677, updated t-17166, t-17238,
-  2026-12-30). On a machine's own board, owed notices are kept beside the store (`local_board::flow_notices`, bounded to 256) until the
-  inbox flush succeeds, dropping only entries whose flow moved on (what is kept is the word of a flow's last step). On a shared board,
-  the hub now persists owed notices in `flow.owed_notices` (`hub/flows.rs`, `flow_owed::OwedMirror`, t-17238).
+- **A frozen board can lose a notice whose step may have committed** (t-18437, by inspection, 2026-12-31).
+  When a local board write has an unknown outcome, the node leaves the notice on disk for the next start to check.
+  Delivering another notice can rewrite that file without the first one. Test this with a failed write followed by
+  an inbox flush and a restart. Keep the uncertain notice on disk until the board can settle it.
 - **A press that the short wait swallows says nothing** (measured 2026-12-28, Chrome and WebKit). Allow and Deny do nothing for a moment after
   a card moved or the person came back to the window (`useAnswerGuard`), so the first click into a window that was not in front only brings
   it back. The buttons are drawn as off meanwhile, but nothing says "press again". A few quiet words would change what an approval says, so

@@ -141,7 +141,7 @@ pub(super) struct LocalBoards {
     /// Amendment F: what the file of the runs' reports holds; `None` when that is not known.
     reports: Option<pauses::Reasons>,
     /// t-17166: owed flow notices kept beside the store until flushed to the recipients' inboxes.
-    flow_notices: Vec<flow_notices::OwedNotice>,
+    flow_notices: flow_notices::Pending,
     /// t-6661: the steps a flow took on each card, by task id ([`history`]), as last written.
     history: history::History,
     /// The history file could not be read yet: it is not written over ([`history::keep_read`]).
@@ -817,7 +817,7 @@ impl LocalBoards {
             flow_runs: BTreeMap::new(),
             pauses: Some(pauses::Reasons::new()),
             reports: Some(pauses::Reasons::new()),
-            flow_notices: Vec::new(),
+            flow_notices: flow_notices::Pending::default(),
             history: history::History::new(),
             history_unread: false,
             history_agents_saved: None,
@@ -937,7 +937,7 @@ impl LocalBoards {
                 boards.flows = flows::restore_keeping_check(stored.flows.clone(), &boards.teams)?;
                 boards.pauses = pauses::WHY_REFUSED.restore(&boards.path, &mut boards.flows);
                 boards.reports = pauses::OF_REPORTS.restore(&boards.path, &mut boards.flows);
-                boards.flow_notices = flow_notices::restore(&boards.path, &stored.flows);
+                boards.flow_notices = flow_notices::Pending::open(&boards.path, &stored.flows);
                 boards.flow_runs = boards.flow_runs_now();
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
                     return Err(invalid());

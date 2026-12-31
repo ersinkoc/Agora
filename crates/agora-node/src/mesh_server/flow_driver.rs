@@ -551,9 +551,9 @@ impl MeshServer {
     /// sidecar until delivered or expired (`OWED_MS`).
     fn deliver_owed_flow_notices(&self, now_ms: u64) {
         let pending = {
-            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
             boards
-                .as_ref()
+                .as_mut()
                 .map(|b| b.pending_flow_notices())
                 .unwrap_or_default()
         };
@@ -613,7 +613,7 @@ impl MeshServer {
         self.local_boards
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
+            .as_mut()
             .map(|b| {
                 b.pending_flow_notices()
                     .into_iter()
@@ -1011,6 +1011,9 @@ impl MeshServer {
                 };
                 match written {
                     Ok(()) => {
+                        if !staged.is_empty() {
+                            board.mark_flow_notices_committed();
+                        }
                         cache.unwritten.remove(&run_key(project, &before));
                         self.end_left_check(project, &before, &rt);
                         // ADR-0169 Amendment B: each message step to the person, told to the hub after the commit.

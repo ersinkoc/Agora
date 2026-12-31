@@ -1,17 +1,11 @@
 //! t-17166: a flow's owed notices to agents on this node's own board, kept beside the store ([`FILE`]) so a node ending right after a
 //! step's commit does not lose them.
 //!
-//! Never stored in `StoredFlow` (`#[serde(deny_unknown_fields)]`): an older release ignores this file and reads the store and the
-//! monotonic `m-<n>` inbox messages unchanged. Written only when a step produces a notice (a step without one costs no filesystem I/O).
-//!
-//! Exactly-once across a restart:
-//! - Before `write_flow_taken` commits, each notice is saved here with the SHA-256 of the post-commit `StoredFlow` and a unique `at_ms`.
-//! - If the node ends before the commit (or an older release runs in between and moves the step on), [`restore`] sees that `flow_digest`
-//!   is no longer in the store and drops the entry without sending it.
-//! - On replay, `Mesh::flow_notice_once` skips the push if the inbox already holds `(kind="flow", body, at_ms)`, then `flush_inboxes()`
-//!   persists the inbox before the entry is removed here.
-//!
-//! Best effort like [`super::pauses`]: a failed write or remove of this file is logged and retried on a later step.
+//! The original file keeps its strict format. A second file lists committed notice IDs.
+//! A crash after the board commit but before the ID write is recovered by matching the
+//! original post-step digest against the opening board. Older nodes know only that rule.
+//! Replay uses the original recipient, body and time for inbox deduplication.
+//! While a file is unreadable, new notices wait in memory and are retried on later passes.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -23,6 +17,8 @@ use super::flows::{self, FlowRuntime, StoredFlow};
 
 /// The file's name, beside the board's store.
 pub(super) const FILE: &str = "local-task-board-flow-notices.json";
+/// Sibling file holding IDs of notices whose step committed, so an older node still reads [`FILE`] strictly.
+pub(super) const COMMITTED_FILE: &str = "local-task-board-flow-notices-committed.json";
 /// Safety cap on the sidecar file size.
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// Maximum number of owed notices kept beside the store (oldest dropped first, matching `flow_stand::MAX_OWED`).
@@ -31,7 +27,7 @@ const MAX_OWED: usize = 256;
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::mesh_server) struct OwedNotice {
-    /// Unique key bound to `(flow_digest, to, index_in_step)`.
+    /// Unique key bound to the step, recipient, index and time.
     pub(in crate::mesh_server) id: String,
     /// SHA-256 hex of the post-commit `StoredFlow` that owes this notice.
     pub(in crate::mesh_server) flow_digest: String,
@@ -43,10 +39,175 @@ pub(in crate::mesh_server) struct OwedNotice {
     pub(in crate::mesh_server) at_ms: u64,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     owed: Vec<OwedNotice>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CommittedFile {
+    ids: Vec<String>,
+}
+
+/// A transient read error defers both writes. A successfully read but
+/// malformed file cannot be recovered by retrying the same bytes.
+fn read_file<T: serde::de::DeserializeOwned + Default>(store: &Path, name: &str) -> Option<T> {
+    let path = store.with_file_name(name);
+    match agora_platform::read_small_regular_file_no_follow(&path, MAX_FILE_BYTES) {
+        Ok(bytes) => Some(serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+            crate::log_line!("flow: ignoring malformed {name}");
+            T::default()
+        })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(T::default()),
+        Err(e) => {
+            crate::log_line!("flow: {name} could not be read: {e}");
+            None
+        }
+    }
+}
+
+fn read_committed(store: &Path) -> Option<BTreeSet<String>> {
+    let file: CommittedFile = read_file(store, COMMITTED_FILE)?;
+    Some(file.ids.into_iter().collect())
+}
+
+fn write_or_remove_committed(store: &Path, ids: &BTreeSet<String>) -> bool {
+    let path = store.with_file_name(COMMITTED_FILE);
+    if ids.is_empty() {
+        if let Err(e) = std::fs::remove_file(&path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::log_line!("flow: committed owed notice IDs could not be removed: {e}");
+                return false;
+            }
+        }
+        return true;
+    }
+    let file = CommittedFile {
+        ids: ids.iter().cloned().collect(),
+    };
+    let Ok(bytes) = serde_json::to_vec(&file) else {
+        return false;
+    };
+    if let Err(e) = agora_platform::write_private_durable(&path, &bytes) {
+        crate::log_line!("flow: committed owed notice IDs could not be kept: {e}");
+        return false;
+    }
+    true
+}
+
+/// Only committed rows are visible between board operations. A step stages
+/// its rows under the board lock, then confirms or removes them before unlock.
+#[derive(Default)]
+pub(super) struct Pending {
+    rows: Vec<OwedNotice>,
+    // Match against the board as it was opened, even if a later step has run
+    // by the time the unread file becomes available.
+    unread: Option<BTreeSet<String>>,
+    dirty: bool,
+}
+
+fn ids(rows: &[OwedNotice]) -> BTreeSet<String> {
+    rows.iter().map(|n| n.id.clone()).collect()
+}
+
+fn trim(rows: &mut Vec<OwedNotice>) {
+    rows.drain(..rows.len().saturating_sub(MAX_OWED));
+}
+
+impl Pending {
+    pub(super) fn open(store: &Path, stored: &[StoredFlow]) -> Self {
+        let live = stored
+            .iter()
+            .flat_map(StoredFlow::each_card)
+            .filter_map(|flow| digest(&flow))
+            .chain(stored.iter().filter_map(finished_digest))
+            .collect();
+        let mut pending = Self {
+            unread: Some(live),
+            ..Self::default()
+        };
+        pending.retry(store);
+        pending
+    }
+
+    fn retry(&mut self, store: &Path) {
+        let Some(live) = &self.unread else {
+            if self.dirty {
+                self.save(store);
+            }
+            return;
+        };
+        let Some(File { owed: mut rows }) = read_file(store, FILE) else {
+            return;
+        };
+        let Some(committed) = read_committed(store) else {
+            return;
+        };
+        let before = rows.len();
+        rows.retain(|n| {
+            let keep = committed.contains(&n.id) || live.contains(&n.flow_digest);
+            if !keep {
+                crate::log_line!("flow: dropping notice {} of an uncommitted step", n.id);
+            }
+            keep
+        });
+        // A retry can see a successful main write whose marker write failed.
+        // Do not append the same in-memory rows twice.
+        let mut seen = ids(&rows);
+        let mut changed = before != rows.len() || rows.len() > MAX_OWED;
+        for n in &self.rows {
+            if seen.insert(n.id.clone()) {
+                rows.push(n.clone());
+                changed = true;
+            }
+        }
+        trim(&mut rows);
+        if changed && !write_or_remove(store, &rows) {
+            return;
+        }
+        // Promote rows proven by the opening snapshot before it advances.
+        let kept = ids(&rows);
+        if kept != committed && !write_or_remove_committed(store, &kept) {
+            return;
+        }
+        self.rows = rows;
+        self.unread = None;
+        self.dirty = false;
+    }
+
+    pub(super) fn pending(&mut self, store: &Path) -> Vec<OwedNotice> {
+        self.retry(store);
+        self.rows.clone()
+    }
+
+    fn save(&mut self, store: &Path) {
+        // Never retire a marker until the new main file is on disk.
+        self.dirty = self.unread.is_some()
+            || !write_or_remove(store, &self.rows)
+            || !write_or_remove_committed(store, &ids(&self.rows));
+    }
+
+    pub(super) fn committed(&mut self, store: &Path) {
+        // Stage already wrote the main file. A failed stage needs both
+        // writes retried on the next pass, not just the marker update.
+        if self.unread.is_none() && !self.dirty {
+            self.dirty = !write_or_remove_committed(store, &ids(&self.rows));
+        }
+    }
+
+    pub(super) fn forget(&mut self, drop_ids: &[String]) {
+        self.rows.retain(|n| !drop_ids.contains(&n.id));
+    }
+
+    pub(super) fn remove(&mut self, store: &Path, drop_ids: &[String]) {
+        let before = self.rows.len();
+        self.forget(drop_ids);
+        if self.rows.len() != before {
+            self.save(store);
+        }
+    }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -66,63 +227,34 @@ fn finished_digest(flow: &StoredFlow) -> Option<String> {
     Some(sha256_hex(&bytes))
 }
 
-fn write_or_remove(store: &Path, owed: &[OwedNotice]) {
+fn write_or_remove(store: &Path, owed: &[OwedNotice]) -> bool {
     let path = store.with_file_name(FILE);
     if owed.is_empty() {
         if let Err(e) = std::fs::remove_file(&path) {
             if e.kind() != std::io::ErrorKind::NotFound {
                 crate::log_line!("flow: owed notices file could not be removed: {e}");
+                return false;
             }
         }
-        return;
+        return true;
     }
     let file = File {
         owed: owed.to_vec(),
     };
     let Ok(bytes) = serde_json::to_vec(&file) else {
-        return;
+        return false;
     };
     if let Err(e) = agora_platform::write_private_durable(&path, &bytes) {
         crate::log_line!("flow: owed notices could not be kept: {e}");
+        return false;
     }
+    true
 }
 
-/// Loads owed notices beside `store`, dropping any whose `flow_digest` is not in `stored` (uncommitted crash or older release ran in
-/// between).
-pub(super) fn restore(store: &Path, stored: &[StoredFlow]) -> Vec<OwedNotice> {
-    let path = store.with_file_name(FILE);
-    let raw = match agora_platform::read_small_regular_file_no_follow(&path, MAX_FILE_BYTES) {
-        Ok(bytes) => match serde_json::from_slice::<File>(&bytes) {
-            Ok(file) => file.owed,
-            Err(_) => return Vec::new(),
-        },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-        Err(_) => return Vec::new(),
-    };
-    if raw.is_empty() {
-        return Vec::new();
-    }
-    let live: BTreeSet<String> = stored
-        .iter()
-        .flat_map(StoredFlow::each_card)
-        .filter_map(|flow| digest(&flow))
-        .chain(stored.iter().filter_map(finished_digest))
-        .collect();
-    let before = raw.len();
-    let kept: Vec<OwedNotice> = raw
-        .into_iter()
-        .filter(|n| live.contains(&n.flow_digest))
-        .collect();
-    if kept.len() != before {
-        write_or_remove(store, &kept);
-    }
-    kept
-}
-
-/// Stages `notices` for `runtime` before `write_flow_taken` commits. Does no filesystem I/O when `notices` is empty.
+/// Stage only the original file. The board decides the step under the same lock.
 pub(super) fn stage(
     store: &Path,
-    held: &mut Vec<OwedNotice>,
+    pending: &mut Pending,
     project: &str,
     runtime: &FlowRuntime,
     finished: Option<&StoredFlow>,
@@ -132,6 +264,8 @@ pub(super) fn stage(
     if notices.is_empty() {
         return Vec::new();
     }
+    pending.retry(store);
+    let held = &mut pending.rows;
     let bound = match finished {
         Some(flow) => finished_digest(flow),
         None => digest(&flows::store_one(project, runtime)),
@@ -145,7 +279,7 @@ pub(super) fn stage(
         .fold(now_ms, u64::max);
     let mut added = Vec::with_capacity(notices.len());
     for (idx, n) in notices.iter().enumerate() {
-        let key_src = format!("{flow_digest}\0{}\0{idx}", n.to.as_str());
+        let key_src = format!("{flow_digest}\0{}\0{idx}\0{next_ms}", n.to.as_str());
         let id = sha256_hex(key_src.as_bytes());
         let entry = OwedNotice {
             id,
@@ -160,25 +294,9 @@ pub(super) fn stage(
         added.push(entry);
     }
     held.extend(added.iter().cloned());
-    if held.len() > MAX_OWED {
-        let drop_n = held.len() - MAX_OWED;
-        held.drain(..drop_n);
-    }
-    write_or_remove(store, held);
+    trim(held);
+    pending.dirty = pending.unread.is_some() || !write_or_remove(store, held);
     added
-}
-
-/// Removes entries by `id` (used both when a commit fails and after `flush_inboxes` persists delivered notices).
-pub(super) fn remove_ids(store: &Path, held: &mut Vec<OwedNotice>, ids: &[String]) {
-    if ids.is_empty() || held.is_empty() {
-        return;
-    }
-    let drop_set: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
-    let before = held.len();
-    held.retain(|n| !drop_set.contains(n.id.as_str()));
-    if held.len() != before {
-        write_or_remove(store, held);
-    }
 }
 
 #[cfg(test)]
@@ -231,7 +349,7 @@ mod tests {
             board.flows.get_mut("p").unwrap().insert(free.sha256, after);
         }
         let restored = restore(&path, &flows::store(&board.flows));
-        remove_ids(&path, &mut board.flow_notices, &[pending[0].id.clone()]);
+        board.clear_flow_notices(std::slice::from_ref(&pending[0].id));
         let _ = std::fs::remove_dir(&dir);
         if committed {
             assert_eq!(restored, pending);
@@ -251,6 +369,164 @@ mod tests {
     }
 
     #[test]
+    fn t18437_committed_notice_survives_next_step_and_restart() {
+        let (path, mut board) = fixture("commit");
+        let first = send(&mut board, "first", 1);
+        // No matching step remains. Even an old reader can decode the original file.
+        let bytes = std::fs::read(path.with_file_name(FILE)).unwrap();
+        let parsed: File = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed.owed, std::slice::from_ref(&first));
+        assert_eq!(restore(&path, &[]), std::slice::from_ref(&first));
+        board.clear_flow_notices(&[first.id]);
+        assert!(!path.with_file_name(COMMITTED_FILE).exists());
+        assert!(!path.with_file_name(FILE).exists());
+    }
+
+    #[test]
+    fn t18437_orphan_committed_file_removed_when_main_missing_or_empty() {
+        let (path, _) = fixture("orphan");
+        for empty in [false, true] {
+            assert!(write_or_remove_committed(
+                &path,
+                &BTreeSet::from(["old".to_owned()])
+            ));
+            if empty {
+                std::fs::write(path.with_file_name(FILE), br#"{"owed":[]}"#).unwrap();
+            }
+            assert!(restore(&path, &[]).is_empty());
+            assert!(!path.with_file_name(COMMITTED_FILE).exists());
+        }
+    }
+
+    fn restore(path: &Path, stored: &[StoredFlow]) -> Vec<OwedNotice> {
+        let pending = Pending::open(path, stored);
+        assert!(pending.unread.is_none());
+        pending.rows
+    }
+
+    fn fixture(tag: &str) -> (std::path::PathBuf, super::super::LocalBoards) {
+        let dir = std::env::temp_dir().join(format!("agora-18437-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("local-task-boards.json");
+        for name in [FILE, COMMITTED_FILE] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        let board =
+            super::super::LocalBoards::empty(path.clone(), "n", BTreeSet::from(["p".to_string()]));
+        (path, board)
+    }
+
+    fn send(board: &mut super::super::LocalBoards, text: &str, at: u64) -> OwedNotice {
+        let free = flow(1, 0);
+        let mut rt = free.clone();
+        rt.task = Some("t-1".into());
+        let staged = board.stage_flow_notices("p", &free, &rt, &[notice(text)], at);
+        board.mark_flow_notices_committed();
+        staged.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn t18437_recover_unread_before_and_after_another_commit() {
+        for file in [FILE, COMMITTED_FILE] {
+            for during in [true, false] {
+                let (path, mut board) = fixture(&format!("{file}-{during}"));
+                let first = send(&mut board, "first", 1);
+                let blocked = path.with_file_name(file);
+                let saved = path.with_file_name("aside");
+                std::fs::rename(&blocked, &saved).unwrap();
+                std::fs::create_dir(&blocked).unwrap();
+                board.flow_notices = Pending::open(&path, &[]);
+                assert!(board.flow_notices.unread.is_some());
+                let unblock = || {
+                    std::fs::remove_dir(&blocked).unwrap();
+                    std::fs::rename(&saved, &blocked).unwrap();
+                };
+                if !during {
+                    unblock();
+                }
+                let next = send(&mut board, "next", 2);
+                if during {
+                    unblock();
+                }
+                let expected = vec![first, next];
+                assert_eq!(board.pending_flow_notices(), expected);
+                // No leader yet, and no further step to force a write.
+                assert_eq!(restore(&path, &[]), expected, "{file} during={during}");
+            }
+        }
+    }
+
+    #[test]
+    fn t18437_malformed_json_does_not_block_new_notices() {
+        for file in [FILE, COMMITTED_FILE] {
+            let (path, mut board) = fixture(&format!("malformed-{file}"));
+            send(&mut board, "old", 1);
+            std::fs::write(path.with_file_name(file), b"{").unwrap();
+            board.flow_notices = Pending::open(&path, &[]);
+            assert!(board.flow_notices.unread.is_none(), "{file}");
+            let next = send(&mut board, "next", 2);
+            assert_eq!(restore(&path, &[]), [next]);
+        }
+    }
+
+    #[test]
+    fn t18437_failed_overflow_write_preserves_previous_marks() {
+        let (path, mut board) = fixture("overflow");
+        let first = send(&mut board, "first", 1);
+        let main = path.with_file_name(FILE);
+        let saved = path.with_file_name("aside");
+        std::fs::rename(&main, &saved).unwrap();
+        std::fs::create_dir(&main).unwrap();
+        let free = flow(1, 0);
+        let mut rt = free.clone();
+        rt.task = Some("t-1".into());
+        let batch = (0..MAX_OWED).map(|_| notice("later")).collect::<Vec<_>>();
+        let staged = board.stage_flow_notices("p", &free, &rt, &batch, 2);
+        let ids: Vec<_> = staged.iter().map(|n| n.id.clone()).collect();
+        board.mark_flow_notices_committed();
+        let marks = read_committed(&path).unwrap();
+        std::fs::remove_dir(&main).unwrap();
+        std::fs::rename(&saved, &main).unwrap();
+        assert_eq!(marks, BTreeSet::from([first.id]));
+        assert_eq!(board.pending_flow_notices().len(), MAX_OWED);
+        assert_eq!(read_committed(&path).unwrap(), ids.into_iter().collect());
+        assert_eq!(restore(&path, &[]), staged);
+    }
+
+    #[test]
+    fn t18437_failed_main_write_does_not_prune_committed_file() {
+        let (path, mut board) = fixture("clear");
+        let first = send(&mut board, "first", 1);
+        let main = path.with_file_name(FILE);
+        let saved = path.with_file_name("aside");
+        std::fs::rename(&main, &saved).unwrap();
+        std::fs::create_dir(&main).unwrap();
+        board.clear_flow_notices(std::slice::from_ref(&first.id));
+        assert!(read_committed(&path).unwrap().contains(&first.id));
+        std::fs::remove_dir(&main).unwrap();
+        std::fs::rename(&saved, &main).unwrap();
+        assert!(board.pending_flow_notices().is_empty());
+        assert!(!main.exists());
+        assert!(!path.with_file_name(COMMITTED_FILE).exists());
+    }
+
+    #[test]
+    fn t18437_digest_proven_notice_promoted_on_restore() {
+        let (path, mut board) = fixture("promote");
+        let free = flow(1, 0);
+        let mut rt = free.clone();
+        rt.task = Some("t-1".into());
+        let stored = [flows::store_one("p", &rt)];
+        let staged = board.stage_flow_notices("p", &free, &rt, &[notice("A")], 1);
+        // Crash after the board write, before the marker. At the second restart the flow has advanced.
+        assert_eq!(restore(&path, &stored), staged);
+        assert_eq!(restore(&path, &[]), staged);
+        let second = board.stage_flow_notices("p", &free, &rt, &[notice("A")], 2);
+        assert_ne!(staged[0].id, second[0].id);
+        assert_eq!(restore(&path, &[]), staged, "uncommitted second step");
+    }
+
+    #[test]
     fn empty_notices_write_no_file_and_restore_keeps_only_live_step() {
         let dir = std::env::temp_dir().join(format!("agora-17166-notices-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -259,7 +535,7 @@ mod tests {
         let sidecar = dir.join(FILE);
 
         // Limit 1: empty notices do not create the sidecar file.
-        let mut held = Vec::new();
+        let mut held = Pending::default();
         let rt1 = flow(1, 1);
         assert!(stage(&store, &mut held, "p", &rt1, None, &[], 1_000).is_empty());
         assert!(!sidecar.exists());
@@ -294,14 +570,15 @@ mod tests {
         assert_ne!(added1[0].id, added2[0].id);
         assert_ne!(added1[0].at_ms, added2[0].at_ms);
 
+        std::fs::remove_file(dir.join(COMMITTED_FILE)).unwrap();
         // Limit 2: if an older release moved the flow on to rt2, rt1's entry is dropped on restore.
         let after_older = restore(&store, &[flows::store_one("p", &rt2)]);
         assert_eq!(after_older, added2);
 
         // Clearing the last entry removes the sidecar file.
-        let mut held_now = after_older;
-        remove_ids(&store, &mut held_now, &[added2[0].id.clone()]);
-        assert!(held_now.is_empty());
+        let mut held_now = Pending::open(&store, &[]);
+        held_now.remove(&store, std::slice::from_ref(&added2[0].id));
+        assert!(held_now.rows.is_empty());
         assert!(!sidecar.exists());
 
         let _ = std::fs::remove_dir_all(&dir);

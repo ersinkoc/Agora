@@ -958,17 +958,18 @@ impl LocalBoards {
         )
     }
 
-    /// t-17166: removes staged notices (after a failed commit, or after `flush_inboxes` persisted delivered copies).
+    pub(in crate::mesh_server) fn mark_flow_notices_committed(&mut self) {
+        self.flow_notices.committed(&self.path);
+    }
+
     pub(in crate::mesh_server) fn clear_flow_notices(&mut self, ids: &[String]) {
-        super::flow_notices::remove_ids(&self.path, &mut self.flow_notices, ids);
+        self.flow_notices.remove(&self.path, ids);
     }
 
     /// t-17166: removes staged notices from memory only (leaving the sidecar file on disk for the next start's `restore` to decide by
     /// `flow_digest`), used when a commit left the board frozen (`is_failed()`).
     pub(in crate::mesh_server) fn forget_flow_notices_in_memory(&mut self, ids: &[String]) {
-        let drop_set: std::collections::BTreeSet<&str> = ids.iter().map(String::as_str).collect();
-        self.flow_notices
-            .retain(|n| !drop_set.contains(n.id.as_str()));
+        self.flow_notices.forget(ids);
     }
 
     /// t-17166: whether a previous write left this board frozen (`BoardUnavailable`, outcome unknown).
@@ -1027,11 +1028,11 @@ impl LocalBoards {
         self.flow_runs = self.flow_runs_now();
     }
 
-    /// t-17166: the owed notices currently waiting in the sidecar.
+    /// t-17166: the owed notices currently waiting in the sidecar (reloading first if an earlier read failed).
     pub(in crate::mesh_server) fn pending_flow_notices(
-        &self,
+        &mut self,
     ) -> Vec<super::flow_notices::OwedNotice> {
-        self.flow_notices.clone()
+        self.flow_notices.pending(&self.path)
     }
 
     /// t-6003 S3b-3b: a flow's give. `claim` (the card claimed for the agent, under `anchor`) is written with `after`, the run that

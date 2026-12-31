@@ -485,8 +485,13 @@ enabling the same flow again sends the check again (t-6269); the code is in the 
 answer is dropped (ADR-0169 decision 7); the same flow enabled again sends the check again, with a new id (t-6451).
 
 A `message` reaches this machine's agents only: the project's leader, or the agents bound to a slot, as a notice of kind `flow`
-(`[flow <name>] <text> (task <id>)`, t-15894). A message to the person has no inbox on a machine's own board yet: the node's log keeps it. If a final step tells the leader, a restart just after the commit and before delivery preserves that notice even when another
-card is still in hand. A step that did not commit sends nothing. Each step is a
+(`[flow <name>] <text> (task <id>)`, t-15894). A message to the person has no inbox on a machine's own board yet: the node's log keeps it.
+On a machine's own board the node keeps up to 256 notices awaiting delivery, newest first when space runs out. The original
+notice file is staged before the step commits. A second file records the IDs of committed notices so a later step does not
+invalidate them. If the node stops between those writes, the saved board identifies the committed step at the next start,
+even when another card is still in hand. A step that did not commit sends nothing. An older node reads only the original
+file and may discard a notice after the flow advances. While either file is unreadable, new notices wait in memory and
+can be lost if the node stops before it can save them. Each step is a
 line in the node's log (the task, the step and what was done); the board's audit is `FlowChanged`, and the card in hand (and its review
 task) shows its run as `LocalTaskBoardRow.flow_run` (S3b-3c): the flow, the step, its loops, the last note and whether it runs, waits or
 is paused. The output of the check that sent the work back stays under that note until the agent reports the work again, though the give
