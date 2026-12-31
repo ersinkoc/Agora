@@ -1,8 +1,9 @@
-.machine-phone-list { min-width: 0; }
+.machine-phone-list { min-width: 0; container: phone-machines / inline-size; }
 /* One column no wider than the page: an auto column grows to its widest line (large text, t-18037). */
 .machine-phone-list, .machine-phone-list .machine-health-side--main, .machine-phone-list .ide-group__body, .machine-phone-row { grid-template-columns: minmax(0, 1fr); }
 .machine-phone-list .ide-group__body { display: grid; gap: var(--space-1); }
 .machine-phone-list .ide-group__head { font-size: var(--text-caption); }
+.machine-phone-list .ide-group__head .truncate { white-space: normal; overflow-wrap: anywhere; }
 .machine-phone-row { display: grid; gap: 0; padding: var(--space-1); border-bottom: 1px solid var(--edge); }
 .machine-phone-row__head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); }
 .machine-phone-row__head .os-tile { width: calc(var(--space-1) * 6); height: calc(var(--space-1) * 6); }
@@ -42,3 +43,9 @@
 .machine-phone-summary[open] .machine-phone-summary__arrow { transform: rotate(90deg); }
 .machines--phone-list .hub-stat__label { font-size: var(--text-caption); }
 .machines--phone-list .hub-stat__value { font-size: var(--text-strong); font-variant-numeric: tabular-nums; }
+/* Text so large that a name beside its buttons would break inside words: the name has the line, the buttons the next one. */
+@container phone-machines (max-width: 14rem) {
+  .machine-phone-row__head { display: flex; flex-wrap: wrap; }
+  .machine-phone-row__name { flex: 1 0 calc(100% - var(--space-1) * 7); }
+  .machine-phone-row__name + * { margin-inline-start: auto; }
+}

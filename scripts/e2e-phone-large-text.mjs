@@ -4,7 +4,8 @@
 //   1. every text, picture and control that ends beyond the page's edge, or beyond a box that cuts what does not fit;
 //   2. every button whose words stand outside it;
 //   3. every control that lies over another one of the same layer;
-//   4. every picture, mark or count that wrapping has left alone on a line, away from the words it belongs to.
+//   4. every picture, mark or count that wrapping has left alone on a line, away from the words it belongs to;
+//   5. every word of at most eight letters in a machine's name that is broken in two (t-18401): the name has the line, its buttons the next.
 // What stands in a strip or a table a finger scrolls sideways is no fault, and neither is a line that ends in an ellipsis on purpose.
 //
 //   cd apps/web && npm ci && npm run gen
@@ -156,13 +157,24 @@ function faults() {
     if (kids.length < 2 || kids.every(({ el }) => mark(el))) continue;
     for (const { el, r } of kids) if (mark(el) && !kids.some((k) => k.el !== el && k.r.top < r.bottom - 1 && k.r.bottom > r.top + 1)) alone.push(`alone on a line of ${say(row)}: ${say(el)}`);
   }
+  const broken = [];
+  for (const name of document.querySelectorAll('.machine-phone-row__name')) {
+    const texts = document.createTreeWalker(name, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) for (const word of texts.currentNode.data.matchAll(/\S{2,8}(?!\S)/g)) {
+      if (word.index && /\S/.test(texts.currentNode.data[word.index - 1])) continue; // the end of a longer word
+      const range = document.createRange();
+      range.setStart(texts.currentNode, word.index);
+      range.setEnd(texts.currentNode, word.index + word[0].length);
+      if (shown(name, name.getBoundingClientRect()) && new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) broken.push(`the word "${word[0]}" is broken in ${say(name)}`);
+    }
+  }
   // Said, not failed: a control under 24 px either way (WCAG 2.5.8), to hold two versions side by side. A link in a sentence is exempt.
   const small = controls.filter((el) => !(el.matches('a') && getComputedStyle(el).display === 'inline')).map((el) => [el, el.getBoundingClientRect()])
     .filter(([, r]) => r.width < 23.5 || r.height < 23.5).map(([el, r]) => `${Math.round(r.width)} x ${Math.round(r.height)} px ${say(el)}`);
   const seen = new Map();
   for (const one of out) if (!seen.has(one.el) || seen.get(one.el).over < one.over) seen.set(one.el, one);
   return {
-    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...overlaps, ...alone],
+    faults: [...[...seen.values()].map(({ el, over, by }) => `cut ${over} px by ${by}: ${say(el)}`), ...overlaps, ...alone, ...broken],
     page: Math.round(document.documentElement.scrollWidth - width),
     texts: document.body.innerText.trim().length,
     small,
