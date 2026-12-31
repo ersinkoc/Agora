@@ -37,10 +37,16 @@ system.onchange = reduced.onchange = apply;
 document.addEventListener("DOMContentLoaded", () => {
   try {
     if (one(".languages")) localStorage.docsLanguage = root.lang;
-    if (localStorage.docsLanguage === "tr")
+    if (localStorage.docsLanguage === "tr") {
       many('a[href="/docs/"]:not(.languages a, .reading a, #topics a)').forEach(
         (a) => (a.href = "/docs/tr/"),
       );
+      many('#features a[href^="/docs/"]').forEach((a) => {
+        a.pathname = a.pathname.startsWith("/docs/manual/")
+          ? a.pathname.replace("/manual/", "/manual/tr/")
+          : a.pathname.replace(/\/$/, "-tr/");
+      });
+    }
   } catch {}
   function close(focus = false) {
     many('header [aria-expanded="true"]').forEach((b) => {

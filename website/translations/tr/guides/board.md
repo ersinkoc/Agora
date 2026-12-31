@@ -7,10 +7,10 @@ Her projenin bir görev panosu vardır. **Bekleyen** sütunundan **Bitti** sütu
 Gezinme çubuğundan **Projeler** bölümüne geçin, listeden projenizi seçin ve **Genel bakış** yanındaki **Görevler** sekmesini açın. Projeniz listede yoksa proje klasöründe [bir ajan başlatın](add-an-agent.md), sonra **Projeler** bölümüne yeniden bakın.
 
 - **Bekleyen** açık görevleri içerir. Bir sonraki adımda yapılmasını istediğiniz işleri **Sıradaki** sütununda işaretleyin.
-- **Yapılıyor** sütununda bir ajanın üstlendiği işler, **Engellenen** sütununda başka bir görevin tamamlanmasını bekleyen işler görünür.
+- **Yapılıyor** sütununda bir ajanın üstlendiği işler görünür. **Engellenen** sütununda başka bir görevin tamamlanmasını bekleyenler dahil, henüz ilerleyemeyen işler yer alır.
 - **İnceleme** açıksa kararınızı bekleyen raporlar burada görünür. Tamamlanan görevler **Bitti** sütunundadır.
 
-Sütunların üzerindeki denetimlerle görevleri filtreleyebilir, sıralayabilir ve gruplayabilirsiniz. İlk sıralama seçeneği **Eklenme** olarak görünür. Kartlara öncelik veya özel sıra verdiyseniz bunun yerine **Görev sırası** görünür. **En yeni** ya da **A–Z** sıralamasını da seçebilirsiniz. Gruplama seçenekleri **Sütun**, **Ajan** ve birden fazla makinedeki projeler için **Makine** şeklindedir.
+Görevleri sütunların üstündeki satırdan filtreleyip sıralayın. **Sıra** menüsündeki ilk seçenek **Eklenme** olarak görünür. Kartlara öncelik veya özel sıra verdiyseniz bunun yerine **Görev sırası** görünür. **En yeni** ya da **A–Z** sıralamasını da seçebilirsiniz. **Sütunlar** menüsünden **Aşama**, **Ajan** veya birden fazla makinedeki projeler için **Makine** seçeneğini kullanın.
 
 ## 2. Görevleri ekleyin
 
@@ -57,7 +57,9 @@ Varsayılan oturumları gruplamak için aynı grup adıyla her makinede bir kez 
 
 Ajan işi bitirdiğinde `task_complete` ile rapor verir. **İnceleme** açıksa rapor bu sütunda kararınızı bekler. Aksi halde kart, ajan adı, makine ve dal bilgileriyle **Bitti** sütununa geçer.
 
-**Tamamlamadan önce inceleme.** Ajanın özetini ve başvurularını (commit’ler, dosyalar) görmek için karttaki **Raporu oku** seçeneğine basın. **Kabul et** kartı **Bitti** sütununa taşır. **Bekleyenlere geri gönder** görevi yeniden açar. Akış bu işi başka bir ajana inceletiyorsa kararınız o incelemeyi de sonlandırır. İnceleme kartı **Bitti** sütununa geçer. Kararınızdan sonra gelen bir inceleme için yeniden onay istenmez.
+**Tamamlamadan önce inceleme.** Ajanın özetini ve başvurularını (commit’ler, dosyalar) görmek için karttaki **Raporu oku** seçeneğine basın. **Kabul et** kartı **Bitti** sütununa taşır. **Bekleyenlere geri gönder** seçeneğiyle iade edilen işler normalde **Bekleyen** sütununda kalır. Ancak kendi iade kuralı olan bir akış işi yeniden bir ajana verebilir. İade etmeden önce kararın yanındaki akış notunu okuyun.
+
+Akış başka bir ajandan inceleme istediyse kararınızla birlikte akış bu incelemeyi beklemeyi bırakır. İnceleme görevini zaten üstlenmiş olan ajan görevi tutar. Sonradan gelen rapor kararınızı değiştiremez.
 
 **Paylaşılan panoda** sahip **Proje ayarları → İncelemeyi aç** seçeneğine basıp işlemi onaylayabilir. Hub makinesindeki bir terminalden etkinleştirmek için `agora hub task-review enable PROJECT_ID` çalıştırın. `PROJECT_ID` değerini **Projeler → ilgili proje → Çalışma alanları → Proje kimliği** altında bulabilirsiniz. Varsa ön ekiyle birlikte değerin tamamını kopyalayın.
 

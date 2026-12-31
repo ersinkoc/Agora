@@ -4,10 +4,12 @@
 
 ## Nereye bakmalısınız?
 
-- **Uygulama penceresinde** soldaki çubuktan **Kullanım** bölümünü açın. Aynı kartlar yan panelde ve telefonda da görünür.
+- **Uygulama penceresinde** gezinme çubuğundan **Kullanım** bölümünü veya sağ paneldeki **Kullanım** sekmesini açın. Telefonda **Diğer → Kullanım** yolunu izleyin.
 - **Terminal istemcisinde** `agora tui` içindeki Kullanım paneli aynı ölçümleri gösterir.
 
-Her plan kartındaki çubukların yanında iki halka vardır. İç halka beş saatlik, dış halka yedi günlük dönemi gösterir. Yanlarındaki metinde kullanım yüzdesini, sınırın ne zaman sıfırlanacağını veya ölçümün eksik ya da güncelliğini yitirmiş olduğunu görebilirsiniz.
+**Tüm planlar** bölümünün başındaki **Sınıra en yakın plan**, çevrimiçi planlar arasında kullanım yüzdesi en yüksek olanı, ilgili dönemi ve sıfırlanma zamanını gösterir. Güncel ölçümü olmayan planlar bu özete girmez. **En çok token kullanan ajan** tüm projelerdeki ajanları, her birinin başlatıldığından beri bildirdiği token sayısına göre karşılaştırır.
+
+Plan kartında iç halka beş saati, dış halka yedi günü kapsar. Çubuklarda aracın bildirdiği diğer dönemler de yer alır. Her çubuğun yanındaki kullanım yüzdesini ve sıfırlanma zamanını kontrol edin. %80’den itibaren uyarı rengi kehribardır. Kırmızı, hakkın tükendiği anlamına gelir. Eksik veya eski ölçümler ayrıca işaretlenir.
 
 ## Birden çok makinede tek hesap
 

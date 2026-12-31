@@ -19,6 +19,7 @@
     [1, 2, 6, 2, "231"],
     [2, 2, 7, 2, "232"],
     [1, 0, 8, 0, "333"],
+    [5, null, null, 1, "333"],
   ];
   let tick = 1,
     story = 0,
@@ -32,7 +33,9 @@
     if (ready && visible && !paused && !document.hidden)
       timer = setTimeout(
         advance,
-        [5000, 5000, 4400, 5200, 4500, 3900, 6000, 4000, 5400, 4200][tick],
+        [5000, 5000, 4400, 5200, 4500, 3900, 6000, 4000, 5400, 4200, 5500][
+          tick
+        ],
       );
   }
   function emit(move = true) {
@@ -125,7 +128,7 @@
     );
     one("#crumb").textContent = views[screen];
     one("#counts").textContent =
-      tasks[active] +
+      (screen === 5 ? t.planSummary : tasks[active]) +
       " · " +
       [...columns].filter((c) => c === "3").length +
       "/3";

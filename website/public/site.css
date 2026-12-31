@@ -326,6 +326,44 @@ h2 {
   grid-template-columns: repeat(3, 1fr);
   gap: 18px;
 }
+.latest {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 2fr;
+  align-items: center;
+  gap: 30px;
+  margin-bottom: 80px;
+  border-block: 1px solid var(--line);
+  padding: 38px 0;
+}
+.latest a,
+.latest li::marker,
+.page summary {
+  color: var(--accent);
+}
+.latest h2 {
+  margin: 8px 0 16px;
+}
+.latest li,
+.page details li {
+  margin-block: 9px;
+}
+.page details {
+  margin: 22px 0;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  overflow-wrap: anywhere;
+}
+.page summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+@media (max-width: 700px) {
+  .latest {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    margin-bottom: 48px;
+  }
+}
 article,
 .command {
   background: linear-gradient(

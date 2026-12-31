@@ -22,6 +22,10 @@ on:
       - 'Cargo.toml'
       - 'manifests/agents/**/icons/*.svg'
   workflow_dispatch:
+  # The release workflow can publish a tag before its changelog lands on main.
+  workflow_run:
+    workflows: [release]
+    types: [completed]
 
 permissions:
   contents: read
@@ -32,6 +36,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,6 +49,16 @@ jobs:
       - run: node --check website/public/docs.js && node --check website/public/site.js && node --check website/public/demo.js
       - run: npm ci --prefix apps/web
       - run: sh scripts/gen-ts.sh
+      - name: Read the latest published release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$tag" > "$RUNNER_TEMP/release.md"
+          echo "SITE_CHANGELOG=$RUNNER_TEMP/release.md" >> "$GITHUB_ENV"
+          echo "SITE_RELEASE=$tag" >> "$GITHUB_ENV"
       - run: npm --prefix website run build
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

@@ -43,7 +43,6 @@ if (window.parent !== window && location.hash === "#/demo") {
       demoMessages: messages,
       demoMachines,
       demoApprovals: approval ? [approval] : [],
-      demoQuota: [],
       demoPreviewState: { ...loaded.demoPreviewState, suggestions: [] },
     };
     for (const listener of listeners) listener();
@@ -56,6 +55,7 @@ if (window.parent !== window && location.hash === "#/demo") {
         "#/agent/a1",
         "#/messages/all",
         "#/machines",
+        "#/usage",
       ][screen];
       history.replaceState({ demoPage }, "");
       window.dispatchEvent(
@@ -68,6 +68,7 @@ if (window.parent !== window && location.hash === "#/demo") {
       if (screen === 2) requestPlace("agents", "a1");
       if (screen === 3) requestPlace("chat", "all");
       if (screen === 4) requestPlace("machines");
+      if (screen === 5) requestPlace("usage");
     }
     if (screen === 2 || (screen === 0 && !phone.matches)) {
       pending = setTimeout(() => {

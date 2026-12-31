@@ -85,7 +85,7 @@ Bağlantı kesildikten sonra, terminal mevcut ekranı tekrar gösterir. Yerleşi
 
 ## Mesaj yazma ve arama
 
-Bir mesaj kutusu mevcutsa, uzun bir istek ve karakter sayısı için **Geniş düzenleyici** seçin. Yeni bir satır oluşturmak için Shift+Enter tuşlarına basın. Metin hazır olduğunda Enter tuşuna basılıp ya da **Gönder** seçeneğine tıklayın.
+Mesaj kutusu varsa uzun bir istek yazmak ve karakter sayısını görmek için **+** düğmesine basıp **Geniş düzenleyici** seçeneğini açın. Yeni satır için Shift+Enter, mesajı göndermek için Enter veya **Gönder** düğmesini kullanın.
 
 Eski bir cevabı bulmak için konuşmaya yukarıya kaydırın. **Daha önceki mesajları göster**, zaten yüklü mesajları gösterir. Eğer **Önceki mesajları yükle** seçeneği görünürse, makineden daha eski mesajları almak için bunu kullanın. Sonra **Geçmiş**, **Sorularda ve yanıtlarda arayın** yazın ve **Önceki mesaj** ya da **Sonraki mesaj** butonlarını kullanın. Tarih, açıldığında yüklü mesajları arar. Daha fazla mesaj yüklenen sonra, kapatıp yeniden açın. Terminal menüsündeki ayrı **Geçmiş** eylemi Git commit'lerini gösterir.
 

@@ -1,5 +1,5 @@
 import { build } from "../apps/web/node_modules/vite/dist/node/index.js";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 const web = fileURLToPath(new URL("../apps/web/", import.meta.url));
 const output = fileURLToPath(new URL("./dist/console/", import.meta.url));
@@ -38,6 +38,14 @@ await build({
 if (!attached) throw Error("Missing client demo store");
 const file = output + "index.html";
 const html = readFileSync(file, "utf8")
-  .replace('src="/assets/themeFirst-', 'src="/console/assets/themeFirst-')
+  // The client's HTML plugins emit root-relative scripts after Vite applies base.
+  .replace(/(src|href)="\/assets\//g, '$1="/console/assets/')
   .replace(/<link rel="manifest"[^>]+>/g, "");
+for (const [, path] of html.matchAll(/(?:src|href)="(\/[^"]+)"/g)) {
+  if (
+    !path.startsWith("/console/") ||
+    !existsSync(output + path.slice("/console/".length))
+  )
+    throw Error(`Missing demo asset: ${path}`);
+}
 writeFileSync(file, html);

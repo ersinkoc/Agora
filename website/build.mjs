@@ -12,11 +12,15 @@ const t = Object.fromEntries(
 const repo = "https://github.com/ersinkoc/Agora",
   home = "https://" + read("public/CNAME");
 const release = repo + "/releases";
-const history = read("../CHANGELOG.md")
+const history = read(process.env.SITE_CHANGELOG || "../CHANGELOG.md")
   .replaceAll("\r", "")
   .split(/^## (?=\d)/m)
   .slice(1, 7);
 const version = "v" + history[0].split("\n")[0];
+if (process.env.SITE_RELEASE && version !== process.env.SITE_RELEASE)
+  throw Error(
+    `Release notes mismatch: ${version} vs ${process.env.SITE_RELEASE}`,
+  );
 const sample = "0.3.101";
 cpSync("public", "dist", { recursive: true });
 cpSync(
@@ -33,6 +37,7 @@ const logo = link(
   "brand",
 );
 const icons = {
+  usage: "M4 20V9m8 11V4m8 16v-7",
   download: "M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4",
   light:
     "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
@@ -93,11 +98,40 @@ const agents = tools
     return `<span><img src="/${id}.svg" alt="" width="26" height="26">${label}</span>`;
   })
   .join("");
+const featurePaths = [
+  "guides/add-an-agent",
+  "guides/board",
+  "manual/layouts",
+  "guides/team",
+  "guides/keep-confined-agents-running",
+  "guides/remote-hub",
+  "guides/flow-permission",
+  "guides/usage-plan-limits",
+  "guides/conversation-download",
+];
 function cards(text, icons) {
   const items = text.split("|");
-  const level = icons ? "h3" : "h2";
-  return `<div class="cards">${items.map((s, i) => (i % 2 ? "" : `<article>${icons ? icon(icons[i / 2]) : `<small>0${1 + i / 2}</small>`}<${level}>${s}</${level}><p>${items[i + 1]}</p></article>`)).join("")}</div>`;
+  if (
+    items.length !== featurePaths.length * 2 ||
+    icons.length !== featurePaths.length
+  )
+    throw Error("Feature links and cards must match");
+  return `<div class="cards">${featurePaths.map((path, i) => `<article>${icon(icons[i])}<h3>${link("/docs/" + path + "/", items[i * 2] + " ›")}</h3><p>${items[i * 2 + 1]}</p></article>`).join("")}</div>`;
 }
+const escape = (s) =>
+  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+function bullets(entry, section, limit) {
+  const body = entry.split("### " + section + "\n")[1]?.split("\n###")[0] || "";
+  return body
+    .split(/^- /m)
+    .slice(1, limit === undefined ? undefined : limit + 1)
+    .map(
+      (s) =>
+        `<li>${escape(s.trim()).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")}</li>`,
+    )
+    .join("");
+}
+const highlights = bullets(history[0], "In short", 3);
 const waves = Array.from({ length: 24 }, (_, i) => {
   const d = `M-20 ${70 + i * 16} C260 ${570 - i * 12} 460 ${40 + i * 18} 740 305 S1150 ${590 - i * 21} 1460 ${80 + i * 16}`;
   return (
@@ -119,23 +153,13 @@ const landing = `<div class="waves" aria-hidden="true"><svg viewBox="0 0 1440 62
 <div class="demoFoot"><span id="counts"></span><span>${t.offline}</span></div></section>
 <script type="application/json" id="words">${JSON.stringify(Object.fromEntries(Object.entries(t).slice(Object.keys(t).indexOf("inside"), Object.keys(t).indexOf("quick"))))}</script><script src="/demo.js"></script>
 <div class="agents"><small>${t.agents}</small>${agents}</div>
-<section id="features"><small>${t.features}</small><h2>${t.overview}</h2>${cards(t.cards, ["terminal", "team", "git", "shield", "sync", "screen"])}</section>`;
-const escape = (s) =>
-  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+<section id="features"><small>${t.features}</small><h2>${t.overview}</h2>${cards(t.cards, ["terminal", "team", "git", "shield", "sync", "screen", "tasks", "usage", "chat"])}</section>
+${highlights ? `<section class="latest"><div><small>${t.latest}</small><h2>${version}</h2>${link("/changelog/", t.changelog + " →")}</div><ul>${highlights}</ul></section>` : ""}`;
 const log = history
   .map((entry) => {
     const v = "v" + entry.split("\n")[0],
-      summary = entry.split("### In short\n")[1]?.split("\n###")[0] || "";
-    return `<article><h2>${escape(v)}</h2><ul>${summary
-      .split("\n")
-      .filter((s) => s.startsWith("- "))
-      .map(
-        (s) =>
-          `<li>${escape(s.slice(2)).replace(/\x60([^\x60]+)\x60/g, "<code>$1</code>")}</li>`,
-      )
-      .join(
-        "",
-      )}</ul>${link(release + "/tag/" + encodeURIComponent(v), t.notes + " ↗")}</article>`;
+      update = bullets(entry, "Before you update");
+    return `<article><h2>${escape(v)}</h2><ul>${bullets(entry, "In short")}</ul>${update ? `<details><summary>${t.beforeUpdate}</summary><ul>${update}</ul></details>` : ""}${link(release + "/tag/" + encodeURIComponent(v), t.notes + " ↗")}</article>`;
   })
   .join("");
 const download = `<p>${version} · ${t.stage}</p><div class="tabs">${all(t.platforms, (s, i) => `<button data-platform="${i}">${s}</button>`)}</div>
