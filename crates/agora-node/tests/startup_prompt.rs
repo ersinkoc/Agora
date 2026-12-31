@@ -1350,7 +1350,15 @@ fn r2c_working_empty_box_after_arrow_key_lets_b_through() {
     // A letter and its backspace set `DraftState.at = Some(...)` while leaving the placeholder drawn.
     input_of(&env, &id).write_input(b"a\x7f").unwrap();
     let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !env.keys("work-empty").iter().any(|l| l.contains("a\u{7f}")) {
+    // The two bytes may reach the program in one read or in two (seen on Windows), each a line of its own.
+    let typed = || -> String {
+        let lines = env.keys("work-empty");
+        lines
+            .iter()
+            .filter_map(|l| l.strip_prefix("box typed "))
+            .collect()
+    };
+    while !typed().contains("a\u{7f}") {
         assert!(
             std::time::Instant::now() < until,
             "timed out waiting for a+backspace: {:?}",
