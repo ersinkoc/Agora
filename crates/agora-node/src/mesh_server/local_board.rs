@@ -565,7 +565,8 @@ impl Row {
                     TaskReviewState::Accepted => {
                         decided
                             && match status {
-                                TaskStatus::Done => reporter_holds,
+                                // With no owner, the person reopened it and marked it done.
+                                TaskStatus::Done => reporter_holds || self.owner.is_none(),
                                 TaskStatus::Open | TaskStatus::Claimed => true,
                                 TaskStatus::Review => false,
                             }

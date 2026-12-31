@@ -863,6 +863,25 @@ fn every_edit_of_a_review_board_is_read_back_after_a_restart() {
     finish(&s, &second, TaskFinishTarget::Done, 0, 13);
     reopen(&s, &second, 14);
     let s = restart(s, &ids, "reopened again");
+    // An agent's report accepted, the card reopened and marked done by hand: the accepted report stays with it.
+    claim(&s, &first);
+    report(&s, &first);
+    decide(&s, &first, TaskReviewDecision::Accept, 15);
+    reopen(&s, &first, 16);
+    finish(&s, &first, TaskFinishTarget::Done, 0, 17);
+    let s = restart(s, &ids, "an accepted card reopened and marked done");
+    let done = task(&s, &first);
+    assert_eq!(
+        (done.status, done.owner),
+        (agora_mesh::broker::TaskStatus::Done, None)
+    );
+    let kept = done.review.unwrap().metadata;
+    assert_eq!(
+        (kept.state(), kept.reporting_agent_id.as_str()),
+        (agora_protocol::v1::TaskReviewState::Accepted, "b")
+    );
+    reopen(&s, &first, 18);
+    let s = restart(s, &ids, "and reopened");
     assert_eq!(
         task(&s, &first).status,
         agora_mesh::broker::TaskStatus::Open

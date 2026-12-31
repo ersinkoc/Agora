@@ -1563,8 +1563,9 @@ impl Boards {
                     TaskReviewState::Pending => {
                         !done && r.reviewer_id.is_empty() && reporter(&owner)
                     }
+                    // A done task with no owner was reopened and marked done by the person: whoever's report was accepted before.
                     TaskReviewState::Accepted => {
-                        !r.reviewer_id.is_empty() && (!done || reporter(&owner))
+                        !r.reviewer_id.is_empty() && (!done || owner.is_none() || reporter(&owner))
                     }
                     TaskReviewState::Returned => !r.reviewer_id.is_empty(),
                     TaskReviewState::Unspecified => false,
@@ -1664,8 +1665,8 @@ impl Boards {
             return Vec::new();
         }
         let mut ids = BTreeMap::new();
-        // ADR-0163 Amendment A: a done task may name no agent (a person marked it done, or accepted their own Send to review); an agent's
-        // accepted report still names its agent (checked with the review above).
+        // ADR-0163 Amendment A: a done task may name no agent (a person marked it done, or accepted their own Send to review); an owner
+        // it does name is the agent of its accepted report (checked with the review above).
         for task in &tasks {
             let Some(number) = task
                 .id

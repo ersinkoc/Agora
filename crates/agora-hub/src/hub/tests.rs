@@ -13199,6 +13199,76 @@ pub(super) mod hub_tests {
         remove_db(&path);
     }
 
+    /// An agent's accepted report stays with its task as the person reopens it and marks it done by hand: the board is read back.
+    #[test]
+    fn an_accepted_task_reopened_and_marked_done_by_hand_is_read_back() {
+        use agora_protocol::v1::{
+            board_edit::Edit, BoardEdit, BoardTaskFinish, BoardTaskReopen, TaskFinishTarget,
+            TaskRead, TaskReviewDecide, TaskReviewDecision, TaskReviewState,
+        };
+        let (hub, path) = hub_on_file("board-accepted-by-hand");
+        let (task, _links) = stage_handoff(&hub, Vec::new());
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(15).unwrap();
+        board_result(call_task_board(
+            &hub,
+            "giver",
+            "task_complete",
+            serde_json::json!({ "task_id": task, "summary": "done" }),
+        ));
+        hub.task_review_decide(
+            "owner",
+            &TaskReviewDecide {
+                project_id: "p".into(),
+                task_id: task.clone(),
+                report_revision: 1,
+                decision: TaskReviewDecision::Accept as i32,
+                return_note: String::new(),
+            },
+            30,
+        )
+        .unwrap();
+        for edit in [
+            Edit::Reopen(BoardTaskReopen {
+                task_id: task.clone(),
+                stage: 0,
+            }),
+            Edit::Finish(BoardTaskFinish {
+                task_id: task.clone(),
+                target: TaskFinishTarget::Done as i32,
+                ..Default::default()
+            }),
+        ] {
+            let edit = BoardEdit {
+                project_id: "p".into(),
+                edit: Some(edit),
+            };
+            hub.board_edit("owner", edit, 31).unwrap();
+        }
+        let review = |hub: &Hub| {
+            let kept = hub.view().0.task_reviews[&format!("p/{task}")].clone();
+            (kept.state(), kept.reporting_agent_id)
+        };
+        let accepted = (TaskReviewState::Accepted, "giver/a".to_string());
+        assert_eq!(review(&hub), accepted);
+        drop(hub);
+        let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+        hub.refresh_task_review_projects(40).unwrap();
+        for node in ["giver", "receiver"] {
+            hub.board_join_settled(node, "p");
+            hub.node_link_opened(node, Vec::new(), 40).unwrap();
+        }
+        let read = TaskRead {
+            project_id: "p".into(),
+            task_id: task.clone(),
+        };
+        hub.task_read(&read, None, 41).unwrap();
+        assert!(hub.view().0.tasks[&format!("p/{task}")].done);
+        assert_eq!(review(&hub), accepted);
+        drop(hub);
+        remove_db(&path);
+    }
+
     fn restart_receiver(hub: &Hub, evidence: &[u8]) {
         use agora_protocol::v1::{CheckoutDiscovered, RetainedAgentRun};
         for node in ["giver", "receiver"] {
