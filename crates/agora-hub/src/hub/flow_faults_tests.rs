@@ -6061,3 +6061,23 @@ fn t18371_a_decision_precedes_a_timeout() {
         s.end();
     }
 }
+
+#[test]
+fn t18437_a_decision_stands_when_the_hub_restarts_during_a_check() {
+    for word in [v::TaskReviewDecision::Accept, v::TaskReviewDecision::Return] {
+        let (mut s, task, _) = checking_on(Stand::new(
+            &format!("decision-at-restart-{word:?}"),
+            &format!("{HOLD}{CHECK}"),
+            D2,
+            true,
+        ));
+        s.now += 3_000;
+        review(&s, &task, word);
+        assert!(agora_mesh::flow_drive::waits_on_check(&s.run()));
+        again(&mut s, None);
+        let rt = s.run();
+        assert!(!agora_mesh::flow_drive::waits_on_check(&rt));
+        assert_eq!(rt.run.as_ref().and_then(|r| r.paused), None, "{word:?}");
+        s.end();
+    }
+}

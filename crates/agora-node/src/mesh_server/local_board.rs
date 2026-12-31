@@ -934,7 +934,7 @@ impl LocalBoards {
                 {
                     return Err(invalid());
                 }
-                boards.flows = flows::restore(stored.flows.clone(), &boards.teams)?;
+                boards.flows = flows::restore_keeping_check(stored.flows.clone(), &boards.teams)?;
                 boards.pauses = pauses::WHY_REFUSED.restore(&boards.path, &mut boards.flows);
                 boards.reports = pauses::OF_REPORTS.restore(&boards.path, &mut boards.flows);
                 boards.flow_notices = flow_notices::restore(&boards.path, &stored.flows);
@@ -1006,6 +1006,7 @@ impl LocalBoards {
                     return Err(invalid());
                 }
                 mesh.import_tasks(stored.next, &tasks);
+                boards.settle_restored_checks(&tasks, super::now_ms());
                 for (project, team) in &boards.teams {
                     mesh.install_team(project, team.clone());
                 }

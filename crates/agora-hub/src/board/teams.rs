@@ -314,6 +314,7 @@ pub(crate) fn flow_runs_json(team: &TeamState, runs: &HubFlows) -> Option<Value>
 
 /// ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): what a stored board keeps of `team`'s flow (`team` as [`team_of`] read it): `None`
 /// when the team keeps no flow. A state word the hub does not know is a stop; a run it cannot read stops the flow afresh (logged).
+#[cfg(test)]
 pub(crate) fn flow_of(stored: &Value, team: &TeamState) -> Option<HubRuns> {
     let sha256 = team.flow()?.sha256;
     let flow = stored.get("team")?.get("flow")?;
@@ -321,11 +322,17 @@ pub(crate) fn flow_of(stored: &Value, team: &TeamState) -> Option<HubRuns> {
 }
 
 /// ADR-0169 Amendment D (t-11088 b3a): what each flow in force of `team` has done, by hash, as a stored board keeps it: the one enabled
-/// last from `team.flow` ([`flow_of`]), each other from its own entry in `team.flow_runs`. A flow with no entry is left out (it is then
-/// stopped, with nothing done, as every kept flow with nothing known of it); an entry for a flow not in force is ignored.
-pub(crate) fn flows_of(stored: &Value, team: &TeamState) -> HubFlows {
+/// last from `team.flow`, each other from its own entry in `team.flow_runs`, keeping any [`agora_core::flow_run::Phase::CheckSent`]
+/// intact so board load can settle it against the restored cards (t-18437).
+pub(crate) fn flows_of_keeping_check(stored: &Value, team: &TeamState) -> HubFlows {
     let mut runs = HubFlows::new();
-    if let Some(last) = flow_of(stored, team) {
+    if let Some(last) = team.flow().and_then(|f| {
+        Some(run_of_with(
+            stored.get("team")?.get("flow")?,
+            f.sha256,
+            false,
+        ))
+    }) {
         runs.insert(last.runs.sha256(), last);
     }
     let entries = stored
@@ -340,7 +347,7 @@ pub(crate) fn flows_of(stored: &Value, team: &TeamState) -> HubFlows {
             .flatten()
             .find(|e| e.get("sha256").and_then(Value::as_str) == Some(named.as_str()))
         {
-            runs.insert(kept.sha256, run_of(entry, kept.sha256));
+            runs.insert(kept.sha256, run_of_with(entry, kept.sha256, false));
         }
     }
     runs
@@ -348,7 +355,12 @@ pub(crate) fn flows_of(stored: &Value, team: &TeamState) -> HubFlows {
 
 /// What one stored flow entry says the flow of hash `sha256` has done. A state word the hub does not know is a stop; a run it cannot
 /// read stops the flow afresh (logged).
+#[cfg(test)]
 fn run_of(flow: &Value, sha256: [u8; 32]) -> HubRuns {
+    run_of_with(flow, sha256, true)
+}
+
+fn run_of_with(flow: &Value, sha256: [u8; 32], lose_check: bool) -> HubRuns {
     let state = match flow.get("state").and_then(Value::as_str) {
         Some("enabled") => FlowState::Enabled,
         Some("budget_spent") => FlowState::BudgetSpent,
@@ -369,7 +381,13 @@ fn run_of(flow: &Value, sha256: [u8; 32]) -> HubRuns {
         None => fresh(state),
         Some(run) => serde_json::from_value(run.clone())
             .ok()
-            .and_then(|s| agora_mesh::flow_store::restore_runtime(sha256, state, s))
+            .and_then(|s| {
+                if lose_check {
+                    agora_mesh::flow_store::restore_runtime(sha256, state, s)
+                } else {
+                    agora_mesh::flow_store::restore_runtime_keeping_check(sha256, state, s)
+                }
+            })
             .unwrap_or_else(|| {
                 crate::log_line!("board.load: a flow's run could not be read; the flow is stopped");
                 fresh(FlowState::Stopped)
@@ -387,7 +405,13 @@ fn run_of(flow: &Value, sha256: [u8; 32]) -> HubRuns {
     let beside = flow.get("others").and_then(Value::as_array);
     let mut beside = std::iter::once(flow).chain(beside.into_iter().flatten());
     let runs = others
-        .and_then(|others| agora_mesh::flow_store::restore_others(run, others))
+        .and_then(|others| {
+            if lose_check {
+                agora_mesh::flow_store::restore_others(run, others)
+            } else {
+                agora_mesh::flow_store::restore_others_keeping_check(run, others)
+            }
+        })
         .map(|mut runs| {
             runs.each_run(|rt| {
                 if let Some(entry) = beside.next() {

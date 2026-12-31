@@ -1870,9 +1870,9 @@ impl Boards {
             .as_ref()
             .and_then(|team| Some((team.grant()?.version, teams::granted_by_of(&v, team)?)));
         // ADR-0169 Amendment A (t-6269 S3d-1a, S3d-2b): what its flow has done, kept only for the flow restored with it.
-        let flows = team
+        let mut flows = team
             .as_ref()
-            .map(|team| teams::flows_of(&v, team))
+            .map(|team| teams::flows_of_keeping_check(&v, team))
             .unwrap_or_default();
         let restarted = self
             .restarted
@@ -1885,6 +1885,28 @@ impl Boards {
             .or_insert_with(|| Mesh::new(Limits::default()));
         let _ = mesh.retain_claims(retained);
         mesh.import_tasks(next, &tasks);
+        for (sha256, hub_runs) in &mut flows {
+            let parsed = team
+                .as_ref()
+                .and_then(|t| t.flow_of(sha256))
+                .and_then(|kept| {
+                    let (stmt, _) = agora_protocol::flow::record_parts(&kept.statement)?;
+                    let flow = agora_core::flow::parse(&stmt.flow).ok()?;
+                    Some((stmt, flow, kept.expires_at_ms))
+                });
+            hub_runs.runs.each_run(|rt| {
+                let card = rt
+                    .task
+                    .as_deref()
+                    .and_then(|id| tasks.iter().find(|t| t.id.as_str() == id));
+                let _ = agora_mesh::flow_drive::settle_restored_check(
+                    rt,
+                    parsed.as_ref().map(|(s, f, e)| (s, f, *e)),
+                    card,
+                    now_ms,
+                );
+            });
+        }
         if let Some(team) = team {
             // Checked by `team_of` as `import_team` checks it, its grant included (t-2128 S7a); a grant left out is said so.
             if v["team"].get("grant").is_some() && team.grant().is_none() {

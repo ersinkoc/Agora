@@ -326,6 +326,23 @@ pub fn restore_others(
     oldest: crate::flow_drive::FlowRuntime,
     others: Vec<StoredCard>,
 ) -> Option<crate::flow_runs::FlowRuns> {
+    restore_others_with(oldest, others, true)
+}
+
+/// [`restore_others`], keeping any [`Phase::CheckSent`] intact so the caller can immediately
+/// settle it against the restored card and flow (t-18437).
+pub fn restore_others_keeping_check(
+    oldest: crate::flow_drive::FlowRuntime,
+    others: Vec<StoredCard>,
+) -> Option<crate::flow_runs::FlowRuns> {
+    restore_others_with(oldest, others, false)
+}
+
+fn restore_others_with(
+    oldest: crate::flow_drive::FlowRuntime,
+    others: Vec<StoredCard>,
+    lose_check: bool,
+) -> Option<crate::flow_runs::FlowRuns> {
     let others = others
         .into_iter()
         .map(|card| {
@@ -336,7 +353,7 @@ pub fn restore_others(
                 review_task: card.review_task,
                 ..StoredRuntime::default()
             };
-            restore_runtime(oldest.sha256, oldest.state, of_this)
+            restore_runtime_with(oldest.sha256, oldest.state, of_this, lose_check)
         })
         .collect::<Option<Vec<_>>>()?;
     crate::flow_runs::FlowRuns::of_cards(oldest, &others)
@@ -370,6 +387,25 @@ pub fn restore_runtime(
     state: agora_protocol::v1::FlowState,
     s: StoredRuntime,
 ) -> Option<crate::flow_drive::FlowRuntime> {
+    restore_runtime_with(sha256, state, s, true)
+}
+
+/// [`restore_runtime`], keeping any [`Phase::CheckSent`] intact so the caller can immediately
+/// settle it against the restored card and flow (t-18437).
+pub fn restore_runtime_keeping_check(
+    sha256: [u8; 32],
+    state: agora_protocol::v1::FlowState,
+    s: StoredRuntime,
+) -> Option<crate::flow_drive::FlowRuntime> {
+    restore_runtime_with(sha256, state, s, false)
+}
+
+fn restore_runtime_with(
+    sha256: [u8; 32],
+    state: agora_protocol::v1::FlowState,
+    s: StoredRuntime,
+    lose_check: bool,
+) -> Option<crate::flow_drive::FlowRuntime> {
     if s.checks.len() > MAX_CHECKS
         || s.next_take >= agora_core::flow::MAX_STEPS
         || s.task.as_deref().is_some_and(|t| !task_id_ok(t))
@@ -386,7 +422,9 @@ pub fn restore_runtime(
     let run = match s.run {
         Some(run) => {
             let mut run = restore(run)?;
-            run.lose_check();
+            if lose_check {
+                run.lose_check();
+            }
             Some(run)
         }
         None => None,

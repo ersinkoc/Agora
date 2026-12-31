@@ -233,7 +233,7 @@ board's owner commits it under its own locks.
 About once a second, and for each flow, it reads the flow and its run as the board committed them, takes the runner's next step and
 writes the run with the card change that step makes in one durable commit; a notice goes out only after that. It reads facts from the
 committed board, never from an event or from what an agent wrote, so a restart misses none: a run goes on from the step it stood at,
-and a check that was out when the node stopped is lost and pauses its run (enabling the same flow again goes on with it).
+and a check that was out when the node stopped is lost and pauses its run (enabling the same flow again goes on with it), except that a person's Accept or Return already stored on the card is followed instead (on the hub's shared board, this recovery records no separate history line; the card shows the decision itself).
 Before each step the node checks again, as for a give or a check ([A machine's part](#a-machines-part)): the owner's statement still
 vouched for here (its device still trusted, by this machine's clock) and the machine's `flow` policy not `off`. Either failing pauses
 the run in hand (refused, written once), and with no run in hand the flow takes nothing.

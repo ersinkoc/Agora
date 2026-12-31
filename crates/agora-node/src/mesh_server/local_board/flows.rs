@@ -173,6 +173,23 @@ pub(super) fn restore(
     stored: Vec<StoredFlow>,
     teams: &BTreeMap<String, agora_core::team::TeamState>,
 ) -> io::Result<BTreeMap<String, ProjectFlows>> {
+    restore_with(stored, teams, true)
+}
+
+/// [`restore`], keeping any [`agora_core::flow_run::Phase::CheckSent`] intact so open can settle
+/// it against the imported cards (t-18437).
+pub(super) fn restore_keeping_check(
+    stored: Vec<StoredFlow>,
+    teams: &BTreeMap<String, agora_core::team::TeamState>,
+) -> io::Result<BTreeMap<String, ProjectFlows>> {
+    restore_with(stored, teams, false)
+}
+
+fn restore_with(
+    stored: Vec<StoredFlow>,
+    teams: &BTreeMap<String, agora_core::team::TeamState>,
+    lose_check: bool,
+) -> io::Result<BTreeMap<String, ProjectFlows>> {
     let mut flows: BTreeMap<String, ProjectFlows> = BTreeMap::new();
     for f in stored {
         let sha256 = unhex32(&f.sha256).ok_or_else(invalid)?;
@@ -197,38 +214,40 @@ pub(super) fn restore(
             return Err(invalid());
         }
         let run = match f.run {
-            // A check out when the node stopped is lost, never sent again by itself (t-6003 Q4).
+            // A check out when the node stopped is lost unless a stored decision already ended it (t-6003 Q4, t-18437).
             Some(run) => {
                 Some(agora_mesh::flow_store::restore(run).ok_or_else(invalid)?).map(|mut r| {
-                    r.lose_check();
+                    if lose_check {
+                        r.lose_check();
+                    }
                     r
                 })
             }
             None => None,
         };
-        flows.entry(f.project).or_default().insert(
+        let runtime = FlowRuntime {
             sha256,
-            agora_mesh::flow_store::restore_others(
-                FlowRuntime {
-                    sha256,
-                    state: state_of(&f.state).ok_or_else(invalid)?,
-                    used: FlowUse {
-                        tasks_taken: f.tasks_taken,
-                        checks: f.checks,
-                        next_take: f.next_take,
-                    },
-                    task: f.task,
-                    run,
-                    given_agent: f.given_agent,
-                    review_task: f.review_task,
-                    stopped: f.stopped,
-                    // Set from the file beside the store ([`super::pauses`]).
-                    refused_why: None,
-                },
-                f.others,
-            )
-            .ok_or_else(invalid)?,
-        );
+            state: state_of(&f.state).ok_or_else(invalid)?,
+            used: FlowUse {
+                tasks_taken: f.tasks_taken,
+                checks: f.checks,
+                next_take: f.next_take,
+            },
+            task: f.task,
+            run,
+            given_agent: f.given_agent,
+            review_task: f.review_task,
+            stopped: f.stopped,
+            // Set from the file beside the store ([`super::pauses`]).
+            refused_why: None,
+        };
+        let runs = if lose_check {
+            agora_mesh::flow_store::restore_others(runtime, f.others)
+        } else {
+            agora_mesh::flow_store::restore_others_keeping_check(runtime, f.others)
+        }
+        .ok_or_else(invalid)?;
+        flows.entry(f.project).or_default().insert(sha256, runs);
     }
     // Every kept flow has its runtime: a store that dropped one is not this node's.
     if teams.iter().any(|(p, t)| {
@@ -955,6 +974,57 @@ impl LocalBoards {
     /// t-17166: whether a previous write left this board frozen (`BoardUnavailable`, outcome unknown).
     pub(in crate::mesh_server) fn is_failed(&self) -> bool {
         self.failed
+    }
+
+    /// t-18437: resolves any restored runs still in `CheckSent` against the imported `tasks`
+    /// and kept flows, so a person's Accept or Return already stored before restart is followed.
+    /// History lines are added in memory only; the `commit` that follows open writes them via
+    /// `history::keep_read` once the board write succeeds.
+    pub(super) fn settle_restored_checks(
+        &mut self,
+        tasks: &[agora_mesh::broker::TaskEntry],
+        now_ms: u64,
+    ) {
+        let mut recorded: Vec<(String, Vec<agora_mesh::flow_drive::Taken>)> = Vec::new();
+        for (project, project_flows) in &mut self.flows {
+            let team = self.teams.get(project);
+            for (sha256, runs) in project_flows {
+                let parsed = team.and_then(|t| t.flow_of(sha256)).and_then(|kept| {
+                    let (stmt, _) = agora_protocol::flow::record_parts(&kept.statement)?;
+                    let flow = agora_core::flow::parse(&stmt.flow).ok()?;
+                    Some((stmt, flow, kept.expires_at_ms))
+                });
+                let flow_name = parsed
+                    .as_ref()
+                    .map(|(s, _, _)| s.name.clone())
+                    .unwrap_or_default();
+                runs.each_run(|rt| {
+                    let card = rt.task.as_deref().and_then(|id| {
+                        tasks
+                            .iter()
+                            .find(|t| t.project == *project && t.id.as_str() == id)
+                    });
+                    let taken = agora_mesh::flow_drive::settle_restored_check(
+                        rt,
+                        parsed.as_ref().map(|(s, f, e)| (s, f, *e)),
+                        card,
+                        now_ms,
+                    );
+                    if !taken.is_empty() {
+                        recorded.push((flow_name.clone(), taken));
+                    }
+                });
+            }
+        }
+        for (flow_name, taken) in &recorded {
+            let steps = StepsTaken {
+                flow: flow_name,
+                taken,
+                now_ms,
+            };
+            self.record_steps(&steps);
+        }
+        self.flow_runs = self.flow_runs_now();
     }
 
     /// t-17166: the owed notices currently waiting in the sidecar.

@@ -901,3 +901,48 @@ fn t18395_a_return_survives_an_unheard_claim() {
         s.end();
     }
 }
+
+#[test]
+fn t18437_on_restart_only_the_card_without_a_decision_loses_its_check() {
+    let steps = HELD.replace("next = \"take\"\n", &format!("next = \"{CHECK}"));
+    let mut s = many_with(
+        "decision-at-restart-two",
+        2,
+        &steps,
+        &THREE[..2],
+        &[],
+        None,
+        true,
+    );
+    for title in ["first", "second"] {
+        s.add(title, v::TaskStage::Todo);
+    }
+    s.enable().unwrap();
+    s.settle();
+    let hands = s.hands();
+    assert_eq!(hands.len(), 2);
+    for (holder, cards) in hands {
+        s.reports(&holder, &cards[0]);
+    }
+    for _ in 0..4 {
+        s.pass();
+    }
+    let mut tasks = Vec::new();
+    s.runs().each_run(|rt| {
+        assert!(agora_mesh::flow_drive::waits_on_check(rt), "{rt:?}");
+        tasks.push(rt.task.clone().unwrap());
+    });
+    assert_eq!(tasks.len(), 2);
+    s.now += 3_000;
+    review(&s, &tasks[1], v::TaskReviewDecision::Accept);
+    again(&mut s, None);
+    let mut seen = 0;
+    s.runs().each_run(|rt| {
+        let id = rt.task.as_ref().unwrap();
+        assert!(!agora_mesh::flow_drive::waits_on_check(rt));
+        assert_eq!(rt.paused_why() == "lost", id == &tasks[0], "{id} {rt:?}");
+        seen += 1;
+    });
+    assert_eq!(seen, 2);
+    s.end();
+}

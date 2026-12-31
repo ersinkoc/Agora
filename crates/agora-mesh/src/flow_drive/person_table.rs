@@ -430,6 +430,69 @@ fn returned_while_checked(own_step: bool, reopen: bool) -> Table {
     t
 }
 #[test]
+fn t18437_decision_while_checked_survives_restart() {
+    let steps = format!(
+        "{}{}{}{}",
+        give("give", "d", "wait"),
+        wait("wait", "next = \"tests\""),
+        step("tests", "check", "argv = [\"true\"]\nnext = \"result\""),
+        step(
+            "result",
+            "branch",
+            "if_true = \"take\"\nif_false = \"give\""
+        ),
+    );
+    for accept in [false, true] {
+        let mut t = Table::new(true, &steps);
+        t.drive();
+        t.report("a", "t-1");
+        t.drive();
+        assert_eq!(t.at(), "tests", "{:?}", t.did);
+        t.decide("t-1", accept);
+        let stored = crate::flow_store::store_runtime(&t.rt);
+        t.rt =
+            crate::flow_store::restore_runtime_keeping_check([1; 32], t.rt.state, stored).unwrap();
+        let (_, tasks) = t.mesh.export_tasks();
+        let card = tasks
+            .iter()
+            .find(|c| c.project == "p" && c.id.as_str() == "t-1");
+        let taken = settle_restored_check(
+            &mut t.rt,
+            Some((&t.statement, &t.flow, u64::MAX)),
+            card,
+            t.now,
+        );
+        assert_eq!(taken.len(), 1, "accept={accept}");
+        assert_eq!(taken[0].why, StepWord::DecidedBefore, "accept={accept}");
+        assert_eq!(t.rt.run.as_ref().unwrap().paused, None, "accept={accept}");
+    }
+    // Without a stored decision, the run still pauses as CheckLost.
+    let mut t = Table::new(true, &steps);
+    t.drive();
+    t.report("a", "t-1");
+    t.drive();
+    assert_eq!(t.at(), "tests", "{:?}", t.did);
+    let stored = crate::flow_store::store_runtime(&t.rt);
+    t.rt = crate::flow_store::restore_runtime_keeping_check([1; 32], t.rt.state, stored).unwrap();
+    let (_, tasks) = t.mesh.export_tasks();
+    let card = tasks
+        .iter()
+        .find(|c| c.project == "p" && c.id.as_str() == "t-1");
+    let taken = settle_restored_check(
+        &mut t.rt,
+        Some((&t.statement, &t.flow, u64::MAX)),
+        card,
+        t.now,
+    );
+    assert!(taken.is_empty());
+    let run = t.rt.run.as_ref().unwrap();
+    assert_eq!(
+        (&run.phase, run.paused),
+        (&Phase::At, Some(agora_core::flow_run::Pause::CheckLost))
+    );
+}
+
+#[test]
 fn returned_while_checked_in_a_shipped_flow() {
     for reopen in [false, true] {
         let t = returned_while_checked(false, reopen);

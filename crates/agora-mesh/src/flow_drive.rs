@@ -690,6 +690,42 @@ pub fn check_answered(
     }
 }
 
+/// Resolves a restored run still in [`Phase::CheckSent`] against its card and flow using
+/// [`check_answered`] with [`Checked::Lost`]. A person's Accept or Return already stored on the
+/// card decides the way (`StepWord::DecidedBefore`); otherwise the run pauses as
+/// [`agora_core::flow_run::Pause::CheckLost`] just as `lose_check()` did before (t-18437).
+pub fn settle_restored_check(
+    rt: &mut FlowRuntime,
+    statement: Option<(&v1::FlowStatement, &Flow, u64)>,
+    card: Option<&crate::broker::TaskEntry>,
+    now_ms: u64,
+) -> Vec<Taken> {
+    let Some(run) = rt.run.as_ref() else {
+        return Vec::new();
+    };
+    let Phase::CheckSent { run_id, .. } = run.phase else {
+        return Vec::new();
+    };
+    if let Some((stmt, flow, expires_at_ms)) = statement {
+        if let Some(taken) = check_answered(
+            rt,
+            flow,
+            stmt,
+            expires_at_ms,
+            run_id,
+            Checked::Lost,
+            card,
+            now_ms,
+        ) {
+            return taken;
+        }
+    }
+    if let Some(run) = rt.run.as_mut() {
+        run.lose_check();
+    }
+    Vec::new()
+}
+
 /// Whether `rt`'s run waits on a check it sent.
 pub fn waits_on_check(rt: &FlowRuntime) -> bool {
     rt.state == FlowState::Enabled

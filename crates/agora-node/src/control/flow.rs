@@ -6927,6 +6927,55 @@ next = "take"
         assert_eq!(checks.running(), 0);
     }
 
+    /// Reopen from the stored board before the next driver pass can read the check's answer.
+    #[test]
+    fn t18437_a_decision_stands_when_the_node_restarts_during_a_check() {
+        for (tag, decision) in [
+            ("undecided", None),
+            ("accepted", Some(true)),
+            ("returned", Some(false)),
+        ] {
+            let (n, _, _checks, _, _) = checking(&format!("restart-check-{tag}"), "exit 0");
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            drive_until(&n, &mut cache, |f| f["given_agent"] == "b");
+            report(&n, &task);
+            drive_until(&n, &mut cache, |f| {
+                f["run"]["phase"]["kind"] == "check_sent"
+            });
+            if let Some(accept) = decision {
+                n.mesh
+                    .board_change_for_test(P, |m| {
+                        m.review_decide(P, &task, 1, "dev-1", accept, crate::grants::now_ms())
+                            .map_err(|_| invalid("task"))
+                    })
+                    .unwrap();
+            }
+            assert_eq!(stored_flow(&n)["run"]["phase"]["kind"], "check_sent");
+            let again = reopen_with_leader(&n);
+            let row = again
+                .board_rows_for_test(true)
+                .into_iter()
+                .find(|r| r.task_id == task)
+                .unwrap();
+            let why = row.flow_run.map(|r| r.paused_why);
+            let count = again
+                .read_own_board(P, &task)
+                .unwrap()
+                .history
+                .iter()
+                .filter(|e| e.text == "tests · decided_before · went back 0")
+                .count();
+            if decision.is_none() {
+                assert_eq!(why.as_deref(), Some("lost"));
+                assert_eq!(count, 0);
+            } else {
+                assert_ne!(why.as_deref(), Some("lost"));
+                assert_eq!(count, 1, "{decision:?}");
+            }
+        }
+    }
+
     // t-18338: the person decided the report after the check started. The real holder
     // watcher stops the check because a decided report has no holder on this board.
     #[test]

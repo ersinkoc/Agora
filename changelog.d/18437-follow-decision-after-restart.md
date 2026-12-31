@@ -1,0 +1,1 @@
+- Fix: a person's Accept or Return given while a flow check ran is followed after a restart instead of pausing the run as check lost.
