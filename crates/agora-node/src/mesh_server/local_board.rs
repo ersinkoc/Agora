@@ -2278,11 +2278,51 @@ impl LocalBoards {
 }
 
 #[cfg(test)]
+#[path = "../../../agora-mesh/support/card_walk.rs"]
+mod card_walk;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use agora_mesh::broker::AgentInfo;
     use serde_json::json;
+
+    /// t-18384: no card a person, an agent or a flow can bring about on a machine's own board is one its store does not read back: such a
+    /// step is refused to the person (`check_readable`), and the card would be set aside.
+    #[test]
+    fn every_card_the_board_can_come_to_is_read_back() {
+        for (flow, steps, least) in [(false, usize::MAX, 50), (true, 6, 200)] {
+            let walk = card_walk::Walk {
+                agents: ["a", "b"],
+                flow,
+                steps,
+                // This board keeps no archive: a review the flow closed is finished (t-18374).
+                settle: |m| m.finish_closed_reviews("p"),
+            };
+            let mut lost = Vec::new();
+            let states = walk.each(|way, mesh| {
+                for card in mesh.export_tasks().1 {
+                    // The person's Archive is refused here before it reaches the store.
+                    if card.fields.as_ref().is_some_and(|f| f.archived) {
+                        continue;
+                    }
+                    let back = Row::from_entry(card.clone()).into_entry().ok();
+                    if back.as_ref() != Some(&card) {
+                        lost.push((way.to_vec(), card, back));
+                    }
+                }
+            });
+            assert!(
+                lost.is_empty(),
+                "{} cards of {states} states are not read back as they were; the first: {:#?}",
+                lost.len(),
+                lost[0]
+            );
+            println!("flow {flow}: {states} states");
+            assert!(states > least, "the walk went nowhere: {states}");
+        }
+    }
 
     pub(super) fn agent_in(id: &str, project: &str) -> AgentInfo {
         AgentInfo {

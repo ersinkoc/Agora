@@ -1,11 +1,58 @@
 use super::*;
 
 #[cfg(test)]
+#[path = "../../../agora-mesh/support/card_walk.rs"]
+mod card_walk;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod board_tests {
     use super::*;
     use crate::projection::{AgentView, NodeView};
     use agora_protocol::v1::AgentState;
+
+    /// t-18384: no card a person, an agent or a flow can bring about is one this hub does not read back: one such card would take the
+    /// whole board away at the hub's next start (t-6485, t-18383).
+    #[test]
+    fn every_card_the_board_can_come_to_is_read_back() {
+        for (flow, steps, least) in [(false, usize::MAX, 50), (true, 6, 200)] {
+            let walk = card_walk::Walk {
+                agents: ["n1/a", "n2/b"],
+                flow,
+                steps,
+                settle: |_| {},
+            };
+            let mut lost = Vec::new();
+            let states = walk.each(|way, mesh| {
+                let stored = Boards::new();
+                let of = |b: &Boards| {
+                    b.by_project
+                        .lock()
+                        .unwrap()
+                        .get("p")
+                        .map(Mesh::export_tasks)
+                };
+                stored
+                    .by_project
+                    .lock()
+                    .unwrap()
+                    .insert("p".into(), mesh.clone());
+                let again = Boards::new();
+                again.load("p", &stored.snapshot("p", 10).unwrap(), 10);
+                if of(&again) != of(&stored) {
+                    lost.push((way.to_vec(), of(&stored), of(&again)));
+                }
+            });
+            assert!(
+                lost.is_empty(),
+                "{} of {states} states are not read back as they were; the first: {:#?}",
+                lost.len(),
+                lost[0]
+            );
+            println!("flow {flow}: {states} states");
+            assert!(states > least, "the walk went nowhere: {states}");
+        }
+    }
 
     /// t-3451 (agora-ac's F1): every shared board stores its lease ids, so two spellings of a project that each counted their own
     /// may both hold a live `l-1`. The merge keeps the first one's id, gives the other a new one above every id (one per grant, so a
