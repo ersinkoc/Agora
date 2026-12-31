@@ -104,7 +104,7 @@ leader is not told (t-17882). The step it left undone stands in the card's histo
 work's review is still out: the run goes on in the same pass and does not wait for the reviewer (t-15781). An agent that already works on
 the review keeps that card; its later report takes the person's decision and its later no moves nothing. On a machine's own board a give
 of the review that is not typed yet is taken back; on a shared board a give already carried to its machine stays with its agent. A review
-card of the flow's that nobody holds is closed (archived) once the person decided the work or a newer review of it is there. One given back
+card of the flow's that nobody holds is closed (archived; on a machine's own board, which keeps no archive, it is finished and stands under Done, t-18374; so is a review the person archived there while it waited) once the person decided the work or a newer review of it is there. One given back
 with a reason on returned work stays for the give that sends the work back, which takes the reason along and closes it. That give may be
 in a later run (t-17069): with no `given_back` way the reviewer's no ends the run, the person returns the work and puts it in To do, and
 the flow takes it anew. It counts as the same flow by its **name**, not its version: a flow the owner set up again under its name goes on,

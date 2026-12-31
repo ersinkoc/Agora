@@ -466,6 +466,37 @@ impl Mesh {
         }
     }
 
+    /// t-18374: a machine's own board keeps no archive, so there a review card a flow made and closed is a finished card that no agent
+    /// reported: a flow reads the two alike. Its reason stays on it. For the keeper of such a board, before it checks or writes a change.
+    pub fn finish_closed_reviews(&mut self, project: &str) {
+        let closed: Vec<TaskId> = self
+            .tasks
+            .iter()
+            .filter(|(_, row)| row.project == project && row.reviews.is_some() && row.is_archived())
+            .filter(|(_, row)| {
+                row.fields
+                    .as_ref()
+                    .is_some_and(|f| f.created_by == Self::FLOW_RELEASER)
+            })
+            // One an agent holds is its agent's.
+            .filter(|(_, row)| matches!(row.task.state(), TaskState::Open))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in closed {
+            let Some(row) = self.tasks.get_mut(&id) else {
+                continue;
+            };
+            if row.task.finish_by_person(false).is_err() {
+                continue;
+            }
+            if let Some(fields) = &mut row.fields {
+                fields.archived = false;
+            }
+            self.task_changed(&id);
+            self.emit_task_fields(&id);
+        }
+    }
+
     fn mark_archive(&mut self, project: &str, id: &TaskId, archived: bool) {
         if let Some(row) = self.tasks.get_mut(id) {
             row.fields.get_or_insert_with(TaskFields::default).archived = archived;
@@ -2437,6 +2468,47 @@ mod tests {
                 "replaying a decision is a no-op"
             );
         }
+    }
+
+    /// t-18374: the keeper of a board without an archive finishes the open reviews a flow closed, once, with their reason; one that an agent
+    /// holds and a card a person archived stay as they are.
+    #[test]
+    fn a_closed_review_is_finished_only_when_nobody_holds_it() {
+        let mut mesh = Mesh::new(Limits::default());
+        mesh.enable_review("p");
+        let author = agent(&mut mesh, "a");
+        let reviewer = agent(&mut mesh, "b");
+        let [work, other] = ["work", "other"].map(|title| {
+            mesh.edit_board("p", "owner", new_task(title, &[]), 0)
+                .unwrap()
+        });
+        mesh.task_claim(&author, work.as_str()).unwrap();
+        mesh.task_complete(&author, work.as_str(), "done").unwrap();
+        let [refused, held] =
+            std::array::from_fn(|_| mesh.flow_create_review("p", work.as_str(), 2).unwrap());
+        mesh.task_claim(&reviewer, refused.as_str()).unwrap();
+        mesh.give_back(&reviewer, refused.as_str(), "line 4")
+            .unwrap();
+        mesh.task_claim(&reviewer, held.as_str()).unwrap();
+        for id in [&refused, &held, &other] {
+            mesh.mark_archive("p", id, true);
+        }
+        mesh.finish_closed_reviews("p");
+        let nobody = AgentId::new("");
+        assert_eq!(mesh.tasks[&refused].task.state(), &TaskState::Done(nobody));
+        let fields = mesh.tasks[&refused].fields.as_ref().unwrap();
+        assert_eq!(
+            (fields.archived, fields.release_reason.as_str()),
+            (false, "line 4")
+        );
+        assert_eq!(
+            mesh.tasks[&held].task.state(),
+            &TaskState::Claimed(reviewer)
+        );
+        assert!(mesh.tasks[&held].is_archived() && mesh.tasks[&other].is_archived());
+        mesh.take_events();
+        mesh.finish_closed_reviews("p");
+        assert!(mesh.take_events().is_empty(), "once");
     }
 
     /// t-15781: a review card a flow made is closed once nobody needs it: open when the person decides, let go after that, or let go when a

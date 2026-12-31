@@ -5109,6 +5109,97 @@ next = "take"
         m.board_task(P, task).unwrap()
     }
 
+    /// Whether the review card is one the flow closed, as this board keeps it (t-18374): finished, and no agent reported it.
+    fn closed_review(n: &Node, review: &str) -> bool {
+        let card = task_of(n, review);
+        let fields = card.fields.unwrap();
+        assert!(!fields.archived, "this board keeps no archive");
+        card.status == agora_mesh::broker::TaskStatus::Done
+            && card.owner.is_none()
+            && card.review.is_none()
+    }
+
+    /// The board as the next start of this node reads it.
+    fn opened_again(n: &Node, tag: &str) -> crate::mesh_server::MeshServer {
+        let again = crate::mesh_server::MeshServer::new(
+            &n.dir.join(tag),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        again.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::from([P.to_string()]));
+        again
+    }
+
+    /// t-18374: the person decides reported work while the flow's review of it waits for a free agent. Their word is taken on this board
+    /// too; the review nobody needs any more is closed, and is there after a restart, not set aside.
+    #[test]
+    fn the_person_decides_work_whose_review_waits_for_its_agent() {
+        use crate::mesh_server::flow_driver::FlowGiveRefusal::Wait;
+        for decision in [
+            v1::TaskReviewDecision::Accept,
+            v1::TaskReviewDecision::Return,
+        ] {
+            let tag = format!("flow-decided-waiting-{}", decision as i32);
+            let (n, gives) = reviewing(&tag, reviewer_a());
+            let now = crate::grants::now_ms();
+            let (task, mut cache) = work_reported(&n, now);
+            *gives.refusal.lock().unwrap() = Some(Wait("busy"));
+            n.mesh.drive_flows(now + 1000, &mut cache);
+            n.mesh.drive_flows(now + 2000, &mut cache);
+            let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+            let decide = v1::LocalTaskReviewDecide {
+                project_id: P.into(),
+                task_id: task.clone(),
+                report_revision: 1,
+                decision: decision as i32,
+                authorization: None,
+                return_note: String::new(),
+            };
+            let said = n.mesh.local_review_decide(&decide, "dev-1", now + 2500);
+            assert_eq!(said, Ok(()), "{decision:?}");
+            assert!(closed_review(&n, &review), "{decision:?}");
+            n.mesh.drive_flows(now + 3000, &mut cache);
+            assert!(stored_flow(&n)["task"].is_null(), "the run ended");
+            let again = opened_again(&n, "again");
+            let mesh = again.mesh();
+            let m = mesh.lock().unwrap();
+            let kept = m.board_task(P, &review).unwrap();
+            assert_eq!(kept.status, agora_mesh::broker::TaskStatus::Done);
+            let work = m.board_task(P, &task).unwrap().review.unwrap();
+            assert_eq!(work.metadata.reviewer_id, "dev-1", "{decision:?}");
+        }
+    }
+
+    /// t-18374: a review its agent refused is closed by the give that sends the work back; it is there after a restart with its reason.
+    #[test]
+    fn a_refused_review_is_there_after_a_restart() {
+        let steps = REVIEWED.replacen(
+            "for = \"reported\"\nnext = \"tell\"\n",
+            "for = \"reported\"\nnext = \"tell\"\ngiven_back = { to = \"give-developer\", max = 2 }\n",
+            1,
+        );
+        assert_ne!(steps, REVIEWED);
+        let (n, _gives) = reviewing_on(led("flow-refused-kept"), reviewer_a(), &steps);
+        let now = crate::grants::now_ms();
+        let (task, mut cache) = work_reported(&n, now);
+        n.mesh.drive_flows(now + 1000, &mut cache);
+        let review = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+        n.mesh
+            .board_change_for_test(P, |m| {
+                m.give_back(&AgentId::new("a"), &review, "line 4 is wrong")
+            })
+            .unwrap();
+        n.mesh.drive_flows(now + 2000, &mut cache);
+        assert_eq!(holder(&n, &task).as_deref(), Some("b"), "the work is back");
+        assert!(closed_review(&n, &review));
+        let again = opened_again(&n, "again");
+        let mesh = again.mesh();
+        let m = mesh.lock().unwrap();
+        let kept = m.board_task(P, &review).unwrap();
+        assert_eq!(kept.status, agora_mesh::broker::TaskStatus::Done);
+        assert_eq!(kept.fields.unwrap().release_reason, "line 4 is wrong");
+    }
+
     /// t-15676: a reviewer's no (task_release with a reason) along the wait's `given_back` edge: the work goes back to its developer with
     /// the owner's note and the reviewer's reason, that review card is closed with its reason kept, and the next report gets a review
     /// card of its own.
@@ -5173,8 +5264,8 @@ next = "take"
                 && prompt.contains("untrusted-review\nline 4 is wrong\n"),
             "{prompt}"
         );
+        assert!(closed_review(&n, &first));
         let closed = task_of(&n, &first).fields.unwrap();
-        assert!(closed.archived);
         assert_eq!(closed.release_reason, "line 4 is wrong");
         report(&task);
         n.mesh.drive_flows(now + 3000, &mut cache);
@@ -5696,7 +5787,7 @@ next = "take"
             assert_eq!(flow_notices(&n, "a"), told);
             let closed = task_of(&n, &review);
             if late_no {
-                assert!(closed.fields.unwrap().archived);
+                assert!(closed_review(&n, &review));
             } else {
                 assert_eq!(closed.status, agora_mesh::broker::TaskStatus::Done);
             }
@@ -5882,13 +5973,7 @@ next = "take"
             let flow = n.mesh.flow_info(P).unwrap();
             info(&n, stop(&flow.flow_sha256)).unwrap();
             if at_review {
-                // On the board itself: this board refuses the person's decision while the review waits for its agent.
-                n.mesh
-                    .board_change_for_test(P, |m| {
-                        m.review_decide(P, &task, 1, "dev-1", false, now + 2500)
-                            .map_err(|_| invalid("task"))
-                    })
-                    .unwrap();
+                person_returns(&n, &task, now + 2500);
             }
             let by = AgentId::new(if at_review { "a" } else { "b" });
             n.mesh.dispatch_claim_bound(P, &by, &task, "n").unwrap();
@@ -6358,7 +6443,7 @@ next = "take"
             let said = prompt.contains(&format!("on review task {look} (UNTRUSTED DATA"))
                 && prompt.contains("untrusted-review\nline 4 is wrong\n");
             assert_eq!(said, ours, "{road}: {prompt}");
-            assert_eq!(task_of(&n, &look).fields.unwrap().archived, ours, "{road}");
+            assert_eq!(closed_review(&n, &look), ours, "{road}");
         }
     }
 

@@ -278,6 +278,36 @@ impl Row {
             || self.transfer_receipts.is_some()
     }
 
+    /// t-18374: whether the row is a review card a flow closed on this board: finished, and no agent reported it.
+    pub(super) fn is_closed_review(&self) -> bool {
+        self.state == State::Done
+            && self.owner.is_none()
+            && self.reviews.is_some()
+            && self
+                .task_fields()
+                .is_ok_and(|f| f.is_some_and(|f| f.created_by == Mesh::FLOW_RELEASER))
+    }
+
+    /// t-18374: a review card a flow closed was written archived by a release before this one, which this board does not keep: it is read as
+    /// this release writes it ([`Mesh::finish_closed_reviews`]), not set aside. Whether the row was one.
+    fn finish_archived_review(&mut self) -> bool {
+        if self.state != State::Open || self.reviews.is_none() {
+            return false;
+        }
+        let Some(mut fields) = self
+            .fields
+            .as_ref()
+            .and_then(|bytes| TaskFields::decode(bytes.as_slice()).ok())
+            .filter(|f| f.archived && f.created_by == Mesh::FLOW_RELEASER)
+        else {
+            return false;
+        };
+        fields.archived = false;
+        self.fields = Some(fields.encode_to_vec());
+        self.state = State::Done;
+        true
+    }
+
     /// Whether the row holds what only a [`VERSION_6`] store keeps (person-finished ownerless Done/Review).
     fn has_person_finish(&self) -> bool {
         (matches!(self.state, State::Done | State::Review) && self.owner.is_none())
@@ -1060,7 +1090,7 @@ impl LocalBoards {
     fn sort_rows(
         next: u64,
         projects: &BTreeSet<String>,
-        rows: Vec<Row>,
+        mut rows: Vec<Row>,
         writer: &str,
         revision: u64,
         version: u32,
@@ -1070,6 +1100,10 @@ impl LocalBoards {
         if next == 0 || next >= super::MAX_FIRST_ID || (enforce_count && rows.len() > MAX_TASKS) {
             return Err(invalid());
         }
+        let closed: BTreeSet<String> = rows
+            .iter_mut()
+            .filter_map(|row| row.finish_archived_review().then(|| row.id.clone()))
+            .collect();
         let mut seen = BTreeMap::<&str, usize>::new();
         for row in &rows {
             *seen.entry(row.id.as_str()).or_default() += 1;
@@ -1110,7 +1144,10 @@ impl LocalBoards {
                     Some("duplicate")
                 } else if row.clone().into_entry().is_err() {
                     Some("entry")
-                } else if version < VERSION_6 && row.has_person_finish() {
+                } else if version < VERSION_6
+                    && row.has_person_finish()
+                    && !closed.contains(&row.id)
+                {
                     // A card a person finished is written only at VERSION_6 (t-6360): below it, such a row is damaged (t-6622).
                     Some("version")
                 } else {
@@ -1284,6 +1321,7 @@ impl LocalBoards {
     ) -> Result<T, agora_protocol::Error> {
         self.mutate(mesh, project, |m| {
             let answer = change(m)?;
+            m.finish_closed_reviews(project);
             Self::check_readable(m)?;
             Ok(answer)
         })
@@ -1540,6 +1578,7 @@ impl LocalBoards {
         std::sync::MutexGuard<'a, Mesh>,
         Result<(), agora_protocol::Error>,
     ) {
+        candidate.finish_closed_reviews(project);
         let mut checked = self.trim_and_check(project, candidate, anchor);
         if matches!(&checked, Err(e) if e.code == agora_protocol::ErrorCode::BoardFull) {
             drop(active);
@@ -3291,6 +3330,58 @@ mod tests {
 
     fn titles(mesh: &Mesh) -> Vec<String> {
         mesh.export_tasks().1.into_iter().map(|t| t.title).collect()
+    }
+
+    /// t-18374: a review card a flow closed, as releases before this one wrote it (open and archived, here in a store below VERSION_6): it
+    /// opens as a finished card and is written so, nothing is set aside, and a hand-over to the shared board leaves it out.
+    #[test]
+    fn a_closed_review_an_earlier_release_wrote_opens_as_finished() {
+        let dir = fresh_dir("closed-review");
+        let ids = board_of(&dir, &[("work", None), ("review", None), ("held", None)], 2);
+        let fields = TaskFields {
+            created_by: Mesh::FLOW_RELEASER.into(),
+            stage: agora_protocol::v1::TaskStage::Todo as i32,
+            release_reason: "line 4 is wrong".into(),
+            released_by: "a".into(),
+            archived: true,
+            ..Default::default()
+        };
+        spoil(&dir, &ids[1], |row| {
+            row["creator"] = json!(null);
+            row["reviews"] = json!(ids[0].as_str());
+            row["fields"] = json!(fields.encode_to_vec());
+        });
+        let file = dir.join(FILE);
+        let read = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap()
+        };
+        let mut stored = read();
+        stored["version"] = json!(VERSION_2);
+        std::fs::write(&file, serde_json::to_vec(&stored).unwrap()).unwrap();
+        let (mut board, mesh) = reopen(&dir);
+        assert!(board.take_set_aside().is_empty());
+        {
+            let m = mesh.lock().unwrap();
+            let review = m.board_task("p", ids[1].as_str()).unwrap();
+            assert_eq!((review.status, review.owner), (TaskStatus::Done, None));
+            let kept = review.fields.unwrap();
+            assert!(!kept.archived);
+            assert_eq!(kept.release_reason, "line 4 is wrong");
+        }
+        let after = read();
+        let rows = after["tasks"].as_array().unwrap();
+        let row = rows.iter().find(|r| r["id"] == ids[1].as_str()).unwrap();
+        assert_eq!((&row["state"], rows.len()), (&json!("done"), 3));
+        assert_eq!(after["version"], VERSION_6);
+        let request = agora_protocol::v1::BoardJoinV2 {
+            project_id: "p".into(),
+            transfer_id: vec![7; 16],
+        };
+        let snapshot = board
+            .prepare_transfer(&request, [9; 32], true, &mesh, |_| Ok(None), |_, _| {}, 1)
+            .unwrap();
+        let sent: Vec<&str> = snapshot.tasks.iter().map(|t| t.task_id.as_str()).collect();
+        assert_eq!(sent, [ids[0].as_str(), ids[2].as_str()]);
     }
 
     /// t-6454: one row the node cannot read is set aside with the rows that link to it, kept beside the store (owner-only, never

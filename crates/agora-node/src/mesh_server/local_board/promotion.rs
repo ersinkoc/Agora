@@ -206,7 +206,8 @@ impl LocalBoards {
         self.account_for_transfers()
     }
 
-    /// The cards of `project` a join carries (t-10607): all of them when they fit `MAX_HANDOVER_TASKS`; else every card not done, the done
+    /// The cards of `project` a join carries (t-10607), without the reviews a flow closed (t-18374: no agent reported them, which the shared
+    /// board does not take, and nothing goes on from them): all of them when they fit `MAX_HANDOVER_TASKS`; else every card not done, the done
     /// cards a card not done depends on, is a child of or reviews, the flow run's and the receipt cards (as retention keeps them), and
     /// the newest of the other done ones up to the cap, the older done ones left out as retention would remove them (a kept done card's
     /// link to one of them is dropped by [`without_gone_links`]). More cards than the cap even without the other done ones: refused,
@@ -215,7 +216,7 @@ impl LocalBoards {
         let rows: Vec<&Row> = self
             .committed_rows
             .values()
-            .filter(|row| row.project == *project)
+            .filter(|row| row.project == *project && !row.is_closed_review())
             .collect();
         if rows.len() <= MAX_HANDOVER_TASKS {
             return Ok(rows);
