@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { localeModule, runtimeLocale } from './localeBuild';
 import { pruneCodecs } from './pruneEncode';
@@ -62,19 +62,30 @@ const threeWithoutJson = {
   },
 };
 
-// The saved light or dark before the first paint (src/themes/themeFirst.js, t-12496): a classic script before the styles, from this
-// origin, as the page policy allows no inline one. In the build its name carries its content's hash, so the hub lets it be kept for good
-// like every other file in assets/ and only the first visit waits for it.
-const themeFirst = () => {
-  const source = readFileSync(new URL('./src/themes/themeFirst.js', import.meta.url), 'utf8');
-  const fileName = `assets/themeFirst-${createHash('sha256').update(source).digest('base64url').replace(/[-_]/g, '').slice(0, 8)}.js`;
+// A small classic script of its own beside the window's: from this origin, as the page policy allows no inline one. In the build its name
+// carries its content's hash, so the hub lets it be kept for good like every other file in assets/ and only the first visit waits for it.
+const pageScript = (name: string, file: string, injectTo: 'head-prepend' | 'body', words: Record<string, string> = {}) => {
+  const source = readFileSync(new URL(file, import.meta.url), 'utf8');
+  const fileName = `assets/${name}-${createHash('sha256').update(source).digest('base64url').replace(/[-_]/g, '').slice(0, 8)}.js`;
   let built = false;
   return {
-    name: 'theme-first',
+    name: `page-script-${name}`,
     configResolved(config: { command: string }) { built = config.command === 'build'; },
     generateBundle(this: { emitFile: (file: { type: 'asset'; fileName: string; source: string }) => string }) { this.emitFile({ type: 'asset', fileName, source }); },
-    transformIndexHtml: () => [{ tag: 'script', attrs: { src: built ? `/${fileName}` : '/src/themes/themeFirst.js' }, injectTo: 'head-prepend' as const }],
+    transformIndexHtml: () => [{ tag: 'script', attrs: { src: built ? `/${fileName}` : file.slice(1), ...words }, injectTo }],
   };
+};
+// The saved light or dark before the first paint (t-12496), so before the styles.
+const themeFirst = () => pageScript('themeFirst', './src/themes/themeFirst.js', 'head-prepend');
+// A page whose window script the browser dropped starts again once (src/entryCheck.js): the last of the document, after all it looks at.
+// No language is loaded there, so its tag carries the one word its button is read out by, in each language, from locales/.
+const entryCheck = () => {
+  const locales = new URL('../../locales/', import.meta.url);
+  const words = readdirSync(locales).flatMap((lang) => {
+    const word = /^app-updated-reload = (.+)$/m.exec(readFileSync(new URL(`${lang}/web.ftl`, locales), 'utf8'))?.[1];
+    return word ? [[`data-${lang}`, word]] : [];
+  });
+  return pageScript('entryCheck', './src/entryCheck.js', 'body', Object.fromEntries(words));
 };
 
 // The window in two chunks (t-15604). A place loaded on its own shares modules with the window, and the bundler by itself puts every such
@@ -107,7 +118,7 @@ const windowInTwo = {
 
 export default defineConfig({
   build: { rolldownOptions: { output: { codeSplitting: { groups: windowChunks } } } },
-  plugins: [longWithoutWasm, highlightWordsOnce, shadersWithoutIndents, threeWithoutJson, themeFirst(), windowInTwo, react(), tailwindcss(), {
+  plugins: [longWithoutWasm, highlightWordsOnce, shadersWithoutIndents, threeWithoutJson, themeFirst(), entryCheck(), windowInTwo, react(), tailwindcss(), {
     name: 'prune-unused-codecs',
     apply: 'build',
     enforce: 'pre',
