@@ -89,8 +89,10 @@ the copy with your recent messages before sending again. A text match alone does
 
 If a machine disconnects before answering a command, the action may already have happened. Check its state before repeating the command. If the machine was offline before you sent it, nothing was done.
 
-If a chat message fails after you leave its conversation, the warning waits there when you return.
-**Send again** puts the earlier words before your current draft. It does not send them: read the combined text, then choose **Send**.
+If a message fails or has uncertain delivery after you leave a conversation, the warning appears when you return in the same window.
+**Send again**, when offered, puts the earlier words before your current draft. Read the warning and combined text before choosing **Send**; it does not send automatically.
+If the warning directs you to the input box and last messages in the agent's terminal, check them before sending again: the words may still be in that box.
+There is no **Send again** for that warning or after the agent's session has ended.
 
 ## Message everyone
 

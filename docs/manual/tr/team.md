@@ -95,8 +95,10 @@ göstermez. **Bu kopyayı kaldır** yalnızca yerel kopyayı siler.
 
 Makinenin bağlantısı bir komuta yanıt vermeden kesilirse işlem yapılmış olabilir. Komutu tekrarlamadan önce makinenin durumunu kontrol edin. Siz komutu göndermeden önce makine çevrimdışıysa hiçbir işlem yapılmamıştır.
 
-Sohbet mesajını gönderdikten sonra konuşmadan ayrılırsanız ve gönderim başarısız olursa döndüğünüzde uyarı görünür.
-**Yeniden gönder** önceki metni geçerli taslağınızın başına koyar. Kendiliğinden göndermez; birleşen metni okuyup **Gönder** düğmesini seçin.
+Konuşmadan ayrıldıktan sonra mesajın gönderimi başarısız olur veya belirsiz kalırsa aynı pencerede döndüğünüzde uyarı görünür.
+**Yeniden gönder** sunulduğunda önceki metni geçerli taslağınızın başına koyar. Uyarıyı ve birleşen metni okuyup **Gönder** düğmesini seçin; kendiliğinden gönderilmez.
+Uyarı ajanın terminalindeki giriş kutusuna ve son mesajlara bakmanızı istiyorsa yeniden göndermeden önce bunları kontrol edin; metin hâlâ o kutuda olabilir.
+Bu uyarıda veya ajanın oturumu sona erdiyse **Yeniden gönder** sunulmaz.
 
 ## Herkese mesaj gönderme
 
