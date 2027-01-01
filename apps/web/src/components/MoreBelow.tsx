@@ -9,10 +9,13 @@ export function MoreBelow() {
   const [more, setMore] = useState(false);
   useEffect(() => {
     if (!end.current || typeof IntersectionObserver !== 'function') return;
+    let wasBelow = false;
     const watch = new IntersectionObserver((entries) => {
-      const seen = entries.some((e) => e.isIntersecting);
+      const seen = entries[entries.length - 1]!.isIntersecting; // the newest word on it
       setMore(!seen);
-      if (seen) watch.disconnect(); // once is enough: it was read to its end
+      // Read to its end: once is enough. A text that has fitted so far may still outgrow its room (a late font, a lower window).
+      if (seen && wasBelow) watch.disconnect();
+      wasBelow ||= !seen;
     });
     watch.observe(end.current);
     return () => watch.disconnect();

@@ -426,7 +426,7 @@ function AttentionCard({ item, more, stale, onResolve, onReview, onLater }: {
                 <pre className="attention-ask m-0 whitespace-pre-wrap break-words font-mono text-sm text-ink">{visible(askLine(x.action, x.detail))}</pre>
               </>}
               {item.kind === 'pair' && <p className="m-0 text-sm text-ink">{t('attention-pair')}</p>}
-              <MoreBelow />
+              <MoreBelow key={x?.detail} />
             </div>
             <RequestWaiting count={more} />
             {kind === 'answer' && sentHere && <p role="status" className="attention-sent m-0 text-sm text-muted">{t('attention-sent')}</p>}
