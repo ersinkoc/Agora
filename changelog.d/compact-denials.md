@@ -1,0 +1,1 @@
+- When a long request does not fit, the terminal now keeps the beginning of the question above the Deny key if there is room.

@@ -483,16 +483,41 @@ pub(super) fn request_in_view(
         || shown == Some(a.approval_id.as_str())
 }
 
-/// A request to start an agent, in a box that only denies it: allowing one goes through its reader. One too long for the window leaves
-/// only the key, as for every other request.
-fn confirm_start_deny(
+/// Both full boxes end in a blank line and the answers. Keep the beginning of the question
+/// when denying a long request, never the full box's Allow keys. Bound the work on long lines.
+pub(super) fn compact_deny_lines(say: &Say, full: &[String], area: Area) -> Vec<String> {
+    let deny = request_confirm_lines(say, Answer::Deny);
+    let body = &full[..full.len().saturating_sub(2)];
+    for count in (2..=body.len().min(4)).rev() {
+        let mut lines: Vec<_> = body[..count]
+            .iter()
+            .map(|line| agora_tui::board::one_line(line, 120))
+            .collect();
+        if count < body.len() {
+            lines.push(say.text(
+                key!("tui-app-card-more"),
+                &[(
+                    "count",
+                    Arg::Num(i64::try_from(body.len() - count).unwrap_or(i64::MAX)),
+                )],
+            ));
+        }
+        lines.push(String::new());
+        lines.extend_from_slice(&deny);
+        if always_box_shown(&lines, area) {
+            return lines;
+        }
+    }
+    deny
+}
+
+pub(super) fn start_deny_lines(
     say: &Say,
     s: &Snapshot,
     a: &agora_protocol::v1::ApprovalSnapshot,
-    ask: &mut dyn Asker,
-) -> bool {
+    window: Area,
+) -> Vec<String> {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
-    let window = window_area();
     let width = usize::from(window.width).saturating_sub(8);
     let mut lines = match agora_tui::split::start_card_lines_for(a, width, &text, true) {
         Some(card) => {
@@ -504,9 +529,21 @@ fn confirm_start_deny(
     };
     lines.push(String::new());
     lines.extend(request_confirm_lines(say, Answer::Deny));
-    if !always_box_shown(&lines, window) {
-        lines = request_confirm_lines(say, Answer::Deny);
+    if always_box_shown(&lines, window) {
+        lines
+    } else {
+        compact_deny_lines(say, &lines, window)
     }
+}
+
+/// Allowing a start still goes through its reader. This box can only deny.
+fn confirm_start_deny(
+    say: &Say,
+    s: &Snapshot,
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    ask: &mut dyn Asker,
+) -> bool {
+    let lines = start_deny_lines(say, s, a, window_area());
     let key = request_key(say, ask, &lines, Duration::from_secs(120));
     request_confirm_answer(key, Answer::Deny).is_some()
 }
@@ -665,11 +702,14 @@ pub(super) fn answer_command(
             // One deliberate key or click, never a paste, a key typed before the box was shown, or one that came with a resize
             // before the box was drawn again (`Over::read`); the box's size is the one it was last drawn at.
             let response = over_console(say, c, session, None, rx, |_, ask| {
-                let compact = !always_box_shown(&full, window_area());
+                let area = window_area();
+                let compact = !always_box_shown(&full, area);
                 if compact && reply != Answer::Deny && !review_request(say, &s, &a, ask) {
                     return Err(None);
                 }
-                let lines = if compact {
+                let lines = if compact && reply == Answer::Deny {
+                    compact_deny_lines(say, &full, area)
+                } else if compact {
                     request_confirm_lines(say, reply)
                 } else {
                     full

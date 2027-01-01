@@ -2618,6 +2618,58 @@ mod tab_answer_tests {
         assert!(!chat_shows_request(&say, &long, (40, 200), false, 0));
     }
 
+    #[test]
+    fn t18983_long_denials_keep_the_question_at_eighty_columns() {
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: 80,
+            height: 24,
+        };
+        let s = two();
+        let mut start = ask(2);
+        start.action = "agent.start".into();
+        start.detail = serde_json::json!({
+            "node":"mac", "agent":"agent-2", "agent_kind":"assistant", "kind":"codex",
+            "folder":"/w", "inside":true, "worktree":false, "depth":1,
+            "prompt":"Long task.\n".repeat(40)
+        })
+        .to_string();
+        let mut other = ask(2);
+        other.detail = "long detail ".repeat(600);
+        for catalog in [Catalog::english(), Catalog::turkish()] {
+            let say = Say(catalog);
+            let full = request_box_lines(&say, &s, &other);
+            assert!(!always_box_shown(&full, area));
+            for (lines, action) in [
+                (start_deny_lines(&say, &s, &start, area), "codex"),
+                (compact_deny_lines(&say, &full, area), "run_command"),
+            ] {
+                let (_, wrapped) = agora_tui::app::dialog_layout(area, &lines);
+                let shown = wrapped.join(" ");
+                assert!(always_box_shown(&lines, area));
+                assert!(
+                    shown.contains("agent-2") && shown.contains(action),
+                    "{shown}"
+                );
+                assert!(shown.contains('…'), "{shown}");
+                assert_eq!(
+                    lines.last(),
+                    request_confirm_lines(&say, Answer::Deny).last()
+                );
+                assert_eq!(request_confirm_answer(Some(b'y'), Answer::Deny), None);
+                assert_eq!(
+                    request_confirm_answer(Some(b'n'), Answer::Deny),
+                    Some(Answer::Deny)
+                );
+            }
+            assert_eq!(
+                compact_deny_lines(&say, &full, Area { height: 4, ..area }),
+                request_confirm_lines(&say, Answer::Deny)
+            );
+        }
+    }
+
     /// Codex's re-review: in a window too small for the whole request box, its `A` signs nothing.
     #[test]
     fn an_always_answer_is_never_taken_from_a_cut_box() {
