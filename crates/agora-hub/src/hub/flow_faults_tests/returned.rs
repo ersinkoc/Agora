@@ -53,16 +53,40 @@ fn report(s: &Stand, node: &str, agent: &str, task: &str) {
 
 /// A give's claim takes the release reason off the card. Only the next prompt that gets through should consume it.
 fn lost_reason(tag: &str, why: v::DispatchFailureReason) {
+    reason_retry(tag, why, false);
+}
+
+fn reason_retry(tag: &str, why: v::DispatchFailureReason, first_give: bool) {
     let rest =
         format!("{HOLD}take\"\ngiven_back = {{ to = \"give\", max = 2, note = \"Try again\" }}\n");
     let mut s = Stand::new(tag, &rest, D2, false);
     let task = s.add("First", v::TaskStage::Todo);
-    s.enable().unwrap();
-    s.drive(0);
-    assert_eq!(s.claimed(), task);
-    s.drive(1_000);
     let no = format!(r#"{{"task_id":"{task}","reason":"Missing input"}}"#);
-    assert!(done(&s.call("n2", "d2", "task_release", &no)));
+    if first_give {
+        // The reason predates this run: its very first give takes a card from Blocked.
+        s.flow = String::from_utf8(s.flow)
+            .unwrap()
+            .replacen(
+                "kind = \"take\"\n",
+                "kind = \"take\"\ncolumn = \"blocked\"\n",
+                1,
+            )
+            .into_bytes();
+        claim(&s, "n1", "d1", &task, &[]);
+        assert!(done(&s.call("n1", "d1", "task_release", &no)));
+        assert_eq!(s.status(&task), TaskStatus::Open);
+        let fields = s.hub.boards.board_task("p", &task).unwrap().fields.unwrap();
+        assert_eq!(fields.stage, v::TaskStage::Todo as i32);
+        assert_eq!(fields.release_reason, "Missing input");
+        s.enable().unwrap();
+        assert!(s.run().task.is_none(), "the new flow has taken no card");
+    } else {
+        s.enable().unwrap();
+        s.drive(0);
+        assert_eq!(s.claimed(), task);
+        s.drive(1_000);
+        assert!(done(&s.call("n2", "d2", "task_release", &no)));
+    }
     let next = |s: &mut Stand| {
         for _ in 0..60 {
             s.now += 1_000;
@@ -102,7 +126,11 @@ fn lost_reason(tag: &str, why: v::DispatchFailureReason) {
     s.now += 20_000;
     let (give, before, retry) = next(&mut s);
     assert_eq!(give.task_id, task);
-    assert_eq!(retry["flow_note"], "Try again", "{retry}");
+    if first_give {
+        assert_eq!(retry["flow_note"], serde_json::Value::Null, "{retry}");
+    } else {
+        assert_eq!(retry["flow_note"], "Try again", "{retry}");
+    }
     assert_eq!(retry["flow_given_back"], "Missing input", "{retry}");
     assert_eq!(why_given_back(&s, &task), "");
     s.hub
@@ -156,6 +184,34 @@ fn release_reason_after_expiry() {
 #[test]
 fn release_reason_after_restart_before_delivery() {
     lost_reason("reason-restart", v::DispatchFailureReason::NotDelivered);
+}
+
+/// t-18804: the first give in a new run must keep the pre-existing reason if its prompt is refused.
+#[test]
+fn first_give_keeps_the_reason_after_refusal() {
+    reason_retry(
+        "first-reason-refused",
+        v::DispatchFailureReason::Refused,
+        true,
+    );
+}
+
+#[test]
+fn first_give_keeps_the_reason_after_expiry() {
+    reason_retry(
+        "first-reason-expired",
+        v::DispatchFailureReason::Expired,
+        true,
+    );
+}
+
+#[test]
+fn first_give_keeps_the_reason_after_restart_before_delivery() {
+    reason_retry(
+        "first-reason-restart",
+        v::DispatchFailureReason::NotDelivered,
+        true,
+    );
 }
 
 /// The flow's next give carries the words to the machine that gives it, also over a restart of the hub and when a prompt was lost: under their

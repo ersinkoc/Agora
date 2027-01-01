@@ -887,7 +887,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The hub read the request and wrote the response at 9,992 ms. WebKit saw the response at 9,995 ms. During the wait all 24 parallel
   curl probes of the same local hub returned HTTP 200 in at most 4.2 ms. The delay preceded the matching accept. The measurements
   do not distinguish WebKit, macOS and the loopback connection.
-- **A refusal of a run's first give can lose the release reason** (t-18271). When the run returns to holding no card, it drops the card's receipt and the reason with it.
 - **Check the reachable walk under high disk load** (t-14579, blackview, 2026-12-24). Since e01f2d368 the walk waits for
   the cleanup dialog before checking the folders, polls the restart peer's agent list after start and restart, counts
   tool lists and checks that the first job finished. The [readiness checks](../reviews/2026-12-24-reachable-readiness.md)
