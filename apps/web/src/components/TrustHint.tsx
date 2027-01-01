@@ -31,7 +31,7 @@ export function TrustCommand({ command }: { command: string }) {
 
 // ADR-0061: another device of this person that the machine trusts can approve this one; asking puts a card on that device.
 export function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
-  const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed' | 'uncertain'>('idle');
   const askGen = useRef(0);
   const busyRef = useRef(false);
   useEffect(() => { askGen.current++; busyRef.current = false; setState('idle'); }, [ask]);
@@ -45,11 +45,11 @@ export function AskApproval({ ask }: { ask: () => Promise<boolean> }) {
         setState('busy');
         void ask().then(
           (ok) => { if (askGen.current === gen) setState(ok ? 'asked' : 'failed'); },
-          () => { if (askGen.current === gen) setState('failed'); },
+          () => { if (askGen.current === gen) setState('uncertain'); },
         ).finally(() => { if (askGen.current === gen) busyRef.current = false; });
       }}>{t('trust-ask')}</Button>
     {state === 'asked' && <span role="status" className="text-body text-muted">{t('trust-asked')}</span>}
-    {state === 'failed' && <span role="alert" className="text-body text-danger">{t('device-ask-failed')}</span>}
+    {(state === 'failed' || state === 'uncertain') && <span role="alert" className="text-body text-danger">{t(state === 'failed' ? 'device-ask-failed' : 'device-ask-uncertain')}</span>}
   </div>;
 }
 

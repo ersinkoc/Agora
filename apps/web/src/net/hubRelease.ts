@@ -4,6 +4,7 @@
 // its `Welcome`). Pure but for the one access the window registers (`useRegisterHubRelease`) and the view it keeps.
 
 import { useEffect, useSyncExternalStore } from 'react';
+import { mayBeDone } from './errorText';
 import type { CommandBody } from './live';
 import { channelOf, compareVersions, versionShape } from './nodeUpdate';
 import { isMachinesHash, settingsSectionOf } from './paletteExtras';
@@ -50,6 +51,8 @@ export function viewOf(list: agora.v1.IReleaseListResult): HubReleaseView {
 
 /** The locale key for a refused keep (`CommandError`'s code and parameters). */
 export function keepFailureKey(error: unknown): string {
+  // t-18853: nobody answered: it may be kept, or the download may still run.
+  if (mayBeDone(error)) return 'release-uncertain';
   const e = error as { code?: string; params?: Record<string, string> } | undefined;
   switch (e?.code) {
     case 'node.policy_denied': return e.params?.rule === 'release_check_off' ? 'release-failed-off' : 'release-failed';

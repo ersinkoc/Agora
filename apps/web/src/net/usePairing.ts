@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PairAnswer } from '../components/PairRequest';
 import type { Device } from './approval';
 import { signEndorsement } from './devices';
+import { mayBeDone } from './errorText';
 import type { PairingUi } from '../components/Pairing';
 import type { Live, LinkState } from './live';
 import { applyPairNote, emptyPairState, shownCards, shownRecent, type PairCard, type PairNote, type PairOwner, type PairWindow } from './pairing';
@@ -68,6 +69,7 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
       // The hub keeps the request open and says the name already belongs to a machine: the card then asks about Replace.
       const c = e as { code?: string; params?: Record<string, string> };
       if (c.code === 'pair.state' && c.params?.state === 'name_in_use') { dispatch({ type: 'name-taken', id: card.id }); return 'taken'; }
+      if (mayBeDone(e)) return 'unanswered';
       return trusting ? 'trust-failed' : 'failed';
     }
   }, [api, dispatch]);
@@ -79,7 +81,7 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
       if (apiRef.current !== current) return false;
       dispatch({ type: 'window', window: windowOf(ok.pairStatus) });
       return true;
-    } catch { return false; }
+    } catch (e) { if (mayBeDone(e)) throw e; return false; }
   }, [api, dispatch]);
   const onClose = useCallback(async (): Promise<boolean> => {
     if (!api) return false;
@@ -89,7 +91,7 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
       if (apiRef.current !== current) return false;
       dispatch({ type: 'window', window: { open: false, closesAtMs: 0, pending: 0 } });
       return true;
-    } catch { return false; }
+    } catch (e) { if (mayBeDone(e)) throw e; return false; }
   }, [api, dispatch]);
 
   const ui = useMemo<PairingUi | undefined>(() => (state.owner === 'yes' ? {

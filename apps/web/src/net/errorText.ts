@@ -183,6 +183,12 @@ export const mayBeDone = (e: unknown): boolean => mayHaveHappened(e) || answerLo
 export const maybeWords = (e: unknown, look: string): string | undefined =>
   (mayBeDone(e) ? refusalSentence(e, { general: look, notDone: look, uncertain: look }) : undefined);
 
+/** t-18853: for an action that answers yes or no: `true` once done, `false` when it is certain that it was not, and the failure itself
+ *  (thrown) when nobody knows, so the place can say so. */
+export async function doneOrThrow(action: () => Promise<unknown>): Promise<boolean> {
+  try { await action(); return true; } catch (e) { if (mayBeDone(e)) throw e; return false; }
+}
+
 /** t-14077: a machine's `node.offline` whose command never left the hub (`relayed` `false`). Without the parameter (an older hub) nobody
  *  knows. */
 function neverSent(refusal: unknown): boolean {

@@ -140,7 +140,7 @@ describe('a diff that names every changed file', () => {
     const { host, done } = await shown(() => Promise.resolve(diffSource(only)));
     const readIt = [...host.querySelectorAll('button')].find((x) => x.textContent === 'Read only this file') as HTMLButtonElement;
     await act(async () => { readIt.click(); await Promise.resolve(); await Promise.resolve(); });
-    expect(host.querySelector('[role=alert]')?.textContent).toBe('This file could not be read on its own: it is too large, or its machine cannot open it.');
+    expect(host.querySelector('[role=alert]')?.textContent).toBe('This file could not be read on its own. It may be too large, or its machine could not answer.');
     done();
   });
 

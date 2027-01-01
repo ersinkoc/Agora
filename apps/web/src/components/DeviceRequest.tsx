@@ -19,12 +19,13 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
   inline?: boolean;
   // The machines that trust this device: the only ones where its approval counts. Names to show, ids to sign.
   machines: readonly { id: string; name: string }[];
-  // `nodes` empty: every machine of the person (also ones that come to trust this device later).
+  // `nodes` empty: every machine of the person (also ones that come to trust this device later). Rejects when nobody knows whether it was
+  // saved (errorText.ts `doneOrThrow`).
   onApprove: (nodes: string[]) => Promise<boolean>;
   onLater: () => void;
 }) {
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(machines.map((m) => m.id)));
-  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [state, setState] = useState<'idle' | 'busy' | 'failed' | 'uncertain'>('idle');
   const reqGen = useRef(0);
   useEffect(() => {
     reqGen.current++;
@@ -56,7 +57,7 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
       if (reqGen.current !== gen) return;
       setState(ok ? 'idle' : 'failed');
     } catch {
-      if (reqGen.current === gen) setState('failed');
+      if (reqGen.current === gen) setState('uncertain');
     } finally {
       if (reqGen.current === gen) busyRef.current = false;
     }
@@ -85,7 +86,7 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
         ))}
         <span className="text-xs text-muted">{all ? t('device-request-all') : t('device-request-some')}</span>
       </fieldset>
-      {state === 'failed' && <p role="alert" className="m-0 text-danger">{t('device-request-failed')}</p>}
+      {(state === 'failed' || state === 'uncertain') && <p role="alert" className="m-0 text-danger">{t(state === 'failed' ? 'device-request-failed' : 'device-request-uncertain')}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className="button" disabled={state === 'busy'} onClick={onLater}>{t('device-request-later')}</button>
         <AnswerButton bare className="button button--primary" disabled={state === 'busy' || chosen.size === 0} onClick={() => void approve()}>{t('device-request-approve')}</AnswerButton>

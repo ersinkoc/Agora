@@ -62,13 +62,13 @@ export const isolated = (s: string): string => `\u2068${peerText(s)}\u2069`;
 export const MIN_THINK_MS = 500;
 
 /** What the owner has done on one request's card. Approving takes two presses (`approve`, then `send` once `armed`), so a reflex click lets nobody in. */
-export interface PairCardState { step: 'idle' | 'confirm' | 'busy' | 'sent'; failed: boolean; /** the hub refused to trust the device (the sign-in itself can still be allowed) */ trustFailed: boolean; replace: boolean; /** the question has been up long enough to answer */ armed: boolean }
+export interface PairCardState { step: 'idle' | 'confirm' | 'busy' | 'sent'; failed: boolean; /** the hub refused to trust the device (the sign-in itself can still be allowed) */ trustFailed: boolean; /** nobody knows whether the answer arrived (t-18853) */ unsure?: boolean | undefined; replace: boolean; /** the question has been up long enough to answer */ armed: boolean }
 export type PairCardAction =
   | { type: 'approve' } // the first press of Approve: asks "do the numbers match?"
   | { type: 'armed' } // MIN_THINK_MS after the question appeared
   | { type: 'back' }
   | { type: 'send'; approve: boolean } // an answer goes out: a yes only from the question, once armed; a deny from the card
-  | { type: 'answered'; answer: 'ok' | 'taken' | 'failed' | 'trust-failed' }
+  | { type: 'answered'; answer: 'ok' | 'taken' | 'failed' | 'trust-failed' | 'unanswered' }
   | { type: 'replace'; on: boolean };
 export const initialPairCard: PairCardState = { step: 'idle', failed: false, trustFailed: false, replace: false, armed: false };
 
@@ -79,13 +79,13 @@ export const initialPairCard: PairCardState = { step: 'idle', failed: false, tru
  */
 export function pairCardReducer(s: PairCardState, a: PairCardAction): PairCardState {
   switch (a.type) {
-    case 'approve': return s.step === 'idle' ? { ...s, step: 'confirm', failed: false, trustFailed: false, armed: false } : s;
+    case 'approve': return s.step === 'idle' ? { ...s, step: 'confirm', failed: false, trustFailed: false, unsure: undefined, armed: false } : s;
     case 'armed': return s.step === 'confirm' ? { ...s, armed: true } : s;
     case 'back': return s.step === 'confirm' ? { ...s, step: 'idle', armed: false } : s;
     case 'send':
-      if (a.approve) return s.step === 'confirm' && s.armed ? { ...s, step: 'busy', failed: false, trustFailed: false } : s;
-      return s.step === 'idle' ? { ...s, step: 'busy', failed: false, trustFailed: false } : s;
-    case 'answered': return s.step !== 'busy' ? s : { ...s, step: a.answer === 'ok' ? 'sent' : 'idle', failed: a.answer === 'failed' || a.answer === 'trust-failed', trustFailed: a.answer === 'trust-failed', armed: false };
+      if (a.approve) return s.step === 'confirm' && s.armed ? { ...s, step: 'busy', failed: false, trustFailed: false, unsure: undefined } : s;
+      return s.step === 'idle' ? { ...s, step: 'busy', failed: false, trustFailed: false, unsure: undefined } : s;
+    case 'answered': return s.step !== 'busy' ? s : { ...s, step: a.answer === 'ok' ? 'sent' : 'idle', failed: a.answer === 'failed' || a.answer === 'trust-failed', trustFailed: a.answer === 'trust-failed', unsure: a.answer === 'unanswered' || undefined, armed: false };
     case 'replace': return s.step === 'busy' || s.step === 'sent' ? s : { ...s, replace: a.on, step: 'idle', armed: false };
   }
 }

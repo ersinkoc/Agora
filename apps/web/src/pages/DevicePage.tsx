@@ -89,7 +89,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
 }) {
   const [passkeyNotice, setPasskeyNotice] = useState<string | undefined>();
   const [password, setPassword] = useState('');
-  const [ask, setAsk] = useState<'asked' | 'failed' | undefined>();
+  const [ask, setAsk] = useState<'asked' | 'failed' | 'uncertain' | undefined>();
   const [again, setAgain] = useState<'busy' | 'failed' | undefined>();
   const againRunning = useRef(false);
   const againGen = useRef(0);
@@ -227,7 +227,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                       setAskBusy(true);
                       void onAsk().then(
                         (ok) => { if (askGen.current === gen) setAsk(ok ? 'asked' : 'failed'); },
-                        () => { if (askGen.current === gen) setAsk('failed'); },
+                        () => { if (askGen.current === gen) setAsk('uncertain'); },
                       ).finally(() => {
                         if (askGen.current === gen) { askBusyRef.current = false; setAskBusy(false); }
                       });
@@ -235,7 +235,7 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                   </SettingRow>
                 )}
                 {!removed && onAsk && missing.length > 0 && (ask === 'asked' || (asked && ask === undefined)) && <SettingsBlock><p role="status" className="m-0">{t('device-asked', { fingerprint: fingerprint ?? '' })}</p></SettingsBlock>}
-                {!removed && onAsk && missing.length > 0 && ask === 'failed' && <SettingsBlock><p role="alert" className="m-0 text-danger">{t('device-ask-failed')}</p></SettingsBlock>}
+                {!removed && onAsk && missing.length > 0 && (ask === 'failed' || ask === 'uncertain') && <SettingsBlock><p role="alert" className="m-0 text-danger">{t(ask === 'failed' ? 'device-ask-failed' : 'device-ask-uncertain')}</p></SettingsBlock>}
                 {!removed && (missing.length > 0 || !machines?.length) && (
                   <SettingsBlock>
                     <p className="muted m-0">{t('device-command-intro')}</p>

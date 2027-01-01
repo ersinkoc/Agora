@@ -141,7 +141,7 @@ import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
 import { plainProse } from './components/boardColumns';
 import { failure, type ActionResult } from './net/refusal';
 import { refusalCode, startRefusalKey, type StartRefused } from './net/startRefusal';
-import { refusalOf, stringParams, type Refusal } from './net/errorText';
+import { doneOrThrow, refusalOf, stringParams, type Refusal } from './net/errorText';
 import { accountRefusal, accountsOf, rememberAccounts, setAccountResolver, type AccountRow } from './net/accounts';
 import { sessionsOf, type SessionRow } from './net/sessions';
 import { useUsageReport } from './net/useUsage';
@@ -973,16 +973,14 @@ export function App() {
   useEffect(() => watchDirectory(mine, device, setPrints, setProven), [mine, device]);
   const askApproval = useCallback(async (): Promise<boolean> => {
     if (!api || !device) return false;
-    try { await api.command('', { deviceAskApproval: await signAsk(device, Date.now()) }); void refreshDevices(); return true; } catch { return false; }
+    return doneOrThrow(async () => { await api.command('', { deviceAskApproval: await signAsk(device, Date.now()) }); }).finally(() => { void refreshDevices(); });
   }, [api, device, refreshDevices]);
   const approveDevice = useCallback(async (d: DeviceInfo, nodes: string[]): Promise<boolean> => {
     if (!api || !device || !d.deviceId || !d.publicKey) return false;
-    try {
-      const endorsement = await signEndorsement(device, { deviceId: d.deviceId, publicKey: d.publicKey, name: d.name ?? '' }, nodes, Date.now());
-      await api.command('', { deviceEndorse: { endorsement } });
-      void refreshDevices();
-      return true;
-    } catch { return false; }
+    const target = { deviceId: d.deviceId, publicKey: d.publicKey, name: d.name ?? '' };
+    // The devices are read again either way: after a lost answer the list says whether it was saved, and the card goes if it was.
+    return doneOrThrow(async () => { await api.command('', { deviceEndorse: { endorsement: await signEndorsement(device, target, nodes, Date.now()) } }); })
+      .finally(() => { void refreshDevices(); });
   }, [api, device, refreshDevices]);
   const removeDevice = useCallback(async (id: string): Promise<Removal> => {
     if (!api || !device) return false;

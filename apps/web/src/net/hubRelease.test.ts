@@ -38,6 +38,9 @@ describe('the hub list in the window', () => {
     expect(keepFailureKey({ code: 'update.signature' })).toBe('release-failed-check');
     expect(keepFailureKey({ code: 'internal' })).toBe('release-failed');
     expect(keepFailureKey(undefined)).toBe('release-failed');
+    // t-18853: an answer that was lost says nothing about the download; a command that never left was not done.
+    for (const e of [{ code: 'node.timeout', params: {} }, { code: 'hub.unreachable' }, { code: 'node.offline', params: {}, unanswered: true }]) expect(keepFailureKey(e)).toBe('release-uncertain');
+    expect(keepFailureKey({ code: 'node.offline', params: {}, unanswered: false })).toBe('release-failed');
   });
 
   it('shows no toast where the line is drawn inline: Machines and Settings › About and updates', () => {

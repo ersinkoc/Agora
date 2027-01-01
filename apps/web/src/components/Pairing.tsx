@@ -22,7 +22,7 @@ export interface PairingUi {
   onAnswer: (card: PairCard, approve: boolean, replace: boolean, alsoTrust?: boolean) => Promise<PairAnswer>;
   /** This window is a device the owner's machines trust, so it can sign the endorsement a card with a device offers. */
   canTrust?: boolean;
-  /** Opens the 10-minute window / closes it; resolve to whether the hub did it. */
+  /** Opens the 10-minute window / closes it; resolve to whether the hub did it, or reject when nobody knows. */
   onOpen?: () => Promise<boolean>;
   onClose?: () => Promise<boolean>;
 }
@@ -79,7 +79,7 @@ export function PairRecentList({ recent }: { recent: readonly PairRecent[] }) {
 // The hub's switch for new machines: closed, with a button to open it for 10 minutes; or open, with the time left and a Close button.
 export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; now?: number; intro?: boolean }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<'no' | 'uncertain'>();
   const [ticked, setTicked] = useState(() => Date.now());
   const open = !!ui.window?.open;
   useEffect(() => {
@@ -97,7 +97,7 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
     runGen.current++;
     busyRef.current = false;
     setBusy(false);
-    setFailed(false);
+    setFailed(undefined);
     return () => { runGen.current++; busyRef.current = false; };
   }, [ui.offline, hasAction]);
   const run = async (f: (() => Promise<boolean>) | undefined) => {
@@ -105,10 +105,10 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
     busyRef.current = true;
     const gen = ++runGen.current;
     setBusy(true);
-    const ok = await f().catch(() => false);
+    const went = await f().then((ok) => (ok ? undefined : 'no' as const), () => 'uncertain' as const);
     if (runGen.current !== gen) return;
     busyRef.current = false;
-    setFailed(!ok);
+    setFailed(went);
     setBusy(false);
   };
   const left = ui.window ? Math.max(0, ui.window.closesAtMs - now) : 0;
@@ -131,7 +131,7 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
         </div>
       </>}
       {ui.loopbackOnly === true && <p className="m-0 text-xs text-muted" data-pair-loopback>{t('pair-window-loopback')}</p>}
-      {failed && <p role="alert" className="m-0 text-xs text-danger">{t('pair-window-failed')}</p>}
+      {failed && <p role="alert" className="m-0 text-xs text-danger">{t(failed === 'no' ? 'pair-window-failed' : 'pair-window-uncertain')}</p>}
     </div>
   );
 }
