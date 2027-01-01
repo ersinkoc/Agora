@@ -151,6 +151,11 @@ describe('plan limits in the window', () => {
     expect(figure).toContain('>97%<');
     expect(figure).not.toContain('Limit 97%');
     expect(figure).toMatch(/aria-label="[^"]*97% of the plan limit used/);
+    // t-18572: on a narrow Working card home.css picks one of the two, each with its sign and its percentage.
+    const tight = draw([obs({ usedPercent: 97 })], <LimitChip agent={agent({})} tight />);
+    expect(tight).toContain('data-limit-word="">Limit 97%<');
+    expect(tight).toContain('data-limit-short="">97%<');
+    expect(tight).toContain('<svg');
     const chip = draw([obs({ usedPercent: 82 })], <LimitChip agent={agent({})} />);
     expect(chip).toContain('Limit 82%');
     expect(chip).toContain('role="img"');

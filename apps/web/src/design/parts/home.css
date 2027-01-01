@@ -163,6 +163,17 @@
   /* At the card's foot, so a row of cards (stretched to the tallest) lines its facts up. */
   .tile__meta { @apply mt-auto flex min-w-0 items-center gap-2 text-muted; font-size: var(--text-caption); }
   .tile__brain { @apply min-w-0 truncate; }
+  .tile--work [data-limit-short] { display: none; }
+  /* t-18572: with large text a narrow card has room for few letters (`em` is the card's own letter size; at the usual size a card
+     is 11.5em wide, and only a very narrow pane makes it less than 10): the limit keeps its sign and percentage, so the no-ask sign stays beside it, and the state with its time
+     goes under the model and may take two lines, inside the card. */
+  .tile--work { container: work-tile / inline-size; }
+  @container work-tile (max-width: 10em) {
+    .tile--work [data-limit-word] { display: none; }
+    .tile--work [data-limit-short] { display: inline; }
+    .tile__meta { flex-wrap: wrap; row-gap: 0; }
+    .tile__when { white-space: normal; }
+  }
   .tile--closed { @apply opacity-90; }
 
   /* Home with nothing on it yet: a centred empty state (the kit's icon chip, a title, one line), its actions, then the command to copy. */

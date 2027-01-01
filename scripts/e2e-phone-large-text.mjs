@@ -297,6 +297,15 @@ function faults({ route, touch }) {
   for (const el of document.querySelectorAll('h1, b, .pane-name, .pane-name__last, [data-pane-who-name], .phone-row__name, .kit-row__label, [data-agent-title]')) {
     const style = getComputedStyle(el);
     if (style.textOverflow !== 'ellipsis' || !shown(el, el.getBoundingClientRect()) || el.scrollWidth <= el.clientWidth + 1) continue;
+    // An agent's own name of two halves shows the half that tells it apart first ("teal" of "codex · teal"): with that half whole and in
+    // sight, the name is read. Only a name that says so (AgentHeadingName): a pane's label or a title may end in " · X" too.
+    const last = el.querySelector(':scope > [data-agent-name-last]');
+    if (last?.textContent.trim()) {
+      const r = last.getBoundingClientRect();
+      const p = seenPart(last, r);
+      if (shown(last, r) && last.scrollWidth <= last.clientWidth + 1 && last.scrollHeight <= last.clientHeight + 2
+        && p.left <= r.left + 1 && p.right >= r.right - 1 && p.top <= r.top + 2 && p.bottom >= r.bottom - 2) continue;
+    }
     if (el.clientWidth < 2 * parseFloat(style.fontSize)) more.push(`${el.clientWidth} px left for the name: ${say(el)}`);
   }
   for (const el of document.querySelectorAll('[data-sign-in] li .truncate')) if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow === 'ellipsis') more.push(`the way to sign in is cut: ${say(el)}`);
@@ -370,6 +379,22 @@ await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/`;
 let failed = 0;
 let walked = 0;
+// The rule for an agent's name of two halves, on names made for it: only one whose second half is whole and in sight passes.
+async function nameControls(page) {
+  const name = ({ width = 90, last = '', mark = 'data-agent-name-last', box = '' }) => `<div style="overflow:hidden;width:300px;${box}"><span class="pane-name" style="display:flex;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:50px;width:${width}px"><span style="order:1;flex:none">codex · </span><span class="pane-name__last" ${mark} style="flex:none;font-size:20px;${last}">teal</span></span></div>`;
+  for (const [what, html, red] of [
+    ['a second half whole and in sight', name({}), false],
+    ['a box round it that cuts it', name({ box: 'width:20px' }), true],
+    ['a second half that is cut itself', name({ last: 'overflow:hidden;width:14px' }), true],
+    ['a pane\'s label, no agent\'s name', name({ mark: '' }), true],
+  ]) {
+    await page.setContent(html);
+    const { faults: found } = await page.evaluate(faults, { route: 'names', touch: false });
+    const is = found.some((line) => line.includes('left for the name'));
+    if (is !== red) failed++;
+    console.log(`${is === red ? 'ok  ' : 'FAIL'} name: ${what} is ${is ? 'red' : 'green'}`);
+  }
+}
 try {
   for (const { scale, own, touch, height, widths, ready } of WINDOWS) {
     const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox', `--blink-settings=defaultFontSize=${own ? 16 : 16 * scale}`] });
@@ -380,6 +405,7 @@ try {
         ctx.on('weberror', (error) => { failed++; console.log(`FAIL ${scheme} ${error.error().message}`); });
         const demo = await ctx.newPage();
         await ctx.addInitScript(() => { if (location.protocol === 'http:') localStorage.setItem('ui.language', 'tr'); });
+        if (walked === 0) await nameControls(demo);
         for (const width of widths) {
           await demo.setViewportSize({ width, height });
           const grow = async (page) => { if (own || engine === 'webkit') await page.evaluate((to) => document.documentElement.style.setProperty('--text-scale', to, 'important'), scale); };

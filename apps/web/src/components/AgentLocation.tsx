@@ -15,7 +15,7 @@ export function AgentHeadingName({ agent }: { agent: AgentTileModel }) {
   if (at <= 0) return <>{name}</>;
   return <span className="pane-name truncate">
     <span className="pane-name__front whitespace-pre">{name.slice(0, at + 3)}</span>
-    <span className="pane-name__last">{name.slice(at + 3)}</span>
+    <span className="pane-name__last" data-agent-name-last="">{name.slice(at + 3)}</span>
   </span>;
 }
 

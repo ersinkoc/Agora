@@ -169,7 +169,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         <span className="tile__signs">
           <TileRole id={agent.id} />
           <NoAskBadge agent={agent} nested />
-          <LimitChip agent={agent} />
+          <LimitChip agent={agent} tight />
         </span>
         {/* The state's word stays where it was shown (decision 6), quiet, beside how long it has been so. */}
         <span className="tile__meta">

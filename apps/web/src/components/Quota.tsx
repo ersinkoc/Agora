@@ -45,8 +45,9 @@ export const useQuota = (): QuotaValue => useContext(Ctx);
  *  kit's own amber ground: a see-through one let a row's grey in and left the words at 4.1:1 in Light.
  *  `fit`: "82 %" without the word until the nearest `@container` (an Agents-list row) is 16rem wide; never the sign alone: the percentage
  *  is what tells it from other signs (#945; an agent that acts without asking is a red bolt, NoAskBadge).
+ *  `tight`: both forms, and the card says which one shows (home.css, a narrow Working card: t-18572).
  *  `figure`: the percentage alone in its amber frame, for the Table's narrow cell; the words are its tooltip and its name for a screen reader. */
-export function LimitChip({ agent, compact, fit, figure }: { agent: AgentTileModel; compact?: boolean; fit?: boolean; figure?: boolean }) {
+export function LimitChip({ agent, compact, fit, tight, figure }: { agent: AgentTileModel; compact?: boolean; fit?: boolean; tight?: boolean; figure?: boolean }) {
   const { obs, now } = useQuota();
   const chip = useMemo(() => (obs.length ? chipFor(agent, obs, now) : undefined), [agent, obs, now]);
   if (!chip || agent.closed) return null; // a closed agent uses nothing more of the plan
@@ -54,8 +55,8 @@ export function LimitChip({ agent, compact, fit, figure }: { agent: AgentTileMod
   const tone = chip.level === 'critical' ? 'border-needs-you bg-tint-needs font-semibold text-needs-you' : 'border-needs-you/60 text-needs-you';
   return <span role="img" aria-label={full} title={full} className={`ide-chip w-fit flex-none justify-self-start ${tone} ${compact ? 'text-xs' : ''} ${fit ? 'self-start px-1.5 @3xs:px-2' : figure ? 'self-center px-1' : 'self-center'}`} data-level={chip.level}>
     {!figure && <Icon name="warn" className="size-3.5" />}
-    {!figure && <span aria-hidden className={fit ? 'hidden @3xs:inline' : undefined}>{t('quota-chip', { percent: chip.percent })}</span>}
-    {(fit || figure) && <span aria-hidden className={fit ? '@3xs:hidden' : undefined}>{t('quota-chip-short', { percent: chip.percent })}</span>}
+    {!figure && <span aria-hidden data-limit-word={tight ? '' : undefined} className={fit ? 'hidden @3xs:inline' : undefined}>{t('quota-chip', { percent: chip.percent })}</span>}
+    {(fit || figure || tight) && <span aria-hidden data-limit-short={tight ? '' : undefined} className={fit ? '@3xs:hidden' : undefined}>{t('quota-chip-short', { percent: chip.percent })}</span>}
   </span>;
 }
 
