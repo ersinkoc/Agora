@@ -18,7 +18,6 @@ import { approvalName } from '../net/approvalText';
 import { pairTitle } from './pairChoice';
 import { AlwaysNote, alwaysNoteId } from './AllowAlways';
 import { type ApprovalModel, visible } from '../net/view';
-import { needsPanel } from '../net/needsPanel';
 import { pinnedOnScreen } from '../net/pinnedOnScreen';
 import { kindOf } from './AgentTile';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from './ApprovalRequest';
@@ -269,12 +268,8 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
 
   // The banner: not modal, in a corner, never over what is typed into. Banner mode shows it whenever something needs the person; modal
   // mode shows it for what the card is holding back (waiting for focus, or put off).
-  // Hidden while the Needs you lists on screen show every item it counts (the side panel on that subject, a panel of the layout, or the
-  // Office's list of what it draws): it would be a third copy. An item no list shows (another project's, a machine asking to join) keeps it.
-  useSyncExternalStore(needsPanel.subscribe, needsPanel.version, () => 0);
   const queuedItems = items.filter((i) => modalKind(i) && !externalKeys.has(i.key) && !pinnedOnScreen.has(i.key));
   const counted = mode === 'banner' ? items.filter((i) => !pinnedOnScreen.has(i.key)) : queuedItems;
-  const listShown = counted.length > 0 && counted.every((i) => needsPanel.covers(i.key));
   const waitingKeys = new Set([...external.filter((d) => !later.has(d.key)).map((d) => d.key), ...(modalOn ? candidates.map((i) => i.key) : [])]);
   if (reviewing) waitingKeys.delete(reviewing.key);
   if (openKey) waitingKeys.delete(openKey);
@@ -288,7 +283,7 @@ export function AttentionLayer({ items, stale = false, phone = false, quiet = fa
     }
     return result;
   } : undefined;
-  const showBanner = !phone && !quiet && mode !== 'off' && !active && !listShown && counted.length > 0;
+  const showBanner = !phone && !quiet && mode !== 'off' && !active && counted.length > 0;
   return (
     <>
       {quiet && !phone && mode !== 'off' && <ShellNotice items={items} stale={stale} />}

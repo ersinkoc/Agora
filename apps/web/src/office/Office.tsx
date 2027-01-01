@@ -974,7 +974,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
               const first = asking.get(agentId)?.[0];
               return { words: first && t(`office-asks-${askKind(first)}`), waited: needsWaited(askedSince(agentId), now) };
             }}
-            doing={feedDoing} requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
+            doing={feedDoing}
             answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} {...(inSidebar ? { inSidebar } : {})} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);

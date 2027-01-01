@@ -401,15 +401,14 @@ describe('one copy of each request', () => {
     expect([...host.querySelectorAll('.ide-row')].map((r) => r.textContent)).toEqual([expect.stringContaining('codex · teal')]);
   });
 
-  it('the toast is hidden while a Needs you list is on screen, and comes back when it closes', () => {
+  it('the toast is on a page without the window\'s lists, and not where they are (`quiet`)', () => {
     attentionPrefs.setMode('banner');
-    const layer = <AttentionLayer key="layer" items={attentionList([ask()], [agent])} onResolve={vi.fn()} onReview={() => {}} />;
-    act(() => root.render(<>{layer}</>));
-    expect(document.querySelector('.attention-banner')).not.toBeNull();
+    const layer = (quiet: boolean) => <AttentionLayer quiet={quiet} items={attentionList([ask()], [agent])} onResolve={vi.fn()} onReview={() => {}} />;
+    act(() => root.render(layer(false)));
     expect(document.querySelector('.attention-banner')!.className).toContain('end-4'); // logical: the end side in either direction
-    act(() => root.render(<>{layer}<div key="panel">{details([ask()], [agent])}</div></>));
+    act(() => root.render(layer(true)));
     expect(document.querySelector('.attention-banner')).toBeNull();
-    act(() => root.render(<>{layer}</>));
+    act(() => root.render(layer(false)));
     expect(document.querySelector('.attention-banner')).not.toBeNull();
   });
 });

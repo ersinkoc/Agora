@@ -4,7 +4,6 @@ import { useContext, useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent
 import { AgentFigures } from './AgentFigures';
 import { FlowEndCards, useFlowEndCount } from './FlowEndCard';
 import { GiveNotices, GiveRefusedCards, useGiveNoticeCount } from './GiveRefusedCard';
-import { needsPanel } from '../net/needsPanel';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { MissingProjects } from './MissingProjects';
@@ -229,8 +228,6 @@ export function Details({ sayReviews, tab, fleet = [], machines, now = Date.now(
   // Home lists the reviews itself, so only the side panel asks for the line; with `calm` set the main area shows Needs you already.
   const waiting = useReviews(boards);
   const reviews = sayReviews && calm === undefined ? waiting : [];
-  // While this list is on screen the attention toast is hidden: it would be a third copy of what is here.
-  useEffect(() => (tab === 'needs' ? needsPanel.show() : undefined), [tab]);
   const initial = useContext(InitialConnection);
   const notices = useContext(ChannelNotices);
   // t-10620 (ADR-0157): the projects listed here are the person's list, as Board's: a project removed from it is not offered again.

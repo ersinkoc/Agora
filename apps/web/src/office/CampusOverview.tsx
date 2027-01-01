@@ -3,7 +3,6 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
-import { needsPanel } from '../net/needsPanel';
 import { ago, agoShort } from '../net/time';
 import type { UiState } from '../model';
 import type { OfficeActivity, OfficeSelection } from './model';
@@ -40,7 +39,7 @@ const NAMES_MARK = '\ue000';
 
 const SIDEBAR_NAMES = 3;
 
-export function CampusOverview({ directory, messagesToggle, overview, removedProjects = [], fleet = [], project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, inSidebar, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ directory, messagesToggle, overview, removedProjects = [], fleet = [], project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, inSidebar, onProject, onVisit, onRoute, onBoard }: {
   directory?: ReactNode;
   messagesToggle?: ReactNode;
   overview: Overview;
@@ -67,8 +66,6 @@ export function CampusOverview({ directory, messagesToggle, overview, removedPro
   asks?: (agentId: string) => { words?: string; waited?: string } | undefined;
   /** Office round 5: what an agent does in the state a "Just now" row names, while that state is still its own (`stateDoing`). */
   doing?: (agentId: string, state: UiState) => string | undefined;
-  /** t-3145: the ids of the requests `ask` draws for an agent, so the window knows which of its "Needs you" this list shows. */
-  requestIds?: (agentId: string) => readonly string[];
   /** The agent whose request is open under its row (the Office keeps it: its answer guard follows it). */
   answering?: string;
   onAnswering?: (agentId: string | undefined) => void;
@@ -99,22 +96,8 @@ export function CampusOverview({ directory, messagesToggle, overview, removedPro
   const projectList = useProjectList();
   // t-4478: while the sidebar holds the requests no card opens here, so one open closes.
   const openCard = !inSidebar && !!answering && needsYou.some((entry) => entry.location.agent === answering) && !!ask?.(answering);
-  // t-3145: says which items this list draws while it is on screen (needsPanel): each row's agent and the requests drawn for it, not the
-  // rows past "Show more", and nothing while it is scrolled off screen.
   const [needsExpanded, setNeedsExpanded] = useState(false);
-  const [needsInView, setNeedsInView] = useState(false);
   const hasNeeds = needsYou.length > 0;
-  useEffect(() => {
-    const section = needsList.current;
-    if (!section || typeof IntersectionObserver === 'undefined') { setNeedsInView(false); return; }
-    const seen = new IntersectionObserver((entries) => { for (const entry of entries) setNeedsInView(entry.isIntersecting); });
-    seen.observe(section);
-    return () => seen.disconnect();
-    // The list comes and goes with the sidebar too (t-4478); its one line draws no item.
-  }, [hasNeeds, !!inSidebar]);
-  const drawnKeys = (needsExpanded ? needsYou : needsYou.slice(0, NEEDS_ROWS)).flatMap(({ location }) =>
-    location.agent ? [location.agent, ...(requestIds?.(location.agent) ?? [])] : []).join('\n');
-  useEffect(() => (needsInView && drawnKeys ? needsPanel.show(drawnKeys.split('\n')) : undefined), [needsInView, drawnKeys]);
   useEffect(() => {
     if (!answering || openCard) return;
     onAnswering?.(undefined);
@@ -299,7 +282,7 @@ export function CampusOverview({ directory, messagesToggle, overview, removedPro
   </div>;
 }
 
-// A list's first rows; the rest one "Show more" away. `expanded` and `onExpand` let the owner know what is drawn (Needs you, t-3145).
+// A list's first rows; the rest one "Show more" away. `expanded` and `onExpand` let the owner keep what is drawn (Needs you).
 const NEEDS_ROWS = 4;
 function OverviewRows<T>({ rows, item, expanded: shown, onExpand }: { rows: readonly T[]; item: (row: T) => ReactNode; expanded?: boolean; onExpand?: () => void }) {
   const [own, setOwn] = useState(false);

@@ -956,16 +956,15 @@ A flow of the owner's that ends soon, or has ended, is listed last there ([flows
   answer hold remains while the source list catches up; an answer that fails leaves the card open with a fresh dwell. The card is an alert dialog and says "An agent needs you" in an assertive live region when it opens; a long
   name is cut and wraps, so the buttons are never pushed out of view.
   **Esc, a click outside the card and Later all mean Later**: nothing is sent, and it comes back only through the banner, or is read and
-  answered in a Needs you list. The banner is hidden while the Needs you lists on screen show everything it counts, since they show the
-  same requests: the side panel on Needs you, a panel of the layout showing it, or the 3D Office's Needs you for the rows it draws (not
-  those past "Show more", and only while the list is in view). Under the window shell, while the right sidebar is open its Needs you tab
+  answered in a Needs you list. The banner is never drawn beside the window's own
+  Needs you lists (the side panel, Home, a panel of the layout, the 3D Office), which show the
+  same requests, and a phone has none. Under the window shell, while the right sidebar is open its Needs you tab
   draws the requests, so the 3D Office's campus column does not list them again (t-4478, one request never drawn twice, t-4267): its
   Needs you is one line that names who waits (one agent: its name and what its first request asks, "claude · amber wants to run a
   command"; more: "2 agents wait: …" with the first three names and how many more) and opens the sidebar on Needs you, with no rows, Answer or card (a card open there closes);
   closing the sidebar brings the rows back. That line is no copy of the banner. In the Office a state's mark keeps its state's colour
   (Working blue in Just now and on the building tags; [dark](screens/office-needs-sidebar-1280-dark.png), [light](screens/office-needs-sidebar-1280-light.png)). In Just now, a request that left the pending list has a muted history icon and says “Asked earlier”. Only a pending request
-  keeps its Needs you mark, even if the same agent has asked again. Anything no list shows keeps it: another project's request while the Office
-  shows one project, or a machine asking to join. It comes back when the list closes. Nothing about a request is stored anywhere; only
+  keeps its Needs you mark, even if the same agent has asked again. Nothing about a request is stored anywhere; only
   the two choices of This device are.
 - **One floating request at a time.** Away from Home and My machines, requests to join share the same slot as attention and address
   confirmation. The open card, including Review, stays open; next come the requests to join in order, then other attention requests,

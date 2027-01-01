@@ -1132,10 +1132,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Shift-F3 pressed while the node types a prompt does not keep its Enter back** (t-17908, agent-335). In a terminal that key and the
   answer to "where is the cursor" have the same bytes (`ESC [ 1 ; 2 R`), and the node takes them for the answer. No letter of the person's is
   sent by it. Telling them apart needs the window to say which it was.
-- **The lists that hide the attention banner look unused** (t-17923, read in the code, 2026-12-30). The Office's "Needs you" list and the
-  side panel tell `net/needsPanel.ts` what they show, and `AttentionLayer` hides the banner while they show all it counts. Both are drawn
-  only in the window's layout, where the banner is never drawn, or on a phone, which has none. Check that by eye, then take out the module,
-  its two callers and its tests together.
 - **The test runner's cache grows to gigabytes** (2026-12-31, AERO). Vitest keeps every changed module it has read in
   `apps/web/node_modules/.vitest-cache` (`fsModuleCache`, on by default): 81,144 files, 6.2 GB there, the oldest a week old.
   `npx vitest --clearCache` empties it, when no tests run on the machine.
