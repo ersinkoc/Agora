@@ -293,7 +293,16 @@ mod tests {
         pipe.read_exact(&mut [0]).unwrap();
         job.end();
         assert!(!second.wait().unwrap().success());
+        // Nothing of the job is left once wait() returns (t-18913: 40 of 40 probes found the job empty), but a process outside it, such
+        // as a scanner looking at the new folder, can hold it open for a moment: removing it is tried again for up to two seconds.
         std::fs::remove_file(file).unwrap();
-        std::fs::remove_dir(dir).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while let Err(e) = std::fs::remove_dir(&dir) {
+            assert!(
+                e.raw_os_error() == Some(32) && std::time::Instant::now() < end,
+                "{e:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }
