@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
-import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
+import { goPlace, moveToDo, pressAnswer, shellShown } from './e2e-frame.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -221,7 +221,7 @@ export async function flowStage({ name, machines, policy }) {
       if (await box.count()) { await box.fill(note); wrote = true; }
     }
     await until(async () => (await button.first().getAttribute('aria-disabled')) !== 'true' && !(await button.first().isDisabled()), 15000);
-    await button.first().click();
+    await pressAnswer(button.first());
     return wrote;
   };
   const finish = async (error) => {

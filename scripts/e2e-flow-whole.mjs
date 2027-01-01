@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
+import { goPlace, moveToDo, pressAnswer, shellShown } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -274,7 +274,7 @@ try {
     const button = c.getByRole('button', { name: word, exact: true });
     await button.waitFor();
     await until(async () => (await button.getAttribute('aria-disabled')) !== 'true' && !(await button.isDisabled()), 15000);
-    await button.click();
+    await pressAnswer(button);
   };
   await decide(TITLES[1], 'Return to Backlog', 'Say the number of rows too.');
   // The window's clock is already past ten minutes: Home tells this new wait at once.
