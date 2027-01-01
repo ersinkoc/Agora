@@ -1134,6 +1134,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   sent by it. Telling them apart needs the window to say which it was.
 - **The test runner's cache grows to gigabytes** (2026-12-31, AERO). Vitest keeps every changed module it has read in
   `apps/web/node_modules/.vitest-cache` (`fsModuleCache`, on by default): 81,144 files, 6.2 GB there, the oldest a week old.
-  `npx vitest --clearCache` empties it, when no tests run on the machine.
+  `npx vitest --clearCache` empties it, when no tests run on the machine. It stays on, because the next run is clearly slower without it
+  (WHITE, 2027-01-01, three files with 174 tests, by turns, the machine 31 to 64 % busy): 17.4 and 17.3 s without it, 15.7 s with it empty,
+  12.2, 12.3 and 12.6 s with it filled. Those three files alone fill 26 MB. Left: nothing takes old entries out.
 - **A fast glide up a long list on a real iPhone is not measured** (2026-12-31, t-18060). Parts not drawn yet come into sight then, and the
   list holds its place by a margin until the glide is over (`sightKeeper.ts`). Look at the moment it comes to rest too.
