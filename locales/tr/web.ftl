@@ -6843,4 +6843,6 @@ flow-last-known = Son bilinen
 flow-last-known-step = Son bilinen: adım { $step }
 flow-machine-offline = Bu makine bağlı değil. Burada, pencerenin en son aldığı akış bilgisi gösteriliyor; akış bu arada ilerlemiş olabilir.
 flow-machine-reconnecting = Bu makine yeniden bağlandı. Burada, pencerenin en son aldığı akış bilgisi gösteriliyor; yeni bilgiler henüz geliyor.
+flow-draft-offline = Bu makine bağlı değil. Taslağınız açık kalıyor; makine geri gelince başlatabilirsiniz.
+flow-draft-reconnecting = Bu makine yeniden bağlandı. Taslağınız duruyor; makinenin bilgileri gelince başlatabilirsiniz.
 flow-machine-changed = Bu işlemi hazırlarken akış değişti. Yeniden göndermeden önce en son bilgileri gözden geçirin.

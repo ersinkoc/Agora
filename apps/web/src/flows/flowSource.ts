@@ -8,6 +8,7 @@ import type { SpecialistPin } from '../net/flowEnable';
 import { teamBoard, teamKey, type TeamRoleName } from '../net/team';
 import { foldProjectId } from '../terminal/typingGrant';
 import type { Flow, FlowBinding } from './flow';
+import { useOpenDraft } from './openDrafts';
 
 export type FlowState = 'enabled' | 'stopped' | 'budget_spent' | 'expired' | 'replaced';
 /** A machine's own choice (`flow = off | give | give_and_check`, ADR-0169 decision 6), as its capabilities say. */
@@ -96,6 +97,8 @@ export interface FlowSource {
   offered: (key: string) => boolean;
   /** Facts still held for a visible machine's board while it is away, or awaiting capabilities on its new link. Never a capability. */
   lastKnown?: (key: string) => 'offline' | 'reconnecting' | undefined;
+  /** The same of the board's machine alone, whether or not a flow is known: only what keeps an open draft asks it (t-18871). */
+  machineAway?: (key: string) => 'offline' | 'reconnecting' | undefined;
   specialistsOffered?: (key: string) => boolean;
   flow: (key: string) => ProjectFlow | undefined;
   /** ADR-0169 Amendment D (t-11088): every flow in force on the board, in the order enabled, the one `flow` gives at the end. */
@@ -173,8 +176,13 @@ export function flowKeyParts(key: string): { projectId: string; writer: string }
 
 /** The project's flow and whether flows are offered at all; with several flows in force (ADR-0169 Amendment D), `flows` lists them. */
 export function useProjectFlow(key: string | undefined): { source?: FlowSource; offered: boolean; readable: boolean; flow?: ProjectFlow; flows: readonly ProjectFlow[] } {
-  const source = useContext(FlowContext);
-  const known = key !== undefined && source?.lastKnown?.(key);
+  const live = useContext(FlowContext);
+  const draft = useOpenDraft(key);
+  const held = key !== undefined && live?.lastKnown?.(key);
+  // An open draft of a new flow keeps its page while the machine is away, as a known flow does; it makes no flow up.
+  const away = key !== undefined && !held && draft ? live?.machineAway?.(key) : undefined;
+  const source: FlowSource | undefined = live && away ? { ...live, lastKnown: (at) => (at === key ? away : live.lastKnown?.(at)) } : live;
+  const known = held || away;
   if (!source || key === undefined || (!source.offered(key) && !known)) return { offered: false, readable: false, flows: [] };
   const flow = source.flow(key);
   return { source, offered: source.offered(key), readable: true, flow, flows: source.flows?.(key) ?? (flow ? [flow] : []) };

@@ -224,14 +224,14 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
     const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
     return f && f.state !== 'enabled' && f.state !== 'budget_spent' && o.dismissed?.get(key) === `${f.sha}:${f.changedAtMs}` ? undefined : f;
   };
-  const lastKnown = (key: string): 'offline' | 'reconnecting' | undefined => {
+  const machineAway = (key: string): 'offline' | 'reconnecting' | undefined => {
     const writer = writerOf(key);
     if (!writer || !boardOf(key)) return;
     const machine = o.machines.find(m => m.id === writer);
     if (!machine || (machine.online && machine.capabilities !== undefined)) return;
-    if (!flowFor(key)) return;
     return machine.online ? 'reconnecting' : 'offline';
   };
+  const lastKnown = (key: string) => (flowFor(key) ? machineAway(key) : undefined);
   const beforeSend = (key: string, expected?: FlowCommandExpected) => {
     const writer = writerOf(key);
     if (writer) {
@@ -267,6 +267,7 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
       return writer ? !!o.machines.find((m) => m.id === writer)?.capabilities?.includes(FLOW_CAPABILITY) : o.hubCapabilities.includes(FLOW_CAPABILITY);
     },
     lastKnown,
+    machineAway,
     flow: flowFor,
     flows: (key) => flowsOf(key, o.changes, o.device),
     manyOffered,

@@ -417,7 +417,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const pins = [...pinned.values()].filter(p => slots.includes(p.slot));
   const invalid = pins.find(p => !supportsSpecialists || !team?.version || !confirmedSpecialist(p, bindings, team, specialties?.names));
   // A pinned enable keeps v1's meaning (ADR-0185: it replaces every flow), so the choice is offered for the others only.
-  const manyChoice = !!source.manyOffered?.(flowKey) && inForce.length > 0 && pins.length === 0;
+  // While the machine is away a draft beside others stays one: it does not turn into one that replaces them all.
+  const lastKnown = source.lastKnown?.(flowKey);
+  const manyChoice = (!!source.manyOffered?.(flowKey) || (!!lastKnown && !current)) && inForce.length > 0 && pins.length === 0;
   const replaced = manyChoice ? inForce.find((f) => f.sha === placement) : undefined;
   const beside = manyChoice ? inForce.filter((f) => f !== replaced) : [];
   const overlapped = manyChoice && flow ? flowOverlap(flow, beside.flatMap((f) => (f.flow ? [{ name: f.name, flow: f.flow }] : []))) : undefined;
@@ -457,8 +459,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const sentNewer = sentInForce && edited;
   useEffect(() => { if (sentInForce && !edited && !busy) onClose(); }, [sentInForce, edited, busy]);
   // F518993: while the link is away the dialog stays with what was typed, and Start waits for it.
-  const lastKnown = source.lastKnown?.(flowKey);
-  const reason = source.away ? t('link-offline') : lastKnown ? t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting') : invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
+  // With no flow known, the words are the draft's: there is no last flow information to speak of.
+  const awayReason = lastKnown && t(source.flow(flowKey) ? (lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')
+    : lastKnown === 'offline' ? 'flow-draft-offline' : 'flow-draft-reconnecting');
+  const reason = source.away ? t('link-offline') : awayReason ? awayReason : invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
     : acceptedGive !== undefined ? t('flow-setup-give-accepted', { n: acceptedGive + 1 })
     : givenMove !== undefined ? t('flow-setup-move-given', { n: givenMove + 1 })
     : placeReason ? placeReason
@@ -766,7 +770,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               project={visible(source.project?.(flowKey) ?? flowKeyParts(flowKey).projectId)}
               device={source.device ? visible(source.device) : undefined}
               busy={busy}
-              disabledReason={source.away ? t('link-offline') : lastKnown ? t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')
+              disabledReason={source.away ? t('link-offline') : awayReason ? awayReason
                 : !busy && !sentInForce && pendingSign.flowShaAtConfirm !== current?.sha ? t('flow-machine-changed') : undefined}
               returnFocus={() => startButton.current}
               fallbackFocus={() => cancelButton.current}

@@ -4,10 +4,13 @@ import { Button } from '../components/kit';
 import type { DialogFocusTarget } from '../components/kit/dialogFocus';
 import { t } from '../i18n';
 import type { FlowSource, ProjectFlow } from './flowSource';
+import { holdDraft, type NewFlowDraft } from './openDrafts';
 
 /** Set up a flow… (or Change…, Set up again…) as a button with its dialog, for the owner where this window can enable a flow. */
-export function SetupFlowButton({ source, flowKey, current, label, variant = 'secondary', size = 'sm', fallbackFocus }: {
+export function SetupFlowButton({ source, flowKey, current, label, variant = 'secondary', size = 'sm', fallbackFocus, draft }: {
   source: FlowSource; flowKey: string; current?: ProjectFlow; label: string; variant?: 'primary' | 'secondary' | 'ghost'; size?: 'sm' | 'md'; fallbackFocus?: DialogFocusTarget;
+  /** What a new flow's draft is, so that its page stays while the draft is open and the machine is away. */
+  draft?: NewFlowDraft;
 }) {
   const opener = useRef<HTMLButtonElement>(null);
   const [Dialog, setDialog] = useState<typeof import('./SetupFlow').SetupFlowDialog>();
@@ -30,6 +33,9 @@ export function SetupFlowButton({ source, flowKey, current, label, variant = 'se
       loadingRef.current = false;
     };
   }, [flowKey, isOwner]);
+
+  const drafting = !!Dialog && isOwner;
+  useEffect(() => (drafting && draft ? holdDraft(flowKey, draft) : undefined), [drafting, draft, flowKey]);
 
   const open = async () => {
     if (loadingRef.current) return;

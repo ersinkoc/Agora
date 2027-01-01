@@ -7365,4 +7365,6 @@ flow-last-known = Last known
 flow-last-known-step = Last known: step { $step }
 flow-machine-offline = This machine is not connected. This is the last flow information this window received; the flow may have moved on.
 flow-machine-reconnecting = This machine has reconnected. This is the last flow information this window received; new information is still arriving.
+flow-draft-offline = This machine is not connected. Your draft stays open, and you can start it once the machine is back.
+flow-draft-reconnecting = This machine has reconnected. Your draft is still here, and you can start it once the machine’s information has arrived.
 flow-machine-changed = The flow changed while you were preparing this action. Review its latest information before sending again.
