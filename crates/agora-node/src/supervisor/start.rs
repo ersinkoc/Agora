@@ -90,17 +90,12 @@ impl Supervisor {
                 .values()
                 .filter(|a| a.running || a.restart_at.is_some())
                 .count();
-        for (resource, max) in [
-            ("agents", self.cfg.limits.max_agents),
-            ("terminals", self.cfg.limits.max_terminals),
-        ] {
-            if let Some(max) = max {
-                if active >= max {
-                    return Err(SupervisorError::ResourceLimit {
-                        resource,
-                        limit: max as u64,
-                    });
-                }
+        if let Some(max) = self.cfg.limits.max_agents {
+            if active >= max {
+                return Err(SupervisorError::ResourceLimit {
+                    resource: "agents",
+                    limit: max as u64,
+                });
             }
         }
         Ok(())

@@ -594,23 +594,6 @@ pub fn remote_grant_end(
     }
 }
 
-/// Which actions need a person. Patterns are exact action names, or a prefix ending in `*`; `*` alone is everything.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Policy {
-    pub approval_required: Vec<String>,
-}
-
-impl Policy {
-    pub fn requires(&self, action: &str) -> bool {
-        self.approval_required
-            .iter()
-            .any(|p| match p.strip_suffix('*') {
-                Some(prefix) => action.starts_with(prefix),
-                None => p == action,
-            })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
     pub id: String,
@@ -4690,22 +4673,6 @@ mod tests {
             .map(|_| a.request("a", "x", "", 0, 0).unwrap().id)
             .collect();
         assert_eq!(ids.len(), 100);
-    }
-
-    #[test]
-    fn policy_matches_exact_names_prefixes_and_everything() {
-        let p = Policy {
-            approval_required: vec!["run_command".into(), "install:*".into()],
-        };
-        assert!(p.requires("run_command"));
-        assert!(p.requires("install:adapter"));
-        assert!(!p.requires("run_commands"));
-        assert!(!p.requires("write_file"));
-        assert!(Policy {
-            approval_required: vec!["*".into()]
-        }
-        .requires("anything"));
-        assert!(!Policy::default().requires("run_command"));
     }
 
     #[test]

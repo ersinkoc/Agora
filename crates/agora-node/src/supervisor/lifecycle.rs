@@ -308,7 +308,6 @@ impl Supervisor {
         cfg.cwd = Some(worktree.to_path_buf());
         cfg.cols = self.cfg.terminal.size.cols;
         cfg.rows = self.cfg.terminal.size.rows;
-        cfg.limits = self.cfg.limits.process;
         cfg.identity = extras.identity.clone();
         cfg.env_remove = inherited_session_markers(std::env::vars_os().map(|(k, _)| k));
         // ADR-0118: a report token is this run's only; one the node itself inherited is never handed on.

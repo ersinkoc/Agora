@@ -341,7 +341,6 @@ fn resource_limits_are_reported_over_the_wire() {
         &e,
         NodeLimits {
             max_agents: Some(1),
-            ..NodeLimits::default()
         },
     );
     let mut c = Client::connect(n.socket().unwrap()).unwrap();

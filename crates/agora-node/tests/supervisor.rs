@@ -635,7 +635,6 @@ fn agent_limit_returns_resource_limit_and_frees_up_on_stop() {
         terminal: TerminalOptions::default(),
         limits: NodeLimits {
             max_agents: Some(2),
-            ..NodeLimits::default()
         },
     });
     sup.register(manifest("[\"sh\", \"-c\", \"sleep 30\"]", None));
@@ -669,31 +668,19 @@ fn agent_limit_returns_resource_limit_and_frees_up_on_stop() {
 }
 
 #[test]
-fn terminal_limit_and_disk_usage() {
+fn a_worktrees_disk_usage_is_counted() {
     if !sh_on_path() {
         return;
     }
-    let e = env("terminals");
+    let e = env("disk-usage");
     let mut sup = Supervisor::new(SupervisorConfig {
         node: NodeId::new("node-1"),
         restart: RestartPolicy::default(),
         terminal: TerminalOptions::default(),
-        limits: NodeLimits {
-            max_terminals: Some(1),
-            ..NodeLimits::default()
-        },
+        limits: NodeLimits::default(),
     });
     sup.register(manifest("[\"sh\", \"-c\", \"sleep 30\"]", None));
     let a = sup.start(&request(&e, "a"), Instant::now()).unwrap();
-    let err = sup.start(&request(&e, "b"), Instant::now()).unwrap_err();
-    assert_eq!(
-        err,
-        SupervisorError::ResourceLimit {
-            resource: "terminals",
-            limit: 1
-        }
-    );
-
     let usage = sup.disk_usage(&a).unwrap();
     assert!(usage.files >= 1 && usage.bytes >= 1, "{usage:?}");
     sup.stop(&a).unwrap();

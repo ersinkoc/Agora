@@ -3130,7 +3130,6 @@ mod split_start_tests {
             terminal: TerminalOptions::default(),
             limits: NodeLimits {
                 max_agents: Some(1),
-                ..Default::default()
             },
         });
         (root, repo, sup)
@@ -7923,7 +7922,6 @@ mod host_launch_tests {
             terminal: TerminalOptions::default(),
             limits: NodeLimits {
                 max_agents: Some(1),
-                ..Default::default()
             },
         });
         sup.set_launch_hook(Box::new(|launch| {

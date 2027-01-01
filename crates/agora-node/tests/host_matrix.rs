@@ -80,7 +80,6 @@ fn start_node(dir: &Path, repo: &Path, data: &Path, id: &str) -> Node {
         projects: vec![repo.to_path_buf()],
         limits: NodeLimits {
             max_agents: Some(32),
-            ..NodeLimits::default()
         },
     })
     .unwrap();

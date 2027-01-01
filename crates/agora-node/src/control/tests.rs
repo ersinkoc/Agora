@@ -3322,7 +3322,6 @@ mod split_start_tests {
             terminal: crate::terminal::TerminalOptions::default(),
             limits: crate::supervisor::NodeLimits {
                 max_agents: Some(1),
-                ..Default::default()
             },
         });
         sup.register(

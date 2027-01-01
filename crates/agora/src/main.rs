@@ -1993,7 +1993,6 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         projects: o.projects.clone(),
         limits: NodeLimits {
             max_agents: o.max_agents,
-            ..NodeLimits::default()
         },
     };
     if let Some(parent) = cfg.socket.parent() {

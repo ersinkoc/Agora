@@ -18,7 +18,7 @@ use agora_adapters::host::{
 use agora_adapters::perm::{self, Category};
 use agora_adapters::{Detector, Manifest, Pacer};
 use agora_core::{Agent, AgentId, AgentState, IntegrationLevel, NodeId, StateSource, WorktreeId};
-use agora_platform::{spawn, ExitStatus, ProcessLimits, PtyConfig};
+use agora_platform::{spawn, ExitStatus, PtyConfig};
 use agora_protocol::{Error, ErrorCode};
 use agora_vt::Size;
 
@@ -109,10 +109,6 @@ impl RestartPolicy {
 pub struct NodeLimits {
     /// Agents running (or waiting for a restart) at once.
     pub max_agents: Option<usize>,
-    /// Open terminals. Every agent has one terminal; shell terminals will count here too.
-    pub max_terminals: Option<usize>,
-    /// OS limits applied to every agent process.
-    pub process: ProcessLimits,
 }
 
 #[derive(Debug, Clone)]
