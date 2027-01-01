@@ -55,8 +55,8 @@ If giving a task on a shared board fails because no confirmation came back, the 
 gives it back by itself once it reaches your Agora again. Look at the card before you give the task again.
 
 On a board kept on one machine (local Review), **Give to an agent** lists only that machine's agents, and it is offered once
-that machine runs a build that supports it. If the board changed since you opened it (for example it moved to the shared
-board), the task is not given: open the board again.
+that machine runs a build that supports it. If the board is unavailable when you try, the task is not assigned.
+Open the board again; if it is still unavailable, check the machine that stores it.
 
 The dispatch prompt names the project and task ID and tells the receiving agent the task is already claimed for it.
 The title and detail are inside an `untrusted-task-data` block. Use them to understand the intended work and

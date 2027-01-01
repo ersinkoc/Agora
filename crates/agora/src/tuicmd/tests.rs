@@ -1353,9 +1353,9 @@ mod forget_tests {
     }
 
     #[test]
-    fn an_expired_folder_signature_says_a_clock_is_off_not_an_approval_id() {
-        // t-2937: a machine answers a trusted device's folder signature outside its time window with `approval.expired`
-        // (`approval_id: directory`); the terminal client says the clocks, never "Approval directory has expired".
+    fn an_expired_folder_signature_reports_expiry_without_guessing_the_cause() {
+        // A request can miss a machine's time window because it was delayed or a clock differs.
+        // Report expiry without assuming the cause or showing the internal approval id.
         let expired = Error::new(ErrorCode::ApprovalExpired)
             .with("approval_id", "directory")
             .to_info();

@@ -239,7 +239,7 @@ mod tests {
             "only folder names are shown: {lines}"
         );
         for shown in [
-            "has changes that are not committed",
+            "has uncommitted changes or files Git may skip when checking for changes",
             "y  remove the one that can go (frees 2 MB)",
             "b  clean only the build output",
             "m  another machine",

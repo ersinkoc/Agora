@@ -87,11 +87,12 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
 - Makine sahibi çalışan bir sohbet ajanını (ACP veya bağdaştırıcı) ya da türü Agora’nın giriş kutusuna satır yazmasına izin veren bir terminal ajanını
   (Claude Code, Codex, wrongstack) geçerli çalışması boyunca **beklemeye** alabilir. Bunun için `agora agent standby AGENT_ID on` kullanın (ADR-0167).
   Ajan durduğunda bekleme biter. Daha erken bitirmek için `agora agent standby AGENT_ID off` kullanın.
+  `off` sonrasında, beklemeyi yeniden açana veya ajan yeni bir çalıştırmaya başlayana kadar mesajlar tur başlatmaz.
   `agora agent standby show` ve `agora doctor` beklemedeki ajanları listeler.
   İstek yerel hizmetin veri klasöründen geçer; başka makinedeki ajanlar bunu yapamaz, hiçbir pencereden de yapılamaz.
   Başka türdeki terminal ajanı için istek reddedilir. Ajan `inbox_wait` çağrısını yinelemeye devam eder.
   Yerel hizmet başlangıçta ilke dosyasını okur. `mesh.standby = off` beklemeyi kapatır.
-  Beklemedeki ajana turlar arasında adıyla gönderilen mesaj, soru veya devir yukarıdaki sabit bildirimle bir tur başlatır.
+  Beklemedeki ajana turlar arasında adıyla gönderilen mesaj, soru veya devir yukarıdaki sabit bildirimle bir tur başlatabilir.
   Birlikte gelen iletiler tek tur başlatır. Proje geneline yazılan mesajlar, katılma ve ayrılma bildirimleri tur başlatmaz.
   Sizin bir talimatınız veya bir onay isteği beklemedeyken Agora yeni tur başlatmaz. Bir ajan için bu şekilde saatte en fazla 20 tur başlatır (olağan sayı, aşağıya bakın).
   Birbirini yanıtlayan iki ajan bu sınıra ulaştığında saatin sonuna kadar bekler. `agora doctor` bu ajanları belirtir.
@@ -110,9 +111,9 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Yerel hizmet ikisini de başlarken okur. Her hatırlatma bir tur başlatır, bu yüzden sayı arttıkça planınızdan daha çok harcanır.
   Agora planın ne kadarının kullanıldığını bildiğinde, %95 veya üzerindeki bir ajan saatte 20'den fazla hatırlatma almaz.
   Makinenin ayarlarını `agora doctor` ile kontrol edin.
-- Claude Code ve Codex ajanları çalışırken başka bir ajandan gelen mesajı aynı turda öğrenir.
-  Böyle bir mesaj hiçbir zaman tur başlatmaz ve süren turu uzatmaz. Boştaki ajan mesajı bir sonraki turu başlayınca öğrenir.
-  Yerel hizmet ilkesindeki `mesh.peer_mail = off` yalnızca liderin mesajlarını bırakır.
+- Tur sürerken mesaj bildirimi alabilen ajanlarda, diğer ajanlardan doğrudan gelen mesajlar da bildirim sayısına katılabilir
+  (`mesh.peer_mail = on`). Bu ayar kendi başına tur başlatmaz veya sürmekte olan turu uzatmaz. Beklemede olmayan bu ajanlarda
+  `mesh.peer_mail = off` iken diğer ajanların doğrudan mesajları liderin bildirimlerinde hesaba katılmaz. Mesajlar gelen kutusunda kalır.
 - Claude Code, bir ajan mesajlarını okumadan veya mesaj göndermeden önce size sorar. Ajanın başında kimse yoksa ajan orada bekler.
   Bir makinede bunun sorulmadan yapılmasını istiyorsanız kendi terminalinizde `agora wing message-tools allow` çalıştırın. Yalnızca mesaj
   okumayı ve göndermeyi kapsar; ajan başlatma ve onaylar yine sorulur. Gösterdiği uyarıyı okuyun: bir metnin yanılttığı ajan, öteki

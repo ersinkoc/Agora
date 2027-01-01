@@ -285,7 +285,11 @@ fn a_started_agent_whose_first_prompt_was_not_sent_is_named_and_the_start_still_
     assert!(said.contains("Started agent agent-1"), "{said}");
     assert!(!said.contains("Sent the prompt"), "{said}");
     assert!(
-        said.contains("Agent agent-1 is running, but its first prompt was not sent"),
+        said.contains("Agent agent-1 started, but delivery of its first prompt is unconfirmed."),
+        "{said}"
+    );
+    assert!(
+        said.contains("Check the input box and recent messages. Only if the prompt is missing and the box empty, run agora agent prompt agent-1 TEXT."),
         "{said}"
     );
 }

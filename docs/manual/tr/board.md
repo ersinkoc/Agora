@@ -58,8 +58,8 @@ Paylaşılan panoda görev verme işlemi onay gelmediği için başarısız olur
 Agora'nıza yeniden ulaştığında görevi kendiliğinden geri verir. Görevi yeniden vermeden önce karta bakın.
 
 Tek makinede tutulan panoda (yerel İnceleme) **Bir ajana ver** yalnızca o makinenin ajanlarını listeler.
-Seçenek makine bunu destekleyen bir sürüm çalıştırdığında görünür. Panoyu açtığınızdan beri pano değiştiyse, örneğin paylaşılan panoya taşındıysa,
-görev verilmez. Panoyu yeniden açın.
+Seçenek makine bunu destekleyen bir sürüm çalıştırdığında görünür. İşlem sırasında görev listesine ulaşılamıyorsa görev verilmez.
+Görev listesini yeniden açın; hâlâ ulaşılamıyorsa listeyi saklayan makineyi kontrol edin.
 
 Görev talimatı projeyi ve görev kimliğini belirtir. Alıcı ajana görevin zaten onun adına üstlenildiğini bildirir.
 Başlık ve ayrıntılar `untrusted-task-data` bloğundadır. Bu bilgileri istenen işi ve tamamlanma koşullarını anlamak için kullanın.

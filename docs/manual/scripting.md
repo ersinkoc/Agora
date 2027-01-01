@@ -94,6 +94,8 @@ agora agent resume agent-1 --again
   can also remain. Run shared helpers outside the agent's scope in their own unit. Windows always ends the whole job.
   macOS has no Linux scope cleanup step.
   If the service was killed and an agent is still running, Stop can name the process for you to end.
+- In the terminal client, stopping an agent that started helpers asks whether those helpers should stop too.
+  Press lowercase `n` within 30 seconds to keep them running. Any other key, or no answer, stops them too.
 - `agora agent resume AGENT_ID` continues the agent's last conversation in the same folder. `--again` starts a new conversation
   there instead. It also brings back an agent you stopped yourself, for as long as the machine still keeps it (14 days).
 - `agora agent pause --all` prepares this machine for a restart. It shows who will be paused, asks, tells the agents to save their
@@ -101,7 +103,8 @@ agora agent resume agent-1 --again
   (up to 120). If some are not ready then, it asks whether to wait longer, stop them anyway or cancel. `--yes` skips only the first
   question. Without a terminal the late question waits for an answer elsewhere, and after an hour the pause is cancelled.
   The command ends with 0 only when every agent is paused.
-- `agora agent resume --paused` brings the paused agents back after the restart. With `--after-restart go-on` on the pause they go on
+- `agora agent resume --paused` requests resumption of all paused agents on this machine, including other projects.
+  Check `agora agent list` to see which restarted. With `--after-restart go-on` on the pause they go on
   by themselves once Agora runs again. In the window the same is on the machine's **Updates** tab: **Pause all agents…**.
 
 For `--cwd`, give a folder you can open on this machine. Use each supported `--setting` ID once. On a prompt,

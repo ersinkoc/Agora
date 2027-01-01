@@ -83,11 +83,12 @@ the board, and **Workspaces** shows the project folders and locked files across 
 - The machine's owner can put a running chat agent (ACP or adapter), or an agent in a terminal whose kind lets Agora type a line
   into its input box (Claude Code, Codex, wrongstack), in **standby** for its current run: `agora agent standby AGENT_ID on`
   (ADR-0167). It ends when the agent stops, and `agora agent standby AGENT_ID off` ends it sooner.
+  After `off`, messages do not start a turn until you enable standby again or the agent starts a new run.
   `agora agent standby show` and `agora doctor` list who is in standby. The request goes through the node's data folder, not the
   hub: no agent on another machine and no window can do it. An agent in a terminal of another kind is refused and keeps looping on
   `inbox_wait`.
   `mesh.standby = off` in the node's policy turns it off; the local service reads that line when it starts. While an agent is in
-  standby and between turns, a message, question or handoff sent to it by name starts one turn with the same fixed notice as above
+  standby and between turns, a message, question or handoff sent to it by name can start one turn with the same fixed notice as above
   (several together start one turn; a post to the whole project, a join or a leave starts none). Agora waits while a prompt of
   yours or an approval is pending, and starts at most 20 such turns an hour for one agent (the usual number, see below): two agents answering each other stop
   there until the hour is over, and `agora doctor` names them. While an agent is in standby, `agora agent standby show` says for
@@ -106,9 +107,9 @@ the board, and **Workspaces** shows the project folders and locked files across 
   reminder starts a turn, so more of them use more of your plan. Where Agora knows how much of the plan is used, an agent at 95% or more
   gets no more than 20 an hour.
   Check `agora doctor` for the machine's settings.
-- Claude Code and Codex agents that are at work are also told, in their running turn, when any other agent writes to them. Such a
-  message never starts a turn and never keeps one going; an idle agent hears of it when its next turn begins. `mesh.peer_mail = off`
-  in the node's policy leaves only the leader's messages.
+- For agents with in-turn message hooks, notices can also count direct messages from other agents during a turn
+  (`mesh.peer_mail = on`). This setting does not itself start or extend a turn. Outside standby, `mesh.peer_mail = off`
+  leaves other agents' direct messages out of the leader's notices. The messages remain in the inbox.
 - Claude Code asks you before an agent reads its messages or sends one. If nobody watches the agent, it waits there. On a machine where
   you want this to go without asking, run `agora wing message-tools allow` in a terminal of your own. It covers reading and sending
   messages and nothing else: starting an agent and approvals still ask. Read the warning it shows: an agent that a text misleads can

@@ -99,7 +99,7 @@ cli-usage =
       agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME
       agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]
       agora agent source add FILE
-      agora wing github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]
+      agora wing github forget ACTION | connect [--project NAME|PATH] | disconnect [--project NAME|PATH] | post-commit
       `agora node …` is the earlier name of `agora wing …`; both always work.
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
       agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]
@@ -144,37 +144,37 @@ cli-pause-wrapping-up = { $agent_id }: wrapping up
 cli-pause-ready = { $agent_id }: ready
 cli-pause-needs-you = { $agent_id }: needs you; answer its question
 cli-pause-paused = { $agent_id }: paused
-cli-pause-not-stopped = { $agent_id }: still runs, because Agora could not save that it is paused
+cli-pause-not-stopped = { $agent_id }: not paused. Check the agent and its helpers with agora agent list before restarting.
 cli-pause-resumed = { $agent_id }: runs again
 cli-pause-late = The time is over and not every agent is ready.
 cli-pause-late-ask = w = wait 5 more minutes, s = stop them anyway, c = cancel:
 cli-pause-late-elsewhere = There is no terminal to ask in. The pause waits for an answer and is cancelled after an hour. To cancel it now: agora agent pause --cancel { $pause_id }
 cli-pause-restart-now = You can restart this machine now.
-cli-pause-project-paused = The agents of the project are paused. "agora agent resume --paused" brings them back.
+cli-pause-project-paused = The project’s agents are paused. To request resumption of all paused agents on this machine, including other projects, run agora agent resume --paused.
 cli-pause-some-run = Not every agent is paused. Look at "agora agent list" before you restart this machine.
 cli-pause-cancelled = The pause was cancelled. No agent was stopped.
 cli-pause-unanswered = Nobody answered, so the pause was cancelled. No agent was stopped.
 cli-pause-coming-back = { $count ->
-    [one] 1 paused agent is coming back. "agora agent list" shows it.
-   *[other] { $count } paused agents are coming back. "agora agent list" shows them.
+    [one] Resume requested for 1 paused agent. Check agora agent list to see if it restarted.
+   *[other] Resume requested for { $count } paused agents. Check agora agent list to see which restarted.
 }
 cli-agent-standby-usage = Usage: agora agent standby AGENT_ID on|off [--data DIR], or agora agent standby show [--data DIR]
 cli-agent-standby-on = { $agent_id } is in standby for messages from other agents until it stops ("agora agent standby { $agent_id } off" ends it).
-cli-agent-standby-off = { $agent_id } is no longer in standby: Agora does not start a turn for it for messages until it stops.
+cli-agent-standby-off = Standby is off for { $agent_id }. Messages won’t start a turn until you turn standby back on or the agent starts a new run.
 cli-agent-standby-refused-policy = { $agent_id } was not put in standby: this machine's policy turns standby off (mesh.standby).
 cli-agent-standby-refused-not_running = { $agent_id } is not running on this machine.
 cli-agent-standby-refused-unsupported = { $agent_id } runs in a terminal Agora cannot type its note into, so Agora cannot start a turn for it. It stays reachable while it waits for messages itself.
 cli-agent-standby-refused-stale = The request for { $agent_id } was older than the agent's current run, so it was not used. Run the command again.
 cli-agent-standby-refused-unreadable = The request for { $agent_id } could not be read. Run the command again.
-cli-agent-standby-no-answer = The local service did not answer about { $agent_id } within 5 seconds, so nothing changed. Is it running ("agora wing run")?
+cli-agent-standby-no-answer = No confirmation for { $agent_id } within 5 seconds. Check agora status and agora agent standby show before trying again.
 cli-agent-standby-unwritable = The request could not be written in { $dir }.
 cli-agent-standby-none = No agent is in standby.
 cli-agent-standby-reach-waiting = { $agent_id }: waiting for messages from other agents now.
-cli-agent-standby-reach-wake = { $agent_id }: in standby; a message sent to it starts a turn.
+cli-agent-standby-reach-wake = { $agent_id }: in standby. A direct message may start a turn.
 cli-agent-standby-reach-unread = { $agent_id }: neither waiting nor in standby; messages sent to it wait until it reads them.
 cli-agent-prompted = Sent the prompt to agent { $agent_id }
 cli-agent-prompt-waiting = Agent { $agent_id } is still starting; its first prompt is sent once it is ready (at most 2 minutes).
-cli-agent-prompt-not-sent = Agent { $agent_id } is running, but its first prompt was not sent. Send it with: agora agent prompt { $agent_id } TEXT
+cli-agent-prompt-not-sent = Agent { $agent_id } started, but delivery of its first prompt is unconfirmed. Check the input box and recent messages. Only if the prompt is missing and the box empty, run agora agent prompt { $agent_id } TEXT.
 cli-agent-prompt-blocked-hint = Answer the agent first, or add --force to type the text into it anyway.
 cli-agent-wait-bad-state = --until takes states separated by commas: working, blocked, idle, done, exited.
 cli-agent-wait-blocked = Agent { $agent_id } needs you: it is waiting for an answer.
@@ -431,8 +431,8 @@ doctor-signed-commands-misspelled = The policy key "{ $detail }" looks like a mi
 doctor-typing-asks = Typing into this machine's terminal agents through your Agora asks each time for a grant from a trusted device ("agora wing typing free" turns that off).
 doctor-typing-team-asks = Typing into this machine's terminal agents through your Agora asks each time, and stays so while a device here is limited to some projects.
 doctor-typing-never-asks = Typing into this machine's terminal agents through your Agora never asks, so whoever controls your Agora can type into them, give any agent here a task and send any agent here a message. To ask again: agora wing typing ask
-doctor-signed-detail = A single confirmation on this machine must name the words you read (approvals.signed_detail = required), so an Agora cannot show your device other words than the agent asked.
-doctor-signed-detail-optional = This machine also takes single requests for your OK signed the older way, which do not name the words you read: an Agora that hides that the machine checks them can have your answer taken for other words. Once your windows and terminal clients are updated, add the line "approvals.signed_detail = required" to { $detail } and restart the local service.
+doctor-signed-detail = This machine requires a one-time answer’s signature to cover the action and details you saw (approvals.signed_detail = required). If they differ from the agent’s request, the machine rejects the answer.
+doctor-signed-detail-optional = This machine also accepts older signatures that do not cover the action or details shown to you. With those signatures, the machine cannot check that you saw the same request. Once your windows and terminal clients are updated, add the line "approvals.signed_detail = required" to { $detail } and restart the local service.
 doctor-devices = { $detail ->
     [one] One device is trusted on this machine
    *[other] { $detail } devices are trusted on this machine
@@ -456,13 +456,13 @@ doctor-notice-box-narrow = A recent wake-up notice was skipped for { $detail } b
 doctor-mesh-standby = These agents are in standby for messages from other agents until they stop: { $detail } ("agora agent standby AGENT_ID off" ends it).
 doctor-mesh-standby-none = No agent is in standby. "agora agent standby AGENT_ID on" keeps a running agent reachable for messages from other agents until it stops (policy: mesh.standby).
 doctor-mesh-standby-off = Standby for messages from other agents is turned off on this machine (policy: mesh.standby = off).
-doctor-mesh-wake-terminal-leader = When its project's leader sends a message to an idle agent in a terminal on this machine, Agora types one line telling it to read its messages, once no one has typed there for a while (policy: mesh.wake_terminal = leader). "agora agent standby AGENT_ID off" leaves one agent out.
-doctor-mesh-wake-terminal-any = When any agent sends a message to an idle agent in a terminal on this machine, Agora types one line telling it to read its messages, once no one has typed there for a while (policy: mesh.wake_terminal = any). "agora agent standby AGENT_ID off" leaves one agent out.
+doctor-mesh-wake-terminal-leader = A direct message from the project leader may wake an idle terminal agent after a quiet period, even before its first turn (policy: mesh.wake_terminal = leader). Host-mode agents get a notification instead of typed text. "agora agent standby AGENT_ID off" leaves one agent out.
+doctor-mesh-wake-terminal-any = After the first turn, a direct message from any agent may wake an idle terminal agent after a quiet period. Only the project leader can wake it before that turn (policy: mesh.wake_terminal = any). Host-mode agents get a notification instead of typed text. "agora agent standby AGENT_ID off" leaves one agent out.
 doctor-mesh-wake-terminal-off = Agora does not type into agents in a terminal on this machine for messages sent to them, unless you put one in standby (policy: mesh.wake_terminal = off).
 doctor-mesh-wake-numbers = For messages from other agents, Agora wakes one agent on this machine at most { $wakes } times an hour, and types into a terminal only once no one has typed there for { $seconds } seconds. A number above 20 counts only while the agent's plan has room (policy: mesh.wakes_per_hour, mesh.wake_quiet).
-doctor-mesh-wake-number-ignored = Agora did not take the line "{ $detail }" in this machine's policy, so the usual number holds: 120 seconds without typing, and 20 wakes an hour. mesh.wake_quiet takes 30s to 1h (such as 90s or 5m), mesh.wakes_per_hour takes 1 to 60.
-doctor-mesh-peer-mail-on = An agent at work on this machine is also told, in its running turn, that messages from agents other than its leader wait for it. Such a message never starts a turn or keeps one going (policy: mesh.peer_mail = on).
-doctor-mesh-peer-mail-off = An agent at work on this machine is told only of its leader's messages; messages from other agents wait until it reads its inbox (policy: mesh.peer_mail = off).
+doctor-mesh-wake-number-ignored = Could not use the line "{ $detail }". Check the wake settings shown by agora doctor. mesh.wake_quiet takes 30s to 1h (such as 90s or 5m), mesh.wakes_per_hour takes 1 to 60.
+doctor-mesh-peer-mail-on = For agents with in-turn message hooks, notices can also count direct messages from other agents during a turn (mesh.peer_mail = on). This setting does not itself start or extend a turn.
+doctor-mesh-peer-mail-off = For agents with in-turn message hooks outside standby, other agents’ direct messages do not count toward the leader’s notices (mesh.peer_mail = off). They remain in the inbox.
 doctor-message-tools-allowed = Claude Code agents on this machine read and send messages between your agents without asking, from their next start on (policy: mesh.unasked_tools = messages). To be asked again: `agora wing message-tools ask`.
 doctor-message-tools-ask = Claude Code agents on this machine ask before they read or send messages between your agents (policy: mesh.unasked_tools = off).
 doctor-mesh-stand = These agents are waiting at the end of their turn for a message from another agent, for up to 30 minutes: { $detail }. A message wakes them; a line you send them ends the wait.
@@ -498,7 +498,7 @@ cli-reset-buffer-failed = The update buffer in { $dir } could not be set aside. 
 cli-reset-buffer-done = The update buffer your Agora refused (at update { $seq }) is set aside, kept for a support look at { $path }; Agora never deletes it. Start the local service ("agora"): this machine starts a new buffer and tells your Agora what it runs now. The updates that were waiting are not sent.
 cli-open-url-usage = Give one address: agora open-url ADDRESS
 cli-open-url-no-agent = This program could not send its link to the window. If the agent shows the link, open it in the agent’s pane.
-cli-open-url-unreachable = This machine's Agora did not answer, so the address was not offered.
+cli-open-url-unreachable = Could not confirm whether the address was offered. Check the window before trying again.
 doctor-event-buffer-set-aside = An update buffer set aside with "agora wing reset-buffer" is kept at { $detail } for a support look. Agora never deletes it; remove it by hand when it is no longer needed.
 doctor-hub-record-kept-aside = What this machine kept about an Agora it has left is at { $detail }. Agora no longer reads or deletes it; remove it by hand when you no longer need it.
 doctor-activity-kept-aside = The activity record from before this machine joined another Agora is kept at { $detail } ({ $size } MB). Agora never sends or deletes it; remove it by hand when you no longer need it.
@@ -1247,7 +1247,7 @@ doctor-host-protocol = { $mode ->
     }
    *[screen] { $detail } runs on its screen rules and the typed wake: its program { $why ->
         [missing] was not found
-        [failed] did not answer the host check in time
+        [failed] could not run the host check successfully or in time
         [too_long] answered the host check with too much output
         [not_json] did not answer the host check in the expected form
         [no_version] does not say a host protocol version (an older release)
@@ -1922,8 +1922,8 @@ cli-agent-install-err-list-state = The record of the newest agent list this mach
 cli-agent-install-err-not-approved = Not installed: the agent name was not typed here ({ $code }: { $detail }). Nothing was changed.
 cli-agent-install-err-download-failed = The download did not happen ({ $code }: { $detail }). Nothing was changed.
 cli-agent-install-err-checksum-mismatch = The download does not match the checksum in the list ({ $code }). Nothing was changed.
-cli-agent-install-err-signature-invalid = The download's signature could not be accepted ({ $code }: { $detail }). Save the vendor's key as agent-keys/NAME.pub in the Agora folder. Nothing was changed.
-cli-agent-install-err-disk-full = The disk is full ({ $code }). Nothing was changed.
+cli-agent-install-err-signature-invalid = Could not verify the download’s signature ({ $code }: { $detail }). If the publisher key is missing, check agent-keys/<key>.pub in the Agora folder using the key name in the list. Otherwise check the verification tool and the publisher’s download.
+cli-agent-install-err-disk-full = Not enough disk space to install ({ $code }). Free some space and try again.
 cli-agent-install-err-verify-failed = The new program did not report the expected version ({ $code }: { $detail }). The new version was removed; the version installed before, if any, is unchanged.
 cli-agent-install-err-timeout = It took too long ({ $code }: { $detail }). Nothing was changed.
 cli-agent-install-err-unsupported-platform = The list has no download for this system ({ $code }: { $detail }). Nothing was changed.
@@ -1989,9 +1989,9 @@ cli-workspaces-removed = Removed workspace { $path }
 cli-workspaces-would-remove = Would remove workspace { $path }
 cli-workspaces-forgotten = Workspace { $path } was already gone; it is no longer listed.
 cli-workspaces-kept = Kept workspace { $path }: { $reason ->
-        [changes] it has changes that are not committed
-        [submodules] it has a submodule checked out
-        [unmerged] its branch has commits that are on no other branch and were not pushed
+        [changes] it has uncommitted changes or files Git may skip when checking for changes
+        [submodules] it has a checked-out submodule or stored submodule data
+        [unmerged] it may have commits missing from other local branches and remote-tracking branches
         [links-moved] its Git links were changed, so its repository cannot be trusted
         [moved] it is no longer where the local service made it
         [ignored] git ignores files in it that may be needed: { $paths }

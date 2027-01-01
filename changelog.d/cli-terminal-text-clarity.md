@@ -1,0 +1,1 @@
+- Command line and terminal messages now describe unconfirmed delivery, pause and restart results, and workspace safety checks accurately. The helper stop question says that no answer within 30 seconds also stops the helpers, and Turkish prompts and settings use clearer wording.

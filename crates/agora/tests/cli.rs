@@ -2526,7 +2526,7 @@ fn workspaces_are_listed_and_cleaned_once_their_agent_ended() {
     let (code, out, _) = cli(&s, &["workspaces", "clean"]);
     assert_eq!(code, 0);
     assert!(
-        out.contains("it has changes that are not committed"),
+        out.contains("it has uncommitted changes or files Git may skip when checking for changes"),
         "{out}"
     );
     assert_eq!(state(&s)[2], "changes");

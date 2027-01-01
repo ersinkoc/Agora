@@ -37,7 +37,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora events [--agent AGENT_ID] [--json] [--socket PATH]` — Lists events from the running Agora and can print them as JSON without changing them (see `agora manual scripting`).
 - `agora agent pause --all|--project ID|--cancel PAUSE_ID [--minutes N] [--after-restart go-on|wait] [--yes] [--socket PATH]` — Pauses all agents of this machine or of a project before a restart, or cancels a pause (see `agora manual scripting`).
 - `agora agent resume AGENT_ID [--again] [--socket PATH]` — Resumes a stopped agent through the running Agora, or tries again with `--again` (see `agora manual scripting`).
-- `agora agent resume --paused [--socket PATH]` — Brings back every paused agent (see `agora manual scripting`).
+- `agora agent resume --paused [--socket PATH]` — Requests resumption of all paused agents on this machine, including other projects (see `agora manual scripting`).
 - `agora agent list [--socket PATH] [--data DIR]` — Lists agents from the running Agora or its selected saved data without changing them (see `agora manual scripting`).
 - `agora agent standby AGENT_ID on|off | show [--data DIR]` — Enables, disables or shows inbox standby for an agent's current run by asking the running Agora through its data folder.
 - `agora agent kinds [--socket PATH]` — Lists the agent kinds available on this machine through the running Agora without changing them.
@@ -132,7 +132,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME` — Installs, updates, lists or removes agent adapters on this machine without running them now.
 - `agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]` — Installs one agent program from a signed list on this machine without starting it.
 - `agora agent source add FILE` — Adds a source for this machine's agent program list without contacting the running Agora.
-- `agora wing github forget ACTION | connect | disconnect | post-commit [--project NAME|PATH]` — Connects a project to its GitHub repository or disconnects it (`--project` belongs to these two). `post-commit` asks this machine's local service to look for new commits and sends nothing to GitHub. `forget ACTION` clears the record of an action whose outcome is unknown; stop the local service first (see `agora manual github`).
+- `agora wing github forget ACTION | connect [--project NAME|PATH] | disconnect [--project NAME|PATH] | post-commit` — Connects a project to its GitHub repository or disconnects it. `post-commit` asks this machine's local service to look for new commits and sends nothing to GitHub. `forget ACTION` clears the record of an action whose outcome is unknown; stop the local service first (see `agora manual github`).
 - `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Creates, checks or packs a plugin on this machine without contacting the running Agora (see `agora manual plugins`).
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Checks this machine's setup and connections without changing the running Agora.
 - `agora manifests older [--json] [--manifests DIR] | set-aside KIND [--manifests DIR]` — Lists this machine's own agent descriptions that are older than the ones built into Agora, or puts one aside under a new name so the built-in one is used.

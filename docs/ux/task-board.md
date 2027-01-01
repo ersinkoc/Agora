@@ -84,7 +84,7 @@ on a reopened task. Two adjacent identical blocked records from the same flow, s
   A card of a board one machine keeps (local Review, ADR-0095 Amendment A) has the action, in the card and the palette, only while the
   hub published that machine's link with `task.dispatch.local_writer.v1`; the picker lists only that machine's agents and the dispatch
   names the machine as the board's writer, so only that board claims the task. When that board is frozen, moved to the shared board or
-  gone, the answer is "This board changed since you opened it ... Open the board again."
+  gone, the task is not assigned. Reopen the board; if it is still unavailable, check the machine that stores it.
 - **Start a new agent for this task** (ADR-0095 step 3, decision 3 "or start a new one"): in a window that can start agents the picker has
   this entry under the list of agents (under Helper, the picker's first entry since ADR-0096; without a usable Helper preset it is the
   main action when no agent of the project can take the task), so the card and the palette offer "Give to an agent" for such a task too. It is offered only when the task's project has a folder on a connected machine

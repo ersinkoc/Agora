@@ -33,10 +33,10 @@ keys-search = Bir komut veya tuş bulun
 keys-import = İçe aktar…
 keys-export = Dışa aktar
 keys-reset-all = Tümünü sıfırla
-keys-unreadable = Bu pencereda saklanan tuşlar okunamadı; varsayılan tuşlar kullanılıyor.
+keys-unreadable = Bu pencerede saklanan tuşlar okunamadı; varsayılan tuşlar kullanılıyor.
 keys-unknown = { $count ->
-    [one] Tuşlarınız bu pencerede olmayan bir komutu anıyor. Saklanıyor, burada bir şey yapmıyor:
-   *[other] Tuşlarınız bu pencerede olmayan { $count } komutu anıyor. Saklanıyorlar, burada bir şey yapmıyorlar:
+    [one] Kısayollarınız bu pencerede bulunmayan bir komuta atanmış. Atama korunur ama burada çalışmaz:
+   *[other] Kısayollarınız bu pencerede bulunmayan { $count } komuta atanmış. Atamalar korunur ama burada çalışmaz:
 }
 keys-list = Komutlar ve tuşları
 keys-none-match = Eşleşen komut yok.
@@ -136,7 +136,7 @@ shared-secret = Bir makine bu sunucuyu ajanlarına yalnızca kendi politikası o
 shared-publish = İmzala ve paylaş
 shared-publish-change = Değişikliği imzala ve paylaş
 shared-cancel = Vazgeç
-shared-check-name = Ad küçük harf, rakam ve tire kullanır; en fazla 64.
+shared-check-name = Ad yalnızca küçük harf, rakam ve tire içerebilir; en fazla 64 karakter olabilir.
 shared-check-command = Sunucuyu hangi programın çalıştırdığını yazın.
 shared-check-env = Her ortam satırını AD=değer olarak yazın, her ad bir kez.
 shared-check-args-secret = Gizli değer argüman olamaz: makinedeki herkes bir programın argümanlarını okuyabilir. Ortama koyun.
@@ -178,7 +178,7 @@ agents-stale-unread = Şu an okunamadı · { $when } itibarıyla
 agents-none-away = Şu an Agora'nıza bağlı değil. Bağlantı gelince bu makinenin ajanları görünür.
 agents-on-list = Bu makinenin listesinde
 agents-install-from-list = Kur
-agents-install-from-list-desc = Bu makinenin kurduğu imzalı listeden. Önce planını okuyup imzalarsınız.
+agents-install-from-list-desc = Bu makinenin kurulum için kullandığı imzalı listeden. Önce kurulum planını okuyup imzalarsınız.
 agents-runs-terminal = Terminalde çalışır
 agents-runs-chat = Sohbet
 agents-runs-adapter = Adaptör üzerinden sohbet
@@ -193,7 +193,7 @@ agents-group-untested-desc = Herkese açık ajan listesinden. Bu makinede başla
 agents-find = Ajan bul
 agents-find-none = Bu makinede aramanızla eşleşen ajan yok.
 agents-untested-desc = Herkese açık ajan listesinden. Henüz kimse Agora'da denemedi: başlamayabilir ya da bazı özellikleri eksik olabilir.
-agents-runs-fetch = Başlatmak { $program } çalıştırır; o da bu sürümü ilk seferde indirir.
+agents-runs-fetch = Başlatıldığında { $program } çalışır; bu program ilk seferde tam olarak bu sürümü indirir.
 agents-version = Sürüm
 agents-license = Lisans
 agents-repository = Depo
