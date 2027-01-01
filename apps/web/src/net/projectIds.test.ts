@@ -9,6 +9,7 @@ vi.mock('./projectSpelling', async (original) => {
 import knownMoves from '../../../../fixtures/project-moves.json';
 import { foldProjectId, REMEMBERED_IDS } from './projectIds';
 import { foldProjectSpelling } from './projectSpelling';
+import { forgetSession } from './sessionMemory';
 import { foldProjectId as spelling, sameProject } from '../terminal/typingGrant';
 
 const [from] = Object.keys(knownMoves) as [string];
@@ -32,6 +33,12 @@ it('begins anew after many ids, with the same answers', () => {
   asked.times = 0;
   for (const [id, folded] of CASES) expect(foldProjectId(id)).toBe(folded);
   expect(asked.times).toBe(CASES.length);
+});
+it.each(['end', 'start'] as const)('a session that ends or begins leaves no project name behind (%s)', (when) => {
+  foldProjectId('github.com/Person/Secret#abc');
+  asked.times = 0; foldProjectId('github.com/Person/Secret#abc'); expect(asked.times).toBe(0);
+  forgetSession(when);
+  foldProjectId('github.com/Person/Secret#abc'); expect(asked.times).toBe(1);
 });
 it('a repository\'s old and new name are one project in either order, and the spelling alone keeps them apart', () => {
   const old = `${from}#abc`, now = foldProjectId(old);

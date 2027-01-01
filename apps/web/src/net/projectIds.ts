@@ -7,6 +7,8 @@ const moves = new Map(Object.entries(knownMoves));
 // from the machines, so what is remembered has an end, and then begins anew.
 export const REMEMBERED_IDS = 1000;
 const folds = new Map<string, string>();
+/** F518909: the ids name a person's projects, so they go with their session. */
+export const forgetFoldedIds = (): void => folds.clear();
 
 /** ADR-0189: browser settings follow a repository move and keep the original project's root commit. */
 export function foldProjectId(id: string): string {

@@ -183,6 +183,7 @@ const STORES: Record<string, string> = {
   'net/preloadError.ts:leaving': 'kept: whether this document is going away',
   'net/preloadError.ts:quiet': 'kept: counter',
   'net/preloadError.ts:updated': 'this tab’s UI state',
+  'net/projectIds.ts:folds': 'forgotten',
   'net/projectIds.ts:moves': 'constant',
   'net/projectList.ts:EMPTY': 'constant',
   'net/projectList.ts:current': 'kept: synced per hub (projectsSync)',

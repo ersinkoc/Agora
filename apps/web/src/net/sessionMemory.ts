@@ -18,6 +18,7 @@ import { resetHandOns } from './handingOn';
 import { idleLine } from './idleLine';
 import { resetInstalls } from './installing';
 import { lastReplyAsk } from './lastReply';
+import { forgetFoldedIds } from './projectIds';
 import { forgetPictures } from './chatPictures';
 import { forgetSent } from './sentImages';
 import { forgetSkipCapable } from './skipApproval';
@@ -50,6 +51,8 @@ export const SESSION_RESETS: readonly { reset: () => void; late: boolean }[] = [
   { reset: idleLine.close, late: true },
   // F518909: their machines' account labels, the thumbnails of the images they sent, the agents they started for a role.
   { reset: forgetSeenAccounts, late: true },
+  // t-18968: the names of their projects.
+  { reset: forgetFoldedIds, late: true },
   { reset: forgetSent, late: true },
   { reset: forgetPictures, late: true },
   { reset: forgetRoleStarts, late: true },
