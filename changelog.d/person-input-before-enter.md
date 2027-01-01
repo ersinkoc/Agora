@@ -1,0 +1,1 @@
+- An agent you end by typing a command or sending a prompt stays ended when new messages arrive, even if it exits immediately after Enter.

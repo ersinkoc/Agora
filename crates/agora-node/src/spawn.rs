@@ -618,15 +618,24 @@ impl StartupRefusal {
 /// terminal's input line, so a program that shows its box but does not read never holds the caller: a text whose write had not begun
 /// within the settle time is never written (`NotReady`, it may be sent again); one being written is `Typed`. `typing` is called once
 /// the text's write began, when the rule is over (never for a prompt nothing of which was typed). Calls [`Supervisor::startup_done`]
-/// whatever the outcome.
+/// whatever the outcome. `before_enter` dates a person's already typed text before Enter can end the program;
+/// it does not wake the inbox and is not called when the rule never reaches Enter.
 pub fn deliver_at_startup(
     supervisor: &Mutex<Supervisor>,
     agent: &AgentId,
     text: &str,
+    before_enter: impl FnOnce(),
     typing: impl FnOnce(),
 ) -> Result<(), StartupRefusal> {
-    let (outcome, last, after) =
-        deliver_traced(supervisor, agent, text, false, START_SETTLE, typing);
+    let (outcome, last, after) = deliver_traced(
+        supervisor,
+        agent,
+        text,
+        false,
+        START_SETTLE,
+        before_enter,
+        typing,
+    );
     let outcome = outcome.map_err(|refusal| box_refusal(refusal, last));
     // t-15390: only the text's first characters went out, no dialog came up and nobody wrote since: the next try takes them back first
     // ([`take_back`]), so the asker may send the text again.
@@ -726,7 +735,15 @@ pub fn deliver_by_rule_seen(
     one_line: bool,
     typing: impl FnOnce(),
 ) -> (Result<(), StartupRefusal>, Option<ScreenCheck>) {
-    let (outcome, last, _) = deliver_traced(supervisor, agent, text, one_line, TYPE_SETTLE, typing);
+    let (outcome, last, _) = deliver_traced(
+        supervisor,
+        agent,
+        text,
+        one_line,
+        TYPE_SETTLE,
+        || {},
+        typing,
+    );
     (outcome, last)
 }
 
@@ -737,6 +754,7 @@ fn deliver_traced(
     text: &str,
     one_line: bool,
     settle: Duration,
+    before_enter: impl FnOnce(),
     typing: impl FnOnce(),
 ) -> (
     Result<(), StartupRefusal>,
@@ -902,6 +920,9 @@ fn deliver_traced(
             }
         }
         let control = input().ok_or(StartupRefusal::Gone)?;
+        // The text was typed. Date the person's input before Enter can end the program; the after-write
+        // callback still owns the inbox wake. Notices of waiting mail pass no person's callback.
+        before_enter();
         // A full line takes no Enter, and none follows what someone typed behind the text: it stays in the box for the person (`Typed`).
         enter(sup, agent, &control, writes.get(), written.at()).map_err(|e| match e {
             NoEnter::HeldBack => StartupRefusal::Typed,

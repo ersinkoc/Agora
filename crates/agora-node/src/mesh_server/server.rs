@@ -5170,6 +5170,19 @@ impl MeshServer {
         Ok(path)
     }
 
+    /// Date a person's write before Enter can end the program (t-19343). Only the time moves here:
+    /// the count and inbox wake remain in `person_input`, after the existing write/enqueue boundary.
+    pub(crate) fn person_writes(&self, agent: &AgentId) {
+        if let Some(a) = self
+            .agents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(agent)
+        {
+            a.typed_at.store(now_ms().max(1), Ordering::Release);
+        }
+    }
+
     /// A person typed into the agent's terminal or prompted it (a window's or the terminal client's `TerminalInput` or `AgentPrompt`,
     /// never a mesh-typed prompt): every `inbox_wait` its connections have open ends at once, with what its inbox holds (`[]` when
     /// nothing), so the agent's turn ends and it reads what the person wrote (the maintainer's decision, 2026-11-27).

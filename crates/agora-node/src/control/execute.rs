@@ -1363,15 +1363,22 @@ fn run(ctx: &ControlContext, cmd: &Cmd, received: Instant) -> Result<v1::Command
             // The terminal is found without the supervisor's lock (t-5867), and the write happens with no lock held: a program that
             // does not read its input blocks this call, and nothing else (ticks, stop and shutdown keep going).
             let control = with_terminal(ctx, &t.terminal_id, |h| Ok(h.input_handle()))?;
+            // Only a whole line counts: keys without Enter neither allocate an agent id nor end a wait.
+            let person = t
+                .data
+                .iter()
+                .any(|b| matches!(b, b'\r' | b'\n'))
+                .then(|| agent_of_terminal(&t.terminal_id))
+                .flatten();
+            if let Some(id) = &person {
+                person_writes(ctx, id);
+            }
             control.write_input(&t.data).map_err(|_| {
                 Error::new(ErrorCode::AgentNotFound).with("agent_id", t.terminal_id.as_str())
             })?;
-            // Only input the agent takes as a whole (it holds a line until Enter): every key ending the wait would make a model turn
-            // of each key while the person types (agora-ac's review of 36ecfd2e).
-            if t.data.iter().any(|b| matches!(b, b'\r' | b'\n')) {
-                if let Some(id) = agent_of_terminal(&t.terminal_id) {
-                    person_input(ctx, &id);
-                }
+            // Wake only after the write, so the agent reads what the person wrote.
+            if let Some(id) = person {
+                person_input(ctx, &id);
             }
             Ok(ok_empty())
         }
@@ -2752,6 +2759,13 @@ pub(super) fn line_full() -> Error {
         "limit",
         i64::try_from(crate::terminal::LINE_JOBS).unwrap_or(i64::MAX),
     )
+}
+
+/// Date the write before Enter can end the process, without advancing or waking its inbox wait.
+fn person_writes(ctx: &ControlContext, agent: &AgentId) {
+    if let Some(mesh) = &ctx.mesh {
+        mesh.person_writes(agent);
+    }
 }
 
 /// A person wrote to the agent (typed into its terminal or prompted it): its mesh connections' `inbox_wait` calls end at once

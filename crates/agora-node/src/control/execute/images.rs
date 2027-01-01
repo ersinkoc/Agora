@@ -335,9 +335,13 @@ fn deliver(
         }
         crate::supervisor::StartupGate::Gated => {
             drop(sup);
-            return crate::spawn::deliver_at_startup(&ctx.supervisor, id, text, || {
-                person_input(ctx, id)
-            })
+            return crate::spawn::deliver_at_startup(
+                &ctx.supervisor,
+                id,
+                text,
+                || person_writes(ctx, id),
+                || person_input(ctx, id),
+            )
             .map(|()| ok_empty())
             .map_err(|r| {
                 // The images' paths stand in its box, so the images are the agent's.
@@ -368,6 +372,9 @@ fn deliver(
     let entered = Arc::new(std::sync::OnceLock::new());
     let start = Arc::new(crate::terminal::PromptStart::new());
     let (typed, done, start_job) = (text.to_owned(), Arc::clone(&entered), Arc::clone(&start));
+    // Only the time moves before the queued write: Enter may end the program before enqueue returns.
+    // Keep the existing after-enqueue count and inbox wake below.
+    person_writes(ctx, id);
     let waiting = control
         .then_cancellable(text.len(), move |c| {
             let _ = done.set(typing.type_in(c, &typed, seen_draft, Some(start_job.as_ref())));

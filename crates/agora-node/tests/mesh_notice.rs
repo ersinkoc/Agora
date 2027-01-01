@@ -1727,6 +1727,75 @@ fn the_owners_message_to_every_agent_wakes_only_when_it_asked_and_the_machine_le
     assert!(!env.audit().contains(&id), "{}", env.audit());
 }
 
+/// t-19343: each person's input road must date the write before the program can end from it.
+/// The separate proof overlay holds the old after-write note until supervision has seen the end.
+fn person_close_on(road: &str) {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new(&format!("person-close-{road}"), "mesh.wake_resume = any\n");
+    let id = env.launch_by_person("once");
+    env.wait("the ready box", || {
+        env.screen(&id).ends_with("BOOT-FOOTER>")
+    });
+    if road == "open" {
+        // Isolate the open road without an earlier person's input timestamp masking the race.
+        env.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .startup_done(&AgentId::new(&id), true, None);
+    }
+    if road == "keys" {
+        env.client()
+            .call(Cmd::TerminalInput(v1::TerminalInput {
+                terminal_id: agora_node::control::terminal_id_of(&AgentId::new(&id)),
+                data: b"person-close\r".to_vec(),
+            }))
+            .unwrap()
+            .unwrap();
+    } else {
+        // The open road may report Gone after the program has taken Enter and ended.
+        let _ = env.try_prompt(&id, "person-close");
+    }
+    env.wait("the person's close", || {
+        !env.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .iter()
+            .any(|a| a.id.as_str() == id && a.running)
+    });
+    env.wait("the end is decided", || {
+        env.node().mesh.is_dormant(&AgentId::new(&id))
+            || env
+                .node()
+                .ledger
+                .get(&id)
+                .is_some_and(|e| e.ended && e.end == agora_node::ledger::END_REQUEST)
+    });
+    assert!(
+        !env.node().mesh.is_dormant(&AgentId::new(&id)),
+        "{road}: a person's close must not be resumed by mail"
+    );
+}
+
+#[test]
+fn person_close_is_known_before_startup_enter_returns() {
+    person_close_on("startup");
+}
+
+#[test]
+fn person_close_is_known_before_open_prompt_returns() {
+    person_close_on("open");
+}
+
+#[test]
+fn person_close_is_known_before_raw_enter_returns() {
+    person_close_on("keys");
+}
+
 /// t-6322 (ADR-0167 Amendment B): a terminal agent whose run ended by itself keeps its mail; a direct message brings it back (the
 /// node's resume, in its folder, afresh: the kind has no session to continue), with the message in its inbox, and the try is a line of
 /// the record. One a person stopped is not kept: a message to it is refused.
@@ -1778,6 +1847,14 @@ fn a_message_resumes_an_agent_whose_run_ended_by_itself_and_not_one_a_person_sto
     });
     env.prompt(&closed, "first");
     env.wait("the person's close", || !running(&closed));
+    env.wait("the end is decided", || {
+        env.node().mesh.is_dormant(&AgentId::new(closed.as_str()))
+            || env
+                .node()
+                .ledger
+                .get(closed.as_str())
+                .is_some_and(|e| e.ended && e.end == agora_node::ledger::END_REQUEST)
+    });
     assert!(!env.node().mesh.is_dormant(&AgentId::new(closed.as_str())));
     // A message to the ended one is taken; after the grace (20 s) it is resumed.
     env.send(&ended, &["come back"]);
