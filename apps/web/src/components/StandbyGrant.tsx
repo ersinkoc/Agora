@@ -120,17 +120,17 @@ export function TakeOverConfirm({ ask, onClose }: { ask: TakeOverAsk; onClose: (
     <Dialog.Root open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
-        <Dialog.Content ref={content} data-take-over-confirm aria-describedby="take-over-body"
-          onOpenAutoFocus={(e) => { e.preventDefault(); content.current?.querySelector<HTMLButtonElement>('[data-take-over-cancel]')?.focus({ focusVisible: true } as FocusOptions); }}
+        <Dialog.Content ref={content} data-take-over-confirm /* with large text its icon stands over the words */ aria-describedby="take-over-body"
+          onOpenAutoFocus={(e) => { e.preventDefault(); content.current?.querySelector<HTMLButtonElement>('[data-take-over-cancel]')?.focus({ focusVisible: true, preventScroll: true } as FocusOptions); }}
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onKeyDown={(e) => { if (e.key === 'Escape' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1)) e.stopPropagation(); }}
-          className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
-          <span aria-hidden className={`kit-chip row-span-2 ${ask.allow ? 'kit-tone-accent' : 'kit-tone-plain'}`}><Icon name="restore" /></span>
-          <Dialog.Title className="m-0 min-w-0 break-words text-title font-semibold normal-case tracking-normal text-ink">
+          className="@container fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 max-[13rem]:p-3 text-ink shadow-pop">
+          <span aria-hidden className={`kit-chip row-span-2 @max-[10rem]:col-span-2 @max-[10rem]:row-span-1 ${ask.allow ? 'kit-tone-accent' : 'kit-tone-plain'}`}><Icon name="restore" /></span>
+          <Dialog.Title className="m-0 min-w-0 break-words text-title font-semibold normal-case tracking-normal text-ink @max-[10rem]:col-span-2">
             {t(ask.allow ? 'take-over-allow-title' : 'take-over-stop-title', { name })}
           </Dialog.Title>
-          <div id="take-over-body" className="col-start-2 m-0 min-w-0 text-muted">
+          <div id="take-over-body" className="col-start-2 m-0 min-w-0 wrap-anywhere text-muted @max-[10rem]:col-span-2 @max-[10rem]:col-start-1">
             <p className="m-0">{t(ask.allow ? 'take-over-allow-body' : 'take-over-stop-body', { name })}</p>
             {failed && <p role="alert" className="m-0 mt-1 text-danger">{failureText(failed, ask.allow)}</p>}
           </div>

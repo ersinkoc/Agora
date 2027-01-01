@@ -371,4 +371,6 @@
 [data-agent-tasks='review'] .kit-btn--ghost { color: var(--accent); }
 .agent-task__facts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: 0; min-width: 0; font-size: var(--text-caption); color: var(--text-muted); }
 @container agent-tasks (max-width: 22rem) { .agent-task { gap: var(--space-2); padding: var(--space-2); } .agent-task > .kit-chip { width: 1.375rem; height: 1.375rem; } }
+/* With large text a task's title has the whole line, and its number the next. */
+@container agent-tasks (width < 13rem) { .agent-task__line { flex-wrap: wrap; } .agent-task__line > .agent-task__title { flex: 1 0 100%; } }
 @media (pointer: coarse) { .agent-task__open, .agent-task--pick { min-height: var(--tap); } }

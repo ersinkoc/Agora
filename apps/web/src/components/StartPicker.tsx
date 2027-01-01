@@ -68,17 +68,18 @@ export function StartPicker({ items, value, onChange, label, disabled, wrapLabel
   };
   return <>
     <button ref={field} type="button" role="combobox" aria-haspopup="listbox" aria-expanded={!!place} aria-controls={place ? id : undefined} aria-activedescendant={place ? `${id}-${at}` : undefined}
-      aria-label={label} data-start-picker={place ? 'open' : ''} data-value={value} disabled={disabled} className="start-picker" onClick={() => (place ? close() : open())} onBlur={close} onKeyDown={onKey}>
+      aria-label={label} data-start-picker={place ? 'open' : ''} data-value={value} disabled={disabled} className="start-picker @max-[16.5rem]/start-col:flex-wrap @max-[16.5rem]/start-col:gap-y-0 @max-[16.5rem]/start-col:py-1" onClick={() => (place ? close() : open())} onBlur={close} onKeyDown={onKey}>
       {chosen?.icon && <Icon name={chosen.icon} className="size-4 flex-none text-muted" />}
       <span className={labelClass}>{chosen?.label}</span>
-      {chosen?.note && <span className="flex-none text-caption text-muted">{chosen.note}</span>}
+      {chosen?.note && <span className="flex-none text-caption text-muted @max-[16.5rem]/start-col:order-1 @max-[16.5rem]/start-col:basis-full @max-[16.5rem]/start-col:ps-6">{chosen.note}</span>}
       <Icon name="chevronDown" className="size-4 flex-none text-muted" />
     </button>
-    {place && createPortal(<ul ref={list} id={id} role="listbox" aria-label={label} className="start-picker__list" style={place.style} onMouseDown={(e) => e.preventDefault()}>
-      {items.map((item, i) => <li key={item.value} id={`${id}-${i}`} role="option" aria-selected={item.value === value} data-at={i === at ? '' : undefined} data-value={item.value} onMouseEnter={() => setAt(i)} onClick={() => take(i)}>
+    {place && createPortal(<ul ref={list} id={id} role="listbox" aria-label={label} className="start-picker__list @container/picker" style={place.style} onMouseDown={(e) => e.preventDefault()}>
+      {/* With large text a note takes the line under its name, so the name keeps its words. */}
+      {items.map((item, i) => <li className="@max-[16.5rem]/picker:flex-wrap @max-[16.5rem]/picker:gap-y-0 @max-[16.5rem]/picker:py-1" key={item.value} id={`${id}-${i}`} role="option" aria-selected={item.value === value} data-at={i === at ? '' : undefined} data-value={item.value} onMouseEnter={() => setAt(i)} onClick={() => take(i)}>
         {item.icon && <Icon name={item.icon} className="size-4 flex-none text-muted" />}
         <span className={labelClass}>{item.label}</span>
-        {item.note && <span className="flex-none text-caption text-muted">{item.note}</span>}
+        {item.note && <span className="flex-none text-caption text-muted @max-[16.5rem]/picker:order-1 @max-[16.5rem]/picker:basis-full @max-[16.5rem]/picker:ps-6">{item.note}</span>}
         <Icon name="check" className={`size-4 flex-none text-accent ${item.value === value ? '' : 'invisible'}`} />
       </li>)}
     </ul>, place.host)}

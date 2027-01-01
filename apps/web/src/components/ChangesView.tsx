@@ -254,7 +254,7 @@ export function ChangesView({ load, read, changed, mark, since }: {
   const filters: Filter[] = ['all', 'modified', 'added', 'deleted', 'renamed'];
 
   return (
-    <div className="flex h-full min-h-0 flex-col" onKeyDown={onKey}>
+    <div className="@container/changes h-full min-h-0"><div className="flex h-full min-h-0 flex-col max-md:@max-[17rem]/changes:overflow-y-auto" onKeyDown={onKey}>
       <div className="ide-bar flex-none flex-wrap gap-y-1.5 border-b py-1.5">
         <span className="me-1 text-xs text-muted">{t('changes-summary', { count: files.length })} {totals.counted > 0 && <><Counts {...totals} />{totals.incomplete && <> · {t('changes-known-counts')}</>}</>}</span>
         <div role="radiogroup" aria-label={t('changes-filter')} className="flex flex-wrap items-center gap-1">
@@ -277,7 +277,8 @@ export function ChangesView({ load, read, changed, mark, since }: {
         {t('changes-newer')}<button type="button" className="button" onClick={() => setRound((r) => r + 1)}>{t('changes-refresh')}</button></p>}
       {(diff.truncated || (diff.named && files.some((f) => f.unread))) && <p role="status" className="m-0 flex-none border-b border-edge bg-tint-accent px-3 py-1.5 text-xs text-ink">{diff.named ? namedText(files, diff.truncated) : truncatedText(files.length, changed)}</p>}
 
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      {/* With large text on a phone the list and the tools fill the window: the whole view scrolls then, and the file keeps its own room. */}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row max-md:@max-[17rem]/changes:flex-none">
         <div role="listbox" tabIndex={0} aria-label={t('changes-list')} aria-activedescendant={activeOption}
           onKeyDown={onListKey} style={{ ['--list-w' as string]: `${listWidth}px` }}
           className="max-h-44 flex-none overflow-auto border-b border-line py-1 outline-none focus-visible:ring-1 focus-visible:ring-accent md:max-h-none md:w-[var(--list-w)] md:border-b-0">
@@ -316,23 +317,24 @@ export function ChangesView({ load, read, changed, mark, since }: {
         </div>
         <div className="hidden md:block"><Resizer side="start" value={listWidth} min={200} max={560} onChange={setListWidth} /></div>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col border-line md:border-s">
+        <div className="@container/file flex min-h-0 min-w-0 flex-1 flex-col border-line md:border-s max-md:@max-[17rem]/changes:h-72 max-md:@max-[17rem]/changes:flex-none">
           {!file ? <p className="muted p-4">{t('changes-pick')}</p> : (
             <>
-              <div className="ide-bar flex-none border-b py-1.5">
+              <div className="ide-bar flex-none border-b py-1.5 @max-[16.3rem]/file:flex-wrap @max-[16.3rem]/file:gap-x-1 @max-[16.3rem]/file:gap-y-0">
                 <StatusBadge status={file.status} />
-                <span className="min-w-0 flex-1 truncate font-mono text-[0.8125rem]" dir="ltr" title={visibleText(file.path)}>
+                {/* With large text the name has the first line, and the counts and buttons the next. */}
+                <span className="min-w-0 flex-1 truncate @max-[16.3rem]/file:basis-[calc(100%-3rem)] font-mono text-[0.8125rem]" dir="ltr" title={visibleText(file.path)}>
                   {file.path.includes('/') && <span className="text-muted">{visibleText(file.path.slice(0, file.path.lastIndexOf('/') + 1))}</span>}
                   <span className="font-semibold text-ink">{visibleText(baseName(file.path))}</span>
                   {file.oldPath && <span className="ms-2 text-xs text-muted">{t('changes-renamed-from', { name: visibleText(file.oldPath) })}</span>}
                 </span>
                 {hasLineCounts(listed ?? file) ? <Counts {...(listed ?? file)} /> : hasLineCounts(file) && <Counts {...file} />}
-                {read && gapsOf(file).length > 0 && <button type="button" className="ide-iconbtn w-auto px-2 text-xs" aria-pressed={whole.has(file.path)} onClick={() => toggleWhole(file)}>{t('changes-whole-file')}</button>}
+                {read && gapsOf(file).length > 0 && <button type="button" className="ide-iconbtn w-auto flex-none px-2 text-xs whitespace-nowrap @max-[16.3rem]/file:px-1" aria-pressed={whole.has(file.path)} onClick={() => toggleWhole(file)}>{t('changes-whole-file')}</button>}
                 <button type="button" className="ide-iconbtn" disabled={at <= 0} onClick={() => step(-1)} aria-label={t('changes-prev')} title={`${t('changes-prev')} (k)`}><Icon name="chevron" className="-rotate-90" /></button>
                 <button type="button" className="ide-iconbtn" disabled={at < 0 || at >= order.length - 1} onClick={() => step(1)} aria-label={t('changes-next')} title={`${t('changes-next')} (j)`}><Icon name="chevron" className="rotate-90" /></button>
               </div>
               <div ref={body} data-scroller role="region" aria-label={visibleText(file.path)} className="min-h-0 flex-1 overflow-auto bg-surface-0 focus-visible:-outline-offset-2"
-                tabIndex={showAll.has(file.path) ? 0 : -1 /* it takes the focus of Show all, and in a dialog Tab must lead on from it */}>
+                tabIndex={0 /* a long file is read with the keys too, and it takes the focus of Show all */}>
                 <FileBody key={file.path} file={file} layout={layout} wrap={wrap || layout === 'split'} text={textOf(file)}
                   opened={whole.has(file.path) ? 'all' : opened.get(file.path) ?? NONE} canExpand={!!read} onOpenGap={(g) => openGap(file, g)}
                   showAll={showAll.has(file.path)} onShowAll={() => setShowAll((s) => new Set([...s, file.path]))}
@@ -345,7 +347,7 @@ export function ChangesView({ load, read, changed, mark, since }: {
       <p className="m-0 hidden flex-none items-center gap-2 border-t border-line px-3 py-1 text-xs text-muted md:flex">
         <span className="ide-kbd">j</span><span className="ide-kbd">k</span>{t('changes-keys')}
       </p>
-    </div>
+    </div></div>
   );
 }
 

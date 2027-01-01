@@ -51,11 +51,11 @@ function FilterChip({ icon, label, lead, value, every, items, onChange, row }: {
   const on = !!value && every !== undefined;
   // What the choice is of: said before it where there is room, always in the tooltip and to a screen reader ("Columns by: Stage").
   const name = lead ?? label;
-  const select = <label title={row ? undefined : t('board-chip-title', { name, choice: items.find((x) => x.id === value)?.name ?? every ?? '' })} className={`${row ? 'flex min-h-11 px-3 text-body' : 'board-chip'} cursor-pointer items-center gap-1.5 ${on ? 'font-semibold text-ink' : ''}`} data-on={on || undefined}>
+  const select = <label title={row ? undefined : t('board-chip-title', { name, choice: items.find((x) => x.id === value)?.name ?? every ?? '' })} className={`${row ? 'flex min-h-11 px-3 text-body @max-[13rem]:flex-wrap @max-[13rem]:py-2' : 'board-chip'} cursor-pointer items-center gap-1.5 ${on ? 'font-semibold text-ink' : ''}`} data-on={on || undefined}>
     {icon && <Icon name={icon} className={`size-3.5 shrink-0 text-muted ${row ? '' : 'board-chip__lead'}`} />}
-    {(row || lead) && <span aria-hidden className={row ? 'flex-1 font-normal text-muted' : 'board-chip__lead text-muted'}>{row ? label : t('board-chip-lead', { name })}</span>}
+    {(row || lead) && <span aria-hidden className={row ? 'flex-1 font-normal text-muted @max-[13rem]:basis-[calc(100%-2rem)]' : 'board-chip__lead text-muted'}>{row ? label : t('board-chip-lead', { name })}</span>}
     <select aria-label={name} value={value} onChange={(e) => onChange(e.target.value)}
-      className={`min-w-0 cursor-pointer appearance-none truncate border-0 bg-transparent p-0 text-inherit outline-offset-2 ${row ? 'max-w-56 text-end [text-align-last:end]' : 'max-w-40 text-start'}`}>
+      className={`min-w-0 cursor-pointer appearance-none truncate border-0 bg-transparent p-0 text-inherit outline-offset-2 ${row ? 'max-w-56 text-end [text-align-last:end] @max-[13rem]:shrink @max-[13rem]:grow @max-[13rem]:basis-[60%] @max-[13rem]:ps-5 @max-[13rem]:text-start @max-[13rem]:[text-align-last:start]' : 'max-w-40 text-start'}`}>
       {every !== undefined && <option value="">{every}</option>}
       {items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
     </select>
@@ -103,7 +103,7 @@ const FOLDED: readonly string[] = ['machine', 'role', 'priority'];
 export function BoardFilters({ board, queryKey = boardKey(board) }: { board: BoardModel; queryKey?: string }) {
   const show = useBoardShow(board, queryKey);
   if (!show) return null;
-  return <div role="group" aria-label={t('shell-board-show')} className="grid" data-board-show="">
+  return <div role="group" aria-label={t('shell-board-show')} className="@container grid grid-cols-[minmax(0,1fr)]" data-board-show="">
     <FilterChip row icon="arrowUp" {...show.sort} />
     <FilterChip row icon="grid" {...show.group} />
     {show.filters.map(({ id, there: _, ...x }) => <FilterChip key={id} row {...x} />)}

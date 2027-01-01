@@ -3,7 +3,7 @@
 // Turkish (the longer words): on a touch screen 320 and 390 px wide at 200 %, and on a desktop 1440 px wide at 150 %. Page by page: Home,
 // Agents, Projects, a project's tabs, Team chat, Machines, a machine's pages, an agent, its conversation with a group of steps opened and
 // a step that runs, More, Settings and its sections. Then, on the phone at Agora's own largest text size (150 %), an agent's pages and the
-// windows and requests of PLACES. On each page it lists
+// windows and requests of PLACES; and at both sizes of the phone the windows of OPENED (t-18559). On each page it lists
 //   1. every text, picture and control that ends beyond the page's edge, or beyond a box that cuts what does not fit;
 //   2. every button whose words stand outside it,
 //      or stand higher than the pill drawn behind them (t-18505);
@@ -67,6 +67,26 @@ const PLACES = Object.entries({
   'start-grant': { url: '#/gallery', open: (page) => page.locator('[data-start-grant-gallery] .kit-btn').first().click(), part: '[data-start-grant-dialog]' },
   'sign-in': { url: '#/gallery', part: '[data-sign-in]' },
 }).filter(([name]) => !only || only.includes(name));
+// The windows a press opens on the pages above, at both large sizes of a phone: the page, what to press there one after the other, the window.
+const pressed = (page, ...names) => async (window) => {
+  await window.evaluate((to) => { location.hash = to; }, page);
+  await window.waitForLoadState('networkidle');
+  await window.waitForTimeout(350);
+  for (const name of names) await window.getByRole('button', { name, exact: true }).or(window.getByRole('menuitem', { name, exact: true })).filter({ visible: true }).first().click();
+};
+const OPENED = Object.entries({
+  'window-search': { open: pressed('#/', 'Ara'), part: '.palette' },
+  'window-start': { open: pressed('#/agents', 'Ajan başlat'), part: '.start-window' },
+  'window-changes': { open: pressed('#/agent/a1', '4 dosya değişti'), part: '[role="dialog"].inset-2' },
+  'window-about': { open: pressed('#/agent/a1', 'claude · amber için işlemler', 'Bu ajan hakkında'), part: ':is([data-agent-about], .tip-bubble)' },
+  'window-last-reply': { open: pressed('#/agent/a1', 'claude · amber için işlemler', 'Son yanıtı kopyala'), part: '[data-last-reply]' },
+  'window-agent-tasks': { open: pressed('#/agent/a1', 'Görevler, 2 açık'), part: '[data-agent-tasks-dialog]' },
+  'window-limits': { open: pressed('#/agent/a2', /^Plan limitleri · Bağlam/), part: '.reset-dialog' },
+  'window-board-show': { open: pressed('#/projects/demo-login/tasks', 'Göster'), part: '[data-phone-board-sheet]' },
+  'window-take-over': { open: pressed('#/machines/laptop/permissions', /devralabilsin/), part: '[data-take-over-confirm]' },
+  'window-colour': { open: async (page) => { await pressed('#/machines/laptop/settings')(page); await page.locator('[data-colour="custom"]').click(); }, part: '[data-colour-dialog]' },
+  'window-import-keys': { open: pressed('#/settings/keyboard', 'İçe aktar…'), part: '.keys-import' },
+}).map(([name, place]) => [name, { url: '#/demo', ...place }]).filter(([name]) => !only || only.includes(name));
 /** Runs in the page: only `part` stays, so what stands behind it is not read. A rule, for the gallery's late parts
  *  draw it anew; and the gallery shows each sample twice, dark and light: one is read. */
 function alone([part, end]) {
@@ -412,7 +432,7 @@ try {
           await demo.goto(`${base}#/demo`, { timeout: 120_000 });
           await demo.waitForSelector(ready, { timeout: 120_000 });
           await grow(demo);
-          for (const [name, place] of own ? [...PAGES.filter(([page]) => /^agent(-asks|-steps)?$/.test(page)), ...PLACES] : PAGES) {
+          for (const [name, place] of own ? [...PAGES.filter(([page]) => /^agent(-asks|-steps)?$/.test(page)), ...PLACES, ...OPENED] : touch ? [...PAGES, ...OPENED] : PAGES) {
             const page = place.url ? await ctx.newPage() : demo; // the gallery is big: its page goes when it is read
             if (place.url) {
               await page.setViewportSize({ width, height });

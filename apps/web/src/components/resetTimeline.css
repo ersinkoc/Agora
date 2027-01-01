@@ -117,3 +117,9 @@
 @container reset-slot (max-width: 4rem) {
   .shell-top__end .reset-trigger { display: none; }
 }
+/* With large text the first reset is one paragraph after its mark, so each line has the box's whole width. */
+@container reset (width < 11rem) {
+  .reset-first { display: block; padding: var(--space-2); }
+  .reset-first svg { display: inline-block; vertical-align: -0.125em; }
+  .reset-first strong { display: block; margin-inline-start: 0; }
+}

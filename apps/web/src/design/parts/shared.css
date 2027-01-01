@@ -104,7 +104,7 @@
   /* A sign's whole meaning, shown on hover, keyboard focus and tap (NoAskBadge): drawn over the page, above dialogs and menus, so a clipping
      row or the window's edge never cuts it. */
   .answer-moved { z-index: 70; pointer-events: none; } /* over a dialog: it speaks of a button in it (AnswerButton.tsx) */
-  .tip-bubble { @apply fixed z-60 w-max max-w-64 rounded-xs border border-line bg-surface-1 px-2 py-1 text-xs font-normal whitespace-normal text-ink; box-shadow: var(--shadow); }
+  .tip-bubble { @apply fixed z-60 w-max rounded-xs border border-line bg-surface-1 px-2 py-1 text-xs font-normal whitespace-normal text-ink; box-shadow: var(--shadow); max-width: min(16rem, calc(100vw - 16px)); /* Tip.tsx keeps 8 px at each side */ }
   .ide-section { @apply px-3 pb-1 pt-3 font-semibold text-ink; font-size: var(--text-strong); }
   .page { @apply mx-auto grid max-w-3xl gap-6 px-4 py-8; }
   .muted { @apply text-[0.8125rem] text-muted; }
@@ -142,7 +142,7 @@
   .palette { @apply fixed top-[12vh] left-1/2 z-50 grid w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-l border border-line; background: var(--surface-raised); box-shadow: var(--shadow-pop); }
   .palette__search { @apply flex items-center gap-2 border-b border-line px-4 text-muted; }
   .palette__input { @apply w-full min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-3.5 text-base text-ink outline-none; min-height: 0; }
-  .palette__list { @apply m-0 max-h-[50vh] overflow-y-auto p-1.5; }
+  .palette__list { container: palette / inline-size; @apply m-0 max-h-[50vh] overflow-y-auto p-1.5; }
   .palette__group + .palette__group { @apply mt-1.5; }
   .palette__heading { @apply px-2.5 pt-1.5 pb-1 font-semibold text-muted; font-size: var(--text-caption); }
   .palette__row { @apply flex min-w-0 cursor-pointer items-center gap-2.5 rounded-s px-2.5 py-1.5 text-ink; min-height: 2.25rem; }
@@ -150,6 +150,7 @@
   .palette__icon { @apply grid size-7 flex-none place-items-center rounded-s bg-surface-2 text-muted; }
   .palette__row[aria-selected='true'] .palette__icon { @apply text-accent; background: color-mix(in oklab, var(--accent) 18%, var(--surface-raised)); }
   .palette__label { @apply min-w-0 flex-1; overflow-wrap: anywhere; }
+  @container palette (width < 10rem) { .palette__row { @apply gap-1.5 px-1.5; } .palette__icon { @apply size-5; } }
   .palette__foot { @apply flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line px-4 py-2 text-muted; font-size: var(--text-caption); }
   .palette__foot span { @apply inline-flex items-center gap-1.5; }
 }

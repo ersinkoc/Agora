@@ -86,8 +86,8 @@ export function LastReplyDialog({ agents, access }: { agents: readonly AgentTile
         {/* Its keys stay in it: Escape closes this dialog only, and a typed letter is never a window shortcut behind it. */}
         <Dialog.Content data-last-reply aria-describedby={undefined}
           onKeyDown={(e) => { if (e.key === 'Escape' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1)) e.stopPropagation(); }}
-          className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
-          <div className="flex min-w-0 items-start gap-3">
+          className="@container fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-3 overflow-auto rounded-l border border-line bg-surface-raised p-5 max-[13rem]:p-3 text-ink shadow-pop">
+          <div className="flex min-w-0 items-start gap-3 @max-[10rem]:flex-col">
             <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="copy" /></span>
             <div className="min-w-0">
               <Dialog.Title className="m-0 break-words text-title font-semibold normal-case tracking-normal text-ink">{t('last-reply-title', { name })}</Dialog.Title>
