@@ -4,6 +4,9 @@
 // list stands at its end; scrolled back up from there the rows move with the wheel and never otherwise; Tab in both
 // directions, as fast as a held key, passes every row once and keeps the focused control in sight across the borders of the parts; a focused
 // row keeps the focus when it is scrolled away and nothing pulls the list back to it; a filter typed at the end shows its match at once.
+// Then "asks" (t-18714), 40 and 200 agents on a phone and in the side panel: an agent above the view that begins to ask takes more lines, and
+// gives them back once answered; the rows in sight stay, also when the first of them asks and goes up, alone, with its helpers or with the next one, with the browser's own hold on them and without (Safari has none). VIEWS=asks: only this.
+// Then "folds" (VIEWS=folds): an agent's helpers folded away and opened again while it is the first in sight; the pressed button stays.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -27,17 +30,24 @@ import { setLanguage, languageReady } from '/src/i18n.ts';
 import { initTheme } from '/src/themes/store.ts';
 import '/src/design/app.css';
 import '/src/shell/shell.css';
+import '/src/phone/phone.css';
 setLanguage('en'); await languageReady(); initTheme();
 const now = Date.now(), base = { machine: 'Laptop', machineId: 'laptop', project: 'Shop', projectId: 'p-shop', workspace: '/work/shop', branch: 'main', preview: '', accent: 'var(--agent-teal)', kind: 'codex', state: 'working', since: now - 90000 };
 const fleet = [];
-for (let u = 0; fleet.length < 500; u++) {
+const few = Number(new URLSearchParams(location.search).get('few')), phone = new URLSearchParams(location.search).has('phone');
+for (let u = 0; fleet.length < few; u++) { fleet.push({ ...base, id: 'laptop/u' + u, name: 'Agent ' + u, state: 'idle' });
+  if (u % 8 === 4) for (let i = 1; i < 4; i++) fleet.push({ ...base, id: 'laptop/u' + u + '-h' + i, name: 'Helper ' + u + '.' + i, state: 'idle', parentId: 'laptop/u' + u, parentName: 'Agent ' + u }); }
+for (let u = 0; !few && fleet.length < 500; u++) {
   fleet.push({ ...base, id: 'laptop/u' + u, name: 'Agent ' + u });
   if ([11, 36, 60, 61, 130, 240].includes(u)) for (let i = 1; i < (u === 130 ? 61 : 14); i++) fleet.push({ ...base, id: 'laptop/u' + u + '-h' + i, name: 'Helper ' + u + '.' + i, parentId: 'laptop/u' + u, parentName: 'Agent ' + u });
 }
 const machines = [{ id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 500, lastSeenMs: now }], noop = () => {};
 chooseListView(new URLSearchParams(location.search).get('view'));
-createRoot(document.getElementById('root')).render(h('div', { className: 'shell-side bg-surface-1 text-ink', style: { width: '960px', height: '100dvh', display: 'flex', flexDirection: 'column' } },
-  h(Explorer, { embedded: true, sheet: false, by: 'project', onBy: noop, fleet, machines, spread: new Map(), open: [], current: '', projects: [], project: '', onProject: noop, onToggle: noop, onCollapse: noop, onDismiss: noop })));
+const root = createRoot(document.getElementById('root')), ask = 'Run npm publish with the release notes of the shop and push the tag to the origin';
+const draw = agents => root.render(h('div', { className: phone ? 'phone-agents' : 'shell-side bg-surface-1 text-ink', style: { width: phone ? 'auto' : few ? '280px' : '960px', height: '100dvh', boxSizing: 'border-box', display: 'flex', flexDirection: 'column' } },
+  h(Explorer, { embedded: true, sheet: phone, by: 'project', onBy: noop, doingOf: a => a.state === 'needs-you' ? ask : undefined, fleet: agents, machines, spread: new Map(), open: [], current: '', projects: [], project: '', onProject: noop, onToggle: noop, onCollapse: noop, onDismiss: noop })));
+draw(fleet);
+window.__state = (ids, state) => { for (const id of [ids].flat()) { const i = fleet.findIndex(a => a.id === id); fleet[i] = { ...fleet[i], state }; } draw([...fleet]); };
 window.__ready = true;
 `;
 const PAGE = '/__long-list.html', ID = '\0virtual:long-list';
@@ -59,7 +69,42 @@ try {
   await server.listen();
   const url = `http://127.0.0.1:${server.httpServer.address().port}${PAGE}`;
   browser = await launch(pw, { executablePath: process.env.CHROME, args: ['--no-sandbox'] });
-  for (const view of process.env.VIEWS?.split(',') ?? ['card', 'line', 'detail', 'tiles', 'table', 'design']) {
+  const views = process.env.VIEWS?.split(',') ?? ['card', 'line', 'detail', 'tiles', 'table', 'design', 'asks', 'folds'];
+  if (views.includes('asks')) for (const phone of [true, false]) for (const few of [40, 200]) for (const view of ['card', 'detail', 'tiles']) for (const holds of [true, false]) {
+    const words = `asks, ${phone ? 'phone' : 'side panel'}, ${few} agents, ${view}, ${holds ? "the browser's own hold" : 'no hold of the browser'}`;
+    const page = await (await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: 700 }, hasTouch: phone })).newPage(); page.on('pageerror', e => errors.push(String(e)));
+    await page.goto(`${url}?view=${view}&few=${few}${phone ? '&phone' : ''}`); await page.waitForFunction(() => window.__ready && document.querySelector('[data-agent-row]')); await page.evaluate(() => document.fonts.ready);
+    if (!holds) await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+    const nav = page.locator('nav[data-agent-count]'), to = async top => { await nav.evaluate((e, v) => { e.scrollTop = v < 0 ? e.scrollHeight : v; }, top); await rest(page); };
+    const place = id => page.evaluate(id => document.querySelector(`[data-agent-row="laptop/u${id}"]`)?.getBoundingClientRect().top ?? NaN, id);
+    const high = () => nav.evaluate(e => e.scrollHeight), off = []; let grew;
+    // With `first` at the top of the view (none: the view at its end), those in `who` begin to ask and are answered; `seen` stays where it is.
+    // (Tiles are all of one height. There the next one may take the free place beside another, and the one after it goes a line down: the
+    // next one is what stays.)
+    for (const [scene, first, who, seen] of [['above', 10, ['u8'], 11], ['the first in sight', 10, ['u10'], 11], ['the first with its helpers', 12, ['u12'], 13],
+      ['one of its helpers too', 12, ['u12', 'u12-h1'], 13], ['two neighbours', 17, ['u17', 'u18'], 19], ['above, at the end', undefined, ['u8'], few === 40 ? 28 : 144]]) {
+      await to(first === undefined ? -1 : 700); if (first !== undefined) { await nav.evaluate((e, id) => { e.scrollTop += document.querySelector(`[data-agent-row="laptop/u${id}"]`).getBoundingClientRect().top - e.getBoundingClientRect().top - 2; }, first); await rest(page); }
+      for (const state of ['needs-you', 'idle']) { const top = await place(seen), was = await high(); await page.evaluate(([who, state]) => window.__state(who.map(w => `laptop/${w}`), state), [who, state]); await rest(page);
+        const by = Math.round(await place(seen) - top); grew ??= await high() - was; if (!(Math.abs(by) <= 1)) off.push(`${scene}, ${state}: ${by} px`); }
+    }
+    check((view === 'tiles' || grew >= 20) && !off.length, `${words}: the rows in sight stay (${off.length ? off.join('; ') : `the list grew by ${Math.round(grew)} px`})`);
+    await to(0); await page.evaluate(() => window.__state('laptop/u3', 'needs-you')); await rest(page); check(await nav.evaluate(e => e.scrollTop) === 0, `${words}: at its top the list stays at its top`);
+    await page.context().close();
+  }
+  // An agent's helpers folded away and opened again while the agent is the first in sight: the button that was pressed stays under the pointer.
+  if (views.includes('folds')) for (const phone of [true, false]) for (const view of ['card', 'line', 'detail', 'tiles']) for (const holds of [true, false]) {
+    const words = `folds, ${phone ? 'phone' : 'side panel'}, ${view}, ${holds ? "the browser's own hold" : 'no hold of the browser'}`;
+    const page = await (await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: 700 }, hasTouch: phone })).newPage(); page.on('pageerror', e => errors.push(String(e)));
+    await page.goto(`${url}?view=${view}&few=40${phone ? '&phone' : ''}`); await page.waitForFunction(() => window.__ready && document.querySelector('[data-agent-row]')); await page.evaluate(() => document.fonts.ready);
+    if (!holds) await page.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+    const nav = page.locator('nav[data-agent-count]'), button = page.locator('[data-helper-toggle="laptop/u12"]'), top = () => button.evaluate(e => e.getBoundingClientRect().top);
+    await nav.evaluate(e => { e.scrollTop += document.querySelector('[data-agent-row="laptop/u12"]').getBoundingClientRect().top - e.getBoundingClientRect().top - 2; }); await rest(page);
+    const by = [], scrolled = await nav.evaluate(e => e.scrollTop);
+    for (const open of ['false', 'true']) { const was = await top(); await button.evaluate(e => e.click()); await rest(page); by.push(await button.getAttribute('aria-expanded') === open ? Math.round(await top() - was) : NaN); }
+    check(scrolled > 0 && Math.abs(by[0]) <= 1 && Math.abs(by[1]) <= 1, `${words}: the pressed button stays (folded ${by[0]} px, opened again ${by[1]} px)`);
+    await page.context().close();
+  }
+  for (const view of views.filter(v => v !== 'asks' && v !== 'folds')) {
     const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: view === 'design' ? 'reduce' : 'no-preference' })).newPage(); page.on('pageerror', e => errors.push(String(e)));
     await page.goto(`${url}?view=${view}`); await page.waitForFunction(() => window.__ready && document.querySelector('[data-agent-row]')); await page.evaluate(() => document.fonts.ready); await page.mouse.move(400, 500);
     const nav = page.locator('nav[data-agent-count]');

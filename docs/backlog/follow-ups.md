@@ -22,11 +22,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   that keeps any `Command`'s pipes and std's `Child` waits for a stable `CommandExt::spawn_with_attributes`, or for a child type of our own.
   `PROC_THREAD_ATTRIBUTE_JOB_LIST` needs Windows 10 or Server 2016: refuse an older system before the helper is made.
 
-- **An agent above the view that begins to ask can move the list of agents, in a browser that does not hold the place itself** (t-15741,
-  2026-12-31). Its row grows from idle to asking by 36 px (52 px in the narrowest list, card view). Chromium holds the rows in sight
-  (256 to 256 px); with its scroll anchoring off they move by as much. `sightKeeper` answers for parts being drawn, not for a row that
-  grows. Not tried in WebKit.
-
 - **While a machine is away, the owner cannot read how the flow on its own board stood** (t-18367, 2026-12-31). The project has no Flow tab
   then, Home tells nothing of the flow, and a card says only which flow it is in and that this window does not know the step. Nothing of it is
   untrue, and all of it is back with the machine; the last known step, marked as such, is not kept.

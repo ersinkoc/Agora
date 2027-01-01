@@ -3558,7 +3558,9 @@ list. A batch not drawn yet stands at the height per row of the first batch meas
 lower, the list scrolls by the difference before the paint, so the rows in sight stay where they are. While the view glides
 (a wheel, a finger) no place is written, since that can end the glide: a margin on the list's first child holds the rows, and once the view
 rests it becomes a scroll of the same size in one step. What the observers of one frame ask
-for is done once, at the start of the next one, for all lists in the view. A list entered from its end no longer jumps on the way up, and
+for is done once, at the start of the next one, for all lists in the view. The rows in sight also stay when an agent above them begins to
+ask and its row takes more lines: each drawing of a list that is not at its top notes where the rows in sight stand and puts them back
+(`HoldSight`). A list entered from its end no longer jumps on the way up, and
 sent to its end it stands there (`listEstimate.test.tsx`, `scripts/e2e-long-list.mjs`). The table records two paired Chromium runs with the
 corrected fixture and the same benchmark script. Both builds showed 500 agents, 50 projects and 10 machines. Picking waits for a visible row
 after moving the scrollbar. The click-to-frame timer starts when the row is ready. The runner counts samples that need more than two

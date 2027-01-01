@@ -2,6 +2,7 @@
 // What the observers of one frame ask for is done together at the start of the next one, for all lists in the scrolled view: note where
 // the first row in sight stands, change, and put it back there, all before that frame is painted: by scrolling, or, while the view glides,
 // by a margin that becomes a scroll once it rests.
+import { Component } from 'react';
 import { flushSync } from 'react-dom';
 
 type Change = { list: object; run: () => void };
@@ -143,4 +144,53 @@ export function keepSight(viewport: HTMLElement, list: object, run: () => void):
 export function forgetSight(viewport: HTMLElement, list: object): void {
   const changes = waiting.get(viewport) ?? [];
   for (let i = changes.length - 1; i >= 0; i--) if (changes[i]!.list === list) changes.splice(i, 1);
+}
+
+/** Before rows are drawn anew for another reason, such as an agent above that begins to ask and takes more lines (t-18714): notes where the
+ *  rows in sight stand. Call what it returns once they are drawn, before the frame is painted. It measures no row below the view, and none
+ *  at all while the view stands at its top, where nothing is above it. */
+export function holdSight(viewport: HTMLElement): (() => void) | undefined {
+  const before = viewport.scrollTop, end = endOf(viewport), bottom = before + viewport.clientHeight;
+  if (before <= 0 || before > end + 1) return undefined; // at its top, or pulled beyond its end by a finger
+  const number = (row: Element) => Number(row.getAttribute('aria-posinset'));
+  // A helper in a list of its own goes where its agent goes: the numbers of both, its own first.
+  const numbers = (row: Element | null | undefined): number[] => (row && row !== viewport ? [number(row), ...numbers(row.parentElement?.closest('li[aria-posinset]'))] : []);
+  const rows: { row: Element; list: Element | null; at: number; n: number[] }[] = [];
+  for (const row of viewport.querySelectorAll('li[aria-posinset]')) {
+    const at = place(viewport, row);
+    if (at >= bottom) break;
+    if (at >= before) rows.push({ row, list: row.parentElement, at, n: numbers(row) });
+  }
+  if (rows.length === 0) return undefined;
+  const motion = motionOf(viewport), glides = motion.gliding && before < end - 1;
+  const own = viewport.style.overflowAnchor;
+  viewport.style.overflowAnchor = 'none';
+  if (glides) hold(viewport, motion, motion.room + before + viewport.clientHeight);
+  return () => {
+    // Of the rows that kept their number or still have their neighbour, the one whose numbers changed least, the first of them: who goes up
+    // to the others that ask, alone, with its helpers or with the next one, is not followed there, and an agent whose helpers the person
+    // folds away stays under the pointer.
+    let mark: typeof rows[number] | undefined, least = Infinity;
+    for (const [i, one] of rows.entries()) {
+      if (!one.row.isConnected) continue;
+      const now = numbers(one.row), far = one.n.reduce((sum, n, k) => sum + Math.abs((now[k] ?? 0) - n), 0);
+      const next = rows.slice(i + 1).find(other => other.list === one.list);
+      const stays = far === 0 || !!next && next.row.isConnected && number(next.row) - now[0]! === next.n[0]! - one.n[0]!;
+      if (stays && far < least) { mark = one; least = far; }
+    }
+    const moved = mark ? place(viewport, mark.row) - mark.at : 0;
+    if (glides) {
+      owe(viewport, motion, before + moved - viewport.scrollTop);
+      hold(viewport, motion, Math.max(0, Math.ceil(before - (endOf(viewport) - motion.room))));
+    } else write(viewport, motion, before + moved);
+    viewport.style.overflowAnchor = own;
+  };
+}
+
+/** Drawn by a list beside its rows: holds the sight through each drawing of the list, except the one in which the person folds or opens a
+ *  part of it (`folded` is another): what they pressed stays where it is then. React tells only a class before it changes the page. */
+export class HoldSight extends Component<{ viewport: HTMLElement | null; folded?: unknown }> {
+  override getSnapshotBeforeUpdate(before: { folded?: unknown }) { return before.folded !== this.props.folded ? null : (this.props.viewport && holdSight(this.props.viewport)) ?? null; }
+  override componentDidUpdate(_props: unknown, _state: unknown, drawn: (() => void) | null) { drawn?.(); }
+  override render() { return null; }
 }

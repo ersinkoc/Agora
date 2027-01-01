@@ -29,6 +29,7 @@ import { useAgentRoles } from './useAgentRole';
 import { leaderFirst } from '../net/team';
 import { GroupByControl, groupTitle } from './GroupByControl';
 import { ExplorerRows } from './ExplorerRows';
+import { HoldSight } from './sightKeeper';
 import { MiddleEllipsis } from './MiddleEllipsis';
 import { ProjectChip, ProjectColourMenu, ProjectFolder } from './ProjectMark';
 import { assignProjectColours, useProjectColourOf } from '../net/projectColour';
@@ -605,6 +606,7 @@ export function Explorer({ sheet, doingOf, by, onBy, spread, fleet, machines, op
         sideways. A classic scrollbar takes its room only while the list scrolls: a room kept always cut every row by its width
         (a helper's name below its floor, t-4097). */}
     <nav ref={setViewport} data-agent-count={fleet.length} data-list-view={listView} data-card-lines={cardLines} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1 pt-1.5 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
+      <HoldSight viewport={viewport} folded={folded} />
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {removal.line}
       {waiting.length > 0 && <section data-needs-you className="ide-group" aria-label={t('state-needs-you')}>

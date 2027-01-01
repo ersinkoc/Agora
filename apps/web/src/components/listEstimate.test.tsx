@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ExplorerRows } from './ExplorerRows';
-import { keepSight, RESTS_MS } from './sightKeeper';
+import { holdSight, keepSight, RESTS_MS } from './sightKeeper';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 type Watch = { tell: (entries: unknown[]) => void; seen: Set<Element> };
@@ -267,4 +267,87 @@ it('goes on to the end after the End key when the parts drawn on the way moved i
     // A new agent comes while the list glides: the end is where it is then.
     expect(after(() => { press('End'); viewport.scrollTop = 3000; viewport.dispatchEvent(new Event('scroll')); keepSight(viewport, {}, () => { high += 60; }); frame(); })).toBe(end + 60);
   } finally { vi.useRealTimers(); }
+});
+
+// t-18714: rows drawn anew for another reason than the list's own parts, here an agent above that begins to ask and takes more lines.
+const stand = (tops: Record<string, () => number>) => {
+  const box = document.createElement('nav'), list = box.appendChild(document.createElement('ul'));
+  list.style.margin = '0px';
+  for (const [i, id] of Object.keys(tops).entries()) {
+    const row = list.appendChild(document.createElement('li'));
+    row.dataset.row = id; row.setAttribute('aria-posinset', String(i + 1));
+    row.getBoundingClientRect = () => ({ top: tops[id]!() + (parseFloat(list.style.marginTop) || 0) - box.scrollTop }) as DOMRect;
+  }
+  document.body.append(box);
+  vi.spyOn(box, 'scrollHeight', 'get').mockReturnValue(4000);
+  vi.spyOn(box, 'clientHeight', 'get').mockReturnValue(500);
+  box.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
+  return { box, list, rows: [...list.children] as HTMLElement[] };
+};
+
+it('holds the rows in sight when a row above them gets higher or lower, and leaves the view alone at its top', () => {
+  let more = 0;
+  const { box } = stand({ a: () => 0, b: () => 800 + more, c: () => 880 + more });
+  box.scrollTop = 780;
+  for (const [by, to] of [[36, 816], [0, 780]] as const) { const drawn = holdSight(box)!; more = by; drawn(); expect(box.scrollTop).toBe(to); }
+  expect(box.style.overflowAnchor ?? '').toBe('');
+  box.scrollTop = 0;
+  expect(holdSight(box)).toBeUndefined();
+});
+
+it('does not follow a row in sight that goes up to the others that ask: its neighbours stay', () => {
+  let gone = false;
+  const { box, rows: [, b, c, d] } = stand({ a: () => (gone ? 120 : 0), b: () => (gone ? 0 : 800), c: () => (gone ? 920 : 880), d: () => (gone ? 1000 : 960) });
+  box.scrollTop = 780;
+  const drawn = holdSight(box)!;
+  gone = true;
+  for (const [row, n] of [[b, 1], [c, 3], [d, 4]] as const) row!.setAttribute('aria-posinset', String(n));
+  drawn();
+  expect(box.scrollTop).toBe(820); // c and d stand 40 px lower in the list
+});
+
+it('does not follow rows that go up together: two neighbours, or an agent with its helpers in a list of their own', () => {
+  let gone = false;
+  const pair = stand({ a: () => (gone ? 160 : 0), b: () => (gone ? 0 : 800), c: () => (gone ? 80 : 880), d: () => (gone ? 1000 : 960), e: () => (gone ? 1080 : 1040) });
+  pair.box.scrollTop = 780;
+  const drawn = holdSight(pair.box)!; gone = true;
+  for (const [i, n] of [[1, 1], [2, 2], [0, 3]] as const) pair.rows[i]!.setAttribute('aria-posinset', String(n));
+  drawn();
+  expect(pair.box.scrollTop).toBe(820); // d and e stand 40 px lower
+  gone = false;
+  const tiles = stand({ a: () => (gone ? 200 : 0), b: () => (gone ? 0 : 800), c: () => (gone ? 1000 : 960), d: () => (gone ? 1080 : 1040) });
+  const inner = tiles.rows[1]!.appendChild(document.createElement('ul'));
+  for (const i of [1, 2]) { // the helpers keep their numbers, as only their agent goes
+    const row = inner.appendChild(document.createElement('li')); row.setAttribute('aria-posinset', String(i));
+    row.getBoundingClientRect = () => ({ top: (gone ? 0 : 800) + i * 40 - tiles.box.scrollTop }) as DOMRect;
+  }
+  tiles.box.scrollTop = 780;
+  const redrawn = holdSight(tiles.box)!; gone = true;
+  for (const [i, n] of [[1, 1], [0, 2]] as const) tiles.rows[i]!.setAttribute('aria-posinset', String(n));
+  redrawn();
+  expect(tiles.box.scrollTop).toBe(820);
+});
+
+it('holds an agent whose helpers go by themselves: it kept its number, though its neighbour is gone', () => {
+  let gone = false;
+  const { box, rows: [, , h1, h2, c, d] } = stand({ a: () => 0, b: () => 800, h1: () => 880, h2: () => 960, c: () => (gone ? 880 : 1040), d: () => (gone ? 960 : 1120) });
+  box.scrollTop = 780;
+  const drawn = holdSight(box)!; gone = true;
+  h1!.remove(); h2!.remove(); c!.setAttribute('aria-posinset', '3'); d!.setAttribute('aria-posinset', '4');
+  drawn();
+  expect(box.scrollTop).toBe(780);
+});
+
+it('writes no place for it while the view glides, and pays once it rests; none while a finger pulls the view beyond its end', () => {
+  let more = 0;
+  const { box, list } = stand({ a: () => 0, b: () => 800 + more, c: () => 880 + more });
+  box.scrollTop = 780; holdSight(box)!();
+  box.dispatchEvent(new Event('scroll'));
+  const set = vi.spyOn(box, 'scrollTop', 'set'); set.mockClear();
+  const drawn = holdSight(box)!; more = 36; drawn();
+  expect([set.mock.calls.length, list.style.marginTop]).toEqual([0, '-36px']);
+  box.dispatchEvent(new Event('scrollend'));
+  expect([box.scrollTop, list.style.marginTop]).toEqual([816, '0px']);
+  box.scrollTop = 3560;
+  expect(holdSight(box)).toBeUndefined();
 });
