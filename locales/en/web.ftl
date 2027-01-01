@@ -977,6 +977,7 @@ prompt-intro-watching = This agent works through requests, not a terminal.
 prompt-label = What should it do?
 prompt-send = Send
 prompt-sent = Sent.
+prompt-sent-terminal = Sent to the terminal.
 prompt-failed = It did not go through. Try again.
 prompt-waiting-confirmation = Waiting for delivery confirmation…
 prompt-typed = We could not confirm that your message was sent. Before sending it again, look at the input box and the last messages in the agent’s terminal.

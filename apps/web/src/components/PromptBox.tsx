@@ -1093,7 +1093,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview, st
     const el = log.current;
     if (el && !atBottom(el)) leave();
   };
-  const wordsOf = (s: 'ok' | 'queued' | 'typed' | PromptFailure) => t({ ok: 'prompt-sent', queued: 'prompt-queued', typed: 'prompt-typed', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed', too_long: 'prompt-queue-too-long' }[s]);
+  const wordsOf = (s: 'ok' | 'queued' | 'typed' | PromptFailure) => t({ ok: agent.terminal === true && !agent.surfaceUnknown ? 'prompt-sent-terminal' : 'prompt-sent', queued: 'prompt-queued', typed: 'prompt-typed', full: 'prompt-queue-full', no_answer: 'prompt-no-answer', exited: 'prompt-agent-exited', unanswered: 'prompt-unanswered', failed: 'prompt-failed', too_long: 'prompt-queue-too-long' }[s]);
   const failedWords = (r: PromptResult | undefined) => refusalSentence(r, PROMPT_OUTCOME, agent.machine || undefined);
   const sentText = sent && (sent !== 'queued' || queuedNote(sent, waitingCount, arrived, working)) && wordsOf(sent);
   const sentWords = sent === 'failed' ? failedWords(refused) : sentText;

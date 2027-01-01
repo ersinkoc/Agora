@@ -912,6 +912,7 @@ prompt-intro-watching = Bu ajan terminalle değil, isteklerle çalışır.
 prompt-label = Ne yapmalı?
 prompt-send = Gönder
 prompt-sent = Gönderildi.
+prompt-sent-terminal = Terminale gönderildi.
 prompt-failed = Gönderilemedi. Yeniden deneyin.
 prompt-waiting-confirmation = İletim onayı bekleniyor…
 prompt-typed = Mesajınızın gönderildiğini doğrulayamadık. Yeniden göndermeden önce ajanın terminalindeki giriş kutusuna ve son mesajlara bakın.

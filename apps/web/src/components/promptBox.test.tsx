@@ -239,6 +239,25 @@ describe('following through a resize', () => {
 });
 
 describe('the composer', () => {
+  it.each([
+    ['en', { terminal: true }, 'Sent to the terminal.'],
+    ['tr', { terminal: true }, 'Terminale gönderildi.'],
+    ['en', { terminal: false }, 'Sent.'],
+    ['tr', { terminal: false }, 'Gönderildi.'],
+    ['en', { terminal: undefined }, 'Sent.'],
+    ['en', { terminal: true, surfaceUnknown: true }, 'Sent.'],
+  ] as const)('reports a successful send in %s for %o', async (language, surface, expected) => {
+    setLanguage(language);
+    act(() => root.render(<PromptBox agent={agent(surface)} send={async () => true} />));
+    const box = host.querySelector('textarea') as HTMLTextAreaElement;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(box, 'hello');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[type=submit]')!.click(); });
+    expect(host.querySelector('[data-send-wait][role=status]')?.textContent).toBe(expected);
+  });
+
   it('does not send on the Enter that confirms an input method candidate (Safari fires it after compositionend)', () => {
     expect(sendsOnEnter({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 13 }, 1000)).toBe(true);
     expect(sendsOnEnter({ key: 'Enter', shiftKey: true, keyCode: 13 }, 1000)).toBe(false);

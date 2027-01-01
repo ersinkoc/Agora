@@ -51,9 +51,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Tab, uneven rows) and the measuring script are kept with agent-36 on the mac (patch 79aaab94d460). What the rest of the first picture's
   time goes on is not known. The agents' way, taking far rows out of the page, was not tried: the browser's search would not find them.
 
-- **On Windows a prompt for a program that never reads its input shows as sent** (t-17908, from reading by agent-169, 2026-12-31). The
-  console host takes input whether or not the program reads it, so the write ends at once (`conpty.rs`) and nothing tells the node that the
-  prompt was not taken. On macOS and Linux the write waits, and its sender hears that the prompt was not typed.
+- **A terminal write does not confirm that the program read a prompt** (t-17908, from reading by agent-169, 2026-12-31).
+  On Windows, ConPTY can accept even a large prompt while the program has not read it. On macOS and Linux a full input queue can
+  leave a started write unconfirmed. On all three, a completed terminal write does not prove the program read the prompt.
 
 - **The glob package used to generate the web's protocol code has open advisories** (t-18316, `npm audit`, 2026-12-31). All moderate, for
   glob 9.2.0 to 15.0.13; `apps/web/package-lock.json` holds 14.0.7, for `protobufjs-cli` alone, a development dependency that is not in the
