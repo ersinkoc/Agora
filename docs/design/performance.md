@@ -3684,6 +3684,12 @@ work of another agent may have overlapped some samples):
 | A board of 90 cards, 500 agents | 196, 181, 186 | 117, 119, 119 |
 | A board of 90 cards, 76 agents | 72, 78, 68 | 53, 58, 54 |
 
+**Whose project an agent is, is worked out once for each name (t-18968).** The list of projects beside a board folded two project names for
+each project and each agent at every change. `net/projectIds.ts` remembers the answer for up to 1,000 names. A board of 90 cards with 500
+agents, about four changes a second, ms of each second, three rounds in turn (AERO alone, headless Chrome, 1440 px, not minified): 130, 131
+and 137 before, 114, 122 and 111 after. Home stays as it was (54 to 56). Tried and left out: measuring a lane's edge outside the drawing,
+which the profile gave 10 ms, came to 115, 111 and 112: within the spread of the rounds.
+
 **A diff of 10 000 changed lines** is drawn as a window since #511, in the review screen and in `DiffDialog` (it uses the same
 `ChangesView`): `scripts/e2e-changes-large.mjs` opens a file rewritten whole (20 000 rows), Show all and side by side with **no
 main-thread task over 50 ms** and 72 rows in the DOM.

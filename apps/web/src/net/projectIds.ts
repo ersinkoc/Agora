@@ -3,8 +3,22 @@ import { foldProjectSpelling as foldRemoteSpelling } from './projectSpelling';
 
 const moves = new Map(Object.entries(knownMoves));
 
+// t-18968: lists compare each project with each agent at every change, and the answer for an id never changes: it is remembered. Ids come
+// from the machines, so what is remembered has an end, and then begins anew.
+export const REMEMBERED_IDS = 1000;
+const folds = new Map<string, string>();
+
 /** ADR-0189: browser settings follow a repository move and keep the original project's root commit. */
 export function foldProjectId(id: string): string {
+  let folded = folds.get(id);
+  if (folded === undefined) {
+    if (folds.size >= REMEMBERED_IDS) folds.clear();
+    folds.set(id, (folded = fold(id)));
+  }
+  return folded;
+}
+
+function fold(id: string): string {
   const folded = foldRemoteSpelling(id);
   const hash = folded.lastIndexOf('#');
   if (hash < 0) return folded;
