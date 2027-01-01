@@ -982,7 +982,8 @@ impl MeshServer {
                     now_ms,
                 };
                 // t-17166: save owed notices durably beside the store before committing, only when this step produces one.
-                let staged = if w.notices.is_empty() {
+                // A frozen board refuses before writing. Retrying must not stage another copy.
+                let staged = if w.notices.is_empty() || board.is_failed() {
                     Vec::new()
                 } else {
                     board.stage_flow_notices(project, &before, &rt, &w.notices, now_ms)
@@ -1025,7 +1026,7 @@ impl MeshServer {
                     Err(error) => {
                         if !staged.is_empty() {
                             let ids: Vec<String> = staged.into_iter().map(|n| n.id).collect();
-                            // If the board is frozen (`is_failed()`), the write outcome is unknown: forget in memory only so the running node
+                            // If the board is frozen (`is_failed()`), the write outcome is unknown: hide the notice so the running node
                             // says nothing and the next start's `restore` decides by `flow_digest`. For every other error (including
                             // `BoardNotSaved`), the step definitely did not happen, so remove the entry from the sidecar too.
                             if board.is_failed() {

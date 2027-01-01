@@ -10443,6 +10443,70 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             .collect()
     }
 
+    #[test]
+    fn t18872_frozen_driver_does_not_stage_the_same_notice_on_every_tick() {
+        let n = led("flow-notice-frozen");
+        guarded(&n);
+        let _task = agent_task(&n, "one");
+        let flow = TRIAGE.replace(
+            r#"next = "park""#,
+            r#"next = "later"
+
+[[steps]]
+id = "later"
+kind = "message"
+to = "leader"
+text = "Second notice."
+next = "park""#,
+        );
+        let enable = signed(&n.owner, "dev-1", flow.into_bytes(), Vec::new(), 1, |s| {
+            s.name = "triage".into();
+            s.budget = Some(v1::FlowBudget {
+                tasks: 2,
+                ..Default::default()
+            });
+        });
+        info(&n, enable).unwrap();
+        let sha: [u8; 32] = n.mesh.flow_info(P).unwrap().flow_sha256.try_into().unwrap();
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        let now = crate::grants::now_ms();
+        assert_eq!(n.mesh.step_flow_once_for_test(P, &sha, now, &mut cache), 0);
+        assert_eq!(
+            n.mesh.step_flow_once_for_test(P, &sha, now + 1, &mut cache),
+            1
+        );
+        let owed = n.mesh.pending_flow_notices_for_test();
+        assert_eq!(owed.len(), 1);
+
+        // A changed file digest makes a failed write uncertain even though the JSON is still valid.
+        let dir = n.dir.join("data");
+        let store = dir.join("local-task-boards.json");
+        let mut bytes = std::fs::read(&store).unwrap();
+        bytes.push(b'\n');
+        std::fs::write(store, bytes).unwrap();
+        n.mesh.fail_store_write_for_test(true);
+        assert_eq!(
+            n.mesh.step_flow_once_for_test(P, &sha, now + 2, &mut cache),
+            0
+        );
+        let file = dir.join("local-task-board-flow-notices.json");
+        let first = std::fs::read(&file).unwrap();
+        let saved: serde_json::Value = serde_json::from_slice(&first).unwrap();
+        assert_eq!(saved["owed"].as_array().unwrap().len(), 2);
+        for tick in 1..=4 {
+            assert_eq!(
+                n.mesh
+                    .step_flow_once_for_test(P, &sha, now + tick * 1000, &mut cache),
+                0
+            );
+            assert_eq!(n.mesh.pending_flow_notices_for_test(), owed);
+            assert!(
+                std::fs::read(&file).unwrap() == first,
+                "re-staged at tick {tick}"
+            );
+        }
+    }
+
     /// t-17166: a flow's leader notice survives the node ending right after the step's commit, and is delivered exactly once on restart.
     #[test]
     fn leader_notice_survives_node_end_after_step_commit_exactly_once() {
