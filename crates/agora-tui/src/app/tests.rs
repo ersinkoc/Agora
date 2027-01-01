@@ -357,6 +357,77 @@ mod app_tests {
     }
 
     #[test]
+    fn t18951_start_footer_names_each_answer_once_at_eighty_columns() {
+        use agora_protocol::v1::{ApprovalSnapshot, Snapshot};
+        let mut rows = rows();
+        rows[2].request = true;
+        rows[2].approval = "a".into();
+        let app = App {
+            tabs: vec![rows[2].id.clone()],
+            focus: Focus::Terminal,
+            ..Default::default()
+        };
+        let snapshot = Snapshot {
+            approvals: vec![ApprovalSnapshot {
+                approval_id: "a".into(),
+                agent_id: rows[2].id.clone(),
+                action: "agent.start".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for lang in ["en", "tr"] {
+            let catalog = in_words(lang);
+            let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            let mut tui = Tui::new(TestBackend::new(80, 24)).unwrap();
+            for notice in [
+                String::new(),
+                text("tui-tab-answer-read-first", &[]),
+                text("tui-tab-answer", &[]),
+            ] {
+                tui.draw(|f| {
+                    app.draw_timed(
+                        f,
+                        &Screen {
+                            rows: &rows,
+                            terminal: None,
+                            details: &[],
+                            notice: &notice,
+                            panels: None,
+                            no_screen: None,
+                            conversation: None,
+                            dialog: None,
+                            note: None,
+                            tiles: &[],
+                            frame: None,
+                            projects: None,
+                            activity: None,
+                            colors: ColorMode::Mono,
+                            t: &text,
+                        },
+                        Some(&snapshot),
+                        0,
+                        0,
+                    );
+                })
+                .unwrap();
+                let buf = tui.backend().buffer();
+                let line = (0..80).map(|x| buf[(x, 23)].symbol()).collect::<String>();
+                assert!(line.contains(notice.as_str()), "{line}");
+                for key in ["Alt+Y", "Alt+N"] {
+                    assert_eq!(line.matches(key).count(), 1, "{line}");
+                }
+                if notice.is_empty() {
+                    assert!(
+                        line.contains(if lang == "tr" { "oku" } else { "read" }),
+                        "{line}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn t18923_the_tree_and_dialog_clock_fit_at_eighty_columns() {
         use agora_protocol::v1::{ApprovalSnapshot, Snapshot};
         let catalog = in_words("tr");

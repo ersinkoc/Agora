@@ -443,7 +443,21 @@ impl App {
                     .active_agent()
                     .is_some_and(|id| s.rows.iter().any(|r| r.id == id && r.request)) =>
             {
-                key!("tui-app-keys-terminal-waiting")
+                let start = snapshot
+                    .and_then(|ss| {
+                        let id = self.active_agent()?;
+                        ss.approvals.iter().find(|a| a.agent_id == id)
+                    })
+                    .is_some_and(|a| a.action == "agent.start");
+                if !start {
+                    key!("tui-app-keys-terminal-waiting")
+                } else if s.notice == (s.t)(key!("tui-tab-answer"), &[]) {
+                    key!("tui-tab-answer-back")
+                } else if s.notice == (s.t)(key!("tui-tab-answer-read-first"), &[]) {
+                    key!("tui-tab-answer-deny")
+                } else {
+                    key!("tui-tab-answer-start")
+                }
             }
             (false, Focus::Terminal) => key!("tui-app-keys-terminal"),
             (false, Focus::Inspector) => key!("tui-app-keys-inspector"),
