@@ -26,16 +26,15 @@ function outside() {
   try {
     copyFileSync(resolve(agora), join(stage, 'agora'));
     copyFileSync(resolve(fake), join(stage, 'agora-fake-agent'));
-    copyFileSync(fileURLToPath(import.meta.url), join(stage, 'check.mjs'));
     const MB = 1024 * 1024;
     const r = spawnSync('bwrap', [
       '--unshare-all', '--new-session', '--die-with-parent', '--clearenv',
       '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
       '--ro-bind', '/etc', '/etc', '--dev', '/dev', '--proc', '/proc',
       '--size', String(96 * MB), '--tmpfs', '/small', '--size', String(256 * MB), '--tmpfs', '/tmp', '--size', String(64 * MB), '--tmpfs', '/other',
-      '--ro-bind', stage, '/stage', '--ro-bind', dirname(dirname(process.execPath)), '/node',
+      '--ro-bind', stage, '/stage', '--ro-bind', dirname(fileURLToPath(import.meta.url)), '/scripts', '--ro-bind', dirname(dirname(process.execPath)), '/node',
       '--setenv', 'PATH', '/node/bin:/usr/bin', '--setenv', 'HOME', '/other', '--setenv', 'AGORA_LANG', 'en', '--setenv', 'HOSTNAME', 'box',
-      '--setenv', 'AGORA_FULL_DISK_INSIDE', '1', '--chdir', '/other', '/node/bin/node', '/stage/check.mjs',
+      '--setenv', 'AGORA_FULL_DISK_INSIDE', '1', '--chdir', '/other', '/node/bin/node', '/scripts/check-full-disk.mjs',
     ], { stdio: 'inherit' });
     if (r.error) console.error(`bwrap: ${r.error.message}`);
     return r.status ?? 1;

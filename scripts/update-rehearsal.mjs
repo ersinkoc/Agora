@@ -209,10 +209,10 @@ async function outside(argv) {
       // The limit grows with the data: a million events take about half a minute to write and to read back.
       const limit = (flow ? 1200 : 700) + Math.ceil(events / 20_000);
       const c = spawn('bwrap', ['--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-        '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run', '--ro-bind', programs, '/p', '--bind', r.w, '/w', '--ro-bind', self, '/rehearsal.mjs', '--ro-bind', process.execPath, '/node',
+        '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run', '--ro-bind', programs, '/p', '--bind', r.w, '/w', '--ro-bind', path.dirname(self), '/scripts', '--ro-bind', process.execPath, '/node',
         '--ro-bind', pw, '/pw', '--ro-bind', path.dirname(chrome), '/chrome', '--chdir', '/w', '--unshare-pid', '--unshare-net', '--unshare-ipc', '--die-with-parent', '--new-session', '--clearenv',
         '--setenv', 'HOME', '/w/home', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'LANG', 'C.UTF-8',
-        '/usr/bin/timeout', String(limit), '/node', '--no-warnings', '/rehearsal.mjs', '--inside', JSON.stringify({ ...r, chrome: `/chrome/${path.basename(chrome)}` })], { stdio: ['ignore', out, out] });
+        '/usr/bin/timeout', String(limit), '/node', '--no-warnings', `/scripts/${path.basename(self)}`, '--inside', JSON.stringify({ ...r, chrome: `/chrome/${path.basename(chrome)}` })], { stdio: ['ignore', out, out] });
       c.on('error', () => done(1)); c.on('close', (code) => done(code ?? 1));
     }))));
     runs.forEach((r, i) => {
@@ -710,7 +710,7 @@ class Hub {
     // machines share (its hub runs them) and one that desk alone keeps; each has one card, standing at another place. The shared board has
     // a fifth, `lone`, whose one agent is on lin: it goes on while lin is older than the hub, and one of its cards is stopped then.
     // Two more start on the way: `many` (several cards at once) under the new hub, `again` (a reviewer's no) on two new machines;
-    // `tested` (several cards and a check) is tried on lin while it is older, and stopped.
+    // `tested` (several cards and a check) is tried on lin before its update, and stopped.
     const flowAcross = async () => {
       const flat = (x) => (typeof x === 'string' ? x : JSON.stringify(x) ?? '').replace(/\s+/g, ' ');
       const step = (id, kind, rest) => `[[steps]]\nid = "${id}"\nkind = "${kind}"\n${rest}\n`;
@@ -819,15 +819,17 @@ class Hub {
         console.log(`NOTE  ${at('many')}: ${there.length} of ${m.l.length} cards are on lin, which runs ${OLD}`);
         // All of them end here, so the hands are free for what follows.
         for (let i = 0; i < m.ids.length; i++) { const id = m.ids[i]; const h = await given(b, id, at(`many, card ${i + 1}`)); await report(b, h, id, at(`many, card ${i + 1}`)); await accept(b, id, at(`many, card ${i + 1}`)); }
-        // ADR-0169 Amendment G: an older machine takes such a flow's gives and refuses its checks: the card pauses with a word, the leader is told.
+        // ADR-0169 Amendment G: a machine from before 0.3.112 takes such a flow's gives and refuses its checks: the card pauses with a word, the
+        // leader is told. A newer one runs the check, and the card waits for the person.
         await report(b, one, third, at('lone, third card')); await accept(b, third, at('lone, third card'));
         await returned(b, 'lone', at('a Return with words'), false);
         await enable(b, 'tested', false, 'mixed'); const t = await newCard(b, 'tested', 'tested'); check(`${at('tested')}: lin takes the give`, await given(b, t, at('tested')) === one);
         await ask(b.leader, 'inbox'); await report(b, one, t, at('tested')); await sleep(15000);
         await boardOf(b); await card(t).getByRole('button', { name: /^Details for / }).first().click(); const box = page.getByRole('dialog').first(), why = box.locator('[data-flow-pause-reason]');
-        const word = await until(async () => await why.count() && flat(await why.first().innerText()), 30); check(`${at('tested')}: the check is refused on lin and the card says why it paused`, !!word, flat(await box.innerText().catch(() => ''))); console.log(`NOTE  ${at('tested')}: the card says: ${word}`);
+        if (newer(OLD, '0.3.111')) { const passed = await until(async () => { const x = flat(await box.innerText()); return /Check passed/.test(x) && /waiting for your review/.test(x); }, 30);
+          check(`${at('tested')}: the check runs on lin and the card waits for the person`, !!passed, flat(await box.innerText().catch(() => ''))); } else { const word = await until(async () => await why.count() && flat(await why.first().innerText()), 30); check(`${at('tested')}: the check is refused on lin and the card says why it paused`, !!word, flat(await box.innerText().catch(() => ''))); console.log(`NOTE  ${at('tested')}: the card says: ${word}`); }
         await page.screenshot({ path: `${W}/mixed-tested-card.png` }); await page.keyboard.press('Escape');
-        const told = await until(async () => { const l = flat(await ask(b.leader, 'inbox')); return new RegExp(`${t}\\b`).test(l) && l; }, 30); check(`${at('tested')}: the leader is told of it`, !!told, flat(await ask(b.leader, 'inbox'))); console.log(`NOTE  ${at('tested')}: the leader's inbox: ${String(told).slice(-1200)}`);
+        if (!newer(OLD, '0.3.111')) { const told = await until(async () => { const l = flat(await ask(b.leader, 'inbox')); return new RegExp(`${t}\\b`).test(l) && l; }, 30); check(`${at('tested')}: the leader is told of it`, !!told, flat(await ask(b.leader, 'inbox'))); console.log(`NOTE  ${at('tested')}: the leader's inbox: ${String(told).slice(-1200)}`); }
         await flowPage(b); const row = page.locator('[data-flow-list-row]').filter({ hasText: 'tested' }); await row.first().locator('[data-flow-stop="flow"]').first().click();
         const yes = page.getByRole('dialog').getByRole('button', { name: /^Stop/ }).last(); await yes.waitFor(); await yes.click(); await sleep(4000); console.log(`NOTE  ${at('tested')}: after its Stop: ${flat(await page.locator('[data-flow-list-row]').allInnerTexts())}`);
         await sleep(3000); b.stood = await standing(b); b.prompted = Object.fromEntries(NAMES.map((n) => [n, prompts(`${b.name}-${n}.`)]));

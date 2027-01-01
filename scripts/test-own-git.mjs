@@ -42,5 +42,11 @@ for (const name of readdirSync(scripts)) {
     if (ROUTING.some((key) => !line.includes(key))) missing.push(`${name}: does not unset ${ROUTING.join(' ')}`);
   }
 }
+// A script that runs itself again inside bubblewrap finds there only what it takes along: this whole folder, so that its imports come too.
+const alone = readdirSync(scripts).filter((name) => {
+  const code = name.endsWith('.mjs') && name !== 'test-own-git.mjs' ? readFileSync(join(scripts, name), 'utf8') : '';
+  return code.includes("'bwrap'") && /^import .*'\.\//m.test(code) && !code.includes("'/scripts'");
+});
+assert.deepEqual(alone, [], 'a script runs itself in a sandbox without the folder of what it imports');
 assert.deepEqual(missing, [], 'a script makes a git repository while the caller\'s git variables are still set');
 console.log('own-git self-test ok');

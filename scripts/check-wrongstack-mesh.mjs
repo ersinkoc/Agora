@@ -145,7 +145,7 @@ async function inside() {
   }
   fs.writeFileSync(`${home}/data/policy`, 'mesh.wake_terminal = any\nskip_permissions = allow\n');
   fs.writeFileSync(`${home}/machine.toml`, 'roles = ["node"]\nui = "none"\nnode_projects = ["/w/proj"]\n');
-  fs.writeFileSync(`${home}/manifests/peer.toml`, `kind = "peer"\ndisplay_name = "Peer"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ["node", "/w/check.mjs", "--peer"]\n[mcp]\nmethod = "env"\n[mcp.env]\nPEER_SOCKET = "{socket}"\n`);
+  fs.writeFileSync(`${home}/manifests/peer.toml`, `kind = "peer"\ndisplay_name = "Peer"\nversion = "1"\nmin_engine = 1\n[process]\nlaunch = ["node", "/scripts/check-wrongstack-mesh.mjs", "--peer"]\n[mcp]\nmethod = "env"\n[mcp.env]\nPEER_SOCKET = "{socket}"\n`);
   const log = fs.openSync('/w/node.log', 'w');
   // As the login service runs it, so its terminals are kept while it restarts.
   const list = () => { try { return agora('agent', 'list'); } catch { return null; } };
@@ -254,15 +254,14 @@ function outside(argv) {
   const [wstack, agora] = [program('--wstack'), program('--agora')];
   const keep = opt('--keep');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'wrongstack-mesh-'));
-  fs.copyFileSync(fileURLToPath(import.meta.url), path.join(work, 'check.mjs'));
   const has = (p) => fs.existsSync(p);
   // The system's own folders, read-only: links (a merged /usr) are made again as links.
   const system = ['/bin', '/sbin', '/lib', '/lib64'].filter(has).flatMap((p) => (fs.lstatSync(p).isSymbolicLink() ? ['--symlink', fs.readlinkSync(p), p] : ['--ro-bind', p, p]));
   const args = ['--tmpfs', '/', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc', '/etc', ...system, '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
-    '--ro-bind', wstack, '/b/wstack', '--ro-bind', agora, '/b/agora', '--ro-bind', process.execPath, '/b/node', '--bind', work, '/w',
+    '--ro-bind', wstack, '/b/wstack', '--ro-bind', agora, '/b/agora', '--ro-bind', process.execPath, '/b/node', '--ro-bind', path.dirname(fileURLToPath(import.meta.url)), '/scripts', '--bind', work, '/w',
     '--unshare-net', '--unshare-pid', '--die-with-parent', '--clearenv',
     '--setenv', 'PATH', '/b:/usr/bin:/bin', '--setenv', 'HOME', '/w/home', '--setenv', 'WRONGSTACK_HOME', '/w/wrongstack', '--setenv', 'AGORA_HOME', '/tmp/agora', '--setenv', 'LANG', 'C.UTF-8', '--setenv', 'TERM', 'xterm-256color',
-    'node', '/w/check.mjs', '--inside', ...['--shared-work', '--lost-bridge', '--restart'].filter((o) => argv.includes(o))];
+    'node', '/scripts/check-wrongstack-mesh.mjs', '--inside', ...['--shared-work', '--lost-bridge', '--restart'].filter((o) => argv.includes(o))];
   const run = spawnSync('bwrap', args, { stdio: 'inherit', timeout: 900_000 });
   if (keep) {
     fs.mkdirSync(keep, { recursive: true });
