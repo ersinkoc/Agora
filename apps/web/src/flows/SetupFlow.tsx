@@ -427,7 +427,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const overlapStep = overlapped && flow ? stepSentence(flow, flow.steps.findIndex((step) => step.id === overlapped.step), bindings).text : undefined;
   const placeReason = overlapped ? errorText('flow.overlap', { flow: visible(overlapped.flow), step: overlapStep ?? '' }) ?? t('flow-refused-overlap')
     : tooMany ? errorText('flow.too_many', { limit: MAX_FLOWS }) ?? t('flow-refused-too-many') : undefined;
-  const replacing = manyChoice ? replaced : current && (current.state === 'enabled' || current.state === 'budget_spent') ? current : undefined;
+  // Where the statement takes the place of every flow in force, the only one is named too when this dialog was not opened on it: another
+  // flow added with a specialist part, or an ended one set up again.
+  const replacing = manyChoice ? replaced : current && (current.state === 'enabled' || current.state === 'budget_spent') ? current : inForce.length === 1 ? inForce[0] : undefined;
   // Only a flow this dialog opened on (opened on none, "This replaces …" says the new one), and never while this window's own signing is on
   // its way (its own flow comes back as the current one before the enable answers).
   const inForceNow = !!current && (current.state === 'enabled' || current.state === 'budget_spent');

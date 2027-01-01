@@ -53,6 +53,16 @@ it('confirms the selected specialist and sends the exact assignment after review
   expect(enable).toHaveBeenCalledWith('p', expect.objectContaining({ specialists: { teamVersion: '4', pins: [pin] } }));
 });
 
+it('a flow added beside the running one names it as soon as a specialist makes the statement replace it', async () => {
+  const running = { ...source.flow('p')!, name: 'night-run' };
+  await mount(<SetupFlowDialog source={{ ...source, manyOffered: () => true, flow: () => running, flows: () => [running] }} flowKey="p" onClose={() => {}} />);
+  expect(document.querySelector('[data-flow-replace]')).toBeNull();
+  act(() => button('[data-flow-part="developer"] [aria-pressed]').click());
+  expect(button('[data-flow-replace]').textContent).toContain('night-run');
+  await act(async () => { button('[data-flow-start]').click(); await new Promise(r => setTimeout(r, 20)); });
+  expect(button('[data-flow-sign-confirm]').textContent).toContain('night-run');
+});
+
 it('blocks a stale revision until selected again, including after reopening the board', async () => {
   const stale = { ...current, specialists: { ...current.specialists, pins: [{ ...pin, revision: '2' }] } };
   await mount(<><SpecialistNotice source={source} flow={stale} />

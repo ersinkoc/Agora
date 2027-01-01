@@ -68,6 +68,18 @@ describe('Set up a flow (t-6005)', () => {
     } finally { act(() => root.unmount()); }
   });
 
+  it.each(['another flow added', 'an ended flow set up again'])('names the one running flow that the statement ends (%s)', async (scenario) => {
+    const base = fixedFlowSource('p', AT), running = { ...base.flow('p')!, name: 'night-run' };
+    const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
+    const ended = scenario === 'another flow added' ? undefined : { ...running, name: 'ended-run', sha: 'cd'.repeat(32), state: 'stopped' as const };
+    host = document.createElement('div'); document.body.append(host);
+    act(() => createRoot(host).render(<SetupFlowDialog flowKey="p" current={ended} onClose={() => {}}
+      source={{ ...base, team: () => team, manyOffered: () => false, flow: () => running, flows: () => [running] }} />));
+    expect(q('[data-flow-replace]')?.textContent).toBe(t('flow-setup-replaces', { name: 'night-run' }));
+    await openConfirm();
+    expect(q('[data-flow-sign-confirm]')?.textContent).toContain('night-run');
+  });
+
   it('says that the preview could not be prepared, and signs nothing (t-15889)', async () => {
     const enable = vi.fn(async () => {});
     const team = { ...DEMO_TEAM, roles: DEMO_TEAM.roles.map((r) => (r.agent ? { ...r, agent: { ...r.agent, running: true } } : r)) };
