@@ -8858,6 +8858,21 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         // Simulate release by `target` and re-claim by `other`.
         n.mesh.dispatches().task_over(&target, "t-held-row");
         n.mesh.dispatches().claimed(&other, "t-held-row", false);
+        // A shell turns bracketed paste off while it runs the line before and on again at its next prompt; a held card whose program
+        // has it off is dropped for that reason instead, so wait for the prompt (slow on a loaded machine).
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !n
+            .ctx
+            .sup()
+            .terminal(&target)
+            .is_some_and(|t| t.bracketed_paste())
+        {
+            assert!(
+                std::time::Instant::now() < end,
+                "bracketed paste never came back"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let inputs_before = n
             .ctx
             .sup()
