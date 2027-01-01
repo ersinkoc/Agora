@@ -42,8 +42,8 @@ node-resource_limit =
 remote-not_hub_machine = Access from outside can only be changed on the machine that runs your Agora, not on { $node_id }.
 workspace-unknown = This machine did not make { $path } for an agent, so it cleans nothing there.
 project-not_found = Project { $project_id } was not found.
-worktree-dirty = There are uncommitted changes in { $path }. Commit the changes you want to keep first.
-worktree-exists = A workspace for branch { $branch } already exists. Use the existing workspace or choose another branch.
+worktree-dirty = The workspace at { $path } has changes that are not committed, hides changes from Git or contains submodules. Save the work you want to keep, in its submodules too, before you remove it.
+worktree-exists = Branch { $branch } already exists. Choose another branch name for the new workspace.
 worktree-unmerged = Branch { $branch } has work that is not saved anywhere else. Keep the workspace until you have saved the work elsewhere.
 agent-not_found = Agent { $agent_id } was not found.
 agent-kind_unknown = Agent type { $kind } is not available. On that machine run `agora agent kinds` to see the choices or `agora doctor` to check why a description was skipped.
@@ -52,7 +52,7 @@ agent-install-not_approved = Installing { $name } was not approved by a trusted 
 agent-install-approval_mismatch = What installing { $name } would do changed after you approved it. Look at it again and approve the new plan ({ $detail }).
 agent-install-download_failed = { $name } could not be downloaded ({ $detail }). Check the connection and try again.
 agent-install-checksum_mismatch = The download of { $name } is not the file the list names, so it was not installed ({ $detail }). Wait for a verified download from the publisher.
-agent-install-signature_invalid = The download of { $name } is not signed by its publisher, so it was not installed ({ $detail }). Wait for a verified download from the publisher.
+agent-install-signature_invalid = The publisher's signature of { $name } could not be verified ({ $detail }), so nothing was installed. Check the publisher's key and the verification tool on this machine before you try again.
 agent-install-needs_admin = Installing { $name } here needs an administrator ({ $detail }).
 agent-install-disk_full = There is not enough free disk space to install { $name } ({ $detail }). Free up space and try again.
 agent-install-verify_failed = { $name } was downloaded but did not start as expected, so the version in use stays ({ $detail }).
@@ -71,8 +71,8 @@ agent-update-running = { $kind } is running ({ $agents }), so the update did not
 agent-update-in_progress = Another install or update is running on this machine; try { $kind } again when it ends.
 agent-update-failed = Updating { $kind } failed (exit code { $exit_code }). Check the installed version before trying again.
 agent-update-timeout = Updating { $kind } took too long and was stopped. Check the installed version before trying again.
-agent-update-probe_failed = { $kind } was updated, but its version could not be read ({ $detail }).
-agent-publisher_revoked = The adapter for { $kind } comes from { $publisher }, which the registry has revoked. Remove it or install it from another publisher.
+agent-update-probe_failed = The updater of { $kind } finished, but Agora could not read which version is installed now ({ $detail }). Check that it starts.
+agent-publisher_revoked = The adapter for { $kind } comes from { $publisher }, which the list of adapters no longer trusts. Remove it or install it from another publisher.
 agent-sandbox_unavailable = This machine is set to confine agents ({ $level }), but { $kind } cannot be confined here, so it was not started.{ $reason ->
         [broad_write_grant] {" "}A folder it would use lets every user write to it.{ $where ->
             [folder] {" "}It is the folder it works in.
@@ -103,7 +103,7 @@ agent-sign_in_required = This agent needs signing in on this machine before it c
        *[other] Sign in with the agent's own login on this machine, as its documentation says, then start it again.
     }
 agent-sign_in_confined = This agent needs signing in on this machine before it can start ({ $methods }). It signs in through a browser, which it cannot open on this machine while it is confined to its folder. Sign it in with the agent's own login in a terminal on this machine, as its documentation says, then start it again.
-agent-session_not_found = That earlier conversation of { $kind } is no longer in this folder on the machine. Nothing was started; choose again.
+agent-session_not_found = That earlier conversation of { $kind } could not be opened here. Nothing was started. It goes on only in the folder and with the account it was held in, not in a separate workspace.
 agent-session_in_use = An agent on this machine ({ $agent_id }) already has that conversation. Nothing was started; go to that agent instead.
 agent-sign_in-not_pending = Nothing waits to be signed in as { $agent_id } on this machine any more: start the agent again.
 agent-sign_in-method_unknown = Agent { $agent_id } offers no sign-in method { $method_id }. Choose one of the methods shown for the agent.
@@ -146,7 +146,7 @@ agent-start_not_granted = Nothing was started: this machine's permission for age
     }
 agent-start_policy = Nothing was started: this machine is set to { $policy } for agents that act without asking, and a start by an agent cannot change that. Choose an agent that asks before acting.
 agent-start_quota = Nothing was started yet: { $limit ->
-        [plan] that kind's plan has used the share of its window the permission allows.
+        [plan] that kind's plan has reached the share of use that the permission allows for the current plan period.
         [plan_unknown] how much of that kind's plan is left has not been known for 10 minutes.
         [machine] this machine already runs as many agents as the permission allows.
         [project_hour] agents already started as many agents for this project in the last hour as the permission allows.
@@ -165,7 +165,7 @@ agent-still_running = { $reason ->
        *[other] { $agent_id } is still running from before Agora restarted on its machine. Stop it first, then resume it.
     }
 agent-parent_not_running = { $agent_id } was started by { $parent_agent_id }. Resume that agent first.
-agent-pausing = The agents here are being paused before a restart, so nothing new starts now. Cancel the pause to go on working.
+agent-pausing = The agents here are being paused, so nothing new starts now. Until they begin to stop you can cancel the pause. After that, wait until it is done, then resume them.
 agent-pause_open = These agents are being paused already.
 agent-pause_gone = This pause is over or its agents are already being stopped.
 approval-expired = Request { $approval_id } has expired. If you still need the action, request it again.
@@ -175,7 +175,7 @@ approval-scope_forbidden = This machine does not let agents act without asking, 
 approval-scope_unavailable = The agent does not offer that answer for this request. Nothing was sent; answer it again.
 approval-always_only_forbidden = The agent asked for “{ $action }” and offered only an answer it would remember. This machine allows single answers only, so it was refused.
 approval-adapter_outdated = This agent was started by an older Agora, which could make it remember a single Allow. This machine allows single answers only: start the agent again, then answer.
-approval-signature_required = This machine needs the answer to name what you read, and this device signed it the older way. Update this app or the terminal client, then answer again ({ $domain }).
+approval-signature_required = This machine requires the signature to cover the action and the details you were shown, and this device signed the older way. Update this app or the terminal client, then answer again ({ $domain }).
 agent-no_reply = { $agent_id } has no reply to copy yet, or this machine cannot find its conversation. Check the conversation on the agent’s screen.
 agent-reply_unsupported = This machine cannot read the replies of { $kind } agents, so it cannot copy one. Check the conversation on the agent’s screen.
 agent-transcript_unavailable = { $reason ->
@@ -192,8 +192,8 @@ device-endorsement_expired = Permission to trust device { $device_id } has expir
 device-not_in_scope = Permission to trust device { $device_id } does not cover machine { $node_id }.
 device-revoked = The device { $device_id } was removed after it was approved.
 device-trust_file_unreadable = The machine { $node_id } cannot read its { $file } file. Until it is fixed, that machine refuses what your devices sign there and cannot approve or remove a device, so a device you removed may still be trusted there. On that machine, fix or remove the damaged line in the file (keep the others), or restore the file from a backup. Do not delete the whole file: its other lines decide which devices that machine trusts or keeps out.
-lease-held = { $path } is locked by { $holder_agent_id } until { $expires_at }. Wait for the lock to be released before editing.
-board-unavailable = The shared board for { $project_id } is not reachable right now. Your work continues locally.
+lease-held = { $path } overlaps a path that { $holder_agent_id } has locked. Ask that agent to release it, then check again before editing.
+board-unavailable = The board of { $project_id } cannot be used right now. Try again in a moment. If it stays that way, check the connection and run agora doctor on the machine that keeps the board.
 board-not_saved = The board for { $project_id } could not be saved on this machine, so nothing was changed. Check its free disk space.
 board-full = { $limit ->
         [shared_active] The board for { $project_id } holds { $count } of the { $max } cards it can hold, and too few are finished to archive. Finish or archive some first.
@@ -210,7 +210,7 @@ board-recover_not_needed = The board for { $project_id } can be read, so there i
 board-recover_mismatch = The saved copy of the board for { $project_id } is not the one you downloaded. Nothing was changed. Download it again first.
 mesh-recipient_unknown = No agent or channel named { $to }.
 mesh-recipient_remote = { $to } is not an agent on this machine; questions reach only agents here. To reach another machine, send a message.
-mesh-rate_limited = You are sending messages too fast. Try again in a moment.
+mesh-rate_limited = Too many requests. Wait a moment, then try again.
 mesh-body_too_large = The message is too large (limit: { $limit }). Send a reference instead.
 mesh-bad_argument = The argument { $name } is missing or has the wrong type.
 mesh-too_many_refs = Too many references (limit: { $limit }).
@@ -227,11 +227,11 @@ mesh-helper_limit = The agent cannot start another helper now (limit: { $limit }
         [prompt] Its first prompt is too long.
        *[other] It already runs as many helpers as allowed.
     }
-mesh-unavailable = The agents are reconnecting. Try again in a moment.
+mesh-unavailable = The agents' connection to each other is not available for this right now. Try again in a moment. If it stays that way, check the machine's connection and run agora doctor there.
 mesh-inbox_full = The inbox of { $to } is full of unread messages. Nothing was sent. Try again after that agent has read some.
 mesh-start_denied = The start was refused ({ $approval_id }).
 task-not_found = Task { $task_id } was not found.
-task-not_open = Task { $task_id } is already taken or done.
+task-not_open = This cannot be done with task { $task_id } now. Refresh the board and check its status.
 board-subtasks_unavailable = Subtasks are unavailable on the board for { $project_id }. Create a separate task instead.
 task-subtask_limit = The subtask limit is { $limit }. Create a separate task instead.
 task-review_stale = This review of task { $task_id } has changed. Open the current report and try again.
@@ -240,9 +240,9 @@ task-finish_stale = Task { $task_id } changed while you moved it. Look at it aga
 task-finish_has_open_subtasks = Task { $task_id } has subtasks that are not done. Finish or archive them first.
 task-reviewer_is_author = That agent worked on task { $reviews }, so it cannot review it. Give task { $task_id } to another agent.
 task-blocked = Task { $task_id } waits for { $depends_on }.
-task-not_owner = Task { $task_id } belongs to another agent.
+task-not_owner = The agent does not hold task { $task_id } now. Check on the board who does.
 task-checkpoint_missing = Task { $task_id } has no checkpoint from the agent working on it, so it was not handed on. Ask the agent to save a checkpoint first.
-task-checkpoint_ref_locked = Task { $task_id } was not handed on: a lock file left by a git that stopped, { $path }, blocks the other agent's copy from fetching it. Remove that file on its machine, then try again.
+task-checkpoint_ref_locked = Task { $task_id } was not handed on: a Git lock on the other machine, { $path }, kept it from fetching the work. Wait until Git has finished there, then try again. Remove the lock file only if you are sure that no Git is using it.
 task-checkpoint_unchecked = { $reason ->
     [timeout] Task { $task_id } was not handed on: the other machine could not check its copy of the project in time. Nothing was changed. Try again.
    *[other] Task { $task_id } was not handed on: the other machine could not check its copy of the project. Nothing was changed. Try again.
@@ -342,7 +342,7 @@ open_url-refused = { $reason ->
     }
 browser-gone = That browser has already closed. Open a new browser session.
 agent-option_unknown = The agent has no setting { $id } with that value. Check the choices the agent offers now.
-agent-queue_full = { $limit } messages are already waiting for this agent. Wait for it to finish or stop its current turn.
+agent-queue_full = The queue for this agent or its machine is full (the limit is { $limit }). Wait a moment, then try again.
 agent-run_changed = The agent’s run changed. Choose the destination again.
 agent-prompt_unsupported = This agent cannot receive reviewed Preview feedback. Choose another agent that accepts feedback.
 agent-input_conflict = That feedback ID already belongs to a different submission. Check the conversation before sending again.
@@ -360,14 +360,18 @@ theme-catalog_off = The community theme catalog is off in your Agora. Its owner 
 theme-not_found = The theme catalog has no theme { $id }. It may have been removed at the last update. Choose a theme from the current list.
 plugin-not_found = Your Agora reports that plugin { $plugin_id } is not installed in this version.
 plugin-catalog_off = The community plugin catalog is off in your Agora. Its owner can turn it on with agora hub plugins on.
-settings-too_large = Your themes are too large to keep in your Agora (at most { $max } bytes). They stay in this browser. Try saving fewer themes.
-rate-limited = Too many changes in a minute (at most { $limit }). Nothing changed; wait a moment and try again.
-settings-stale = Your themes changed on another device just now (version { $version }). They will be merged and saved again.
+settings-too_large = These settings are too large to keep in your Agora (at most { $max } bytes). Keep less in them, then try again.
+rate-limited = Too many requests (the limit is { $limit }). Wait a little, then try again.
+settings-stale = These settings were changed somewhere else in the meantime (version { $version }). Check the latest ones before you try again.
 task-pickup_off = Automatic pickup does not apply to this agent now ({ $reason }). Nothing was claimed.
 task-pickup_stale = This request is older than the last one saved for this agent (number { $committed_seq }). Nothing was tried.
 agent-report_refused = The agent's own state report was not taken ({ $reason }). Its state is read from its screen as before.
-agent-ask_refused = The agent's question was not brought to this window ({ $reason }). Answer it in the agent's terminal.
-approval-answered_elsewhere = Request { $approval_id } was already answered in the agent's terminal, or it ended. Nothing was sent. Check the agent’s terminal for the outcome.
+agent-ask_refused = { $reason ->
+        [host_unconfirmed] The agent did not confirm your answer. Check in its terminal what came of it before you answer again.
+        [host] The agent refused your answer. Check the request in its terminal.
+       *[other] The agent's question was not brought to this window ({ $reason }). Answer it in the agent's terminal.
+    }
+approval-answered_elsewhere = Request { $approval_id } can no longer be answered here. Check the agent’s terminal for the outcome.
 update-needs_approval = This machine was not updated: nobody approved it with a trusted device, and its own settings do not update it by themselves.
 update-not_newer = This machine runs { $current } already, so { $version } is not newer and was not installed.
 update-signature = This update was not installed: a signature did not check out ({ $what }). Wait for a verified release before trying again.
@@ -412,10 +416,13 @@ flow-check_refused = This machine did not run the flow's check{ $reason ->
        *[other] .
     }
 flow-check_timeout = The flow's check ran longer than { $limit_s } seconds and was stopped. Review the check’s output before running it again.
-job-limit = You already have { $limit } jobs waiting on this machine. Wait until one starts.
-job-unknown = There is no such job on this machine, or it has already ended.
+job-limit = { $limit } jobs are already waiting for this agent or on this machine, and no more can. Wait until one starts or leaves the queue.
+job-unknown = This job cannot be reached from here: it has ended, there is none with this ID, or it belongs to another agent. Check the list of jobs.
 job-not_yours = This job belongs to another agent.
-job-refused = This job cannot run here as asked ({ $reason }).
+job-refused = { $reason ->
+        [agent_restart_needed] This machine did not keep how this agent was started, so it cannot run jobs for it. Restart the agent, then submit the job again.
+       *[other] This job cannot run here as asked ({ $reason }).
+    }
 attach-too_large = This image is too large: the most is { $limit } MB for one image, or for all the images an agent holds. Try fewer or smaller images.
 attach-too_many = { $limit ->
         [16] This agent has { $limit } image uploads in progress. Wait for one to finish and try again.

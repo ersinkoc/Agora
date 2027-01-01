@@ -400,17 +400,17 @@ mod tests {
         );
     }
 
-    /// ADR-0065 decision 1 (M7.5): the notice says how many requests wait and where to answer them, never a request's number,
+    /// ADR-0065 decision 1 (M7.5): the notice says how many requests arrived and where to answer them, never a request's number,
     /// address or name.
     #[test]
     fn a_notice_of_requests_to_join_says_how_many_and_where_never_what_they_said() {
         let catalog = Catalog::for_locale("en");
         let one = pair_notice(&catalog, 1, None);
-        assert_eq!(one, "A request to join your Agora is waiting. Open Agora to compare the number and answer it.");
+        assert_eq!(one, "A request to join your Agora arrived. Open Agora and compare the number before you answer it.");
         let many = pair_notice(&catalog, 3, Some("https://hub.example/"));
         assert_eq!(
             many,
-            "3 requests to join your Agora are waiting. Open Agora to compare the numbers and answer them.\nhttps://hub.example/#/machines"
+            "3 requests to join your Agora arrived. Open Agora and compare the numbers before you answer them.\nhttps://hub.example/#/machines"
         );
     }
 }

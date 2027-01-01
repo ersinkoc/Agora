@@ -24,11 +24,11 @@ describe('a language other than English', () => {
     const i18n = await fresh('tr-TR');
     const { errorText } = await import('./net/errorText');
     expect(i18n.getLanguage()).toBe('en');
-    expect(errorText('job.unknown')).toBe('There is no such job on this machine, or it has already ended.');
+    expect(errorText('job.unknown')).toBe('This job cannot be reached from here: it has ended, there is none with this ID, or it belongs to another agent. Check the list of jobs.');
     arrive();
     await i18n.languageReady();
     expect(i18n.getLanguage()).toBe('tr');
-    expect(errorText('job.unknown')).toBe('Bu makinede böyle bir iş yok ya da çoktan bitti.');
+    expect(errorText('job.unknown')).toBe('Bu işe buradan ulaşılamıyor: iş bitmiş, bu kimlikle bir iş yok ya da iş başka bir ajana ait. İş listesini kontrol edin.');
   });
 
   it('shows English, never message ids, until its messages are in, then switches once', async () => {

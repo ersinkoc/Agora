@@ -36,8 +36,8 @@ general failure message (`sharedRefusal`, t-11979 and t-11993); `device.trust_fi
 | `remote.not_hub_machine` | `node_id` | ADR-0067 Amendment A3 (t-6760): a `RemoteAccess` named a machine that is not the one the hub runs on; nothing was changed. (Rung 3's own refusals, such as `remote.password_required`, stay machine-local; over this command they come back in `RemoteAccessResult.refusal`.) |
 | `workspace.unknown` | `path` | ADR-0064: a `WorkspacesClean` named a folder the node did not record making for an agent; nothing was removed |
 | `project.not_found` | `project_id` | |
-| `worktree.dirty` | `path` | Uncommitted changes block the operation |
-| `worktree.exists` | `branch` | |
+| `worktree.dirty` | `path` | Changes that are not committed, changes hidden from Git, or submodules block the operation |
+| `worktree.exists` | `branch` | A branch of that name exists already, with a worktree or without |
 | `worktree.unmerged` | `branch` | The worktree's branch has commits that exist nowhere else |
 | `agent.not_found` | `agent_id` | |
 | `chat.history_unavailable` | | No readable saved predecessor when opening the earlier session (ADR-0089, t-800) |
@@ -155,7 +155,7 @@ general failure message (`sharedRefusal`, t-11979 and t-11993); `device.trust_fi
 | `task.not_owner` | `task_id`, `reason` (optional: `behind`) | Only the claiming agent may do this to the task. With `reason` `behind` (t-18379), the hub's log names another holder than its board does |
 | `task.checkpoint_missing` | `task_id` | ADR-0156 slice 3: a transfer needs the holder's checkpoint written at the current claim revision, and there is none |
 | `task.checkpoint_unreachable` | `task_id`, `missing` | ADR-0156 slice 3: the target's checkout does not hold `missing`, the first commit or branch the checkpoint names (a fetch only under the target node's `task.checkpoint_fetch`) |
-| `task.checkpoint_ref_locked` | `task_id`, `path` | t-5325: the target node's fetch of the checkpoint was refused because the lock file of its private ref (`path`, on the target's machine, `<ref>.lock` below the checkout's Git folder) stayed taken past the wait; a git that crashed while writing it left it, and the person removes it (the node never removes a lock it did not make) |
+| `task.checkpoint_ref_locked` | `task_id`, `path` | t-5325: the target node's fetch of the checkpoint was refused because the lock file of its private ref (`path`, on the target's machine, `<ref>.lock` below the checkout's Git folder) stayed taken past the wait; a git that crashed while writing it left it, or a git that still writes holds it; only the person may remove it, once sure that no git uses it (the node never removes a lock it did not make) |
 | `task.checkpoint_unchecked` | `task_id`, `reason` (`timeout`, `failed`) | The target node could not look in its checkout for the checkpoint, so nothing is known to be missing: `timeout`, its Git ran out of time (the look's deadline, or the fetch's under `task.checkpoint_fetch`, [`agora_platform::GIT_LOOK_DEADLINE`, `GIT_FETCH_DEADLINE`]); `failed`, Git failed. Nothing was changed, and the person may try again. A node before it answered `task.checkpoint_unreachable` with an empty `missing` |
 | `task.leases_held` | `task_id`, `paths` | ADR-0156 slice 3: the holder agent still holds live leases in the project; `paths` lists them, comma-separated |
 | `task.transfer_reused` | `task_id` | ADR-0156 slice 3: the transfer id was used before with another request (task, claim revision, target or its run); nothing changed |
@@ -248,7 +248,7 @@ under ADR-0142 Amendment C, or `rules_list` (the detection-rule list: missing si
 | `flow.check_refused` | `reason` | ADR-0169 decision 4: the machine does not run the check: `signature` (the owner's signature on the flow did not check against the machine's trusted devices), `expired`, `step` (no `check` step of that id in the signed flow), `checkout` (the agent's checkout is not the task's, or the check's folder is not one of it), `busy` (a check of that agent runs already), `confinement` (the agent runs confined and this machine cannot confine the check the same way), `start` (the program could not be started), `replayed` (the request's `run_id` was taken before) |
 | `flow.check_timeout` | `limit_s` | ADR-0169 decision 4: the check ran past its time limit (`limit_s` seconds) and was ended; its output is dropped |
 | `job.limit` | `limit` | ADR-0197: the agent already has `limit` (4) jobs waiting on its machine; a new one waits until one starts |
-| `job.unknown` | | ADR-0197: no such job on this machine, or it already ended |
+| `job.unknown` | | ADR-0197: no such job on this machine, or it already ended; to an agent that waits for a job also when it is another agent's (the answer does not say which) |
 | `job.not_yours` | | ADR-0197: the job is another agent's; only its own agent, or the owner from the window, ends it |
 | `job.refused` | `reason` | ADR-0197: the job cannot run here as asked. `reason` is one of `off` (the runner is off on this machine), `class_disabled` (the owner gave the class no slot), `arguments`, `environment` (a variable the agent may not set), `checkout` (its folder is outside the agent's checkout), `confinement` (the agent's confinement cannot be enforced for it, or the level its run was launched with is not known or is not the node's now), `agent_not_running`, `agent_restart_needed` (the agent runs, but was taken up after a node restart with no kept record of its launch: its jobs run once it is started again) |
 | `attach.too_large` | `limit` | ADR-0199: the image is over `limit` MiB (8), or the agent already holds as many images as it may (`limit` MiB, 32) |

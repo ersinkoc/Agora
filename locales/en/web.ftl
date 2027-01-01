@@ -133,7 +133,7 @@ approval-allow-always-label = In its own words: “{ $label }”
 approval-scope-forbidden = This machine does not let agents act without asking, so only this one request can be allowed.
 approval-scope-unavailable = The agent does not offer that answer for this request. Nothing was sent; answer it again.
 approval-adapter-outdated = This agent was started by an older Agora, which could make it remember a single Allow. This machine allows single answers only: start the agent again, then answer.
-approval-signature-required = This machine needs your answer to name what you read, and this window answered the older way. Reload the window, then answer again.
+approval-signature-required = This machine requires the signature to cover the action and the details you were shown, and this window signed the older way. Reload the window, then answer again.
 skip-approval-title = Let { $name } act without asking?
 skip-approval-body = It will run commands and change files without asking you first, until it ends or you switch it back.
 skip-approval-machine = Machine
@@ -5170,7 +5170,7 @@ start-session-recent-tag = Written to a moment ago
 start-session-recent-title = This conversation may be open elsewhere
 start-session-recent = Two programs on one conversation can mix up its history. Close the other one first.
 start-session-go = Go to its agent
-start-session-not-found = That conversation is no longer in this folder on the machine. Nothing was started; choose again.
+start-session-not-found = That conversation could not be opened here. Nothing was started. It goes on only in the folder and with the account it was held in, not in a separate workspace.
 start-session-in-use = An agent on this machine already has that conversation open. Nothing was started.
 start-session-unsupported = This machine cannot continue an earlier conversation yet. Update Agora there, or start a new conversation.
 start-session-own-folder = An earlier conversation continues in its own folder, so it uses the same workspace.
@@ -5344,7 +5344,7 @@ handon-unchecked = { $reason ->
     [timeout] The other machine could not check its copy in time. Nothing was changed. Try again.
    *[other] The other machine could not check its copy. Nothing was changed. Try again.
 }
-handon-ref-locked = A lock file left by a git that stopped, { $path }, keeps the other agent's copy from fetching the work. Remove that file on its machine, then try again. Nothing was changed.
+handon-ref-locked = A Git lock on the other agent's machine, { $path }, keeps it from fetching the work. Wait until Git has finished there, then try again. Remove the lock file only if you are sure that no Git is using it. Nothing was changed.
 handon-leases-held = The agent working on it still holds files ({ $paths }). Nothing was changed.
 handon-reused = That request was already used for a different hand-on. Open the task again and retry.
 handon-no-targets-shared = No other agent of this project runs now on a machine that can take it. Start one first, or update its machine.

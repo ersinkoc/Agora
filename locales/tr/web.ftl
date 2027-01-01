@@ -131,7 +131,7 @@ approval-scope-forbidden = Bu makine ajanların sormadan iş yapmasına izin ver
 approval-scope-unavailable = Ajan bu istek için bu yanıtı sunmuyor. Hiçbir şey gönderilmedi; yeniden yanıtlayın.
 approval-adapter-outdated = Bu ajanı Agora’nın eski bir sürümü başlattı; tek seferlik bir izni hatırlayabilir. Bu makine yalnızca tek seferlik yanıtlara izin veriyor: ajanı yeniden başlatın, sonra yanıtlayın.
 # t-944: needs a native read.
-approval-signature-required = Bu makine yanıtınızın okuduğunuz şeyi adlandırmasını istiyor; bu pencere ise eski yolla yanıtladı. Pencereyi yeniden yükleyin, sonra yeniden yanıtlayın.
+approval-signature-required = Bu makine, imzanın size gösterilen işlemi ve ayrıntılarını da kapsamasını istiyor; bu pencere ise eski yolla imzaladı. Pencereyi yeniden yükleyin, sonra yeniden yanıtlayın.
 skip-approval-title = { $name } sormadan çalışsın mı?
 skip-approval-body = Siz onay vermeden komut çalıştırır ve dosyaları değiştirir; bu, sona erene veya siz geri alana kadar sürer.
 skip-approval-machine = Makine
@@ -4871,7 +4871,7 @@ start-session-recent-tag = Az önce yazıldı
 start-session-recent-title = Bu oturum başka bir yerde açık olabilir
 start-session-recent = Aynı oturumu iki program kullanırsa geçmişi karışabilir. Önce diğerini kapatın.
 start-session-go = Ajana git
-start-session-not-found = Seçtiğiniz oturum bu klasörde bulunamadı. Ajan başlatılmadı. Başka bir oturum seçin.
+start-session-not-found = O konuşma burada açılamadı. Hiçbir şey başlatılmadı. Konuşma yalnızca yapıldığı klasörde ve hesapla sürer, ayrı bir çalışma alanında sürmez.
 start-session-in-use = Bu oturum aynı makinedeki başka bir ajanda açık. Yeni ajan başlatılmadı.
 start-session-unsupported = Bu makine henüz önceki bir oturumu sürdüremiyor. Oradaki Agora'yı güncelleyin ya da yeni bir oturum başlatın.
 start-session-own-folder = Önceki oturum kendi klasöründe, aynı çalışma alanında sürer.
@@ -5030,7 +5030,7 @@ handon-unchecked = { $reason ->
     [timeout] Diğer makine kopyasını zamanında denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
    *[other] Diğer makine kopyasını denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
 }
-handon-ref-locked = Durmuş bir git'in bıraktığı bir kilit dosyası, { $path }, diğer ajanın kopyasının işi almasını engelliyor. O makinede bu dosyayı kaldırın, sonra yeniden deneyin. Hiçbir şey değişmedi.
+handon-ref-locked = Diğer ajanın makinesindeki Git kilidi, { $path }, işin alınmasını engelliyor. O makinede Git'in işini bitirmesini bekleyip yeniden deneyin. Kilit dosyasını yalnızca hiçbir Git işleminin onu kullanmadığından eminseniz kaldırın. Hiçbir şey değişmedi.
 handon-leases-held = Üzerinde çalışan ajan hâlâ dosya tutuyor ({ $paths }). Hiçbir şey değişmedi.
 handon-reused = O istek başka bir devir için kullanılmıştı. Görevi yeniden açıp tekrar deneyin.
 handon-no-targets-shared = Bu projenin, devri alabilecek bir makinede çalışan başka ajanı şu an yok. Önce bir tane başlatın ya da makinesini güncelleyin.

@@ -178,7 +178,7 @@ address only, never against the window's 5, so a host cannot close the owner's w
   the rate gets `pair.limit` and does not extend anything.
 - **Notices are coalesced.** The pending requests are state the owner's windows read as one list (each card shown once). A push
   notification (ADR-0051) for a request (a machine's, and a browser's once that path is built) is sent at most **once a minute for the hub**;
-  requests that arrive during the cooldown are counted into the next one ("3 requests to join your Agora are waiting"), and window updates are batched to at most one a second. The trace "one
+  requests that arrive during the cooldown are counted into the next one ("3 requests to join your Agora arrived"), and window updates are batched to at most one a second. The trace "one
   legitimate request, then 10,000 attempts to replace it from the same address" therefore produces: the legitimate request still pending, at
   most 3 admissions a minute from that address (the rest refused before any state), and at most one notice a minute, not 10,001.
 - Accepted: a flood from many addresses can fill the 3 browser slots (bounded by the rates above) and make a real request get `pair.limit` for up to
@@ -419,7 +419,7 @@ Web: `apps/web/src/net/pairing.ts` (pure: the notices, the state, the rules), `u
 - **The push notice (M7.5, ADR-0065 decision 1).** The hub's notifier (`agora-hub` `notifier.rs`) asks the pairing state every 2 seconds for
   what is due (`Pairing::take_push`: at most one notice a minute for the whole hub, the requests that arrived meanwhile counted into it, each
   once) and sends it to the owner's targets (`<hub dir>/notify`, ntfy or webhook) at high priority, whether or not a window is open:
-  "A request to join your Agora is waiting. Open Agora to compare the number and answer it." ("N requests … are waiting"), with the hub's
+  "A request to join your Agora arrived. Open Agora and compare the number before you answer it." ("N requests … arrived"), with the hub's
   page (`<public-url>/#/machines`) when its address is known. It carries a count and that link only: never the number (for the owner's
   window alone, T32), the address or the name a request gave (anyone on the network can type one; a push provider is a third party).
   It does not follow quiet hours or "only when I am not looking", on purpose: the owner has just opened the switch, which closes by

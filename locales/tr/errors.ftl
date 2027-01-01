@@ -15,7 +15,7 @@ node-offline = { $node_id } makinesi bağlı değil. Makinenin açık ve ağa ba
 node-unknown = Agora'nız { $node_id } makinesini tanımıyor.
 node-timeout = { $node_id } makinesi zamanında yanıt vermedi. Yeniden denemeden önce bağlantıyı ve işlemin tamamlanıp tamamlanmadığını kontrol edin.
 node-policy_denied = { $rule ->
-        [registry_signed_start] { $kind } başlarken programını indirir; bu yüzden onu yalnızca güvendiğiniz cihazlardan birinde imzalanan bir başlatma başlatabilir (penceredeki Başlat ya da terminal istemcisinde klasörde başlatma).
+        [registry_signed_start] { $kind } başlarken programını indirir. Bu yüzden başlatma isteğinin güvendiğiniz cihazlardan birinde imzalanması gerekir (penceredeki Başlat ya da terminal istemcisinde bir klasörden başlatma).
         [registry_off] Bu makinenin politikası herkese açık ajan listesindeki ajanları kapatıyor (`agents.registry`: `off`); { $kind } başlatılmadı.
         [registry_denied] Bu makinenin politikası { $kind } ajanını kapatıyor (`agents.registry.deny`).
         [policy_unreadable] Bu makinenin politika dosyası okunamıyor, bu yüzden { $kind } başlatılmadı: içindeki bir satır onu kısıtlıyor olabilir. agora doctor dosyanın adını söyler.
@@ -33,7 +33,7 @@ node-resource_limit =
         [windows_path] Windows ajanı başlatamadı. Proje yolu { $length } karakter uzunluğunda. Bu Windows işlemi için { $limit } karakterden kısa olmalı. Projeyi daha kısa bir yola taşıyıp tekrar deneyin.
         [open_files] Bu makinenin yerel hizmeti daha fazla dosya açamıyor (sınırı { $limit }), bu yüzden bunu yapamadı. İhtiyacınız olmayan bir ajanı durdurup yeniden deneyin.
         [terminals] Bu makinede ajan için terminal kalmadı: tüm programlar birlikte sistemin sınırına ulaştı. İhtiyacınız olmayan terminal pencerelerini kapatın ya da ajanları durdurun, sonra yeniden deneyin.
-        [paused_agents] Bu makine en çok { $limit } duraklatılmış ajan tutar ve bunlarla sayı aşılırdı. Bir seferde bir projeyi duraklatın ya da zaten duraklatılmış ajanları sürdürün veya kaldırın, sonra yeniden deneyin.
+        [paused_agents] Bu makine en fazla { $limit } duraklatılmış ajan tutabilir. Bu ajanları da duraklatmak sınırı aşar. Bir seferde bir projeyi duraklatın ya da zaten duraklatılmış ajanları sürdürün veya kaldırın, sonra yeniden deneyin.
         [pauses] Bu makine aynı anda en çok { $limit } duraklatma tutar. Birindeki ajanları sürdürün, sonra yeniden deneyin.
         [processes] Bu makinede bellek az ya da yeni program başlatılamıyor, bu yüzden Git çalıştırılamadı. Biraz sonra yeniden deneyin.
        *[other] { $resource } için makine sınırına ulaşıldı (sınır: { $limit }).
@@ -41,8 +41,8 @@ node-resource_limit =
 remote-not_hub_machine = Dışarıdan erişim yalnızca Agora'yı çalıştıran makinede değiştirilebilir, { $node_id } makinesinde değil.
 workspace-unknown = Bu makine { $path } klasörünü bir ajan için oluşturmadı, orada hiçbir şey temizlemez.
 project-not_found = { $project_id } projesi bulunamadı.
-worktree-dirty = { $path } içinde commit edilmemiş değişiklikler var. Saklamak istediklerinizi önce commit edin.
-worktree-exists = { $branch } dalı için bir çalışma alanı zaten var. Mevcut çalışma alanını kullanın ya da başka bir dal seçin.
+worktree-dirty = { $path } çalışma alanında commit edilmemiş veya Git'ten gizlenmiş değişiklikler ya da alt modüller var. Kaldırmadan önce, alt modüllerdekiler de dahil, korumak istediğiniz çalışmaları kaydedin.
+worktree-exists = { $branch } dalı zaten var. Yeni çalışma alanı için başka bir dal adı seçin.
 worktree-unmerged = { $branch } dalındaki değişiklikler başka hiçbir yerde kayıtlı değil. Çalışmanızı başka bir yere kaydedene kadar çalışma alanını koruyun.
 agent-not_found = { $agent_id } ajanı bulunamadı.
 agent-kind_unknown = { $kind } ajan türü kullanılamıyor. O makinedeki seçenekleri görmek için `agora agent kinds` çalıştırın. Bir tanımın neden atlandığını öğrenmek için `agora doctor` çalıştırın.
@@ -51,10 +51,10 @@ agent-install-not_approved = { $name } kurulumu güvenilen bir cihaz tarafından
 agent-install-approval_mismatch = { $name } kurulumunun yapacağı şey onayladıktan sonra değişti. Tekrar bakın ve yeni planı onaylayın ({ $detail }).
 agent-install-download_failed = { $name } indirilemedi ({ $detail }). Bağlantıyı kontrol edip yeniden deneyin.
 agent-install-checksum_mismatch = { $name } indirmesi listenin belirttiği dosya değil, bu yüzden kurulmadı ({ $detail }). Yayıncının doğrulanmış bir indirme sunmasını bekleyin.
-agent-install-signature_invalid = { $name } indirmesi yayıncısı tarafından imzalanmamış, bu yüzden kurulmadı ({ $detail }). Yayıncının doğrulanmış bir indirme sunmasını bekleyin.
+agent-install-signature_invalid = { $name } için yayıncının imzası doğrulanamadı ({ $detail }), bu yüzden hiçbir şey kurulmadı. Yeniden denemeden önce bu makinedeki yayıncı anahtarını ve doğrulama aracını kontrol edin.
 agent-install-needs_admin = { $name } kurulumu burada bir yönetici gerektiriyor ({ $detail }).
 agent-install-disk_full = { $name } kurmak için yeterli boş disk alanı yok ({ $detail }). Yer açıp yeniden deneyin.
-agent-install-verify_failed = { $name } indirildi ama beklendiği gibi başlamadı, bu yüzden kullanılan sürüm kalıyor ({ $detail }).
+agent-install-verify_failed = { $name } indirildi ama beklendiği gibi başlamadı. Mevcut sürüm kullanılmaya devam ediyor ({ $detail }).
 agent-install-timeout = { $name } kurulumu çok uzun sürdü ve durduruldu ({ $detail }). Yeniden denemeden önce kurulu sürümü kontrol edin.
 agent-install-unsupported_platform = { $name } için bu makinenin sistemine uygun bir indirme yok ({ $detail }). Yayıncının desteklediği sistemleri ve kurulum seçeneklerini kontrol edin.
 agent-install-unsupported_format = { $name } indirmesi bu makinenin açamadığı bir biçimde ({ $detail }). Yayıncının desteklediği sistemleri ve kurulum seçeneklerini kontrol edin.
@@ -70,8 +70,8 @@ agent-update-running = { $kind } çalışıyor ({ $agents }), bu yüzden güncel
 agent-update-in_progress = Bu makinede başka bir kurulum ya da güncelleme sürüyor; bitince { $kind } için yeniden deneyin.
 agent-update-failed = { $kind } güncellemesi başarısız oldu (çıkış kodu { $exit_code }). Yeniden denemeden önce kurulu sürümü kontrol edin.
 agent-update-timeout = { $kind } güncellemesi çok uzun sürdü ve durduruldu. Yeniden denemeden önce kurulu sürümü kontrol edin.
-agent-update-probe_failed = { $kind } güncellendi ama sürümü okunamadı ({ $detail }).
-agent-publisher_revoked = { $kind } bağdaştırıcısı, kayıt defterinin iptal ettiği { $publisher } yayımcısından geliyor. Kaldırın ya da başka bir yayımcıdan kurun.
+agent-update-probe_failed = { $kind } güncelleyicisi tamamlandı, ancak Agora şu anda hangi sürümün kurulu olduğunu okuyamadı ({ $detail }). Ajanın başladığını kontrol edin.
+agent-publisher_revoked = { $kind } bağdaştırıcısı { $publisher } yayıncısından geliyor; bağdaştırıcı listesi bu yayıncıya artık güvenmiyor. Bağdaştırıcıyı kaldırın veya başka bir yayıncıdan kurun.
 agent-sandbox_unavailable = Bu makine ajanları kısıtlayacak şekilde ayarlı ({ $level }), ancak { $kind } burada kısıtlanamıyor; bu yüzden başlatılmadı.{ $reason ->
         [broad_write_grant] {" "}Kullanacağı bir klasöre her kullanıcı yazabiliyor.{ $where ->
             [folder] {" "}Bu, çalıştığı klasörün kendisi.
@@ -104,14 +104,14 @@ agent-sign_in_required = Bu ajanın başlayabilmesi için bu makinede oturum aç
 # F2460 (mac/agent-40): needs a native read.
 agent-sign_in_confined = Bu ajanın başlayabilmesi için bu makinede oturum açılması gerekiyor ({ $methods }). Ajan bir tarayıcıyla oturum açıyor, ama bu makinede klasörüyle sınırlıyken tarayıcı açamıyor. Bu makinede bir terminalde ajanın kendi girişiyle, belgelerinin söylediği gibi oturum açın, sonra ajanı yeniden başlatın.
 # ADR-0154: needs a native read.
-agent-session_not_found = { $kind } ajanının o önceki konuşması artık makinede bu klasörde değil. Hiçbir şey başlatılmadı; yeniden seçin.
+agent-session_not_found = { $kind } ajanının o önceki konuşması burada açılamadı. Hiçbir şey başlatılmadı. Konuşma yalnızca yapıldığı klasörde ve hesapla sürer, ayrı bir çalışma alanında sürmez.
 agent-session_in_use = Bu makinedeki bir ajan ({ $agent_id }) o konuşmayı zaten tutuyor. Hiçbir şey başlatılmadı; bunun yerine o ajana gidin.
 agent-sign_in-not_pending = Bu makinede artık { $agent_id } olarak oturum açılmayı bekleyen bir şey yok: ajanı yeniden başlatın.
 agent-sign_in-method_unknown = { $agent_id } ajanı { $method_id } oturum açma yöntemini sunmuyor. Ajan için gösterilen yöntemlerden birini seçin.
 agent-sign_in-approval_mismatch = { $agent_id } için seçilen { $method_id } oturum açma yöntemi bu makinenin sunduğu yöntem değil, bu yüzden hiçbir şey çalıştırılmadı. Yeniden seçin.
 agent-sign_in-busy = { $agent_id } için bu makinede zaten bir oturum açma sürüyor.
 agent-account_unavailable = { $kind }, bu makinede onun için seçilen hesapla başlatılmadı{ $reason ->
-        [no_isolation] : bu tür bir hesabın ayarlarını ayrı tutamıyor, bu yüzden onun için hesap seçilemez.
+        [no_isolation] : bu ajan türü hesapların ayarlarını birbirinden ayrı tutamıyor, bu yüzden onun için hesap seçilemez.
         [missing] : o hesap bu makinede yok ya da klasörü yok. Başka bir hesap seçin veya `agora node account use TÜR default` ile varsayılana dönün.
         [confined] : ajanlar burada kısıtlı çalışıyor ve bu makine o hesabın klasörünü kısıtlı bir ajana henüz veremiyor (bir çalışma onu hâlâ eski yerinde kullanıyor ya da sistem veya bu makinenin kurulumu buna izin vermiyor).
         [confinement] : o hesabı daha önce kısıtlı bir ajan kullandı, bu yüzden sahibi hesap klasörünü kontrol edip `agora node account trust KİMLİK` ile açıkça güven verene kadar daha gevşek kısıtlanmış bir ajan onu kullanamaz.
@@ -147,14 +147,14 @@ agent-start_not_granted = Hiçbir şey başlatılmadı: bu makinenin ajanların 
     }
 agent-start_policy = Hiçbir şey başlatılmadı: bu makine sormadan çalışan ajanlar için { $policy } olarak ayarlı ve bir ajanın başlatması bunu değiştiremez. İşlem yapmadan önce onay isteyen bir ajan seçin.
 agent-start_quota = Henüz hiçbir şey başlatılmadı: { $limit ->
-        [plan] bu türün planı, iznin pencereden verdiği payı kullandı.
+        [plan] bu ajan türünün planında, geçerli kullanım dönemi için izin verilen kullanım oranına ulaşıldı.
         [plan_unknown] bu türün planında ne kaldığı 10 dakikadır bilinmiyor.
         [machine] bu makine iznin verdiği kadar ajanı zaten çalıştırıyor.
         [project_hour] ajanlar bu proje için son bir saatte iznin verdiği kadar ajanı zaten başlattı.
        *[rate] bu ajan 10 saniyeden kısa süre önce bir ajan başlattı.
     }{ $retry_in_s ->
         [unknown] {""}
-       *[other] {" "}{ $retry_in_s } sn sonra açılır.
+       *[other] {" "}Bu sınırlama { $retry_in_s } sn sonra kalkar.
     }
 agent-running = { $agent_id } hâlâ çalışıyor. Önce durdurun.
 node-online = { $node_id } bağlı. Yalnızca çevrimdışı bir makine unutulabilir.
@@ -167,7 +167,7 @@ agent-still_running = { $reason ->
        *[other] { $agent_id }, makinesinde Agora yeniden başlamadan önceki haliyle hâlâ çalışıyor. Önce durdurun, sonra devam ettirin.
     }
 agent-parent_not_running = { $agent_id } ajanını { $parent_agent_id } başlattı. Önce o ajanı devam ettirin.
-agent-pausing = Buradaki ajanlar yeniden başlatma öncesinde duraklatılıyor, bu yüzden şu anda yeni iş başlamaz. Çalışmaya devam etmek için duraklatmayı iptal edin.
+agent-pausing = Buradaki ajanlar duraklatılıyor, bu yüzden şu anda yeni iş başlamaz. Durdurulmaya başlanmadılarsa duraklatmayı iptal edebilirsiniz. Başlandıysa tamamlanmasını bekleyin, sonra ajanları sürdürün.
 agent-pause_open = Bu ajanlar zaten duraklatılıyor.
 agent-pause_gone = Bu duraklatma bitti ya da ajanları zaten durduruluyor.
 approval-expired = { $approval_id } isteğinin süresi doldu. İşleme hâlâ ihtiyacınız varsa yeniden isteyin.
@@ -178,7 +178,7 @@ approval-scope_unavailable = Ajan bu istek için bu yanıtı sunmuyor. Hiçbir �
 approval-always_only_forbidden = Ajan “{ $action }” için izin istedi ve yalnızca hatırlayacağı bir yanıt sundu. Bu makine yalnızca tek seferlik yanıtlara izin veriyor, bu yüzden reddedildi.
 approval-adapter_outdated = Bu ajanı Agora’nın eski bir sürümü başlattı; tek seferlik bir izni hatırlayabilir. Bu makine yalnızca tek seferlik yanıtlara izin veriyor: ajanı yeniden başlatın, sonra yanıtlayın.
 # t-944: needs a native read.
-approval-signature_required = Bu makine yanıtın okuduğunuz şeyi adlandırmasını istiyor; bu cihaz ise eski yolla imzaladı. Bu uygulamayı ya da terminal istemcisini güncelleyin, sonra yeniden yanıtlayın ({ $domain }).
+approval-signature_required = Bu makine, imzanın size gösterilen işlemi ve ayrıntılarını da kapsamasını istiyor; bu cihaz ise eski yolla imzaladı. Bu uygulamayı ya da terminal istemcisini güncelleyin, sonra yeniden yanıtlayın ({ $domain }).
 # t-946: needs a native read.
 agent-no_reply = { $agent_id } için kopyalanacak bir yanıt yok ya da bu makine konuşmasını bulamıyor. Konuşmayı ajanın ekranında kontrol edin.
 # t-946: needs a native read.
@@ -198,8 +198,8 @@ device-endorsement_expired = { $device_id } cihazına güvenme izninin süresi d
 device-not_in_scope = { $device_id } cihazına güvenme izni { $node_id } makinesini kapsamıyor.
 device-revoked = { $device_id } cihazı onaylandıktan sonra kaldırıldı.
 device-trust_file_unreadable = { $node_id } makinesi { $file } dosyasını okuyamıyor. Dosya düzelene kadar o makine cihazlarınızın orada imzaladıklarını reddeder, cihaz onaylayamaz ya da kaldıramaz; bu yüzden kaldırdığınız bir cihaz orada hâlâ güvenilir olabilir. O makinede dosyadaki bozuk satırı düzeltin ya da çıkarın (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin. Dosyanın tamamını silmeyin: diğer satırları o makinenin hangi cihazlara güvendiğini ya da hangilerini dışarıda tuttuğunu belirler.
-lease-held = { $path } dosyasını { $holder_agent_id }, { $expires_at } zamanına kadar kilitledi. Düzenlemeden önce kilidin kaldırılmasını bekleyin.
-board-unavailable = { $project_id } projesinin ortak görev listesine şu anda ulaşılamıyor. Çalışmanız bu makinede devam ediyor.
+lease-held = { $path }, { $holder_agent_id } ajanının kilitlediği bir yolla çakışıyor. Düzenlemeden önce ajandan kilidi kaldırmasını isteyin ve yeniden kontrol edin.
+board-unavailable = { $project_id } projesinin görev listesi şu anda kullanılamıyor. Biraz sonra yeniden deneyin. Düzelmezse bağlantıyı kontrol edin ve görev listesini saklayan makinede agora doctor çalıştırın.
 board-not_saved = { $project_id } projesinin görev listesi bu makinede kaydedilemedi, bu yüzden hiçbir şey değişmedi. Makinedeki boş disk alanına bakın.
 board-full = { $limit ->
         [shared_active] { $project_id } projesinin ortak görev listesinde { $count } / { $max } kart var. Arşivlemeye yetecek kadar kart bitmedi. Önce birkaç kartı bitirin ya da arşivleyin.
@@ -216,7 +216,7 @@ board-recover_not_needed = { $project_id } projesinin görev listesi okunabiliyo
 board-recover_mismatch = { $project_id } projesinin görev listesinin kayıtlı kopyası indirdiğiniz kopyayla eşleşmiyor. Hiçbir şey değiştirilmedi. Önce kopyayı yeniden indirin.
 mesh-recipient_unknown = { $to } adında bir ajan veya kanal yok.
 mesh-recipient_remote = { $to } bu makinedeki bir ajan değil; sorular yalnızca buradaki ajanlara ulaşır. Başka bir makineye ulaşmak için mesaj gönderin.
-mesh-rate_limited = Çok hızlı mesaj gönderiyorsunuz. Biraz sonra yeniden deneyin.
+mesh-rate_limited = Çok fazla istek gönderildi. Yeniden denemeden önce biraz bekleyin.
 mesh-body_too_large = Mesaj çok büyük (sınır: { $limit }). Bunun yerine bir referans gönderin.
 mesh-bad_argument = { $name } bağımsız değişkeni eksik ya da türü yanlış.
 mesh-too_many_refs = Çok fazla referans var (sınır: { $limit }).
@@ -233,11 +233,11 @@ mesh-helper_limit = Ajan şu anda başka bir yardımcı başlatamaz (sınır: { 
         [prompt] İlk istemi çok uzun.
        *[other] Zaten izin verilen sayıda yardımcı çalıştırıyor.
     }
-mesh-unavailable = Ajanlar arasındaki bağlantı yeniden kuruluyor. Biraz sonra tekrar deneyin.
+mesh-unavailable = Ajanlar arasındaki bağlantı şu anda bu işlem için kullanılamıyor. Biraz sonra yeniden deneyin. Düzelmezse makinenin bağlantısını kontrol edin ve orada agora doctor çalıştırın.
 mesh-inbox_full = { $to } ajanının gelen kutusu okunmamış mesajlarla dolu. Hiçbir şey gönderilmedi. Ajan birkaçını okuduktan sonra yeniden deneyin.
 mesh-start_denied = Başlatma reddedildi ({ $approval_id }).
 task-not_found = { $task_id } görevi bulunamadı.
-task-not_open = { $task_id } görevi zaten alınmış veya bitmiş.
+task-not_open = { $task_id } görevi için şu anda bu işlem yapılamıyor. Görev listesini yenileyip görevin durumunu kontrol edin.
 board-subtasks_unavailable = { $project_id } projesinin görev listesinde alt görevler kullanılamıyor. Ayrı bir görev oluşturun.
 task-subtask_limit = Alt görev sınırı { $limit }. Ayrı bir görev oluşturun.
 task-review_stale = { $task_id } görevinin bu incelemesi değişti. Güncel raporu açıp tekrar deneyin.
@@ -247,9 +247,9 @@ task-finish_has_open_subtasks = { $task_id } görevinin bitmemiş alt görevleri
 # ADR-0155: needs a native read.
 task-reviewer_is_author = Bu ajan { $reviews } görevi üzerinde çalıştı, bu yüzden onu inceleyemez. { $task_id } görevini başka bir ajana verin.
 task-blocked = { $task_id } görevi { $depends_on } görevini bekliyor.
-task-not_owner = { $task_id } görevi başka bir ajana ait.
+task-not_owner = Ajan şu anda { $task_id } görevini üstlenmiş değil. Görevin kimde olduğuna görev listesinden bakın.
 task-checkpoint_missing = { $task_id } görevinde onu yürüten ajanın bir ara kaydı yok, bu yüzden görev devredilmedi. Önce ajandan bir ara kayıt oluşturmasını isteyin.
-task-checkpoint_ref_locked = { $task_id } görevi devredilmedi: durmuş bir git'in bıraktığı bir kilit dosyası, { $path }, diğer ajanın kopyasının onu almasını engelliyor. O makinede bu dosyayı kaldırın, sonra yeniden deneyin.
+task-checkpoint_ref_locked = { $task_id } görevi devredilmedi: diğer makinedeki Git kilidi, { $path }, çalışmanın alınmasını engelledi. O makinede Git'in işini bitirmesini bekleyip yeniden deneyin. Kilit dosyasını yalnızca hiçbir Git işleminin onu kullanmadığından eminseniz kaldırın.
 task-checkpoint_unchecked = { $reason ->
     [timeout] { $task_id } görevi devredilmedi: diğer makine proje kopyasını zamanında denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
    *[other] { $task_id } görevi devredilmedi: diğer makine proje kopyasını denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
@@ -334,7 +334,7 @@ pair-name_unverified = { $name } adresi doğrulanamadı. Hiçbir şey kaydedilme
 pair-names_missing = Agora'nızın sertifikası yeni makinenin kullanacağı adreslerle karşılaştırılamadı ({ $reason }: { $names }). Eşleştirme kapalı kaldı. Hizmeti `agora hub run` ile başlatıyorsanız sonraki başlatmada her adres için `--name ADRES` ekleyin. Normal kurulumda `agora --listen ADRES:PORT` ile ayarlanan ağ adresini kontrol edin.
 pair-discovery_unconfirmed = Bulunan bir Agora'ya katılmadan önce onu terminalden doğrulayın. Hiçbir şey kaydedilmedi. Bir terminalde `agora join` çalıştırın veya adresi verin: `agora join 192.168.1.20:7443`.
 pair-ca_mismatch = Sertifika yetkilisi doğruladığınız parmak iziyle eşleşmedi. Bu makine katılmadı. Devam etmeyin. Adresi ve parmak izini Agora'nızın çalıştığı makinedekilerle karşılaştırın.
-preview-port_refused = { $port } numaralı bağlantı noktası önizlenemez ({ $reason }). Yalnızca bu makinenin kendi adresinde, Agora'nın kendisine ait olmayan, makinenin sahibi izin vermedikçe 1024 ve üzerinde olan ve sahibinin engellemediği bir bağlantı noktasındaki program gösterilebilir.
+preview-port_refused = { $port } numaralı port önizlenemez ({ $reason }). Önizlenecek program bu makinenin kendi adresinde çalışmalı. Port, Agora'nın kullandığı ya da makine sahibinin engellediği portlardan biri olamaz. Makine sahibi ayrıca izin vermediyse port numarası en az 1024 olmalı.
 preview-limit = Bu makine izin verilen en çok önizlemeye ulaştı ({ $limit }). Önce birini kapatın.
 preview-expired = { $forward_id } önizlemesi sona erdi. Devam etmek için yeniden açın.
 preview-unknown = Bu makinede { $forward_id } adlı bir önizleme yok. Sunucu hâlâ çalışıyorsa aynı port için yeni bir önizleme açın.
@@ -350,7 +350,7 @@ open_url-refused = { $reason ->
     }
 browser-gone = Bu tarayıcı zaten kapanmış. Yeni bir tarayıcı oturumu açın.
 agent-option_unknown = Ajanın bu değerle { $id } adlı bir ayarı yok. Ajanın şu anda sunduğu seçenekleri kontrol edin.
-agent-queue_full = Bu ajan için zaten { $limit } mesaj bekliyor. Ajanın bitirmesini bekleyin ya da geçerli turunu durdurun.
+agent-queue_full = Bu ajan veya makinesi için sıra dolu (sınır: { $limit }). Biraz bekleyip yeniden deneyin.
 agent-run_changed = Ajanın çalışması değişti. Hedefi yeniden seçin.
 agent-prompt_unsupported = Bu ajan gözden geçirilmiş Önizleme geri bildirimi alamıyor. Geri bildirim alabilen başka bir ajan seçin.
 agent-input_conflict = Bu geri bildirim kimliği başka bir gönderime ait. Tekrar göndermeden önce konuşmayı kontrol edin.
@@ -359,7 +359,7 @@ agent-approval_needed = Bu seçim ajanın sormadan çalışmasını sağlar. Ön
 enroll-renew_refused = Bu makine sertifikasını yenileyemedi ({ $reason }). Mevcut sertifika korunur. İptal edilirse veya süresi dolarsa Agora'nıza yeniden katılın.
 task-dispatch_limited = Son bir dakikada ajanlara { $limit } kez görev vermeyi denediniz. Biraz bekleyip yeniden deneyin.
 # t-935: changed with the English text; needs a native read.
-agent-program_missing = { $kind } başlamadı: bu makine { $program } programını PATH içinde bulamıyor. Programı oraya kurun ya da o makinedeki Agora'yı { $program } komutunun çalıştığı bir terminalden başlatın.
+agent-program_missing = { $kind } başlamadı: bu makine { $program } programını PATH içinde bulamıyor. Programı bu makineye kurun ya da o makinedeki Agora'yı { $program } komutunun çalıştığı bir terminalden başlatın.
 agent-node_restart_needed = { $kind } başlamadı: bu makinedeki Agora çalışırken güncellendi, bu yüzden kısıtlı ajanlar kendi ad alanlarını alamıyor. Agora'yı yeniden başlatın (agora down, sonra agora; ya da oturum açma hizmeti), sonra ajanı yeniden başlatın.
 agent-keeper_late = { $since ->
     [long] Bu yapılmadı: bu makine iki dakikadan uzun süredir ajan başlatıp durduramıyor. Ajanları çalışmaya devam ediyor. Böyle kalırsa orada agora down --agents çalıştırın: bütün ajanlarını sonlandırır. Sonra agora çalıştırın.
@@ -369,14 +369,18 @@ theme-catalog_off = Agora'nızda topluluk tema kataloğu kapalı. Sahibi agora h
 theme-not_found = Tema kataloğunda { $id } adlı bir tema yok. Son güncellemede kaldırılmış olabilir. Güncel listeden bir tema seçin.
 plugin-not_found = Agora'nızda { $plugin_id } eklentisinin bu sürümü kurulu değil.
 plugin-catalog_off = Agora'nızda topluluk eklenti kataloğu kapalı. Sahibi agora hub plugins on ile açabilir.
-settings-too_large = Temalarınız Agora'nızda saklanamayacak kadar büyük (en fazla { $max } bayt). Bu tarayıcıda kalıyorlar. Daha az tema kaydetmeyi deneyin.
-rate-limited = Bir dakikada çok fazla değişiklik (en fazla { $limit }). Hiçbir şey değişmedi; biraz bekleyip yeniden deneyin.
-settings-stale = Temalarınız az önce başka bir cihazda değişti (sürüm { $version }). Birleştirilip yeniden kaydedilecek.
+settings-too_large = Bu ayarlar Agora'nızda saklanamayacak kadar büyük (en fazla { $max } bayt). Kaydedilen ayarların miktarını azaltıp yeniden deneyin.
+rate-limited = Çok fazla istek gönderildi (sınır: { $limit }). Biraz bekleyip yeniden deneyin.
+settings-stale = Bu ayarlar bu arada başka bir yerde değişti (sürüm { $version }). Yeniden denemeden önce güncel ayarları kontrol edin.
 task-pickup_off = Otomatik görev alma şu an bu ajan için geçerli değil ({ $reason }). Hiçbir görev alınmadı.
 task-pickup_stale = Bu istek, bu ajan için kaydedilen son istekten daha eski (numara { $committed_seq }). Hiçbir işlem yapılmadı.
 agent-report_refused = Ajanın kendi durum bildirimi alınmadı ({ $reason }). Durumu eskisi gibi ekranından okunuyor.
-agent-ask_refused = Ajanın sorusu bu pencereye getirilmedi ({ $reason }). Soruyu ajanın terminalinde yanıtlayın.
-approval-answered_elsewhere = { $approval_id } isteği ajanın terminalinde zaten yanıtlandı ya da sona erdi. Hiçbir şey gönderilmedi. Sonucu ajanın terminalinden kontrol edin.
+agent-ask_refused = { $reason ->
+        [host_unconfirmed] Ajan yanıtınızı aldığını doğrulamadı. Yeniden yanıtlamadan önce sonucu ajanın terminalinden kontrol edin.
+        [host] Ajan yanıtınızı reddetti. İsteği ajanın terminalinde kontrol edin.
+       *[other] Ajanın sorusu bu pencereye getirilmedi ({ $reason }). Soruyu ajanın terminalinde yanıtlayın.
+    }
+approval-answered_elsewhere = { $approval_id } isteği artık burada yanıtlanamıyor. Sonucu ajanın terminalinden kontrol edin.
 update-needs_approval = Bu makine güncellenmedi: kimse güvenilen bir cihazla onaylamadı ve kendi ayarları da kendiliğinden güncellemiyor.
 update-not_newer = Bu makine zaten { $current } çalıştırıyor, bu yüzden { $version } daha yeni değil ve kurulmadı.
 update-signature = Bu güncelleme kurulmadı: bir imza doğrulanamadı ({ $what }). Yeniden denemeden önce doğrulanmış bir sürüm bekleyin.
@@ -421,10 +425,13 @@ flow-check_refused = Bu makine akışın denetimini çalıştırmadı{ $reason -
        *[other] .
     }
 flow-check_timeout = Akışın denetimi { $limit_s } saniyeden uzun sürdü ve durduruldu. Yeniden çalıştırmadan önce denetimin çıktısını inceleyin.
-job-limit = Bu makinede zaten bekleyen { $limit } işiniz var. Biri başlayana kadar bekleyin.
-job-unknown = Bu makinede böyle bir iş yok ya da çoktan bitti.
+job-limit = Bu ajan veya makine için zaten { $limit } iş bekliyor, daha fazlası bekleyemez. Bir işin başlamasını ya da sıradan çıkmasını bekleyin.
+job-unknown = Bu işe buradan ulaşılamıyor: iş bitmiş, bu kimlikle bir iş yok ya da iş başka bir ajana ait. İş listesini kontrol edin.
 job-not_yours = Bu iş başka bir ajana ait.
-job-refused = Bu iş burada istendiği gibi çalışamaz ({ $reason }).
+job-refused = { $reason ->
+        [agent_restart_needed] Bu makine ajanın nasıl başlatıldığını saklamamış, bu yüzden onun için iş çalıştıramıyor. Ajanı yeniden başlatın, sonra işi yeniden gönderin.
+       *[other] Bu iş burada istendiği gibi çalışamaz ({ $reason }).
+    }
 attach-too_large = Bu görsel çok büyük: bir görsel için ya da bir ajanın tuttuğu tüm görseller için en çok { $limit } MB olabilir. Daha az veya daha küçük görseller deneyin.
 attach-too_many = { $limit ->
         [16] Bu ajana aynı anda { $limit } görsel yükleniyor. Birinin yüklenmesi bitince yeniden deneyin.
