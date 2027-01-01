@@ -20,12 +20,15 @@ export const WINDOW_POLL_MS = 20_000;
 /** t-18853: what a refused answer says about a request that was already answered. Allowed before and denied now: whoever asked may be in, so
  *  the card says where that is undone. A request the hub no longer holds does not tell how it ended. */
 function before(e: { code?: string; params?: Record<string, string> }, kind: PairCard['kind'], approve: boolean): PairAnswer | undefined {
-  if (e.code === 'pair.unknown' || e.code === 'pair.expired' || e.code === 'pair.closed') return 'before-over';
+  // Only a request nobody was let in by runs out, so this one is certain.
+  if (e.code === 'pair.expired') return 'before-expired';
+  if (e.code === 'pair.unknown' || e.code === 'pair.closed') return 'before-over';
   if (e.code !== 'pair.state') return undefined;
   switch (e.params?.state) {
     case 'approved': return approve ? 'before-allowed' : kind === 'machine' ? 'before-allowed-machine' : 'before-allowed-browser';
     case 'denied': return 'before-denied';
-    case 'expired': case 'closed': return 'before-over';
+    case 'expired': return 'before-expired';
+    case 'closed': return 'before-over';
     default: return undefined;
   }
 }

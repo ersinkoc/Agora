@@ -273,6 +273,7 @@ pair-before-allowed = This request was already allowed.
 pair-before-allowed-machine = This request was already allowed, so that machine may have joined. To take it out, stop Agora there, then open Machines, choose it and use Forget… under Updates.
 pair-before-allowed-browser = This request was already allowed, so that browser may be signed in. To end that, open Settings, then Sign-in and lock.
 pair-before-denied = This request was already denied.
+pair-before-expired = This request ran out, and nobody was let in. Whoever asked can ask again.
 pair-before-over = This request is over, and it may have been answered before. Machines, and Sign-in and lock in Settings, show who is in.
 pair-deny = Deny
 pair-approve = Numbers match…

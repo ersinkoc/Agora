@@ -52,8 +52,12 @@ describe('a request that was already answered', () => {
   it('allowed again: only that it was', async () => { expect(await said('machine', true, state('approved'))).toBe(t('pair-before-allowed')); });
   it('answered with no before', async () => { for (const yes of [true, false]) expect(await said('machine', yes, state('denied'))).toBe(t('pair-before-denied')); });
   it('no longer there: it does not say which, only where to look', async () => {
-    for (const e of [state('closed'), new CommandError('pair.unknown'), new CommandError('pair.expired'), new CommandError('pair.closed')])
+    for (const e of [state('closed'), new CommandError('pair.unknown'), new CommandError('pair.closed')])
       for (const yes of [true, false]) expect(await said('machine', yes, e)).toBe(t('pair-before-over'));
+  });
+  it('run out: nobody was let in, so nobody is looked for', async () => {
+    for (const e of [state('expired'), new CommandError('pair.expired')])
+      for (const yes of [true, false]) expect(await said('machine', yes, e)).toBe(t('pair-before-expired'));
   });
   it('a request at another step keeps the plain refusal', async () => { expect(await said('machine', true, state('awaiting_reveal'))).toBe(t('pair-failed')); });
   it('the next press takes the sentence away', () => {

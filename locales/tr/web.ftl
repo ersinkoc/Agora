@@ -256,6 +256,7 @@ pair-before-allowed = Bu isteğe daha önce izin verildi.
 pair-before-allowed-machine = Bu isteğe daha önce izin verildi, bu yüzden o makine katılmış olabilir. Çıkarmak için orada Agora'yı durdurun, sonra Makineler'i açıp makineyi seçin ve Güncellemeler altındaki Unut… düğmesini kullanın.
 pair-before-allowed-browser = Bu isteğe daha önce izin verildi, bu yüzden o tarayıcının oturumu açık olabilir. Kapatmak için Ayarlar'da Oturum ve kilit bölümünü açın.
 pair-before-denied = Bu istek daha önce reddedildi.
+pair-before-expired = Bu isteğin süresi doldu, kimse içeri alınmadı. İsteyen yeniden isteyebilir.
 pair-before-over = Bu istek sona erdi; daha önce yanıtlanmış olabilir. Kimin içeride olduğunu Makineler ve Ayarlar'daki Oturum ve kilit bölümü gösterir.
 pair-deny = Reddet
 pair-approve = Numaralar aynı…

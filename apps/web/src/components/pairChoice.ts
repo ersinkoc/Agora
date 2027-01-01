@@ -61,8 +61,8 @@ export const isolated = (s: string): string => `\u2068${peerText(s)}\u2069`;
 /** How long after the question appears before "Yes, the numbers match" works: a double-click on Approve must not reach it. */
 export const MIN_THINK_MS = 500;
 
-/** t-18853: the request was already answered (`pair-before-*`): allowed, allowed though the owner says no now, denied, or over. */
-export type PairBefore = 'before-allowed' | 'before-allowed-machine' | 'before-allowed-browser' | 'before-denied' | 'before-over';
+/** t-18853: the request was already answered (`pair-before-*`): allowed, allowed though the owner says no now, denied, run out with nobody let in, or over. */
+export type PairBefore = 'before-allowed' | 'before-allowed-machine' | 'before-allowed-browser' | 'before-denied' | 'before-expired' | 'before-over';
 const isBefore = (a: string): a is PairBefore => a.startsWith('before-');
 
 /** What the owner has done on one request's card. Approving takes two presses (`approve`, then `send` once `armed`), so a reflex click lets nobody in. */
