@@ -1,0 +1,1 @@
+- A working agent stops showing for how long it has worked as soon as the link is lost.

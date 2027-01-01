@@ -240,7 +240,14 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
 type Fact = { icon: IconName; text?: string; mono?: boolean };
 
 // A tile is redrawn only when what it shows changed: with hundreds of them, a filter or a regrouping redraws the ones that come or go,
-// not the ones that stay. (`context` is a new object on every render of the console, so it is compared by its parts.)
-export const AgentTile = memo(Tile, (a, b) => a.agent === b.agent && a.onOpen === b.onOpen && a.context?.group === b.context?.group && a.context?.ask === b.context?.ask
- && a.context?.carded === b.context?.carded
- && a.context?.now === b.context?.now && a.context?.same === b.context?.same && a.context?.short === b.context?.short && a.context?.working === b.context?.working && !a.context === !b.context);
+// not the ones that stay. `context` is a new object on every render of the console, so it is compared by its parts, by all it holds and not
+// by a list written here (t-18968): a part nobody thought of then draws a tile once too often, never an older state. The number's label is
+// made anew with the list, so it is compared by its words.
+function sameContext(a: TileContext | undefined, b: TileContext | undefined): boolean {
+  if (!a || !b) return a === b;
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof TileContext>) {
+    if (key === 'number' ? a.number?.text !== b.number?.text || a.number?.full !== b.number?.full : a[key] !== b[key]) return false;
+  }
+  return true;
+}
+export const AgentTile = memo(Tile, (a, b) => a.agent === b.agent && a.onOpen === b.onOpen && sameContext(a.context, b.context));
