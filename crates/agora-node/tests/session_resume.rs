@@ -2037,8 +2037,11 @@ fn a_working_agent_brought_back_by_itself_is_given_the_kinds_carry_on_sentence_o
         ["--resume", sid.as_str(), SENTENCE]
     );
     assert!(e.probes("resume-").is_empty(), "the plain resume ran too");
-    let entry = e.node().ledger.get(&id).unwrap();
-    assert!(entry.continue_sent_ms > 0 && entry.auto_resumed_at_ms > 0);
+    // The node writes both times once the resume has returned, on its own thread: the agent can be seen running before that.
+    e.wait("the times of its sentence and its return", |e| {
+        let entry = e.node().ledger.get(&id).unwrap();
+        entry.continue_sent_ms > 0 && entry.auto_resumed_at_ms > 0
+    });
     // Another stop and start soon after: it is not brought back again by itself (a crash loop), so nothing more is sent.
     e.start();
     std::thread::sleep(Duration::from_millis(300));
