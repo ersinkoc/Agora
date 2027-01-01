@@ -1,0 +1,1 @@
+- Updated model prices from the catalog (2027-01-01); Google Gemini 3.6 Flash, 3.7 Flash, 3.8 Flash and Flash Latest moved to their January 2027 rates (input $1.50, output $7.50, cached read $0.15 per million tokens).
