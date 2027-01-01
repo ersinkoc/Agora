@@ -1166,6 +1166,7 @@ hit: it asks its own board who has the card. Nor is a flow started again while i
 2. **Only the owner's new signature brings them back.** When the machine takes a newer statement of the very same flow (the same hash), they
    return, marked as after a start without a Stop today: each counts only while the new statement and the team bind that agent, by its first
    run, on this machine, and for a pinned flow only as the new pins allow. The old statement sent again is refused, as today.
+   The hash is of the flow's bytes, so even a corrected typo makes it another flow (decision 3).
 3. **What ends a record that is aside.** Whichever comes first:
    - the machine takes a newer statement of another flow of the project: the hub forgets the stopped flow's cards at that moment too. A
      newer team statement alone ends nothing;
