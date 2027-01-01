@@ -2314,6 +2314,11 @@ shipped with its comments; the build takes them and the white space out (`frameL
 border a plugin runs behind. The Office and its renderer went from 193,353 to 189,638 bytes gzip, the whole app as embedded from 1,913,594
 to 1,908,170 of 1,920,000. The Office's first picture of the demo is the same pixel for pixel.
 
+**Set up a flow too** (t-18969, 2027-01-01): `flow-setup.ftl` (199 messages: the dialog, its editor and its templates, `setupWords.ts`).
+What the Flow page, the board or a refusal also says stays in `web.ftl`. The entry went from 198,308 to 194,889 gzip, a window opened with
+a session from 924,694 to 921,283, the whole app as embedded from 1,908,038 to 1,910,127. `check-web-size.mjs` now also prints the chunks
+the entry imports (13,577 bytes), which the sign-in downloads too and no budget counts.
+
 ### The sign-in screen is its own entry (t-6575, 2026-12-12)
 
 The entry chunk draws what every page needs first (the safe-mode key, the theme, the desktop app's zoom keys, the

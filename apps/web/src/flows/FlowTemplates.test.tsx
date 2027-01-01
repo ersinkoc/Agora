@@ -56,7 +56,7 @@ describe('the flow templates (t-11010)', () => {
 
   it('have a name and a line in every language', () => {
     for (const lang of ['en', 'tr']) {
-      const ftl = readFileSync(join(__dirname, `../../../../locales/${lang}/web.ftl`), 'utf8');
+      const ftl = readFileSync(join(__dirname, `../../../../locales/${lang}/flow-setup.ftl`), 'utf8');
       for (const { name } of FLOW_TEMPLATES) {
         expect(ftl, `${lang} ${name}`).toMatch(new RegExp(`^flow-template-${name} = \\S`, 'm'));
         expect(ftl, `${lang} ${name}`).toMatch(new RegExp(`^flow-template-${name}-about = \\S`, 'm'));

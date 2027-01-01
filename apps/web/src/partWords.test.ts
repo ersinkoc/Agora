@@ -12,7 +12,8 @@ import { namesIn, templatesIn } from './messageUse';
 const PARTS = readdirSync('../../locales/en').filter((f) => !['cli.ftl', 'desktop.ftl', 'errors.ftl', 'main.ftl', 'notify.ftl', 'tui.ftl', 'web.ftl'].includes(f));
 
 // Built from a value whose words are all in web.ftl (`off`, `on`, `unreadable`): the part's own keys only begin the same.
-const NOT_THE_PARTS: Record<string, string> = { 'src/components/ReachSettings.tsx': '^reach-proxy-[\\w-]+?$' };
+// Or an id of something else: a flow's notice in the list of notices.
+const NOT_THE_PARTS: Record<string, string> = { 'src/components/ReachSettings.tsx': '^reach-proxy-[\\w-]+?$', 'src/net/notices.ts': '^flow-[\\w-]+?$' };
 
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

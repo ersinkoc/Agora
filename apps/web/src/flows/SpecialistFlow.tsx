@@ -1,4 +1,5 @@
 // ADR-0185. Match by identity, role revision and current run, never just the display name or base role.
+import './setupWords';
 import { Icon } from '../components/Icon';
 import type { Assignments } from '../components/Specialists';
 import { t } from '../i18n';

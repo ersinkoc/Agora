@@ -67,12 +67,14 @@ function measure(dist) {
   officeChunks.delete(entry);
   const officeGzip = [...officeChunks].reduce((n, path) => n + gzip(join(dist, path)), 0);
   const entryGzip = gzip(join(dist, entry));
+  const beside = imported(dist, entry);
+  const besideGzip = [...beside].reduce((n, path) => n + gzip(join(dist, path)), 0);
   let distDeflate = 0;
   for (const path of files(dist)) {
     const raw = readFileSync(path);
     distDeflate += Math.min(raw.length, deflateRawSync(raw, { level: 9 }).length);
   }
-  return { entry, entryGzip, windowGzip, windowChunks: windowChunks.size, sessionGzip: entryGzip + windowGzip, officeGzip, distDeflate };
+  return { entry, entryGzip, besideChunks: beside.size, besideGzip, windowGzip, windowChunks: windowChunks.size, sessionGzip: entryGzip + windowGzip, officeGzip, distDeflate };
 }
 
 // Runs on load, with no import guard: one comparing import.meta.url with argv[1] is false when the script is reached through a
@@ -88,6 +90,8 @@ for (const [key, label] of [['entryGzip', `entry ${sizes.entry} (the sign-in scr
   const ok = size <= budget;
   if (!ok) over++;
   console.log(`${ok ? 'ok  ' : 'OVER'} ${label}: ${size.toLocaleString('en')} of ${budget.toLocaleString('en')} bytes (${((size / budget) * 100).toFixed(1)}%)`);
+  // Said, not judged: the build moves shared code between the entry and these, and the sign-in downloads both.
+  if (key === 'entryGzip') console.log(`     beside it, chunks the entry imports (${sizes.besideChunks}), gzip: ${sizes.besideGzip.toLocaleString('en')} bytes, no budget`);
 }
 // Each language's messages are in the built app exactly once (t-6517): the minifier writes a string constant out at every use, so a
 // second use of an imported .ftl put its 302 kB in a chunk twice; none would be a language the window cannot load (or text this search
@@ -96,7 +100,7 @@ const locales = join(root, 'locales');
 const scripts = files(join(dist, 'assets')).filter((path) => path.endsWith('.js')).map((path) => readFileSync(path, 'utf8'));
 for (const lang of readdirSync(locales)) {
   // The others: the own words of a part that opens later (t-15510, t-15541), once too, in that part's chunk.
-  for (const file of ['web.ftl', 'errors.ftl', 'reach-proxy.ftl', 'device.ftl', 'office.ftl', 'agent-choice.ftl', 'audit.ftl']) {
+  for (const file of ['web.ftl', 'errors.ftl', 'reach-proxy.ftl', 'device.ftl', 'office.ftl', 'agent-choice.ftl', 'audit.ftl', 'flow-setup.ftl']) {
     const ftl = join(locales, lang, file);
     let head;
     // The first line, without a Windows checkout's CR: the built string writes line ends as escapes.

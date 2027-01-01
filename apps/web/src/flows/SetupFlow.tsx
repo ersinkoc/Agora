@@ -2,6 +2,7 @@
 // the exact text that is signed (flowRead.ts, checked against the node's own reading); each part is given to a role or one agent, with a
 // way on when nobody runs it; machine permissions are available beside their status; the limits and the time are the owner's. Start flow
 // stays off, with its reason beside it, while the text is refused or a part has no running agent (agent-224's review).
+import './setupWords';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ReviewConfirm, reviewRefusal } from '../components/BoardReviewSwitch';
