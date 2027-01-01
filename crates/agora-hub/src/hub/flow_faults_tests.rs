@@ -377,14 +377,21 @@ impl Stand {
                     .as_ref()
                     .to_vec(),
                 flow: self.flow.clone(),
-                bindings: vec![v::FlowRoleBinding {
+                bindings: [v::FlowRoleBinding {
                     slot: "developer".into(),
                     to: Some(v::flow_role_binding::To::Agent(v::TeamAgentIdentity {
                         node_id: node.into(),
                         agent_id: agent.into(),
                         first_run_id: vec![first; 16],
                     })),
-                }],
+                }]
+                .into_iter()
+                // A flow with a reviewer's slot keeps it for the reviewers, by their role (t-18585).
+                .chain((!self.reviewers.is_empty()).then(|| v::FlowRoleBinding {
+                    slot: "reviewer".into(),
+                    to: Some(v::flow_role_binding::To::Role(v::TeamRole::Reviewer as i32)),
+                }))
+                .collect(),
                 team_version: version + 1,
                 issued_at_ms: self.real,
                 expires_at_ms: self.real + 30 * 60 * 1000,

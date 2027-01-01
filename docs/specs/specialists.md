@@ -130,7 +130,7 @@ name). Otherwise the run ends there: the card stays with its agent, the flow doe
 history says `agent_not_confirmed`, and the leader is told. So nothing such an agent reports, before the confirm or after it, takes a step
 of the flow. One exception: while the work is under review the agent looked at is the reviewer, so fresh pins that keep the reviewer and
 name another developer go on with the work the old one reported. That report was made under pins the owner had signed, and work sent back
-goes to the new developer; a check after the review then waits for the owner, as its machine gave the card to the old one. A give still on its way to its machine when the flow is enabled again is refused at its claim, and the next pass
+goes to the new developer; a check after the review runs for the reviewer, in the review card, under the new statement (t-18585). A give still on its way to its machine when the flow is enabled again is refused at its claim, and the next pass
 gives to an agent the new statement names. On a shared board a check that was out is made again, because its machine ended it with the old
 pins; the machine runs it for the agent it gave the card to, on the run the fresh pins name (t-15835). The counts of a new enable apply as for any enable: a fresh number of tasks, the steps of the run and the checks of the last hour as they were.
 

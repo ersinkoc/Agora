@@ -92,9 +92,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   again** (t-15822, **decision**, 2026-12-27). The hub keeps the run, but the machine drops the record of whom it gave the card to, and refuses the
   check. Only cards reported before the new start, checks after the review and pinned flows (Amendment K covers
   the rest). ADR-0169 Amendment L (Proposed) keeps the record aside; it waits for the maintainer's word.
-- **A check after the review waits for the owner when fresh pins name another developer while the review is out** (t-15835, from reading,
-  2026-12-27). The run goes on, but the machine gave the card to the old developer, whom the new pins do not name, so it refuses the check
-  at each start. The way out: Stop for this task, then To do.
 - **A shared board cannot call one give back except on one-card Stop** (t-15781, **decision**, updated 2026-12-30). The owner's Stop
   of one task now reaches machines agreeing `flow.stop_task.v1` and withdraws its untyped prompt (ADR-0169 Amendment H, t-17356,
   `adb118423`). Other decisions on the work (and older nodes without `flow.stop_task.v1`) still do not reach an untyped prompt waiting

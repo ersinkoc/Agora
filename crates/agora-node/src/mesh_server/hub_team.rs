@@ -2761,6 +2761,96 @@ if_false = { to = "give", tail = true, max = 1 }
         assert_eq!(held("pins-gone", &ordinary), None);
     }
 
+    /// t-18585: fresh pins that name another developer while the review is out. The machine still holds the check of the review card
+    /// for the reviewer it gave that card to, whom the reviewer's role binds and no pin holds to a run; the developer the pins no longer
+    /// name holds no check of the card it worked on.
+    #[test]
+    fn fresh_pins_naming_another_developer_keep_the_reviewers_check_of_the_review_card() {
+        let hour = NOW + 60 * 60 * 1000;
+        let owner = key();
+        let d = dir("pins-reviewer");
+        trust(&d.0, "d1", &owner);
+        let t = teams_of(&d.0, "n2");
+        let member = |agent: &str, first: u8, role: v1::TeamRole| v1::TeamMember {
+            agent: Some(v1::TeamAgentIdentity {
+                node_id: "n2".into(),
+                agent_id: agent.into(),
+                first_run_id: vec![first; 16],
+            }),
+            role: role as i32,
+            ..Default::default()
+        };
+        let mut s = statement(3, None);
+        s.upserted.push(member("dev", 1, v1::TeamRole::Developer));
+        s.upserted.push(member("dev2", 3, v1::TeamRole::Developer));
+        s.upserted.push(member("rev", 4, v1::TeamRole::Reviewer));
+        t.take(&s, NOW).unwrap();
+        // The owner's pinned enable naming `developer` (first run `first`), the reviewers by their role.
+        let enable = |version: u64, developer: &str, first: u8| {
+            let mut s = flow_statement(&owner, "d1", version, b"one", hour);
+            s.bindings = vec![
+                v1::FlowRoleBinding {
+                    slot: "developer".into(),
+                    to: Some(v1::flow_role_binding::To::Agent(v1::TeamAgentIdentity {
+                        node_id: "n2".into(),
+                        agent_id: developer.into(),
+                        first_run_id: vec![first; 16],
+                    })),
+                },
+                v1::FlowRoleBinding {
+                    slot: "reviewer".into(),
+                    to: Some(v1::flow_role_binding::To::Role(
+                        v1::TeamRole::Reviewer as i32,
+                    )),
+                },
+            ];
+            let mut e = v1::SpecialistFlowEnable {
+                statement: Some(s.clone()),
+                pins: vec![v1::SpecialistFlowBinding {
+                    slot: "developer".into(),
+                    role: Some(v1::SpecialistRevision { id: 1, revision: 1 }),
+                    run_id: vec![first + 100; 16],
+                }],
+                expected_team_version: version - 1,
+            };
+            let message = agora_protocol::flow::specialist_message(&e, s.issued_at_ms).unwrap();
+            s.signature = owner
+                .sign(&ring::rand::SystemRandom::new(), &message)
+                .unwrap()
+                .as_ref()
+                .to_vec();
+            e.statement = Some(s);
+            e
+        };
+        let first = enable(2, "dev", 1);
+        t.take_specialist_flow(&first, NOW).unwrap();
+        let sha = first.statement.unwrap().flow_sha256;
+        // The work card was given to the developer, its review card to the reviewer.
+        t.note_flow_give("p", &sha, "t-1", "dev", &hex(&[1; 16]))
+            .unwrap()
+            .unwrap();
+        t.note_flow_give("p", &sha, "t-2", "rev", &hex(&[4; 16]))
+            .unwrap()
+            .unwrap();
+        let fresh = enable(3, "dev2", 3);
+        t.take_specialist_flow(&fresh, NOW).unwrap();
+        assert_eq!(
+            t.flow_given_to("p", "t-2").as_deref(),
+            Some("rev"),
+            "the reviewer holds the review card's check"
+        );
+        assert_eq!(
+            pinned_run_of(&fresh, "n2", "rev"),
+            None,
+            "on any run: no pin holds the reviewer"
+        );
+        assert_eq!(
+            t.flow_given_to("p", "t-1"),
+            None,
+            "the developer the pins no longer name holds none"
+        );
+    }
+
     /// t-2128 S7b (c1): the owner drops one project's kept numbers only while no node runs on the folder (its lock is free); the next
     /// node then takes the hub's statement at a lower version, and every other project keeps its numbers. A file it cannot read, or
     /// nothing kept, changes nothing.

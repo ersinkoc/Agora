@@ -11,6 +11,15 @@ const REVIEWED: &str = "slots = [\"developer\", \"reviewer\"]\n\n\
     [[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"reviewer\"\nnext = \"looked\"\n\n\
     [[steps]]\nid = \"looked\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"take\"\n\
     given_back = { to = \"work\", note = \"Read the review.\", max = 9 }\n";
+/// [`REVIEWED`] with a check after the review (t-18585).
+const CHECKED_AFTER_REVIEW: &str = "slots = [\"developer\", \"reviewer\"]\n\n\
+    [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"work\"\n\n\
+    [[steps]]\nid = \"work\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"worked\"\n\n\
+    [[steps]]\nid = \"worked\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"look\"\n\n\
+    [[steps]]\nid = \"look\"\nkind = \"give\"\nslot = \"reviewer\"\nnext = \"looked\"\n\n\
+    [[steps]]\nid = \"looked\"\nkind = \"wait\"\nfor = \"reported\"\nnext = \"tests\"\n\n\
+    [[steps]]\nid = \"tests\"\nkind = \"check\"\nargv = [\"true\"]\ntimeout_s = 30\nnext = \"passed\"\n\n\
+    [[steps]]\nid = \"passed\"\nkind = \"branch\"\nif_true = \"take\"\nif_false = \"take\"\n";
 const HELD: &str = "slots = [\"developer\"]\n\n\
     [[steps]]\nid = \"take\"\nkind = \"take\"\nnext = \"work\"\n\n\
     [[steps]]\nid = \"work\"\nkind = \"give\"\nslot = \"developer\"\nnext = \"worked\"\n\n\
@@ -1878,5 +1887,64 @@ fn held_notice_once(mut s: Stand, card: &str) {
             s.now += 3_000;
         }
     }
+    s.end();
+}
+
+/// t-18585 (follow-ups row of t-15835): the owner confirms the pinned flow with fresh pins that keep the reviewer and name another
+/// developer while the review is out. The run goes on, and the check after the review is asked of the reviewer, in the review card's
+/// checkout: never of the developer the pins no longer name.
+#[test]
+fn the_check_after_a_review_goes_to_the_reviewer_when_fresh_pins_name_another_developer() {
+    let developers: &[(&str, &str, u8)] = &[("n1", "d1", 3), ("n2", "d2", 5)];
+    let mut s = many(
+        "pins-review-check",
+        1,
+        CHECKED_AFTER_REVIEW,
+        developers,
+        &[("n1", "r1", 9)],
+        None,
+    );
+    let task = s.add("First", v::TaskStage::Todo);
+    s.confirm("n2", "d2", 5);
+    s.drive(0);
+    assert_eq!(s.claimed(), task);
+    s.drive(1_000);
+    assert_eq!(s.run().given_agent.as_deref(), Some("n2/d2"));
+    let (node, reviewer, card) = reviewer_given(&mut s, &task);
+    assert_eq!((node.as_str(), reviewer.as_str()), ("n1", "r1"));
+    // Fresh pins: the other developer.
+    s.confirm("n1", "d1", 3);
+    let goes_on = s.run();
+    assert!(goes_on.run.is_some(), "the review goes on: {goes_on:?}");
+    assert_eq!(goes_on.given_agent.as_deref(), Some("n1/r1"));
+    assert!(s.sent().1.is_empty(), "no check yet");
+    let report = format!(r#"{{"task_id":"{card}","summary":"looked"}}"#);
+    assert!(done(&s.call(&node, &reviewer, "task_complete", &report)));
+    let mut checks = Vec::new();
+    for at in 20..30 {
+        s.drive(at * 1_000);
+        checks.extend(s.sent().1);
+        if !checks.is_empty() {
+            break;
+        }
+    }
+    let asked: Vec<(&str, &str)> = checks
+        .iter()
+        .map(|c| (c.agent_id.as_str(), c.task_id.as_str()))
+        .collect();
+    assert_eq!(
+        asked,
+        [("r1", card.as_str())],
+        // A check names the agent as its machine knows it.
+        "the reviewer, in the review card"
+    );
+    // It goes with the statement signed last: the fresh pins name d1 as the developer.
+    let statement = checks[0].statement.as_ref().unwrap();
+    let developer = statement.bindings.iter().find(|b| b.slot == "developer");
+    let named = match developer.and_then(|b| b.to.as_ref()) {
+        Some(v::flow_role_binding::To::Agent(a)) => (a.node_id.as_str(), a.agent_id.as_str()),
+        other => panic!("the developer is pinned: {other:?}"),
+    };
+    assert_eq!(named, ("n1", "d1"), "the fresh pins");
     s.end();
 }
