@@ -1,5 +1,6 @@
 // The window, as a chunk of its own (t-6575): what only the window needs, started when it loads. The entry (`main.tsx`) has already
 // heard the safe-mode key and drawn the theme and the language; a browser with no session signed in on the entry's own screen first.
+import { initKeptPacks } from './themes/kept';
 import { initThemeSync } from './themes/sync';
 import { initAgentNamesSync } from './net/agentNamesSync';
 import { initAgentLooksSync } from './net/agentLooksSync';
@@ -22,6 +23,10 @@ import { preloadBoard } from './shell/DeferredBoard';
 import { opensBoard } from './shell/opensBoard';
 
 export { App } from './App';
+
+// Heard from the moment the kept packs are read, which is when this chunk runs: a browser at its sign-in may have it long before the window
+// starts, and another tab can keep a pack meanwhile. Not in the entry: a pack is read with the rules of layouts and keys (about 5.5 kB).
+initKeptPacks();
 
 /** What the window's first paint needs beyond its chunk: the parts it opens at (t-15604: a phone's screens, a project's pages), and, for a
  *  window without a session (the demo page, the development page) and the gallery, the demo data, a chunk of its own (t-10828). */

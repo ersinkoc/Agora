@@ -2267,6 +2267,13 @@ Chromium, CPU throttled 4×, loopback and 20 Mbit/s, en and tr) did not separate
 other agents' builds, and two runs of one build differed by up to 80 %. Same pixels: the Docker visual regression 26/26 at 0 px, and
 sign-in, Home and Settings in Turkish and English, dark and light, identical between the builds before and after.
 
+### The sign-in without the theme packs' rules (t-18969, 2027-01-01)
+
+One call in the entry listened for the theme packs another tab keeps, and reading a pack needs the rules of layouts, commands and key files,
+so the sign-in downloaded all of them. The call is in the window's chunk now (`windowMain.tsx`), where the packs are read.
+`entryParts.test.ts` holds the entry to that. Gzip, `vite build` on WHITE: the entry 203,525 → 198,059, the window 721,598 → 726,168, both
+together 925,123 → 924,227.
+
 ### A rarely opened card brings its own words (t-15510, 2026-12-25)
 
 A card that few windows ever open, and only under a condition the hub states, keeps its words in a file of its own,
@@ -2309,7 +2316,7 @@ to 1,908,170 of 1,920,000. The Office's first picture of the demo is the same pi
 
 ### The sign-in screen is its own entry (t-6575, 2026-12-12)
 
-The entry chunk draws what every page needs first (the safe-mode key, the theme and kept theme packs, the desktop app's zoom keys, the
+The entry chunk draws what every page needs first (the safe-mode key, the theme, the desktop app's zoom keys, the
 chosen language) and then, in a browser with no session, the sign-in screen by itself (`signInRoot.tsx`): the form, the passkey, the
 notices and the language picker, the same flow the window uses after a lock (`useSignInFlow`). The window is a chunk of its own
 (`windowMain.tsx`), fetched once the form has painted (two frames, then idle time) so it is usually in before the code is typed, and

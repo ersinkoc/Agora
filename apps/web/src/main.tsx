@@ -6,7 +6,6 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './design/app.css';
 import { initTheme } from './themes/store';
-import { initKeptPacks } from './themes/kept';
 import { installDialogKeys } from './keys/dialogKeys';
 import { keepTyped } from './keys/keepTyped';
 import { installSafeKey } from './plugins/safe';
@@ -28,7 +27,6 @@ keepTyped(window);
 // A lazy part's styles dropped while the page is leaving are no error (t-5385).
 installPreloadErrorHandler();
 initTheme();
-initKeptPacks();
 // Inside the desktop app: the zoom keys a native accelerator cannot carry (ADR-0048 Amendment C), on the sign-in screen too.
 installDesktopZoom(IS_MAC);
 installDesktopStillPage();
