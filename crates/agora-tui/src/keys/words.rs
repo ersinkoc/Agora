@@ -558,6 +558,7 @@ mod tests {
         "tui-report-keys-read",
         "tui-request-",
         "tui-split-answer",
+        "tui-split-answer-read",
         "tui-start-settings-more",
         "tui-view-asked",
         // A click, and a key of another device's terminal client, which this one does not know.

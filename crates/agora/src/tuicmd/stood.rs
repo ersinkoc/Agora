@@ -64,6 +64,14 @@ impl Drawn {
         !self.0.is_empty()
     }
 
+    /// A key meant to answer `id` was refused: its time starts again, so a key held down, or pressed in haste, answers it never. Only
+    /// such a key does this, and only for that request.
+    pub(super) fn refused(&mut self, id: &str, now: Instant) {
+        for r in self.0.iter_mut().filter(|r| r.id == id) {
+            r.since = now;
+        }
+    }
+
     pub(super) fn seen(&self, id: &str, now: Instant) -> Seen {
         match self.0.iter().find(|r| r.id == id) {
             None => Seen::Not,
@@ -73,6 +81,49 @@ impl Drawn {
             Some(r) => Seen::Stood { whole: r.whole },
         }
     }
+}
+
+/// Asks for the answer to a request in its own box, drawn here. The box comes under the person's keys too: an answer counts once the box
+/// stood [`STAND_FOR`], one before that starts the time again and the box says so. Every other key leaves at once.
+pub(super) fn request_key(
+    say: &Say,
+    ask: &mut dyn Asker,
+    lines: &[String],
+    wait: Duration,
+) -> Option<u8> {
+    let start = Instant::now();
+    ask.show(lines);
+    ask.discard();
+    let mut shown = lines.to_vec();
+    let mut since = Instant::now();
+    loop {
+        let key = ask.answer_more(&shown, wait.saturating_sub(start.elapsed()));
+        let early = since.elapsed() < STAND_FOR;
+        if !early || agora_tui::client::box_answer(key).is_none() {
+            return key;
+        }
+        let again = with_look_again(say, lines);
+        if shown != again {
+            shown = again;
+            ask.show(&shown);
+        }
+        since = Instant::now();
+    }
+}
+
+/// The lines of a request's box that also say to look again: in the empty line above its keys, or in place of the keys where the box has
+/// no such line. It takes no more room, since whether the box shows all of the request is judged from its lines.
+pub(super) fn with_look_again(say: &Say, lines: &[String]) -> Vec<String> {
+    let words = say.text(key!("tui-look-again"), &[]);
+    let mut lines = lines.to_vec();
+    match lines.iter().rposition(String::is_empty) {
+        Some(i) if i + 2 == lines.len() => lines[i] = words,
+        _ => {
+            lines.pop();
+            lines.push(words);
+        }
+    }
+    lines
 }
 
 /// Whether the inspector shows all of `lines`.
@@ -127,10 +178,19 @@ pub(super) fn console_requests(
 }
 
 /// Whether y / n may answer in the earlier split view: the request they name stood in the last picture, or there is none to answer and
-/// none was drawn.
-pub(super) fn split_may_answer(s: &Snapshot, selected: &str, drawn: &Drawn, now: Instant) -> bool {
+/// none was drawn. A key it refuses starts that request's time again.
+pub(super) fn split_may_answer(
+    s: &Snapshot,
+    selected: &str,
+    drawn: &mut Drawn,
+    now: Instant,
+) -> bool {
     match agora_tui::client::answered_approval(s, Some(selected)) {
-        Some(a) => matches!(drawn.seen(&a.approval_id, now), Seen::Stood { .. }),
+        Some(a) if matches!(drawn.seen(&a.approval_id, now), Seen::Stood { .. }) => true,
+        Some(a) => {
+            drawn.refused(&a.approval_id, now);
+            false
+        }
         None => !drawn.any(),
     }
 }

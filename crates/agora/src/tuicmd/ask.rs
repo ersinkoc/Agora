@@ -499,7 +499,7 @@ fn confirm_start_deny(
     if !always_box_shown(&lines, window) {
         lines = request_confirm_lines(say, Answer::Deny);
     }
-    let key = ask.answer(&lines, Duration::from_secs(120));
+    let key = request_key(say, ask, &lines, Duration::from_secs(120));
     request_confirm_answer(key, Answer::Deny).is_some()
 }
 
@@ -564,7 +564,8 @@ pub(super) fn answer_command(
         return false;
     }
     // The key answers the request that was on the screen when it was pressed, never one that took its place since. One that came a moment
-    // ago is not answered at once either; the request box may open for it, as it shows all of it before it takes an answer.
+    // ago is not answered at once either, and its time starts again (a key held down repeats). The request box may open for it: it shows
+    // all of it and has to stand as long itself before it takes an answer.
     let seen = c.drawn_requests.seen(&a.approval_id, Instant::now());
     let whole = match seen {
         Seen::Not => false,
@@ -575,6 +576,7 @@ pub(super) fn answer_command(
         && reply == Answer::Allow
         && c.read_whole.contains(&a.approval_id);
     if seen == Seen::Not || matches!(seen, Seen::JustNow { whole } if whole || read) {
+        c.drawn_requests.refused(&a.approval_id, Instant::now());
         c.notice = say.text(key!("tui-look-again"), &[]);
         return false;
     }
@@ -645,7 +647,7 @@ pub(super) fn answer_command(
                 } else {
                     full
                 };
-                let key = ask.answer(&lines, Duration::from_secs(120));
+                let key = request_key(say, ask, &lines, Duration::from_secs(120));
                 let answer = if compact {
                     request_confirm_answer(key, reply)
                 } else {

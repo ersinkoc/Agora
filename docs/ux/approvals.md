@@ -223,7 +223,11 @@ A structured agent can offer an answer it remembers (ACP `allow_always`); the wi
   so a command from a tab never answers another agent's request unseen) or whole in its chat tab; otherwise the box opens, for a Deny of a
   request to start an agent too. A key answers only the
   request that was on the screen when it was pressed, and at once only when that request stood there for 600 ms: another one that took its
-  place since the last picture gets nothing, and the line says "Look again, then press.". "Always" is
+  place since the last picture gets nothing, and the line says "Look again, then press.". The box is a new picture too: it takes y, n or
+  `A` once it stood for 600 ms, also when the person's own key opened it, and says the same inside it, where it needs no more room; Esc and
+  every other key leave at once. A refused answer starts the 600 ms of that request again, so a key held down, which repeats, answers the
+  request it was pressed on at most and never the next one. The reader of a long request to start an agent takes no answer: its last line
+  says to go back first. "Always" is
   never taken from a box last drawn cut: it says the window is too small and sends nothing. A key that comes with a change of the
   window's size is dropped until the box is drawn again. The agent's line says `[asks less]`.
 - Bulk actions only for identical low-risk requests.

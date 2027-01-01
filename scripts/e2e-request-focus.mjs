@@ -1,7 +1,7 @@
 // t-16991: a request answered with the keyboard goes, and the keyboard keeps its place: the next card itself takes the focus (never one
 // of its answers), and the page's title when none is left. The real window with made-up requests on Home, All, one request's page, the
 // side panel, Machines and the phone; answers go to this page only. Enter is pressed again out of habit, at once and after the dwell:
-// it must answer nothing. A press of the pointer moves nothing. `real` is Home with a real hub, node and (fake) agents: there the page
+// it must answer nothing, and neither does Enter held down. A press of the pointer moves nothing. `real` is Home with a real hub, node and (fake) agents: there the page
 // changes once more after the last answer, when the agent does not wait any more.
 //
 //   cargo build --bins --locked
@@ -153,6 +153,18 @@ try {
       }
     }
     await page.close();
+
+    // Enter held down on the first card's answer (a keyboard repeats it), through the change to the next card: that answers one request only.
+    const held = await open(at);
+    const first = held.locator(CARD).first().getByRole('button', { name: 'Deny', exact: true });
+    await ready(first);
+    await held.keyboard.press('Shift');
+    await first.focus();
+    for (let i = 0; i < 60; i++) { await held.keyboard.down('Enter'); await held.waitForTimeout(35); }
+    await held.keyboard.up('Enter');
+    const one = await where(held);
+    check(one.calls === 1 && (at === 'one' || one.left === total - 1), `${at}: Enter held down for 2 s answers one request only`, one);
+    await held.close();
 
     const mouse = await open(at);
     const deny = mouse.locator(CARD).first().getByRole('button', { name: 'Deny', exact: true });

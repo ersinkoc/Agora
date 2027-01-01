@@ -888,7 +888,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                             if !split_may_answer(
                                 s,
                                 &selected,
-                                &drawn_requests.borrow(),
+                                &mut drawn_requests.borrow_mut(),
                                 Instant::now(),
                             ) {
                                 notice = say.text(key!("tui-look-again"), &[]);
@@ -909,7 +909,8 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                                     let lines = request_confirm_lines(say, Answer::Allow);
                                     let area = window_area();
                                     bracketed_paste(true);
-                                    let key = ask.answer(&lines, Duration::from_secs(120));
+                                    let wait = Duration::from_secs(120);
+                                    let key = request_key(say, &mut ask, &lines, wait);
                                     bracketed_paste(false);
                                     if window_area() == area {
                                         let reply = request_confirm_answer(key, Answer::Allow);

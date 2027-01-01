@@ -192,6 +192,7 @@ tui-grant-ask-mode = Allow this window to change the mode of { $agent } for one 
 tui-grant-ask-model = Allow this window to change the model of { $agent } for one hour? That is all it allows. Press y to allow it, any other key to cancel.
 tui-granted = Allowed for one hour.
 tui-split-answer = y allows, n denies the first request
+tui-split-answer-read = q goes back, then y allows it and n denies it
 tui-tab-answer = Alt+Y allows it, Alt+N denies it
 tui-chat-answer = Alt+Y allows it, Alt+N denies it · what you type stays in your draft
 tui-tab-answer-always = Alt+Y allows it, Alt+A allow always for this session (asks first), Alt+N denies it

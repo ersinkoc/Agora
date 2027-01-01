@@ -2839,10 +2839,13 @@ mod folder_role_tests {
             detail: r#"{"node":"n1","agent":"agent-1","agent_kind":"claude-code","kind":"codex","folder":"/w/proj","inside":true,"worktree":false,"depth":1,"prompt":"Fix the tests."}"#.into(),
             ..Default::default()
         };
-        let answer = say.text(key!("tui-split-answer"), &[]);
+        // The reader takes no y or n: it says how to get to where they count, never that they answer here (t-18738).
+        let answer = say.text(key!("tui-split-answer-read"), &[]);
+        let here = say.text(key!("tui-split-answer"), &[]);
         let mut member = keys(b"");
         read_start(&a, &mut member, &text, false);
         assert!(member.frames[0].contains(&answer), "{:?}", member.frames);
+        assert!(!member.frames[0].contains(&here), "{:?}", member.frames);
         let mut viewer = keys(b"");
         read_start(&a, &mut viewer, &text, true);
         assert!(!viewer.frames[0].contains(&answer), "{:?}", viewer.frames);
@@ -4069,8 +4072,9 @@ mod viewer_console_tests {
             picture(&say, &mut c, WIDE, None);
             let (tx, rx) = mpsc::channel();
             let typing = std::thread::spawn(move || {
+                // Pressed anew each time, once the box stood.
                 while tx.send(b'n').is_ok() {
-                    std::thread::sleep(Duration::from_millis(50));
+                    stand();
                 }
             });
             assert!(
@@ -4221,6 +4225,138 @@ mod viewer_console_tests {
         }
     }
 
+    /// Types `key` every `every` for `long` while `c` is drawn and asked as its loop does, B behind A in the same place once A is answered.
+    /// Returns what was sent.
+    fn typed_through(wide: bool, key: u8, every: Duration, long: Duration) -> (usize, String) {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = wide_console(WIDE);
+        if !wide {
+            c.app.inspector_width = 20;
+        }
+        picture(&say, &mut c, WIDE, None);
+        assert_eq!(whole_now(&say, &c, WIDE), wide);
+        stand();
+        let (tx, rx) = mpsc::channel();
+        let typing = std::thread::spawn(move || {
+            let start = Instant::now();
+            while start.elapsed() < long && tx.send(key).is_ok() {
+                std::thread::sleep(every);
+            }
+            // Let go; another key closes a box that still asks.
+            stand();
+            let _ = tx.send(0x1b);
+        });
+        while let Ok(k) = rx.recv() {
+            if k == key && command(&say, &mut session, &rx, false, &mut c, WIDE, char::from(k)) {
+                replace_request(&mut c);
+            }
+            picture(&say, &mut c, WIDE, None);
+        }
+        typing.join().unwrap();
+        (rows(&h).len(), c.notice)
+    }
+
+    /// A key held down repeats: it answers the request it was pressed on, and never the one that takes its place, in the inspector or in
+    /// the request box, however long it is held.
+    #[test]
+    fn a_held_key_never_answers_the_next_request() {
+        for (wide, sent) in [(true, 1), (false, 0)] {
+            for key in *b"yn" {
+                let (n, notice) =
+                    typed_through(wide, key, Duration::from_millis(35), Duration::from_secs(3));
+                assert_eq!(n, sent, "wide: {wide}, {}: {notice}", char::from(key));
+            }
+        }
+    }
+
+    /// Four presses in haste answer the first request at most.
+    #[test]
+    fn hasty_presses_answer_one_request_at_most() {
+        for (wide, sent) in [(true, 1), (false, 0)] {
+            let every = Duration::from_millis(100);
+            let (n, notice) = typed_through(wide, b'y', every, every * 4);
+            assert_eq!(n, sent, "wide: {wide}: {notice}");
+        }
+    }
+
+    /// The request box takes an answer only once it stood; a refused one is said in the box, in the line that was empty, and starts the
+    /// time again. Any other key leaves at once.
+    #[test]
+    fn a_request_box_takes_an_answer_only_once_it_stood() {
+        let say = Say(agora_i18n::Catalog::english());
+        let again = say.text(key!("tui-look-again"), &[]);
+        struct Box_ {
+            rx: mpsc::Receiver<u8>,
+            shown: Vec<Vec<String>>,
+        }
+        impl Asker for Box_ {
+            fn rx(&self) -> &mpsc::Receiver<u8> {
+                &self.rx
+            }
+            fn show(&mut self, lines: &[String]) {
+                self.shown.push(lines.to_vec());
+            }
+            fn frame(&mut self, _: &[u8]) {}
+        }
+        let lines: Vec<String> = ["Needs you", "echo one", "", "y allows it"]
+            .map(String::from)
+            .to_vec();
+        let ms = Duration::from_millis;
+        // (the pauses before each key, and what the box returns, after how long at least)
+        type Case<'a> = (&'a [(u64, u8)], u8, u64, bool);
+        let cases: [Case; 4] = [
+            (&[(700, b'y')], b'y', 700, false),
+            (&[(100, b'y'), (700, b'y')], b'y', 800, true),
+            (&[(300, b'n'), (400, b'n'), (700, b'n')], b'n', 1_400, true),
+            (&[(50, 0x1b)], 0x1b, 50, false),
+        ];
+        for (typed, key, after, said) in cases {
+            let (tx, rx) = mpsc::channel();
+            let typed = typed.to_vec();
+            let typing = std::thread::spawn(move || {
+                for (pause, k) in typed {
+                    std::thread::sleep(ms(pause));
+                    let _ = tx.send(k);
+                }
+                // The box must not see the keyboard end before it read the last key.
+                std::thread::sleep(ms(300));
+            });
+            let mut ask = Box_ {
+                rx,
+                shown: Vec::new(),
+            };
+            let start = Instant::now();
+            let got = request_key(&say, &mut ask, &lines, Duration::from_secs(5));
+            assert_eq!(got, Some(key));
+            assert!(start.elapsed() >= ms(after), "{:?}", start.elapsed());
+            let last = ask.shown.last().unwrap();
+            assert_eq!(last.contains(&again), said, "{last:?}");
+            assert_eq!(last.len(), lines.len(), "the box stays as high as it was");
+            typing.join().unwrap();
+        }
+        // A box of its keys alone is not higher either.
+        assert_eq!(with_look_again(&say, &["y allows it".to_string()]), [again]);
+    }
+
+    /// Only an answer key that was refused starts the time again, and only for its own request.
+    #[test]
+    fn a_refused_answer_starts_the_time_of_its_request_again() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let mut d = Drawn::default();
+        d.show(vec![("a".into(), true), ("b".into(), true)], at(0));
+        d.refused("a", at(400));
+        d.refused("gone", at(450));
+        assert_eq!(d.seen("a", at(999)), Seen::JustNow { whole: true });
+        assert_eq!(d.seen("a", at(1_000)), Seen::Stood { whole: true });
+        assert_eq!(d.seen("b", at(600)), Seen::Stood { whole: true });
+        // Drawn again for another reason, it goes on from there.
+        d.show(vec![("a".into(), true)], at(700));
+        assert_eq!(d.seen("a", at(1_000)), Seen::Stood { whole: true });
+    }
+
     #[test]
     fn a_request_stands_from_its_first_picture() {
         let t = Instant::now();
@@ -4251,17 +4387,22 @@ mod viewer_console_tests {
         let mut d = Drawn::default();
         let s = c.snapshot.clone().unwrap();
         d.show(split_requests(&s, &c.selected), t);
-        assert!(!split_may_answer(&s, &c.selected, &d, t));
-        assert!(split_may_answer(&s, &c.selected, &d, t + STAND_FOR));
+        assert!(!split_may_answer(&s, &c.selected, &mut d, t));
+        // The key it refused started the time again.
+        let at = t + Duration::from_millis(300);
+        assert!(!split_may_answer(&s, &c.selected, &mut d, at));
+        assert!(!split_may_answer(&s, &c.selected, &mut d, t + STAND_FOR));
+        let quiet = t + STAND_FOR * 2;
+        assert!(split_may_answer(&s, &c.selected, &mut d, quiet));
         replace_request(&mut c);
         let s = c.snapshot.clone().unwrap();
-        assert!(!split_may_answer(&s, &c.selected, &d, t + STAND_FOR));
+        assert!(!split_may_answer(&s, &c.selected, &mut d, quiet));
         // The one it drew is gone; then nothing waits and nothing was drawn: the key is as it was.
-        assert!(!split_may_answer(&Snapshot::default(), "", &d, t));
+        assert!(!split_may_answer(&Snapshot::default(), "", &mut d, t));
         assert!(split_may_answer(
             &Snapshot::default(),
             "",
-            &Drawn::default(),
+            &mut Drawn::default(),
             t
         ));
     }

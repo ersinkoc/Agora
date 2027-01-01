@@ -339,7 +339,16 @@ pub(super) fn read_start(
     read_request_rows(
         ask,
         text,
-        |cols| start_card_lines_for(a, usize::from(cols).saturating_sub(3), text, viewer),
+        |cols| {
+            // The reader takes no answer, so its card names the way to one instead of the keys the side panel names.
+            let width = usize::from(cols).saturating_sub(3);
+            let mut lines = start_card_lines_for(a, width, text, true)?;
+            if !viewer {
+                lines.push(String::new());
+                lines.push(text(key!("tui-split-answer-read"), &[]));
+            }
+            Some(lines)
+        },
         || agora_platform::terminal_size().unwrap_or((100, 30)),
     )
 }

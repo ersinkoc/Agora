@@ -190,6 +190,7 @@ tui-grant-ask-mode = Bu pencerenin { $agent } ajanının modunu bir saat boyunca
 tui-grant-ask-model = Bu pencerenin { $agent } ajanının modelini bir saat boyunca değiştirmesine izin verilsin mi? İzin yalnızca buna yeter. İzin vermek için y tuşuna, iptal için başka bir tuşa basın.
 tui-granted = Bir saatliğine izin verildi.
 tui-split-answer = y izin verir, n ilk isteği reddeder
+tui-split-answer-read = q geri döner, sonra y izin verir, n reddeder
 tui-tab-answer = Alt+Y izin verin, Alt+N reddedin
 tui-chat-answer = Alt+Y izin verin, Alt+N reddedin · yazdıklarınız taslakta kalır
 tui-tab-answer-always = Alt+Y izin verin, Alt+A bu oturum boyunca hep izin verin (önce sorar), Alt+N reddedin
