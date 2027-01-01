@@ -196,9 +196,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Where a slow drive still counts as one that does not answer** (t-13863, t-16080, by reading). The watcher that counts changed files waits
   up to 3 s for a drive that was slow before; one that needs longer for each plain question gets no Git status. The watcher that says work
   has lain uncommitted for long waits half a second as before, so it says nothing about a folder on such a drive.
-- **A project folder on a drive that never answers makes a start long** (t-13820, measured 2026-12-26 with system calls held back). A node
-  whose own project lies there is up after 50 s (40 s for the project, 10 s for the first agents), under the 60 s a new release has to say
-  it is up. With only an agent's folder there it is 10 to 13 s.
+- **A configured project on a silent drive can still delay startup** (t-13820, t-18818). The complete project identity lookup, including
+  `.agent-project.json`, retains its shared 40 s opportunity. The first automatic resume round runs on the final worker after startup;
+  it no longer adds a serial 10 s wait before the control socket. The 2026-12-26 held-system-call measurement was 50 s (40 s for the
+  project, 10 s for the first agents), or 10 to 13 s with only an agent's folder there: those are historical results, not a new measurement.
+  Up to 40 s for a project remains. Registering a project that answers after startup needs an ADR decision: ADR-0157 Amendment A fixes
+  the configured projects for the run. A separate idea to measure, not implemented, is a grace period after the last folder that answers
+  while retaining the outer 40 s and waiting it all when none answered. Ten seconds is only a proposed grace; check cold Windows starts
+  before choosing one. This idea changes no late-registration rule and is not part of t-18818's patch.
 - **A clean-up of workspaces can still be held by a drive that goes away inside it** (t-15568, by reading). `workspaces.rs` asks whether
   the workspace's repository answers, then asks Git about it on the same thread; a drive that goes away between the two holds that one
   clean-up (the node's own pass until the drive is back). Nothing is removed by it.

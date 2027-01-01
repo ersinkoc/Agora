@@ -1423,22 +1423,38 @@ pub fn discover_checkout(path: &Path) -> Result<CheckoutInfo, GitError> {
 /// How long a node's start waits for Git's answers about its own projects, all of them together. Git reads a project's whole history for
 /// it, so a large one on a slow disk takes seconds; what takes this long does not answer (a network drive that is gone). A new release
 /// that does not say it is up within `UPDATE_START_WAIT` (60 s, `crates/agora/src/supervise.rs`) is put back, so this and
-/// the two waits of the resumes (`FOLDERS_WAIT` and `FIRST_ROUND_WAIT` in [`crate::daemon`]) together stay well below that.
+/// the folder coverage look (`FOLDERS_WAIT` in [`crate::daemon`]) stay below that. The complete startup identity, including its portable
+/// id, is read within this budget; the resume worker's first round no longer holds the control socket back.
 pub(crate) const CHECKOUTS_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
 
-/// [`discover_checkout`] of a node's own projects, in their order: four at a time (t-13820), since the node's control socket waits for them
-/// all. One without an answer after [`CHECKOUTS_WAIT`] is [`GitError::TimedOut`].
+/// [`discover_checkout`] for project checks such as the doctor, in input order: four at a time (t-13820).
+/// One without an answer after [`CHECKOUTS_WAIT`] is [`GitError::TimedOut`]. Node startup uses the same budget for its complete identity look.
 pub(crate) fn discover_checkouts(projects: &[PathBuf]) -> Vec<Result<CheckoutInfo, GitError>> {
     asked_within(projects, CHECKOUTS_WAIT, discover_checkout)
 }
 
 /// `ask` about each of `paths`, for at most `limit` altogether: four at a time, and every one still in the queue at once when no answer came
 /// for a quarter of it (the four hang, and the others may well answer). A thread past the limit is left behind and not waited for: it hangs
-/// in the system (as the Git it started may), where nothing can end it. A thread that cannot be started is no error: that one is asked here.
+/// in the system (as the Git it started may), where nothing can end it. A thread that cannot be started leaves that folder unresolved:
+/// looking it up on this caller would escape the wait bound.
 pub(crate) fn asked_within<T: Send + 'static>(
     paths: &[PathBuf],
     limit: std::time::Duration,
     ask: impl Fn(&Path) -> Result<T, GitError> + Clone + Send + 'static,
+) -> Vec<Result<T, GitError>> {
+    asked_within_starting(paths, limit, ask, |job| {
+        std::thread::Builder::new()
+            .name("checkout".into())
+            .spawn(job)
+            .map(|_| ())
+    })
+}
+
+fn asked_within_starting<T: Send + 'static>(
+    paths: &[PathBuf],
+    limit: std::time::Duration,
+    ask: impl Fn(&Path) -> Result<T, GitError> + Clone + Send + 'static,
+    mut start: impl FnMut(Box<dyn FnOnce() + Send>) -> std::io::Result<()>,
 ) -> Vec<Result<T, GitError>> {
     let until = std::time::Instant::now() + limit;
     let mut answers: Vec<Option<Result<T, GitError>>> = paths.iter().map(|_| None).collect();
@@ -1448,14 +1464,12 @@ pub(crate) fn asked_within<T: Send + 'static>(
         while next < paths.len() && running < together {
             let (at, path) = (next, paths[next].clone());
             let (its_ask, its_tell) = (ask.clone(), tell.clone());
-            let begun = std::thread::Builder::new()
-                .name("checkout".into())
-                .spawn(move || {
-                    let _ = its_tell.send((at, its_ask(&path)));
-                });
+            let begun = start(Box::new(move || {
+                let _ = its_tell.send((at, its_ask(&path)));
+            }));
             match begun {
                 Ok(_) => running += 1,
-                Err(_) => answers[at] = Some(ask(&paths[at])),
+                Err(_) => answers[at] = Some(Err(GitError::TimedOut)),
             }
             next += 1;
         }
@@ -5139,6 +5153,23 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                 _ => assert_eq!(answer.expect("an answer"), *p),
             }
         }
+    }
+
+    #[test]
+    fn t18818_worker_creation_failure_never_looks_up_on_the_caller() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = std::sync::Arc::clone(&calls);
+        let answers = asked_within_starting(
+            &[PathBuf::from("unresolved")],
+            std::time::Duration::from_millis(100),
+            move |_| {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            },
+            |_| Err(std::io::Error::other("injected worker creation failure")),
+        );
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(matches!(answers.as_slice(), [Err(GitError::TimedOut)]));
     }
 
     #[test]

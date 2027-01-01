@@ -4,6 +4,48 @@ use super::*;
 use crate::folder_place::Place;
 use crate::ledger::NotBroughtBack;
 
+fn startup_project_identity(info: &git::CheckoutInfo) -> agora_core::ProjectId {
+    #[cfg(test)]
+    super::startup_drive_tests::before_identity(&info.root);
+    crate::directory::checkout_project(info)
+}
+
+fn startup_project_found(info: git::CheckoutInfo) -> ProjectEntry {
+    let id = startup_project_identity(&info);
+    if id != info.project {
+        crate::log_line!(
+            "project {}: the id of its .agent-project.json, {id}, in place of its checkout id {}",
+            info.root.display(),
+            info.project
+        );
+    }
+    let name = info.root.file_name().map_or_else(
+        || "project".to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    ProjectEntry {
+        id: id.to_string(),
+        name,
+        root: info.root,
+    }
+}
+
+fn startup_project(path: &Path) -> Result<ProjectEntry, git::GitError> {
+    #[cfg(test)]
+    if let Some(info) = super::startup_drive_tests::checkout(path) {
+        return Ok(startup_project_found(info));
+    }
+    git::discover_checkout(path).map(startup_project_found)
+}
+
+fn startup_projects(paths: &[PathBuf]) -> Vec<Result<ProjectEntry, git::GitError>> {
+    let wait = git::CHECKOUTS_WAIT;
+    #[cfg(test)]
+    let wait = super::startup_drive_tests::checkout_limit(paths).unwrap_or(wait);
+    // The portable identity file is on the same drive as Git: no part of its identity is read after the bounded look.
+    git::asked_within(paths, wait, startup_project)
+}
+
 impl Node {
     /// The hub of this node's terminal holders, when it may use one.
     pub fn holder_hub(&self) -> Option<Arc<crate::holder::HolderHub>> {
@@ -332,16 +374,12 @@ impl Node {
 
         let mut projects = Vec::new();
         let mut missing_projects = Vec::new();
-        for (p, found) in cfg
-            .projects
-            .iter()
-            .zip(git::discover_checkouts(&cfg.projects))
-        {
+        for (p, found) in cfg.projects.iter().zip(startup_projects(&cfg.projects)) {
             // A project folder that is not a checkout the node can open any more (moved, deleted, its `.git` gone, or no commit yet),
             // or one Git does not answer for, does not stop the node: the others keep working, and the node says which one is missing
             // (t-3228 follow-up, agent-191's decision). It is left out of the node's projects, so no agent starts in it (`project.not_found`).
-            let info = match found {
-                Ok(info) => info,
+            let entry = match found {
+                Ok(entry) => entry,
                 Err(e) => {
                     let why = match e {
                         git::GitError::TimedOut => "git did not answer in time",
@@ -352,25 +390,7 @@ impl Node {
                     continue;
                 }
             };
-            let name = info.root.file_name().map_or_else(
-                || "project".to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            );
-            // ADR-0052 Amendment A (option A): a node's own project takes the id its `.agent-project.json` gives, as a folder chosen in
-            // the window does, so one folder is one project (t-940).
-            let id = crate::directory::checkout_project(&info);
-            if id != info.project {
-                crate::log_line!(
-                    "project {}: the id of its .agent-project.json, {id}, in place of its checkout id {}",
-                    info.root.display(),
-                    info.project
-                );
-            }
-            projects.push(ProjectEntry {
-                id: id.to_string(),
-                name,
-                root: info.root,
-            });
+            projects.push(entry);
         }
         // t-5325: the checkpoints' private refs in the projects that were not written for 14 days, removed through held folders, off
         // the start's path.
@@ -1755,14 +1775,11 @@ impl Node {
         }));
         // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
         let sign_ins_tick = ctx.sign_ins.clone();
-        // The interrupted agents chosen at the announcement above, eight at a time: the first round here, before the socket answers.
+        // The interrupted agents chosen at the announcement above; the final worker starts their first round once startup succeeds.
         let waiting = Arc::new(Mutex::new(waiting));
         let none_waits = |waiting: &super::workers::Waiting| {
             waiting.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
         };
-        if !none_waits(&waiting) {
-            resume_round_within(&ctx, &ledger, &waiting, carry_on, FIRST_ROUND_WAIT, &stop);
-        }
         let resume_ctx = Arc::clone(&ctx);
         let mail_ctx = Arc::clone(&ctx);
         let commands = Arc::clone(&ctx);
@@ -3096,6 +3113,7 @@ impl Node {
         let resume_wait = if none_waits(&waiting) && !parked_helpers.any() {
             None
         } else {
+            let first_round = !none_waits(&waiting);
             let (ledger, stop, parked) = (
                 Arc::clone(&ledger),
                 Arc::clone(&stop),
@@ -3108,21 +3126,31 @@ impl Node {
                     .name("agora-resume".into())
                     .spawn(move || {
                         let mut carry_on = carry_on;
+                        let mut first_round = first_round;
                         loop {
                             while !none_waits(&waiting) {
-                                let until = Instant::now() + AUTO_RESUME_GAP;
-                                while Instant::now() < until {
-                                    if stop.load(Ordering::Acquire) {
-                                        return;
+                                let limit = if first_round {
+                                    first_round = false;
+                                    FIRST_ROUND_WAIT
+                                } else {
+                                    let until = Instant::now() + AUTO_RESUME_GAP;
+                                    while Instant::now() < until {
+                                        if stop.load(Ordering::Acquire) {
+                                            return;
+                                        }
+                                        std::thread::sleep(TICK);
                                     }
-                                    std::thread::sleep(TICK);
+                                    LATER_ROUND_WAIT
+                                };
+                                if stop.load(Ordering::Acquire) {
+                                    return;
                                 }
                                 resume_round_within(
                                     &resume_ctx,
                                     &ledger,
                                     &waiting,
                                     carry_on,
-                                    LATER_ROUND_WAIT,
+                                    limit,
                                     &stop,
                                 );
                             }

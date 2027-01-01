@@ -863,8 +863,7 @@ pub const AUTO_RESUME_TOTAL: usize = 16;
 pub const AUTO_RESUME_COOLDOWN_MS: u64 = 10 * 60 * 1000;
 /// ADR-0062 item 4: the time between two rounds of agents brought back by themselves.
 pub const AUTO_RESUME_GAP: Duration = Duration::from_secs(5);
-/// How long the node's control socket waits at most for the first of those rounds. It and [`crate::git::CHECKOUTS_WAIT`] come one after the
-/// other, and together they stay well below the time a new release has to say it is up.
+/// How long the resume worker waits for the first of those rounds before letting the next go on. The control socket is already serving.
 const FIRST_ROUND_WAIT: Duration = Duration::from_secs(10);
 /// How long a later round is waited for before the next one goes ahead of it.
 const LATER_ROUND_WAIT: Duration = Duration::from_secs(30);
@@ -2083,5 +2082,7 @@ fn own_data_dir(data_dir: &Path) -> io::Result<fs::File> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod another_hub_tests;
+#[cfg(test)]
+pub(crate) mod startup_drive_tests;
 #[cfg(test)]
 mod tests;

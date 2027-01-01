@@ -776,6 +776,10 @@ pub(super) fn resume_round(
     waiting: &Waiting,
     carry_on: bool,
 ) {
+    #[cfg(test)]
+    if super::startup_drive_tests::resume_probe(ctx) {
+        return;
+    }
     let mut brought = 0;
     while brought < AUTO_RESUME_MAX {
         let next = waiting
