@@ -213,6 +213,7 @@ tui-request-short = İstek kısaltıldı. Bazı ayrıntılar eksik olabilir.
 tui-request-more = ve { $count } tane daha
 tui-request-item = • { $item }
 tui-request-cut = Ajanın isteğinin bir bölümü kısaltıldı. Bu isteğe yalnızca bir defalığına izin verebilirsiniz.
+tui-request-cut-deny = Ajanın isteğinin bir bölümü kısaltıldı.
 tui-request-answer = y izin verir · n reddeder · başka bir tuş beklemede bırakır
 tui-request-answer-always = y izin verir · A bu oturum boyunca hep izin verir · n reddeder · başka bir tuş beklemede bırakır
 tui-request-answer-always-kept = y izin verir · A hep izin verir (ajan hatırlar) · n reddeder · başka bir tuş beklemede bırakır

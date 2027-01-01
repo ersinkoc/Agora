@@ -357,8 +357,8 @@ mod app_tests {
     }
 
     #[test]
-    fn t18983_dialog_does_not_report_an_attached_terminal_as_opening() {
-        let rows = rows();
+    fn t18983_dialog_does_not_report_a_terminal_or_chat_as_opening() {
+        let mut rows = rows();
         let app = App {
             tabs: vec![rows[0].id.clone()],
             focus: Focus::Terminal,
@@ -366,12 +366,14 @@ mod app_tests {
         };
         let mut tui = Tui::new(TestBackend::new(80, 24)).unwrap();
         let lines = ["question".to_owned()];
-        for (box_open, reason, expected) in [
-            (false, None, "tui-app-no-screen"),
-            (true, None, ""),
-            (true, Some("offline"), "offline"),
-            (false, None, "tui-app-no-screen"),
+        for (terminal, box_open, reason, expected) in [
+            (true, false, None, "tui-app-no-screen"),
+            (true, true, None, ""),
+            (false, true, None, ""),
+            (true, true, Some("offline"), "offline"),
+            (true, false, None, "tui-app-no-screen"),
         ] {
+            rows[0].terminal = terminal;
             tui.draw(|f| {
                 app.draw(
                     f,

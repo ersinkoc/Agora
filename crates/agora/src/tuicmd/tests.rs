@@ -2636,14 +2636,19 @@ mod tab_answer_tests {
         })
         .to_string();
         let mut other = ask(2);
-        other.detail = "long detail ".repeat(600);
+        other.detail = format!("{}…", "long detail ".repeat(600));
         for catalog in [Catalog::english(), Catalog::turkish()] {
             let say = Say(catalog);
             let full = request_box_lines(&say, &s, &other);
+            assert!(full.contains(&say.text(key!("tui-request-cut"), &[])));
+            let body = request_body(&say, &s, &other, true);
+            let denial = compact_deny_lines(&say, &body, area);
+            assert!(denial.contains(&say.text(key!("tui-request-cut-deny"), &[])));
+            assert!(!denial.contains(&say.text(key!("tui-request-cut"), &[])));
             assert!(!always_box_shown(&full, area));
             for (lines, action) in [
                 (start_deny_lines(&say, &s, &start, area), "codex"),
-                (compact_deny_lines(&say, &full, area), "run_command"),
+                (denial, "run_command"),
             ] {
                 let (_, wrapped) = agora_tui::app::dialog_layout(area, &lines);
                 let shown = wrapped.join(" ");
@@ -2664,7 +2669,7 @@ mod tab_answer_tests {
                 );
             }
             assert_eq!(
-                compact_deny_lines(&say, &full, Area { height: 4, ..area }),
+                compact_deny_lines(&say, &body, Area { height: 4, ..area }),
                 request_confirm_lines(&say, Answer::Deny)
             );
         }

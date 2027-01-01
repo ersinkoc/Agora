@@ -330,6 +330,15 @@ pub(super) fn request_text_lines(
     s: &Snapshot,
     a: &agora_protocol::v1::ApprovalSnapshot,
 ) -> Vec<String> {
+    request_body(say, s, a, false)
+}
+
+pub(super) fn request_body(
+    say: &Say,
+    s: &Snapshot,
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    deny_only: bool,
+) -> Vec<String> {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     let mut lines = vec![say.text(key!("tui-attention"), &[])];
     lines.extend(lines_of(&plain(&format!(
@@ -345,9 +354,18 @@ pub(super) fn request_text_lines(
     }
     // K13: the machine cut the agent's words (it ends the cut with "…") and offers a single answer only: said plainly.
     if a.detail.ends_with('\u{2026}') || a.action.ends_with('\u{2026}') {
-        lines.push(say.text(key!("tui-request-cut"), &[]));
+        lines.push(say.text(
+            if deny_only {
+                key!("tui-request-cut-deny")
+            } else {
+                key!("tui-request-cut")
+            },
+            &[],
+        ));
     }
-    lines.extend(agora_tui::render::always_lines(a, &text));
+    if !deny_only {
+        lines.extend(agora_tui::render::always_lines(a, &text));
+    }
     lines
 }
 
@@ -483,11 +501,10 @@ pub(super) fn request_in_view(
         || shown == Some(a.approval_id.as_str())
 }
 
-/// Both full boxes end in a blank line and the answers. Keep the beginning of the question
+/// Keep the beginning of the question
 /// when denying a long request, never the full box's Allow keys. Bound the work on long lines.
-pub(super) fn compact_deny_lines(say: &Say, full: &[String], area: Area) -> Vec<String> {
+pub(super) fn compact_deny_lines(say: &Say, body: &[String], area: Area) -> Vec<String> {
     let deny = request_confirm_lines(say, Answer::Deny);
-    let body = &full[..full.len().saturating_sub(2)];
     for count in (2..=body.len().min(4)).rev() {
         let mut lines: Vec<_> = body[..count]
             .iter()
@@ -525,14 +542,14 @@ pub(super) fn start_deny_lines(
             lines.extend(card);
             lines
         }
-        None => request_text_lines(say, s, a),
+        None => request_body(say, s, a, true),
     };
     lines.push(String::new());
     lines.extend(request_confirm_lines(say, Answer::Deny));
     if always_box_shown(&lines, window) {
         lines
     } else {
-        compact_deny_lines(say, &lines, window)
+        compact_deny_lines(say, &lines[..lines.len() - 2], window)
     }
 }
 
@@ -708,7 +725,7 @@ pub(super) fn answer_command(
                     return Err(None);
                 }
                 let lines = if compact && reply == Answer::Deny {
-                    compact_deny_lines(say, &full, area)
+                    compact_deny_lines(say, &request_body(say, &s, &a, true), area)
                 } else if compact {
                     request_confirm_lines(say, reply)
                 } else {

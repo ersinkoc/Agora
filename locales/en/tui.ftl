@@ -214,6 +214,7 @@ tui-request-short = The request was shortened. Some details may be missing.
 tui-request-more = and { $count } more
 tui-request-item = • { $item }
 tui-request-cut = Part of the agent's request was shortened. You can allow this request only once.
+tui-request-cut-deny = Part of the agent's request was shortened.
 tui-request-answer = y allows it · n denies it · any other key leaves it waiting
 tui-request-answer-always = y allows it · A allows it always for this session · n denies it · any other key leaves it waiting
 tui-request-answer-always-kept = y allows it · A allows it always (the agent remembers it) · n denies it · any other key leaves it waiting

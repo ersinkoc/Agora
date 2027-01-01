@@ -341,11 +341,11 @@ impl App {
             } else {
                 match (self.active_agent(), s.terminal) {
                     (None, _) => welcome(s, r, buf, (strong, base.dim, attention)),
-                    // A dialog redraw omits the live preview. That does not mean the tab is opening.
+                    // A dialog can hide a terminal or a conversation. Neither is opening again.
                     (Some(id), None)
                         if s.dialog.is_some()
                             && s.no_screen.is_none()
-                            && s.rows.iter().any(|row| row.id == id && row.terminal) => {}
+                            && s.rows.iter().any(|row| row.id == id) => {}
                     (Some(_), None) => Paragraph::new(
                         s.no_screen
                             .map_or_else(|| (s.t)(key!("tui-app-no-screen"), &[]), str::to_string),
