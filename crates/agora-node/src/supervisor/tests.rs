@@ -1,6 +1,24 @@
 use super::*;
 
 impl Supervisor {
+    /// t-18578: the adapter finishes its turn, then starts another before the
+    /// settling prompt can go out. Drive the normal Working event path.
+    #[allow(clippy::unwrap_used)]
+    pub(crate) fn adapter_works_while_settling(&mut self, agent: &AgentId) {
+        let now = Instant::now();
+        let e = self.adapters.get_mut(agent).unwrap();
+        if !e.capabilities.iter().any(|c| c == "turns") {
+            e.capabilities.push("turns".into());
+        }
+        let next = e.rich.finish(now).unwrap();
+        e.settling = Some((next, now + TURN_SETTLE));
+        e.replayed.push(AdapterEvent::State {
+            session_id: e.session_id.clone(),
+            state: AgentState::Working,
+            message: String::new(),
+        });
+    }
+
     /// t-17689: exercise the restart without a preceding exit draining the queue.
     #[allow(clippy::unwrap_used)]
     pub(crate) fn restart_without_exit(&mut self, agent: &AgentId) -> Vec<SupervisorEvent> {

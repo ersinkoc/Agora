@@ -1277,7 +1277,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             let id = AgentId::new(a.agent_id.clone());
             // t-17692: what waits now is what the person throws away; none of it goes out while the adapter is asked.
             let (call, waiting) =
-                (ctx.sup().prepare_cancel_turn(&id, a.drop_queue)).map_err(sup_err)?;
+                super::flow::prepare_cancel(ctx, &id, a.drop_queue).map_err(sup_err)?;
             let generation = call.generation();
             // t-17018: the file of what waits goes before anything is dropped. While it cannot, nothing is: the next node would send what
             // the person took back.

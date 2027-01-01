@@ -1005,6 +1005,11 @@ impl Supervisor {
             .is_some_and(|e| e.has_its_turn(tag) || e.rich.queue.iter().any(|q| q.tag == tag))
     }
 
+    /// A failed cancel must not let a prompt with a restored record go unchecked.
+    pub(crate) fn hold_for_cancel(&mut self, id: &AgentId, tag: u64) {
+        self.held_prompts.insert((id.clone(), tag));
+    }
+
     /// t-15678: the queued prompts, by agent and tag, that are not sent while they are named here; each stays where it waits, and what
     /// waits behind it stays behind it. Every call replaces the last one's.
     pub(crate) fn hold_prompts(&mut self, these: std::collections::BTreeSet<(AgentId, u64)>) {

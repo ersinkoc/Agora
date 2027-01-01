@@ -316,6 +316,34 @@ impl FlowRounds {
     }
 }
 
+/// A cancel can catch a tag between the send check and the tick. Keep it
+/// held through the next check even if the adapter refuses the cancel at once.
+pub(super) fn prepare_cancel(
+    ctx: &ControlContext,
+    id: &AgentId,
+    drop_queue: bool,
+) -> Result<(crate::supervisor::AdapterCall, Vec<u64>), crate::supervisor::SupervisorError> {
+    let Some(mesh) = ctx.mesh.as_ref().filter(|_| drop_queue) else {
+        return ctx.sup().prepare_cancel_turn(id, drop_queue);
+    };
+    let kept = &mesh.dispatches().kept;
+    let mut sending = kept.sending.lock().unwrap_or_else(|e| e.into_inner());
+    let mut sup = ctx.sup();
+    let (call, waiting) = sup.prepare_cancel_turn(id, true)?;
+    let mut restore = Vec::new();
+    for &tag in &waiting {
+        if let Some(row) = sending.remove(&(id.clone(), tag)) {
+            sup.hold_for_cancel(id, tag);
+            restore.push(row);
+        }
+    }
+    drop(sup);
+    for row in restore {
+        kept.held_again(row);
+    }
+    Ok((call, waiting))
+}
+
 /// Which dispatches in the structured agents' queues are not sent in this round: those `held_back` names, and (t-15701) those the node's
 /// next start still knows as waiting. One whose turn has come is taken off that list here, before the tick sends it.
 fn hold_queue(
@@ -324,6 +352,8 @@ fn hold_queue(
     held_back: impl Fn(&crate::task_dispatch::Given) -> bool,
 ) {
     let kept = &mesh.dispatches().kept;
+    let mut sending = kept.sending.lock().unwrap_or_else(|e| e.into_inner());
+    let mut previous = std::mem::take(&mut *sending);
     let queued = mesh.dispatches().queued_gives();
     let next: Vec<bool> = {
         let sup = ctx.sup();
@@ -334,15 +364,22 @@ fn hold_queue(
     let mut held = std::collections::BTreeSet::new();
     let mut waiting = Vec::new();
     for ((tag, given), next) in queued.into_iter().zip(next) {
+        let key = (given.agent.clone(), tag);
+        // Working can put a settling prompt back behind the adapter's own
+        // turn. It has no row on disk then, just the one cleared last round.
+        let cleared = previous.remove(&key);
         if held_back(&given)
-            || (!next && kept.has(&given))
+            || (!next && (cleared.is_some() || kept.has(&given)))
             || (next && given.shared && !kept.before_send(&given))
         {
-            held.insert((given.agent.clone(), tag));
-            if given.shared {
-                waiting.push((tag, given));
+            held.insert(key);
+            if given.shared || cleared.is_some() {
+                waiting.push((tag, given, cleared));
             }
         } else if next {
+            if let Some(row) = cleared.or_else(|| kept.for_cancel(&given)) {
+                sending.insert(key, row);
+            }
             kept.settled(&given);
         }
     }
@@ -352,10 +389,15 @@ fn hold_queue(
     {
         let mut sup = ctx.sup();
         sup.hold_prompts(held);
-        waiting.retain(|(tag, g)| sup.adapter_still_waits(&g.agent, *tag));
+        waiting.retain(|(tag, g, _)| sup.adapter_still_waits(&g.agent, *tag));
     }
-    for (_, given) in waiting {
-        kept.held_by_adapter(&given);
+    for (_, given, cleared) in waiting {
+        if let Some(row) = cleared {
+            // A previous round cleared this tag, but it never left the queue.
+            kept.held_again(row);
+        } else {
+            kept.held_by_adapter(&given);
+        }
     }
 }
 
@@ -4611,8 +4653,21 @@ next = "take"
     /// so the node's next start still knows it as waiting: a node that ends just then gives its card back. After a cancel that failed it goes.
     #[test]
     fn a_give_a_cancel_holds_is_still_known_as_waiting() {
+        cancel_holds_give(false, false);
+    }
+
+    #[test]
+    fn t18578_a_cancel_after_the_send_check_keeps_the_give() {
+        cancel_holds_give(true, false);
+    }
+
+    #[test]
+    fn t18578_a_cancel_after_a_held_round_keeps_the_give() {
+        cancel_holds_give(true, true);
+    }
+
+    fn queue_give(w: &WithAgent) -> (crate::task_dispatch::Given, u64) {
         use crate::task_dispatch::{DispatchAnchor, Given};
-        let w = with_agent("cancel-holds-give");
         let (n, ctx) = (&w.n, &w.n.ctx);
         let d = n.mesh.dispatches();
         d.kept.open(&n.dir.join("data"));
@@ -4647,9 +4702,42 @@ next = "take"
         d.kept.unmarked(&give, None);
         assert!(send("work", Some(&give)));
         let tag = d.queued_gives()[0].0;
-        let (_call, waiting) = ctx.sup().prepare_cancel_turn(&w.agent, true).unwrap();
-        assert_eq!(waiting, [tag]);
-        // The turn ends before the cancel is answered: the give's turn has come, and it is held.
+        (give, tag)
+    }
+
+    #[test]
+    fn t18578_another_turn_puts_the_cleared_give_back_in_the_queue() {
+        let w = with_agent("give-behind-another-turn");
+        let (n, ctx) = (&w.n, &w.n.ctx);
+        let d = n.mesh.dispatches();
+        let (give, tag) = queue_give(&w);
+        ctx.sup().adapter_works_while_settling(&w.agent);
+        assert!(ctx.sup().adapter_sends_next(&w.agent, tag));
+        hold_queue(ctx, &n.mesh, |_| false);
+        assert!(!d.kept.has(&give));
+        ctx.sup().tick(std::time::Instant::now());
+        assert!(!ctx.sup().adapter_sends_next(&w.agent, tag));
+        assert!(ctx.sup().adapter_still_waits(&w.agent, tag));
+        hold_queue(ctx, &n.mesh, |_| false);
+        let recovered = crate::task_dispatch::kept::Kept::default().open(&n.dir.join("data"));
+        assert_eq!(recovered.len(), 1, "the prompt still waits");
+        assert_eq!(recovered[0].given().0, give);
+    }
+
+    fn cancel_holds_give(late: bool, held: bool) {
+        let w = with_agent(if held {
+            "cancel-after-hold"
+        } else if late {
+            "cancel-after-check"
+        } else {
+            "cancel-holds-give"
+        });
+        let (n, ctx) = (&w.n, &w.n.ctx);
+        let d = n.mesh.dispatches();
+        let (give, tag) = queue_give(&w);
+        let cancel = || prepare_cancel(ctx, &w.agent, true).unwrap();
+        let early = (!late).then(cancel);
+        // The turn ends either before the cancel or while its answer is pending.
         for turn in 0..10 {
             ctx.sup().adapter_send_failed(&w.agent, turn);
         }
@@ -4659,8 +4747,19 @@ next = "take"
             })
         };
         hold_queue(ctx, &n.mesh, |_| false);
+        if held {
+            // A prompt can still be settling when the next round holds it.
+            hold_queue(ctx, &n.mesh, |_| true);
+            assert!(d.kept.has(&give));
+            hold_queue(ctx, &n.mesh, |_| false);
+        }
+        let (_call, waiting) = early.unwrap_or_else(cancel);
+        assert_eq!(waiting, [tag]);
         assert!(!sends());
         assert!(d.kept.has(&give), "the next start gives its card back");
+        let recovered = crate::task_dispatch::kept::Kept::default().open(&n.dir.join("data"));
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].given().0, give);
         assert!(ctx.sup().adapter_still_waits(&w.agent, tag));
         ctx.sup().adapter_cancel_failed(&w.agent, &waiting);
         hold_queue(ctx, &n.mesh, |_| false);

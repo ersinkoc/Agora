@@ -185,6 +185,9 @@ struct File {
 pub(crate) struct Kept {
     file: OnceLock<PathBuf>,
     rows: Mutex<File>,
+    /// A tag cleared for this tick can still be caught by a cancel before it leaves
+    /// the queue. Serialize that decision with the send check, never with the send.
+    pub(crate) sending: Mutex<std::collections::BTreeMap<(AgentId, u64), Row>>,
     /// The step of the last give a flow's run made here, by its card and claim, until its row is written.
     gave: Mutex<Option<(String, u64, FlowStep)>>,
     /// A disk that takes no write.
@@ -327,6 +330,22 @@ impl Kept {
         }
         file.gives[i].queued = true;
         false
+    }
+
+    /// Keep the exact run and local flow step until the adapter takes the tag.
+    pub(crate) fn for_cancel(&self, given: &Given) -> Option<Row> {
+        let row = Row::of(given, None)?;
+        self.rows()
+            .gives
+            .iter()
+            .find(|r| r.is(&row) && r.waited())
+            .cloned()
+    }
+
+    /// The adapter still has this tag and may not send it until the next check.
+    pub(crate) fn held_again(&self, mut row: Row) {
+        row.queued = row.shared;
+        self.put(Some(row));
     }
 
     /// The board could not take the give-back of `given` yet.

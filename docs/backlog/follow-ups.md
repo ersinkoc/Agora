@@ -79,9 +79,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-28). The machine's clock is ahead of the hub's, or it still keeps an earlier end. The hub asks it again less and less often, up to each
   minute, and after ten minutes the leader hears that no agent takes the card, which is not the cause. The reason on the card needs a word in
   the schema, so an ADR first.
-- **A flow's prompt held by a cancel can lose its record for one moment** (t-17692, from reading, 2026-12-30, not reproduced). When a cancel
-  that drops the queue is prepared between `hold_queue` settling a give and the send in the same round, the send holds the prompt but the
-  list the node's next start reads no longer has it. Only a node that ends before that cancel is answered would leave the card claimed.
+- **A withdrawal just as a cancel holds a queued prompt can leave an old claim on disk** (t-18578, from reading, not reproduced).
+  After the supervisor confirms the prompt still waits, the node writes its record outside the supervisor lock. A withdrawal in
+  between can give the task back before that write. A restart can then ask to return the old claim again. The board refuses the
+  old revision, so no later claim is lost.
 - **Two machines the window cannot tell refuse a flow's signature** (t-17060, from reading, 2026-12-29). Neither is named in Set up, on the
   board, on a card or on the Flow page, and the task waits as if its agent were busy. (1) A machine that trusts no device at all, after the
   window is loaded again: the machine says its empty list and the hub keeps it, but `NodeSnapshot.trusted_device_ids` is a list, and an

@@ -378,6 +378,9 @@ note.
   not chosen there.
   When a person cancels a turn and throws the agent's queue away (`drop_queue`), the dropped card stays `UNSPECIFIED` on purpose so it stops
   for the person rather than going to the next agent at once; an agent that merely stopped or ended stays `REFUSED`.
+  If a cancel catches a queued prompt after its last send check but before the adapter takes it, the node records it as waiting again
+  while the cancel is unanswered. The next round also restores the record if the adapter started another turn and put the prompt
+  back in the queue. Before it goes out, the prompt passes the send check again (t-18578).
   When the machine says so only after the run went on (the wait's time ran out, a message went out), nothing done since is undone (t-16148):
   back at the first wait the give is made again with the run's counts kept, and at a later wait the card is read as given back.
 - Work that was sent back to a give stays sent back when that give is made again (F519188): the open card is not read as the person's Return,
