@@ -24,14 +24,15 @@ export const withWordsBack = (draft: string, words: string): string => (draft.tr
 
 /** The notice of a dropped prompt with its words: drawn as the person's own message marked "Not sent" (unless the window still holds
  *  that message, which shows them already), what was not kept, and "Send again", which puts the words back in the composer for the
- *  person to send (only where they can send: never for a viewer). */
+ *  person to send (only where they can send: never for a viewer or an earlier conversation). An unsure send keeps its words too when
+ *  the original entry is outside the page, with its uncertainty notice and no "Not sent" mark. */
 export function DroppedPrompt({ line, held, onSendAgain, children }: { line: ChatLine; held: boolean; onSendAgain?: (words: string) => void; children: ReactNode }) {
   const d = droppedWords(line);
   if (!d) return <>{children}</>;
   return (
     <div className="flex min-w-0 flex-col gap-1" data-dropped-prompt>
       {children}
-      {!held && !d.unsure && d.words && <UserText line={{ ...line, role: 'user', kind: 'text', code: undefined, params: undefined, text: d.words }} state="not-sent" />}
+      {!held && d.words && <UserText line={{ ...line, role: 'user', kind: 'text', code: undefined, params: undefined, text: d.words }} state={d.unsure ? undefined : 'not-sent'} />}
       {d.cut && <p className="m-0 self-end text-xs text-muted" data-dropped-cut>{t('chat-not-sent-cut')}</p>}
       {d.images > 0 && <p className="m-0 self-end text-xs text-muted" data-dropped-images>{t('chat-not-sent-images', { count: d.images })}</p>}
       {onSendAgain && d.words && (

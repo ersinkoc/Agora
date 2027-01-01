@@ -95,7 +95,7 @@ it('a prompt nobody knows the end of is never called not sent, and its words go 
   expect(noticeText(unsure, tr)).toBe(t('notice-adapter-prompt_unsure'));
   const again = vi.fn();
   const h = await draw(unsure, false, again);
-  expect(h.querySelector('[data-user-message]')).toBeNull();
+  expect(h.querySelector('[data-user-message]')?.textContent).toContain('do this too');
   expect(h.textContent).not.toContain(t('chat-not-sent-mark'));
   expect(again).not.toHaveBeenCalled();
   act(() => (h.querySelector('[data-send-again]') as HTMLButtonElement).click());

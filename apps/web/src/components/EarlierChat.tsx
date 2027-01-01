@@ -3,10 +3,11 @@ import { ChatDownload } from './ChatDownload';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { mergeLines, type ChatLine, type ChatSource } from '../net/chat';
+import { mergeLines, notSentIds, type ChatLine, type ChatSource } from '../net/chat';
 import { CommandError } from '../net/live';
 import { transcript } from '../net/transcript';
 import { Item } from './ChatEntry';
+import { DroppedPrompt, droppedWords } from './DroppedPrompt';
 import { Button } from './kit';
 import { useLinkHint } from './LinkHint';
 
@@ -67,6 +68,11 @@ export function EarlierChat({ load, trigger, close, downloadable, title = t('cha
     }
   }, [page.lines]);
 
+  const users = new Set(page.lines.filter(line => line.role === 'user').map(line => line.id));
+  const notSent = notSentIds(page.lines);
+  const notice = (line: ChatLine) => <DroppedPrompt line={line} held={users.has(droppedWords(line)?.id ?? 0)}>
+    <p role="note"><NoticeWords line={line} /></p>
+  </DroppedPrompt>;
   const older = () => void read(page.lines[0]?.id ?? 0, page.version);
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) close(); }}>
@@ -93,7 +99,8 @@ export function EarlierChat({ load, trigger, close, downloadable, title = t('cha
               {page.status === 'unavailable' && <p role="status">{t('chat-archive-unavailable')}</p>}
               {page.status === 'failed' && <Button onClick={older}>{t('chat-older-failed')}</Button>}
               {page.status === 'ready' && page.more && page.lines.length < LIMIT && <Button onClick={older}>{t('chat-older')}</Button>}
-              {transcript(page.lines).map(item => <Item key={item.id} item={item} notice={line => <p role="note"><NoticeWords line={line} /></p>} />)}
+              {transcript(page.lines).map(item => <Item key={item.id} item={item} notice={notice}
+                queued={item.kind === 'user' && notSent.has(item.line.id) ? 'not-sent' : undefined} />)}
             </div>
           </div>
           </div>

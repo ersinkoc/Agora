@@ -1,0 +1,1 @@
+- A waiting message that could not be sent keeps its words in the terminal client and in Earlier saved session after Start again. A message whose send was interrupted is shown as uncertain, and the earlier session offers no Send again button.

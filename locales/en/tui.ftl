@@ -1448,3 +1448,13 @@ tui-batch-why-blocked = It builds on a task that is not accepted yet.
 tui-batch-why-failed = It could not be saved. Try again.
 tui-batch-why-unsent = Not sent: you stopped before it.
 tui-batch-result-keys = Any key goes back to the board.
+
+# A waiting message the node dropped, or whose send ended without an answer: its saved words remain readable.
+tui-notice-queue_dropped-one = (A waiting prompt was not sent: the turn was cancelled with the queue dropped, the agent ended, or the prompt could not be sent.)
+tui-notice-queue_dropped = ({ $count } waiting prompts were not sent: the turn was cancelled with the queue dropped, the agent ended, or a prompt could not be sent.)
+tui-notice-prompt-words = Your message: { $text }
+tui-notice-prompt-cut = (The end of this message was not kept.)
+tui-notice-prompt-images = { $count ->
+    [one] (The image it carried was not kept.)
+   *[other] (The { $count } images it carried were not kept.)
+}

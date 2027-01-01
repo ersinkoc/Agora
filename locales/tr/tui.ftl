@@ -1344,3 +1344,13 @@ tui-batch-why-blocked = Henüz kabul edilmemiş bir göreve dayanıyor.
 tui-batch-why-failed = Kaydedilemedi. Tekrar deneyin.
 tui-batch-why-unsent = Gönderilmedi: siz önce durdurdunuz.
 tui-batch-result-keys = Görev listesine dönmek için bir tuşa basın.
+
+# A waiting message the node dropped, or whose send ended without an answer: its saved words remain readable.
+tui-notice-queue_dropped-one = (Bekleyen bir istem gönderilmedi: sıra kuyruk atılarak iptal edildi, ajan sona erdi ya da istem gönderilemedi.)
+tui-notice-queue_dropped = (Bekleyen { $count } istem gönderilmedi: sıra, kuyruk boşaltılarak iptal edildi, ajan sona erdi ya da bir istem gönderilemedi.)
+tui-notice-prompt-words = Mesajınız: { $text }
+tui-notice-prompt-cut = (Bu mesajın sonu saklanmadı.)
+tui-notice-prompt-images = { $count ->
+    [one] (İçerdiği görsel saklanmadı.)
+   *[other] (İçerdiği { $count } görsel saklanmadı.)
+}

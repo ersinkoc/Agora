@@ -63,7 +63,7 @@ export function makeGallery({
   // ADR-0058: a chat agent that reported its modes, models, context and cost, and a conversation with a notice in it.
   // t-10828: the gallery's samples built on the demo data are made at their first use, once it is loaded (demoData.ts), not at import.
   const demoChatAgent = once((): AgentTileModel => ({
-    ...(loadedDemo().demoAgents[0] as AgentTileModel), id: 'demo/chat', terminal: false, state: 'working', tokens: 78_300, startedMs: Date.now() - 754_000,
+    ...(loadedDemo().demoAgents[0] as AgentTileModel), id: 'demo/chat', terminal: false, state: 'working', chatEarlierHistory: true, tokens: 78_300, startedMs: Date.now() - 754_000,
     session: {
       modes: [{ id: 'build', name: 'Build', description: '', skipsPermissions: false }, { id: 'plan', name: 'Plan', description: 'No edits', skipsPermissions: false },
         { id: 'bypassPermissions', name: 'Bypass Permissions', description: '', skipsPermissions: true }],
@@ -72,8 +72,12 @@ export function makeGallery({
     },
   }));
   const demoChat: ChatSource = {
+    earlier: async () => ({ archiveVersion: new Uint8Array([1]), more: false, lines: [
+      { id: 9, atMs: new Date(2026, 10, 19, 9, 59).getTime(), role: 'agent', kind: 'notice', text: 'Check the labels before publishing.', path: '', code: 'adapter.queue_dropped', params: { count: '1', entries: '7' } },
+      { id: 10, atMs: new Date(2026, 10, 19, 9, 59, 1).getTime(), role: 'agent', kind: 'notice', text: 'Summarise the changes.', path: '', code: 'adapter.prompt_unsure', params: { count: '1', entries: '8' } },
+    ] }),
     connect(onLines) {
-      onLines(demoConversation(), true);
+      onLines([...demoConversation(), { id: 10000, atMs: new Date(2026, 10, 19, 10).getTime(), role: 'agent', kind: 'notice', text: '', path: '', code: 'agent.started_again' }], true);
       return { close() {} };
     },
   };
@@ -328,7 +332,7 @@ export function makeGallery({
         <AttentionStrip agents={needsAttention(loadedDemo().demoAgents)} />
         <div className="fleet">{loadedDemo().demoAgents.map((a) => <AgentTile key={a.id} agent={a} />)}</div>
         <PanelGallery Details={Details} messages={demoMessages} fleet={loadedDemo().demoAgents} />
-        <div className="h-[44rem] max-w-2xl"><PromptBox agent={demoChatAgent()} source={demoChat} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={loadedDemo().demoApprovals[0] as ApprovalModel} onResolve={() => {}} pinned />} /></div>
+        <div className="h-[44rem] max-w-2xl" data-earlier-chat-gallery><PromptBox agent={demoChatAgent()} source={demoChat} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={loadedDemo().demoApprovals[0] as ApprovalModel} onResolve={() => {}} pinned />} /></div>
         <ChatActionsContext.Provider value={{ setConfig: async (_a, _c, v) => (v === 'yolo' ? { approvalNeeded: 'demo/9' } : true), cancelTurn: async () => true, approvals: new Set(['demo/9']) }}>
           <div className="h-[52rem] max-w-2xl"><PromptBox agent={demoRichAgent()} source={demoRich} send={async () => true} choose={async () => true} approvals={<ApprovalBanner approval={loadedDemo().demoApprovals[0] as ApprovalModel} onResolve={() => {}} pinned />} /></div>
         </ChatActionsContext.Provider>

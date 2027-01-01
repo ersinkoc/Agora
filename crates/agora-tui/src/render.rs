@@ -953,8 +953,12 @@ pub fn always_lines(a: &agora_protocol::v1::ApprovalSnapshot, t: Text<'_>) -> Ve
 
 /// ADR-0058: a notice in the conversation, in words. The code picks the message; parameters are the agent's text, shown plain.
 pub fn notice_text(e: &ChatEntry, t: Text<'_>) -> String {
+    notice_text_with_held_prompt(e, t, false)
+}
+
+fn notice_text_with_held_prompt(e: &ChatEntry, t: Text<'_>, held: bool) -> String {
     let p = |k: &str| Arg::Str(plain(e.params.get(k).map_or("", String::as_str)));
-    let text = match e.code.as_str() {
+    let mut text = match e.code.as_str() {
         "adapter.turn_failed" => t(
             key!("tui-notice-turn_failed"),
             &[
@@ -1001,6 +1005,14 @@ pub fn notice_text(e: &ChatEntry, t: Text<'_>) -> String {
             key!("tui-notice-no_answer"),
             &[("waited_ms", p("waited_ms"))],
         ),
+        "adapter.queue_dropped" => t(
+            if e.params.get("count").is_some_and(|count| count == "1") {
+                key!("tui-notice-queue_dropped-one")
+            } else {
+                key!("tui-notice-queue_dropped")
+            },
+            &[("count", p("count"))],
+        ),
         // t-17018: a waiting prompt was on its way when the node before this one ended.
         "adapter.prompt_unsure" => t(key!("tui-notice-prompt_unsure"), &[]),
         // #902: the node's own notices about an adapter that ended on its own.
@@ -1032,6 +1044,35 @@ pub fn notice_text(e: &ChatEntry, t: Text<'_>) -> String {
             &[("code", Arg::Str(plain(other)))],
         ),
     };
+    // The node kept these words as redacted. Do not recover secrets or call an unsure send "not sent".
+    if matches!(
+        e.code.as_str(),
+        "adapter.queue_dropped" | "adapter.prompt_unsure"
+    ) {
+        if !held && !e.text.is_empty() {
+            text.push('\n');
+            text.push_str(&t(
+                key!("tui-notice-prompt-words"),
+                &[("text", Arg::Str(plain(&e.text)))],
+            ));
+        }
+        if e.params.get("cut").is_some_and(|cut| cut == "true") {
+            text.push('\n');
+            text.push_str(&t(key!("tui-notice-prompt-cut"), &[]));
+        }
+        if let Some(count) = e
+            .params
+            .get("images")
+            .and_then(|n| n.parse::<i64>().ok())
+            .filter(|n| *n > 0)
+        {
+            text.push('\n');
+            text.push_str(&t(
+                key!("tui-notice-prompt-images"),
+                &[("count", Arg::Num(count))],
+            ));
+        }
+    }
     // Some sentences end in the agent's text (`stderr_tail`), which may be missing or end in a line break: the notice ends at its
     // words, without a space or an empty row after them.
     text.trim_end().to_string()
@@ -1507,7 +1548,19 @@ fn chat_parts(
             },
             ChatKind::Plan => format!("{}\n{}", t(key!("tui-chat-plan"), &[]), plain(&e.text)),
             ChatKind::Diff => t(key!("tui-chat-diff"), &[("path", Arg::Str(plain(&e.path)))]),
-            ChatKind::Notice => notice_text(e, t),
+            ChatKind::Notice => {
+                // As ordered() requires, the entries are kept in id order. Look up the named prompt without another per-frame set.
+                let held = e
+                    .params
+                    .get("entries")
+                    .and_then(|id| id.parse::<u64>().ok())
+                    .is_some_and(|id| {
+                        entries
+                            .binary_search_by_key(&id, |entry| entry.entry_id)
+                            .is_ok_and(|at| entries[at].role == ChatRole::User as i32)
+                    });
+                notice_text_with_held_prompt(e, t, held)
+            }
             _ => plain(&e.text),
         };
         for (i, row) in body.split('\n').enumerate() {
@@ -2312,41 +2365,170 @@ mod tests {
         assert!(said.ends_with("request) boom"), "{said:?}");
     }
 
-    /// F519067: a node now keeps a dropped prompt's words in the text of its `adapter.queue_dropped` notice. This client says the notice
-    /// from its code and parameters only, as before: the words change nothing in what it shows, and nothing counts as waiting.
+    /// The node's saved words belong to the person, including when a prompt was being sent as the node ended.
     #[test]
-    fn a_drop_notice_with_words_reads_as_before_and_leaves_nothing_waiting() {
-        let notice = |text: &str| {
+    fn a_dropped_prompt_shows_its_words_and_leaves_nothing_waiting() {
+        for language in ["en", "tr"] {
+            let catalog = agora_i18n::Catalog::for_locale(language);
+            let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
             let mut n = ChatEntry {
                 entry_id: 9,
                 role: ChatRole::Agent as i32,
                 kind: ChatKind::Notice as i32,
-                text: text.into(),
+                text: "do this too\nkeep [REDACTED]\x1b[2J".into(),
                 code: "adapter.queue_dropped".into(),
                 ..Default::default()
             };
             n.params.insert("count".into(), "1".into());
             n.params.insert("entries".into(), "7".into());
-            n
-        };
-        let t = |id: &str, args: &[(&str, Arg)]| {
-            let args: Vec<String> = args.iter().map(|(k, _)| (*k).to_string()).collect();
-            format!("{id}[{}]", args.join(","))
-        };
-        let with = render_chat(
-            &[notice("do this too")],
-            "a",
-            "",
-            (160, 24),
-            false,
-            &t,
-            false,
-        )
-        .join("\n");
-        let without = render_chat(&[notice("")], "a", "", (160, 24), false, &t, false).join("\n");
-        assert_eq!(with, without);
-        assert!(!with.contains("do this too"), "{with}");
-        assert_eq!(crate::chat::waiting(&[notice("do this too")]), 0);
+            let said = render_chat(&[n.clone()], "a", "", (160, 24), false, &t, false).join("\n");
+            let sentence = if language == "en" {
+                "A waiting prompt was not sent"
+            } else {
+                "Bekleyen bir istem gönderilmedi"
+            };
+            assert!(said.contains(sentence), "{language}: {said}");
+            assert!(
+                said.contains("do this too") && said.contains("keep [REDACTED]"),
+                "{language}: {said}"
+            );
+            assert!(
+                !said.contains('\x1b') && !said.contains("adapter.queue_dropped"),
+                "{said}"
+            );
+            assert_eq!(crate::chat::waiting(&[n.clone()]), 0);
+            n.text.clear();
+            let without = notice_text(&n, &t);
+            assert!(
+                without.contains(sentence) && !without.contains("REDACTED"),
+                "{without}"
+            );
+            n.params.insert("count".into(), "2".into());
+            n.params.insert("entries".into(), "7,8".into());
+            let group = notice_text(&n, &t);
+            assert!(
+                group.contains('2') && !group.contains("adapter.queue_dropped"),
+                "{group}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unsure_prompt_shows_its_words_without_calling_them_not_sent() {
+        for language in ["en", "tr"] {
+            let catalog = agora_i18n::Catalog::for_locale(language);
+            let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+            let mut n = ChatEntry {
+                entry_id: 9,
+                role: ChatRole::Agent as i32,
+                kind: ChatKind::Notice as i32,
+                text: "check the labels".into(),
+                code: "adapter.prompt_unsure".into(),
+                ..Default::default()
+            };
+            n.params.insert("count".into(), "1".into());
+            n.params.insert("entries".into(), "7".into());
+            n.params.insert("cut".into(), "true".into());
+            n.params.insert("images".into(), "2".into());
+            let said = notice_text(&n, &t);
+            assert!(
+                said.starts_with(&t("tui-notice-prompt_unsure", &[])),
+                "{said}"
+            );
+            assert!(said.contains("check the labels"), "{language}: {said}");
+            let cut = if language == "en" {
+                "end of this message was not kept"
+            } else {
+                "mesajın sonu saklanmadı"
+            };
+            assert!(said.contains(cut) && said.contains('2'), "{said}");
+            let not_sent = if language == "en" {
+                "A waiting prompt was not sent"
+            } else {
+                "Bekleyen bir istem gönderilmedi"
+            };
+            assert!(!said.contains(not_sent), "{said}");
+        }
+    }
+
+    fn held_prompt_words_are_shown_once(code: &str) {
+        for language in ["en", "tr"] {
+            let catalog = agora_i18n::Catalog::for_locale(language);
+            let t = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+            let prompt = ChatEntry {
+                entry_id: 7,
+                role: ChatRole::User as i32,
+                kind: ChatKind::Text as i32,
+                text: "keep these exact saved words [REDACTED]".into(),
+                ..Default::default()
+            };
+            let mut notice = ChatEntry {
+                entry_id: 9,
+                role: ChatRole::Agent as i32,
+                kind: ChatKind::Notice as i32,
+                text: prompt.text.clone(),
+                code: code.into(),
+                ..Default::default()
+            };
+            notice.params.insert("count".into(), "1".into());
+            notice.params.insert("entries".into(), "7".into());
+            notice.params.insert("cut".into(), "true".into());
+            notice.params.insert("images".into(), "2".into());
+            let said = render_chat(
+                &[prompt.clone(), notice.clone()],
+                "a",
+                "",
+                (240, 32),
+                false,
+                &t,
+                false,
+            )
+            .join("\n");
+            assert_eq!(
+                said.matches(&prompt.text).count(),
+                1,
+                "{language} {code}: {said}"
+            );
+            let sentence = if code == "adapter.prompt_unsure" {
+                t("tui-notice-prompt_unsure", &[])
+            } else {
+                t("tui-notice-queue_dropped-one", &[])
+            };
+            assert!(said.contains(&sentence), "{language} {code}: {said}");
+            assert!(said.contains(&t("tui-notice-prompt-cut", &[])), "{said}");
+            assert!(
+                said.contains(&t("tui-notice-prompt-images", &[("count", Arg::Num(2))])),
+                "{said}"
+            );
+            // An entry outside the loaded page, or an agent's entry with that number, must not hide the saved words.
+            for other in [
+                None,
+                Some(ChatEntry {
+                    entry_id: 7,
+                    role: ChatRole::Agent as i32,
+                    ..Default::default()
+                }),
+            ] {
+                let mut entries: Vec<_> = other.into_iter().collect();
+                entries.push(notice.clone());
+                let said = render_chat(&entries, "a", "", (240, 32), false, &t, false).join("\n");
+                assert_eq!(
+                    said.matches(&prompt.text).count(),
+                    1,
+                    "{language} {code}: {said}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dropped_prompt_shows_held_words_once() {
+        held_prompt_words_are_shown_once("adapter.queue_dropped");
+    }
+
+    #[test]
+    fn an_unsure_prompt_shows_held_words_once() {
+        held_prompt_words_are_shown_once("adapter.prompt_unsure");
     }
 
     #[test]
