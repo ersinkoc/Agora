@@ -2301,6 +2301,12 @@ The entry stood about 500 bytes over its line. Only the log's name and its link 
 | a window opened with a session, gzip | 929,035 | 924,998 | 987,000 |
 | the whole app as embedded | 1,911,441 | 1,913,192 | 1,920,000 |
 
+**Two things nobody used** (t-18936, 2027-01-01). The 3D library's renderer carried its headset part (VR and AR); the build puts an empty
+one in its place (`threeXr.ts`), and stops when a new three writes it another way or asks it for more. The plugin frame's loader was
+shipped with its comments; the build takes them and the white space out (`frameLoader.ts`), and changes no name and no check, as it is the
+border a plugin runs behind. The Office and its renderer went from 193,353 to 189,638 bytes gzip, the whole app as embedded from 1,913,594
+to 1,908,170 of 1,920,000. The Office's first picture of the demo is the same pixel for pixel.
+
 ### The sign-in screen is its own entry (t-6575, 2026-12-12)
 
 The entry chunk draws what every page needs first (the safe-mode key, the theme and kept theme packs, the desktop app's zoom keys, the
