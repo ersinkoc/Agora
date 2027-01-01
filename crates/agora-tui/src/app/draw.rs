@@ -157,7 +157,12 @@ impl App {
             let width = usize::from(a.tree.width);
             let (label, mut gap, mut state) =
                 tree_row_fit(width, &row.label, &row.state, row.needs_you);
-            if row.request && s.dialog.is_none() && s.note.is_none() && self.palette.is_none() {
+            // An answer box keeps the tree visible behind it. The same clock repaints both.
+            if row.request
+                && (s.dialog.is_none() || box_expiry != 0)
+                && s.note.is_none()
+                && self.palette.is_none()
+            {
                 if let Some(request) = snapshot
                     .and_then(|ss| ss.approvals.iter().find(|r| r.approval_id == row.approval))
                 {
@@ -165,12 +170,13 @@ impl App {
                         crate::split::request_left(request.expires_at_ms, now, s.t)
                     {
                         let needed = text_width(&time) + 3;
-                        if gap > needed {
-                            gap -= needed;
-                            state.push_str(" · ");
-                            state.push_str(&time);
+                        let room = gap + text_width(&state);
+                        let waiting = (s.t)(key!("tui-state-needs-you"), &[]);
+                        if room > text_width(&waiting) + needed {
+                            gap = room - text_width(&waiting) - needed;
+                            state = format!("{waiting} · {time}");
                             next = next.min(at);
-                        } else if gap + text_width(&state) > text_width(&time) {
+                        } else if room > text_width(&time) {
                             // The attention marker remains. Never shorten an agent's name for a timer.
                             gap = gap + text_width(&state) - text_width(&time);
                             state = time;

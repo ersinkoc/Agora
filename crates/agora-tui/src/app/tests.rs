@@ -435,6 +435,7 @@ mod app_tests {
         let mut rows = rows();
         rows[2].request = true;
         rows[2].approval = "a".into();
+        rows[2].state = "Idle".into();
         let snapshot = Snapshot {
             approvals: vec![ApprovalSnapshot {
                 approval_id: "a".into(),
@@ -484,7 +485,18 @@ mod app_tests {
                 .collect::<Vec<_>>()
                 .join("\n");
             let active = now < 59_001;
-            assert_eq!(screen.contains("59 sn kaldı"), active, "{screen}");
+            assert_eq!(
+                screen.matches("59 sn kaldı").count(),
+                if active { 1 + usize::from(in_box) } else { 0 },
+                "{screen}"
+            );
+            if active {
+                let row = screen.lines().find(|line| line.contains("shell")).unwrap();
+                assert!(
+                    row.contains('!') && row.contains("59 sn kaldı") && !row.contains("Idle"),
+                    "{screen}"
+                );
+            }
             assert_eq!(tick, if active { 2_000 } else { u64::MAX });
             if !in_box {
                 assert!(screen.contains("shell"), "{screen}");
