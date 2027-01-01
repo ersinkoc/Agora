@@ -326,6 +326,18 @@ impl Bindings {
         self.valid && self.ids.values().any(|id| *id == *project)
     }
 
+    /// t-19118: each project the owner confirmed a folder of here (folded), also of a folder that is gone since: it was the owner's word.
+    /// None when the file could not be read.
+    pub fn projects(&self) -> std::collections::BTreeSet<String> {
+        if !self.valid {
+            return Default::default();
+        }
+        self.ids
+            .values()
+            .map(|id| agora_core::fold_project_id(id).into_owned())
+            .collect()
+    }
+
     pub fn previous(&self, info: &v1::DirectoryInfo) -> String {
         self.ids
             .get(&info.path)

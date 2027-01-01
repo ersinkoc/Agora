@@ -362,8 +362,9 @@ pub(crate) struct GivesSeen {
 pub(crate) struct HubTeams {
     file: PathBuf,
     grants: Arc<crate::grants::Grants>,
-    /// This node's projects (folded ids): a statement of any other project is refused.
-    ours: BTreeSet<String>,
+    /// This node's projects (folded ids): a statement of any other project is refused. Those it was started with, and each one met
+    /// since by a start in a folder here ([`Self::met`]). Held for a look or an insert only.
+    ours: Mutex<BTreeSet<String>>,
     projects: Mutex<Option<BTreeMap<String, Kept>>>,
     /// Which record of a card's give is its newest ([`Self::note_flow_give`]), by project and card: a give-back the hub answers late
     /// forgets none made since.
@@ -450,7 +451,7 @@ enum NotTaken {
 }
 
 impl HubTeams {
-    /// Reads what this node kept in `data_dir`; `ours` are this node's projects.
+    /// Reads what this node kept in `data_dir`; `ours` are the projects this node was started with.
     pub(crate) fn open<'a>(
         data_dir: &Path,
         grants: Arc<crate::grants::Grants>,
@@ -505,10 +506,11 @@ impl HubTeams {
         Self {
             file,
             grants,
-            ours: ours
-                .into_iter()
-                .map(|p| agora_core::fold_project_id(p).into_owned())
-                .collect(),
+            ours: Mutex::new(
+                ours.into_iter()
+                    .map(|p| agora_core::fold_project_id(p).into_owned())
+                    .collect(),
+            ),
             projects: Mutex::new(projects),
             noted: Default::default(),
             reports_out: Default::default(),
@@ -517,6 +519,40 @@ impl HubTeams {
             #[cfg(test)]
             before_flow: Default::default(),
         }
+    }
+
+    /// t-19118: `project` is this node's from now on. Only for an id this node read itself from a folder the owner confirmed by a start
+    /// there ([`crate::directory::Bindings`]), never for one a hub, an agent or a window named. Nothing is taken out while the node
+    /// runs, and nothing more goes in once there are [`MAX_PROJECTS`].
+    pub(crate) fn met(&self, project: &str) {
+        if project.is_empty() {
+            return;
+        }
+        let project = agora_core::fold_project_id(project);
+        let full = {
+            let mut ours = self.ours.lock().unwrap_or_else(|e| e.into_inner());
+            if ours.contains(project.as_ref()) {
+                return;
+            }
+            let full = ours.len() >= MAX_PROJECTS;
+            if !full {
+                ours.insert(project.to_string());
+            }
+            full
+        };
+        if full {
+            crate::log_line!(
+                "{project}: too many projects here; this machine takes no team and no flow of it from your Agora"
+            );
+        }
+    }
+
+    /// Whether `project` (folded) is one of this node's.
+    fn is_ours(&self, project: &str) -> bool {
+        self.ours
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(project)
     }
 
     #[cfg(test)]
@@ -617,7 +653,7 @@ impl HubTeams {
         // ADR-0189 (A): a statement the owner signed under a former id of the project (a repository that moved) is the project's; its
         // signature is checked over the bytes as signed, and it is kept under the project's id.
         let project = agora_core::fold_project_id(&s.project_id).into_owned();
-        if !self.ours.contains(&project) {
+        if !self.is_ours(&project) {
             return Err(invalid("project_id"));
         }
         // Its shape as the writers hold it, at the time it was signed: the signing window was the hub's to judge when the owner sent
@@ -1721,7 +1757,7 @@ impl super::MeshServer {
             && self
                 .hub_statements
                 .get()
-                .is_some_and(|teams| teams.ours.contains(project.as_ref()))
+                .is_some_and(|teams| teams.is_ours(&project))
             && !self.team_board_writable(&project)
     }
 
@@ -1863,10 +1899,7 @@ impl super::MeshServer {
         })?;
         let project = agora_core::fold_project_id(&change.project_id);
         // A project whose team this node's own board writes takes no statement from the hub.
-        if project.is_empty()
-            || !teams.ours.contains(project.as_ref())
-            || self.team_board_writable(&project)
-        {
+        if project.is_empty() || !teams.is_ours(&project) || self.team_board_writable(&project) {
             return Err(invalid("project_id"));
         }
         let before = teams.grant_in_force(&project).map(|(_, g)| g.version);
@@ -1971,7 +2004,7 @@ pub(crate) mod tests {
     }
 
     /// [`grant`] with `actions`.
-    fn grant_of(
+    pub(crate) fn grant_of(
         key: &EcdsaKeyPair,
         device: &str,
         project: &str,
@@ -2083,7 +2116,7 @@ pub(crate) mod tests {
     }
 
     /// [`flow_statement`] signed for `project`.
-    fn flow_statement_in(
+    pub(crate) fn flow_statement_in(
         project: &str,
         key: &EcdsaKeyPair,
         device: &str,
@@ -3132,6 +3165,24 @@ if_false = { to = "give", tail = true, max = 1 }
             );
         }
         assert_eq!(t.kept("p"), None);
+    }
+
+    /// t-19118: a project met by a start here counts from then on, in any spelling of its id; beyond the limit nothing more does, and
+    /// those this node was started with never leave their place to one met later.
+    #[test]
+    fn a_project_met_later_counts_up_to_the_limit() {
+        let d = dir("met-limit");
+        let t = teams_in(&d.0, "n", &["named"]);
+        t.met("");
+        assert!(!t.is_ours(""));
+        for i in 0..MAX_PROJECTS - 1 {
+            t.met(&format!("github.com/Owner/Repo-{i}#root"));
+        }
+        assert!(t.is_ours("github.com/owner/repo-0#root"));
+        t.met("one-too-many");
+        assert!(!t.is_ours("one-too-many"));
+        t.met("github.com/owner/repo-0#root");
+        assert!(t.is_ours("named") && t.is_ours("github.com/owner/repo-0#root"));
     }
 
     /// The uplink's path (agora-ac's F1): a mesh that keeps no statements answers the missing capability, and a project that is not one

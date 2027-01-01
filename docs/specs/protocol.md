@@ -4758,7 +4758,8 @@ make it the only thing that gives a leader anything.
   holds the refusals not cleared, by node id, so a window opened later shows them. Both are the owner's full window's only, like the
   grant: a member's, a viewer's or a scoped window gets neither, and neither is in an agent's `team_status` or `team_role` answer.
   The window offers the fix, `agora team reset-kept PROJECT_ID` on that machine while its local service is stopped. A board the hub
-  stored but has not loaded, and a team at version 0, are not stated. A node takes one only for a project of its own whose team its own
+  stored but has not loaded, and a team at version 0, are not stated. A node takes one only for a project of its own (one it was started
+  with, or one whose folder the owner confirmed on it by a start there, before this run or during it; t-19118) whose team its own
   board does not write (`protocol.invalid_message` `field` `project_id` otherwise; `full`, `local_board_node_id`, `team_version`,
   `removed`, `upserted` for a statement that is not full, names a writer, is at version 0, removes members, or names members that do
   not hold). It is the hub's word, so the node takes it only on the hub link: its local control socket answers

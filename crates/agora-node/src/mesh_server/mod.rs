@@ -2829,6 +2829,8 @@ mod host_prompt_tests;
 #[cfg(test)]
 mod hub_refusal_tests;
 #[cfg(test)]
+mod met_project_tests;
+#[cfg(test)]
 mod own_board_edit_tests;
 #[cfg(test)]
 mod run_end_inbox_tests;

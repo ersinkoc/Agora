@@ -116,6 +116,7 @@ machine-away views, the card design editor, task numbers (Board, details, Team c
 | A project's team (ADR-0155): roles, leader, give and review on one machine's board and on the hub's board of two machines, the window's Team tab and its changes reaching the machine; a machine board that holds the team alone is the project's one board (t-6238) | `e2e-team` | default | yes |
 | A flow on a machine's own board, set up and stopped from the window: it gives, checks and reviews with fake agents; a card's Stop for one task ends that task's run only (ADR-0169, t-6653) | `e2e-flow` | default | yes |
 | A shared project's flow, which the hub runs across two machines: set up and stopped from the window (ADR-0169 Amendment A) | `e2e-flow-shared` | default | yes |
+| A flow on a shared project both machines met only by a start from the window, also after the hub and a machine started again | `e2e-flow-met` | by hand | yes |
 | Two flows in force on one shared board, each taking its own label's cards; the overlap said before signing, one stopped alone (ADR-0169 Amendment D) | `e2e-flow-many` | default | yes |
 | A machine's clean-up offers a chosen folder's build output: in use while an agent works there, unticked once it stopped; ticked, only `target/` goes (ADR-0064 Amendment B) | `e2e-workspace-folders` | default | yes |
 | The owner moves and adds cards on a machine's own board from the window (ADR-0163) | `e2e-machine-board-edit` | default | yes |

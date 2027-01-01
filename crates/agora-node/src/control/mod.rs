@@ -600,6 +600,14 @@ impl ControlContext {
         self
     }
 
+    /// t-19118: the projects the owner confirmed a folder of here by a start ([`crate::directory::Bindings::projects`]).
+    pub(crate) fn confirmed_projects(&self) -> std::collections::BTreeSet<String> {
+        self.directories
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .projects()
+    }
+
     /// ADR-0172: the folders this node holds of `project`: a project it was started with, and folders the owner confirmed for it.
     pub(crate) fn project_folders(&self, project: &str) -> Vec<PathBuf> {
         let folded = agora_core::fold_project_id(project);

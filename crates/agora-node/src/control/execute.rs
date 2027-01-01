@@ -3516,6 +3516,11 @@ fn launch_checked(
     // Record only an explicitly confirmed identity. A failed process never owns or removes the existing directory.
     bindings.confirm(&info)?;
     drop(bindings);
+    // t-19118: from now on this machine takes the hub's team and flow of the project, by the id read from the folder above. Before the
+    // agent is made, as the hub states them again at its `AgentStarted`.
+    if let Some(teams) = ctx.mesh.as_ref().and_then(|m| m.hub_statements()) {
+        teams.met(&info.project_id);
+    }
     wait_for_host(ctx, &a.kind);
     let mut sup = ctx.sup();
     if let Some(plan) = restart {
