@@ -3578,14 +3578,20 @@ mod split_start_tests {
             ))
             .unwrap(),
         );
-        let ids = (0..n)
+        // Every agent first, then the held programs: each lingers 120 s from its spawn, and a loaded machine can spend that on the starts
+        // and their worktrees alone (t-18585 follow-up, WHITE).
+        let started: Vec<AgentId> = (0..n)
             .map(|k| {
-                let id = sup
-                    .start(
-                        &req(&repo, &root, "modes", &format!("m{k}")),
-                        Instant::now(),
-                    )
-                    .unwrap();
+                sup.start(
+                    &req(&repo, &root, "modes", &format!("m{k}")),
+                    Instant::now(),
+                )
+                .unwrap()
+            })
+            .collect();
+        let ids = started
+            .into_iter()
+            .map(|id| {
                 let pid = held_with(&mut sup, &id, b"");
                 (id, pid)
             })
@@ -3601,7 +3607,14 @@ mod split_start_tests {
 
     /// The modes a node that starts now would put back for this run: what is on disk, whatever this supervisor remembers.
     fn after_a_kill(data: &Path, id: &AgentId, pid: u32) -> Option<crate::terminal_modes::Kept> {
-        crate::terminal_modes::read(data, id.as_str(), &process_run_id(pid, true).unwrap())
+        // A program that has ended has no run: its fake agent lingers only 120 s from its spawn.
+        let run = process_run_id(pid, true).unwrap_or_else(|| {
+            panic!(
+                "{}: pid {pid} has no run to read (has its program ended?)",
+                id.as_str()
+            )
+        });
+        crate::terminal_modes::read(data, id.as_str(), &run)
     }
 
     /// ADR-0201: a program that turns the mouse and focus reports on is saved at the next tick, 100 ms later, not a second after the last
@@ -6006,7 +6019,15 @@ mail = "stop"
                 (start_as_the_node_does(&sup, &r), at.elapsed())
             })
         };
-        wait_for("the adapter never started", || pid_file.exists());
+        // The adapter writes its pid first thing; a start that ends before that (its worktree, its spawn) says why, not only that the
+        // pid did not come in time.
+        wait_for("the adapter never started", || {
+            pid_file.exists() || starting.is_finished()
+        });
+        if !pid_file.exists() {
+            let (started, took) = starting.join().unwrap();
+            panic!("the start ended before its adapter wrote its pid, after {took:?}: {started:?}");
+        }
         let pid: u32 = std::fs::read_to_string(&pid_file)
             .unwrap()
             .trim()
