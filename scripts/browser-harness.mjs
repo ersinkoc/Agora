@@ -49,6 +49,10 @@ Object.assign(process.env, {
   GIT_CONFIG_GLOBAL: gitNull, GIT_CONFIG_SYSTEM: gitNull, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_COUNT: '0',
   GIT_TEMPLATE_DIR: gitTemplate,
 });
+// A test's hub asks no real release host: ten minutes and more after its start it would hear of a newer version, and the notice about it
+// can lie over a button a script presses. Nothing answers at this address. A value set outside stays; so does a script's own
+// `--release-url`, which goes before the variable (e2e-node-update, e2e-update-everything).
+process.env.AGORA_RELEASE_URL ??= 'http://127.0.0.1:9';
 process.once('exit', () => {
   // Only the fresh directory made above, directly under the selected temp folder, is eligible for recursive cleanup.
   if (dirname(resolve(gitTemplate)) !== gitTemplateRoot) return;
