@@ -455,3 +455,33 @@ lasting guard: `scripts/reachable.json` stays green, and a row leaves it only wi
 
 **Consequences.** `visual-language.md`, `main-window.md`, `shell-chrome.md`, `settings.md`, `task-board.md` and `phone.md`
 change with the slices that build them. The kit comes first, then the bar, then a page at a time (the drawing's `plan.md`).
+
+## Amendment F (2026-12-31, t-18592): two more motions that tell something
+
+Status: Accepted (the maintainer, 2026-12-31, about 23:22, relayed by agent-304: "zıplama evet, kayma evet", to both motions). The wish
+it answers, relayed the same day: "ise ise yarar animasyonlari artir" (more of the animations that are of use). Drafted by agent-36.
+
+**Why.** Amendment B names nine motions. Three things a person waits for need none of a new kind and are shown with those nine: a request
+that arrives, an agent whose turn ends, a task that becomes done. Two more things happen in the window that no named motion can tell:
+
+- A task changes its column, often moved by an agent or a flow. Today it is gone from one place and stands in another, and the person
+  has to look for it.
+- An agent shown as a character finishes. Its ring says so; the character itself, which bobs while it works, only stops.
+
+**Decision.** Two motions join the nine. Each can be refused alone.
+
+1. **Glide.** A card that changes its column moves from its old place to its new one, once, 320 ms, ease out. The card stands in its new
+   place at once for the pointer, the keyboard and a screen reader; what moves is a picture of it that takes no press. It glides only
+   when both places are in sight and the card was not dropped there by the person's own hand; into a folded column it glides to the strip.
+2. **Glad.** A character whose agent ends its turn by itself rises by a sixth of its height and comes back, once, 420 ms, ease out.
+   A logo or an emoji stands still.
+
+Everything else of Amendment B stays: only `transform` and `opacity`, the spring only for a press and a selection, no new loop,
+still under reduced motion and with the Motion setting off, nothing in the terminal or a hot path. Neither plays at the first sight of a
+page, for what a link that came back brings, or when more than eight would play at once.
+
+**Alternative, not proposed.** The other cards of both columns glide to their new places too. It is livelier, but then things move under
+the pointer that nobody touched.
+
+**Consequences.** `visual-language.md` ("Motion") names eleven motions. The board's idle CPU and the time to draw a change are measured
+before and after.
