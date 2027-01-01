@@ -1898,11 +1898,12 @@
     },
     {
       "en": "cabc5db2b8a5ef12d4ccc7fb",
-      "body": "3cffd83798270cfa014e3e99",
+      "body": "19ade8777ba3bd94f1b79bfe",
       "tr": "5974e00af120929c498a6530",
-      "translated": "7bc9c5ad50ba4d3dff472668",
+      "translated": "5b590f0b1e20a7e3772ac444",
       "parts": [
         "0bb29e861b7776665b4c7984:f206d53ac4f7a1f5035db91c",
+        "fcbbf5ced267d665f5c0cd21:bc0fc31ccc91846adceb0d39",
         "eec723a39ff1592e432a60d5:5da3a6875e3f038084210e75",
         "6e190da21af856f115728c98:609ca842f4c4eacd61c45ae3",
         "394507b3ec092201922361b3:ed60ef1344476382d968d13d",
@@ -1941,9 +1942,9 @@
     },
     {
       "en": "3b94cd37f7ffc1ca5dbc78c7",
-      "body": "c80f3da57afa4f34054b4c12",
+      "body": "b1a2a8d0604efbcc8c63d9ab",
       "tr": "f2ea69e1a431bd0d59e5cc8b",
-      "translated": "71ca4c1aafd11407cc498378"
+      "translated": "bceb0b31e57e4e170dde18a7"
     },
     {
       "en": "de34970cc44d169c0da26909",
@@ -1961,6 +1962,17 @@
         "37d60ff05463aca77bbe2213:cec0d0ab973f38d7c287a067",
         "b2719180a65a67c6d0a10955:ce9c888ff6aa41d6e391c392",
         "0540208be508dbc1aa976483:9889feed58e905d0d1ad5677"
+      ]
+    },
+    {
+      "en": "73f2ef1795b1e0370bbc32ba",
+      "body": "db6e343854052e5d14aea6ff",
+      "tr": "280895264dbd52aba7a8342a",
+      "translated": "2ed7b3a9c99999180a51511b",
+      "parts": [
+        "2d324ff9e0ae11e7a3f75d6d:986080b223d96b37c70b90b6",
+        "dc64eb1af3ff84c3d6fd5b4e:c0e2d9339f39436b3d1e1d27",
+        "4ed538ffaa2f4b85314490f9:f688bb2874847afa97445398"
       ]
     },
     {
@@ -3209,20 +3221,22 @@
       ]
     },
     {
-      "en": "6c35abb3be85505d644432da",
-      "body": "826199413823e2dd1c80b487",
+      "en": "9e9c4e12b74bce474d7c8e72",
+      "body": "a2dabbee45197a7bf05f1ffd",
       "tr": "16bf9bcb732eec640ca23121",
       "translated": "21f38bb8a226d7beb385ba91"
     },
     {
+      "en": "6c35abb3be85505d644432da",
+      "body": "826199413823e2dd1c80b487",
+      "tr": "5d67095876d7f4a4d6eded92",
+      "translated": "8b8ec578e1a52e8789bcbd3d"
+    },
+    {
       "en": "a324160edfb6045791298322",
       "body": "1f8a851fc37e41e180102c2f",
-      "tr": "5d67095876d7f4a4d6eded92",
-      "translated": "8b8ec578e1a52e8789bcbd3d",
-      "parts": [
-        "dceb9bf0974521bcfa9b12ba:49eee9b9b28a4cc9ac792def",
-        "6850d4e1281b50270d316686:69d6ee769334408f08b2e54c"
-      ]
+      "tr": "22d808eba74712beda29c366",
+      "translated": "d87466d6b24fa9c046a3c9e2"
     },
     {
       "en": "f6af2b9c772640d599e439af",
