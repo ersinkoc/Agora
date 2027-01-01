@@ -15,10 +15,10 @@ try {
   const { page, origin, proj, env, errors, run } = stack;
   page.setDefaultTimeout(20_000);
   const git = (...args) => execFileSync('git', ['-C', proj, ...args], { env }).toString();
-  writeFileSync(join(proj, 'app.txt'), 'one\ntwo\nthree\n');
+  writeFileSync(join(proj, 'app.txt'), `one\ntwo\nthree\n${'more\n'.repeat(40)}`);
   git('add', '.');
   git('commit', '-q', '-m', 'files');
-  writeFileSync(join(proj, 'app.txt'), 'one\nTWO\nthree\n');
+  writeFileSync(join(proj, 'app.txt'), `one\nTWO\nthree\n${'more\n'.repeat(40)}`);
   writeFileSync(join(proj, 'notes.md'), 'new\n');
   run(['agent', 'start', 'shell', '--cwd', proj]);
 
@@ -59,6 +59,16 @@ try {
   check(fits && (await list.getByRole('option').count()) === 2 && !!close && close.x + close.width <= 360,
     'at 360 px the review screen fits: both files listed, Close in view, no sideways scroll');
   if (shotDir) await page.screenshot({ path: join(shotDir, 'e2e-phone-review-360.png') });
+  // t-18715: on a narrower phone than 390 px the file's name has a line of its own, so it is read whole beside no button.
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    const head = await page.getByRole('region', { name: 'app.txt' }).evaluate((region) => {
+      const bar = region.previousElementSibling, name = bar.querySelector('[title="app.txt"]'), at = (el) => el.getBoundingClientRect();
+      const buttons = [...bar.querySelectorAll('button')];
+      return { whole: name.scrollWidth <= name.clientWidth, room: name.clientWidth, buttons: buttons.length, under: buttons.every((b) => at(b).top >= at(name).bottom - 1), inside: buttons.every((b) => at(b).left >= 0 && at(b).right <= innerWidth) };
+    });
+    check(head.whole && head.room >= width * 0.7 && head.buttons === 3 && head.under && head.inside, `at ${width} px the file's name has its own line, its three buttons under it (${JSON.stringify(head)})`);
+  }
   await page.getByRole('button', { name: 'Close', exact: true }).click();
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
 } catch (e) {

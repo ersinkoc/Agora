@@ -254,7 +254,7 @@ export function ChangesView({ load, read, changed, mark, since }: {
   const filters: Filter[] = ['all', 'modified', 'added', 'deleted', 'renamed'];
 
   return (
-    <div className="@container/changes h-full min-h-0"><div className="flex h-full min-h-0 flex-col max-md:@max-[17rem]/changes:overflow-y-auto" onKeyDown={onKey}>
+    <div className="@container/changes h-full min-h-0"><div className="flex h-full min-h-0 flex-col max-md:@max-[20.5rem]/changes:overflow-y-auto" onKeyDown={onKey}>
       <div className="ide-bar flex-none flex-wrap gap-y-1.5 border-b py-1.5">
         <span className="me-1 text-xs text-muted">{t('changes-summary', { count: files.length })} {totals.counted > 0 && <><Counts {...totals} />{totals.incomplete && <> · {t('changes-known-counts')}</>}</>}</span>
         <div role="radiogroup" aria-label={t('changes-filter')} className="flex flex-wrap items-center gap-1">
@@ -277,8 +277,8 @@ export function ChangesView({ load, read, changed, mark, since }: {
         {t('changes-newer')}<button type="button" className="button" onClick={() => setRound((r) => r + 1)}>{t('changes-refresh')}</button></p>}
       {(diff.truncated || (diff.named && files.some((f) => f.unread))) && <p role="status" className="m-0 flex-none border-b border-edge bg-tint-accent px-3 py-1.5 text-xs text-ink">{diff.named ? namedText(files, diff.truncated) : truncatedText(files.length, changed)}</p>}
 
-      {/* With large text on a phone the list and the tools fill the window: the whole view scrolls then, and the file keeps its own room. */}
-      <div className="flex min-h-0 flex-1 flex-col md:flex-row max-md:@max-[17rem]/changes:flex-none">
+      {/* On a phone 320 px wide, and with large text, the list and the tools fill the window: the whole view scrolls then, and the file keeps its own room. */}
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row max-md:@max-[20.5rem]/changes:flex-none">
         <div role="listbox" tabIndex={0} aria-label={t('changes-list')} aria-activedescendant={activeOption}
           onKeyDown={onListKey} style={{ ['--list-w' as string]: `${listWidth}px` }}
           className="max-h-44 flex-none overflow-auto border-b border-line py-1 outline-none focus-visible:ring-1 focus-visible:ring-accent md:max-h-none md:w-[var(--list-w)] md:border-b-0">
@@ -317,13 +317,13 @@ export function ChangesView({ load, read, changed, mark, since }: {
         </div>
         <div className="hidden md:block"><Resizer side="start" value={listWidth} min={200} max={560} onChange={setListWidth} /></div>
 
-        <div className="@container/file flex min-h-0 min-w-0 flex-1 flex-col border-line md:border-s max-md:@max-[17rem]/changes:h-72 max-md:@max-[17rem]/changes:flex-none">
+        <div className="@container/file flex min-h-0 min-w-0 flex-1 flex-col border-line md:border-s max-md:@max-[20.5rem]/changes:h-72 max-md:@max-[20.5rem]/changes:flex-none">
           {!file ? <p className="muted p-4">{t('changes-pick')}</p> : (
             <>
-              <div className="ide-bar flex-none border-b py-1.5 @max-[16.3rem]/file:flex-wrap @max-[16.3rem]/file:gap-x-1 @max-[16.3rem]/file:gap-y-0">
+              <div className="ide-bar flex-none border-b py-1.5 max-md:@max-[23rem]/file:flex-wrap max-md:@max-[23rem]/file:gap-y-0 @max-[16.3rem]/file:flex-wrap @max-[16.3rem]/file:gap-x-1 @max-[16.3rem]/file:gap-y-0">
                 <StatusBadge status={file.status} />
-                {/* With large text the name has the first line, and the counts and buttons the next. */}
-                <span className="min-w-0 flex-1 truncate @max-[16.3rem]/file:basis-[calc(100%-3rem)] font-mono text-[0.8125rem]" dir="ltr" title={visibleText(file.path)}>
+                {/* On a phone narrower than 390 px, and with large text, the name has the first line, and the counts and buttons the next. */}
+                <span className="min-w-0 flex-1 truncate max-md:@max-[23rem]/file:basis-[calc(100%-3rem)] @max-[16.3rem]/file:basis-[calc(100%-3rem)] font-mono text-[0.8125rem]" dir="ltr" title={visibleText(file.path)}>
                   {file.path.includes('/') && <span className="text-muted">{visibleText(file.path.slice(0, file.path.lastIndexOf('/') + 1))}</span>}
                   <span className="font-semibold text-ink">{visibleText(baseName(file.path))}</span>
                   {file.oldPath && <span className="ms-2 text-xs text-muted">{t('changes-renamed-from', { name: visibleText(file.oldPath) })}</span>}

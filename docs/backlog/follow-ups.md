@@ -12,10 +12,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `Ledger::reclaim` in `take_up_of`. Test with a fake holder whether a confirmed exit there should leave it interrupted for
   automatic resume, as for terminals, without treating an unanswered request as an exit or starting it twice.
 
-- **The file's name in the changes window is cut to a few letters on a phone 320 px wide, at the usual text size** (t-18559, 2027-01-01).
-  Beside its counts, Whole file and the two arrows the name has 31 px ("src…"); at 390 px it has 101 px. The list above shows the same name
-  whole. With large text the name has its own line since t-18559 (`ChangesView.tsx`, `@max-[16.3rem]/file`); the usual size was left as it was.
-
 - **A bounded Windows helper can stay suspended if its launcher ends at creation** (t-18507, agent-12, by reading, 2026-12-31).
   `windows::spawn_bounded_child` creates the process suspended and only then puts it into its kill-on-close job. The timed change counter
   no longer has this gap (`wingit::start_in_job`, t-17218); five `git status` left suspended on WHITE began before that mend. A general one
