@@ -24,6 +24,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { PhoneRequest, useAskGuard } from '/src/phone/PhoneRequests.tsx';
 import { ReviewDialog } from '/src/components/ReviewRequest.tsx';
+import { NeedsRequest } from '/src/shell/NeedsRequest.tsx';
 import { demoApprovals, demoSkipApproval, demoStartApproval, demoStartSettingsApproval } from '/src/fixtures.ts';
 import { markSkipCapable } from '/src/net/skipApproval.ts';
 import { setLanguage, languageReady } from '/src/i18n.ts';
@@ -46,7 +47,7 @@ function List({ kind }) {
   return h('div', { className: 'phone-asks', style: { maxHeight: 'none' } }, asks.map(ask => h(PhoneRequest, { key: ask.approval.id, ask, guard, onResolve: no })));
 }
 let root;
-window.__draw = (place, kind) => { root?.unmount(); root = createRoot(document.getElementById('root')); flushSync(() => root.render(place === 'list' ? h(List, { kind }) : place === 'floating' ? h(AttentionLayer, { items: [{ kind: 'approval', key: floating[kind].id, approval: floating[kind] }], onResolve: no, onReview() {} })
+window.__draw = (place, kind) => { root?.unmount(); root = createRoot(document.getElementById('root')); flushSync(() => root.render(place === 'list' ? h(List, { kind }) : place === 'page' ? h('main', { style: { height: '100vh', overflowY: 'auto' } }, h('div', { style: { height: 1200 } }), h(NeedsRequest, { approval: kind === 'long' ? long : first[kind], stale: false, onResolve: no }), h('div', { style: { height: 1200 } })) : place === 'floating' ? h(AttentionLayer, { items: [{ kind: 'approval', key: floating[kind].id, approval: floating[kind] }], onResolve: no, onReview() {} })
   : place === 'join' ? h(PairRequest, { request: { id: 'p1', kind: 'machine', name: 'test-workstation-of-the-office', os: 'linux', address: '192.0.2.24', number: '482193', expiresMs: Date.now() + 600000 }, onLater() {}, onAnswer: no }) : h(ReviewDialog, { approval: kind === 'settings' ? settings : kind === 'long' ? long : first[kind], stale: false, onResolve: no, onClose() {} }))); };
 window.__ready = true;
 `;
@@ -87,7 +88,7 @@ const readable = async (place) => {
   const scroller = [card.querySelector('#attention-what'), body, card.querySelector('.approval-req')].find(el => el && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1);
   // What of the text itself is below the edge: a card that scrolls as one has its answers below the text too.
   const scrolls = scroller ? scroller.scrollHeight - scroller.clientHeight : 0, last = (scroller?.id === 'attention-what' ? scroller : body).querySelector('.more-below__end');
-  const more = scroller && last ? Math.max(0, Math.round(last.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom)) : 0, signBefore = sign(), high0 = card.getBoundingClientRect().height; let signAfter = false, still = true;
+  const more = scroller && last ? Math.max(0, Math.round(last.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom)) : 0, fits = (() => { const t = last?.parentElement ?? body, a = t.getBoundingClientRect(), b = (scroller ?? t).getBoundingClientRect(); return Math.min(a.bottom, b.bottom, innerHeight) - Math.max(a.top, b.top, 0) >= 3.5 * parseFloat(getComputedStyle(t).fontSize) - 1; })(), signBefore = sign(), high0 = card.getBoundingClientRect().height; let signAfter = false, still = true;
   if (scroller) { const before = tops(), by = scroller.contains(allow) ? scrolls : 0; scroller.scrollTop = scroller.scrollHeight; await new Promise(done => setTimeout(done, 200)); signAfter = sign();
     still = card.getBoundingClientRect().height === high0 && tops().every((y, i) => Math.abs(before[i] - by - y) <= 1); scroller.scrollTop = 0; await new Promise(done => setTimeout(done, 100)); signAfter ||= sign(); }
   for (const el of parts) {
@@ -98,7 +99,24 @@ const readable = async (place) => {
     if (!rects(el).length || (el.tagName === 'PRE' ? [el.getBoundingClientRect()].some(r => !inside(r, el, false)) || el.scrollWidth > el.clientWidth + 1 : rects(el).some(r => !inside(r, el, false)))) cut.push(`${name} is cut`);
     else if (el.tagName === 'DD' && el.getBoundingClientRect().width < 6 * em && rects(el).length > 4) cut.push(`${name} has ${Math.round(el.getBoundingClientRect().width)} px, ${rects(el).length} lines`);
   }
-  return { more, signBefore, signAfter, still, cut, below, answers, parts: parts.length, room: Math.round(body.clientHeight), high: Math.round(body.scrollHeight) };
+  return { more, fits, signBefore, signAfter, still, cut, below, answers, parts: parts.length, room: Math.round(body.clientHeight), high: Math.round(body.scrollHeight) };
+};
+// Runs in the page: whether the sign lies over the title or leaves no line of the text above it.
+const covers = () => {
+  const sign = document.querySelector('[data-more-below] > span'), title = document.querySelector('.kit-callout__title'), body = document.querySelector('.kit-callout__body');
+  if (!sign) return { said: false, bad: false };
+  const s = sign.getBoundingClientRect(), edge = Math.min(innerHeight, ...[...document.querySelectorAll('main, [data-review-dialog], [role=alertdialog], .approval-req')].filter(e => getComputedStyle(e).overflowY !== 'visible').map(e => e.getBoundingClientRect().bottom));
+  const top = Math.max(title.getBoundingClientRect().bottom, body.getBoundingClientRect().top);
+  return { said: true, bad: s.top < edge - 1 && s.bottom > 0 && s.top < top + parseFloat(getComputedStyle(body).fontSize) - 1, by: Math.round(top - s.top) };
+};
+// After 80 ms (150 where the card is drawn anew, as its sign comes only then) the sign should stand right; WebKit needed up to 90 ms, so a wrong one is asked again until it is right or a second has gone.
+const settled = async (page, wrong, first = 80) => {
+  const from = Date.now(); await page.waitForTimeout(first);
+  for (;;) {
+    const r = await page.evaluate(covers), ms = Date.now() - from; if (!wrong(r)) return { ...r, wrong: '' };
+    if (ms >= 1000) return { ...r, wrong: `${r.by} px over, still after ${ms} ms` };
+    await page.waitForTimeout(50);
+  }
 };
 let browser, failed = 0, checks = 0;
 const check = (ok, words) => { checks++; if (!ok) failed++; console.log(ok ? 'ok  ' : 'FAIL', words); };
@@ -120,9 +138,26 @@ try {
       if (place === 'floating') await page.locator('[role=alertdialog]').waitFor({ timeout: 5000 }); await page.waitForTimeout(700);
       const r = await page.evaluate(readable, place), words = `${lang}, ${width} x ${high} px, text ${scale}, ${place}, ${kind}`;
       check(r.parts > 1 && !r.cut.length, `${words}: every word can be read (${r.cut.length ? r.cut.slice(0, 4).join('; ') : `${r.parts} texts`})`);
-      if (place !== 'list' && place !== 'join') check(r.more > 0 ? r.signBefore && !r.signAfter && r.still : !r.signBefore, `${words}: ${r.more > 0 ? `${r.more} px of text below are said, until its end was in sight, and nothing moves (${r.signBefore}, ${r.signAfter}, ${r.still})` : `nothing below, nothing said (${r.signBefore})`}`);
+      if (place !== 'list' && place !== 'join') check(r.more > 0 && r.fits ? r.signBefore && !r.signAfter && r.still : !r.signBefore, `${words}: ${r.more > 0 && !r.fits ? `no room for a line above the sign, nothing said (${r.signBefore})` : r.more > 0 ? `${r.more} px of text below are said, until its end was in sight, and nothing moves (${r.signBefore}, ${r.signAfter}, ${r.still})` : `nothing below, nothing said (${r.signBefore})`}`);
       if (place === 'dialog' && width - 32 <= 17 * 16 * scale) check(!r.below || !r.answers, `${words}: no answer stands there before the text has been scrolled through (${r.below} texts out of sight)`);
       console.log(`     ${words}: ${r.below} texts out of sight, answers ${r.answers ? 'in sight' : 'below'}, body ${r.room} of ${r.high} px`);
+    }
+    // The lower edge at 0 to 90 px under the title: on a page that scrolls (Needs you) no sign is due at all, in a window never over the title.
+    for (const [place, kind] of [['page', 'skip'], ['page', 'long'], ['dialog', 'skip'], ['dialog', 'long']]) {
+      await page.setViewportSize({ width, height: 900 }); await page.evaluate(([p, k]) => window.__draw(p, k), [place, kind]); await page.waitForTimeout(150);
+      const bad = []; let said = 0;
+      for (const under of [0, 6, 12, 18, 24, 30, 45, 60, 90]) {
+        if (place === 'page') await page.evaluate(px => { const box = document.querySelector('main'); box.scrollTop += document.querySelector('.kit-callout__title').getBoundingClientRect().bottom + px - box.getBoundingClientRect().bottom; }, under);
+        // (A window keeps its margins and, where its text scrolls alone, its answers: it is made lower until so much of the text is left.)
+        else { let high = 900; for (let i = 0; i < 12; i++) { const off = await page.evaluate(px => { const body = document.querySelector('.kit-callout__body'), card = document.querySelector('.approval-req'); return Math.min(body.getBoundingClientRect().bottom, card.getBoundingClientRect().bottom) - document.querySelector('.kit-callout__title').getBoundingClientRect().bottom - px; }, under); if (Math.abs(off) <= 1 || high - off < 120) break; high = Math.round(high - off); await page.setViewportSize({ width, height: high }); } }
+        const r = await settled(page, r => r.bad || (place === 'page' && r.said)); said += r.said; if (r.wrong) bad.push(`${under} px: ${r.wrong}`);
+        // And a window that is as low from its first drawing.
+        if (place === 'dialog' && [6, 24, 45].includes(under)) {
+          await page.evaluate(([p, k]) => window.__draw(p, k), [place, kind]);
+          const first = await settled(page, r => r.bad, 150); if (first.wrong) bad.push(`${under} px, low from the start: ${first.wrong}`);
+        }
+      }
+      check(!bad.length, `${lang}, ${width} px, text ${scale}, ${place}, ${kind}: the sign never lies over the title or the only line (${bad.join('; ') || `said at ${said} of 9`})`);
     }
     await page.setViewportSize({ width, height: 900 });
     check(!errors.length, `${lang}, ${width} px, text ${scale}: no page error${errors.length ? ` (${errors[0].slice(0, 200)})` : ''}`);
