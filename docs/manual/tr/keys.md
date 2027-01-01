@@ -96,7 +96,7 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | `layout.preset-1x1`, `layout.preset-2x1`, `layout.preset-1x2`, `layout.preset-2x2`, `layout.preset-3x2`, `layout.preset-focus` | yok |
 | `layout.close-pane` (odaktaki bölmeyi veya sekmeyi kapatır, ajan çalışmaya devam eder) | Ctrl+W; ⌘W (macOS masaüstü uygulamasında) |
 | `layout.reopen` (son kapatılan sekmeyi yeniden açar) | Ctrl+Shift+T; ⇧⌘T (macOS masaüstü uygulamasında) |
-| `notice.focus` (bildirim varken odağı bildirime taşır, Agora güncellendiğinde Yeniden yükle düğmesine geçer) | yok |
+| `notice.focus` (bildirim varken odağı bildirime taşır: Agora güncellendiğinde Yeniden yükle düğmesine, yeni bir sürüm çıktığında Aç düğmesine geçer) | yok |
 | `typing.focus-bar` (terminalden yazma izni çubuğuna geçer, Tab çubukta kalır, Esc geri döner) | Ctrl+Shift+X, ⇧⌘X |
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` (yalnızca görünümleri kapatır) | yok |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset`, `agent.copy-name` | yok |

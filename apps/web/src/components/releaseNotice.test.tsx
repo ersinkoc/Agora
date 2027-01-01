@@ -6,9 +6,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { setHubRelease, type HubReleaseAccess, type HubReleaseView } from '../net/hubRelease';
+import { appUpdated } from '../net/preloadError';
 import type { MachineModel } from '../net/view';
+import { canRun, runCommand } from '../keys/registry';
 import { AboutSettings } from '../settings/AboutSettings';
 import { MachinesReleaseLine, ReleaseToast } from './ReleaseNotice';
+import { UpdatedNotice } from './UpdatedNotice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,7 +27,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
-  act(() => setHubRelease(undefined));
+  act(() => { setHubRelease(undefined); appUpdated.reset(); });
 });
 
 const machine = (over: Partial<MachineModel>): MachineModel => ({ id: 'm', name: 'm', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0, ...over });
@@ -113,6 +116,44 @@ describe('the release in Machines and the toast', () => {
     expect(host.querySelector('[data-release-toast]')).toBeNull();
     act(() => setHubRelease(hub(), view({ available: '0.3.68' })));
     expect(host.querySelector('[data-release-toast]')?.getAttribute('data-release-toast')).toBe('0.3.68');
+  });
+
+  // t-18591: it stays until it is answered, so it must not lie over the page's own buttons (the board's Add task).
+  it('stands in the status line of the window, with Open and Later, and in the corner only where there is none', () => {
+    act(() => setHubRelease(hub(), view({ available: '0.3.67' })));
+    const page = (shell: boolean) => <><ReleaseToast />{shell && <div className="shell"><footer data-region="status-line" /></div>}</>;
+    act(() => root.render(page(true)));
+    const notice = () => host.querySelector('[data-release-toast]');
+    expect(notice()?.parentElement?.getAttribute('data-region')).toBe('status-line');
+    expect(host.querySelectorAll('[data-release-toast]')).toHaveLength(1);
+    expect(notice()?.textContent).toContain('0.3.67');
+    expect(notice()?.querySelector('a')?.getAttribute('href')).toBe('#/device/about');
+    act(() => root.render(page(false)));
+    expect(notice()?.classList.contains('updated-notice')).toBe(true);
+    act(() => root.render(page(true)));
+    act(() => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Later')?.click(); });
+    expect(notice()).toBeNull();
+  });
+
+  // agent-205: a terminal keeps Tab for its program, so without the command the keyboard has no way here (t-6414); Safari tabs only to what
+  // carries a tabindex (t-10851).
+  it('is reached by "Go to the notice", after "Agora was updated" while that one is there', () => {
+    const go = () => { act(() => { runCommand('notice.focus'); }); return document.activeElement?.textContent; };
+    act(() => setHubRelease(hub(), view({ available: '0.3.67' })));
+    act(() => root.render(<><UpdatedNotice /><ReleaseToast /></>));
+    expect(go()).toBe('Open');
+    expect([...host.querySelectorAll('[data-release-toast] :is(a, button)')].map((x) => x.getAttribute('tabindex'))).toEqual(['0', '0']);
+    act(() => appUpdated.mark());
+    expect(go()).toBe('Reload');
+    act(() => host.querySelector<HTMLButtonElement>('[data-updated-notice] button[aria-label="Close"]')!.click());
+    expect(go()).toBe('Open');
+    act(() => { [...host.querySelectorAll('button')].find((b) => b.textContent === 'Later')?.click(); });
+    expect(canRun('notice.focus')).toBe(false);
+  });
+  it('gives the inline one of a page no command', () => {
+    act(() => setHubRelease(hub(), view({ available: '0.3.67' })));
+    act(() => root.render(<ReleaseToast inline />));
+    expect(canRun('notice.focus')).toBe(false);
   });
 
   it('shows no toast for a release that is only ready', () => {

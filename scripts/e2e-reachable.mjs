@@ -106,6 +106,34 @@ try {
     } else if (s.demoActivity) {
       await page.goto(`${origin}/?demo-activity#/demo`);
       await page.locator('[data-phone-tab=agents]').waitFor();
+    } else if (s.demoRelease) {
+      // The signed-out sample window, whose hub knows of a newer version.
+      await page.goto(`${origin}/?demo-machines&demo-release=available#/demo`);
+      await page.locator('nav.shell-bar').waitFor();
+      // Its two controls are in sight as they are drawn, nothing scrolled: in a narrow window, with large text, and over the Office filling the window.
+      const failures = [];
+      for (const [width, lang, percent] of [[1440, 'en', 100], [1024, 'tr', 100], [768, 'tr', 150], [700, 'tr', 150]]) {
+        const context = await page.context().browser().newContext({ ignoreHTTPSErrors: true, viewport: { width, height: 800 } });
+        try {
+          await context.addInitScript((l) => localStorage.setItem('ui.language', l), lang);
+          const probe = await context.newPage();
+          collectPageErrors(probe, errors);
+          await probe.goto(`${origin}/?demo-machines&demo-release=available#/demo`);
+          await probe.locator('[data-region=status-line] [data-release-toast]').waitFor({ timeout: 15000 });
+          await probe.evaluate(async (size) => { document.documentElement.style.fontSize = `${size}%`; await document.fonts.ready; }, percent);
+          for (const full of [false, true]) {
+            if (full) await probe.evaluate(() => { const office = document.createElement('div'); office.className = 'map-window'; document.querySelector('.shell main').append(office); });
+            const seen = await probe.locator('[data-release-toast] :is(a, button)').evaluateAll((controls) => controls.map((el) => {
+              const r = el.getBoundingClientRect(), hit = (x, y) => el.contains(document.elementFromPoint(x, y));
+              const inside = r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1;
+              return { words: el.textContent, size: [Math.round(r.width), Math.round(r.height)], ok: inside && r.width >= 24 && r.height >= 23.5 && el.scrollWidth <= el.clientWidth + 1
+                && hit(r.x + 2, r.y + r.height / 2) && hit(r.right - 2, r.y + r.height / 2) && hit(r.x + r.width / 2, r.y + r.height / 2) };
+            }));
+            if (seen.length !== 2 || seen.some((x) => !x.ok)) failures.push(`${width} ${lang} ${percent} %${full ? ', Office filling the window' : ''}: ${JSON.stringify(seen)}`);
+          }
+        } finally { await context.close(); }
+      }
+      if (failures.length) throw new Error(failures.join('; '));
     } else if (s.demoPage) {
       if (!['window', 'gallery'].includes(s.demoPage)) throw new Error('unknown machine demo page');
       const hash = s.demoPage === 'gallery' ? '#/gallery' : '#/demo';

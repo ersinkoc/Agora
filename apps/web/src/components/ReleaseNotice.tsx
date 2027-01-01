@@ -2,13 +2,16 @@
 // Settings › About and updates has the rows and "Check now"; Machines says it in its notice area; the toast says it once per version on
 // this device. A release kept on it waits for `agora update` on the machine that runs it, since no machine is offered a release newer
 // than your Agora (decision 9), unless your Agora can restart into it (C3c): then Machines offers "Update everything" instead.
-import { useState, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { checkNow, keepRelease, laterVersion, remindLater, useHubRelease, type HubReleaseView } from '../net/hubRelease';
+import { useCommands } from '../keys/registry';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
 import { isolated } from './pairChoice';
+import { usePhoneNoticeDocked } from './phoneNoticeContext';
 
 const UPDATE_COMMAND = 'agora update';
 
@@ -83,19 +86,40 @@ export function MachinesReleaseLine({ machines, onEverything, everythingButton }
 
 /** The toast: once per available version on this device, never over Machines or Settings › About and updates, which show the line
  *  themselves (the app leaves it out there). "Open" goes to Settings › About and updates; "Later" keeps it closed for that version on
- *  this device. */
+ *  this device. It stays until one of them is pressed, so it stands in the window's status line, where it covers nothing (t-18591); the
+ *  phone keeps a row of its own for it, and only a window without a status line has it in the corner. */
 export function ReleaseToast({ inline }: { inline?: boolean }) {
   const view = useHubRelease();
+  const phoneDocked = usePhoneNoticeDocked();
   const [closed, setClosed] = useState<string>();
+  const box = useRef<HTMLDivElement>(null);
+  // The status line comes and goes with the shell: looked for after each drawing, as the Updated notice does.
+  const [line, setLine] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const next = inline || phoneDocked ? null : document.querySelector<HTMLElement>('.shell > [data-region="status-line"]');
+    if (next !== line) setLine(next);
+  });
   const version = view?.available;
-  if (!version || closed === version || (!inline && laterVersion() === version)) return null;
+  const shown = !!version && closed !== version && (inline || laterVersion() !== version);
+  // "Go to the notice" has one place: "Agora was updated" while that one is there (it comes first), else Open here. A terminal keeps Tab,
+  // so without it the keyboard has no way to this notice (t-6414).
+  useCommands({ 'notice.focus': shown && !inline && { run: () => (document.querySelector<HTMLElement>('[data-updated-notice] [data-updated-reload]') ?? box.current?.querySelector('a'))?.focus() } });
+  if (!shown) return null;
   const later = () => { remindLater(version); setClosed(version); };
+  const words = t('release-available', { version });
+  if (line) return createPortal(
+    <div ref={box} role="status" aria-live="polite" data-release-toast={version} className="shell-update">
+      <Icon name="download" className="size-4 shrink-0 text-accent" />
+      <span className="truncate" title={words}>{words}</span>
+      <a href="#/device/about" tabIndex={0} onClick={later}>{t('release-toast-open')}</a>
+      <button type="button" tabIndex={0} onClick={later}>{t('release-toast-later')}</button>
+    </div>, line);
   return (
-    <div role="status" aria-live="polite" data-release-toast={version} className={`updated-notice${inline ? ' updated-notice--inline' : ''}`}>
+    <div ref={box} role="status" aria-live="polite" data-release-toast={version} className={`updated-notice${inline ? ' updated-notice--inline' : ''}`}>
       <Icon name="download" className="updated-notice__icon" />
-      <span className="updated-notice__text">{t('release-available', { version })}</span>
-      <a className="kit-btn kit-btn--primary kit-btn--sm" href="#/device/about" onClick={later}>{t('release-toast-open')}</a>
-      <Button variant="ghost" size="sm" onClick={later}>{t('release-toast-later')}</Button>
+      <span className="updated-notice__text">{words}</span>
+      <a className="kit-btn kit-btn--primary kit-btn--sm" href="#/device/about" tabIndex={0} onClick={later}>{t('release-toast-open')}</a>
+      <Button variant="ghost" size="sm" tabIndex={0} onClick={later}>{t('release-toast-later')}</Button>
     </div>
   );
 }

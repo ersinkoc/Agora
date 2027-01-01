@@ -5,6 +5,8 @@
 // back to the terminal, and Start an agent chosen there leaves it in its own dialog; Ctrl+Shift+K, the command's name and Enter put
 // the keyboard on Reload; Tab reaches Close and Shift+Tab Reload again; Enter on Reload reloads. At 1440 × 900 and in the phone frame
 // (390 × 844), in English and Turkish.
+// t-18591: the same command for "Agora X is available", in the sample window: alone it goes to Open, Tab on to Later; with both notices
+// there it goes to Reload, and to Open once "Agora was updated" is closed; Enter on Later and on Open does the work of each.
 //
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-update-notice-keys.mjs
@@ -24,17 +26,74 @@ const tab = 'Tab';
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 const WORDS = {
-  en: { command: 'Go to the notice', reload: 'Reload', close: 'Close', start: 'Start an agent' },
-  tr: { command: 'Bildirime geç', reload: 'Yeniden yükle', close: 'Kapat', start: 'Ajan başlat' },
+  en: { command: 'Go to the notice', reload: 'Reload', close: 'Close', start: 'Start an agent', open: 'Open', later: 'Later', office: 'Office' },
+  tr: { command: 'Bildirime geç', reload: 'Yeniden yükle', close: 'Kapat', start: 'Ajan başlat', open: 'Aç', later: 'Sonra', office: 'Ofis' },
 };
 /** What has the keyboard: the terminal, the notice's Reload or Close, or something else (named). */
 const focused = (page) => page.evaluate(() => {
   const el = document.activeElement;
   if (!el || el === document.body) return 'nothing';
   if (el.closest('.xterm')) return 'terminal';
+  if (el.closest('[data-release-toast]')) return `release: ${el.textContent}`;
   if (el.closest('[data-updated-notice]')) return el.hasAttribute('data-updated-reload') ? 'reload' : `notice: ${el.getAttribute('aria-label') ?? el.textContent}`;
   return `${el.tagName.toLowerCase()} ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}`;
 });
+
+/** "Agora X is available" by keyboard, in the sample window of the same build. */
+async function releaseKeys(browser, origin, lang, words) {
+  const tag = `release ${lang}`;
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+  try {
+    await context.addInitScript((l) => localStorage.setItem('ui.language', l), lang);
+    const page = await context.newPage();
+    const release = page.locator('[data-release-toast]'), updated = page.locator('[data-updated-notice]');
+    const fresh = async () => {
+      await page.goto('about:blank');
+      await page.goto(`${origin}/?demo-machines&demo-release=available#/demo`);
+      await release.waitFor({ timeout: 30000 });
+    };
+    const go = async () => {
+      await page.keyboard.press('Control+Shift+K');
+      await page.locator('.palette input').waitFor({ timeout: 5000 });
+      await page.keyboard.type(words.command);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => !document.querySelector('.palette') && document.activeElement?.closest('[data-release-toast], [data-updated-notice]'), null, { timeout: 5000 }).catch(() => {});
+      return focused(page);
+    };
+    await fresh();
+    let at = await go();
+    check(at === `release: ${words.open}`, `${tag}: alone, "${words.command}" puts the keyboard on ${words.open} (${at})`);
+    await page.keyboard.press(tab);
+    at = await focused(page);
+    check(at === `release: ${words.later}`, `${tag}: Tab goes on to ${words.later} (${at})`);
+
+    // A part of the window that is gone from the hub: "Agora was updated" is there too.
+    await page.route('**/assets/*.js', (route) => route.abort());
+    await page.locator('nav.shell-bar').getByRole('button', { name: words.office }).click();
+    await updated.waitFor({ timeout: 15000 });
+    check(!(await release.isVisible()), `${tag}: with both, "Agora was updated" comes first`);
+    at = await go();
+    check(at === 'reload', `${tag}: with both, the command goes to ${words.reload} (${at})`);
+    await page.keyboard.press(tab);
+    await page.keyboard.press('Enter');
+    await updated.waitFor({ state: 'detached', timeout: 5000 });
+    at = await go();
+    check(await release.isVisible() && at === `release: ${words.open}`, `${tag}: once that one is closed, the command goes to ${words.open} (${at})`);
+    await page.keyboard.press(tab);
+    await page.keyboard.press('Enter');
+    await release.waitFor({ state: 'detached', timeout: 5000 });
+    check(true, `${tag}: Enter on ${words.later} closes it`);
+    await page.unroute('**/assets/*.js');
+    await page.evaluate(() => localStorage.clear());
+    await fresh();
+    await go();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /settings\/about|device\/about/.test(location.hash), null, { timeout: 5000 }).catch(() => {});
+    check(/about$/.test(new URL(page.url()).hash) && await release.count() === 0, `${tag}: Enter on ${words.open} opens Settings, About (${new URL(page.url()).hash})`);
+  } finally {
+    await context.close();
+  }
+}
 
 for (const [frame, viewport] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
   for (const lang of ['en', 'tr']) {
@@ -111,6 +170,7 @@ for (const [frame, viewport] of [['desktop', { width: 1440, height: 900 }], ['ph
       await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 }), page.keyboard.press('Enter')]);
       await page.waitForSelector(`script[type="module"][src="${newer}"]`, { state: 'attached', timeout: 30000 });
       check(true, `${tag}: Enter on ${words.reload} reloads into the new build`);
+      if (frame === 'desktop') await releaseKeys(stack.page.context().browser(), origin, lang, words);
       check(errors.length === 0, `${tag}: no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
     } finally {
       await stack.close();

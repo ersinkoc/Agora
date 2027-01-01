@@ -1,0 +1,3 @@
+- On a computer, the notice that a newer version is available now stands in the line at the bottom of the window, with Open and Later. Before, it lay over the upper corner of the page, where the task list has Add task, until one of the two was pressed.
+- "Agora was updated" in that line keeps it one row high in a narrow window or with larger text; before, long words could make it grow and move the page. When both are there, it comes first.
+- "Go to the notice" in the command palette now also reaches the notice of a newer version, so it can be opened or put off with the keyboard alone, from a terminal as well.

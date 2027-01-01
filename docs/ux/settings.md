@@ -140,7 +140,10 @@ the same entries when you search from elsewhere in the window. Search for **acco
     then the other machines one at a time), Cancel focused, each step's state as it goes, and the first failure says why and stops. Screens:
     `screens/everything-{line,ready,available,running}-{dark,light}.png` (`?demo-update&demo-everything`).
   - The same line in Machines' notice area, and a toast once per available version on this device, never over Machines or this
-    section, which show the line themselves (**Open** goes here; **Later** keeps it closed for that version on this device). `?demo-release=available|ready|keeping|off|none` shows each for screenshots.
+    section, which show the line themselves (**Open** goes here; **Later** keeps it closed for that version on this device). It stays until one of
+    the two is pressed, so on a computer it stands in the status line, where it covers no button; a phone keeps a row for it.
+    With little room the words of the line give way, never Open and Later; over the Office filling the window it stands in the upper corner, and
+    "Agora was updated" comes before it. **Go to the notice** in the command palette moves the keyboard to its Open. `?demo-release=available|ready|keeping|off|none` shows each for screenshots.
 - **Advanced:** diagnostics (`agora doctor` download), backups, telemetry opt-in. In the web window today it also has the **Settings
   file** (t-5516 step 8): **Export settings** saves this browser's choices in Settings to `agora-settings.json`
   (`{"kind": "agora-settings", "version": 1, "settings": {<row id>: <value>}}`, every row of the register this browser keeps;

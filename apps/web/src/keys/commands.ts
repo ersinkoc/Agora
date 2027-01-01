@@ -106,7 +106,7 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'layout.reopen', label: 'layout-reopen', group: 'actions', icon: 'history', context: 'window', keys: ['ctrl+shift+t'] },
   // t-4565: from a terminal to its typing OK bar (the machine asks for the owner's OK). A key no terminal program can receive
   // (strokes.ts reachesPastTerminal); it moves the keyboard to the bar, never answers it (Allow stays a press of its own).
-  // t-6414: the window's notice ("Agora was updated") sits after the panes, where Tab cannot reach it past a terminal that keeps Tab.
+  // t-6414: the window's notice ("Agora was updated", or that a newer version is available) sits after the panes, where Tab cannot reach it past a terminal that keeps Tab.
   { id: 'notice.focus', label: 'keys-cmd-notice', group: 'go', icon: 'download', context: 'anywhere', keys: [], movesFocus: true },
   { id: 'typing.focus-bar', label: 'keys-cmd-typing-bar', group: 'go', icon: 'keyboard', context: 'pane', keys: ['ctrl+shift+x', 'shift+meta+x'], movesFocus: true },
   { id: 'layout.move-out', label: 'layout-move-out', group: 'actions', icon: 'move', context: 'pane', keys: [] },
