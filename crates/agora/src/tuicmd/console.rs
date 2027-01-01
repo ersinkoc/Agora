@@ -19,8 +19,6 @@ pub(super) struct Console {
     pub(super) selected: String,
     pub(super) notice: String,
     pub(super) armed: Option<Armed>,
-    /// ADR-0057: start requests read whole (in the inspector or the reader), which y may then allow.
-    pub(super) read_whole: std::collections::HashSet<String>,
     /// The hub said something changed while a full-screen view held the screen: the console asks for a fresh snapshot after it.
     pub(super) stale: bool,
     /// Agents whose terminal is never sized to the pane: the one this client itself runs in (see the console's size loop).
@@ -390,7 +388,6 @@ impl Console {
             selected: String::new(),
             notice: String::new(),
             armed: None,
-            read_whole: std::collections::HashSet::new(),
             shown_request: None,
             drawn_requests: Drawn::default(),
             stale: false,

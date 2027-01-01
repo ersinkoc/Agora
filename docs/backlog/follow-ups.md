@@ -841,10 +841,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   If `an_adapter_agents_start_holds_no_lock_through_its_handshake` misses the pid file again, check whether the start ended early.
   If `more_than_eight_changes_at_once_are_saved_on_the_next_ticks` loses a run id again, check the named process against its 120 s
   lifetime. Since 723744da7 the test starts all agents before the held programs.
-- **Terminal client, answers: two small leftovers** (2027-01-01). A request to start an agent that was read to its end in the reader is
-  allowed by the next y although the panel shows its card cut; if two such requests were both read and one takes the other's place, a y
-  more than 600 ms later allows the second. And the earlier split view's rule for y and n (`split_may_answer`) is tested, but no test
-  presses a key through its loop.
 - **The terminal client does not say when a waiting request lapses** (2027-01-01). The window's card shows the time left; the terminal's
   list, panel and request box show none (`expires_at_ms` is not read there), so a request can lapse while the person reads it.
 - **A notice whose target is down is not tried again** (2027-01-01). The notifier sends each webhook once and drops the result, so a

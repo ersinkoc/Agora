@@ -15,6 +15,8 @@ struct DrawnRequest {
     /// All of it was in view, so a key may answer it without the request box.
     whole: bool,
     since: Instant,
+    read: bool,
+    covered: bool,
 }
 
 /// What the last picture showed of a request.
@@ -44,11 +46,16 @@ impl Drawn {
                 id,
                 whole,
                 since: now,
+                read: false,
+                covered: false,
             });
         }
         for r in &mut self.0 {
-            if let Some(b) = before.iter().find(|b| b.id == r.id && b.whole == r.whole) {
-                r.since = b.since;
+            if let Some(b) = before.iter().find(|b| b.id == r.id) {
+                r.read = b.read;
+                if !b.covered && b.whole == r.whole {
+                    r.since = b.since;
+                }
             }
         }
     }
@@ -59,9 +66,27 @@ impl Drawn {
         self.show(requests, now);
     }
 
+    /// A dialog hides the requests. Keep the reading, but start the quiet interval anew when uncovered.
+    pub(super) fn cover(&mut self) {
+        for r in &mut self.0 {
+            r.covered = true;
+        }
+    }
+
+    /// A reading follows this request across a resize, never across its disappearance.
+    pub(super) fn mark_read(&mut self, id: &str) {
+        if let Some(r) = self.0.iter_mut().find(|r| r.id == id) {
+            r.read = true;
+        }
+    }
+
+    pub(super) fn read(&self, id: &str) -> bool {
+        self.0.iter().any(|r| r.id == id && r.read)
+    }
+
     /// Whether the last picture showed a request at all.
     pub(super) fn any(&self) -> bool {
-        !self.0.is_empty()
+        self.0.iter().any(|r| !r.covered)
     }
 
     /// A key meant to answer `id` was refused: its time starts again, so a key held down, or pressed in haste, answers it never. Only
@@ -73,7 +98,7 @@ impl Drawn {
     }
 
     pub(super) fn seen(&self, id: &str, now: Instant) -> Seen {
-        match self.0.iter().find(|r| r.id == id) {
+        match self.0.iter().find(|r| !r.covered && r.id == id) {
             None => Seen::Not,
             Some(r) if now.saturating_duration_since(r.since) < STAND_FOR => {
                 Seen::JustNow { whole: r.whole }

@@ -1088,7 +1088,8 @@ mod forget_tests {
         };
         let say = Say(Catalog::english());
         let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
-        let mut read = std::collections::HashSet::new();
+        let mut read = Drawn::default();
+        read.show(split_requests(&s, "mac2/agent-1"), Instant::now());
         // 40 prompt lines on a 10-row terminal: y is refused.
         assert!(start_unread(&s, "mac2/agent-1", false, &read, &text, (100, 10)).is_some());
         // The panel says how much is hidden.
@@ -1109,7 +1110,7 @@ mod forget_tests {
             "{frame}"
         );
         // Read whole in the reader: allowed.
-        read.insert("mac2/a1".to_string());
+        read.mark_read("mac2/a1");
         assert!(start_unread(&s, "mac2/agent-1", false, &read, &text, (100, 10)).is_none());
         // On a terminal tall enough to show all of it: allowed without the reader.
         assert!(start_unread(
@@ -1184,7 +1185,7 @@ mod forget_tests {
         assert_eq!(plain_lines.len() + 2, lines.len());
         // Room for exactly the plain card: with its two settings it no longer fits, so y waits for the reader.
         let rows = u16::try_from(plain_lines.len() + 2).unwrap();
-        let none = std::collections::HashSet::new();
+        let none = Drawn::default();
         assert!(start_unread(&plain, "mac2/agent-1", false, &none, &text, (100, rows)).is_none());
         assert!(start_unread(&with, "mac2/agent-1", false, &none, &text, (100, rows)).is_some());
     }
@@ -4400,6 +4401,107 @@ mod viewer_console_tests {
         let mut d = Drawn::default();
         d.show(vec![("a".into(), true), ("a".into(), false)], at(0));
         assert_eq!(d.seen("a", at(600)), Seen::Stood { whole: true });
+    }
+
+    #[test]
+    fn t18923_a_clipped_start_loses_its_reading_when_replaced() {
+        let say = Say(agora_i18n::Catalog::english());
+        for back in [false, true] {
+            let h = hub(PersonRoleOnHub::Owner);
+            let mut session = Session::connect(&h.hub, "token").unwrap();
+            let mut c = wide_console(WIDE);
+            let show = |c: &mut Console, id: &str| {
+                let a = &mut c.snapshot.as_mut().unwrap().approvals[0];
+                a.action = "agent.start".into();
+                a.approval_id = id.into();
+                let prompt = "read it all. ".repeat(1200);
+                a.detail = format!(r#"{{"kind":"codex","prompt":"{prompt}"}}"#);
+                picture(&say, c, WIDE, None);
+            };
+            // Both cards have been read before. Neither reading survives a change of card.
+            for id in ["n1/r2", "n1/r1"] {
+                show(&mut c, id);
+                c.drawn_requests.mark_read(id);
+            }
+            show(&mut c, "n1/r2");
+            if back {
+                show(&mut c, "n1/r1");
+            }
+            stand();
+            assert!(
+                !command(&say, &mut session, &no_keys(), false, &mut c, WIDE, 'y'),
+                "back={back}"
+            );
+            assert!(rows(&h).is_empty());
+            assert_eq!(c.notice, say.text(key!("tui-split-read-first"), &[]));
+        }
+    }
+
+    #[test]
+    fn t18923_reading_follows_the_card_through_resize_and_palette() {
+        let t = Instant::now();
+        let mut d = Drawn::default();
+        d.show(vec![("a".into(), false), ("b".into(), false)], t);
+        d.mark_read("a");
+        d.mark_read("b");
+        d.show(vec![("a".into(), true), ("b".into(), false)], t + STAND_FOR);
+        assert!(d.read("a") && d.read("b"));
+        assert_eq!(d.seen("a", t + STAND_FOR), Seen::JustNow { whole: true });
+        d.show_covered(
+            vec![("a".into(), false), ("b".into(), false)],
+            t + STAND_FOR,
+        );
+        assert!(d.read("a") && d.read("b"));
+        d.cover();
+        assert_eq!(d.seen("a", t + STAND_FOR * 2), Seen::Not);
+        d.show(
+            vec![("a".into(), false), ("b".into(), false)],
+            t + STAND_FOR * 2,
+        );
+        assert!(d.read("a") && d.read("b"));
+        assert_eq!(
+            d.seen("a", t + STAND_FOR * 2),
+            Seen::JustNow { whole: false }
+        );
+        d.show(vec![("b".into(), false)], t + STAND_FOR * 3);
+        d.mark_read("a");
+        assert!(!d.read("a") && d.read("b"));
+    }
+
+    #[test]
+    fn t18923_split_loop_rejects_both_keys_on_replacement_then_denies_once() {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = console();
+        let t = Instant::now();
+        let mut d = Drawn::default();
+        d.show(split_requests(c.snapshot.as_ref().unwrap(), &c.selected), t);
+        replace_request(&mut c);
+        let s = c.snapshot.as_ref().unwrap();
+        let mut notice = String::new();
+        for (i, key) in b"ynn".iter().copied().enumerate() {
+            assert_eq!(plain_key(false, true, key), PlainKey::Answer);
+            let now = t + STAND_FOR * (i as u32 + 1);
+            let sent = split_answer_turn(
+                &say,
+                &mut session,
+                s,
+                &c.selected,
+                &mut d,
+                &no_keys(),
+                false,
+                key,
+                now,
+                &mut notice,
+            );
+            assert_eq!(sent, i == 2);
+            assert_eq!(rows(&h).len(), usize::from(sent));
+            if i == 1 {
+                d.show(split_requests(s, &c.selected), now);
+            }
+        }
+        assert!(notice.contains("node.unknown"), "{notice}");
     }
 
     /// The earlier split view: y and n answer only the request of the last picture, once it stood there.

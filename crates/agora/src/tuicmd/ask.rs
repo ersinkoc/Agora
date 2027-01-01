@@ -574,7 +574,7 @@ pub(super) fn answer_command(
     // Read in its reader before, a start request is allowed without another box.
     let read = a.action == "agent.start"
         && reply == Answer::Allow
-        && c.read_whole.contains(&a.approval_id);
+        && c.drawn_requests.read(&a.approval_id);
     if seen == Seen::Not || matches!(seen, Seen::JustNow { whole } if whole || read) {
         c.drawn_requests.refused(&a.approval_id, Instant::now());
         c.notice = say.text(key!("tui-look-again"), &[]);
@@ -596,14 +596,14 @@ pub(super) fn answer_command(
         let id = a.approval_id.clone();
         let own_card = displayed.is_some_and(|d| d.approval_id == id);
         if start_read_in_inspector(own_card, details.start.as_ref(), &id) {
-            c.read_whole.insert(id.clone());
+            c.drawn_requests.mark_read(&id);
         }
-        if reply == Answer::Allow && !c.read_whole.contains(&id) {
+        if reply == Answer::Allow && !c.drawn_requests.read(&id) {
             let read = over_console(say, c, session, None, rx, |_, ask| {
                 read_start(&a, ask, &text, false)
             });
             if read {
-                c.read_whole.insert(id);
+                c.drawn_requests.mark_read(&id);
                 c.notice = say.text(key!("tui-app-start-read"), &[]);
             } else {
                 c.notice = say.text(key!("tui-split-read-first"), &[]);

@@ -692,8 +692,6 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
             agora_protocol::v1::PersonRole::Unspecified => agora_tui::picker::Role::Unknown,
         };
         let viewer = person == agora_protocol::v1::PersonRole::Viewer;
-        // ADR-0057: the `agent.start` requests read whole in the reader, which y may then allow even where the panel cannot show them.
-        let mut read_whole: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut last_refresh = Instant::now();
         // With a keyboard: machines and agents on the left, the selected agent's terminal on the right, a status line. Without one
         // (output piped): the plain list, as before.
@@ -929,81 +927,20 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     }
                     PlainKey::Answer => {
                         if let Some(s) = &snapshot {
-                            // Only the request on the screen, once it stood there: never one that took its place since.
-                            if !split_may_answer(
+                            if split_answer_turn(
+                                say,
+                                &mut session,
                                 s,
                                 &selected,
                                 &mut drawn_requests.borrow_mut(),
+                                &rx,
+                                color,
+                                k,
                                 Instant::now(),
+                                &mut notice,
                             ) {
-                                notice = say.text(key!("tui-look-again"), &[]);
-                                draw(&snapshot, &selected, &notice, cost, preview.as_ref());
-                                continue;
+                                dirty_since.get_or_insert_with(Instant::now);
                             }
-                            if k == b'y' {
-                                if let Some(a) =
-                                    agora_tui::client::answered_approval(s, Some(&selected))
-                                        .filter(|a| a.action != "agent.start")
-                                {
-                                    // The split list shows only a summary of ordinary requests.
-                                    let mut ask = Plain::new(&rx);
-                                    if !review_request(say, s, a, &mut ask) {
-                                        draw(&snapshot, &selected, &notice, cost, preview.as_ref());
-                                        continue;
-                                    }
-                                    let lines = request_confirm_lines(say, Answer::Allow);
-                                    let area = window_area();
-                                    bracketed_paste(true);
-                                    let wait = Duration::from_secs(120);
-                                    let key = request_key(say, &mut ask, &lines, wait);
-                                    bracketed_paste(false);
-                                    if window_area() == area {
-                                        let reply = request_confirm_answer(key, Answer::Allow);
-                                        if let Ok(reply) = box_reply(reply, &lines, Some(area)) {
-                                            notice = answer_request(say, &mut session, s, a, reply);
-                                            dirty_since.get_or_insert_with(Instant::now);
-                                        }
-                                    }
-                                    draw(&snapshot, &selected, &notice, cost, preview.as_ref());
-                                    continue;
-                                }
-                            }
-                            // A start request is allowed only once all of it was in view: in the panel, or in the reader.
-                            if k == b'y'
-                                && start_unread(
-                                    s,
-                                    &selected,
-                                    color,
-                                    &read_whole,
-                                    &text,
-                                    agora_platform::terminal_size().unwrap_or((100, 30)),
-                                )
-                                .is_some()
-                            {
-                                notice = say.text(key!("tui-split-read-first"), &[]);
-                                draw(&snapshot, &selected, &notice, cost, preview.as_ref());
-                                continue;
-                            }
-                            if k == b'y'
-                                && !confirm_skipping_start(
-                                    say,
-                                    s,
-                                    &selected,
-                                    &text,
-                                    &mut Plain::new(&rx),
-                                )
-                            {
-                                notice = String::new();
-                                draw(&snapshot, &selected, &notice, cost, preview.as_ref());
-                                continue;
-                            }
-                            let reply = if k == b'y' {
-                                Answer::Allow
-                            } else {
-                                Answer::Deny
-                            };
-                            notice = answer(say, &mut session, s, &selected, reply);
-                            dirty_since.get_or_insert_with(Instant::now);
                             draw(&snapshot, &selected, &notice, cost, preview.as_ref());
                         }
                     }
@@ -1163,7 +1100,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                                     s,
                                     &selected,
                                     color,
-                                    &read_whole,
+                                    &drawn_requests.borrow(),
                                     &text,
                                     agora_platform::terminal_size().unwrap_or((100, 30)),
                                 )
@@ -1176,13 +1113,13 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                                 s,
                                 &selected,
                                 color,
-                                &read_whole,
+                                &drawn_requests.borrow(),
                                 &text,
                                 agora_platform::terminal_size().unwrap_or((100, 30)),
                             )
                         }) {
                             if read_start(&a, &mut Plain::new(&rx), &text, viewer) {
-                                read_whole.insert(a.approval_id.clone());
+                                drawn_requests.borrow_mut().mark_read(&a.approval_id);
                             }
                         }
                         notice = String::new();
@@ -1665,6 +1602,83 @@ fn plain_key(viewer: bool, keys: bool, k: u8) -> PlainKey {
         b'\r' | b'\n' => PlainKey::Open,
         _ => PlainKey::Nothing,
     }
+}
+
+/// One turn of the split loop after plain_key selected Answer. True asks for a fresh snapshot.
+#[allow(clippy::too_many_arguments)]
+fn split_answer_turn(
+    say: &Say,
+    session: &mut Session,
+    s: &Snapshot,
+    selected: &str,
+    drawn: &mut Drawn,
+    rx: &mpsc::Receiver<u8>,
+    color: bool,
+    k: u8,
+    now: Instant,
+    notice: &mut String,
+) -> bool {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    // Only the request on the screen, once it stood there: never one that took its place since.
+    if !split_may_answer(s, selected, drawn, now) {
+        *notice = say.text(key!("tui-look-again"), &[]);
+
+        return false;
+    }
+    if k == b'y' {
+        if let Some(a) = agora_tui::client::answered_approval(s, Some(selected))
+            .filter(|a| a.action != "agent.start")
+        {
+            // The split list shows only a summary of ordinary requests.
+            let mut ask = Plain::new(rx);
+            if !review_request(say, s, a, &mut ask) {
+                return false;
+            }
+            let lines = request_confirm_lines(say, Answer::Allow);
+            let area = window_area();
+            bracketed_paste(true);
+            let wait = Duration::from_secs(120);
+            let key = request_key(say, &mut ask, &lines, wait);
+            bracketed_paste(false);
+            if window_area() == area {
+                let reply = request_confirm_answer(key, Answer::Allow);
+                if let Ok(reply) = box_reply(reply, &lines, Some(area)) {
+                    *notice = answer_request(say, session, s, a, reply);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+    // A start request is allowed only once all of it was in view: in the panel, or in the reader.
+    if k == b'y'
+        && start_unread(
+            s,
+            selected,
+            color,
+            drawn,
+            &text,
+            agora_platform::terminal_size().unwrap_or((100, 30)),
+        )
+        .is_some()
+    {
+        *notice = say.text(key!("tui-split-read-first"), &[]);
+
+        return false;
+    }
+    if k == b'y' && !confirm_skipping_start(say, s, selected, &text, &mut Plain::new(rx)) {
+        *notice = String::new();
+
+        return false;
+    }
+    let reply = if k == b'y' {
+        Answer::Allow
+    } else {
+        Answer::Deny
+    };
+    *notice = answer(say, session, s, selected, reply);
+    true
 }
 
 /// ADR-0106: the line a viewer's window shows for a key that changes something (it sends nothing: the hub would refuse it and write the

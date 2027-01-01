@@ -329,7 +329,7 @@ pub(super) fn start_unread(
     s: &Snapshot,
     selected: &str,
     color: bool,
-    read_whole: &std::collections::HashSet<String>,
+    drawn: &Drawn,
     text: agora_tui::render::Text<'_>,
     (cols, rows): (u16, u16),
 ) -> Option<agora_protocol::v1::ApprovalSnapshot> {
@@ -345,7 +345,7 @@ pub(super) fn start_unread(
         viewer: false,
     };
     match start_card_fit(&view, text) {
-        Some((a, false)) if !read_whole.contains(&a.approval_id) => Some(a.clone()),
+        Some((a, false)) if !drawn.read(&a.approval_id) => Some(a.clone()),
         _ => None,
     }
 }
