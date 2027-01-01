@@ -17,6 +17,7 @@ export function SetupFlowButton({ source, flowKey, current, label, variant = 'se
   const genRef = useRef(0);
 
   const isOwner = source.owner(flowKey);
+  const lastKnown = source.lastKnown?.(flowKey);
 
   useEffect(() => {
     genRef.current += 1;
@@ -52,7 +53,7 @@ export function SetupFlowButton({ source, flowKey, current, label, variant = 'se
   };
   if (!isOwner) return null;
   return <>
-    <Button ref={opener} size={size} variant={variant} data-flow-setup-open="" aria-busy={loading} disabled={loading} onClick={() => void open()}><Icon name={current ? 'pencil' : 'flow'} className="size-3.5" />{label}</Button>
+    <Button ref={opener} size={size} variant={variant} data-flow-setup-open="" aria-busy={loading} disabled={loading || !!lastKnown} onClick={() => { if (!source.lastKnown?.(flowKey)) void open(); }}><Icon name={current ? 'pencil' : 'flow'} className="size-3.5" />{label}</Button>
     {failed && <span role="alert" className="text-caption text-danger">{t('flow-setup-failed')}</span>}
     {Dialog && <Dialog source={source} flowKey={flowKey} current={current} returnFocus={() => opener.current} fallbackFocus={fallbackFocus} onClose={() => setDialog(undefined)} />}
   </>;

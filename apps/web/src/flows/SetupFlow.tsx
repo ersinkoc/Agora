@@ -239,6 +239,8 @@ function computeMachineWarnings(
 interface PendingSign {
   specialists?: { teamVersion: string; pins: SpecialistPin[] };
   teamVersion: string | undefined;
+  /** The selected flow this confirmation was prepared against, not an earlier draft's opening version. */
+  flowShaAtConfirm: string | undefined;
   bytes: Uint8Array;
   flow: Flow;
   sha8?: string;
@@ -388,7 +390,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   // A setting of the project, not something waiting on the person: said in the neutral tone (amber only means "needs you", ADR-0102).
   const reviewOff = reading.ok && asksReview && !!source.review && !source.review(flowKey);
   // ADR-0125 Amendment C: the owner turns the shared board's Review on from here, after the same confirm as the board's settings.
-  const turnOn = reviewOff ? source.reviewSwitch?.(flowKey) : undefined;
+  const turnOn = reviewOff && !source.lastKnown?.(flowKey) ? source.reviewSwitch?.(flowKey) : undefined;
   const canEnable = !!source.enable;
   const canTurnReview = !!turnOn;
   useEffect(() => {
@@ -455,7 +457,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   const sentNewer = sentInForce && edited;
   useEffect(() => { if (sentInForce && !edited && !busy) onClose(); }, [sentInForce, edited, busy]);
   // F518993: while the link is away the dialog stays with what was typed, and Start waits for it.
-  const reason = source.away ? t('link-offline') : invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
+  const lastKnown = source.lastKnown?.(flowKey);
+  const reason = source.away ? t('link-offline') : lastKnown ? t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting') : invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
     : acceptedGive !== undefined ? t('flow-setup-give-accepted', { n: acceptedGive + 1 })
     : givenMove !== undefined ? t('flow-setup-move-given', { n: givenMove + 1 })
     : placeReason ? placeReason
@@ -507,6 +510,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     const snap: PendingSign = {
       ...(team?.version && pins.length ? { specialists: { teamVersion: team.version, pins } } : {}),
       teamVersion: team?.version,
+      flowShaAtConfirm: current?.sha,
       bytes, flow: snapFlow, bindings: snapBindings, takes: snapTakes, parts: snapParts, checks: snapChecks, messages: snapMessages, edgeNotes: snapEdgeNotes,
       machines: snapMachines, machineWarnings: snapWarnings, limits: snapLimits, hours: snapHours,
       draft: draftKey,
@@ -523,7 +527,10 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     }, () => { if (signSeq.current === seq) { clearPending(); setError({ key: 'flow-sign-preview-failed' }); } });
   };
   const signAndStart = () => {
-    if (!pendingSign || !pendingSign.sha8 || !source.enable || busy || signingRef.current) return;
+    if (!pendingSign || !pendingSign.sha8 || !source.enable || source.away || source.lastKnown?.(flowKey) || busy || signingRef.current) return;
+    if (pendingSign.flowShaAtConfirm !== current?.sha) {
+      clearPending(); setError({ key: 'flow-machine-changed' }); return;
+    }
     const snap = pendingSign;
     const nowMs = source.now ?? hubNow();
     const latest = source.team?.(flowKey);
@@ -690,8 +697,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
                       {!skip && p.runs && givenSlots.has(p.slot) && partActsFreely(p.binding, team) && <span className="text-caption text-danger" data-flow-part-refused={p.slot}>{t('flow-part-refused-skip')}</span>}
                       {!p.runs && <span className="flow-part__idle">
                         <span className="font-medium text-needs-you">{t(p.again ? 'flow-part-again' : p.binding ? (p.who ? 'flow-part-not-running' : 'flow-part-nobody') : 'flow-part-choose-one', { part: word })}</span>
-                        {p.again && p.binding && <PartRunAgain flowKey={flowKey} binding={p.binding} />}
-                        {p.role && <PartRoleStart flowKey={flowKey} role={p.role} demo={source.startRole ? () => source.startRole?.(flowKey, p.role as TeamRoleName) : undefined} />}
+                        {!lastKnown && p.again && p.binding && <PartRunAgain flowKey={flowKey} binding={p.binding} />}
+                        {!lastKnown && p.role && <PartRoleStart flowKey={flowKey} role={p.role} demo={source.startRole ? () => source.startRole?.(flowKey, p.role as TeamRoleName) : undefined} />}
                         <Button size="sm" data-flow-part-other="" onClick={() => selects.current.get(p.slot)?.focus()}>{t('flow-part-other')}</Button>
                       </span>}
                     </span>
@@ -759,6 +766,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               project={visible(source.project?.(flowKey) ?? flowKeyParts(flowKey).projectId)}
               device={source.device ? visible(source.device) : undefined}
               busy={busy}
+              disabledReason={source.away ? t('link-offline') : lastKnown ? t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')
+                : !busy && !sentInForce && pendingSign.flowShaAtConfirm !== current?.sha ? t('flow-machine-changed') : undefined}
               returnFocus={() => startButton.current}
               fallbackFocus={() => cancelButton.current}
               onCancel={() => { if (!busy) clearPending(); }}
@@ -772,11 +781,12 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
 }
 
 /** Separate signing confirmation step derived from the exact frozen bytes passed to FlowEnable (t-6976). */
-function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, returnFocus, fallbackFocus }: {
+function FlowSignConfirm({ pending, project, device, busy, disabledReason, onCancel, onConfirm, returnFocus, fallbackFocus }: {
   pending: PendingSign;
   project: string;
   device?: string;
   busy: boolean;
+  disabledReason?: string;
   onCancel: () => void;
   onConfirm: () => void;
 } & DialogReturnFocus) {
@@ -805,6 +815,7 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, 
               : t('flow-sign-identity', { project, name: visible(flow.name), sha: sha8 ?? '…' })}
           </Dialog.Description>
           <div className="col-span-2 mt-2 grid gap-3">
+            {disabledReason && <p role="status" className="m-0 text-sm text-muted" data-flow-sign-held="">{disabledReason}</p>}
             {changedElsewhere && <p className="flow-replace m-0" data-flow-sign-changed-elsewhere="">
               <Icon name="warn" className="size-4 flex-none text-danger" />{t('flow-sign-changed-elsewhere')}</p>}
             {replacing && stateKey && (
@@ -927,7 +938,7 @@ function FlowSignConfirm({ pending, project, device, busy, onCancel, onConfirm, 
           </div>
           <div className="kit-dialog__actions">
             <Button disabled={busy} data-flow-sign-cancel="" onClick={onCancel}>{t('team-cancel')}</Button>
-            <Button variant="primary" disabled={busy || !sha8} data-flow-sign-go="" onClick={onConfirm}>{t('flow-sign-go')}</Button>
+            <Button variant="primary" disabled={busy || !!disabledReason || !sha8} data-flow-sign-go="" onClick={onConfirm}>{t('flow-sign-go')}</Button>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

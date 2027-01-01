@@ -125,7 +125,7 @@ try {
 
   // ---- 2a. The machine is stopped while the give waits.
   await restart(async () => { console.log('     while the machine is away:'); const gone = await s.read(t3, three); console.log(`       board: ${gone.board}; ${gone.cardText}\n       flow page: ${gone.hand}; Home: ${gone.home.join(' || ') || 'nothing'}`);
-    check(/This window does not know which step the flow is at/.test(gone.cardText) && !gone.home.length, 'away, the card says that the window does not know the step, and Home tells nothing');
+    check(/Last known: step 2/.test(gone.cardText) && !gone.home.length, 'away, the card names the step as last known, and Home tells nothing');
     await s.openBoard(); await s.shoot('away');
   });
   await say('back, the give still waits', t3, three, waits);

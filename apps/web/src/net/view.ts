@@ -668,8 +668,8 @@ export interface View {
   teamRefusals?: TeamRefusals;
   /** ADR-0155 Amendment B: the hub's notices of gives carried for a leader that wait for the owner's grant (owner's full window only). */
   giveRefusals?: GiveRefusals;
-  /** t-6005 S5b (ADR-0169): each board's flow as its writer last changed it since this window opened, by the board's flow key. No
-   * snapshot carries it: a window that opens later learns only that a flow runs, from the cards' runs (`flowOf`). */
+  /** ADR-0169: each board's flow as its writer last changed it, keyed by its board. In-force flows can arrive in the scoped snapshot;
+   * later FlowChanged events update them. A fresh snapshot replaces this View rather than carrying an older session's facts. */
   flows?: Map<string, FlowChangedV>;
   /** Reports a machine made about one of its agents before that agent's start, held for it by hub-wide id (as the hub's view holds
    * them, `View::early`). This window's own: never from a snapshot, which already shows them on the started agent. */
@@ -2098,6 +2098,7 @@ export function shown(v: View): View {
     withTerminal: new Set([...v.withTerminal].filter((k) => !under(k))),
     trusted: v.trusted && keep(v.trusted, (id) => !hidden.has(id)),
     localReviewBoards: v.localReviewBoards && keep(v.localReviewBoards, (_, board) => !hidden.has(board.writer)),
+    flows: v.flows && keep(v.flows, (_, flow) => !hidden.has(flow.writer)),
     quota: v.quota && keep(v.quota, (node) => !hidden.has(node)),
   };
 }

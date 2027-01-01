@@ -94,6 +94,8 @@ export interface FlowEnableRequest {
 export interface FlowSource {
   /** Whether the project's board offers flows (its writer offers `flow.v1`). */
   offered: (key: string) => boolean;
+  /** Facts still held for a visible machine's board while it is away, or awaiting capabilities on its new link. Never a capability. */
+  lastKnown?: (key: string) => 'offline' | 'reconnecting' | undefined;
   specialistsOffered?: (key: string) => boolean;
   flow: (key: string) => ProjectFlow | undefined;
   /** ADR-0169 Amendment D (t-11088): every flow in force on the board, in the order enabled, the one `flow` gives at the end. */
@@ -170,11 +172,12 @@ export function flowKeyParts(key: string): { projectId: string; writer: string }
 }
 
 /** The project's flow and whether flows are offered at all; with several flows in force (ADR-0169 Amendment D), `flows` lists them. */
-export function useProjectFlow(key: string | undefined): { source?: FlowSource; offered: boolean; flow?: ProjectFlow; flows: readonly ProjectFlow[] } {
+export function useProjectFlow(key: string | undefined): { source?: FlowSource; offered: boolean; readable: boolean; flow?: ProjectFlow; flows: readonly ProjectFlow[] } {
   const source = useContext(FlowContext);
-  if (!source || key === undefined || !source.offered(key)) return { offered: false, flows: [] };
+  const known = key !== undefined && source?.lastKnown?.(key);
+  if (!source || key === undefined || (!source.offered(key) && !known)) return { offered: false, readable: false, flows: [] };
   const flow = source.flow(key);
-  return { source, offered: true, flow, flows: source.flows?.(key) ?? (flow ? [flow] : []) };
+  return { source, offered: source.offered(key), readable: true, flow, flows: source.flows?.(key) ?? (flow ? [flow] : []) };
 }
 
 /** The flow a card's run belongs to, by its hash: one of the board's flows, or none this window knows. */

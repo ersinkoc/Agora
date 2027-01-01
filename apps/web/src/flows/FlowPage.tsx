@@ -57,25 +57,26 @@ function FlowList({ board, flows, chosen, onChoose, phone, fallbackFocus }: { bo
   onChoose: (sha: string) => void; phone?: boolean; fallbackFocus: () => HTMLElement | null }) {
   const { source } = useProjectFlow(flowKey(board));
   if (!source) return null;
+  const lastKnown = source.lastKnown?.(flowKey(board) ?? '');
   const now = source.now ?? hubNow();
   return <Panel title={t('flow-list-title', { count: flows.length })}>
     <ul className="m-0 grid list-none p-0" data-flow-list="">{flows.map((f) => {
       const distrust = untrustedLine(source, f);
-      const facts = [...(distrust ? [distrust] : []), ...planFacts(f, planWaits(source, f, now), now), ...flowFactParts(f, now, tasksTaken(board.tasks, f))];
+      const facts = lastKnown ? [t('flow-last-known')] : [...(distrust ? [distrust] : []), ...planFacts(f, planWaits(source, f, now), now), ...flowFactParts(f, now, tasksTaken(board.tasks, f))];
       const checks = f.used?.checksThisHour;
       return <li key={f.sha} className="flow-row flow-list__row" data-flow-list-row={f.sha} data-chosen={f.sha === chosen ? '' : undefined}>
         <button type="button" className="flow-list__choose grid min-w-0 flex-1 text-start" aria-pressed={f.sha === chosen} onClick={() => onChoose(f.sha)}>
-          <span className={`flex min-w-0 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere' : 'truncate'}>{f.name}</b><FlowTold flow={f} among={flows} /><FlowStatePill state={f.state} paused={!!pausedAt(board.tasks, f, now)} still={source.standsStill?.(f)} /></span>
+          <span className={`flex min-w-0 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere' : 'truncate'}>{f.name}</b><FlowTold flow={f} among={flows} />{!lastKnown && <FlowStatePill state={f.state} paused={!!pausedAt(board.tasks, f, now)} still={source.standsStill?.(f)} />}</span>
           <span className="min-w-0 text-caption text-muted" title={facts.join(' · ')}>
             <span className="flow-list__facts block truncate">{facts.join(' · ')}</span>
             {/* A touch window cannot rely on the title. Give the hourly limit the first of two lines. */}
             <span className="flow-list__brief hidden">
-              {!f.known && <span className="block truncate">{checks === undefined
+              {!f.known && !lastKnown && <span className="block truncate">{checks === undefined
                 ? t('flow-list-hour', { limit: f.limits.checksPerHour })
                 : t('flow-list-hour-used', { used: checks, limit: f.limits.checksPerHour })}</span>}
               <span className="block truncate">{facts[0]}</span>
             </span>
-            {f.state === 'budget_spent' && <span className="block" data-flow-budget="">{t('flow-list-budget-spent')}</span>}
+            {!lastKnown && f.state === 'budget_spent' && <span className="block" data-flow-budget="">{t('flow-list-budget-spent')}</span>}
           </span>
         </button>
         {!phone && <StopFlowButton source={source} flow={f} fallbackFocus={fallbackFocus} />}
@@ -93,6 +94,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   const fallbackFocus = () => content.current;
   const key = flowKey(board);
   const { source, flow: last, flows } = useProjectFlow(key);
+  const lastKnown = key === undefined ? undefined : source?.lastKnown?.(key);
   const [chosen, setChosen] = useState<string>();
   // t-15686: opened from Needs you's word that a flow ends: that flow, with the focus on the button that gives it more time.
   const { asked, onLanded } = useContext(FlowEnds);
@@ -108,8 +110,8 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
     } else if (chosen !== asked.sha) return;
     onLanded?.();
   }, [landing, asked, chosen, onLanded]);
-  const clock = source?.now ?? hubNow();
-  useMinute(!!source && flows.some((f) => planWaits(source, f, clock).length > 0));
+  const clock = lastKnown ? last?.changedAtMs ?? 0 : source?.now ?? hubNow();
+  useMinute(!lastKnown && !!source && flows.some((f) => planWaits(source, f, clock).length > 0));
   if (!source || key === undefined) return null;
   // ADR-0169 Amendment D: with several flows in force, the list over the page, and the page of the one chosen (the one enabled last first).
   const inForce = flows.filter(flowInForce);
@@ -136,36 +138,37 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   const many = max > 1;
   const { paused, waiting } = many && flow.flow ? handStatus(tasks, flow.flow) : { paused: 0, waiting: 0 };
   const takes = new Map(flow.flow?.steps.flatMap((step) => step.kind === 'take' && step.column === 'todo' ? [[step.label?.trim().toLowerCase(), step] as const] : []) ?? []);
-  const emptyTakes = flow.state === 'enabled' ? [...takes.values()].flatMap((step) => {
+  const emptyTakes = !lastKnown && flow.state === 'enabled' ? [...takes.values()].flatMap((step) => {
     const count = source.backlogTasks?.(key, step.label);
     return count !== undefined && source.matchingTasks?.(key, 'todo', step.label) === 0 ? [{ step, count }] : [];
   }) : [];
   const here = new Map<string, number>();
   for (const task of tasks) if (task.flowRun) here.set(task.flowRun.stepId, (here.get(task.flowRun.stepId) ?? 0) + 1);
   const full = flowAtLimit(flow, tasksTaken(board.tasks, flow));
-  const still = pausedAt(board.tasks, flow, now);
+  const still = lastKnown ? undefined : pausedAt(board.tasks, flow, now);
   const distrust = untrustedLine(source, flow);
   const stillWhy = still && pauseExplanation(still.flowRun);
   return (
-    <div ref={content} tabIndex={-1} className="flow-page grid gap-3" data-flow-page={flow.state}>
+    <div ref={content} tabIndex={-1} className="flow-page grid gap-3" data-flow-page={flow.state} data-flow-last-known={lastKnown}>
+      {lastKnown && <Callout tone="info" icon="machine" title={t('flow-last-known')}><p className="m-0">{t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')}</p></Callout>}
       {inForce.length > 1 && <FlowList board={board} flows={inForce} chosen={flow.sha} onChoose={setChosen} phone={phone} fallbackFocus={fallbackFocus} />}
       <section className="kit-card grid gap-3" aria-label={flow.name} data-flow-chosen={flow.sha}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
-          <span className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere text-title' : 'truncate text-title'}>{flow.name}</b><FlowTold flow={flow} among={inForce} /><FlowStatePill state={flow.state} paused={!!still} still={source.standsStill?.(flow)} /></span>
+          <span className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere text-title' : 'truncate text-title'}>{flow.name}</b><FlowTold flow={flow} among={inForce} />{lastKnown ? <span className="text-caption text-muted">{t('flow-last-known')}</span> : <FlowStatePill state={flow.state} paused={!!still} still={source.standsStill?.(flow)} />}</span>
           {source.enable && <span className="contents" data-flow-change=""><SetupFlowButton source={source} flowKey={key} current={flow} fallbackFocus={fallbackFocus} label={t(flow.state === 'enabled' && !still ? 'flow-setup-change-open' : 'flow-setup-again')} /></span>}
           {/* ADR-0169 Amendment D (t-11088 c3): another flow beside the ones in force, where the board takes several. */}
           {source.enable && inForce.length > 0 && inForce.length < MAX_FLOWS && source.manyOffered?.(key) &&
             <SetupFlowButton source={source} flowKey={key} fallbackFocus={fallbackFocus} label={t('flow-add-open')} />}
           {!phone && <StopFlowButton source={source} flow={flow} fallbackFocus={fallbackFocus} />}
         </div>
-        <p className="m-0 text-caption text-muted">
+        {!lastKnown && <p className="m-0 text-caption text-muted">
           {flow.known ? <span data-flow-known={flow.known}>{t('flow-known-earlier')}</span> : <>
             {flow.setBy ? `${t(flow.setBy.you ? 'flow-set-up-by-you' : 'flow-set-up-by-owner', { device: visible(flow.setBy.device), time: resetShortText(flow.issuedAtMs, now) })} · ` : null}
             {flow.state === 'enabled' ? t('flow-facts-until', { time: resetShortText(flow.expiresAtMs, now) }) : null}
           </>}
           {flow.state !== 'enabled' && `${flow.known ? ' ' : ''}${flowEndLine(flow, now)}`}
-        </p>
+        </p>}
         {many && <div className="flow-hand" data-flow-hand="">
           <div className="flex flex-wrap items-center gap-2">
             <b className="text-sm">{t('flow-hand-count', { count: tasks.length, max })}</b>
@@ -187,7 +190,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
           <p className="m-0 text-caption text-muted">{t(step.label !== undefined ? 'flow-no-todo-label' : 'flow-no-todo', { label: visible(step.label ?? ''), count })}</p>
           {onOpenBoard && <Button size="sm" variant="ghost" className="w-fit" onClick={onOpenBoard}>{t('flow-open-board')}</Button>}
         </div>)}
-        {!flow.known && <div className="flow-uses">
+        {!flow.known && !lastKnown && <div className="flow-uses">
           <Use label={t('flow-use-tasks')} used={flow.used?.tasks ?? tasksTaken(board.tasks, flow)} limit={flow.limits.tasks} full={full.tasks} />
           {/* t-6579: this hour's checks only while the flow is in force (running, or paused at its limits), not once it stopped or ended. */}
           {(flow.state === 'enabled' || flow.state === 'budget_spent') &&

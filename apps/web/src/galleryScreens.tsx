@@ -41,6 +41,7 @@ export function makeGallery({
 }: typeof import('./galleryParts') & Pick<typeof import('./shell/boardProject'), 'BoardColumns' | 'BoardRecoverNotice' | 'ProjectGitHub'>) {
   const KitGallery = lazyPart(() => import('./components/kit/KitGallery').then(m => ({ default: m.KitGallery })));
   const PolishGallery = lazyPart(() => import('./components/PolishGallery').then(m => ({ default: m.PolishGallery })));
+  const OfflineFlowGallery = lazyPart(() => import('./flows/OfflineFlowGallery').then(m => ({ default: m.OfflineFlowGallery })));
 
   /** ADR-0197 (t-12005): the gallery's job actions: its own tail, and a cancel that sends nothing. */
   const GALLERY_JOB_ACTIONS: JobActions = { tail: async () => ({ tail: loadedDemo().galleryJobTail, cut: true }), cancel: async () => {} };
@@ -647,6 +648,7 @@ export function makeGallery({
   return function GalleryScreens({ hash, onBack }: { hash: string; onBack: () => void }) {
     if (hash === '#/gallery') return <Gallery />;
     if (hash === '#/gallery/first-message') return <FirstMessages />;
+    if (hash === '#/gallery/offline-flow') return <PartBoundary><Suspense fallback={null}><OfflineFlowGallery /></Suspense></PartBoundary>;
     if (hash === '#/gallery/github') return <GitHubConnectDemo ProjectGitHub={ProjectGitHub} ProjectGitHubContext={ProjectGitHubContext} />;
     return <SettingsDemo path={hash.split('/').slice(3).join('/')} onBack={onBack} />;
   };

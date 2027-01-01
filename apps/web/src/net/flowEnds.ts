@@ -45,7 +45,7 @@ export function flowEnds(source: FlowSource | undefined, boards: readonly BoardM
   const seen = new Set<string>();
   for (const board of source ? boards : []) {
     const at = flowKey(board);
-    if (!source || at === undefined || seen.has(at) || !source.offered(at) || !source.owner(at)) continue;
+    if (!source || at === undefined || seen.has(at) || !source.offered(at) || source.lastKnown?.(at) || !source.owner(at)) continue;
     seen.add(at);
     const last = source.flow(at);
     const flows = new Map([...(source.flows?.(at) ?? []).filter((f) => f.state !== 'expired'), ...(last ? [last] : [])].map((f) => [f.sha, f]));

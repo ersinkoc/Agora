@@ -221,7 +221,7 @@ import { SAFE, safeAddress } from './plugins/safe';
 import { AGORA_VERSION, pluginStore } from './plugins/store';
 import { FlowContext, flowKey, useFlowSourceOverLink, type FlowSource } from './flows/flowSource';
 import { signFlowEnable, signSpecialistFlowEnable, type FlowEnableRequestFields, type SpecialistEnableRequest } from './net/flowEnable';
-import { liveFlowSource } from './net/flowLive';
+import { flowCommandRefusal, liveFlowSource } from './net/flowLive';
 import { demoFlowOn, useDemoFlowSource } from './flows/flowDemo';
 import { CardDesignDialog, OpenCardDesigns } from './components/CardDesigns';
 import { CardBoards } from './components/CardFace';
@@ -1448,12 +1448,20 @@ export function App() {
   // `flow.v1` (S5b). Only the owner, with a device key, sets one up or stops it (the writer checks both).
   const demoFlowSource = useDemoFlowSource(!hub && demoFlowOn());
   const [flowsHidden, setFlowsHidden] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // The committed current View, not a second store of flow facts. A signature begun on an earlier render must recheck before sending.
+  const flowCommandView = useRef({ hub, live, link, api, role, device, boards: boardList });
+  useLayoutEffect(() => { flowCommandView.current = { hub, live, link, api, role, device, boards: boardList }; }, [hub, live, link, api, role, device, boardList]);
   const liveFlowSourceValue = useMemo<FlowSource | undefined>(() => {
     if (!hub || !live || link !== 'live') return undefined;
     const owner = !!api && role === 'owner' && !!device;
     return liveFlowSource({
       changes: live.flows, boards: boardList, hubCapabilities, machines: machines(live), teams: live.teams, agents, owner, ...(live.trusted ? { trusted: live.trusted } : {}),
       version: live.flows?.size ?? 0, dismissed: flowsHidden, quota: quotaList,
+      currentRefusal: (key, expected) => {
+        const current = flowCommandView.current;
+        return flowCommandRefusal({ view: current.live, boards: current.boards, linkLive: current.link === 'live', owner: current.role === 'owner',
+          sameSession: current.hub === hub && current.api === api && current.device === device }, key, expected);
+      },
       dismiss: (key: string, which: string) => setFlowsHidden((held) => new Map(held).set(key, which)),
       ...(device ? { device: { id: device.id, name: browserName() } } : {}),
       ...(api && owner ? { send: (r: { node: string; body: CommandBody }) => api.command(r.node, r.body) } : {}),
@@ -1831,7 +1839,7 @@ export function App() {
   const phoneFlatMap = phoneOffice && !!screenNow.flat;
   // ADR-0172 (t-6009): the GitHub tab's connect on demo data, the review surface for its screenshots; treated as the Settings demo is.
   const githubDemo = hash === '#/gallery/github';
-  const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/') || githubDemo || hash === '#/gallery/first-message';
+  const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/') || githubDemo || hash === '#/gallery/first-message' || hash === '#/gallery/offline-flow';
   const openSettingsFlow = useCallback(() => {
     const id = shownBoard(boardList, consoleProject?.id);
     requestPlace('board', id, { section: id ? 'flow' : undefined });

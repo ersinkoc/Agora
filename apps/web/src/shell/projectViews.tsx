@@ -35,7 +35,7 @@ export function projectViewsOf(board: Pick<BoardModel, 'writer' | 'reviewEnabled
 
 export function useProjectViews(board: BoardModel): ProjectView[] {
   const team = useTeamTab(board);
-  const flow = useProjectFlow(flowKey(board)).offered;
+  const flow = useProjectFlow(flowKey(board)).readable;
   const github = !!useContext(ProjectGitHubContext);
   const review = useContext(BoardReviewSwitchContext);
   const notices = useContext(BoardNoticesContext);

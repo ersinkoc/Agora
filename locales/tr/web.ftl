@@ -6818,3 +6818,10 @@ notify-idle-body = { $count ->
 }
 notify-idle-body-named = { $name } işini bitirdi ve boşta
 notify-idle-body-named-on = { $machine } makinesindeki { $name } işini bitirdi ve boşta
+
+# Makinenin son raporu, eski yetenekler güncel sayılmadan okunabilir.
+flow-last-known = Son bilinen
+flow-last-known-step = Son bilinen: adım { $step }
+flow-machine-offline = Bu makine bağlı değil. Burada, pencerenin en son aldığı akış bilgisi gösteriliyor; akış bu arada ilerlemiş olabilir.
+flow-machine-reconnecting = Bu makine yeniden bağlandı. Burada, pencerenin en son aldığı akış bilgisi gösteriliyor; yeni bilgiler henüz geliyor.
+flow-machine-changed = Bu işlemi hazırlarken akış değişti. Yeniden göndermeden önce en son bilgileri gözden geçirin.

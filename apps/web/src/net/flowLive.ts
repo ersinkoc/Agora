@@ -12,6 +12,7 @@ import type { FlowChangedV } from './flowRun';
 import { FLOW_CAPABILITY, FLOW_CHECK_CAPABILITY, FLOW_GIVE_CAPABILITY, FLOW_MANY_CAPABILITY, FLOW_SPECIALISTS_CAPABILITY, flowStop, type SpecialistEnableRequest, type FlowBindingFields, type FlowEnableRequestFields } from './flowEnable';
 import { actsFreely } from '../components/sessionChoice';
 import type { AgentTileModel, SessionModel } from '../model';
+import type { View } from './view';
 import { planWait } from './flowPlan';
 import type { QuotaObs } from './quota';
 import { refusalKey } from './refusal';
@@ -123,6 +124,24 @@ export function flowRefused(error: unknown): unknown {
 type FlowAgent = TeamAgentLike & Pick<AgentTileModel, 'kind' | 'account' | 'machineId' | 'workspaceRef'>
   & { name: string; machine: string; skipsPermissions?: boolean; session?: SessionModel; projectId?: string };
 
+/** An enable may replace the latest flow. A stop already names the exact flow, including one beside the latest or known only by runs. */
+export interface FlowCommandExpected { sha: string | undefined }
+
+/** Pure check over the current committed View/session. Nothing from an earlier View is remembered here. */
+export function flowCommandRefusal(current: {
+  view: Pick<View, 'nodes' | 'flows'> | undefined;
+  boards: readonly { projectId: string; writer?: { id: string }; teamWriter?: string | null }[];
+  linkLive: boolean; owner: boolean; sameSession: boolean;
+}, key: string, expected?: FlowCommandExpected): string | undefined {
+  if (!current.linkLive || !current.view || !current.owner || !current.sameSession) return 'link-offline';
+  const writer = flowKeyParts(key).writer;
+  if (!writer) return;
+  const machine = current.view.nodes.get(writer);
+  if (!machine || machine.forgotten || !machine.online || !machine.capabilities?.includes(FLOW_CAPABILITY)) return 'flow-machine-offline';
+  if (!current.boards.some(board => flowKey(board) === key)) return 'flow-machine-offline';
+  if (expected && current.view.flows?.get(key)?.sha !== expected.sha) return 'flow-machine-changed';
+}
+
 export interface LiveFlowInputs<A extends FlowAgent> {
   changes?: ReadonlyMap<string, FlowChangedV>;
   boards: readonly { projectId: string; project?: string; writer?: { id: string }; teamWriter?: string | null; folders: readonly { nodeId: string }[];
@@ -149,6 +168,8 @@ export interface LiveFlowInputs<A extends FlowAgent> {
   trusted?: ReadonlyMap<string, readonly string[]>;
   version: number;
   send?: (request: { node: string; body: agora.v1.CommandRequest.$Properties }) => Promise<unknown>;
+  /** Rechecks the current View/session at send time, including after asynchronous signing. Holds no earlier View itself. */
+  currentRefusal?: (key: string, expected?: FlowCommandExpected) => string | undefined;
   sign?: (request: FlowEnableRequestFields) => Promise<agora.v1.FlowEnable.$Properties | undefined>;
   signSpecialist?: (request: SpecialistEnableRequest) => Promise<agora.v1.SpecialistFlowEnable.$Properties | undefined>;
   startRole?: (key: string, role: TeamRoleName) => void;
@@ -199,6 +220,27 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
     state === 'live' && flow.bindings.some((b) => (slot === undefined || b.slot === slot)
       && ('role' in b ? b.role === role : b.agent.node === identity.node && b.agent.agent === identity.agent)) ? [identity.node] : []);
   const { send, sign, signSpecialist } = o;
+  const flowFor = (key: string): ProjectFlow | undefined => {
+    const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
+    return f && f.state !== 'enabled' && f.state !== 'budget_spent' && o.dismissed?.get(key) === `${f.sha}:${f.changedAtMs}` ? undefined : f;
+  };
+  const lastKnown = (key: string): 'offline' | 'reconnecting' | undefined => {
+    const writer = writerOf(key);
+    if (!writer || !boardOf(key)) return;
+    const machine = o.machines.find(m => m.id === writer);
+    if (!machine || (machine.online && machine.capabilities !== undefined)) return;
+    if (!flowFor(key)) return;
+    return machine.online ? 'reconnecting' : 'offline';
+  };
+  const beforeSend = (key: string, expected?: FlowCommandExpected) => {
+    const writer = writerOf(key);
+    if (writer) {
+      const machine = o.machines.find(m => m.id === writer);
+      if (!machine?.online || !machine.capabilities?.includes(FLOW_CAPABILITY)) throw 'flow-machine-offline';
+    }
+    const refused = o.currentRefusal?.(key, expected);
+    if (refused) throw refused;
+  };
   const specialistsOffered = (key: string) => {
     const writer = writerOf(key);
     const caps = writer ? o.machines.find(m => m.id === writer && m.online)?.capabilities : o.hubCapabilities;
@@ -224,10 +266,8 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
       const writer = writerOf(key);
       return writer ? !!o.machines.find((m) => m.id === writer)?.capabilities?.includes(FLOW_CAPABILITY) : o.hubCapabilities.includes(FLOW_CAPABILITY);
     },
-    flow: (key) => {
-      const f = flowOf(key, o.changes, boardOf(key)?.tasks ?? [], o.device);
-      return f && f.state !== 'enabled' && f.state !== 'budget_spent' && o.dismissed?.get(key) === `${f.sha}:${f.changedAtMs}` ? undefined : f;
-    },
+    lastKnown,
+    flow: flowFor,
     flows: (key) => flowsOf(key, o.changes, o.device),
     manyOffered,
     ...(o.dismiss ? { dismiss: (key: string) => {
@@ -292,15 +332,21 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
         agent && state === 'live' && ('role' in b ? b.role === role : b.agent.node === identity.node && b.agent.agent === identity.agent) ? [agent] : []);
       return part && planWait(part, o.agents, o.quota ?? [], now);
     } } : {}),
-    ...(o.startRole ? { startRole: o.startRole } : {}),
+    ...(o.startRole ? { startRole: (key: string, role: TeamRoleName) => {
+      try { beforeSend(key); } catch { return; }
+      o.startRole?.(key, role);
+    } } : {}),
     ...(send && o.owner ? {
       stop: async (key: string, sha: string, taskId?: string) => {
+        beforeSend(key);
         const { projectId, writer } = flowKeyParts(key);
         try { await send({ node: writer, body: { flowStop: flowStop(projectId, sha, taskId ?? '') } }); } catch (e) { throw stopRefused(e, taskId); }
       },
     } : {}),
     ...(send && o.owner && sign ? {
       enable: async (key: string, r: FlowEnableRequest) => {
+        const expected = { sha: o.changes?.get(key)?.sha };
+        beforeSend(key, expected);
         const { projectId, writer } = flowKeyParts(key);
         const held = team(key);
         if (held?.stale) throw 'flow-refused-team-changed';
@@ -328,10 +374,12 @@ export function liveFlowSource<A extends FlowAgent>(o: LiveFlowInputs<A>): FlowS
             if (!o.machines.find(m => m.id === b.agent.node)?.capabilities?.includes(FLOW_SPECIALISTS_CAPABILITY)) throw 'flow-refused-specialists';
           }
           const enable = await signedHere(signSpecialist({ ...request, pins: r.specialists.pins }));
+          beforeSend(key, expected);
           try { await send({ node: writer, body: { specialistFlowEnable: enable } }); } catch (e) { throw enableRefused(e); }
           return;
         }
         const enable = await signedHere(sign(request));
+        beforeSend(key, expected);
         try { await send({ node: writer, body: { flowEnable: enable } }); } catch (e) { throw enableRefused(e); }
       },
     } : {}),

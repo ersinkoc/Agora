@@ -62,6 +62,7 @@ const listed = (names: readonly string[]): string =>
 
 /** t-17060: the machines that do not trust the device that signed a flow in force; with a `slot`, those that keep that part from starting. */
 function distrustOf(source: FlowSource | undefined, flow: ProjectFlow, slot?: string): Distrust | undefined {
+  if (source?.lastKnown?.(flow.key)) return;
   const names = source?.untrusted?.(flow, slot) ?? [];
   return names.length > 0 ? { count: names.length, machines: listed(names) } : undefined;
 }
@@ -104,7 +105,7 @@ function untrustedLines(source: FlowSource, flows: readonly ProjectFlow[]): stri
 
 /** t-15884: the parts of a running flow with every agent at a plan limit, and the limit each waits for. */
 export function planWaits(source: FlowSource, flow: ProjectFlow, now: number): { slot: string; wait: PlanWait }[] {
-  if (flow.state !== 'enabled' || !source.planLimit) return [];
+  if (source.lastKnown?.(flow.key) || flow.state !== 'enabled' || !source.planLimit) return [];
   const slots = new Set(flow.flow?.steps.flatMap((s) => (s.kind === 'give' ? [s.slot] : [])));
   return [...slots].flatMap((slot) => {
     const wait = source.planLimit?.(flow, slot, now);
@@ -119,7 +120,7 @@ export const planFacts = (flow: ProjectFlow, waits: readonly { slot: string; wai
 /** What a waiting give of `run` waits for: undefined unless it stands at a give, waiting, with every agent of the part at a limit. */
 function limitOfRun(source: FlowSource | undefined, flow: ProjectFlow | undefined, run: TaskFlowRun, now: number): { wait: PlanWait; now: number; slot: string } | undefined {
   const step = run.state === 'waiting' ? flow?.flow?.steps.find((s) => s.id === run.stepId) : undefined;
-  if (!source || !flow || step?.kind !== 'give') return undefined;
+  if (!source || !flow || source.lastKnown?.(flow.key) || step?.kind !== 'give') return undefined;
   const wait = source.planLimit?.(flow, step.slot, now);
   return wait && { wait, now, slot: step.slot };
 }
@@ -186,7 +187,7 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
     || (typeof failed?.refusal === 'object' && failed.refusal !== null && (failed.refusal as { code?: string }).code === 'flow.not_enabled'));
   const busyRef = useRef(false);
   const genRef = useRef(0);
-  const canStop = !!(source.stop && source.owner(flow.key) && flowInForce(flow));
+  const canStop = !!(source.stop && source.owner(flow.key) && !source.lastKnown?.(flow.key) && flowInForce(flow));
   const taskId = task?.id ?? '';
   useEffect(() => {
     genRef.current += 1;
@@ -199,7 +200,7 @@ export function StopFlowButton({ source, flow, task, size = 'sm', wide, fallback
   if (!canStop || !source.stop) return null;
   const stop = source.stop;
   const confirm = () => {
-    if (busyRef.current) return;
+    if (busyRef.current || source.lastKnown?.(flow.key)) return;
     busyRef.current = true;
     const gen = genRef.current;
     setAsking(false);
@@ -226,11 +227,19 @@ export const flowInForce = (f: ProjectFlow): boolean => f.state === 'enabled' ||
  *  it names them, each with its state, and Open: each is stopped on the Flow page. */
 export function BoardFlowLine({ flowKey, tasks, onOpen }: { flowKey: string | undefined; tasks: readonly (FlowCard & { title?: string })[]; onOpen: () => void }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
+  const lastKnown = flowKey === undefined ? undefined : source?.lastKnown?.(flowKey);
   const flowControl = useRef<HTMLButtonElement>(null);
   const many = flows.filter(flowInForce);
   const now = source?.now ?? hubNow();
   const waits = source ? many.map((f) => planFacts(f, planWaits(source, f, now), now)) : [];
   useMinute(waits.some((w) => w.length > 0));
+  if (lastKnown && source && (flow || many.length > 0)) return <div className="flow-line" data-flow-line="last-known" data-flow-last-known={lastKnown}>
+    <Icon name="machine" className="size-4 flex-none text-muted" />
+    <span className="flow-line__main"><b className="flow-line__name">{(many.length ? many : flow ? [flow] : []).map(f => f.name).join(' · ')}</b>
+      <span className="flow-line__fact text-muted">{t('flow-last-known')}</span>
+      <span className="flow-line__whole text-caption text-muted">{t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')}</span></span>
+    <Button ref={flowControl} size="sm" variant="ghost" data-flow-open="" onClick={onOpen}>{t('flow-open')}</Button>
+  </div>;
   if (source && many.length > 1) {
     const paused = many.some((f) => f.state === 'budget_spent' || pausedAt(tasks, f, now));
     const distrust = untrustedLines(source, many.filter((f) => !pausedAt(tasks, f, now)));
@@ -281,14 +290,15 @@ const RUN_ICON: Record<string, IconName> = { ...STEP_ICON, paused: 'stopCircle',
  *  in its title. */
 export function FlowRunLine({ flowKey, run, inReview, ownerId }: { flowKey: string | undefined; run: TaskFlowRun; inReview?: boolean; ownerId?: string }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
+  const lastKnown = flowKey === undefined ? undefined : source?.lastKnown?.(flowKey);
   const sameFlow = flowOfRun(flows, flow, run);
   const limit = limitOfRun(source, sameFlow, run, source?.now ?? hubNow());
   useMinute(!!limit);
   const p = runPhrase(sameFlow?.flow, run, sameFlow?.bindings, { limit, inReview, distrust: distrustOfRun(source, sameFlow, run), offline: offlineOfRun(source, sameFlow, run, ownerId) });
   return (
-    <span className={`flow-run flow-run--${p.tone}`} title={p.title} data-flow-run={run.stepId}>
+    <span className={`flow-run flow-run--${lastKnown ? 'plain' : p.tone}`} title={lastKnown ? `${t('flow-last-known')}: ${p.title}\n${t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')}` : p.title} data-flow-run={run.stepId} data-flow-last-known={lastKnown}>
       <Icon name={RUN_ICON[p.icon] ?? 'flow'} className="size-3.5 flex-none" />
-      <span className="flow-run__text" dir="auto">{p.text}</span>
+      <span className="flow-run__text" dir="auto">{lastKnown ? `${t('flow-last-known')}: ${p.text}` : p.text}</span>
       {run.loopCount > 0 && run.state !== 'ended' && <span className="flow-run__back" title={t('flow-run-went-back', { count: run.loopCount })}
         aria-label={t('flow-run-went-back', { count: run.loopCount })}><Icon name="wentBack" className="size-3" />{run.loopCount}</span>}
     </span>
@@ -325,14 +335,15 @@ export function StopTaskFlow({ flowKey, task, fallbackFocus }: {
  *  while a check runs: the run line then names its command itself. While the give waits for a plan limit it says until when, too. */
 export function FlowCardStep({ flowKey, run }: { flowKey: string | undefined; run: TaskFlowRun }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
+  const lastKnown = flowKey === undefined ? undefined : source?.lastKnown?.(flowKey);
   const sameFlow = flowOfRun(flows, flow, run);
   const limit = limitOfRun(source, sameFlow, run, source?.now ?? hubNow());
   useMinute(!!limit);
-  const checking = run.state === 'running' && sameFlow?.flow?.steps.find((s) => s.id === run.stepId)?.kind === 'check';
+  const checking = !lastKnown && run.state === 'running' && sameFlow?.flow?.steps.find((s) => s.id === run.stepId)?.kind === 'check';
   const step = run.state === 'ended' || checking ? undefined : stepLine(sameFlow, run);
   const distrust = distrustOfRun(source, sameFlow, run);
   return step ? <>
-    <p className="flow-note m-0 wrap-anywhere" data-flow-card-step="" dir="auto">{t('flow-section-step')} {step}</p>
+    <p className="flow-note m-0 wrap-anywhere" data-flow-card-step="" dir="auto">{lastKnown ? t('flow-last-known-step', { step }) : <>{t('flow-section-step')} {step}</>}</p>
     {distrust ? <p className="flow-note m-0 wrap-anywhere" data-flow-run-untrusted="">{t('flow-untrusted-machines', distrust)}</p>
       : limit && <p className="flow-note m-0 wrap-anywhere" data-flow-plan-limit="" title={resetAtText(limit.wait.resetsAtMs, limit.now)}>{planLimitSentence(limit.slot, sameFlow?.bindings ?? [], limit.wait, limit.now)}</p>}
   </> : null;
@@ -349,11 +360,12 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
   status?: string; fields?: { releasedBy?: string | null; releaseReason?: string | null } | null } }) {
   const { source, flow, flows } = useProjectFlow(flowKey);
   const heading = useRef<HTMLHeadingElement>(null);
+  const lastKnown = flowKey === undefined ? undefined : source?.lastKnown?.(flowKey);
   const run = task.flowRun;
   const limit = run && limitOfRun(source, flowOfRun(flows, flow, run), run, source?.now ?? hubNow());
   useMinute(!!limit);
   const blocked = blockedByFlow(task);
-  const giveBack = blocked && onGiveBack && <GiveBackToFlow onClick={onGiveBack} disabled={pending} />;
+  const giveBack = blocked && onGiveBack && <GiveBackToFlow onClick={() => { if (!lastKnown) onGiveBack(); }} disabled={pending || !!lastKnown} />;
   // Set aside by the flow, with no run this window knows (an ended run is no longer on its card): it says so.
   if (!run) {
     if (!blocked && todoLabels) {
@@ -376,13 +388,14 @@ export function TaskFlowSection({ flowKey, task, onGiveBack, pending, todoLabels
   const [note, output, head] = noteOf(run);
   return (
     <section className="flow-section" data-flow-section="" aria-label={t('flow-section-title')}>
+      {lastKnown && <p className="m-0 text-caption text-muted" data-flow-last-known={lastKnown}>{t('flow-last-known')} · {t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')}</p>}
       <div className="flex min-w-0 items-center gap-2">
         <h3 ref={heading} tabIndex={-1} className="m-0 flex flex-1 items-center gap-2 text-sm font-semibold normal-case tracking-normal"><Icon name="flow" className="size-4 text-muted" />{t('flow-section-title')}</h3>
         <StopTaskFlow flowKey={flowKey} task={task} fallbackFocus={() => heading.current} />
       </div>
       {reviewNotice && <p className="m-0 text-caption text-muted" data-review-flow="">{reviewNotice}</p>}
       <dl className="flow-kv">
-        <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={run.state === 'running' ? 'working' : 'plain'}>{stopped ? t('flow-state-stopped') : t(`flow-run-state-${run.state}`)}</Pill></dd>
+        <dt>{t('flow-section-flow')}</dt><dd><b>{run.name}</b> <Pill tone={!lastKnown && run.state === 'running' ? 'working' : 'plain'}>{lastKnown ? t('flow-last-known') : stopped ? t('flow-state-stopped') : t(`flow-run-state-${run.state}`)}</Pill></dd>
         {why && <><dt>{t(stopped ? 'flow-stop-label' : 'flow-pause-label')}</dt><dd data-flow-pause-reason="" className="wrap-anywhere">{why}</dd></>}
         {blocked && <><dt>{t('flow-section-aside-label')}</dt><dd data-flow-blocked="">{column ? t('flow-section-set-aside', { column }) : t('flow-section-blocked-unknown')}</dd></>}
         {/* A run the flow blocked ends on the step that blocked it; after a move to Blocked it is already on its next step. */}

@@ -7340,3 +7340,10 @@ notify-idle-body = { $count ->
 }
 notify-idle-body-named = { $name } has finished and is idle
 notify-idle-body-named-on = { $name } on { $machine } has finished and is idle
+
+# The writer's last report is readable without treating its lost capabilities as current.
+flow-last-known = Last known
+flow-last-known-step = Last known: step { $step }
+flow-machine-offline = This machine is not connected. This is the last flow information this window received; the flow may have moved on.
+flow-machine-reconnecting = This machine has reconnected. This is the last flow information this window received; new information is still arriving.
+flow-machine-changed = The flow changed while you were preparing this action. Review its latest information before sending again.

@@ -20,6 +20,14 @@ and the columns' flow line says the flow and its state. A machine's own board (R
 not in that list: it opens from **All projects** as its own card, and its dialog has a **Flow** tab after **Team** (t-6003 S3b-3c-3),
 which the board's flow line's **Open** also selects.
 
+## While a machine is not connected
+
+A machine's own board keeps its Flow tab and the named steps already known to this window, marked **Last known**. The notice says the flow may have moved on: a node runs by itself while its link is away. No current capability is inferred from that information. The page and cards show no running clocks or new expiry/plan warnings from old counts. An online machine that explicitly lacks flow support keeps the existing behavior; while a reconnected link awaits capabilities, the last-known view stays without actions.
+
+Set up, Change, Add flow, Set up again, Stop, Stop for this task, Return to flow and signing are unavailable. An open draft that changes a known flow keeps its words and never sends itself after reconnection; fresh capabilities and a person's own confirmation are required, with notice if the flow changed. A first-flow draft with no known flow still closes if its machine goes away; that separate limit is recorded in follow-ups. Another machine's absence does not disable a shared board. A forgotten machine is left out.
+
+Only the current, scoped View supplies these facts. A new snapshot can contain the matching in-force flow and its statement; if it does not, the window does not reconstruct the missing steps. Members and scoped windows without a statement retain the existing unknown-step wording. Nothing is stored in browser local storage or carried into another session.
+
 ## The board's flow line (frame 1, 3b)
 
 Over the columns, under the filters, while a flow is in force or just ended: **Flow** *name*, its state (**Running**, **Paused**,

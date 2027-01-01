@@ -18,9 +18,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   that keeps any `Command`'s pipes and std's `Child` waits for a stable `CommandExt::spawn_with_attributes`, or for a child type of our own.
   `PROC_THREAD_ATTRIBUTE_JOB_LIST` needs Windows 10 or Server 2016: refuse an older system before the helper is made.
 
-- **While a machine is away, the owner cannot read how the flow on its own board stood** (t-18367, 2026-12-31). The project has no Flow tab
-  then, Home tells nothing of the flow, and a card says only which flow it is in and that this window does not know the step. Nothing of it is
-  untrue, and all of it is back with the machine; the last known step, marked as such, is not kept.
+- **A first-flow draft closes when its machine goes away before any flow is known** (t-18771, by reading, 2027-01-01).
+  The last-known view keeps a draft that changes a known flow, but a first draft has no flow report to keep its page open.
+  Keeping that draft is a separate step; it must not invent a flow or send the words automatically when the machine returns.
 
 - **decision** **A machine's own board has no box for the reason of a Return** (t-18367, 2026-12-31). The machine takes the words and states
   `board.review_note.v1` since 0.3.112, but the hub does not pass that word on: it is not in `PUBLISHED_CAPABILITIES`

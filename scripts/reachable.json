@@ -353,7 +353,8 @@
     {"id": "machine.fleet-jobs.machine", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-fleet-tab=jobs]"}, {"click": "[data-fleet-jobs] [data-job-machine] > a"}], "expect": "[data-machine-jobs]"},
     {"id": "machine.fleet-updates.page", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-fleet-tab=updates]"}], "expect": "[data-fleet-updates]"},
     {"id": "machine.fleet-updates.machine-details", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-fleet-tab=updates]"}, {"click": "[data-fleet-machine-update] .machine-updates-page__actions a"}], "expect": ".shell-machine-part .machine-card[data-part=updates]", "wait": 10000},
-    {"id": "machine.fleet-updates.agent-programs", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-fleet-tab=updates]"}], "expect": "#fleet-agent-updates-title"}
+    {"id": "machine.fleet-updates.agent-programs", "steps": [{"hash": "#/machines"}, {"click": "[data-machine-fleet-tab=updates]"}], "expect": "#fleet-agent-updates-title"},
+    {"id": "flow.last-known-machine", "steps": [{"hash": "#/gallery/offline-flow"}, {"waitFor": ".theme-panel[data-theme=dark] [data-offline-flow-card] [data-flow-card-step]:has-text(\"cargo test\")"}, {"waitFor": ".theme-panel[data-theme=dark] [data-flow-page][data-flow-last-known=offline]:not(:has([data-flow-stop])):not(:has([data-flow-setup-open]:enabled))"}, {"hash": "#/agents"}], "expect": "[data-agent-row]"}
   ],
   "tablet": [
     {"id": "project.specialist.draft-undo", "steps": [{"hash": "#/projects/{project}/team"}, {"click": "[data-specialists] button:has-text('New specialist')"}, {"fill": "[data-specialists] textarea", "text": "Check the labels"}, {"hash": "#/projects/{project}/tasks"}, {"click": "main [data-project-view='team']"}], "expect": "[data-specialist-draft] button"},
@@ -559,7 +560,8 @@
     {"id": "phone.machine-list.all-agents", "steps": [{"hash": "#/machines"}, {"click": "[data-phone-machine-row] .machine-phone-row__agents"}], "expect": "[data-agent-use] tbody tr", "wait": 60000},
     {"id": "phone.machine-list.context-menu", "steps": [{"hash": "#/machines"}, {"rightClick": "[data-phone-machine-row] .machine-phone-row__head .os-tile"}], "expect": "[role=menu] [role=menuitem][data-label=\"Copy machine ID\"]"},
     {"id": "phone.machine-list.name-target", "steps": [{"hash": "#/machines"}, {"tapTarget": "[data-phone-machine-row] .machine-phone-row__name", "measureOnly": true}], "expect": "[data-phone-machine-list]"},
-    {"id": "phone.machine-list.agents-target", "steps": [{"hash": "#/machines"}, {"tapTarget": "[data-phone-machine-row] .machine-phone-row__agents", "measureOnly": true}], "expect": "[data-phone-machine-list]"}
+    {"id": "phone.machine-list.agents-target", "steps": [{"hash": "#/machines"}, {"tapTarget": "[data-phone-machine-row] .machine-phone-row__agents", "measureOnly": true}], "expect": "[data-phone-machine-list]"},
+    {"id": "phone.flow.last-known-machine", "steps": [{"hash": "#/gallery/offline-flow"}, {"waitFor": ".theme-panel[data-theme=dark] [data-offline-flow-card] [data-flow-card-step]:has-text(\"cargo test\")"}, {"waitFor": ".theme-panel[data-theme=dark] [data-flow-page][data-flow-last-known=offline]:not(:has([data-flow-stop])):not(:has([data-flow-setup-open]:enabled))"}, {"hash": "#/agents"}], "expect": "[data-agent-row]"}
   ],
   "machineDemo": [
     {"id": "machine.row-update-state", "steps": [{"machineAllState": "update"}], "when": "Existing signed-out demo; held restart wording on desktop and phone, both languages and themes. No update is sent."},

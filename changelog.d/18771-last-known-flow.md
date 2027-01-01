@@ -1,0 +1,1 @@
+- A machine's Flow page and card steps stay readable as last known while it is not connected. A draft that changes a flow keeps its words, and changing or stopping the flow waits for its connection and a fresh confirmation.
