@@ -186,7 +186,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a
   security read of its own: the ledger names the agent's project.
 - **A person cannot change the board of a project on one machine in the window** (t-13725, **decision**). Without Review and without a
-  team, `apps/web/src/components/BoardView.tsx` (`editable`) offers no new card, move, edit or finish, so a card lost before
+  team, `apps/web/src/components/BoardBody.tsx` (`editable`) offers no new card, move, edit or finish, so a card lost before
   [ADR-0125 Amendment D](../adr/0125-review-a-task-before-accepting-it.md) can stay "Doing" there with no way to remove it. A saved ordinary board now survives a restart;
   editing its cards in the window remains a separate step. The edits would go to
   `crates/agora-node/src/mesh_server/server.rs` `edit_own_board`, which serves only a board on the board store today.
@@ -255,10 +255,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   had gone from 24 to about 60 MB; nothing it holds grows. With one pool its worst keystrokes took about twice as long under heavy output,
   and two pools were not shown to cost nothing, so it keeps the default
   ([figures](../reviews/2026-12-24-does-anything-grow.md#fewer-pools-measured-no-cap)). Not measured: an hour with two pools.
-- **Wake the supervisor on events where possible** (t-13360). At 40 idle agents the loop used 21–24%
-  of node cycles on WHITE. Before changing its 100 ms cadence, provide wakeups for held and local process
-  exits and preserve the deadlines for retries, approvals and restarts. Compare the
-  [measured response times](../design/performance.md#how-much-of-the-idle-node-goes-to-the-inbox-writer-t-13360).
 - **A start can wait behind a keeper that does not answer** (t-15499; as before it). When a keeper's link failed, it is silent, and no keeper of
   the newest version runs, the start of another agent waits up to 10 s for it, once in 30 s.
 - **A start larger than the link's buffer still costs the link of a late keeper** (ADR-0202 decision 1). The node gives a frame 5 s to go out. On
@@ -506,7 +502,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     minutes when it is only a little too slow. The
     [proposal](../design/performance.md#bounding-a-slow-windows-staleness-the-proposal-t-6736-2026-12-13) is a 1 MiB send buffer, after
     one owed measurement (phones and full-speed windows); not built. An ordinary phone link is fine (t-13668).
-  - **Group commit of a node's events** is designed and parked: build it when ingest misses the offered rate or real groups reach 8 events
+  - **Group commit of a node's events**: seven quiet kinds share a commit since c616d650f (`event_run.rs`). The wider form, for every kind,
+    is designed and parked: build it when ingest misses the offered rate or real groups reach 8 events
     ([design](../reviews/2026-12-09-hub-group-commit-design.md)).
 
 - **The direct terminal path** (M3.8, ADR-0023, t-6740): measure a key's echo with window and node on one machine and the hub across a WAN
@@ -666,13 +663,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   measured on Windows, AERO, 2026-12-30). After the first accepted connection, fast reconnect rounds remember that address and try it
   first for the same hub record (`t-18252`), but the memory lives in the process only, so a freshly started node (and slow rounds after
   five minutes without the hub) still tries addresses in their original order.
-- **A stopped flow does not tell its owner that the board was behind the log** (t-18371, by inspection, 2026-12-31).
-  After a hub takeover the leader gets the reason, but the owner sees only that the flow stopped. Add a `BoardBehind` line
-  to the history of each task in hand and show it on the flow page and in the TUI in English and Turkish. Tell the owner
-  to check the tasks in hand before starting the flow again.
-- **Starting a flow again after a takeover can give work a second time** (t-18371, by inspection, 2026-12-31).
-  A board behind the log stops the whole flow. A claim seen only in the log can still be missing from the board when the owner starts
-  it again. Check the tasks in hand first. Test a new start with a second card claimed only in the log and reconcile it before another give.
+- **A stopped flow does not tell its owner that the board was behind the log** (t-18371, by inspection, 2026-12-31; narrowed by t-18379).
+  After a hub takeover the leader gets the reason, and a press refused on a card held behind says why and what to do. The task's
+  history still has no line for it, so the flow's page and the TUI cannot show it. Add a `BoardBehind` line to the history of each task in
+  hand, shown in both, in English and Turkish.
 - **A field React controls can lose what was just typed, seldom** (t-18239, agent-5 and agent-69, 2026-12-31). If React draws the field between
   the browser's `input` event and its own listener, it writes the old `value` back, finds nothing changed and never calls `onChange`. Seen
   only in Add project's folder, in WebKit, which holds its own words now (`SidebarProjects.tsx`, `defaultValue`). About 78 other lines
@@ -688,8 +682,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **The node's `git::` and `ledger::` tests have not run on Windows since round 66** (t-17992): AERO's memory guard stopped them, and round 69
-  ran the daemon's tests there only. Run them on one tree before a release.
 - **Git Bash's interactive shell loses the first key typed after a window resize** (t-15545, measured on WHITE 2026-12-26, Windows
   10.0.26300, GNU bash 5.3.15 of Git for Windows). Seen once as the red of `cli`'s `start_attach_stop_from_the_command_line` (the shell
   got `tty size`). The raw-reader controls lost none: straight into an `agora-platform` pseudo-console 19,800 keys over 3,382 resizes, and through
@@ -826,10 +818,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the empty home and fetches the registry's index each time; without a network these tests are red. Seen in 75 tests,
   two in `session_pick_acp` and the others in `agora-node`; with `CARGO_HOME` set by hand they pass offline. The way on: keep it there as
   `RUSTUP_HOME` is kept.
-- **Two tests of `start_step.rs` were not tried under a moved clock** (t-17803, 2026-12-30). All other Rust tests that run on
-  Linux were looked at under dates in 2027 and 2028 with a preloaded clock. `the_step_gives_the_agent_what_the_fork_gives_it` and
-  `a_passed_descriptor_reaches_the_agent_through_the_step_as_through_the_fork` compare what a confined program prints, and that program
-  may not open the preload. Neither names a date.
 - **win**: On WHITE (2026-12-30, `2300ab85c173`), the first full walk stopped at `scripts/e2e-reachable.mjs:609`
   after 401 checks. After the other node restarted, `task_create` on the original node timed out at 15 s. The next
   `task_claim` had no task id. The exact error was
@@ -843,8 +831,25 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The first isolated run also timed out (5,011 ms, 1 of 2 passed). The second passed both at the original timeout.
   Check which file reads or imports wait under load before changing the timeout.
 - **win**: `git::tests::a_windows_diff_stops_git_at_its_time_bound_and_says_it_was_cut` is red in whole runs on WHITE (7.57 s in round 56,
-  7.14 s in round 61, against 5 s) and green alone (5 of 5 on 2026-12-29, 1.2 to 1.4 s). Whether only the machine's load makes it late, or
-  the bound itself is kept late when Git is slow to end, is not measured: say which before the test's limit is touched.
+  7.14 s in round 61, 8.88 s in round 80, under heavy load and with the cut and the time bound both reported, against 5 s) and green alone
+  (5 of 5 on 2026-12-29; 10 of 10 on round 79's tree and 10 of 10 on round 80's on 2027-01-01). Whether only the machine's load makes it
+  late, or the bound itself is kept late when Git is slow to end, is not measured: the test prints the time the call took only when it is
+  red. Print it on green too, then say which before the test's limit is touched.
+- **win**: Three `agora-node` tests were each red once, only in a whole `--lib` run on WHITE under load, and 10 of 10 green alone (round 80's
+  trial tree `f7f9d1ce4efc`, 2027-01-01; two whole runs of 737 s and 2985 s, a different one each time). What each waits for and what it got:
+  (1) `split_start_tests::an_adapter_agents_start_holds_no_lock_through_its_handshake`: `wait_for` gives the slow fake adapter 20 s to
+  write its pid file (`supervisor/tests.rs`, "the adapter never started"); it did not come in 20 s. (2)
+  `split_start_tests::more_than_eight_changes_at_once_are_saved_on_the_next_ticks`: `after_a_kill` found no run id
+  (`process_run_id(pid, true)` was `None`), so one of the 20 `--linger` fake agents had no readable process at that moment; there is no
+  time bound, the test assumes every one still runs. (3) `control::flow::tests::a_direct_give_waits_for_a_persons_draft_then_goes_once`:
+  after the text it sleeps 250 ms for Enter, which goes 150 ms after the text, counts the terminal's inputs (3), and after a second
+  tick found 4 (`control/flow.rs`): either Enter came after the 250 ms or that tick typed again, the fault the test guards; 10 of 10 alone
+  points to the first, a log of what the fourth input was would tell. Each wants a wait for the event it needs instead of a fixed time,
+  or in (2) a check that the agent still runs.
+- **Terminal client, answers: two small leftovers** (2027-01-01). A request to start an agent that was read to its end in the reader is
+  allowed by the next y although the panel shows its card cut; if two such requests were both read and one takes the other's place, a y
+  more than 600 ms later allows the second. And the earlier split view's rule for y and n (`split_may_answer`) is tested, but no test
+  presses a key through its loop.
 - **The phone's Machines tabs were measured 11 px apart once** (`phone.machine-fleet.tabs-stay`, 390 light, AERO,
   2026-12-29): All at 47, Map at 36. In 100 later page states, 12,438 drawn frames, the row stood at 72 in every one, so both values came
   from another layout. The check waits now for theme and fonts on every page and prints the geometry when it is red. Cause not found.
@@ -991,14 +996,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
   preflight checks that both authority files exist; it cannot tell whose they are. Binding a database to an authority or signed
   hub record needs a separate identity design and review. For now, carry the original pair by hand or use `hub import` and rejoin.
-- **The web files inside the program stand close to their line** (t-15541; measured 2026-12-28): 1,889,621 of 1,920,000 bytes with the
-  new look, the line raised by 30,000 for it that day, as `check-web-size.mjs` counts them (deflated). Giving a part its own words costs a little here, so no further part gets them until there is
+- **The web files inside the program stand close to their line** (t-15541): 1,879,990 of 1,920,000 bytes when the message table below
+  landed (2026-12-29), as `check-web-size.mjs` counts them (deflated); measure again before relying on it. The line rose by 30,000 for the
+  new look on 2026-12-28. Giving a part its own words costs a little here, so no further part gets them until there is
   room. What filled it on 2026-12-26, in deflated KB, each part's share estimated from the source maps: the window's own code about 1,020 (components 362,
   `net` 169, the Office 81, message types 72, themes 45, the rest about 290), libraries about 395 (three 132, xterm with its parts 128,
   react 69, highlight.js 44), words 184 (English 102, Turkish 82), fonts 123, styles 69, the Office's floor picture 57, icons 31. One thing
   decided on 2026-12-28: the component gallery and the demo's data, about 36 of it, stay, because the browser scripts test the files we ship.
-  On the shelf since 2026-12-29 (t-16954): the message classes as a table saves 34,782 bytes, but the largest paint comes about 20 to 30 ms later and 163 lines read
-  generated code by its shape. The trial is the patch 5-t16954t. Next, if room is needed: a lighter Office floor picture (about 7 KB).
+  Landed on 2026-12-29 (t-16954, 750cca492): the message classes come from a table, 38,034 bytes less
+  ([numbers](../design/performance.md#the-protocols-messages-as-a-table-t-16954-2026-12-29)). Next, if room is needed: a lighter Office
+  floor picture (about 7 KB).
   On the shelf since 2026-12-31 (t-17982): the agent icons' points on a grid of at least 1,200 steps across saves 5,575 bytes, but some edge
   pixels change (more than 8 of 255: 61 of 9,268 at 24 px, 329 of 31,358 at 48 px, all icons together; one more decimal: 8 and 7, saving
   about 2,900). The patch is T17982-ICONS (sha256 3ebe8ae6fdb2, tree c916c3398f9e), 111 lines that rewrite the icons' paths in the build.
