@@ -1397,6 +1397,13 @@ pub fn frame_with_signs(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> Stri
         ],
     );
     status.push_str("  ");
+    // On a narrow terminal give the whole line to a notice before cutting its next step.
+    if !v.notice.is_empty()
+        && crate::app::text_width(&status) + crate::app::text_width(v.notice) + 1
+            > usize::from(cols)
+    {
+        status.clear();
+    }
     status.push_str(&if v.notice.is_empty() {
         t(
             if v.viewer {
@@ -1815,6 +1822,35 @@ mod tests {
             f.contains("\x1b[7m\x1b[1m   ◐ agent-1  claude-code"),
             "{f:?}"
         );
+    }
+
+    #[test]
+    fn a_lost_reply_keeps_its_next_step_at_eighty_columns() {
+        let s = snapshot();
+        let tr = agora_i18n::Catalog::turkish();
+        let say = |id: &str, args: &[(&str, Arg)]| tr.render(id, args).unwrap();
+        for id in [
+            "tui-start-uncertain",
+            "tui-forget-uncertain",
+            "tui-prompt-uncertain",
+            "tui-stop-uncertain",
+            "tui-config-uncertain",
+        ] {
+            let notice = say(id, &[]);
+            let view = View {
+                snapshot: &s,
+                selected: "mac2/agent-2",
+                screen: None,
+                notice: &notice,
+                color: false,
+                cols: 80,
+                rows: 10,
+                now_ms: 0,
+                viewer: false,
+            };
+            let rows = plain_rows(&frame(&view, &say), 10);
+            assert!(rows[9].contains(notice.as_str()), "{id}: {}", rows[9]);
+        }
     }
 
     #[test]
