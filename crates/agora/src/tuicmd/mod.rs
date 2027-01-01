@@ -1622,7 +1622,6 @@ fn split_answer_turn(
     // Only the request on the screen, once it stood there: never one that took its place since.
     if !split_may_answer(s, selected, drawn, now) {
         *notice = say.text(key!("tui-look-again"), &[]);
-
         return false;
     }
     if k == b'y' {
@@ -1647,7 +1646,6 @@ fn split_answer_turn(
                     return true;
                 }
             }
-
             return false;
         }
     }
@@ -1664,12 +1662,10 @@ fn split_answer_turn(
         .is_some()
     {
         *notice = say.text(key!("tui-split-read-first"), &[]);
-
         return false;
     }
     if k == b'y' && !confirm_skipping_start(say, s, selected, &text, &mut Plain::new(rx)) {
         *notice = String::new();
-
         return false;
     }
     let reply = if k == b'y' {

@@ -256,7 +256,7 @@ pub(super) fn draw_console(
         );
     });
     let requests = if drawn.is_ok() { requests } else { Vec::new() };
-    if drawn.is_ok() && dialog.is_some() {
+    if drawn.is_ok() && (dialog.is_some() || note.is_some()) {
         c.drawn_requests.cover();
     } else if c.app.palette.is_some() {
         c.drawn_requests.show_covered(requests, Instant::now());

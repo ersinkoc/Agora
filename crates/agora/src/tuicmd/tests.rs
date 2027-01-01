@@ -4504,6 +4504,41 @@ mod viewer_console_tests {
         assert!(notice.contains("node.unknown"), "{notice}");
     }
 
+    #[test]
+    fn t18923_a_long_notice_does_not_forget_a_read_start_at_eighty_columns() {
+        let say = Say(agora_i18n::Catalog::english());
+        let area = Area { width: 80, ..WIDE };
+        for notice in [
+            say.text(key!("tui-app-start-read"), &[]),
+            "another long notice ".repeat(5),
+        ] {
+            let h = hub(PersonRoleOnHub::Owner);
+            let mut session = Session::connect(&h.hub, "token").unwrap();
+            let mut c = wide_console(area);
+            let a = &mut c.snapshot.as_mut().unwrap().approvals[0];
+            a.action = "agent.start".into();
+            let prompt = "read it all. ".repeat(1200);
+            a.detail = format!(r#"{{"kind":"codex","prompt":"{prompt}"}}"#);
+            let id = a.approval_id.clone();
+            picture(&say, &mut c, area, None);
+            c.drawn_requests.mark_read(&id);
+            c.notice = notice;
+            c.note.open = true;
+            picture(&say, &mut c, area, None);
+            assert!(c.note.drawn);
+            c.note.open = false;
+            c.notice.clear();
+            picture(&say, &mut c, area, None);
+            stand();
+            assert!(
+                command(&say, &mut session, &no_keys(), false, &mut c, area, 'y'),
+                "{}",
+                c.notice
+            );
+            assert_eq!(rows(&h).len(), 1);
+        }
+    }
+
     /// The earlier split view: y and n answer only the request of the last picture, once it stood there.
     #[test]
     fn the_split_view_answers_only_the_request_it_drew() {
