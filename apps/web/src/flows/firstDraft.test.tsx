@@ -113,6 +113,23 @@ describe('the draft of a first flow', () => {
   }, 15_000);
 });
 
+/** The flow in force ends by its own time, or others fill the last place, while the machine is away. */
+it.each(['the other flow ended', 'the last place was filled', 'it takes one flow only'])('the draft of a flow beside others stays when the machine is back and %s', async (what) => {
+  running('first', 7); draw();
+  const words = await draft(openers().find((b) => b.textContent === t('flow-add-open'))!);
+  link(false, 1); draw(); link(true, 2); caps(what === 'it takes one flow only' ? ['flow.v1', 'flow.give.v1'] : CAPS);
+  if (what === 'the other flow ended') event({ body: 'flowChanged', producerId: N, flowChanged: { projectId: P, name: 'first', flowSha256: new Uint8Array(32).fill(7),
+    state: agora.v1.FlowState.FLOW_STATE_EXPIRED, teamVersion: 3 } });
+  if (what === 'the last place was filled') for (const sha of [8, 9, 10, 11, 12, 13, 14]) event({ body: 'flowChanged', producerId: N,
+    flowChanged: { projectId: P, name: `more-${sha}`, flowSha256: new Uint8Array(32).fill(sha), state: agora.v1.FlowState.FLOW_STATE_ENABLED, teamVersion: sha } });
+  draw();
+  expect(text()).toBe(words);
+  if (what === 'the last place was filled') expect(v.flows?.get(teamKey(P, N))?.beside).toHaveLength(7);
+  // A board that takes one flow only: the statement would end the running one, and the draft says so.
+  if (what === 'it takes one flow only') expect(q('[data-flow-replace]')!.textContent).toContain('first');
+  expect(enable).not.toHaveBeenCalled();
+}, 15_000);
+
 it('the draft of a flow beside others keeps its words too', async () => {
   running('first', 7); draw();
   const add = openers().find((b) => b.textContent === t('flow-add-open'))!;

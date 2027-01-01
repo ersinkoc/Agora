@@ -97,6 +97,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   const { source, flow: last, flows } = useProjectFlow(key);
   const lastKnown = key === undefined ? undefined : source?.lastKnown?.(key);
   const draft = useOpenDraft(key);
+  const [addSlot, setAddSlot] = useState<HTMLElement | null>(null);
   const [chosen, setChosen] = useState<string>();
   // t-15686: opened from Needs you's word that a flow ends: that flow, with the focus on the button that gives it more time.
   const { asked, onLanded } = useContext(FlowEnds);
@@ -127,13 +128,18 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
       <a className="kit-btn kit-btn--sm ms-auto" href={machinesHash(m.id)} aria-label={t('machine-manage-name', { name: visible(m.name) })}>{t('shell-machine-manage')}</a>
     </li>)}</ul>
   </Panel>;
+  // ADR-0169 Amendment D (t-11088 c3): another flow beside the ones in force, where the board takes several. It stands outside both pages
+  // below, so that its open draft stays when the flow it was to run beside ends, or another window fills the last place.
+  const addable = !!source.enable && inForce.length > 0 && inForce.length < MAX_FLOWS && !!(source.manyOffered?.(key) || (lastKnown && draft === 'beside'));
+  const beside = source.enable && (addable || draft === 'beside')
+    ? <SetupFlowButton source={source} flowKey={key} draft="beside" slot={addSlot} fallbackFocus={fallbackFocus} label={t('flow-add-open')} /> : undefined;
   // The draft of a first flow stays where it is when a flow comes into force meanwhile: it says so itself, and its words are kept.
   if (!flow || flow.state === 'replaced' || draft === 'first') {
-    return <div ref={content} tabIndex={-1} className="grid gap-3" data-flow-page="none">
+    return <><div ref={content} tabIndex={-1} className="grid gap-3" data-flow-page="none">
       <EmptyState icon="flow" title={t('flow-none-title')} line={<>{t('flow-none-line')}<br /><span className="text-caption">{t(owner ? 'flow-none-owner' : 'flow-none-member')}</span></>}
         action={source.enable ? <SetupFlowButton source={source} flowKey={key} draft="first" current={flow?.state === 'replaced' ? undefined : flow} fallbackFocus={fallbackFocus} label={t('flow-setup-open')} variant="primary" size="md" /> : undefined} />
       {machineList}
-    </div>;
+    </div>{beside}</>;
   }
   const now = clock;
   const tasks = tasksInFlow(board, flow);
@@ -152,7 +158,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
   const distrust = untrustedLine(source, flow);
   const stillWhy = still && pauseExplanation(still.flowRun);
   return (
-    <div ref={content} tabIndex={-1} className="flow-page grid gap-3" data-flow-page={flow.state} data-flow-last-known={lastKnown}>
+    <><div ref={content} tabIndex={-1} className="flow-page grid gap-3" data-flow-page={flow.state} data-flow-last-known={lastKnown}>
       {lastKnown && <Callout tone="info" icon="machine" title={t('flow-last-known')}><p className="m-0">{t(lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')}</p></Callout>}
       {inForce.length > 1 && <FlowList board={board} flows={inForce} chosen={flow.sha} onChoose={setChosen} phone={phone} fallbackFocus={fallbackFocus} />}
       <section className="kit-card grid gap-3" aria-label={flow.name} data-flow-chosen={flow.sha}>
@@ -160,9 +166,7 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
           {/* The name keeps at least 14rem: when the buttons leave it less, they take their own row under it (as on the board's line). */}
           <span className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 ${phone ? 'flex-wrap' : ''}`}><b className={phone ? 'min-w-0 wrap-anywhere text-title' : 'truncate text-title'}>{flow.name}</b><FlowTold flow={flow} among={inForce} />{lastKnown ? <span className="text-caption text-muted">{t('flow-last-known')}</span> : <FlowStatePill state={flow.state} paused={!!still} still={source.standsStill?.(flow)} />}</span>
           {source.enable && <span className="contents" data-flow-change=""><SetupFlowButton source={source} flowKey={key} current={flow} fallbackFocus={fallbackFocus} label={t(flow.state === 'enabled' && !still ? 'flow-setup-change-open' : 'flow-setup-again')} /></span>}
-          {/* ADR-0169 Amendment D (t-11088 c3): another flow beside the ones in force, where the board takes several. */}
-          {source.enable && inForce.length > 0 && inForce.length < MAX_FLOWS && (source.manyOffered?.(key) || (lastKnown && draft === 'beside')) &&
-            <SetupFlowButton source={source} flowKey={key} draft="beside" fallbackFocus={fallbackFocus} label={t('flow-add-open')} />}
+          {addable && <span ref={setAddSlot} className="contents" />}
           {!phone && <StopFlowButton source={source} flow={flow} fallbackFocus={fallbackFocus} />}
         </div>
         {!lastKnown && <p className="m-0 text-caption text-muted">
@@ -239,6 +243,6 @@ export function FlowPage({ board, phone, onOpenBoard }: { board: BoardModel; pho
           {machineList}
         </div>
       </div>
-    </div>
+    </div>{beside}</>
   );
 }

@@ -241,6 +241,9 @@ interface PendingSign {
   teamVersion: string | undefined;
   /** The selected flow this confirmation was prepared against, not an earlier draft's opening version. */
   flowShaAtConfirm: string | undefined;
+  /** The flows in force then, when the statement ends all of them (v1): the board takes it whatever runs by now, so it is asked again
+   *  when they changed. With v2 the board itself refuses a flow that is not there any more. */
+  endsAtConfirm?: string;
   bytes: Uint8Array;
   flow: Flow;
   sha8?: string;
@@ -471,6 +474,9 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
     : placeReason ? placeReason
     : reviewOff ? (idleReason ? `${t('flow-setup-review-off')} · ${idleReason}` : t('flow-setup-review-off'))
     : idleReason;
+  const inForceShas = inForce.map((f) => f.sha).sort().join(' ');
+  const changedSinceConfirm = !!pendingSign && (pendingSign.flowShaAtConfirm !== current?.sha
+    || (pendingSign.endsAtConfirm !== undefined && pendingSign.endsAtConfirm !== inForceShas));
   const openSignConfirm = () => {
     if (!flow || reason || !source.enable || busy) return;
     // Freeze the exact UTF-8 bytes and parse them fresh so the summary and the signed payload cannot diverge.
@@ -518,6 +524,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
       ...(team?.version && pins.length ? { specialists: { teamVersion: team.version, pins } } : {}),
       teamVersion: team?.version,
       flowShaAtConfirm: current?.sha,
+      ...(manyChoice ? {} : { endsAtConfirm: inForceShas }),
       bytes, flow: snapFlow, bindings: snapBindings, takes: snapTakes, parts: snapParts, checks: snapChecks, messages: snapMessages, edgeNotes: snapEdgeNotes,
       machines: snapMachines, machineWarnings: snapWarnings, limits: snapLimits, hours: snapHours,
       draft: draftKey,
@@ -535,7 +542,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   };
   const signAndStart = () => {
     if (!pendingSign || !pendingSign.sha8 || !source.enable || source.away || source.lastKnown?.(flowKey) || busy || signingRef.current) return;
-    if (pendingSign.flowShaAtConfirm !== current?.sha) {
+    if (changedSinceConfirm) {
       clearPending(); setError({ key: 'flow-machine-changed' }); return;
     }
     const snap = pendingSign;
@@ -776,7 +783,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               device={source.device ? visible(source.device) : undefined}
               busy={busy}
               disabledReason={cutOff ? cutOff
-                : !busy && !sentInForce && pendingSign.flowShaAtConfirm !== current?.sha ? t('flow-machine-changed') : undefined}
+                : !busy && !sentInForce && changedSinceConfirm ? t('flow-machine-changed') : undefined}
               returnFocus={() => startButton.current}
               fallbackFocus={() => cancelButton.current}
               onCancel={() => { if (!busy) clearPending(); }}

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TeamContext, type TeamSource } from '../components/teamSource';
-import { setLanguage } from '../i18n';
+import { setLanguage, t } from '../i18n';
 import { teamKey, WIRE_ROLE } from '../net/team';
 import { DEMO_TEAM, fixedFlowSource } from './flowDemo';
 import { LEAD_DEV_REVIEW_TOML } from './flowTemplate';
@@ -61,6 +61,21 @@ it('a flow added beside the running one names it as soon as a specialist makes t
   expect(button('[data-flow-replace]').textContent).toContain('night-run');
   await act(async () => { button('[data-flow-start]').click(); await new Promise(r => setTimeout(r, 20)); });
   expect(button('[data-flow-sign-confirm]').textContent).toContain('night-run');
+});
+
+it('refuses the signature when another flow came into force than the one the box names', async () => {
+  const flows = (name: string, sha: string) => { const f = { ...source.flow('p')!, name, sha }; return { ...source, manyOffered: () => true, flow: () => f, flows: () => [f] }; };
+  const draw = (now: typeof source) => <SetupFlowDialog source={now} flowKey="p" onClose={() => {}} />;
+  const before = flows('night-run', 'aa'.repeat(32));
+  await mount(draw(before));
+  act(() => button('[data-flow-part="developer"] [aria-pressed]').click());
+  await act(async () => { button('[data-flow-start]').click(); await new Promise(r => setTimeout(r, 20)); });
+  expect(button('[data-flow-sign-go]').disabled).toBe(false);
+  await act(async () => root.render(<TeamContext.Provider value={teams}>{draw(flows('from-elsewhere', 'bb'.repeat(32)))}</TeamContext.Provider>));
+  expect(button('[data-flow-sign-held]').textContent).toBe(t('flow-machine-changed'));
+  expect(button('[data-flow-sign-go]').disabled).toBe(true);
+  await act(async () => button('[data-flow-sign-go]').click());
+  expect(enable).not.toHaveBeenCalled();
 });
 
 it('blocks a stale revision until selected again, including after reopening the board', async () => {
