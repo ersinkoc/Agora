@@ -1686,7 +1686,7 @@ fn start_again_without_a_native_session_respects_the_saved_choice_and_current_po
     if !supported() {
         return;
     }
-    for (name, policy, skips, reason) in [
+    for (name, policy, skips, permission_reason) in [
         ("again-allow", "", true, None),
         (
             "again-forbid",
@@ -1782,7 +1782,7 @@ fn start_again_without_a_native_session_respects_the_saved_choice_and_current_po
                     event.body.as_ref(),
                     Some(v1::event::Body::AgentStarted(start))
                         if start.agent_id == id && start.skips_permissions == skips
-                            && start.resume_permission_reason.as_deref() == reason
+                            && start.resume_permission_reason.as_deref() == permission_reason
                 )),
             "{name}"
         );

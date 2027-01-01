@@ -85,12 +85,27 @@ impl Rig {
             .is_none());
     }
 
+    fn resumable_manifest(&self) {
+        // The real resume controls need a live process, not the fake agent's usage error.
+        let script = self.root.join("resume.toml");
+        fs::write(&script, "[[frame]]\ntext = \"up\\n\"\ndelay_ms = 600000\n").unwrap();
+        let launch = vec![
+            crate::supervisor::fake_agent_bin::path(),
+            "--script".to_owned(),
+            script.to_string_lossy().into_owned(),
+        ];
+        let mut resume = launch.clone();
+        resume.extend(["--session-id".to_owned(), "{session_id}".to_owned()]);
+        let launch = serde_json::to_string(&launch).unwrap();
+        let resume = serde_json::to_string(&resume).unwrap();
+        fs::write(self.cfg.manifests_dir.join("probe.toml"), format!(
+            "kind = \"probe\"\ndisplay_name = \"P\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n[resume]\nargv = {resume}\n"
+        )).unwrap();
+    }
+
     fn interrupted(&mut self) {
         self.cfg.resume_all = true;
-        let exe = serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
-        fs::write(self.cfg.manifests_dir.join("probe.toml"), format!(
-            "kind = \"probe\"\ndisplay_name = \"P\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{exe}]\n[resume]\nargv = [{exe}, \"{{session_id}}\"]\n"
-        )).unwrap();
+        self.resumable_manifest();
         let ledger = crate::ledger::Ledger::open(&self.cfg.data_dir, 1_000).unwrap();
         ledger.observe(
             &Body::AgentStarted(v1::AgentStarted {
@@ -133,10 +148,7 @@ impl Rig {
             format!(r#"{{"project_id":"{PROJECT}"}}"#),
         )
         .unwrap();
-        let exe = serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
-        fs::write(self.cfg.manifests_dir.join("probe.toml"), format!(
-            "kind = \"probe\"\ndisplay_name = \"P\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{exe}]\n[resume]\nargv = [{exe}, \"{{session_id}}\"]\n"
-        )).unwrap();
+        self.resumable_manifest();
         let ledger = crate::ledger::Ledger::open(&self.cfg.data_dir, 1_000).unwrap();
         let path = project.to_string_lossy().into_owned();
         let workspace = format!("directory:{path}");
