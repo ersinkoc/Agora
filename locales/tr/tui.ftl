@@ -125,10 +125,10 @@ tui-chat-watching = Yalnız izleyebilirsiniz. İstek, mod ve model için üye ro
 tui-chat-mode = mod { $mode }
 tui-chat-model = model { $model }
 tui-chat-context = bağlam %{ $percent }
-tui-notice-turn_failed = (sıra başarısız oldu, hata { $rpc_code }; sağlayıcısı isteği reddetmiş olabilir) { $stderr_tail }
-tui-notice-turn_stopped = (ajan sırasını bitirdi: { $stop_reason })
+tui-notice-turn_failed = (tur başarısız oldu, hata { $rpc_code }; sağlayıcısı isteği reddetmiş olabilir) { $stderr_tail }
+tui-notice-turn_stopped = (ajan turunu durdurdu: { $stop_reason })
 tui-notice-agent_silent = (bir süre sustu ve hata yazdı) { $stderr_tail }
-tui-notice-turn_empty = (sıra tek kelime söylenmeden bitti; sağlayıcısı isteği reddetmiş olabilir) { $stderr_tail }
+tui-notice-turn_empty = (tur tek kelime söylenmeden bitti; sağlayıcısı isteği reddetmiş olabilir) { $stderr_tail }
 tui-notice-agent_exited = (ajan durdu, adım { $stage }, çıkış kodu { $exit_code }: { $stderr_tail })
 tui-notice-agent_refused = (ajan başlamayı reddetti, adım { $stage }, hata { $rpc_code }: { $detail })
 tui-notice-no_answer = (ajan bu isteği { $waited_ms } ms içinde aldığını onaylamadı; hâlâ üzerinde çalışıyor olabilir)
@@ -1346,8 +1346,8 @@ tui-batch-why-unsent = Gönderilmedi: siz önce durdurdunuz.
 tui-batch-result-keys = Görev listesine dönmek için bir tuşa basın.
 
 # A waiting message the node dropped, or whose send ended without an answer: its saved words remain readable.
-tui-notice-queue_dropped-one = (Bekleyen bir istem gönderilmedi: sıra kuyruk atılarak iptal edildi, ajan sona erdi ya da istem gönderilemedi.)
-tui-notice-queue_dropped = (Bekleyen { $count } istem gönderilmedi: sıra, kuyruk boşaltılarak iptal edildi, ajan sona erdi ya da bir istem gönderilemedi.)
+tui-notice-queue_dropped-one = (Bekleyen bir istem gönderilmedi: tur iptal edilip bekleyenler silindi, ajan kapandı ya da istem gönderilemedi.)
+tui-notice-queue_dropped = (Bekleyen { $count } istem gönderilmedi: tur iptal edilip bekleyenler silindi, ajan kapandı ya da bir istem gönderilemedi.)
 tui-notice-prompt-words = Mesajınız: { $text }
 tui-notice-prompt-cut = (Bu mesajın sonu saklanmadı.)
 tui-notice-prompt-images = { $count ->
