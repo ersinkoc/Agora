@@ -672,6 +672,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   After a hub takeover the leader gets the reason, and a press refused on a card held behind says why and what to do. The task's
   history still has no line for it, so the flow's page and the TUI cannot show it. Add a `BoardBehind` line to the history of each task in
   hand, shown in both, in English and Turkish.
+  Read-only review through 85 (t-18980, 2027-01-01) found no distinct cause in the published events: `stopped`, `inconsistent` and
+  `refused` also describe other cases, and only the leader's notice names this one. The proposed `board_behind` word for the existing
+  pause reason and flow-history text awaits the maintainer's protocol decision (t-18777); older readers would keep their generic line.
 - **Letters still being put together can be lost when the page is drawn in that moment, seldom** (t-18239, t-18744, 2027-01-01). Every other
   typed text is kept by `apps/web/src/keys/keepTyped.ts`. It leaves out a composition (an input method, a dead key, a phone's suggestions):
   a value written back there ends the word and doubles its letters (seen in Chromium). So React can still write the old value back between
