@@ -692,8 +692,8 @@ impl Node {
         // ADR-0062 item 4: `agora node run --resume auto` brings back every such agent, whatever its kind and folder, unless the
         // policy file has a `resume` line, which always wins (the stricter one). At most AUTO_RESUME_TOTAL at a start, none brought
         // back by itself in the last AUTO_RESUME_COOLDOWN_MS, and AUTO_RESUME_MAX at a time so a machine coming back does not start
-        // everything at once: the first round here, before the socket answers, the others every AUTO_RESUME_GAP after (each still
-        // offered until then; one resumed or started again by hand meanwhile is refused and skipped).
+        // everything at once: the final worker starts the first round without delaying the socket, then waits AUTO_RESUME_GAP
+        // between rounds (each still offered until then; one resumed or started again by hand meanwhile is refused and skipped).
         // ADR-0205: chosen before they are announced, so the announcement says why each other one is not brought back.
         let resume = read_policy(&cfg.data_dir.join(POLICY_FILE)).resume;
         let carry_on = !resume.no_carry_on;

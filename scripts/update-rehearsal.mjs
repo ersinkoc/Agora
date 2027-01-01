@@ -422,8 +422,19 @@ async function inside({ old: OLD, next: NEW, program: OLD_PROGRAM, other, events
     };
     const put = (to) => { fs.copyFileSync(`${P}/new${EXE}`, `${to}.next`); fs.chmodSync(`${to}.next`, 0o755); if (WIN) fs.renameSync(to, `${to}.was`); /* a running program can be moved, not replaced */ fs.renameSync(`${to}.next`, to); };
     let was = '';
-    const node = async (m, name, version = NEW) => {
-      const at = Date.now(); await m.restart('node'); await until(async () => (await m.agora('agent', 'list')).out.includes('running'), 60, 50);
+    const runningIds = async (m) => {
+      const listed = await m.agora('agent', 'list');
+      if (listed.code !== 0) throw new Error(`${m.id}: agent list failed: ${listed.out}`);
+      return listed.out.split('\n').filter((line) => /\trunning$/.test(line)).map((line) => line.split('\t')[0]);
+    };
+    const waitForAgents = async (m, expected, name) => {
+      let seen = [];
+      const ready = await until(async () => { seen = await runningIds(m); return expected.every((id) => seen.includes(id)); }, 60, 50);
+      check(`${name}: ${m.id}'s previously running agents are back`, !!ready, `${expected} / ${seen}`);
+    };
+    const node = async (m, name, version = NEW, ending = []) => {
+      const expected = (await runningIds(m)).filter((id) => !ending.includes(id));
+      const at = Date.now(); await m.restart('node'); await waitForAgents(m, expected, name);
       console.log(`TIME  ${m.id}'s node away for ${Date.now() - at} ms`); check(`${name}: ${m.id}'s node runs ${version}`, await m.runs('node', version, at)); await sleep(4000);
     };
     // --mixed: what a person and the agents do while the two machines stay on their versions.
@@ -602,7 +613,7 @@ class Hub {
         const again = await lin.inTerminal('agora update'); check('agora update on the newest version says so', again.code === 0 && again.out.includes(NEW), again.out);
         // An agent that is stopped while it does not answer takes some seconds to end, and the node goes meanwhile (t-14149): it stays stopped.
         const slow = await lin.start('chat'); await sleep(1500); await lin.agora('agent', 'prompt', slow, 'hold:BUSY'); await sleep(1500);
-        const stop = lin.agora('agent', 'stop', slow); await sleep(700); await node(lin, 'after its own update'); const said = await stop;
+        const stop = lin.agora('agent', 'stop', slow); await sleep(700); await node(lin, 'after its own update', NEW, [slow]); const said = await stop;
         const left = (await lin.agora('agent', 'list')).out.split('\n').filter((l) => l.startsWith(`${slow}\t`)).join(); check(`an agent whose stop the restart cut short stays stopped (the stop said: ${said.out.split('\n')[0]})`, !!slow && !/\t(running|interrupted)\b/.test(left), left);
         await look('after its own update');
       }
@@ -683,8 +694,8 @@ class Hub {
       await post('after the update', NEW); await soloKept('after the update', 'solo-before', OLD); await soloCard('solo-after'); await compare('after the update'); grown('after the update', NEW);
       // As a person without a login service does it: `agora down`, then `agora`.
       console.log('\n######## desk: agora down, then agora'); const procs = agents();
-      const byHand = async (m, name, version) => { const at = Date.now(); const d = await m.typed('down'); check(`${name}: ${m.id}'s agora down exits 0`, d.code === 0, d.out); check(`${name}: ${m.id}'s agents live while its services are down`, agents() === procs, `${procs} / ${agents()}`);
-        const u = await m.typed('--ui', 'none'); check(`${name}: ${m.id}'s agora starts again`, u.code === 0, u.out); await until(async () => (await m.agora('agent', 'list')).out.includes('running'), 60, 50); console.log(`TIME  ${m.id} away for ${Date.now() - at} ms by hand`); check(`${name}: ${m.id}'s node runs ${version}`, await m.runs('node', version, at)); await sleep(5000); };
+      const byHand = async (m, name, version) => { const expected = await runningIds(m); const at = Date.now(); const d = await m.typed('down'); check(`${name}: ${m.id}'s agora down exits 0`, d.code === 0, d.out); check(`${name}: ${m.id}'s agents live while its services are down`, agents() === procs, `${procs} / ${agents()}`);
+        const u = await m.typed('--ui', 'none'); check(`${name}: ${m.id}'s agora starts again`, u.code === 0, u.out); await waitForAgents(m, expected, name); console.log(`TIME  ${m.id} away for ${Date.now() - at} ms by hand`); check(`${name}: ${m.id}'s node runs ${version}`, await m.runs('node', version, at)); await sleep(5000); };
       await byHand(desk, 'by hand', NEW); check('by hand: the same agent processes', agents() === procs, `${procs} / ${agents()}`); await messages('by hand'); await look('by hand'); await soloKept('by hand', 'solo-after', NEW);
       if (!back || OLD === NEW) return console.log('NOTE  the way back is left out: the old version has no release of its own to ask for');
       console.log(`\n######## back to ${OLD}`);

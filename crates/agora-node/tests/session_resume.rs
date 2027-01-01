@@ -725,7 +725,9 @@ fn a_repository_gaining_a_remote_keeps_its_original_project_on_auto_resume() {
     add_origin(&e.folder());
     e.resume_all = true;
     e.start();
-    assert!(e.running(&id));
+    e.wait("the probe back after its remote changed", |e| {
+        e.running(&id)
+    });
     assert_eq!(e.node().ledger.get(&id).unwrap().project_id, project);
 }
 
@@ -992,6 +994,9 @@ fn agents_interrupted_by_a_node_restart_resume_under_the_same_id_with_the_same_s
         std::fs::canonicalize(&by(&probe).folder).unwrap(),
         std::fs::canonicalize(e.folder()).unwrap()
     );
+    for id in [&adapter, &probe, &plain] {
+        assert_eq!(e.why(id), reason("not_covered"));
+    }
     assert!(!e.running(&adapter) && !e.running(&probe));
 
     // Resume: same id, same folder, same session.
@@ -1097,6 +1102,9 @@ fn a_resumed_conversation_reads_its_unread_mail_after_a_restart_and_a_new_one_do
     std::thread::sleep(Duration::from_millis(500));
 
     e.start();
+    for id in [&a, &b, &s] {
+        assert_eq!(e.why(id), reason("not_covered"));
+    }
     assert!(!e.running(&a) && !e.running(&b) && !e.running(&s));
     e.resume(&s, false).unwrap();
     e.resume(&a, false).unwrap();
@@ -1174,7 +1182,8 @@ fn a_folder_that_is_gone_is_not_resumed_and_the_owner_can_resume_on_their_own() 
     )
     .unwrap();
     e.start();
-    assert!(e.running(&adapter));
+    e.wait("the adapter covered by the policy", |e| e.running(&adapter));
+    assert_eq!(e.why(&probe), reason("not_covered"));
     assert!(!e.running(&probe));
     assert!(e.node().ledger.get(&probe).unwrap().interrupted());
 }
@@ -1739,6 +1748,7 @@ fn start_again_without_a_native_session_respects_the_saved_choice_and_current_po
 
         e.resume_all = true;
         e.start();
+        assert_eq!(e.why(&id), reason("no_session"));
         assert!(!e.running(&id));
         let ledger = &e.node().ledger;
         let saved = ledger.get(&id).unwrap();
@@ -1826,7 +1836,7 @@ fn resume_auto_brings_agents_back_eight_at_a_time_at_most_sixteen_and_not_twice_
     if !supported() {
         return;
     }
-    use agora_node::daemon::{AUTO_RESUME_MAX, AUTO_RESUME_TOTAL};
+    use agora_node::daemon::{AUTO_RESUME_GAP, AUTO_RESUME_MAX, AUTO_RESUME_TOTAL};
     // ADR-0062 item 4: `agora node run --resume auto` needs no policy file and covers every kind and folder. At most AUTO_RESUME_MAX at
     // once, the next round a few seconds later, AUTO_RESUME_TOTAL at one start; the rest stay offered. An agent with no session of
     // its own stays offered too.
@@ -1839,9 +1849,31 @@ fn resume_auto_brings_agents_back_eight_at_a_time_at_most_sixteen_and_not_twice_
     e.resume_all = true;
     e.start();
     let back = |e: &Env| probes.iter().filter(|p| e.running(p)).count();
-    assert_eq!(back(&e), AUTO_RESUME_MAX);
-    e.wait("the second round", |e| back(e) == AUTO_RESUME_TOTAL);
-    std::thread::sleep(Duration::from_millis(300));
+    // The socket answers before the first round ends. Wait for its durable marks, rather than assuming start() joined it.
+    let marked = |e: &Env, id: &str| e.node().ledger.get(id).unwrap().auto_resumed_at_ms;
+    e.wait("the first group recorded", |e| {
+        probes[..AUTO_RESUME_MAX].iter().all(|id| marked(e, id) > 0)
+    });
+    e.wait("the second round recorded", |e| {
+        back(e) == AUTO_RESUME_TOTAL
+            && probes[..AUTO_RESUME_TOTAL]
+                .iter()
+                .all(|id| marked(e, id) > 0)
+    });
+    // A transient count of eight can be missed, or observed on the way to an oversized first round. The recorded
+    // boundary must instead separate the first eight from every later return by the whole inter-round gap.
+    let first_end = probes[..AUTO_RESUME_MAX]
+        .iter()
+        .map(|id| marked(&e, id))
+        .max()
+        .unwrap();
+    let second_start = probes[AUTO_RESUME_MAX..AUTO_RESUME_TOTAL]
+        .iter()
+        .map(|id| marked(&e, id))
+        .min()
+        .unwrap();
+    assert!(second_start >= first_end + AUTO_RESUME_GAP.as_millis() as u64,
+        "more than {AUTO_RESUME_MAX} in the first round: first ended {first_end}, second began {second_start}");
     assert_eq!(back(&e), AUTO_RESUME_TOTAL);
     let last = probes.last().unwrap();
     assert!(!e.running(last));
@@ -1855,15 +1887,20 @@ fn resume_auto_brings_agents_back_eight_at_a_time_at_most_sixteen_and_not_twice_
 
     // A restart soon after (a crash loop): the ones just brought back stay offered; only the one never brought back comes back.
     e.start();
-    assert!(e.running(last));
+    for id in &probes[..AUTO_RESUME_TOTAL] {
+        assert_eq!(e.why(id), reason("cooldown"));
+    }
+    assert_eq!(e.why(&plain), reason("no_session"));
+    e.wait("the only agent outside the cooldown", |e| e.running(last));
     assert_eq!(back(&e), 1);
-    assert_eq!(e.why(&probes[0]), reason("cooldown"));
 
     // Without it (and without a policy file) nothing comes back by itself.
     e.resume_all = false;
     e.start();
+    for id in probes.iter().chain(std::iter::once(&plain)) {
+        assert_eq!(e.why(id), reason("not_covered"));
+    }
     assert_eq!(back(&e), 0);
-    assert_eq!(e.why(&probes[0]), reason("not_covered"));
 }
 
 #[test]
@@ -1889,6 +1926,7 @@ fn the_policy_file_always_wins_over_resume_auto() {
         std::fs::write(e.root.join("data/policy"), &policy).unwrap();
         for _ in 0..2 {
             e.start();
+            assert_eq!(e.why(&p), reason("not_covered"), "{policy}");
             assert!(!e.running(&p), "{policy}");
             assert!(e.node().ledger.get(&p).unwrap().interrupted(), "{policy}");
         }
@@ -2052,6 +2090,7 @@ fn the_carry_on_sentence_is_never_sent_unless_the_agent_was_working_and_the_node
     e.wait("the session", |e| !e.session(&id).is_empty());
     e.set_state(&id, v1::AgentState::Working);
     e.start();
+    assert_eq!(e.why(&id), reason("not_covered"));
     assert!(!e.running(&id));
     e.resume(&id, false).unwrap();
     e.wait("a probe", |e| any_probe(e));
@@ -2252,6 +2291,7 @@ fn an_interrupted_agents_open_question_is_cancelled_in_its_conversation() {
     });
     // The machine stops: the node goes, its agents end with it. A new node starts on the same data folder.
     e.start();
+    assert_eq!(e.why(&adapter), reason("not_covered"));
     assert!(!e.running(&adapter));
     // The window's pages come from the agent's file, which the node's writer brings up to date a moment later.
     let end = Instant::now() + Duration::from_secs(10);
@@ -2348,8 +2388,11 @@ fn on_auto_a_helper_comes_back_once_its_parent_is_started_again() {
     });
     e.resume_all = true;
     e.start();
-    // The first round ran before the node answers: give a later round its time too.
-    std::thread::sleep(Duration::from_secs(6));
+    // The socket answers before the first round ends: wait until the worker actually refused the helper.
+    e.wait("the helper waiting for its parent", |e| {
+        e.why(&helper) == ("refused".into(), "agent.parent_not_running".into())
+    });
+    assert_eq!(e.why(&parent), reason("no_session"));
     assert!(
         !e.running(&parent),
         "no session: offered to Start again only"
@@ -2414,7 +2457,10 @@ fn on_auto_a_helper_of_a_parent_in_cooldown_comes_back_once_the_parent_is_resume
     e.node().ledger.mark_auto_resumed(&parent, now);
     e.resume_all = true;
     e.start();
-    std::thread::sleep(Duration::from_secs(6));
+    e.wait("the helper waiting for its parent in cooldown", |e| {
+        e.why(&helper) == ("refused".into(), "agent.parent_not_running".into())
+    });
+    assert_eq!(e.why(&parent), reason("cooldown"));
     assert!(!e.running(&parent), "in its cooldown: offered only");
     assert!(
         !e.running(&helper),
@@ -2448,7 +2494,12 @@ fn on_auto_a_chain_of_helpers_comes_back_link_by_link_after_its_first_agent() {
     });
     e.resume_all = true;
     e.start();
-    std::thread::sleep(Duration::from_secs(6));
+    e.wait("both helpers waiting for their parents", |e| {
+        [&helper, &inner]
+            .iter()
+            .all(|id| e.why(id) == ("refused".into(), "agent.parent_not_running".into()))
+    });
+    assert_eq!(e.why(&first), reason("no_session"));
     assert!(!e.running(&helper) && !e.running(&inner));
     e.resume(&first, true).unwrap();
     e.wait("the chain back", |e| {
@@ -2482,7 +2533,10 @@ fn a_waiting_helper_is_not_brought_back_once_the_owner_turned_resume_to_ask() {
     });
     e.resume_all = true;
     e.start();
-    std::thread::sleep(Duration::from_secs(6));
+    e.wait("the helper parked before the policy changes", |e| {
+        e.why(&helper) == ("refused".into(), "agent.parent_not_running".into())
+    });
+    assert_eq!(e.why(&parent), reason("no_session"));
     assert!(!e.running(&helper));
     std::fs::write(e.root.join("data/policy"), "resume = ask\n").unwrap();
     e.resume(&parent, true).unwrap();
@@ -2571,6 +2625,7 @@ fn on_ask_a_prompt_queued_at_the_restart_is_dropped_once_and_said() {
     let (adapter, later) = busy_with_a_queued_prompt(&e);
     let id = agora_core::AgentId::new(adapter.clone());
     e.start();
+    assert_eq!(e.why(&adapter), reason("not_covered"));
     assert!(!e.running(&adapter));
     let pages = pages_when(&e, &adapter, |p| p.iter().any(|x| x.code == DROPPED));
     // F519067: the words are no user entry any more (nothing counts them as waiting), but the notice keeps them.
