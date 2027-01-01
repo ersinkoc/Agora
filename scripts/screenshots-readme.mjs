@@ -19,7 +19,7 @@ import { hostname, tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { relaySocket, settleHubRecord, startStack } from './browser-harness.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, pressAnswer } from './e2e-frame.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const out = process.argv[2] ?? join(root, 'docs/screenshots/0.3.109');
@@ -159,7 +159,7 @@ try {
   await accepted.waitFor({ timeout: 30000 });
   const read = accepted.getByRole('button', { name: 'Read report', exact: true });
   if (await read.count()) await read.first().click();
-  await accepted.getByRole('button', { name: 'Accept', exact: true }).first().click();
+  await pressAnswer(accepted.getByRole('button', { name: 'Accept', exact: true }).first());
   await sleep(1500);
   // A card the owner put in To do, from the column's own +.
   await page.locator('[data-column="todo"] [data-board-add-todo]').first().click();

@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
+import { goPlace, moveToDo, shellShown, pressAnswer } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -235,7 +235,7 @@ try {
   if (await readReport.count()) await readReport.first().click();
   const offered = await until(async () => (await accept.count()) > 0 && !(await accept.first().isDisabled()), 30000);
   check(!!offered, 'the window offers Accept on task 1 after its report is read');
-  if (offered) await accept.first().click();
+  if (offered) await pressAnswer(accept.first());
   const accepted = await until(async () => (await task(ml, t1))?.status === 'done', 30000);
   check(!!accepted, `the owner's Accept takes task 1 to Done (${said(await task(ml, t1))})`);
   const told = await until(async () => {

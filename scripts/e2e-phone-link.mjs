@@ -4,6 +4,7 @@
 // same hub, whose link never broke, is asked how often the agent got it. Only agora-fake-agent. See browser-harness.mjs for prerequisites;
 // E2E_ENGINE=webkit runs it as an iPhone's engine.
 import net from 'node:net';
+import { pressAnswer } from './e2e-frame.mjs';
 import { join } from 'node:path';
 import { checkA11y, collectPageErrors, startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
@@ -133,7 +134,7 @@ try {
   await allow.waitFor();
   await wait(1500);
   link.keepBack = true;
-  await allow.tap();
+  await pressAnswer(allow, 'tap');
   await desk.waitForFunction(() => ![...document.querySelectorAll('button')].some((b) => b.textContent === 'Allow'), null, { timeout: 20000 });
   link.cut();
   const words = () => phone.evaluate(() => document.body.innerText);

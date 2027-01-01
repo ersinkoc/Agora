@@ -75,8 +75,8 @@ for the kind of ask, the agent's avatar and the same order of buttons everywhere
   card, the phone's cards and bar) is held on every other one, also from one phone screen to the next. Off while it goes (nothing says sent yet), "Answer sent" once it went (the dialog adds Review),
   answerable again after a fresh dwell on every surface that lists it when it failed. Closing a surface (the side panel) drops nothing:
   an answer that went is forgotten only when its request leaves the window's list, one on its way only when it settles. The dialog keeps
-  Later and its Review-only requests; the switch card keeps its own Allow dwell and one-click lock, and its Deny has no dwell
-  (main-window.md): it is off only while the surface is busy (`busy`: an answer on its way, the link down) or the request is held. The
+  Later and its Review-only requests; the switch card keeps its own dwell, for Allow and Deny,
+  and its one-click lock (main-window.md); both are off while the surface is busy (`busy`: an answer on its way, the link down) or the request is held. The
   component only draws what the surface decided.
 - **Narrow pane:** below 360 px a card in a pane is drawn in the row size with the text across it and the buttons under it, each as wide
   as it can be; nothing of the ask is cut.
@@ -129,15 +129,22 @@ composer) they are a **card in short** with **Review**, and the whole request is
   comes (t-6495). Revoke ends it, and the next start asks again. Screens:
   `docs/ux/screens/helper-grant-{view,pane,phone}-{dark,light}.png`.
 - **Guards:** a start's Deny on the card goes through the surface's dwell (T44, `useAnswerGuard`); a switch's Deny keeps its own rules
-  (no dwell, one click one decision, off while busy, held or answered). Review's dialog has guards of its own from the moment it opens,
+  (its dwell, one click one decision, off while busy, held or answered). Review's dialog has guards of its own from the moment it opens,
   so a second click on Review never lands on Allow: a start's answers wait out a fresh dwell (restarted when the request changes, the
   person comes back, the link comes back or an answer settles anywhere); a switch's Allow keeps its dwell, its bar and "Read it first".
   **Review's buttons wait for its open dwell:** in a freshly opened Review, Deny and Allow both stay off (and a press sends nothing)
   for the dwell (`ATTENTION_DWELL_MS`) from the moment it opens, for a start and a switch alike, so a double click on Review (on a card,
   Home's row or the attention dialog) never answers anything (#1070). The same from Home and from the attention dialog: opening or
-  closing Review over Home also restarts Home's dwell, so a second click on Close never lands on an Allow in a row under it. Only the
-  switch's own card keeps a Deny with no dwell (Deny needs no reading there, main-window.md).
+  closing Review over Home also restarts Home's dwell, so a second click on Close never lands on an Allow in a row under it. The
+  switch's own card waits too, so one that comes in never puts a ready Deny under a press meant for another (main-window.md).
   Every answer, on the card or in Review, holds the request in the window's holds (#1048): one answer per request everywhere.
+- **A button that has just come or moved:** every button that answers (Allow, Deny, a switch's and a start's, a joining machine's, Accept and
+  Return, also of several reports, and the buttons that give an agent leave to type, start or coordinate) is
+  one component, `AnswerButton`. A press with a pointer or a finger sends nothing for the same dwell after the button came to its place on
+  the screen, by a move or because it was just drawn, whatever moved it, also something above the list that the list does not draw. It is asked as the pointer goes down and at the click, so a
+  long hold does not wait a move out. "Look again, then press." stands beside
+  it for a moment and takes no room. Enter, Space and a click without a pointer are aimed by focus and do not wait; a person's own
+  scrolling of the box it stands in is no move. The button does not change its look meanwhile. A press held while the button moves away answers nothing either, and the same line says so.
 - **Danger:** a start that would not ask and a switch keep the red Allow; the start still opens the confirmation first ("Keep asking"
   is the primary, focused answer), which goes back to Review.
 - Screens: `docs/ux/screens/start-cards-panel-*.png`, `start-cards-terminal-*.png`, `start-cards-review-*.png` (also

@@ -8,7 +8,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { checkA11y, collectPageErrors, root, startStack } from './browser-harness.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, pressAnswer } from './e2e-frame.mjs';
 
 const webkit = process.env.E2E_ENGINE === 'webkit';
 const shots = process.env.AGORA_SCREENSHOTS;
@@ -62,7 +62,7 @@ try {
   let loser;
   for (let i = 0; i < 5 && !loser; i++) {
     await asked();
-    await Promise.all([allow(desk).click({ timeout: 2000 }).catch(() => {}), deny(phone).tap({ timeout: 2000 }).catch(() => {})]);
+    await Promise.all([pressAnswer(allow(desk), 'click', { timeout: 2000 }).catch(() => {}), pressAnswer(deny(phone), 'tap', { timeout: 2000 }).catch(() => {})]);
     await wait(1500);
     for (const page of [desk, phone]) if (LATE.test(await says(page)) || WRONG.test(await says(page))) loser = page;
   }
@@ -124,12 +124,12 @@ try {
   await phone.waitForSelector('form textarea');
   await asked();
   const told = () => says(phone).then((x) => /doesn.t trust this browser yet/.test(x));
-  await allow(phone).tap();
+  await pressAnswer(allow(phone), 'tap');
   await wait(2000);
   check(await told(), 'refused an answer, the removed phone says why');
   if (shots) for (const scheme of ['light', 'dark']) { await phone.emulateMedia({ colorScheme: scheme }); await wait(300); await phone.screenshot({ path: join(shots, `two-windows-removed-${scheme}.png`) }); }
   await checkA11y(phone, { include: '.phone', label: 'a request on a removed phone', themes: ['dark', 'light'] });
-  await allow(desk).click();
+  await pressAnswer(allow(desk));
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);
 } catch (e) {
   check(false, e.message.split('\n')[0]);

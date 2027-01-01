@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import * as Dialog from './kit/Dialog';
 import { t } from '../i18n';
 import type { GrantKind } from '../net/grant';
@@ -28,7 +29,7 @@ export function GrantDialog({ machine, agent, kind, busy, failed, reason, onAllo
           {failed && <p role="alert" className="mt-2">{t(reason ?? 'grant-failed')}</p>}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <button type="button" className="button" disabled={busy} onClick={onClose}>{t('grant-later')}</button>
-            <button type="button" className="button button--primary" disabled={busy} onClick={onAllow}>{busy ? t('grant-allowing') : t('grant-allow')}</button>
+            <AnswerButton bare className="button button--primary" disabled={busy} onClick={onAllow}>{busy ? t('grant-allowing') : t('grant-allow')}</AnswerButton>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

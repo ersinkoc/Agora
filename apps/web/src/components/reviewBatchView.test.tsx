@@ -222,3 +222,18 @@ it('sends each decision once, however fast Go is pressed twice (agent-249, G1)',
   expect(sent).toEqual(['t-1', 't-2']);
   expect(q('[data-review-batch-dialog="result"]')?.textContent).toContain(t('board-batch-result-all'));
 });
+
+// t-18637: the second click of a double click falls on whatever the first one opened under the pointer.
+it('accepts nothing when a double click on Accept lands on the confirm of the dialog it opened', async () => {
+  const api: Api = { read: vi.fn(), decide: vi.fn(async () => {}) };
+  render(board([report('t-1'), report('t-2')]), api);
+  await press('[data-review-batch="all"]');
+  await press('[data-review-batch="accept"]', { detail: 1 });
+  await press('[data-review-batch="go"]', { detail: 2 });
+  await settle();
+  expect(api.decide).not.toHaveBeenCalled();
+  await act(async () => { await new Promise(r => setTimeout(r, 650)); });
+  await press('[data-review-batch="go"]', { detail: 1 });
+  await settle();
+  expect(api.decide).toHaveBeenCalledTimes(2);
+});

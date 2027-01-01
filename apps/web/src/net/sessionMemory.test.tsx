@@ -27,6 +27,11 @@ import { noteRoleStart, roleStartRows } from './teamStart';
 
 /** Every module-level store, by `file:name`: 'forgotten' (by `forgetSession`), or why it is kept over a new session. */
 const STORES: Record<string, string> = {
+  'components/AnswerButton.tsx:bubble': 'this tab’s UI state',
+  'components/AnswerButton.tsx:hide': 'this tab’s UI state',
+  'components/AnswerButton.tsx:finger': 'this tab’s UI state',
+  'components/AnswerButton.tsx:scrolled': 'this tab’s UI state',
+  'components/AnswerButton.tsx:watching': 'this tab’s UI state',
   'components/ApprovalRequest.tsx:KIND_WORDS': 'constant',
   'components/ApprovalRequest.tsx:rootFont': 'this tab’s UI state',
   'components/ApprovalRequest.tsx:rootWatch': 'this tab’s UI state',

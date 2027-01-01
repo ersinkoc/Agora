@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, shellShown } from './e2e-frame.mjs';
+import { goPlace, shellShown, pressAnswer } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -531,7 +531,7 @@ try {
     await allowOpen.waitFor({ timeout: 30000 }).catch(() => {});
     let allowSaid = 'no "Allow the leader" on the project of two machines';
     if (await allowOpen.count()) {
-      await allowOpen.click();
+      await pressAnswer(allowOpen);
       const permission = page.locator('[data-team-dialog="permission"]');
       await permission.waitFor();
       check((await permission.locator('[data-team-permission-action="move_on_quota"]').count()) > 0, 'the shared project offers "Move a task when a plan runs out": the hub carries the leader\'s hand-on [t-3205 S11c]');

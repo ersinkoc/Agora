@@ -8,6 +8,7 @@
 //   (cd apps/web && npm ci && npm run build)
 //   PW_DIR=<dir containing node_modules/playwright-core> CHROME=<chromium> [E2E_ENGINE=webkit] [AGORA_TEST_BINARY=<agora>] node scripts/e2e-request-focus.mjs
 import { createRequire } from 'node:module';
+import { pressAnswer } from './e2e-frame.mjs';
 import { writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -156,7 +157,7 @@ try {
     const mouse = await open(at);
     const deny = mouse.locator(CARD).first().getByRole('button', { name: 'Deny', exact: true });
     await ready(deny);
-    await deny.click();
+    await pressAnswer(deny);
     if (at === 'one') await mouse.locator('[data-needs-page]').waitFor({ state: 'detached' });
     else await gone(mouse, total - 1);
     const then = await where(mouse);

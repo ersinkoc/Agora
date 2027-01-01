@@ -25,7 +25,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, moveToDo, shellShown } from './e2e-frame.mjs';
+import { goPlace, moveToDo, shellShown, pressAnswer } from './e2e-frame.mjs';
 
 const specialist = process.env.AGORA_E2E_SPECIALISTS === '1';
 if (process.platform === 'win32' && specialist && process.env.AGORA_E2E_SPECIALIST_RESTARTS === '1') {
@@ -258,7 +258,7 @@ try {
   if (await readReport.count()) await readReport.first().click();
   const offered = await until(async () => (await accept.count()) > 0 && !(await accept.first().isDisabled()), 30000);
   check(!!offered, 'the window offers Accept on task 1 after its report is read');
-  if (offered) await accept.first().click();
+  if (offered) await pressAnswer(accept.first());
   const accepted = await until(async () => (await task(ml, t1))?.status === 'done', 30000);
   check(!!accepted, `the owner's Accept takes task 1 to Done (${said(await task(ml, t1))})`);
 
@@ -367,7 +367,7 @@ try {
     const read2 = card2.first().getByRole('button', { name: 'Read report', exact: true });
     const accept2 = card2.first().getByRole('button', { name: 'Accept', exact: true });
     if (await read2.count()) await read2.first().click();
-    if (await until(async () => (await accept2.count()) > 0 && !(await accept2.first().isDisabled()), 30000)) await accept2.first().click();
+    if (await until(async () => (await accept2.count()) > 0 && !(await accept2.first().isDisabled()), 30000)) await pressAnswer(accept2.first());
     const accepted2 = await until(async () => (await task(ml, t2))?.status === 'done', 30000);
     check(!!accepted2, `the owner's Accept takes task 2 to Done (${said(await task(ml, t2))})`);
 

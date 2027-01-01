@@ -2,6 +2,7 @@
 // card's own Accept sends, one per card, in turn (`reviewAccept.ts`). t-11729 (the maintainer, 2026-12-20): each report the person may
 // decide on has its box, the column's head selects all the filter shows, and the selected ones are returned together too, each as a
 // card's own Return to Backlog.
+import { AnswerButton } from './AnswerButton';
 import * as Dialog from '@radix-ui/react-dialog';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { agora } from '../gen/agora.js';
@@ -239,7 +240,7 @@ export function useReviewBatch(board: BoardModel, shown: readonly string[]): {
         <div className="kit-dialog__actions">
           {phase === 'confirm' && <>
             <Button onClick={() => { setPhase(undefined); setList([]); }}>{t('board-batch-keep')}</Button>
-            <Button variant="primary" data-review-batch="go" data-review-batch-kind={kind} onClick={() => void run(list, kind)}>{t(words.go, { count: list.length })}</Button>
+            <AnswerButton variant="primary" data-review-batch="go" data-review-batch-kind={kind} onClick={() => void run(list, kind)}>{t(words.go, { count: list.length })}</AnswerButton>
           </>}
           {phase === 'run' && <Button data-review-batch="stop" onClick={() => { stop.current = true; }}>{t('board-batch-stop')}</Button>}
           {phase === 'result' && <Button variant="primary" data-review-batch="close" onClick={finish}>{t('board-batch-close')}</Button>}

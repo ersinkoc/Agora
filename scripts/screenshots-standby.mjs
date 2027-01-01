@@ -5,6 +5,7 @@
 //   cd apps/web && npx vite --port 5199 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-standby.mjs http://127.0.0.1:5199/ [outdir]
 import { createRequire } from 'node:module';
+import { pressAnswer } from './e2e-frame.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const base = process.argv[2] ?? 'http://127.0.0.1:5199/';
@@ -28,7 +29,7 @@ for (const scheme of ['dark', 'light']) {
   const allow = permissions.getByRole('button', { name: 'Let this machine take over…' });
   await allow.waitFor({ timeout: 5000 });
   await permissions.screenshot({ path: join(out, `take-over-permissions-${scheme}.png`) });
-  await allow.click();
+  await pressAnswer(allow);
   await page.locator('[data-take-over-confirm]').waitFor({ timeout: 5000 });
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(out, `take-over-confirm-${scheme}.png`) });

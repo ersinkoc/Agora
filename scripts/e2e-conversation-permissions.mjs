@@ -2,6 +2,7 @@
 // Use the normal browser-harness build. One session reports a no-ask mode; the other remembers
 // one answer. A real request still arrives in each. No live accounts, browser profile or agent.
 import assert from 'node:assert/strict';
+import { pressAnswer } from './e2e-frame.mjs';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { openConversation } from './e2e-conversation-shared.mjs';
@@ -126,7 +127,7 @@ try {
   }
   await openConversation(stack, remember, 'en', 1440);
   say(remember, 'ask:read_file|guide.txt');
-  await page.locator('[data-pinned-approvals]').getByRole('button', { name: /^Allow always/ }).click();
+  await pressAnswer(page.locator('[data-pinned-approvals]').getByRole('button', { name: /^Allow always/ }));
   await sign(page, '[data-asks-less]', words.en.less);
   await settled(remember);
   // One unfinished plan persists in this conversation. The strip appears when its card
@@ -179,7 +180,7 @@ try {
         const yes = scheme === 'dark';
         const outcome = page.locator(yes ? '[data-permission=approved]' : '[data-permission=denied]');
         const before = await outcome.count();
-        await (yes ? allow : deny).click();
+        await pressAnswer((yes ? allow : deny));
         await outcome.nth(before).waitFor();
         await page.locator(selector).waitFor({ state: 'hidden' });
         await settled(guide);
@@ -198,7 +199,7 @@ try {
         assert.ok(left.right <= right.left, 'Deny before Allow on the remembered session');
         if (phone) assert.ok(left.top >= (await page.locator('form textarea').first().boundingBox()).y, 'short request docked');
       }
-      await deny.click();
+      await pressAnswer(deny);
       await deny.waitFor({ state: 'hidden' });
       await settled(remember);
     }

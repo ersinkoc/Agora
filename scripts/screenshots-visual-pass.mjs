@@ -19,6 +19,7 @@
 // Needs git, sh and a Chromium (CHROME=<path>, default: Playwright's cache). The live part uses AGORA_TEST_PORT (default: a free port) and
 // a temporary AGORA_HOME; it changes nothing else.
 import { createServer } from 'node:http';
+import { pressAnswer } from './e2e-frame.mjs';
 import { createServer as netServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -423,7 +424,7 @@ async function livePart() {
     if (want('pairing')) {
       await page.goto(`${origin}/#/machines`);
       await page.getByRole('button', { name: 'Add a machine', exact: true }).first().click();
-      await page.getByRole('button', { name: 'Allow a new machine to join', exact: true }).click();
+      await pressAnswer(page.getByRole('button', { name: 'Allow a new machine to join', exact: true }));
       await page.waitForTimeout(500);
       await page.keyboard.press('Escape');
       const joinHome = mkdtempSync(join(tmpdir(), 'vpj-'));

@@ -50,6 +50,19 @@ describe('the card that offers again the typing a restart ended (t-3818)', () =>
     expect(rows()).toEqual(['claude · a-1 · 42 min left', 'All of shop-api, with messages · 2 h 5 min left', 'All on laptop · 3 min left']);
   });
 
+  it('comes by itself, so a press meant for what lay under it signs nothing (t-18637)', async () => {
+    const o = open([agent]);
+    const clock = vi.spyOn(performance, 'now');
+    const at = performance.now();
+    const press = async () => { await act(async () => { button('Allow again')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); }); await flush(); };
+    await press();
+    expect(o.give).not.toHaveBeenCalled();
+    clock.mockReturnValue(at + 700);
+    await press();
+    expect(o.give).toHaveBeenCalledTimes(1);
+    clock.mockRestore();
+  });
+
   it('Allow signs each again with the same scope and commands, ending no later than before, and the bars type what waits', async () => {
     const o = open([agent, project]);
     const given: string[] = [];

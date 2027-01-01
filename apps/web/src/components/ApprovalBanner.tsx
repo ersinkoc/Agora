@@ -56,8 +56,8 @@ export function ApprovalBanner({ approval: x, agent, guard, onResolve, pinned }:
   const g = guard ?? own;
   const send = (go: () => AnswerResult) => g.answer(x.id, go);
   // ADR-0057 and ADR-0090 Amendment A (redesign PR 5): a start, or a switch to act without asking, is a short card with Review, which
-  // shows the whole request (read-only where it cannot be answered). A switch keeps its own guards (its Allow dwell and one-click lock,
-  // and Deny always available: main-window.md), not the surface's.
+  // shows the whole request (read-only where it cannot be answered). A switch keeps its own guards (its dwell and one-click lock:
+  // main-window.md), not the surface's.
   const card = x.start || x.skip || x.skipUnknown
     ? <ReviewableRequest approval={x} agent={agent} guard={g} alert narrowable onResolve={onResolve ? (ok, choice) => onResolve(x, ok, choice) : undefined} />
     : <PlainRequest approval={x} density="card" surface="banner" agent={agent} alert narrowable guard={g}

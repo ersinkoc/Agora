@@ -5,6 +5,7 @@
 //   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/e2e-clipboard-tab.mjs
 import assert from 'node:assert/strict';
+import { pressAnswer } from './e2e-frame.mjs';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -125,7 +126,7 @@ try {
   assert.match(await paste.innerText(), /^Paste into /);
   await paste.click();
   const typing = receiver.locator('[data-typing-bar]');
-  if (await typing.count()) await typing.getByRole('button', { name: 'Allow', exact: true }).click();
+  if (await typing.count()) await pressAnswer(typing.getByRole('button', { name: 'Allow', exact: true }));
   await until(() => readFileSync(trace, 'utf8').includes(plain), 'the terminal gets the pasted text');
   assert.equal(readFileSync(trace, 'utf8').replace(/\x1b\[20[01]~/g, ''), plain, 'only the pasted text reaches the terminal');
   await item.getByText(/^Pasted into /).waitFor();

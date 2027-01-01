@@ -1,6 +1,7 @@
 // Synthetic Preview app served through the disposable hub and node. See browser-harness.mjs for prerequisites.
 // AGORA_PREVIEW_SEND_PROOF=1 also sends reviewed feedback through the current node to agora-fake-agent.
 import assert from 'node:assert/strict';
+import { pressAnswer } from './e2e-frame.mjs';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -337,7 +338,7 @@ try {
     const exactNote = await exact.inputValue();
     await send.click();
     const grant = page.getByRole('dialog', { name: /Allow sending messages to/ });
-    await grant.getByRole('button', { name: 'Allow for 1 hour' }).click();
+    await pressAnswer(grant.getByRole('button', { name: 'Allow for 1 hour' }));
     await grant.waitFor({ state: 'hidden' });
     await pane.getByText('Allow permission for this agent, then review and send the feedback again.').waitFor();
     await pane.getByRole('button', { name: 'Review another note' }).click();

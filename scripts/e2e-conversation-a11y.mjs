@@ -1,6 +1,7 @@
 // t-16191. One fresh local fake conversation per viewport and language. Run with browser-harness
 // prerequisites including axe-core. Each failure names its state so two revisions can be compared.
 import assert from 'node:assert/strict';
+import { pressAnswer } from './e2e-frame.mjs';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tabKey, startStack, checkA11y } from './browser-harness.mjs';
@@ -172,7 +173,7 @@ try {
       await request.locator('.approval-req__ask').click();
       await page.waitForFunction(() => document.hasFocus());
     }
-    await deny.click();
+    await pressAnswer(deny);
     await page.locator('[data-permission=denied]').waitFor();
     const stop = page.locator('[data-stop-turn]');
     await stop.waitFor({ state: 'hidden' });

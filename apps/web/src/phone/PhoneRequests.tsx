@@ -1,3 +1,4 @@
+import { AnswerButton } from '../components/AnswerButton';
 import { onRequestRemoval } from '../components/conversationFocus';
 import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { SkipApproval } from '../components/SkipApproval';
@@ -27,7 +28,7 @@ import { type Resolve, machineName } from './PhoneScreen';
 // with the same guard (`useAnswerGuard`) and the window's holds. Allow and Deny do nothing for a short dwell after anything the surface
 // shows changed, after the person came back and after the link came back; a request is answered once on every surface (held while it
 // goes, "Answer sent" once it went, answerable again after a fresh dwell when it failed); nothing is sent while the link is down. A start
-// goes through the same guard; a switch keeps its own guards (its Allow dwell, its one-click lock, its Deny always available).
+// goes through the same guard; a switch keeps its own guards (its dwell, its one-click lock).
 // What a list of request cards draws, for its guard's layout: a change in any of it can move a card or a button.
 // `machine`: the machine's name as the card draws it (the agent's, else the request's, else the machine list's).
 // `folded`: drawn as one line (an agent's screen while the bar at the bottom holds a request); a fold or an unfold moves the buttons,
@@ -89,7 +90,7 @@ export function PhoneRequest({ ask, guard, onResolve, onOpen, onFold, onRead }: 
           title={askTitle(x, shownName)} where={where}
           actions={<>
             <Button variant="primary" aria-expanded={false} aria-controls={`phone-ask-${x.id}`} onClick={onRead}>{t('attention-review')}</Button>
-            {onResolve && !docked && !sent && <Button {...off} aria-label={t('fleet-deny-for', { name: shownName })} onClick={() => send(() => onResolve(x, false))}>{t('approval-deny')}</Button>}
+            {onResolve && !docked && !sent && <AnswerButton {...off} aria-label={t('fleet-deny-for', { name: shownName })} onClick={() => send(() => onResolve(x, false))}>{t('approval-deny')}</AnswerButton>}
           </>}
           foot={onResolve && (stale || sent) ? <>
             {stale && <p id={why} className="phone-card__why m-0">{t('fleet-stale-no-answer')}</p>}

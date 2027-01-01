@@ -89,6 +89,7 @@ focus-not-found = Bu ajan artık burada değil.
 approval-title = { $name } izin istiyor
 approval-allow = İzin ver
 approval-deny = Reddet
+answer-moved = Bir daha bakın, sonra basın.
 # Yeniden tasarım PR 4: bir isteğin başlığı isteğin kendisidir, pencerenin sözleriyle, kapalı bir tür kümesinden (başka her şey
 # approval-title). Komut, dosya veya adres altındaki satırda, bütün olarak kalır.
 approval-ask-run = { $name } bir komut çalıştırmak istiyor

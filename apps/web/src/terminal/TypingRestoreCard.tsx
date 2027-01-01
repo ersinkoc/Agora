@@ -1,3 +1,4 @@
+import { AnswerButton } from '../components/AnswerButton';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { Button } from '../components/kit';
@@ -115,7 +116,7 @@ export function TypingRestoreCard({ machine, machineName, lost, nameOf, give, li
       {failed && <p role="alert" className="m-0 text-[0.8125rem] text-danger">{t(failed)}</p>}
       <div className="dialog-actions flex flex-wrap justify-end gap-2">
         <Button disabled={busy} onClick={onLater}>{t('typing-bar-later')}</Button>
-        <Button variant="primary" disabled={busy} onClick={() => void allow()}>{busy ? t('grant-allowing') : t('typing-restore-allow')}</Button>
+        <AnswerButton variant="primary" disabled={busy} onClick={() => void allow()}>{busy ? t('grant-allowing') : t('typing-restore-allow')}</AnswerButton>
       </div>
     </section>
   );

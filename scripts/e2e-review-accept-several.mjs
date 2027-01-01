@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkA11y, startStack } from './browser-harness.mjs';
 import { meshRelay } from './mesh-relay.mjs';
-import { goPlace, shellShown } from './e2e-frame.mjs';
+import { goPlace, shellShown, pressAnswer } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -148,7 +148,7 @@ try {
   const middle = other.locator('li[data-task-id]').filter({ hasText: titles[1] }).first();
   await middle.waitFor({ timeout: 30000 });
   await middle.getByRole('button', { name: 'Read report', exact: true }).click();
-  await middle.getByRole('button', { name: 'Return to Backlog', exact: true }).click();
+  await pressAnswer(middle.getByRole('button', { name: 'Return to Backlog', exact: true }));
   check(!!await until(async () => (await task(ids[1]))?.status === 'open'), 'a second window returns the middle task');
   await other.close();
   const again = await ma.tool('task_claim', { task_id: ids[1] });
@@ -158,7 +158,7 @@ try {
   await sleep(1500); // the window's board takes the newer report
 
   // ---- Accept: the first and the third are accepted, the middle one is not, and stays chosen.
-  await confirm.locator('[data-review-batch="go"]').click();
+  await pressAnswer(confirm.locator('[data-review-batch="go"]'));
   const result = page.locator('[data-review-batch-dialog="result"]');
   await result.waitFor({ timeout: 30000 });
   const text = flat(await result.innerText());
@@ -194,7 +194,7 @@ try {
   await back.waitFor();
   check(/Return 1 task for changes\?/.test(await back.innerText()), 'Return 1 asks first');
   await checkA11y(page, { include: '[data-review-batch-dialog="confirm"]', label: 'Return several: the confirm', themes: ['dark', 'light'] });
-  await back.locator('[data-review-batch="go"]').click();
+  await pressAnswer(back.locator('[data-review-batch="go"]'));
   const returned = page.locator('[data-review-batch-dialog="result"]');
   await returned.waitFor({ timeout: 30000 });
   check(/All of them were returned for changes/.test(flat(await returned.innerText())), `the result says what happened (${flat(await returned.innerText())})`);
@@ -202,6 +202,39 @@ try {
   await returned.locator('[data-review-batch="close"]').click();
   await returned.waitFor({ state: 'detached' });
   check((await bar.count()) === 0, 'with nothing left selected the bar is gone');
+
+  // ---- t-18637: another report comes in and moves an open report's buttons: a press right after answers nothing and says so.
+  const report = async (title) => {
+    const id = (await ma.tool('task_create', { title }))?.task_id;
+    await ma.tool('task_claim', { task_id: id });
+    await ma.tool('task_complete', { task_id: id, summary: `report of ${title}` });
+    return id;
+  };
+  // The newest first, so that a new report comes in above the open one and moves it.
+  await page.getByText('Newest', { exact: true }).locator('visible=true').last().click();
+  const kept = await report('e2e place: read');
+  const card = review.locator('li[data-task-id]').filter({ hasText: 'e2e place: read' });
+  await card.getByRole('button', { name: 'Read report', exact: true }).click();
+  const accept = card.getByRole('button', { name: 'Accept', exact: true });
+  await accept.waitFor();
+  await sleep(1000);
+  const where = await accept.evaluate((el) => {
+    const from = el.getBoundingClientRect().top;
+    const spot = () => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, by: r.top - from }; };
+    window.placeMoved = new Promise((done) => { const look = () => (Math.abs(spot().by) > 8 ? done(spot()) : requestAnimationFrame(look)); look(); });
+    return spot();
+  });
+  await page.mouse.move(where.x, where.y);
+  const [, at] = await Promise.all([report('e2e place: arrives'), page.evaluate(() => Promise.race([window.placeMoved, new Promise((done) => setTimeout(() => done(null), 15000))]))]);
+  check(!!at, `a new report moves the open one (${at && Math.round(at.by)} px)`);
+  if (at) {
+    await page.mouse.click(at.x, at.y);
+    check(await page.locator('[data-answer-moved]').innerText().catch(() => '') === 'Look again, then press.', 'a press right after the move says that the buttons moved');
+    await sleep(900);
+    check((await task(kept))?.status === 'review', 'and it accepted nothing');
+    await pressAnswer(accept);
+    check(!!await until(async () => (await task(kept))?.status === 'done'), 'once the list stands still the same press accepts the report');
+  }
   const errors = stack.errors ?? [];
   check(errors.length === 0, `no page errors (${errors.slice(0, 3).join(' | ')})`);
 } catch (e) {

@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { fingerprint } from '../net/devices';
 import { span } from '../net/fleet';
 import { Icon } from './Icon';
+import { AnswerButton } from './AnswerButton';
 import { Button } from './kit';
 import { initialPairCard, isolated, MIN_THINK_MS, pairCardReducer, pairTitle, peerText, systemName, type PairCardState, type PairRequestModel } from './pairChoice';
 import { RequestWaiting } from './RequestWaiting';
@@ -203,13 +204,13 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
           <div className="flex flex-wrap justify-end gap-2">
             {later}
             <Button onClick={onBack}>{t('pair-back')}</Button>
-            <Button variant="primary" disabled={blocked || !state.armed} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : () => onSend(true)}>{t('pair-confirm-yes')}</Button>
+            <AnswerButton variant="primary" disabled={blocked || !state.armed} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : () => onSend(true)}>{t('pair-confirm-yes')}</AnswerButton>
           </div>
         ) : (
           <div className="flex flex-wrap justify-end gap-2">
             {later}
-            <Button disabled={busy || blocked} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : () => onSend(false)}>{t('pair-deny')}</Button>
-            <Button variant="primary" disabled={busy || blocked} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : onApprove}>{t('pair-approve')}</Button>
+            <AnswerButton disabled={busy || blocked} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : () => onSend(false)}>{t('pair-deny')}</AnswerButton>
+            <AnswerButton variant="primary" disabled={busy || blocked} aria-disabled={waiting || undefined} aria-describedby={why ? `${id}-why` : undefined} onClick={waiting ? undefined : onApprove}>{t('pair-approve')}</AnswerButton>
           </div>
         )}
         {moreWaiting !== undefined && <RequestWaiting count={moreWaiting} />}

@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { ATTENTION_DWELL_MS } from '../net/attention';
@@ -21,11 +22,10 @@ import { useAnswerHolds } from './useAnswerGuard';
 // - After a click both answers are off for a few seconds: one click sends one decision.
 // - The window's holds (#1048, `useAnswerGuard`) are shared with every surface: while an answer to this request is on its way, or once it
 //   went, from this card or another, both answers here are off.
-// - Deny has no dwell; it is off only while busy, held or answered (main-window.md). Except in Review's dialog (`denyWaits`, #1070):
-//   there Deny waits out the same dwell as Allow from the moment the dialog opens, so a double click on Review (from a card, Home's row
-//   or the attention dialog) never lands on Deny either.
+// - Deny waits out the same dwell as Allow, wherever it is drawn: a card that comes in, or a dialog that opens (#1070), never puts a ready
+//   Deny under a press meant for something else (t-18637).
 // `busy` (a surface that cannot take an answer now: one on its way, the link down) turns both answers off.
-export function useSkipAnswer(approval: ApprovalModel, busy: boolean | undefined, onResolve: ((approved: boolean) => unknown) | undefined, denyWaits = false) {
+export function useSkipAnswer(approval: ApprovalModel, busy: boolean | undefined, onResolve: ((approved: boolean) => unknown) | undefined) {
   const capable = useSkipCapable(approval.node);
   const wait = `skip-wait-${useId()}`;
   const [ready, setReady] = useState(false);
@@ -44,8 +44,8 @@ export function useSkipAnswer(approval: ApprovalModel, busy: boolean | undefined
   const held = holds.status(approval.id) !== 'open';
   const answer = (ok: boolean) => {
     if (once.current || busy || !onResolve || holds.status(approval.id) !== 'open') return;
-    // The press itself is refused during the dwell, not only the button (Allow always; Deny where it waits too).
-    if (!readyNow.current && (ok || denyWaits)) return;
+    // The press itself is refused during the dwell, not only the button.
+    if (!readyNow.current) return;
     once.current = true;
     setSent(true);
     clearTimeout(timer.current);
@@ -54,7 +54,7 @@ export function useSkipAnswer(approval: ApprovalModel, busy: boolean | undefined
   };
   const answerable = capable && !!onResolve;
   const off = sent || !!busy || held || !answerable;
-  return { capable, answerable, ready, wait, answer, off, denyOff: off || (denyWaits && !ready), allowOff: off || !ready };
+  return { capable, answerable, ready, wait, answer, off, waits: off || !ready };
 }
 
 /** The id the answer is signed over, beside the agent's name for it, only where it says something the name does not: "Turbo turbo" read
@@ -103,7 +103,7 @@ export function SkipUnknown({ approval, density = 'card' }: { approval: Approval
 
 // The whole switch, in the request frame: Review's dialog (`full`) and the phone's card. Panes and the side panel show `SkipSummary`
 // with Deny and Review. `busy` turns both answers off.
-export function SkipApproval({ approval, busy, onResolve, density = 'card', titleWrap, lead, denyWaits }: {
+export function SkipApproval({ approval, busy, onResolve, density = 'card', titleWrap, lead }: {
   approval: ApprovalModel;
   busy?: boolean;
   /** What it returns says how the answer went (`AnswerResult`): `false`, a promise of it or one that rejects is a failed answer. */
@@ -112,10 +112,8 @@ export function SkipApproval({ approval, busy, onResolve, density = 'card', titl
   titleWrap?: (title: ReactElement) => ReactNode;
   // Before the answers (Review's Close).
   lead?: ReactNode;
-  /** Review's dialog (#1070): Deny waits out the open dwell too. */
-  denyWaits?: boolean;
 }) {
-  const g = useSkipAnswer(approval, busy, onResolve, denyWaits);
+  const g = useSkipAnswer(approval, busy, onResolve);
   const skip = approval.skip;
   if (!skip) return <SkipUnknown approval={approval} density={density} />;
   const facts = [
@@ -133,11 +131,11 @@ export function SkipApproval({ approval, busy, onResolve, density = 'card', titl
             (ADR-0102). The dwell and "Read it first" are unchanged. */}
         {/* Read-only without `onResolve` (a viewer's window, ADR-0106): no answers at all. */}
         {onResolve && <>
-          <Button size="sm" disabled={g.off} aria-disabled={g.denyOff || undefined} onClick={g.denyOff ? undefined : () => g.answer(false)}>{t('approval-deny')}</Button>
-          <Button size="sm" variant="danger" className="relative overflow-hidden" disabled={g.off} aria-disabled={g.allowOff || undefined} aria-describedby={!g.ready ? g.wait : undefined} onClick={g.allowOff ? undefined : () => g.answer(true)}>
+          <AnswerButton size="sm" disabled={g.off} aria-disabled={g.waits || undefined} onClick={g.waits ? undefined : () => g.answer(false)}>{t('approval-deny')}</AnswerButton>
+          <AnswerButton size="sm" variant="danger" className="relative overflow-hidden" disabled={g.off} aria-disabled={g.waits || undefined} aria-describedby={!g.ready ? g.wait : undefined} onClick={g.waits ? undefined : () => g.answer(true)}>
             {t('approval-allow')}
             {g.answerable && <span aria-hidden className={`absolute inset-x-0 bottom-0 h-0.5 origin-left bg-current opacity-60 transition-transform ease-linear motion-reduce:transition-none ${g.ready ? 'scale-x-100' : 'scale-x-0'}`} style={{ transitionDuration: `${ATTENTION_DWELL_MS}ms` }} />}
-          </Button>
+          </AnswerButton>
         </>}
       </>}>
       <div className="flex flex-col gap-2 text-xs">

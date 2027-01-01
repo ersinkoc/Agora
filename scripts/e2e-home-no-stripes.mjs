@@ -31,6 +31,33 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.once('listening', r));
 const base = `http://127.0.0.1:${server.address().port}/#/demo`;
 
+// t-18637: the line of counts above Home's requests is not in their list. When it wraps, every card moves: a press right after answers
+// nothing and says so. When its words change and its height does not, the press goes through.
+async function place(page) {
+  const deny = page.locator('[data-home-ask-cards]').getByRole('button', { name: 'Deny', exact: true }).first();
+  // The sample window has no hub, so an answer that is sent fails and says so above the requests: that line is the proof that it was sent.
+  const sent = () => page.locator('[data-plugin-notice-needs] [role="alert"]').count();
+  const said = () => page.evaluate(() => document.querySelector('[data-answer-moved]')?.textContent ?? '');
+  const press = async (words) => {
+    await page.mouse.move(1, 1);
+    await page.waitForTimeout(800);
+    const from = (await deny.boundingBox()).y;
+    await page.evaluate((more) => { const line = document.querySelector('.home-asks__facts'); line.append(more); }, words);
+    const now = await deny.boundingBox();
+    await page.mouse.click(now.x + now.width / 2, now.y + now.height / 2);
+    return { by: Math.round(now.y - from), said: await said() };
+  };
+  const wrong = [];
+  const moved = await press(` · ${'and one more agent works '.repeat(12)}`);
+  if (moved.by <= 8) wrong.push(`the line of counts did not move the requests (${moved.by} px)`);
+  if (!moved.said || await sent()) wrong.push('a press right after the requests moved was taken');
+  await page.waitForTimeout(2700);
+  const same = await press(' ');
+  await page.waitForTimeout(500);
+  if (same.by !== 0 || same.said || !await sent()) wrong.push(`a press on requests that did not move was not taken (${JSON.stringify(same)})`);
+  return wrong;
+}
+
 // What is checked, in the page: each root and every element under it, with its two pseudo-elements.
 function inspect() {
   // Only what is laid out counts: a tile with no box shows no stripe, and must not stand in for one that is missing.
@@ -105,6 +132,7 @@ for (const [vname, viewport, phone] of [['desktop', { width: 1440, height: 900 }
       await page.waitForSelector(ready);
       await page.waitForTimeout(800);
       const { count, problems } = await page.evaluate(inspect);
+      if (view === 'requests') problems.push(...await place(page));
       // A single unbroken activity line used to widen the entire Working grid behind the inspector.
       if (shell && !await page.locator('[data-working-card] .tile__activity--one').first().evaluate((line) => {
         const grid = line.closest('.fleet-grid--work');

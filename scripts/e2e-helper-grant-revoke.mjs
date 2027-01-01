@@ -12,7 +12,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { relaySocket, startStack } from './browser-harness.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, pressAnswer } from './e2e-frame.mjs';
 
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
@@ -71,7 +71,7 @@ try {
   const review = page.locator('[data-review-dialog]');
   await review.getByRole('radio', { name: 'More like this' }).or(review.getByRole('button', { name: 'More like this' })).first().click();
   const moreText = await review.locator('[data-grant-more]').textContent();
-  await review.getByRole('button', { name: 'Allow', exact: true }).and(page.locator(':enabled')).click();
+  await pressAnswer(review.getByRole('button', { name: 'Allow', exact: true }).and(page.locator(':enabled')));
   const helper = await asked.catch((e) => ({ error: true, value: e.message }));
   check(!helper.error && /agent-\d+/.test(helper.value?.agent_id ?? ''), `More like this + Allow: the helper started (${moreText}; ${JSON.stringify(helper.value)})`);
 

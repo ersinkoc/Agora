@@ -61,3 +61,29 @@ export async function moveToDo(page, title) {
   await rows.filter({ hasText: 'To do' }).first().click();
   await page.locator('[data-column="todo"] [data-task-id], [data-column="doing"] [data-task-id]').filter({ hasText: title }).first().waitFor({ timeout: 30000 });
 }
+
+/** Presses a button that answers (Allow, Deny, Accept, Return and the like) as a person does: one that has just come to its place, or was
+ *  just moved, takes no press and says "Look again, then press." (t-18637), so it is pressed again a moment later. Twice at most (its first
+ *  picture, and the scroll the driver makes), each with a line, so that a round's log can be counted. Always the very same button, from the
+ *  first press on: `.first()` of a list that changed would be another request's, so a button replaced after a press is an error. */
+export async function pressAnswer(button, how = 'click', options) {
+  const page = button.page();
+  const refused = () => page.evaluate(() => Number(document.querySelector('[data-answer-moved]')?.dataset.answerMoved ?? 0));
+  const words = (await button.innerText(options).catch(() => '')).trim().replace(/\s+/g, ' ');
+  let same = await button.elementHandle(options);
+  for (let again = 0; ; again++) {
+    const before = await refused();
+    // Drawn anew before any press reached it: take the button as it is now. After a press only the very same one will do.
+    for (let anew = 0; ; anew++) {
+      try { await same[how](options); break; } catch (error) {
+        if (again || anew === 2 || await same.evaluate((el) => el.isConnected).catch(() => false)) throw error;
+        same = await button.elementHandle(options);
+      }
+    }
+    if (await refused().catch(() => before) === before) return;
+    if (again === 2) throw new Error(`the answer "${words}" was refused at three presses`);
+    console.log(`note answer pressed again: ${words}, ${again + 1}`);
+    await page.waitForTimeout(700);
+    if (!await same.evaluate((el) => el.isConnected)) throw new Error(`the answer "${words}" was replaced before it could be pressed again`);
+  }
+}

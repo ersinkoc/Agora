@@ -1,5 +1,6 @@
 // ADR-0164: two independent browser profiles, the production hub, and one fake chat agent.
 import assert from 'node:assert/strict';
+import { pressAnswer } from './e2e-frame.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -138,7 +139,7 @@ try {
   await close(receiver);
   await terminal.focus();
   await receiver.keyboard.type('x');
-  await typing.getByRole('button', { name: 'Allow', exact: true }).click();
+  await pressAnswer(typing.getByRole('button', { name: 'Allow', exact: true }));
   for (let attempt = 0; attempt < 50 && !readFileSync(trace).length; attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(readFileSync(trace, 'utf8'), 'x', 'the allowed typing queue contains only the explicitly typed marker');
   writeFileSync(trace, '');

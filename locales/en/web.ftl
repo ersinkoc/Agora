@@ -89,6 +89,8 @@ focus-not-found = That agent is not here any more.
 approval-title = { $name } asks permission
 approval-allow = Allow
 approval-deny = Deny
+# Beside an answer's button when a press was not taken, because the button had just come to its place on the screen.
+answer-moved = Look again, then press.
 # Redesign PR 4: the title of a request is the ask itself, in the window's words, from a closed set of kinds (anything else is
 # approval-title). The command, file or address stays on the line under it, whole.
 approval-ask-run = { $name } wants to run a command

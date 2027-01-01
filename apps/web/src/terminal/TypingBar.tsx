@@ -1,3 +1,4 @@
+import { AnswerButton } from '../components/AnswerButton';
 import { type KeyboardEvent, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { SegmentedControl, Toggle } from '../components/kit';
 import { t } from '../i18n';
@@ -171,7 +172,7 @@ export function TypingBar({ gate, agent, places = {}, onAnswered }: {
       </div>
       <div className="terminal-typing__actions">
         <button type="button" className="button" disabled={busy} onClick={later}>{t('typing-bar-later')}</button>
-        {can && <button type="button" className="button button--primary" disabled={busy} onClick={() => void allow()}>{busy ? t('grant-allowing') : t('typing-bar-allow')}</button>}
+        {can && <AnswerButton bare className="button button--primary" disabled={busy} onClick={() => void allow()}>{busy ? t('grant-allowing') : t('typing-bar-allow')}</AnswerButton>}
         {!can && <button type="button" className="button" onClick={retry}>{t('typing-bar-retry')}</button>}
       </div>
     </div>

@@ -4,6 +4,7 @@
 //   3. A request closes them. Allow and Deny are free to press, nothing lies over them, no words can be opened over them, and Allow answers.
 // Only a synthetic agent (scripts/fixtures/terminal-turn-agent.cjs). E2E_ENGINE=webkit runs it in WebKit. E2E_SHOTS=<dir> saves pictures.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { pressAnswer } from './e2e-frame.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -150,7 +151,7 @@ try {
       .every(([x, y]) => el.contains(document.elementFromPoint(x, y)));
   }), `${name} is free over its whole area`);
   await shot('request');
-  await allow.click();
+  await pressAnswer(allow);
   const until = Date.now() + 15000;
   while (!lines('hooks').some(l => l.startsWith('PermissionRequest:')) && Date.now() < until) await page.waitForTimeout(100);
   check(lines('hooks').some(l => l.startsWith('PermissionRequest:') && l.includes('"allow"')), 'Allow answers it');

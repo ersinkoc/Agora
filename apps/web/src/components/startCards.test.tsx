@@ -302,7 +302,7 @@ describe('a start that would not ask, and a switch to act without asking: the da
     expect(on).toHaveBeenCalledWith(true, { grant: 0, nested: false });
   });
 
-  it('the switch\'s card has Deny with no dwell and Review; its Allow, only in Review, waits for its own dwell with "Read it first"', () => {
+  it('the switch\'s card has Deny, which waits for its dwell, and Review; its Allow, only in Review, waits too with "Read it first"', () => {
     markSkipCapable(demoSkipApproval.node);
     const on = vi.fn();
     act(() => root.render(<ApprovalBanner approval={demoSkipApproval as ApprovalModel} agent={agent} onResolve={on} />));
@@ -312,7 +312,7 @@ describe('a start that would not ask, and a switch to act without asking: the da
     expect(lines[0]).toContain('yolo'); // the id the answer is signed over, beside the agent's name for it
     expect(lines[1]).toBe('/home/dev/code/login-fix');
     expect(names(card())).toEqual(['Deny', 'Review']);
-    expect(get(card(), 'Deny').disabled).toBe(false); // main-window.md: a switch's Deny has no dwell
+    expect(get(card(), 'Deny').getAttribute('aria-disabled')).toBe('true'); // main-window.md: a switch's Deny waits too
     press(card(), 'Review');
     const d = dialog()!;
     expect(d.textContent).toContain('session only');

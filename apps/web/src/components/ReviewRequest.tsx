@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import * as Dialog from './kit/Dialog';
 import { AskTimes } from './AskTimes';
 import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
@@ -20,9 +21,9 @@ import { RequestWaiting } from './RequestWaiting';
 // lines at most) and Review, which opens the whole request in a dialog. Allow is only there, where all of it is shown (approvals.md:
 // never decided on cut text; `decidableInline` never answers these inline). The card keeps Deny, which needs no reading:
 // - a start's Deny goes through the surface's guard (T44: the dwell and one answer per request, `useAnswerGuard`);
-// - a switch's Deny keeps the switch's own rules (no dwell; off while busy, held or answered: `useSkipAnswer`, main-window.md).
+// - a switch's Deny keeps the switch's own rules (its dwell; off while busy, held or answered: `useSkipAnswer`, main-window.md).
 // Review's dialog has guards of its own, started when it opens, so a second click on Review never lands on Allow: a start's answers wait
-// out a fresh dwell (its own `useAnswerGuard`), a switch's Deny and Allow its own dwell (`denyWaits`, #1070) and "Read it first": in a
+// out a fresh dwell (its own `useAnswerGuard`), a switch's Deny and Allow its own dwell (#1070) and "Read it first": in a
 // freshly opened Review, no answer goes before its open dwell, for a start or a switch alike. Every answer, on the card or in the
 // dialog, holds the request in the same holds as the surface's guard (the window's: an answer anywhere holds it everywhere).
 // #1070: Home's row and the attention dialog open this same dialog (`ReviewDialog`) straight away, so a start or a switch takes one Review
@@ -67,8 +68,8 @@ function ReviewCard({ approval: x, agent, guard, busy, narrowable, alert, onOpen
         titleEnd={onOpen && <button type="button" className="ide-iconbtn approval-req__open" onClick={onOpen} aria-label={t('approval-open-agent', { name })} title={t('approval-open-agent', { name })}><Icon name="chevron" className="rtl:rotate-180" /></button>}
         actions={<>
           {onResolve && !row && (x.start
-            ? <Button size="sm" disabled={busy || guard.stale} aria-disabled={!guard.canAnswer(x.id) || undefined} aria-describedby={guard.stale ? why : undefined}
-                onClick={() => guard.answer(x.id, () => onResolve(false, { grant: 0, nested: false }))}>{t('approval-deny')}</Button>
+            ? <AnswerButton size="sm" disabled={busy || guard.stale} aria-disabled={!guard.canAnswer(x.id) || undefined} aria-describedby={guard.stale ? why : undefined}
+                onClick={() => guard.answer(x.id, () => onResolve(false, { grant: 0, nested: false }))}>{t('approval-deny')}</AnswerButton>
             : <SkipDeny approval={x} busy={busy || guard.stale} onResolve={onResolve} />)}
           <Button size="sm" variant="primary" aria-haspopup="dialog" aria-label={t('approval-review-for', { name })} onClick={() => setOpen(true)}>{t('approval-review')}</Button>
         </>}>
@@ -83,10 +84,10 @@ function ReviewCard({ approval: x, agent, guard, busy, narrowable, alert, onOpen
   );
 }
 
-// A switch's Deny on its short card: the switch's own guards (no dwell; one click, one decision; off while busy, held or answered).
+// A switch's Deny on its short card: the switch's own guards (the dwell; one click, one decision; off while busy, held or answered).
 function SkipDeny({ approval, busy, onResolve }: { approval: ApprovalModel; busy?: boolean; onResolve: ReviewResolve }) {
   const g = useSkipAnswer(approval, busy, (ok) => onResolve(ok));
-  return <Button size="sm" disabled={g.denyOff} onClick={() => g.answer(false)}>{t('approval-deny')}</Button>;
+  return <AnswerButton size="sm" disabled={g.off} aria-disabled={g.waits || undefined} onClick={() => g.answer(false)}>{t('approval-deny')}</AnswerButton>;
 }
 
 // The whole request, in the full density, over the window. Nothing is focused for the person when it opens (the dialog itself is), and
@@ -117,7 +118,7 @@ export function ReviewDialog({ approval: x, agent, busy, stale, onResolve, onClo
           className="attention-card review-card fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-m shadow-pop outline-none">
           {x.start
             ? <ReviewStart approval={x} agent={agent} busy={busy} stale={stale} onResolve={onResolve} titleWrap={titleWrap} lead={close} />
-            : <SkipApproval key={`${x.id}:${x.detail}`} approval={x} density="full" titleWrap={titleWrap} lead={close} denyWaits busy={busy || stale} onResolve={onResolve ? (ok) => onResolve(ok) : undefined} />}
+            : <SkipApproval key={`${x.id}:${x.detail}`} approval={x} density="full" titleWrap={titleWrap} lead={close} busy={busy || stale} onResolve={onResolve ? (ok) => onResolve(ok) : undefined} />}
           {moreWaiting !== undefined && <div className="shrink-0 rounded-b-m bg-surface-1 px-4 py-2"><RequestWaiting count={moreWaiting} /></div>}
         </Dialog.Content>
       </Dialog.Portal>

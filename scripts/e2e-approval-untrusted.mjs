@@ -1,6 +1,7 @@
 // t-6194 (#1276): answering an approval from an untrusted browser shows the trust message, command and fingerprint on that approval,
 // and keeps the request answerable once the machine trusts the browser.
 import assert from 'node:assert/strict';
+import { pressAnswer } from './e2e-frame.mjs';
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -42,7 +43,7 @@ try {
     const b = [...document.querySelectorAll('[data-pinned-approvals] button')].find((x) => x.textContent?.trim() === 'Allow');
     return !!b && b.getAttribute('aria-disabled') !== 'true';
   });
-  await allow.click();
+  await pressAnswer(allow);
 
   const trustBox = card.locator('[data-approval-trust]');
   await trustBox.waitFor();
@@ -60,7 +61,7 @@ try {
     const b = [...document.querySelectorAll('[data-pinned-approvals] button')].find((x) => x.textContent?.trim() === 'Allow');
     return !!b && b.getAttribute('aria-disabled') !== 'true';
   });
-  await allow.click();
+  await pressAnswer(allow);
   await allow.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   console.log('E2E APPROVAL UNTRUSTED OK');

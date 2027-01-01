@@ -220,11 +220,13 @@ describe('a freshly opened Review answers nothing before its open dwell, for a s
     expect(on).toHaveBeenCalledWith(expect.objectContaining({ id: x.id }), false, undefined);
   });
 
-  it('the switch\'s own card keeps a Deny with no dwell', () => {
+  it('a switch\'s own card makes its Deny wait too, so one that comes in is never denied by a press meant for another', () => {
     markSkipCapable(demoSkipApproval.node);
     const on = vi.fn((..._a: unknown[]) => true);
     act(() => root.render(homeAndCard([demoSkipApproval as ApprovalModel], on)));
-    expect(get(card(), 'Deny').disabled).toBe(false);
+    press(card(), 'Deny');
+    expect(on).not.toHaveBeenCalled();
+    dwell(ATTENTION_DWELL_MS);
     press(card(), 'Deny');
     expect(on).toHaveBeenCalledTimes(1);
   });

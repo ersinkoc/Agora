@@ -13,7 +13,7 @@ import { collectPageErrors, root, startStack } from './browser-harness.mjs';
 const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 import { meshRelay } from './mesh-relay.mjs';
 import { checkPluginTerminalLink } from './plugin-terminal-link.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, pressAnswer } from './e2e-frame.mjs';
 import { partRecovery } from './part-recovery.mjs';
 import { showUpdatedNotice } from './update-notice-fixture.mjs';
 import { machineTabsStay } from './machine-tabs-stay.mjs';
@@ -294,6 +294,8 @@ try {
     }
     // The isolated demo records Copy without touching the person's operating-system clipboard.
     else if (s.copied !== undefined) await page.waitForFunction(text => window.__reachableCopy === text, s.copied);
+    // A button that answers takes no press within a moment of its coming (AnswerButton.tsx).
+    else if (s.answer) await pressAnswer(page.locator(s.answer).locator('visible=true').first());
     else if (s.rightClick) await page.locator(s.rightClick).locator('visible=true').first().click({ button: 'right' });
     // An option of a list, by its value. One the list does not offer fails the row.
     else if (s.pick) await page.locator(s.pick).locator('visible=true').first().selectOption(s.value);
@@ -456,7 +458,7 @@ try {
       const card = owner.locator('[data-pinned-request]');
       await card.waitFor();
       if (await owner.locator('.attention-card').isVisible()) await owner.keyboard.press('Escape');
-      await card.getByRole('button', { name: 'Deny', exact: true }).click();
+      await pressAnswer(card.getByRole('button', { name: 'Deny', exact: true }));
       await card.waitFor({ state: 'hidden' });
     } finally { await owner.close(); }
     // The node can still be blocked when the card goes away.

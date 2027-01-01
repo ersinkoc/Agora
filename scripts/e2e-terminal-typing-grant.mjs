@@ -1,6 +1,7 @@
 // A throw-away hub/node and a real terminal under signed_commands = terminal.input.
 // Run after building the web app, with PW_DIR as for scripts/e2e-browser.mjs.
 import assert from 'node:assert/strict';
+import { pressAnswer } from './e2e-frame.mjs';
 import { once, EventEmitter } from 'node:events';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -142,7 +143,7 @@ try {
   assert.ok(refused(/^a$/), 'the actual keystroke triggered the typing question');
   await page.getByText(/3 keys are waiting/).waitFor();
   assert.equal(await dialog.count(), 0, 'typing opened a dialog over the window');
-  await bar.getByRole('button', { name: 'Allow', exact: true }).click();
+  await pressAnswer(bar.getByRole('button', { name: 'Allow', exact: true }));
   await page.getByText('reply received', { exact: true }).waitFor();
   // What the program read, not only the order of the machine's answers: the three keys reached it as typed.
   await page.getByText(/^typed [a-z]{3}$/).waitFor();

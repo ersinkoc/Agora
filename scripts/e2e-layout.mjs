@@ -11,7 +11,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
-import { openLayout } from './e2e-frame.mjs';
+import { openLayout, pressAnswer } from './e2e-frame.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -177,7 +177,7 @@ try {
   const later = page.getByRole('button', { name: 'Later', exact: true });
   if (await later.count()) await later.first().click();
   const allow = page.getByRole('button', { name: 'Allow', exact: true }).locator('visible=true');
-  await allow.first().click();
+  await pressAnswer(allow.first());
   const calm = await page.waitForFunction((id) => !document.querySelector(`[data-agent="${CSS.escape(id)}"]`) && [...document.querySelectorAll('[data-pane]')].some((p) => /Nothing needs you/.test(p.textContent ?? '')), chatId, { timeout: 20000 }).then(() => true, () => false);
   check(calm, 'once answered, the pane moves on (nothing else needs you: it says so)');
 

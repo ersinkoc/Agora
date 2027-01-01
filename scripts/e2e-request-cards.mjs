@@ -8,6 +8,7 @@
 // PW_DIR and CHROME default to this Mac's Codex runtime and Google Chrome. AGORA_PROOF_DIR (or AGORA_SCREENSHOTS) sets the output;
 // otherwise receipts and screenshots go under ~/.cache/request-cards/. The HTML lives only in this run's build.
 import assert from 'node:assert/strict';
+import { pressAnswer } from './e2e-frame.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -193,12 +194,12 @@ try {
       check(await page.getByRole('alertdialog').count() === 0 && await page.getByRole('dialog', { name: addressTitle }).count() === 0,
         theme + ': duplicate pair attention and address cards stay hidden');
       await screenshot(page, 'queue-join', theme);
-      await joinCard.getByRole('button', { name: 'Numbers match…', exact: true }).click();
-      await joinCard.getByRole('button', { name: 'Yes, they match', exact: true }).click();
+      await pressAnswer(joinCard.getByRole('button', { name: 'Numbers match…', exact: true }));
+      await pressAnswer(joinCard.getByRole('button', { name: 'Yes, they match', exact: true }));
       const approval = await approvalCard(page, `${theme}/approval`);
       await waiting(approval, 1);
       await screenshot(page, 'queue-approval', theme);
-      await approval.getByRole('button', { name: 'Allow', exact: true }).click();
+      await pressAnswer(approval.getByRole('button', { name: 'Allow', exact: true }));
       const address = await one(page, addressTitle, `${theme}/address`);
       await screenshot(page, 'queue-address', theme);
       await address.getByRole('button', { name: 'Confirm', exact: true }).click();
@@ -219,7 +220,7 @@ try {
       check(await page.locator('.pair-card').count() === 0 && await page.locator(dialogs).count() === 1,
         theme + ': an arriving join does not replace an open approval');
       await screenshot(page, 'arrival-behind-approval', theme);
-      await approval.getByRole('button', { name: 'Allow', exact: true }).click();
+      await pressAnswer(approval.getByRole('button', { name: 'Allow', exact: true }));
       const joinCard = await one(page, joinTitle, `${theme}/arrival-next`);
       await waiting(joinCard, 1);
       await joinCard.getByRole('button', { name: 'Later', exact: true }).click();
@@ -243,13 +244,13 @@ try {
     try {
       const { page } = failed;
       let approval = await approvalCard(page, `${theme}/failed-start`);
-      await approval.getByRole('button', { name: 'Allow', exact: true }).click();
+      await pressAnswer(approval.getByRole('button', { name: 'Allow', exact: true }));
       await page.waitForFunction(() => window.__requestCards.state.attempts === 1);
       await settle(page);
       approval = await approvalCard(page, `${theme}/failed-stays`);
       check(await page.getByRole('dialog', { name: addressTitle }).count() === 0,
         theme + ': a failed approval keeps its place');
-      await approval.getByRole('button', { name: 'Allow', exact: true }).click();
+      await pressAnswer(approval.getByRole('button', { name: 'Allow', exact: true }));
       await one(page, addressTitle, `${theme}/retry-succeeded`);
       assert.deepEqual((await state(page)).calls, ['approval:failed', 'approval:true']);
       await noOverlap(page, theme + '/failed-answer');
@@ -283,7 +284,7 @@ try {
           const button = control.getByRole('button', { name: initiallyOpen ? 'Close' : 'Allow a new machine to join', exact: true });
           check(await button.isEnabled(), `${theme}/${scenario}: the advisory leaves the switch enabled`);
           if (shown) await screenshot(page, `pair-window-loopback-${initial}`, theme);
-          await button.click();
+          await pressAnswer(button);
           await page.waitForFunction((wanted) => window.__requestCards.state.open === wanted, !initiallyOpen);
           await settle(page);
           assert.deepEqual((await state(page)).calls, [initiallyOpen ? 'close' : 'open']);

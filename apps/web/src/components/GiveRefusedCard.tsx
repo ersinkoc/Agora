@@ -1,6 +1,7 @@
 // ADR-0155 Amendment B (t-10723): Needs you's notice that a give the leader made waits for the owner's OK to type into its agent. It is a
 // notice the person opens, never a dialog by itself: Allow typing asks the window's usual grant question (`GrantDialog`), which signs
 // nothing until its own Allow, and sends the grant only; the leader gives again.
+import { AnswerButton } from './AnswerButton';
 import { createContext, useContext } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
@@ -31,7 +32,7 @@ export function GiveRefusedCard({ notice, onAllow, onDismiss }: { notice: GiveNo
   return <div className="@container" data-give-refused={notice.key}>
     <Callout tone="needs" icon="keyboard" title={title}
       actions={<>
-        {grant && onAllow && <Button size="sm" variant="primary" onClick={onAllow}>{t('give-refused-allow')}</Button>}
+        {grant && onAllow && <AnswerButton size="sm" variant="primary" onClick={onAllow}>{t('give-refused-allow')}</AnswerButton>}
         <Button size="sm" onClick={onDismiss}>{t('give-refused-dismiss')}</Button>
       </>}>
       {t(grant ? 'give-refused-line' : 'give-refused-other', names)}

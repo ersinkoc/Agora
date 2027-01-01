@@ -6,7 +6,7 @@
 //
 // Needs git, sh and a Chromium (CHROME=<path>, default: Playwright's cache). Uses a throw-away folder; changes nothing else.
 import { startStack } from './browser-harness.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, pressAnswer } from './e2e-frame.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -48,7 +48,7 @@ try {
   const allow = page.getByRole('button', { name: 'Allow', exact: true }).locator('visible=true');
   await allow.first().waitFor({ timeout: 15000 });
   check(true, 'a request sent from the window makes the chat agent ask permission, and the request shows up');
-  await allow.first().click();
+  await pressAnswer(allow.first());
   await page.waitForFunction(() => ![...document.querySelectorAll('button')].some(b => b.textContent === 'Allow' && b.offsetParent), null, { timeout: 10000 }).catch(() => {});
   check((await allow.count()) === 0, 'allowing it (signed by this browser) clears the request');
   await page.goto(chat);

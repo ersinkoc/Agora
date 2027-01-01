@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import { Fragment, useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { foldProjectId } from '../terminal/typingGrant';
 import { CloseConfirm } from './CloseAgent';
@@ -274,7 +275,7 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
         {/* t-4419 (R5-2): a request with something to read is read where it is whole (its agent, or Needs you), so Allow is only there;
             Deny asks no reading and stays on the card, under the same dwell and guards as the card's other answers. */}
         <Button size="sm" variant="primary" aria-label={t('fleet-review-for', { name })} onClick={() => (agentId && action === 'agent' ? onOpen(agentId) : onReview?.())}>{t('attention-review')}</Button>
-        {onResolve && !sentTo(it.approval.id) && <Button size="sm" {...off} aria-label={t('fleet-deny-for', { name })} onClick={() => answer(it.approval, false)}>{t('approval-deny')}</Button>}
+        {onResolve && !sentTo(it.approval.id) && <AnswerButton size="sm" {...off} aria-label={t('fleet-deny-for', { name })} onClick={() => answer(it.approval, false)}>{t('approval-deny')}</AnswerButton>}
       </> : action === 'review' && it.kind === 'approval' ? <Button size="sm" variant="primary" aria-haspopup="dialog" aria-label={t('fleet-review-for', { name })} onClick={() => setReviewing(it.approval.id)}>{t('fleet-review')}</Button>
         : action === 'agent' && agentId ? <Button size="sm" variant="primary" aria-label={t(it.kind === 'approval' ? 'fleet-review-for' : 'fleet-open-for', { name })} onClick={() => onOpen(agentId)}>{t(it.kind === 'approval' ? 'fleet-review' : 'action-open')}</Button>
         : action === 'panel' && onReview ? <Button size="sm" variant="primary" aria-label={t('fleet-review-for', { name })} onClick={onReview}>{t('fleet-review')}</Button> : null,

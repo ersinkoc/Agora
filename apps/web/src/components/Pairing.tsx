@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useAnswerGuard, type AnswerGuard } from './useAnswerGuard';
 import { t } from '../i18n';
@@ -125,7 +126,7 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
       </> : <>
         {intro && <p className="m-0 text-xs text-muted">{t('pair-window-help')}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="button button--primary" disabled={busy || ui.offline || !ui.onOpen} onClick={() => void run(ui.onOpen)}>{t('pair-window-allow')}</button>
+          <AnswerButton bare className="button button--primary" disabled={busy || ui.offline || !ui.onOpen} onClick={() => void run(ui.onOpen)}>{t('pair-window-allow')}</AnswerButton>
           {reason && <span className="text-xs text-muted">{reason}</span>}
         </div>
       </>}

@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import { useEffect, useId, useState, type ReactElement, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { approvalName } from '../net/approvalText';
@@ -132,8 +133,8 @@ export function StartApproval({ approval, start, busy, waiting, onResolve, densi
         {/* Redesign PR 4: Deny, then Allow, as on every request. An Allow that starts a helper that would not ask is the danger button
             (ADR-0102), and it still opens the confirmation below first. */}
         {onResolve && <>
-          <Button size="sm" disabled={busy} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => onResolve(false, { grant: 0, nested: false })}>{t('approval-deny')}</Button>
-          <Button size="sm" variant={skipping.length > 0 ? 'danger' : 'primary'} disabled={busy || confirming} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => (skipping.length > 0 ? setConfirming(true) : onResolve(true, choice()))}>{t('approval-allow')}</Button>
+          <AnswerButton size="sm" disabled={busy} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => onResolve(false, { grant: 0, nested: false })}>{t('approval-deny')}</AnswerButton>
+          <AnswerButton size="sm" variant={skipping.length > 0 ? 'danger' : 'primary'} disabled={busy || confirming} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => (skipping.length > 0 ? setConfirming(true) : onResolve(true, choice()))}>{t('approval-allow')}</AnswerButton>
         </>}
       </>}>
       <div className="flex flex-col gap-2 text-xs">
@@ -171,7 +172,7 @@ export function StartApproval({ approval, start, busy, waiting, onResolve, densi
         {onResolve && confirming && <div role="alertdialog" aria-label={t('session-confirm-title')} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-s border border-danger/60 bg-surface-2 px-3 py-2">
           <div className="min-w-0 flex-1 basis-64"><strong className="block">{t('session-confirm-title')}</strong>
             <span className="text-muted">{t('start-confirm-skip-body', { name: skipping.map(optionName).join(', ') })}</span></div>
-          <button type="button" className="button px-3 py-1 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled={busy} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => { setConfirming(false); onResolve(true, choice()); }}>{t('start-confirm-skip-yes')}</button>
+          <AnswerButton bare className="button px-3 py-1 text-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled={busy} aria-disabled={waiting || undefined} onClick={waiting ? undefined : () => { setConfirming(false); onResolve(true, choice()); }}>{t('start-confirm-skip-yes')}</AnswerButton>
           <button type="button" className="button button--primary px-3 py-1 text-xs" autoFocus onClick={() => setConfirming(false)}>{t('session-confirm-no')}</button>
         </div>}
       </div>

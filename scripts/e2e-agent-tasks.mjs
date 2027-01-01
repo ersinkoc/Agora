@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { checkA11y, startStack } from './browser-harness.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, pressAnswer } from './e2e-frame.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 
 const own = mkdtempSync(join(tmpdir(), 'agt-agent-tasks-'));
@@ -113,7 +113,7 @@ try {
   await row.getByRole('button', { name: 'Read report', exact: true }).click();
   await row.getByText('Renamed in 4 files; the tests pass.').waitFor();
   await shoot('report');
-  await row.getByRole('button', { name: 'Accept', exact: true }).click();
+  await pressAnswer(row.getByRole('button', { name: 'Accept', exact: true }));
   await group('done').getByText('Rename the basket module').waitFor();
   await page.waitForFunction(() => document.querySelector('[data-pane-view-count]')?.textContent === '2');
 

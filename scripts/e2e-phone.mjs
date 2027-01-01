@@ -10,6 +10,7 @@
 //
 // Needs git, sh and a Chromium (CHROME=<path>, default: Playwright's cache). Uses a throw-away folder; changes nothing else.
 import { mkdirSync } from 'node:fs';
+import { pressAnswer } from './e2e-frame.mjs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
 import { engine } from './e2e-engine.mjs';
@@ -252,7 +253,7 @@ try {
   const allow = page.locator('.phone').getByRole('button', { name: 'Allow', exact: true });
   // T44: Allow does nothing for its dwell after the screen is drawn (aria-disabled meanwhile); wait it out, as a person reading it does.
   await page.locator('.phone button.kit-btn--primary:not([aria-disabled])', { hasText: /^Allow$/ }).first().waitFor({ timeout: 10000 });
-  await allow.first().click();
+  await pressAnswer(allow.first());
   await page.waitForFunction(() => !document.querySelector('.phone .kit-btn--primary'), null, { timeout: 10000 }).catch(() => {});
   check((await allow.count()) === 0, 'one tap on Allow answers the request and it leaves the list');
   check((await page.locator('[role=alert]').count()) === 0, 'no error is shown');

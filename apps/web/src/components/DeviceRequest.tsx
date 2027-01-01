@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { Icon } from './Icon';
@@ -87,7 +88,7 @@ export function DeviceRequest({ request, machines, onApprove, onLater, inline }:
       {state === 'failed' && <p role="alert" className="m-0 text-danger">{t('device-request-failed')}</p>}
       <div className="flex justify-end gap-2">
         <button type="button" className="button" disabled={state === 'busy'} onClick={onLater}>{t('device-request-later')}</button>
-        <button type="button" className="button button--primary" disabled={state === 'busy' || chosen.size === 0} onClick={() => void approve()}>{t('device-request-approve')}</button>
+        <AnswerButton bare className="button button--primary" disabled={state === 'busy' || chosen.size === 0} onClick={() => void approve()}>{t('device-request-approve')}</AnswerButton>
       </div>
     </section>
   );

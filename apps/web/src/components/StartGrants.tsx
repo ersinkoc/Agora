@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import * as Dialog from './kit/Dialog';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { getLanguage, t } from '../i18n';
@@ -327,7 +328,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
       </div>
       <div className="col-span-2 mt-4 dialog-actions flex flex-wrap justify-end gap-2">
         <Button disabled={busy} onClick={onClose}>{t('start-grant-cancel')}</Button>
-        <Button variant="primary" disabled={busy || !access || !!problem} onClick={() => void go()}>{t('start-grant-confirm')}</Button>
+        <AnswerButton variant="primary" disabled={busy || !access || !!problem} onClick={() => void go()}>{t('start-grant-confirm')}</AnswerButton>
       </div>
     </Shell>
   );
@@ -488,7 +489,7 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
     </div>
     <div className="col-span-2 mt-4 dialog-actions flex flex-wrap justify-end gap-2">
       <Button disabled={busy} onClick={onClose}>{t(anySaved ? 'coordinator-grant-close' : 'start-grant-cancel')}</Button>
-      <Button variant="primary" disabled={busy || !ready} onClick={() => { void save(); }}>{t('coordinator-grant-confirm')}</Button>
+      <AnswerButton variant="primary" disabled={busy || !ready} onClick={() => { void save(); }}>{t('coordinator-grant-confirm')}</AnswerButton>
     </div>
   </Shell>;
 }

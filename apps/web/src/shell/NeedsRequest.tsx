@@ -47,7 +47,7 @@ export function NeedsRequest({ approval: x, agent, project, stale, onResolve, on
 }) {
   const column = (form: ReactNode) => <div className="max-w-3xl p-4">{form}</div>;
   if (x.skipUnknown && !x.skip) return column(<SkipUnknown approval={x} density="full" />);
-  if (x.skip) return column(<SkipApproval approval={x} density="full" denyWaits busy={stale} onResolve={onResolve ? (ok) => onResolve(ok) : undefined} />);
+  if (x.skip) return column(<SkipApproval approval={x} density="full" busy={stale} onResolve={onResolve ? (ok) => onResolve(ok) : undefined} />);
   if (x.start) return column(<ReviewStart approval={x} agent={agent} stale={stale} onResolve={onResolve ? (ok, choice) => onResolve(ok, choice) : undefined} />);
   return <NeedsPage approval={x} agent={agent} project={project} stale={stale} onResolve={onResolve} onOpen={onOpen} />;
 }

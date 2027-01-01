@@ -3,6 +3,7 @@
 // messages between machines, the shared board, changes, a reload, and one machine going away and coming back.
 // Only shells and agora-fake-agent are used. See browser-harness.mjs for prerequisites.
 import { execFileSync, spawn } from 'node:child_process';
+import { pressAnswer } from './e2e-frame.mjs';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -92,7 +93,7 @@ try {
     await page.getByRole('button', { name: /^Review: read the whole request from/ }).locator('visible=true').first().click();
     const review = page.locator('[data-review-dialog]');
     await review.getByRole('button', { name: 'Allow', exact: true }).and(page.locator(':enabled')).waitFor({ timeout: 5000 });
-    await review.getByRole('button', { name: 'Allow', exact: true }).click();
+    await pressAnswer(review.getByRole('button', { name: 'Allow', exact: true }));
   });
   const helper = await asked.catch(e => ({ error: true, value: e.message }));
   check(!helper.error && /agent-\d+/.test(helper.value?.agent_id ?? ''), `the helper started: ${JSON.stringify(helper.value)}`);

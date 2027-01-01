@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startStack } from './browser-harness.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, pressAnswer } from './e2e-frame.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -120,14 +120,14 @@ try {
   check(/\bls\b/.test(text) && (await button(page, 'Deny').count()) > 0 && (await button(page, /^Allow always/).count()) === 0,
     'P1 the card shows the command, Deny beside Allow, and no Allow always');
   await themes('home');
-  await ready(page, 'Allow').click();
+  await pressAnswer(ready(page, 'Allow'));
   check(await waitHook(page, 'allow') === ALLOW, `P1 Allow prints exactly the allow object (${hookLine('allow')})`);
   check(await gone(page), 'P1 the card goes once answered');
 
   // P2: Deny.
   start('deny');
   check(await cardShown(page), 'P2 the next prompt shows');
-  await ready(page, 'Deny').click();
+  await pressAnswer(ready(page, 'Deny'));
   check(await waitHook(page, 'deny') === DENY, `P2 Deny prints exactly the deny object (${hookLine('deny')})`);
   check(await gone(page), 'P2 the card goes once answered');
 
@@ -154,7 +154,7 @@ try {
   await page.reload();
   await goPlace(page, 'Home');
   check(await cardShown(page), 'P4 after a reload the card is shown again');
-  await ready(page, 'Allow').click();
+  await pressAnswer(ready(page, 'Allow'));
   check(await waitHook(page, 'long') === ALLOW, `P4 Allow after a minute and a reload prints the allow object (${hookLine('long')})`);
 
   // P5: the phone.
@@ -165,7 +165,7 @@ try {
   const phone = page.locator('.phone');
   check(await cardShown(phone), 'P5 on a phone the prompt is in the list with Allow');
   await themes('phone');
-  await ready(phone, 'Allow').click();
+  await pressAnswer(ready(phone, 'Allow'));
   check(await waitHook(page, 'phone') === ALLOW, `P5 Allow on the phone prints the allow object (${hookLine('phone')})`);
   check(await gone(phone), 'P5 the card leaves the phone\'s list');
   check(errors.length === 0, `no page errors${errors.length ? `: ${errors[0]}` : ''}`);

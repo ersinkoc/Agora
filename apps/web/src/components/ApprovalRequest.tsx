@@ -5,7 +5,7 @@ import { approvalName } from '../net/approvalText';
 import type { ApprovalModel } from '../net/view';
 import { allowAlwaysWord } from './AllowAlways';
 import { Icon, type IconName } from './Icon';
-import { Button } from './kit';
+import { AnswerButton } from './AnswerButton';
 
 // Redesign PR 4: one request, drawn the same way wherever it waits (visual-language.md §3, approvals.md "One request, three sizes"). The
 // tint, the icon chip and the order of the buttons never change; only the density does:
@@ -110,11 +110,11 @@ export function AnswerButtons({ approval: x, size = 'md', off = {}, danger, alwa
   const always = onAlways ? x.always : undefined;
   const alwaysOff = { ...off, 'aria-describedby': off['aria-describedby'] ?? alwaysNote };
   return <>
-    <Button size={size} {...off} aria-label={denyLabel} onClick={onDeny}>{t('approval-deny')}</Button>
-    {always && !always.only && <Button size={size} {...alwaysOff} onClick={onAlways}>{allowAlwaysWord()}</Button>}
+    <AnswerButton size={size} {...off} aria-label={denyLabel} onClick={onDeny}>{t('approval-deny')}</AnswerButton>
+    {always && !always.only && <AnswerButton size={size} {...alwaysOff} onClick={onAlways}>{allowAlwaysWord()}</AnswerButton>}
     {always?.only
-      ? <Button size={size} variant="primary" {...alwaysOff} onClick={onAlways}>{allowAlwaysWord()}</Button>
-      : <Button size={size} variant={danger ? 'danger' : 'primary'} {...off} aria-label={allowLabel} onClick={onAllow}>{t('approval-allow')}{allowExtra}</Button>}
+      ? <AnswerButton size={size} variant="primary" {...alwaysOff} onClick={onAlways}>{allowAlwaysWord()}</AnswerButton>
+      : <AnswerButton size={size} variant={danger ? 'danger' : 'primary'} {...off} aria-label={allowLabel} onClick={onAllow}>{t('approval-allow')}{allowExtra}</AnswerButton>}
   </>;
 }
 

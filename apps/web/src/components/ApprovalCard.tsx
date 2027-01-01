@@ -1,3 +1,4 @@
+import { AnswerButton } from './AnswerButton';
 import { useId, useLayoutEffect, useRef } from 'react';
 import { AskTimes, useAskTimes } from './AskTimes';
 import { t } from '../i18n';
@@ -198,7 +199,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         actions={onAnswer && (readFirst
           ? <>
             {onReview && <Button size="sm" variant="primary" aria-label={t('approval-review-for', { name })} onClick={onReview}>{t('attention-review')}</Button>}
-            {!sent && <Button size="sm" {...off} onClick={() => onAnswer(false)}>{t('approval-deny')}</Button>}
+            {!sent && <AnswerButton size="sm" {...off} onClick={() => onAnswer(false)}>{t('approval-deny')}</AnswerButton>}
           </>
           : <AnswerButtons approval={x} size="sm" off={off} alwaysNote={alwaysNoteId(x, surface)}
             onDeny={() => onAnswer(false)} onAllow={() => onAnswer(true)} onAlways={() => onAnswer(true, true)} />)}
@@ -279,7 +280,7 @@ export function ApprovalCard({ approval, busy, agent, guard, onResolve, onOpen, 
   const g = guard ?? own;
   // ADR-0057 and ADR-0090 Amendment A (redesign PR 5): a request to start an agent, or to let one act without asking, is a short card with
   // Review, which shows everything it asks for before Allow. A start's answers go through this list's guard; a switch keeps its own
-  // guards (its Allow dwell and one-click lock, and Deny always available: main-window.md), not this list's.
+  // guards (its dwell and one-click lock: main-window.md), not this list's.
   if (approval.start || approval.skip || approval.skipUnknown) return <ReviewableRequest approval={approval} agent={agent} guard={g} busy={busy} onOpen={onOpen} onResolve={onResolve} />;
   // t-4475 (R6-1, agent-191): Home's rule on this card too. Allow only beside a request read whole here (`decidableInline`); anything
   // else (an edit, whose change is drawn on Needs you's page; a long or structured ask; one that offers only "always") has Review and Deny.

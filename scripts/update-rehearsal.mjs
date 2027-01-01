@@ -38,6 +38,7 @@
 // protected updater, its path unit and the AppArmor profile need root and change the machine: --copied-program only replaces the copy
 // the way the printed `install` line does); real agents and accounts.
 import { execFileSync, spawn } from 'node:child_process';
+import { pressAnswer } from './e2e-frame.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -746,7 +747,7 @@ class Hub {
       };
       const accept = async (b, id, name) => {
         await boardOf(b); const c = card(id); await c.waitFor({ timeout: 30000 }); const report = c.getByRole('button', { name: 'Read report', exact: true }); if (await report.count()) await report.first().click();
-        const yes = c.getByRole('button', { name: 'Accept', exact: true }), there = await until(async () => await yes.count() && !await yes.first().isDisabled(), 30); if (there) await yes.first().click();
+        const yes = c.getByRole('button', { name: 'Accept', exact: true }), there = await until(async () => await yes.count() && !await yes.first().isDisabled(), 30); if (there) await pressAnswer(yes.first());
         check(`${name}: the person's Accept takes the card to Done`, !!there && !!await until(async () => (await task(b, id)).status === 'done', 30), flat(await task(b, id)));
       };
       const inForce = async (b, name) => { const f = await flowPage(b), rows = page.locator('[data-flow-list-row]'); await until(async () => await rows.count() === b.names.length, 20); const shown = (await rows.allInnerTexts()).map(flat); check(`${name}: the ${b.name} board shows its ${b.names.length} flows in force`, await f.getAttribute('data-flow-page') === 'enabled' && b.names.every((n) => shown.some((x) => x.includes(n))), shown.join(' | ')); await page.screenshot({ path: `${W}/${name.replace(/\W+/g, '-')}-${b.name}-flows.png` }); };
@@ -770,7 +771,7 @@ class Hub {
       const sendBack = async (b, id, words, name, box = true) => {
         await boardOf(b); const c = card(id); await c.waitFor({ timeout: 30000 }); const report = c.getByRole('button', { name: 'Read report', exact: true }); if (await report.count()) await report.first().click();
         if (box) { const say = c.locator('[data-review-note] textarea'), there = !!await until(async () => await say.count(), 30); check(`${name}: the person can say why it goes back`, there, await c.innerText()); if (there) await say.first().fill(words); }
-        const no = c.getByRole('button', { name: 'Return to Backlog', exact: true }); await until(async () => await no.getAttribute('aria-disabled') !== 'true', 10); await no.click();
+        const no = c.getByRole('button', { name: 'Return to Backlog', exact: true }); await until(async () => await no.getAttribute('aria-disabled') !== 'true', 10); await pressAnswer(no);
         check(`${name}: the Return is taken`, !!await until(async () => (await task(b, id)).status === 'open', 30), flat(await task(b, id)));
       };
       const returned = async (b, label, name, knows) => {

@@ -7,6 +7,7 @@ import { TaskRefText } from './TaskRef';
 import { taskNumberOf } from './TaskNumber';
 import { safeLink } from '../terminal/links';
 import type { TaskFlowRun } from '../flows/flow';
+import { AnswerButton } from './AnswerButton';
 import { useFlowReview } from '../flows/flowReview';
 import { RETURN_NOTE_MAX_BYTES } from '../net/boardEdit';
 
@@ -208,11 +209,11 @@ export function BoardReview({ projectId, taskId, review, writer, frozen, ask, in
         </span>
       </label>}
       {mayDecide && review.state === 'pending' && <div className="flex flex-wrap gap-1">
-        <button ref={returnButton} aria-disabled={settling || !!noteProblem || undefined} aria-describedby={[onReturn ? returnId : '', takesNote ? noteId : ''].filter(Boolean).join(' ') || undefined} type="button" className="kit-btn kit-btn--ghost min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
-          onClick={() => void decide(decisions.TASK_REVIEW_DECISION_RETURN)}>{t('board-review-return')}</button>
-        <button ref={acceptButton} type="button" className="kit-btn kit-btn--primary min-h-11"
+        <AnswerButton ref={returnButton} variant="ghost" aria-disabled={settling || !!noteProblem || undefined} aria-describedby={[onReturn ? returnId : '', takesNote ? noteId : ''].filter(Boolean).join(' ') || undefined} className="min-h-11" onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant}
+          onClick={() => void decide(decisions.TASK_REVIEW_DECISION_RETURN)}>{t('board-review-return')}</AnswerButton>
+        <AnswerButton ref={acceptButton} variant="primary" className="min-h-11"
           onKeyDown={noRepeat} disabled={busy || submitted || awaitingGrant} aria-disabled={settling || waits || undefined} aria-describedby={[waits ? waitsId : '', flowNotice ? flowId : ''].filter(Boolean).join(' ') || undefined}
-          onClick={() => void decide(decisions.TASK_REVIEW_DECISION_ACCEPT)}>{t('board-review-accept')}</button>
+          onClick={() => void decide(decisions.TASK_REVIEW_DECISION_ACCEPT)}>{t('board-review-accept')}</AnswerButton>
       </div>}
     </>}
     {problem && <span role="alert">{t(`board-review-${problem}-failed`)}</span>}

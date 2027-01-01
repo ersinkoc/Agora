@@ -195,20 +195,20 @@ describe('the card', () => {
     expect(answers).toEqual([true]);
     vi.useRealTimers();
   });
-  it('Allow stays off for the dwell (with a visible reason), Deny does not, and one click sends one decision', async () => {
+  it('Allow and Deny stay off for the dwell (with a visible reason), and one click sends one decision', async () => {
     vi.useFakeTimers();
     markSkipCapable('laptop');
     const answers: boolean[] = [];
     act(() => root.render(createElement(SkipApproval, { approval: card(), onResolve: (ok) => { answers.push(ok); } })));
     expect(waits(named('Allow'))).toBe(true);
-    expect(offered(named('Deny'))).toBe(true);
+    expect(waits(named('Deny'))).toBe(true); // a card that comes in under a press meant for another is not denied either (t-18637)
     expect(host.textContent).toContain('Read it first');
-    act(() => named('Allow').click()); // a click inside the dwell does nothing
+    act(() => { named('Allow').click(); named('Deny').click(); }); // a click inside the dwell does nothing
     expect(answers).toEqual([]);
     await dwell(300);
-    expect(waits(named('Allow'))).toBe(true);
+    expect(waits(named('Allow')) && waits(named('Deny'))).toBe(true);
     await dwell(400);
-    expect(offered(named('Allow'))).toBe(true);
+    expect(offered(named('Allow')) && offered(named('Deny'))).toBe(true);
     expect(host.textContent).not.toContain('Read it first');
     act(() => { named('Allow').click(); named('Allow').click(); });
     expect(answers).toEqual([true]);

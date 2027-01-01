@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startStack } from './browser-harness.mjs';
-import { goPlace } from './e2e-frame.mjs';
+import { goPlace, pressAnswer } from './e2e-frame.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 import { scratchHomeEnv } from './scratch-home.mjs';
 
@@ -153,7 +153,7 @@ async function smoke() {
     await card.waitFor();
     await shot('04-review');
     await card.getByRole('button', { name: 'Read report', exact: true }).click();
-    await card.getByRole('button', { name: 'Accept', exact: true }).click();
+    await pressAnswer(card.getByRole('button', { name: 'Accept', exact: true }));
     for (let i = 0; i < 50; i++) {
       if ((await task()).status === 'done') {
         await page.locator('[data-lane-tab="done"]').click();
