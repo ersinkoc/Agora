@@ -1,0 +1,87 @@
+// A request that waits for its moment of reading never moves what is pressed (t-18823). The card of a switch to act without asking says
+// "Read it first" while its answers wait (600 ms); that line left whole at the end, everything below it jumped up (129 px with large text in
+// Turkish on a narrow phone), and a press under way landed on the next answer. Each request is drawn with the app's own styles in the phone's
+// list, with others under it, and in Review's dialog; its height, and the place of every answer on the page, are read in each frame from the
+// moment it stands there until well after its answers are ready.
+//   PW_DIR=<playwright-core parent> CHROME=<executable> [E2E_ENGINE=webkit] node scripts/e2e-request-still.mjs
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch } from './e2e-engine.mjs';
+import { createServer } from './vite-server.mjs';
+
+const web = join(fileURLToPath(new URL('..', import.meta.url)), 'apps/web');
+const requireWeb = createRequire(join(web, 'package.json'));
+const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
+const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const virtual = `
+import { createElement as h } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { PhoneRequest, useAskGuard } from '/src/phone/PhoneRequests.tsx';
+import { ReviewDialog } from '/src/components/ReviewRequest.tsx';
+import { demoApprovals, demoSkipApproval, demoStartApproval } from '/src/fixtures.ts';
+import { markSkipCapable } from '/src/net/skipApproval.ts';
+import { setLanguage, languageReady } from '/src/i18n.ts';
+import { initTheme } from '/src/themes/store.ts';
+import '/src/design/app.css';
+import '/src/phone/phone.css';
+const q = new URLSearchParams(location.search);
+setLanguage(q.get('lang')); await languageReady(); initTheme(); markSkipCapable('demo');
+document.documentElement.style.setProperty('--text-scale', q.get('scale'), 'important');
+const first = { skip: demoSkipApproval, start: demoStartApproval, plain: demoApprovals[0] };
+const no = () => new Promise(() => {});
+function List({ kind }) {
+  const asks = [first[kind], ...Object.entries(first).filter(([k]) => k !== kind).map(([, x]) => x)].map(approval => ({ approval, machine: 'Laptop', docked: false }));
+  const guard = useAskGuard(asks, false, '');
+  return h('div', { className: 'phone-asks', style: { maxHeight: 'none' } }, asks.map(ask => h(PhoneRequest, { key: ask.approval.id, ask, guard, onResolve: no })));
+}
+let root;
+window.__draw = (place, kind) => { root?.unmount(); root = createRoot(document.getElementById('root')); flushSync(() => root.render(place === 'list' ? h(List, { kind }) : h(ReviewDialog, { approval: first[kind], stale: false, onResolve: no, onClose() {} }))); };
+window.__ready = true;
+`;
+const PAGE = '/__request-still.html', ID = '\0virtual:request-still';
+const server = await createServer({ root: web, configFile: false, logLevel: 'error', server: { port: 0, host: '127.0.0.1' }, plugins: [react(), tailwind(), {
+  name: 'request-still-page', resolveId: id => id === 'virtual:request-still' ? ID : undefined, load: id => id === ID ? virtual : undefined,
+  configureServer(s) { s.middlewares.use(PAGE, async (_req, res) => {
+    const html = await s.transformIndexHtml(PAGE, '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><div id="root"></div><script type="module" src="/@id/__x00__virtual:request-still"></script></body></html>');
+    res.setHeader('content-type', 'text/html'); res.end(html);
+  }); },
+}] });
+// Runs in the page: what stands there in every frame for 1.5 s, and the most each thing moved or changed its height.
+const watch = async ([place, kind]) => {
+  window.__draw(place, kind); await new Promise(done => setTimeout(done, 1000)); // once for what loads late
+  window.__draw(place, kind);
+  const card = () => document.querySelector(place === 'list' ? '.phone-asks > :first-child' : '[data-review-dialog]');
+  const shown = el => !!el && el.checkVisibility({ visibilityProperty: true }), line = () => card().querySelector('.approval-req__foot');
+  const read = () => ({ high: card().getBoundingClientRect().height, at: [...document.querySelectorAll('.kit-callout__actions button')].map(b => b.getBoundingClientRect().top),
+    waits: [...card().querySelectorAll('.kit-callout__actions button')].filter(b => b.getAttribute('aria-disabled') === 'true' || b.disabled).length, line: shown(line()?.firstElementChild) });
+  const from = read(); let high = 0, moved = 0, last = from; const began = performance.now();
+  while (performance.now() - began < 1500) {
+    await new Promise(done => requestAnimationFrame(done)); last = read();
+    high = Math.max(high, Math.abs(last.high - from.high)); last.at.forEach((y, i) => { moved = Math.max(moved, Math.abs(y - from.at[i])); });
+  }
+  return { high: Math.round(high), moved: Math.round(moved), buttons: from.at.length, same: from.at.length === last.at.length, waited: from.waits, waits: last.waits, lineBefore: from.line, lineAfter: last.line };
+};
+let browser, failed = 0, checks = 0;
+const check = (ok, words) => { checks++; if (!ok) failed++; console.log(ok ? 'ok  ' : 'FAIL', words); };
+try {
+  await server.listen();
+  const url = `http://127.0.0.1:${server.httpServer.address().port}${PAGE}`;
+  browser = await launch(pw, { executablePath: process.env.CHROME, args: ['--no-sandbox'] });
+  for (const lang of ['en', 'tr']) for (const scale of [1, 1.5]) for (const width of [320, 1280]) {
+    const page = await (await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 320 })).newPage(); const errors = []; page.on('pageerror', e => errors.push(String(e)));
+    await page.goto(`${url}?lang=${lang}&scale=${scale}`); await page.waitForFunction(() => window.__ready); await page.evaluate(() => document.fonts.ready);
+    for (const place of width === 320 ? ['list', 'dialog'] : ['dialog']) for (const kind of place === 'list' ? ['skip', 'start', 'plain'] : ['skip', 'start']) {
+      const r = await page.evaluate(watch, [place, kind]), words = `${lang}, ${width} px, text ${scale}, ${place}, ${kind}`;
+      check(r.high <= 0.5 && r.moved <= 0.5 && r.same && r.buttons > 1, `${words}: nothing moves while its answers get ready (height ${r.high} px, ${r.buttons} buttons ${r.moved} px)`);
+      check(r.waited > 0 && r.waits === 0, `${words}: its answers waited and then are ready (${r.waited}, then ${r.waits})`);
+      if (kind === 'skip') check(r.lineBefore && !r.lineAfter, `${words}: "Read it first" stands there while they wait and is not seen after`);
+    }
+    check(!errors.length, `${lang}, ${width} px, text ${scale}: no page error${errors.length ? ` (${errors[0].slice(0, 200)})` : ''}`);
+    await page.context().close();
+  }
+} finally { await browser?.close(); await server.close(); }
+console.log(`${failed ? 'FAIL' : 'PASS'}: ${checks} checks${failed ? `, ${failed} red` : ''}`);
+process.exit(failed ? 1 : 0);

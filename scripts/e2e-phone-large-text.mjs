@@ -55,6 +55,19 @@ const PAGES = Object.entries({
     'audit', 'about', 'advanced'].map((id) => [`settings-${id}`, `#/settings/${id}`])),
 }).filter(([name]) => !only || only.includes(name));
 
+// The gallery is long, and a part that lands above a button moves it between the press and its release: the press is lost (WebKit, seldom).
+// So the button is brought into sight first and pressed once it has stood still for a second; a press that opens nothing all the same
+// is red and says where it fell.
+const pressStill = async (page, button, opens) => {
+  const at = page.locator(button).first();
+  await at.scrollIntoViewIfNeeded();
+  await at.evaluate((el) => new Promise((done) => { let last, since = performance.now(); const began = since;
+    const look = () => { const b = el.getBoundingClientRect(), now = `${b.x}/${b.y}/${b.width}/${b.height}`, t = performance.now(); if (now !== last) { last = now; since = t; } if (t - since > 1000 || t - began > 30_000) done(); else requestAnimationFrame(look); }; look(); }));
+  await page.evaluate(() => { const fell = window.__fell = []; for (const kind of ['pointerdown', 'pointerup', 'click']) window.addEventListener(kind, (e) => fell.push(`${kind} on ${e.target.tagName.toLowerCase()} "${e.target.textContent.trim().slice(0, 30)}"`), { capture: true, once: true }); });
+  await at.click();
+  if (!await page.locator(opens).first().waitFor({ timeout: 30_000 }).then(() => true, () => false)) throw new Error(`the press on ${button} opened nothing: ${(await page.evaluate(() => window.__fell)).join(', ')}`);
+};
+
 // Windows and requests, walked at Agora's own text size: where the sample stands, what opens it, and the part that is read alone.
 const flowSetup = async (page) => {
   await page.locator('[data-phone-tab=projects]').click();
@@ -64,7 +77,7 @@ const flowSetup = async (page) => {
 const PLACES = Object.entries({
   'flow-setup': { url: '?demo-flow=phone#/demo', open: flowSetup, part: '[data-flow-setup]' },
   'flow-setup-end': { url: '?demo-flow=phone#/demo', open: flowSetup, part: '[data-flow-setup]', end: true },
-  'start-grant': { url: '#/gallery', open: (page) => page.locator('[data-start-grant-gallery] .kit-btn').first().click(), part: '[data-start-grant-dialog]' },
+  'start-grant': { url: '#/gallery', open: (page) => pressStill(page, '[data-start-grant-gallery] .kit-btn', '[data-start-grant-dialog]'), part: '[data-start-grant-dialog]' },
   'sign-in': { url: '#/gallery', part: '[data-sign-in]' },
 }).filter(([name]) => !only || only.includes(name));
 // The windows a press opens on the pages above, at both large sizes of a phone: the page, what to press there one after the other, the window.

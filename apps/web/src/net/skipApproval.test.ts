@@ -209,7 +209,8 @@ describe('the card', () => {
     expect(waits(named('Allow')) && waits(named('Deny'))).toBe(true);
     await dwell(400);
     expect(offered(named('Allow')) && offered(named('Deny'))).toBe(true);
-    expect(host.textContent).not.toContain('Read it first');
+    // Seen and read no more; it keeps its place, so the card does not get lower under a press (t-18823).
+    expect([...host.querySelectorAll('.approval-req__foot > :not(.invisible)')].map((el) => el.textContent)).toEqual([]);
     act(() => { named('Allow').click(); named('Allow').click(); });
     expect(answers).toEqual([true]);
     expect(named('Allow').disabled && named('Deny').disabled).toBe(true); // after a click both wait

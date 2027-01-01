@@ -318,8 +318,11 @@ describe('a start that would not ask, and a switch to act without asking: the da
     expect(d.textContent).toContain('session only');
     expect(get(d, 'Allow').disabled).toBe(false);
     expect(get(d, 'Allow').getAttribute('aria-disabled')).toBe('true');
-    expect(d.textContent).toContain('Read it first');
+    const line = [...d.querySelectorAll<HTMLElement>('.approval-req__foot > *')].find((el) => el.textContent!.includes('Read it first'))!;
+    expect([line.isConnected, line.classList.contains('invisible'), get(d, 'Allow').getAttribute('aria-describedby')]).toEqual([true, false, line.id]);
     dwell(ATTENTION_DWELL_MS + 10);
+    // t-18823: it is seen and read no more, but keeps its place, so nothing below the card moves.
+    expect([line.isConnected, line.classList.contains('invisible'), get(d, 'Allow').getAttribute('aria-describedby')]).toEqual([true, true, null]);
     press(d, 'Allow');
     expect(on).toHaveBeenCalledWith(expect.objectContaining({ id: demoSkipApproval.id }), true, undefined);
     expect(get(card(), 'Deny').disabled).toBe(true); // one answer: the card is held too

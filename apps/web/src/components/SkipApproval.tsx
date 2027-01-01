@@ -124,7 +124,9 @@ export function SkipApproval({ approval, busy, onResolve, density = 'card', titl
   ];
   return (
     <ApprovalRequest density={density} alert={density !== 'full'} icon={ASK_ICON.skip} title={skipTitle(approval)} titleWrap={titleWrap} className="approval-req--skip" attrs={{ 'data-skip-approval': '' }}
-      foot={g.answerable && !g.ready ? <span id={g.wait} className="text-xs text-muted">{t('skip-approval-read-first')}</span> : undefined}
+      // Once its answers are ready the line is gone for the eye and the ear, but not its place: the card keeps its height, so nothing under
+      // it, nor a dialog in the middle of the window, moves away from a press (t-18823).
+      foot={g.answerable ? <span id={g.wait} className={`text-xs text-muted${g.ready ? ' invisible' : ''}`}>{t('skip-approval-read-first')}</span> : undefined}
       actions={<>
         {lead}
         {/* Redesign PR 4: Deny, then Allow, as on every request; this Allow lets the agent act without asking, so it is the danger button

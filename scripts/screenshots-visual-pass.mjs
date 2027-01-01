@@ -148,7 +148,7 @@ async function settle(page, limit = 12_000) {
   const start = Date.now();
   for (;;) {
     await page.waitForTimeout(150);
-    const s = await page.evaluate(() => ({ quiet: performance.now() - window.__vpLast, dwelling: !!document.querySelector('.attention-card [aria-disabled="true"], [id^="skip-wait-"]') }));
+    const s = await page.evaluate(() => ({ quiet: performance.now() - window.__vpLast, dwelling: !!document.querySelector('.attention-card [aria-disabled="true"], [id^="skip-wait-"]:not(.invisible)') }));
     if (s.quiet >= 600 && !s.dwelling) return;
     if (Date.now() - start > limit) return;
   }

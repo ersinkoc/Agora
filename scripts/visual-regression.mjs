@@ -158,7 +158,7 @@ async function settle(page) {
     const s = await page.evaluate(() => ({
       height: document.documentElement.scrollHeight,
       quiet: performance.now() - window.__vrLast,
-      dwelling: !!document.querySelector('.attention-card [aria-disabled="true"], [id^="skip-wait-"]'),
+      dwelling: !!document.querySelector('.attention-card [aria-disabled="true"], [id^="skip-wait-"]:not(.invisible)'),
       // BoardView's ResizeObserver can still be pending on a quiet page (t-15068). Its input has no border or padding.
       filtersReady: [...document.querySelectorAll('[data-board-tools] input[type="search"][aria-description]')].every((field) => {
         const style = getComputedStyle(field);
