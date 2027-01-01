@@ -20,6 +20,17 @@ use across the machine. **Overdue changes** shows how long files and commits hav
 Choose **Apply** to use the design on this device. If you edited designs, choose **Save and apply** or **Save edits (N) and apply**.
 For a specific agent, project or machine, open **⋯ → Choose card design** on the agent’s row.
 
+## Text size
+
+Three settings change the size of text, each on its own:
+
+- **Your browser's text size**, in the browser's own settings. The whole window follows it, except the terminals. Page zoom is something else:
+  it makes everything larger, terminals too. The desktop app has keys for it (see the page `keys`).
+- **Agora's text size.** It belongs to the theme: choose the **Large text** theme, or open **Edit theme** (command palette, Ctrl K) and change
+  **Text size**. It works together with the browser's size: if you enlarge both, both increases apply together.
+- **The terminals' text size.** Open a terminal pane's **⋯** and choose **Smaller text** or **Larger text** under **Terminal**. The choice is
+  kept in this browser or desktop app and applies to every terminal there. The browser's text size and the theme leave it alone.
+
 ## Terminal colours in the window
 
 Open **Settings → Terminal → Terminal colours** and choose **As the window**, **Always dark** or **Always light**.

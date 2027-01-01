@@ -51,6 +51,9 @@ can be refused. A task waits until the agent is free. It also waits while words 
 are not sent yet: send or delete them. If it still waits after 15 minutes, the task comes back to the board; on a shared
 board its **Details** say so. The agent keeps its own settings and approval requirements.
 
+If giving a task on a shared board fails because no confirmation came back, the card can stand in **Doing** for a while. The agent's machine
+gives it back by itself once it reaches your Agora again. Look at the card before you give the task again.
+
 On a board kept on one machine (local Review), **Give to an agent** lists only that machine's agents, and it is offered once
 that machine runs a build that supports it. If the board changed since you opened it (for example it moved to the shared
 board), the task is not given: open the board again.
@@ -172,7 +175,8 @@ flow's own text, shown as plain text and cut short. The terminal client shows it
 If the flow pauses, look on the card for a reason and the owner's next step. A check can continue after an update
 under the agent's original restrictions. If those restrictions changed, the machine can refuse the check.
 If, during a check, Agora restarts on that machine or the agent lets go of the card, the flow treats the result as lost and pauses on that card.
-The same happens if the check's result cannot be recovered. Starting the same flow again repeats the check.
+The same happens if the check's result cannot be recovered. If you had already accepted or returned the work, the flow follows your
+decision instead. Otherwise, starting the same flow again repeats the check.
 Before retrying, verify which actions already took place.
 
 If a check pauses because the task changed hands, accept or return the report in **Review** before restarting the flow in the web window.
@@ -255,6 +259,18 @@ Separate labels and IDs with commas. Paste text for a multiline description. Ope
 ↑/↓ or Space/`b` to scroll. A member can enter a known task ID when the project shows no shared cards. To take back
 a held task, press `t` in its details and confirm with `y`. After a successful create or take-back, the console refreshes
 the board data. The terminal warns when its display only shows part of the board.
+
+### After another machine took over
+
+When another machine takes over as the hub (the guide `docs/guides/add-a-machine.md` says how), its copy of a shared board can be a few
+seconds old. A task whose last change is missing there is held for you: no agent and no flow can take it, its agent cannot report it, and
+nobody can edit its text or hand it on. The project leader, if there is one, gets a message with the numbers of these tasks. A press on one that needs your decision first says so.
+
+Decide each one once. Use **Take back**, **Mark done** or **Archive**, or choose **Move to** and then **To do** in the card's **⋯**. For a task in
+**Review**, use **Accept** or **Return to Backlog**. The report's text can be missing: ask the agent what it did before you accept it.
+
+The project's flows stop as well when the copy missed a change. Decide the held tasks first. Then the owner opens the project's **Flow** tab and
+chooses **Set up again…**. A task that was created, or a text that was changed, in those last seconds can be missing without a message.
 
 ## Example
 

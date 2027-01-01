@@ -473,7 +473,8 @@ note.
 run last gave its card to: the task's, or its review task's. That agent holds the card or reported it with no decision yet; a check
 of a finished or open card is refused (`checkout`). The check sees that checkout as it is when it runs: work the agent went on with
 there since its report is part of it (agent-224). The run is written as having sent the check, under a fresh `run_id`, before the
-check leaves, so a restart never sends it twice: a check out when the node stopped pauses its run (lost).
+check leaves, so a restart never sends it twice: a check out when the node stopped pauses its run (lost), unless the card already holds
+the person's Accept or Return, which the run then follows (t-18437).
 So does one that got no answer five minutes after its own time limit, the time its machine slept left out (t-15712). No check starts while
 its machine, project or agent is being paused (ADR-0210): the run waits. On a shared board the agent's machine answers the request with
 `agent.pausing`; that, and a check of that agent already running there (`busy`), is "not now": the request leaves the hour's count, and
@@ -587,7 +588,8 @@ gave it back, the owner took it back, or it was handed on (t-17708), unless the 
 the run along the check's branch with the history entry `<check> · passed` or `failed`; a decision already made by the person takes
 precedence over a lost check, a missing checkout or a timeout, as on a machine's own board. Otherwise a refusal pauses the run
 at the check's step, so the owner enabling the flow again sends it again. No answer
-by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost: it is never sent again
+by the check's own time and a minute more, a link gone, or a hub restart with the check out pauses it as lost, unless the person had
+already accepted or returned the work, which the run then follows (t-18437): it is never sent again
 by itself, and the owner enabling the flow again resumes it. An answer the hub's store does not take (a full disk) is kept in memory
 and taken again every second. A check no run waits on any more (a pause, a Stop, another flow in its
 place, a lost answer) is ended on its machine when that machine agreed `flow.check_end.v1` (ADR-0191); on an older one it runs to its
@@ -603,7 +605,7 @@ is ended on its machine when it agreed `flow.check_end.v1` (ADR-0191, which name
 answer dropped.
 
 **When a board is loaded** (t-15684; a hub's start, a takeover), its flows are put right before their first step, and what changed is
-stored: a check lost with the restart is shown on its card, and a run that cannot be read stops its flow. The stored board says the
+stored: a check lost with the restart is shown on its card (or the run follows the person's decision the card already holds), and a run that cannot be read stops its flow. The stored board says the
 number of the hub's last event it was stored with. A standby copy gets the hub's events as they are stored, and the boards with the
 next round of its tables, about 5 s later at most; so a hub taken over from it may know of a claim that its board does not show. When a
 card's last change, or a card's place in a flow, is later in the log than on the board, each enabled flow of the project stops for its

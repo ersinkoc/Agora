@@ -37,6 +37,19 @@ değişiklik bildirilir; ancak çalışan program başlarken seçtiği renklerde
   makinelere ve projelere verdiğiniz çerçeve renklerini cihazlarınız arasında eşitler. Klasördeki tema dosyaları eşitlenmez.
   Çerçeve renkleri tema dosyasına yazılmaz.
 
+## Yazı boyutu
+
+Yazı boyutunu birbirinden bağımsız üç ayar değiştirir:
+
+- **Tarayıcınızın yazı boyutu**, tarayıcının kendi ayarlarındadır. Terminaller dışında bütün pencere ona uyar. Sayfayı yakınlaştırmak ise
+  farklıdır: terminaller dahil her şeyi büyütür. Masaüstü uygulamasında bunun kısayolları vardır
+  (`keys` sayfasına bakın).
+- **Agora'nın yazı boyutu** temaya aittir. **Büyük yazı** temasını seçin veya komut paletinden (Ctrl K) **Temayı düzenle** komutunu açıp
+  **Yazı boyutu** değerini değiştirin. Tarayıcının boyutuyla birlikte etki eder: ikisini de büyütürseniz iki artış birlikte uygulanır.
+- **Terminallerin yazı boyutu.** Terminal bölmesinin **⋯** menüsünde **Terminal** başlığı altındaki **Daha küçük yazı** veya
+  **Daha büyük yazı** seçeneğini kullanın. Seçiminiz bu tarayıcıda veya masaüstü uygulamasında
+  saklanır ve oradaki bütün terminaller için geçerlidir. Tarayıcının yazı boyutu ve tema onu değiştirmez.
+
 ## Biçim 2
 
 ```json

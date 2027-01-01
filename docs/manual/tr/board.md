@@ -54,6 +54,9 @@ Alıcıyı kontrol edin ve **Görevi ver** ile onaylayın. Bağımlılıkları t
 Görev, ajan boşalana kadar bekler. Ajanın terminaline yazılmış ama gönderilmemiş bir yazı varken de bekler: yazıyı gönderin ya da silin.
 15 dakika sonra hâlâ bekliyorsa görev panoya geri döner; paylaşılan panoda bu, kartın **Ayrıntılar** bölümünde yazar. Ajanın kendi ayarları ve onay gereklilikleri korunur.
 
+Paylaşılan panoda görev verme işlemi onay gelmediği için başarısız olursa kart bir süre **Yapılıyor** sütununda kalabilir. Ajanın makinesi
+Agora'nıza yeniden ulaştığında görevi kendiliğinden geri verir. Görevi yeniden vermeden önce karta bakın.
+
 Tek makinede tutulan panoda (yerel İnceleme) **Bir ajana ver** yalnızca o makinenin ajanlarını listeler.
 Seçenek makine bunu destekleyen bir sürüm çalıştırdığında görünür. Panoyu açtığınızdan beri pano değiştiyse, örneğin paylaşılan panoya taşındıysa,
 görev verilmez. Panoyu yeniden açın.
@@ -180,7 +183,7 @@ Akışın kendi notu kısaltılmış düz metin olarak gösterilir. Terminal ist
 Akış duraklarsa nedenini ve sahibinin ne yapabileceğini karttan kontrol edin. Güncellemeden sonra denetim, ajanın
 başlatıldığı sıradaki kısıtlamalarla sürdürülebilir. Kısıtlamalar değiştiyse makine denetimi reddedebilir.
 Denetim sırasında o makinede Agora yeniden başlarsa, ajan kartı bırakırsa veya denetimin sonucu alınamazsa
-sonuç kayıp sayılır ve kartın akışı duraklar. Aynı akışı yeniden başlatmak denetimi tekrarlar.
+sonuç kayıp sayılır ve kartın akışı duraklar. İşi daha önce kabul ettiyseniz veya geri gönderdiyseniz akış kararınızı uygular. Aksi hâlde aynı akışı yeniden başlatmak denetimi tekrarlar.
 Yeniden denemeden önce hangi işlemlerin gerçekleştiğine bakın.
 
 Görev el değiştirdiği için denetim durakladıysa akışı web penceresinde yeniden başlatmadan önce raporu **İnceleme** sütununda kabul edin veya geri gönderin.
@@ -258,6 +261,20 @@ Etiketleri ve kimlikleri virgülle ayırın. Çok satırlı açıklamayı yapı�
 Kart ayrıntılarını `d` ile açın, ↑/↓ veya Boşluk/`b` ile kaydırın. Paylaşılan kart görünmüyorsa üye bildiği bir görev kimliğini girebilir.
 Üstlenilmiş görevi geri almak için ayrıntılarda `t` tuşuna basıp `y` ile onaylayın.
 Görev oluşturulduğunda veya geri alındığında terminal pano verilerini yeniler. Panonun yalnızca bir bölümünü gösterebildiğinde uyarı verir.
+
+### Başka bir makine devraldıktan sonra
+
+Hub görevini başka bir makine devraldığında (`docs/guides/add-a-machine.md` kılavuzu nasıl yapıldığını anlatır) elindeki pano kopyası
+birkaç saniye eski olabilir. Son değişikliği bu kopyada olmayan görev sizin kararınızı bekler: hiçbir ajan veya akış
+onu alamaz, görevi tutan ajan rapor veremez, metni düzenlenemez ve görev devredilemez. Proje lideri varsa bu görevlerin numaralarını bir
+mesajla alır. Önce karar vermeniz gereken bir kartta işlem yaparsanız pencere bunu söyler.
+
+Her görev için bir kez karar verin. Kartta **Geri al**, **Bitti olarak işaretle**, **Arşivle** seçeneklerinden birini ya da **⋯** içindeki
+**Şuraya taşı** ile **Sıradaki** sütununu kullanın. **İnceleme** sütunundaki görev için **Kabul et** veya **Bekleyenlere geri gönder**
+seçeneğini kullanın. Raporun metni eksik olabilir: kabul etmeden önce ajana ne yaptığını sorun.
+
+Kopyada eksik bir değişiklik varsa projenin akışları da durur. Önce bekleyen görevlere karar verin. Sonra sahip, projenin **Akış**
+sekmesinde **Yeniden kur…** seçeneğini kullanır. O son saniyelerde oluşturulan bir görev veya değiştirilen bir metin, haber verilmeden eksik kalabilir.
 
 ## Örnek
 
