@@ -671,9 +671,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   it again. Check the tasks in hand first. Test a new start with a second card claimed only in the log and reconcile it before another give.
 - **A field React controls can lose what was just typed, seldom** (t-18239, agent-5 and agent-69, 2026-12-31). If React draws the field between
   the browser's `input` event and its own listener, it writes the old `value` back, finds nothing changed and never calls `onChange`. Seen
-  only in Add project's folder, in WebKit (1 of 150 openings, typed right after it opened), which holds its own words now
-  (`SidebarProjects.tsx`, `defaultValue`). About 78 other lines have such a field, the message box among them; none was seen to lose
-  anything. Not known: whose update makes React draw just then. `window.event` at that drawing and the stack of the `setState` would tell.
+  only in Add project's folder, in WebKit, which holds its own words now (`SidebarProjects.tsx`, `defaultValue`). About 78 other lines
+  have such a field, the message box among them. Whose update it is: the answer to the list of devices, `watchDirectory` in
+  `net/devices.ts`, whose `setState` comes from a promise that ends in that moment (5 of 5 losses traced). With real keys nothing was lost:
+  600 openings in WebKit without the mend, in the folder, a message and a new task's title, 100 and 25 ms between the keys. Only a text
+  that a tool sets in one piece was (3 of 100 there). Look here first if a person ever tells of lost letters.
 - **"Finished and idle" can be missed or said twice in rare moments** (t-17930, read in the code, 2026-12-30). An agent that stops within three
   seconds after a lost link came back is not told, since the window cannot tell it from one that stopped during the gap. With two windows in
   the background, the one that tells (`net/tellOnce.ts`) may have been opened after the agent stopped and never saw it, and then nobody tells;
