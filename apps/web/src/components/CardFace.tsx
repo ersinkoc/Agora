@@ -74,17 +74,22 @@ const glyphs: Partial<Record<Field, IconName>> = {
   claims: 'board', reviews: 'check', leases: 'lock', mail: 'chat', time: 'clock', tokens: 'gauge', confined: 'lock', parent: 'agents', step: 'step', path: 'code',
 };
 
+// Written out: these words stay in web.ftl, while the other fields' names come with the design dialogs (cardDesignWords.ts).
+const COUNT_WORD = {
+  claims: 'cards-claims', reviews: 'cards-reviews', leases: 'cards-leases', terminals: 'cards-terminals', running: 'cards-running', items: 'cards-items', missing: 'cards-missing',
+} as const;
+
 export function cardValue(field: Field, f: Facts): string | undefined {
   const { agent: a, machine: m, now, stale } = f;
   const s = a.session;
   const activity = a.state === 'working' && !stale && !a.away ? a.activity : undefined;
   const since = (ms?: number) => ms && !stale && !a.away ? agoShort(ms, now) : undefined;
   const options = (n?: number) => n ? t(`cards-count-${field}`, { count: n }) : undefined;
-  const count = (n: number | undefined) => n === undefined ? undefined : `${t(`cards-${field}`)} · ${n}`;
+  const count = (n: number | undefined, word: string) => n === undefined ? undefined : `${t(word)} · ${n}`;
   switch (field) {
     case 'task': return f.work?.task;
     case 'task-id': return f.work?.taskId;
-    case 'claims': case 'reviews': case 'leases': return count(f.work?.[field] || undefined);
+    case 'claims': case 'reviews': case 'leases': return count(f.work?.[field] || undefined, COUNT_WORD[field]);
     case 'name': return a.name;
     case 'auto': return a.autoName;
     case 'number': return f.number?.text;
@@ -111,7 +116,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     // t-11669 step 4: absent is absent (no reading, or an ended agent, draws nothing).
     case 'cpu': return a.resources && !a.closed ? t('agent-use-cpu', { value: cpuWords(a.resources.cpuPermille) }) : undefined;
     case 'ram': return a.resources && !a.closed ? memoryWords(a.resources.memoryBytes) || '0 B' : undefined;
-    case 'terminals': return count(m?.terminalsOpen);
+    case 'terminals': return count(m?.terminalsOpen, COUNT_WORD.terminals);
     case 'last-seen': return m?.lastSeenMs && !stale ? t('cards-last-report', { time: agoWords(m.lastSeenMs, now) }) : undefined;
     case 'files-age': return since(a.heldTooLong?.filesSinceMs);
     case 'commits-age': return since(a.heldTooLong?.commitsSinceMs);
@@ -126,7 +131,7 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     case 'os': return m?.os;
     case 'online': return m && t(m.online ? 'machine-online' : 'machine-offline');
     case 'build': return m?.build;
-    case 'running': return count(m?.agentsRunning);
+    case 'running': return count(m?.agentsRunning, COUNT_WORD.running);
     case 'mail': return a.unreadMessages ? t('agent-unread', { count: a.unreadMessages }) : undefined;
     case 'waiting': return since(a.unreadSinceMs);
     case 'shared': return a.shared ? t('ide-shared') : undefined;
@@ -163,8 +168,8 @@ export function cardValue(field: Field, f: Facts): string | undefined {
     // t-13780: an ended agent the window cannot tell is said as neither.
     case 'interface': return a.terminal === undefined || a.surfaceUnknown ? undefined : t(a.terminal ? 'start-runs-terminal' : 'start-runs-chat');
     case 'source': return a.reportedBy && t(`focus-why-${a.reportedBy}`);
-    case 'items': return count(a.sharedItems?.length);
-    case 'missing': return count(a.notGivenItems?.length);
+    case 'items': return count(a.sharedItems?.length, COUNT_WORD.items);
+    case 'missing': return count(a.notGivenItems?.length, COUNT_WORD.missing);
   }
 }
 

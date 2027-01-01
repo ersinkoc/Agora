@@ -88,7 +88,7 @@ describe('i18n', () => {
   it('keeps a card\'s own words apart: the same keys in both languages, none also in web.ftl (t-15510)', () => {
     const ids = (src: string) => [...src.matchAll(/^([a-z0-9-]+) =/gm)].map((m) => m[1] as string);
     const web = new Set(ids(readFileSync('../../locales/en/web.ftl', 'utf8')));
-    for (const file of ['reach-proxy.ftl', 'device.ftl', 'office.ftl', 'audit.ftl', 'flow-setup.ftl']) {
+    for (const file of ['reach-proxy.ftl', 'device.ftl', 'office.ftl', 'audit.ftl', 'card-design.ftl', 'flow-setup.ftl']) {
       const en = ids(readFileSync(`../../locales/en/${file}`, 'utf8'));
       const tr = ids(readFileSync(`../../locales/tr/${file}`, 'utf8'));
       expect(en.length, file).toBeGreaterThan(5);

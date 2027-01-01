@@ -27,6 +27,6 @@ it('takes no code between two templates for a key', () => {
   expect(templatesIn('`open-${x')).toEqual([]);
 });
 
-it('sees that an agent\'s card names its fields', () => {
-  expect(names(readFileSync('src/components/CardFace.tsx', 'utf8'), 'cards-context')).toBe(true);
+it('sees that an agent\'s card names what it counts', () => {
+  expect(names(readFileSync('src/components/CardFace.tsx', 'utf8'), 'cards-count-mode')).toBe(true);
 });

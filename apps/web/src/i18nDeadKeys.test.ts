@@ -21,7 +21,7 @@ function files(dir: string, keep: (path: string) => boolean): string[] {
 
 const code = (path: string) => /\.(tsx?|mjs|js)$/.test(path) && !/\.test\.tsx?$/.test(path) && !path.endsWith('testSetup.ts') && !path.endsWith('messageUse.ts');
 
-it.each(['web', 'audit', 'device', 'flow-setup', 'office', 'reach-proxy'])('names every message of %s.ftl somewhere a window can show it', (file) => {
+it.each(['web', 'audit', 'card-design', 'device', 'flow-setup', 'office', 'reach-proxy'])('names every message of %s.ftl somewhere a window can show it', (file) => {
   const ftl = readFileSync(`${ROOT}/locales/en/${file}.ftl`, 'utf8');
   const ids = [...ftl.matchAll(/^(-?[a-zA-Z][\w-]*) *=/gm)].map((m) => m[1] as string);
   expect(ids.length).toBeGreaterThan(file === 'web' ? 1000 : 10);

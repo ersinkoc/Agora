@@ -23,6 +23,6 @@ const { loadLanguage } = await import('./i18n');
 await loadLanguage('tr');
 // So are the words a later part brings itself: a test draws one piece of a page without the page. That each part of the window really
 // brings them is partWords.test.ts's to say.
-await Promise.all([import('./components/reachProxyWords'), import('./office/officeWords'), import('./pages/deviceWords'), import('./components/agentChoiceWords'), import('./pages/auditWords'), import('./flows/setupWords')]);
+await Promise.all([import('./components/reachProxyWords'), import('./office/officeWords'), import('./pages/deviceWords'), import('./components/agentChoiceWords'), import('./pages/auditWords'), import('./flows/setupWords'), import('./components/cardDesignWords')]);
 
 export {};

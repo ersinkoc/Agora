@@ -1,3 +1,4 @@
+import './cardDesignWords';
 import { searchFold } from '../searchFold';
 import * as Dialog from './kit/Dialog';
 import { useContext, useRef, useState } from 'react';

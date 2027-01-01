@@ -2319,6 +2319,10 @@ What the Flow page, the board or a refusal also says stays in `web.ftl`. The ent
 a session from 924,694 to 921,283, the whole app as embedded from 1,908,038 to 1,910,127. `check-web-size.mjs` now also prints the chunks
 the entry imports (13,577 bytes), which the sign-in downloads too and no budget counts.
 
+**The card design dialogs too** (t-18969, 2027-01-01): `card-design.ftl` (165 messages, `CardThemes`). What a card itself, the View menu,
+Settings or a failed save says stays in `web.ftl`. The entry went from 194,889 to 192,977 gzip, a window opened with a session from 921,283
+to 919,517, the whole app as embedded from 1,910,127 to 1,911,846.
+
 ### The sign-in screen is its own entry (t-6575, 2026-12-12)
 
 The entry chunk draws what every page needs first (the safe-mode key, the theme, the desktop app's zoom keys, the
