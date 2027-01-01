@@ -1,1 +1,0 @@
-- Restoring a backup now warns you if its latest hub record names a different certificate authority. The restore still completes, but machines may need to join again.

@@ -1,1 +1,0 @@
-- Turkish window text uses clearer sentences and consistent terms for file reservations. Messages now distinguish saving from committing, state the eight-label limit correctly, and name the permission option shown on screen.

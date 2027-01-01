@@ -1,1 +1,0 @@
-- On a machine's own board, a pending flow notice now survives a restart even if the flow moved on before the recipient was available.

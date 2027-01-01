@@ -1,1 +1,0 @@
-- A machine can answer while its first agents resume after a restart. Checks of a project's identity share the existing 40-second limit; a folder that cannot be checked stays unavailable for that run.

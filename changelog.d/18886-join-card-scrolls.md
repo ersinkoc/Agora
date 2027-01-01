@@ -1,1 +1,0 @@
-- On a small phone with large text, the card of a machine or browser that asks to join scrolls, so who asks can always be read.

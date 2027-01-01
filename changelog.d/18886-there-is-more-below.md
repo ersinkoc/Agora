@@ -1,1 +1,0 @@
-- A request whose text goes on below the edge says "There is more below" until its end has been in sight.

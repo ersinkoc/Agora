@@ -1,1 +1,0 @@
-- While you answer a request, the terminal keeps the last screen in view and marks it as paused. Resizing hides the picture until the console returns.

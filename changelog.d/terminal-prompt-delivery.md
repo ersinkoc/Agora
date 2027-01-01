@@ -1,1 +1,0 @@
-- After you send a message to a terminal agent, the window says “Sent to the terminal.” The program may read it later.

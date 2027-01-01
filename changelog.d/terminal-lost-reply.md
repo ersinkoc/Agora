@@ -1,1 +1,0 @@
-- The terminal client now tells you where to check a change when its reply is lost, so you can avoid repeating it.

@@ -6,6 +6,124 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.115
+
+### In short
+- A press on Allow or Deny just as another request takes the place answers nothing and asks you to look again.
+- On a computer's keyboard, what you type just as the window redraws is no longer lost, and a letter of yours is not sent along with a task an agent is given.
+- Flows give tasks on projects added after a machine started, and follow a decision you made while a check was running, also after a restart.
+- After another machine takes over from an older copy, tasks with missing changes wait for your decision.
+- Your phone is told of a waiting request even if the notification service was down for some minutes.
+- With large text and on narrow phones, more requests, flows, changes and agents can be read whole.
+
+### Before you update
+- Update the machine that runs your Agora first, then the others, then reload open windows. Update every machine before you set up a flow that works on several tasks at once, above all if it runs checks.
+- If another machine keeps a standby copy of your Agora, update it too. Its copy goes on with the new version by itself a minute or two later; you need not restart anything for it. An older copy that takes over does not yet hold tasks with missing changes for you.
+- Linux, only where an administrator installed the updater that keeps a protected copy of Agora: if `agora status` still names the older version some minutes after the update, `agora doctor` says that the updater is not running. `sudo systemctl start agora-root-step.service` applies the waiting version; the agents keep running.
+- If a flow is running, let its check finish before you update the machine that runs your Agora. A check that is running just then can lose its result: the flow pauses and says so. Look at what the check has already done before you start the flow again: the check then runs once more.
+- After a restart, look at the Flow page for tasks that wait or are paused: a notice to the leader may not arrive.
+- Coming from 0.3.111 or older: if a flow of yours gives an accepted task to an agent, or moves a task away right after giving it, it keeps running after the update but cannot be started again as it stands: change that step before you stop or change it.
+- Coming from 0.3.111 or older: the ready-made flows changed. One you set up earlier works as before until you set it up again.
+- After a machine restarted, an agent that you resumed may need its role once more before you set up a flow: Set up a flow says so and has the button for it.
+- Coming from 0.3.104 or older: after the update an agent may get a few older messages from other agents once more, or be told once that there are older ones it may not have read. This happens once.
+- The desktop app still updates separately from `agora update`: from the installer beside this release, or with `install.sh --desktop` / `install.ps1 -Desktop`.
+- The desktop app has not been looked at on a screen for this release.
+- Windows confinement and the job runner stay off by default.
+- On Windows, the first key typed in a Git Bash terminal after it changes its size can be lost. This version does not change that.
+- **Coming from 0.3.101 or older:** in a project whose folder is on one machine only, without Review and without a team, the agents forget the board's cards once more. Before you update, open such a project's board in the window and take a screenshot of the open cards, or copy them. Projects shared by two or more machines are not affected.
+- Coming from 0.3.101 or older: should the new version not start on a Windows machine while another program holds Agora's file, that machine can stay offline until the next sign-in.
+- Coming from 0.3.101 or older: if you keep an old, unchanged copy of one of Agora's own agent descriptions in your `manifests` folder on purpose, change one character in it: an unchanged old copy no longer replaces the newer one.
+- Coming from 0.3.98 or older: if the second command name `wing` is missing afterwards, type `agora update` once more in a terminal, and it is made.
+- **Coming from 0.3.94 or older:** approval cards there can show less than a request holds. Until you have updated, open the full request before you allow it. Update every machine, then reload open windows.
+- Coming from 0.3.93 or older: agents that have run for a long time come back with an empty screen once. Coming from 0.3.94 or 0.3.95 only a terminal with a very large, colourful screen can.
+- Coming from 0.3.96 or older: usage totals from before 0.3.97 can be too high for agents that kept running while Agora restarted. They are not corrected afterwards.
+- Coming from 0.3.95 or older: if you keep files made with `agora hub backup` on Linux or macOS, others on that computer may be able to read them: `chmod 600 FILE`.
+- On one machine that runs Agora for everyone, its memory had grown to about 1 GB after 16 hours. We do not know the cause yet. Restarting Agora there frees it; the agents keep running.
+
+### Answering requests
+- A press on Allow, Deny, Accept or Return right after the button came to its place on the screen, for example because another request came in above it, now answers nothing and says so: "Look again, then press." Before, it could answer another request than the one you aimed at.
+- In the terminal client, Allow and Deny answer only the request that is on the screen. When another request took its place a moment before the key was pressed, nothing is sent and the line says "Look again, then press.". A request also has to be on the screen for just over half a second before a key answers it at once.
+- Requests that wait for your answer keep their place in the terminal client: the oldest stands first and a new one goes behind it, where before it could take the place of the one you were reading. After a machine connects again, its requests keep their true age, and your phone is told of each of them only once.
+- In the terminal client, a key held down no longer answers the next request as well: it answers the one it was pressed on at most. The box that shows a whole request takes an answer only after it stood for just over half a second, so a quick second press there is refused once, says "Look again, then press." in the box, and has to be made again.
+- In the terminal client, the page that shows a long request to start an agent says that you go back with q before you allow or deny it. It named y and n before, which do nothing there.
+- A request to let an agent act without asking keeps its height when its answers get ready, so the buttons below it no longer move away from a press.
+- A request whose text goes on below the edge says "There is more below" until its end has been in sight.
+- The terminal client shows how long a request has left in the list, the side panel and the answer box when there is room. The list says **Needs you** beside that time, no longer "Idle".
+- While you answer a request, the terminal keeps the last screen in view and marks it as paused. Resizing hides the picture until the console returns.
+- After switching away from a request to start an agent and returning, read the full request again before allowing it if the card is cut short.
+- When a long request does not fit, the terminal now keeps the beginning of the question above the Deny key if there is room.
+- The terminal console shows how to reopen a start request from the list or a tab. At 80 columns, finishing the reader leaves the answer keys in view without a notice box.
+- Your phone hears of a waiting request even if the notification service was down when it came: Agora tries again for up to ten minutes, where before it tried once. A request you answered meanwhile is not told late.
+
+### Tasks and flows
+- A flow now gives its tasks on a project that a machine came to know after its Agora had started, for example when you started the first agent in a new folder from the window. Before, the flow stayed on "Waiting for developer" there although the agent was free, and a project leader could give nothing on that machine either.
+- When another machine takes over as the one that runs your Agora, with a slightly out-of-date board, tasks affected by the missing changes are held for you to check. Agents and flows cannot take them, and their assigned agents cannot report them. The leader sees which tasks need a decision, even when no flow is running. Use **Take back**, **Mark done**, **Archive** or **Move to** → **To do** to release a hold; in Review, use **Accept** or **Return to Backlog**.
+- After another machine took over from a slightly older copy, a flow counts an agent that took a task in the copy's last seconds as busy until you decide that task: its tasks go to agents with free hands first.
+- After a restart, a flow follows your **Accept** or **Return to Backlog** decision made while a check was running, instead of pausing because the check result was lost.
+- On a machine's own board, a flow now follows your **Return to Backlog** decision even if the machine stopped while saving the failed check result.
+- On a machine's own board, a pending flow notice now survives a restart even if the flow moved on before the recipient was available.
+- A flow's message to an agent is no longer lost after a restart when Agora could not tell whether the board had saved the step before it.
+- A task given to an agent no longer stays in Doing when the answer to its machine was lost and the task's flow had stopped or your Agora had started again: the machine gives it back.
+- If a machine stops while an agent is answering a cancellation, a task whose prompt was still waiting in the queue can go back to the board even when the cancellation came just before the prompt would have gone out.
+- Setting up another flow with a specialist part ended the one flow that was running without saying so. The window now names it before you start and again before you sign.
+- The draft of a flow beside others no longer closes when the running flow ends or the last place is taken meanwhile, and a confirmation that ends the running flow is asked again when another flow has taken its place.
+- A machine's Flow page and card steps stay readable as last known while it is not connected. A draft of a new flow or of a change to one keeps its words, and changing or stopping the flow waits for its connection and a fresh confirmation.
+
+### Messages and agents
+- On a computer's keyboard, a letter typed in the very moment an answer of a machine redraws the window is no longer lost: messages, searches, tasks, settings and flows. Words a phone is still putting together are as before.
+- A letter you type into an agent's terminal at the very moment Agora hands it a task, a helper's first request or a notice about waiting messages is no longer sent along with it. Agora leaves its text and yours in the input box and does not press Enter. A task goes back to the board at once, and the agent gets no other task until its box is free again.
+- A waiting message that could not be sent keeps its words in the terminal client and in Earlier saved session after Start again. A message whose send was interrupted is shown as uncertain, and the earlier session offers no Send again button.
+- After you send a message to a terminal agent, the window says “Sent to the terminal.” The program may read it later.
+- An agent, a chat agent too, that ends just while Agora on its machine starts again can now go on by itself, as one that ended a moment earlier, and keeps its unread messages.
+- An agent you end by typing a command or sending a prompt stays ended when new messages arrive, even if it exits immediately after Enter.
+- An agent that kept running while Agora could not reach it at a start keeps its settings, its always-allow answers and its pictures until Agora takes it up at the next start.
+- A working agent stops showing for how long it has worked as soon as the link is lost.
+- Updated model prices from the catalog (2027-01-01); Google Gemini 3.6 Flash, 3.7 Flash, 3.8 Flash and Flash Latest moved to their January 2027 rates (input $1.50, output $7.50, cached read $0.15 per million tokens).
+
+### Projects and machines
+- **Add a project** now keeps a folder typed immediately after the dialog opens. In Safari's engine it was lost about once in a hundred times.
+- A machine can answer while its first agents resume after a restart. Checks of a project's identity share the existing 40-second limit; a folder that cannot be checked stays unavailable for that run.
+- Away from home, a machine finds your Agora sooner after it restarts: the address that worked last is tried first.
+- Changes and history no longer wait without end for a slow Git. New files can still appear when a large change takes too long to compare. History now times out after nine seconds.
+- Restoring a backup now warns you if its latest record of which machine runs your Agora names a different certificate authority. The restore still completes, but machines may need to join again.
+- `agora update` now verifies the actual replacement file immediately before installing it. If verification fails, the current program is kept.
+- On macOS, confined agents keep private temporary folders also when Agora was started with its temporary folder inside `/tmp`. Before, they could open each other's there. With the usual macOS setting nothing changes.
+- On Windows, `agora doctor` said that the memory and CPU limits of a terminal do not reach PowerShell from the Microsoft Store. Agora sets no such limits on agents, so the note no longer speaks of them. It still says that ending the terminal may leave that PowerShell running.
+
+### The window
+- The list of agents no longer moves under your finger or pointer when an agent further up begins to ask for something, or has been answered. Its row takes more lines then, and the rows you were looking at went up or down by as much.
+- On a computer, the notice that a newer version is available now stands in the line at the bottom of the window, with Open and Later. Before, it lay over the upper corner of the page, where the task list has Add task, until one of the two was pressed.
+- "Agora was updated" in that line keeps it one row high in a narrow window or with larger text; before, long words could make it grow and move the page. When both are there, it comes first.
+- "Go to the notice" in the command palette now also reaches the notice of a newer version, so it can be opened or put off with the keyboard alone, from a terminal as well.
+- A window opens in your own theme's background from the first moment. An empty page in the plain dark or light colour came first, for up to a second on a slow connection.
+- Text in conversations, lists, tabs and Usage now follows the browser's text size, instead of staying at its old size. Agents and Usage make room for larger text on small phones. Terminal text keeps the size you chose in the terminal's **⋯** menu.
+- The **Start again** button on a stopped agent stays fully readable with larger text or a narrow list, including on desktop.
+- The sentence describing a permission request now wraps instead of being cut off on Home and in narrow agent lists. This affected Turkish text.
+
+### On a phone and with large text
+- **More windows stay whole with large text**: on a phone with large text, the changes window shows the file's name and its lines again, a machine's name in Start an agent and an agent's task titles keep their words whole, the choices behind Show on a project's tasks can be read, and a tooltip no longer runs off the screen. Search, the plan limits, an agent's last reply and the question whether a machine may take over have more room for their words too. At every text size, Tab now also stops at the file in the changes view, so Page Down reads it to its last line.
+- With a large text size set in Agora itself, a phone shows these whole: a flow's steps while you set it up, the window that lets agents start other agents, and the ways to sign an agent in. Their words were broken, cut or covered by a button. On a narrow phone that window no longer breaks a limit such as "(1–64)" in the middle, at the usual text size too.
+- On a small phone with large text, a request to start an agent or to let one act without asking shows its machine, folder and settings whole, and its answers come after them.
+- On a small phone with large text, the card of a machine or browser that asks to join scrolls, so who asks can always be read.
+- On a phone narrower than 390 px the changes window gives the file's name a line of its own, with the counts and buttons under it. Before, a few letters of the name were left. On the narrowest phones the whole window scrolls, so more of the file's lines can be read.
+- On a narrow phone the window for a colour of your own, the windows that import a file and the one that saves a layout stay inside the screen, with large text and at the usual size; the colour's code can be read whole, and on a short screen the colour window scrolls.
+- With larger text set in the app, an agent's page on a phone held upright moves **Search this conversation** beside the view buttons to leave room for the agent's name. Previously, this layout responded only to the browser's text size.
+- With large text on a small phone, Agents shows each portrait in full, machine colour choices fit side by side, and the agent's page heading stays readable. Agent names in Changes also fit on a computer.
+- On narrow task cards, the elapsed time moves below the task number and ⋯ menu. The agent's status and machine name stay inside the card. At the usual text size nothing changes.
+- With large text a narrow Working card on Home keeps its state and time inside the card, and its limit stands beside the sign that an agent works without asking.
+- On a phone with large text, the stage buttons over a project's tasks grow with their words.
+- On a small phone with large text, conversation steps keep their names, results and controls inside the screen. Long file names in answers and lists wrap instead of running past the edge.
+
+### Clearer words
+- When the answer to something you asked for was lost on the way, some places said that it did not go through and told you to try again, so a task could be given twice. Giving a task, changing an agent's settings, a shared board's settings, handoffs, ending a permission to type, setting up or stopping a flow and confirming your Agora's address now say that it may have been done, and where to look first. So do the switches for Tailscale access and a public name, the approval of a new device or machine, and getting a new version.
+- A few messages blamed one cause where there can be several: a request a machine took as expired, a signature it could not confirm, installs or agent updates that are off, and an access change it could not take. They now say what is certain and where to look.
+- Denying a machine or a browser that had been allowed a moment before said that your answer could not be sent. The card now says that it was already allowed, and where to take the machine out or end the sign-in.
+- Some error messages told you the wrong thing. When a Git lock stopped a task from being handed on, Agora told you to delete the lock file, which another Git could still be using. It now says to wait first. Other messages no longer claim that a request was never sent, that an agent's program is unsigned or was updated, or that settings will be merged, when Agora does not know that; they say what you can check instead.
+- Hints in the window promised more than Agora does, and now say what happens. Pausing a machine's agents said that all of them go on with their conversations; only those with a conversation that can be continued do, and plain terminals close for good. A name you give an agent is not kept to one browser. A lost connection in Team chat sends a message only once when you send it again within a day. A preview a machine refused is not always a matter of trust, an agent in a separate Git copy does not get your uncommitted changes, and a theme's check covers the colour pairs it tests. Where Agora names `agora remote off` for a proxy, it now says that the command closes your other ways in too.
+- The terminal client now tells you where to check a change when its reply is lost, so you can avoid repeating it.
+- Command line and terminal messages now describe unconfirmed delivery, pause and restart results, and workspace safety checks accurately. The helper stop question says that no answer within 30 seconds also stops the helpers, and Turkish prompts and settings use clearer wording.
+- Turkish window text uses clearer sentences and consistent terms for file reservations. Messages now distinguish saving from committing, state the eight-label limit correctly, and name the permission option shown on screen.
+
 ## 0.3.114
 
 ### In short

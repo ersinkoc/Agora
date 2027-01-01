@@ -1,1 +1,0 @@
-- A chat agent confirmed to have ended while the app restarts on its machine keeps its unread messages and can continue automatically where Resume is set to do so.

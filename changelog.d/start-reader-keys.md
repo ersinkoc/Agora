@@ -1,1 +1,0 @@
-- The terminal console shows how to reopen a start request from the list or a tab. At 80 columns, finishing the reader leaves the answer keys in view without a notice box.

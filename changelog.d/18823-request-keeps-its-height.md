@@ -1,1 +1,0 @@
-- A request to let an agent act without asking keeps its height when its answers get ready, so the buttons below it no longer move away from a press.

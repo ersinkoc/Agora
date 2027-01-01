@@ -1,1 +1,0 @@
-- After switching away from a request to start an agent and returning, read the full request again before allowing it if the card is cut short.
