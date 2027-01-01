@@ -330,7 +330,7 @@ describe('the Preview pane', () => {
     await render(state({ forwards: [fwd()] }), actions({ enter }));
     await act(async () => { button('View')?.click(); });
     const alert = host.querySelector('[role="alert"]')?.textContent ?? '';
-    expect(alert).toContain('mac does not trust this device');
+    expect(alert).toContain('mac did not accept the request');
     expect(alert).toContain('agora node trust --from-hub');
   });
 
@@ -393,7 +393,7 @@ describe('the Preview pane', () => {
       const a = actions();
       await render(state({ forwards: [fwd()], suggestions: [{ node: 'mac', port: 5173, agentId: '', note: '', atMs: 1 }] }), a);
       await act(async () => { button('View')?.click(); });
-      expect(host.textContent).toContain('previews open in your browser');
+      expect(host.textContent).toContain('The app could not show this preview');
       expect(host.querySelector('iframe')).toBeNull();
       await act(async () => { button('Open Agora in the browser')?.click(); });
       expect(invoke).toHaveBeenCalledWith('open_hub_in_browser', {});

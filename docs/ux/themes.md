@@ -593,7 +593,7 @@ the same two ways open it as a screen of its own (`#/theme`) with Back.
   to see in places" (`theme-contrast-also`). An imported theme with such warnings is added; when it is the theme of the
   scheme not on screen, its warnings are listed under the buttons after "Added. When it is shown, some text or controls
   would be hard to see in places" (`theme-import-warning`), since its Readability is not shown. With nothing to warn about,
-  Readability says "All text and controls are easy to see (WCAG AA)".
+  Readability says "No contrast problems in the colour pairs that are checked (WCAG AA)".
 
   ![Applied, with a warning about Idle on its own background (Dark)](../screenshots/theme-tint-warning-dark.png)
   ![The same in Light](../screenshots/theme-tint-warning-light.png)

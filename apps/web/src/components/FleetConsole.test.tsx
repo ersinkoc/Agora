@@ -290,8 +290,8 @@ describe('words', () => {
   });
   it('uses no engineering terms in the new messages', () => {
     const text = readFileSync('../../locales/en/web.ftl', 'utf8').split('\n').filter((l) => /^fleet-/.test(l)).join('\n');
-    // "hub" and "events" are internal terms (visual-language.md); the file path ~/.agora/hub/ca.pem is a path, not a word.
-    const plain = text.replace(/~\/\.agora\/hub\/ca\.pem/g, '');
+    // "hub" and "events" are internal terms (visual-language.md); a command in backticks (`agora hub ca path`) is what the person types, not a word.
+    const plain = text.replace(/`agora [^`]*`/g, '');
     for (const word of ['node', 'worktree', 'mesh', 'adr', 'blocked', 'hub', 'event']) expect(plain.toLowerCase(), word).not.toContain(word);
   });
 });

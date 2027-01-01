@@ -209,7 +209,7 @@ Terminal reading and network are not in rung 1 and each needs an amendment to AD
 
 ## Actions (ADR-0114 Amendment B, P1)
 
-Four capabilities act on the window, granted like the reads and listed apart on the install screen, under "What it can do, only when you have just clicked or typed in its pane or run one of its commands". Nothing else is added: a plugin still never signs, answers a request, types into a terminal,
+Four capabilities act on the window, granted like the reads and listed apart on the install screen, under "What it can do", with the words that it opens a pane, brings an agent to the front or prepares a message only when the person has just clicked or pressed a key in its pane, or run one of its commands. Nothing else is added: a plugin still never signs, answers a request, types into a terminal,
 starts, stops or prompts an agent, or changes settings, themes or other plugins.
 
 | Capability | `agora.…` | What the window does |

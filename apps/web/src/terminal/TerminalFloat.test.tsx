@@ -28,7 +28,7 @@ it('shows a multi-line offer whole, with its line count and what a pasted line d
   expect(el.querySelector('pre')?.className).toContain('terminal-offer__preview--lines');
   expect(el.textContent).not.toContain('It ends with a line break');
   expect(el.textContent).toContain('(300 lines, ');
-  expect(el.textContent).toContain('It has 300 lines. Pasted into a shell, each line runs as a command.');
+  expect(el.textContent).toContain('It has 300 lines. Pasted into a shell, they can run as several commands.');
   // Only the question is a live region, never the offer itself.
   const status = el.querySelector('[role=status]');
   expect(status?.textContent).toContain('wants to copy this to your clipboard');
@@ -43,9 +43,9 @@ it('shows a multi-line offer whole, with its line count and what a pasted line d
 it('shows a one-line offer, a trailing line break included, without the lines warning', () => {
   for (const offer of ['ls -la', 'ls -la\n']) {
     const { el, button, onIgnore } = show(offer);
-    expect(el.textContent).not.toContain('each line runs as a command');
+    expect(el.textContent).not.toContain('can run as several commands');
     // A last line break is said, since the preview cannot show it and a shell runs the line at once.
-    expect(el.textContent.includes('It ends with a line break: pasted into a shell, it runs at once.')).toBe(offer.endsWith('\n'));
+    expect(el.textContent.includes('It ends with a line break: pasted into a shell, it may run at once.')).toBe(offer.endsWith('\n'));
     expect(el.textContent).toContain(`(${offer.length} characters)`);
     expect(el.querySelector('pre')?.className).not.toContain('--lines');
     act(() => button('Ignore')?.click());

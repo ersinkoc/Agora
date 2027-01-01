@@ -98,7 +98,7 @@ describe('an image on an agent pane', () => {
     act(() => root.render(<Probe images={target()} />));
     act(() => take([file()]));
     await settle();
-    expect(note).toBe('Allow typing into this agent, and the image goes.');
+    expect(note).toBe('Allow typing into this agent, and the image goes. After two minutes, paste it again.');
     expect(pane.paste).not.toHaveBeenCalled();
     act(() => granted?.());
     await settle();
@@ -161,7 +161,7 @@ describe('an image on an agent pane', () => {
     await settle();
     act(() => granted?.());
     await settle();
-    expect(note).toBe('Allow typing into this agent, and the image goes.');
+    expect(note).toBe('Allow typing into this agent, and the image goes. After two minutes, paste it again.');
     expect(pane.paste).not.toHaveBeenCalled();
     act(() => granted?.());
     await settle();

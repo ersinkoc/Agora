@@ -104,7 +104,7 @@ describe('starting Helper', () => {
     await flush();
     const none = startWindow()!.querySelector('[data-ready-none]')!;
     expect(none.textContent).toContain('Helper needs an agent');
-    expect(none.textContent).toContain('laptop has none yet');
+    expect(none.textContent).toContain('laptop has no agent installed');
     click(button('Add an agent', none));
     expect(onAddAgent).toHaveBeenCalledTimes(1);
     expect(onStart).not.toHaveBeenCalled();
@@ -186,7 +186,7 @@ describe('Helper in "Give to an agent"', () => {
     render(<GiveDialog task={theTask} give={give([], launch, [{ kind: 'shell', name: 'Shell', installed: true, level: 1 }, { kind: 'codex', name: 'Codex', installed: false, level: 2 }])} onClose={onClose} />);
     await flush();
     const none = dialog().querySelector('[data-give-helper-none]')!;
-    expect(none.textContent).toContain('No connected machine with this project has one yet.');
+    expect(none.textContent).toContain('No connected machine that can take this task has an agent installed');
     expect(dialog().querySelector('[data-give-helper]')).toBeNull();
     expect(dialog().querySelector('[data-give-start]')).toBeNull();
     const add = button('Add an agent', none)!;

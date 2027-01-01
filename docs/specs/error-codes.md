@@ -38,7 +38,7 @@ general failure message (`sharedRefusal`, t-11979 and t-11993); `device.trust_fi
 | `project.not_found` | `project_id` | |
 | `worktree.dirty` | `path` | Changes that are not committed, changes hidden from Git, or submodules block the operation |
 | `worktree.exists` | `branch` | A branch of that name exists already, with a worktree or without |
-| `worktree.unmerged` | `branch` | The worktree's branch has commits that exist nowhere else |
+| `worktree.unmerged` | `branch` | The worktree's branch has commits that no other branch here and no remote-tracking branch has |
 | `agent.not_found` | `agent_id` | |
 | `chat.history_unavailable` | | No readable saved predecessor when opening the earlier session (ADR-0089, t-800) |
 | `chat.history_changed` | | The earlier-session version changed or was removed while paging. Open the saved session again |

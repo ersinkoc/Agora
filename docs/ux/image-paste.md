@@ -63,7 +63,7 @@ so a person learns it at once and not after an upload:
 | `attach.too_many` | a 7th image on one message | Up to 6 images per message. | Bir iletide en çok 6 görsel. |
 | `attach.too_many` (16) | 16 uploads in progress | This agent has 16 image uploads in progress. Wait for one to finish and try again. | Bu ajana aynı anda 16 görsel yükleniyor. Birinin bitmesini bekleyip yeniden deneyin. |
 | `attach.too_many` (64) | 64 images held | This agent already has 64 images. Start another agent to send more. | Bu ajanda 64 görsel var. Daha fazlasını göndermek için başka bir ajan başlatın. |
-| `attach.too_large` (32) | the agent holds 32 MiB | This agent holds as many images as it can. They are cleared when it ends. | Bu ajan alabileceği kadar görsel tutuyor. Ajan bitince silinir. |
+| `attach.too_large` (32) | the agent holds 32 MiB | This agent's images would be over 32 MB in total. Send a smaller one, or use another agent. They are cleared when this one ends. | Bu ajanın görselleri toplam 32 MB sınırını aşar. Daha küçük bir görsel gönderin ya da başka bir ajan kullanın. Bu ajan bitince görselleri silinir. |
 | `attach.unknown` / other | anything else | The image could not be sent. Try again. | Görsel gönderilemedi. Yeniden deneyin. |
 
 Several files added at once, more than one left out (t-13750): the line says how many and which, three names at most ("3 files were
@@ -124,7 +124,7 @@ left out: notes.txt, big.png, b.pdf."; more: "… and 2 more"), then each reason
   On a Mac, Option+V types a character (Option is not Meta in the window), so it is left alone there; Command+V pastes an image.
 - **The typing OK:** when the machine wants the owner's OK to type into the agent (`approval.grant_required`), the usual question opens.
   The image waits for up to 2 minutes for the OK, then goes once (as held keys do). A change of grants that gives none (another agent's,
-  an end) leaves it waiting within the same 2 minutes. The note meanwhile says **Allow typing into this agent, and the image goes.**
+  an end) leaves it waiting within the same 2 minutes. The note meanwhile says **Allow typing into this agent, and the image goes. After two minutes, paste it again.**
 - **Before reading a file** the window looks at its first bytes and its size. A file that is no image, one over 64 MiB (a video, never
   a photo that may still shrink under 8 MiB), or a PNG, JPEG or WebP of more than 100 million pixels is refused without being read or
   decoded. The size is read from the header (a PNG's IHDR, a JPEG's frame header, a WebP's first chunk) in the first 1 MiB; a JPEG
