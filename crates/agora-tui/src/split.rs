@@ -246,6 +246,31 @@ pub fn reader_frame(
     (out, top + room >= lines.len())
 }
 
+/// Time left on the request, and the next wall-clock time at which to repaint it.
+/// The machine decides whether an answer is still in time.
+pub fn request_left(expires: u64, now: u64, t: Text<'_>) -> Option<(String, u64)> {
+    let ms = expires.saturating_sub(now);
+    if ms == 0 {
+        return None;
+    }
+    let seconds = ms.div_ceil(1000);
+    let (n, key) = match seconds {
+        0..=60 => (seconds, key!("tui-request-left-seconds")),
+        61..=3599 => (seconds.div_ceil(60), key!("tui-request-left-minutes")),
+        _ => (seconds / 3600, key!("tui-request-left-hours")),
+    };
+    let next = now
+        .saturating_add(if ms <= 90_000 { 1000 } else { 15_000 })
+        .min(expires);
+    Some((
+        t(
+            key,
+            &[("n", Arg::Num(i64::try_from(n).unwrap_or(i64::MAX)))],
+        ),
+        next,
+    ))
+}
+
 /// One line of the left panel: its text and how it is painted.
 struct Row {
     text: String,
@@ -970,6 +995,8 @@ fn tell_apart(rows: &mut [crate::app::Row]) {
 
 /// What the app shell's inspector shows for the selected agent ([`app_details`]).
 pub struct Details {
+    /// Existing heading and expiry, for decoration only after deciding what fits.
+    pub request_heading: Option<(usize, u64)>,
     pub lines: Vec<String>,
     /// The `agent.start` request y / n would answer, by approval id, and whether all of it is on screen in the inspector (ADR-0057: y
     /// allows a start only once its whole request was in view, here or in the reader).
@@ -1068,6 +1095,7 @@ pub fn details_with_signs(
                 ));
             }
             return Details {
+                request_heading: Some((0, a.expires_at_ms)),
                 lines,
                 start: Some((a.approval_id.clone(), whole)),
             };
@@ -1151,6 +1179,7 @@ pub fn details_with_signs(
             }
         }
     }
+    let request_heading = answered.map(|a| (lines.len() + 1, a.expires_at_ms));
     if let Some(a) = answered {
         lines.push(String::new());
         lines.push(t(key!("tui-attention"), &[]));
@@ -1190,7 +1219,11 @@ pub fn details_with_signs(
             ));
         }
     }
-    Details { lines, start: None }
+    Details {
+        lines,
+        start: None,
+        request_heading,
+    }
 }
 
 /// Memory as people read it (1 decimal from GB down, whole MB below).
@@ -1251,6 +1284,12 @@ pub fn frame(v: &View<'_>, t: Text<'_>) -> String {
 }
 
 pub fn frame_with_signs(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> String {
+    frame_with_clock(v, t, signs).0
+}
+
+/// The next repaint is due only for a timer the frame actually shows.
+pub fn frame_with_clock(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> (String, u64) {
+    let mut next = u64::MAX;
     let (cols, rows) = (v.cols.max(20), v.rows.max(5));
     let (bold, dim, reset, rev) = if v.color {
         ("\x1b[1m", "\x1b[2m", "\x1b[0m", "\x1b[7m")
@@ -1279,16 +1318,54 @@ pub fn frame_with_signs(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> Stri
             lines
         });
 
-    let tree = tree(v, t, signs);
+    let mut tree = tree(v, t, signs);
     // Keep the selected agent in view when the tree is taller than the panel.
     let at = tree.iter().position(|r| r.selected).unwrap_or(0);
     let first = at
         .saturating_sub(usize::from(body).saturating_sub(2))
         .min(tree.len().saturating_sub(usize::from(body)));
 
+    // Keep the agent name intact. Rows outside the viewport do not wake the loop.
+    for (i, a) in s
+        .approvals
+        .iter()
+        .enumerate()
+        .skip(first.saturating_sub(1))
+        .take(usize::from(body))
+    {
+        if i + 1 >= first + usize::from(body) {
+            break;
+        }
+        if let Some((left_text, at)) = request_left(a.expires_at_ms, v.now_ms, t) {
+            let name = local(&a.agent_id);
+            if crate::app::text_width(name) + crate::app::text_width(&left_text) + 6
+                <= usize::from(left)
+            {
+                let row = &mut tree[i + 1].text;
+                let prefix = format!("{name}: ");
+                if let Some(pos) = row.find(&prefix) {
+                    row.insert_str(pos + prefix.len(), &format!("{left_text} "));
+                    next = next.min(at);
+                }
+            }
+        }
+    }
+
     // The right panel: a title row, then the agent's screen, bottom rows first when it is taller than the panel.
     let title = match (&card, agent) {
-        (Some(_), _) => format!(" {}", t(key!("tui-attention"), &[])),
+        (Some(_), _) => {
+            let mut title = format!(" {}", t(key!("tui-attention"), &[]));
+            if let Some((time, at)) = crate::client::answered_approval(s, Some(v.selected))
+                .and_then(|a| request_left(a.expires_at_ms, v.now_ms, t))
+            {
+                let timed = format!("{title} · {time}");
+                if crate::app::text_width(&timed) <= usize::from(right) {
+                    title = timed;
+                    next = next.min(at);
+                }
+            }
+            title
+        }
         (None, Some(a)) => {
             let away = a.running && machine_offline(s, &a.node_id);
             let by = crate::render::started_by(a, s, t)
@@ -1422,7 +1499,7 @@ pub fn frame_with_signs(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> Stri
         rows,
         fit(&format!(" {status}"), usize::from(cols))
     );
-    out
+    (out, next)
 }
 
 #[cfg(test)]
@@ -1768,6 +1845,43 @@ mod tests {
         assert_eq!(
             tree_order(&snapshot()),
             ["mac2/agent-1", "mac2/agent-2", "win/agent-1"]
+        );
+    }
+
+    #[test]
+    fn t18923_request_time_is_visible_at_eighty_columns() {
+        let tr = agora_i18n::Catalog::turkish();
+        let say = |id: &str, args: &[(&str, Arg)]| tr.render(id, args).unwrap();
+        let mut s = snapshot();
+        s.approvals[0].expires_at_ms = 59_001;
+        let v = View {
+            snapshot: &s,
+            selected: "mac2/agent-1",
+            screen: None,
+            notice: "",
+            color: false,
+            cols: 80,
+            rows: 24,
+            now_ms: 1000,
+            viewer: false,
+        };
+        let rows = plain_rows(&frame(&v, &say), 24);
+        assert!(rows[1].contains("59 sn kaldı"), "{rows:#?}");
+        assert!(rows[1].contains("agent-1"), "{rows:#?}");
+        assert_eq!(request_left(0, 1000, &say), None);
+        assert_eq!(request_left(999, 1000, &say), None);
+        assert_eq!(request_left(1000, 1000, &say), None);
+        assert_eq!(
+            request_left(61_000, 1000, &say),
+            Some(("60 sn kaldı".into(), 2000))
+        );
+        assert_eq!(
+            request_left(61_001, 1000, &say),
+            Some(("2 dk kaldı".into(), 2000))
+        );
+        assert_eq!(
+            request_left(3_601_000, 1000, &say),
+            Some(("1 sa kaldı".into(), 16000))
         );
     }
 

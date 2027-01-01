@@ -1,0 +1,1 @@
+- The terminal client shows how long a request has left in the list, the side panel and the answer box when there is room.

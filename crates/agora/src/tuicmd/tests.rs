@@ -4539,6 +4539,36 @@ mod viewer_console_tests {
         }
     }
 
+    #[test]
+    fn t18923_request_clock_does_not_change_the_card_or_box_geometry() {
+        let say = Say(agora_i18n::Catalog::turkish());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let mut c = wide_console(WIDE);
+        let s = c.snapshot.as_mut().unwrap();
+        s.approvals[0].expires_at_ms = now_ms() + 55_000;
+        let expiry = s.approvals[0].expires_at_ms;
+        let lines = request_box_lines(&say, s, &s.approvals[0]);
+        let layout = agora_tui::app::dialog_layout(WIDE, &lines);
+        let rows = app_rows_with_signs(s, now_ms(), &text, &c.signs, false);
+        let whole = whole_now(&say, &c, WIDE);
+        draw_console(&say, &mut c, &rows, None, None, None, WIDE, None, None);
+        assert!(c.request_tick <= expiry);
+        stand();
+        draw_console(&say, &mut c, &rows, None, None, None, WIDE, None, None);
+        assert!(matches!(
+            c.drawn_requests.seen("n1/r1", Instant::now()),
+            Seen::Stood { .. }
+        ));
+        assert_eq!(whole_now(&say, &c, WIDE), whole);
+        c.box_expiry = expiry;
+        picture(&say, &mut c, WIDE, Some(&lines));
+        assert!(c.request_tick <= expiry);
+        assert_eq!(layout, agora_tui::app::dialog_layout(WIDE, &lines));
+        c.box_expiry = 0;
+        picture(&say, &mut c, WIDE, Some(&lines));
+        assert_eq!(c.request_tick, u64::MAX);
+    }
+
     /// The earlier split view: y and n answer only the request of the last picture, once it stood there.
     #[test]
     fn the_split_view_answers_only_the_request_it_drew() {

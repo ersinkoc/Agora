@@ -5,6 +5,19 @@ use super::*;
 impl App {
     /// Draws the whole window. Reads the state only.
     pub fn draw(&self, f: &mut Frame<'_>, s: &Screen<'_>) {
+        self.draw_timed(f, s, None, 0, 0);
+    }
+
+    /// The clock is an input. Only timers actually painted request a later frame.
+    pub fn draw_timed(
+        &self,
+        f: &mut Frame<'_>,
+        s: &Screen<'_>,
+        snapshot: Option<&agora_protocol::v1::Snapshot>,
+        now: u64,
+        box_expiry: u64,
+    ) -> u64 {
+        let mut next = u64::MAX;
         let a = self.areas(f.area());
         let whole = f.area();
         let buf = f.buffer_mut();
@@ -142,7 +155,30 @@ impl App {
                 Style::default()
             };
             let width = usize::from(a.tree.width);
-            let (label, gap, state) = tree_row_fit(width, &row.label, &row.state, row.needs_you);
+            let (label, mut gap, mut state) =
+                tree_row_fit(width, &row.label, &row.state, row.needs_you);
+            if row.request && s.dialog.is_none() && s.note.is_none() && self.palette.is_none() {
+                if let Some(request) = snapshot
+                    .and_then(|ss| ss.approvals.iter().find(|r| r.approval_id == row.approval))
+                {
+                    if let Some((time, at)) =
+                        crate::split::request_left(request.expires_at_ms, now, s.t)
+                    {
+                        let needed = text_width(&time) + 3;
+                        if gap > needed {
+                            gap -= needed;
+                            state.push_str(" · ");
+                            state.push_str(&time);
+                            next = next.min(at);
+                        } else if gap + text_width(&state) > text_width(&time) {
+                            // The attention marker remains. Never shorten an agent's name for a timer.
+                            gap = gap + text_width(&state) - text_width(&time);
+                            state = time;
+                            next = next.min(at);
+                        }
+                    }
+                }
+            }
             let mut spans = vec![Span::styled(marker, marker_style), Span::raw(label)];
             // Under a theme the selected row is in the accent: its secondary text takes the text on the accent, which is checked to read
             // there (without one the row is inverted, which keeps it readable as it is).
@@ -568,10 +604,19 @@ impl App {
         }
         if let Some(lines) = s.dialog {
             dialog(f.area(), f.buffer_mut(), lines);
+            // The border leaves wrapping, hit testing and the line for an early key untouched.
+            if let Some((time, at)) = crate::split::request_left(box_expiry, now, s.t) {
+                let (r, _) = dialog_layout(f.area(), lines);
+                if r.height >= 2 && text_width(&time) + 4 <= usize::from(r.width) {
+                    f.buffer_mut().set_string(r.x + 2, r.y, time, attention);
+                    next = next.min(at);
+                }
+            }
             cursor = None;
         }
         if let Some(p) = cursor {
             f.set_cursor_position(p);
         }
+        next
     }
 }

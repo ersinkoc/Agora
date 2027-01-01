@@ -37,6 +37,8 @@ pub(super) struct Console {
     pub(super) shown_request: Option<String>,
     /// The requests on the screen now and since when: an answer key counts only for one of these.
     pub(super) drawn_requests: Drawn,
+    pub(super) request_tick: u64,
+    pub(super) box_expiry: u64,
     pub(super) note: Note,
     /// ADR-0065: the machines that ask to join, for an owner's session. Memory only.
     pub(super) pair: agora_tui::pair::Book,
@@ -390,6 +392,8 @@ impl Console {
             armed: None,
             shown_request: None,
             drawn_requests: Drawn::default(),
+            request_tick: u64::MAX,
+            box_expiry: 0,
             stale: false,
             not_sized: std::collections::HashSet::new(),
             drafts: std::collections::HashMap::new(),

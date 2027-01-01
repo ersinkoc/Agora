@@ -27,7 +27,7 @@ use agora_tui::preview::{Preview, Pumped};
 use agora_tui::render::{chat_command, plain, render_chat_view, render_with_signs, ChatCommand};
 use agora_tui::split::app_rows_with_signs;
 use agora_tui::split::{
-    frame_with_signs, reader_frame, start_card_fit, start_card_lines_for, tree_order, View,
+    frame_with_clock, reader_frame, start_card_fit, start_card_lines_for, tree_order, View,
 };
 
 use crate::hubcli::{hub_dir, new_login_code, own_hub_addr, DEFAULT_LISTEN};
@@ -696,6 +696,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         // With a keyboard: machines and agents on the left, the selected agent's terminal on the right, a status line. Without one
         // (output piped): the plain list, as before.
         let drawn_requests = std::cell::RefCell::new(Drawn::default());
+        let request_tick = std::cell::Cell::new(u64::MAX);
         let paint = |snapshot: &Option<Snapshot>,
                      selected: &str,
                      notice: &str,
@@ -717,7 +718,9 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                         now_ms: now_ms(),
                         viewer,
                     };
-                    let sent = out.write_all(frame_with_signs(&view, &text, signs).as_bytes());
+                    let (frame, next) = frame_with_clock(&view, &text, signs);
+                    request_tick.set(next);
+                    let sent = out.write_all(frame.as_bytes());
                     let shown = if sent.is_ok() {
                         split_requests(s, selected)
                     } else {
@@ -829,7 +832,11 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                 };
             let mut link_lost = false;
             if keys {
-                let mut redraw = pending || window != agora_platform::terminal_size();
+                let mut redraw = pending
+                    || window != agora_platform::terminal_size()
+                    || (snapshot.is_some()
+                        && request_tick.get() != u64::MAX
+                        && now_ms() >= request_tick.get());
                 if let Some(s) = &snapshot {
                     // Something is always selected while there are agents, and the panel shows the selected one.
                     let order = tree_order(s);

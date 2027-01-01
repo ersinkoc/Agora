@@ -228,6 +228,13 @@ impl Over<'_> {
             let drawn = self.drawn.unwrap_or_else(window_area);
             match box_step(drawn, window_area(), &events, lines, pick) {
                 BoxStep::Key(k) => return Some(k),
+                BoxStep::Wait
+                    if self.c.box_expiry != 0
+                        && self.c.request_tick != u64::MAX
+                        && now_ms() >= self.c.request_tick =>
+                {
+                    self.show(lines)
+                }
                 BoxStep::Wait => {}
                 // The window changed size: what came with the change is dropped (it was aimed at the box as it was), and the box is
                 // drawn again for the new size before any key counts.
@@ -286,6 +293,7 @@ pub(super) fn over_console<T>(
     };
     let out = run(session, &mut ask);
     let stale = ask.stale;
+    c.box_expiry = 0;
     mouse_mode(c.app.mouse);
     bracketed_paste(true);
     if stale {
@@ -622,6 +630,7 @@ pub(super) fn answer_command(
         if reply == Answer::Deny
             && !in_view
             && !over_console(say, c, session, None, rx, |_, ask| {
+                ask.c.box_expiry = a.expires_at_ms;
                 confirm_start_deny(say, &s, &a, ask)
             })
         {
@@ -647,6 +656,7 @@ pub(super) fn answer_command(
                 } else {
                     full
                 };
+                ask.c.box_expiry = a.expires_at_ms;
                 let key = request_key(say, ask, &lines, Duration::from_secs(120));
                 let answer = if compact {
                     request_confirm_answer(key, reply)

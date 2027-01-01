@@ -357,6 +357,71 @@ mod app_tests {
     }
 
     #[test]
+    fn t18923_the_tree_and_dialog_clock_fit_at_eighty_columns() {
+        use agora_protocol::v1::{ApprovalSnapshot, Snapshot};
+        let catalog = in_words("tr");
+        let text = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+        let mut rows = rows();
+        rows[2].request = true;
+        rows[2].approval = "a".into();
+        let snapshot = Snapshot {
+            approvals: vec![ApprovalSnapshot {
+                approval_id: "a".into(),
+                expires_at_ms: 59_001,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let app = App::default();
+        let mut tui = Tui::new(TestBackend::new(80, 24)).unwrap();
+        let lines = [
+            text("tui-attention", &[]),
+            String::new(),
+            text("tui-look-again", &[]),
+        ];
+        for (in_box, now) in [(false, 1000), (true, 1000), (true, 59_001)] {
+            let mut tick = 0;
+            tui.draw(|f| {
+                tick = app.draw_timed(
+                    f,
+                    &Screen {
+                        rows: &rows,
+                        terminal: None,
+                        details: &[],
+                        notice: "",
+                        panels: None,
+                        no_screen: None,
+                        conversation: None,
+                        dialog: in_box.then_some(lines.as_slice()),
+                        note: None,
+                        tiles: &[],
+                        frame: None,
+                        projects: None,
+                        activity: None,
+                        colors: ColorMode::Mono,
+                        t: &text,
+                    },
+                    Some(&snapshot),
+                    now,
+                    if in_box { 59_001 } else { 0 },
+                );
+            })
+            .unwrap();
+            let buf = tui.backend().buffer();
+            let screen = (0..24)
+                .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let active = now < 59_001;
+            assert_eq!(screen.contains("59 sn kaldı"), active, "{screen}");
+            assert_eq!(tick, if active { 2_000 } else { u64::MAX });
+            if !in_box {
+                assert!(screen.contains("shell"), "{screen}");
+            }
+        }
+    }
+
+    #[test]
     fn the_palette_fits_the_bell_command_or_marks_the_cut_in_both_languages() {
         let rows = rows();
         for (locale, query) in [("en", "bell"), ("tr", "zil")] {

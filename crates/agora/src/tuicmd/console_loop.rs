@@ -879,6 +879,7 @@ pub(super) fn console(
         // At most one frame per FRAME (ADR-0022: an echo within 16 ms), however fast the agent writes; input was handled before this.
         // The first frame of a run is drawn over a cleared screen: lines written meanwhile ("connecting…", a lost link) must not stay
         // under it.
+        redraw |= c.request_tick != u64::MAX && now_ms() >= c.request_tick;
         if redraw && last_draw.elapsed() >= FRAME {
             if std::mem::take(&mut fresh) {
                 let _ = c.window.invalidate();

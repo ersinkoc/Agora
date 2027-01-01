@@ -77,11 +77,11 @@ pub(super) fn draw_console(
         .map(|(a, p)| (a, p.screen()))
         .chain(preview.map(|p| (p.agent.as_str(), p.screen())))
         .collect();
-    let (mut details, start) = c
+    let (mut details, start, heading) = c
         .snapshot
         .as_ref()
         .map(|s| inspector_details(c, s, area, &text))
-        .map(|d| (d.lines, d.start))
+        .map(|d| (d.lines, d.start, d.request_heading))
         .unwrap_or_default();
     // M6.7: the finished mark in words, under the selected agent's name (a check alone says little without colours). Only when the
     // inspector shows no request: a request there is judged in view from the lines `inspector_details` gives, so nothing may push it.
@@ -232,9 +232,29 @@ pub(super) fn draw_console(
     } else {
         console_requests(c, &details, start.as_ref(), area, chat_whole.as_deref())
     };
+    let now = now_ms();
+    let mut next = u64::MAX;
+    // The original details have already decided what stood in view. Decorate only a fitting heading.
+    if dialog.is_none() && note.is_none() && c.app.palette.is_none() {
+        if let Some((index, expires)) = heading {
+            let inspector = c.app.areas(area).inspector;
+            let width = usize::from(inspector.width);
+            if width > 0 && index < usize::from(inspector.height) {
+                if let Some((time, at)) = agora_tui::split::request_left(expires, now, &text) {
+                    let timed = format!("{} · {time}", details[index]);
+                    if agora_tui::app::text_width(&timed) <= width {
+                        details[index] = timed;
+                        next = at;
+                    }
+                }
+            }
+        }
+    }
+    let snapshot = c.snapshot.as_ref();
+    let expiry = c.box_expiry;
     let (app, colors) = (&c.app, c.colors);
     let drawn = c.window.draw(|f| {
-        app.draw(
+        next = next.min(app.draw_timed(
             f,
             &AppScreen {
                 rows,
@@ -253,8 +273,12 @@ pub(super) fn draw_console(
                 colors,
                 t: &text,
             },
-        );
+            snapshot,
+            now,
+            expiry,
+        ));
     });
+    c.request_tick = if drawn.is_ok() { next } else { u64::MAX };
     let requests = if drawn.is_ok() { requests } else { Vec::new() };
     if drawn.is_ok() && (dialog.is_some() || note.is_some()) {
         c.drawn_requests.cover();

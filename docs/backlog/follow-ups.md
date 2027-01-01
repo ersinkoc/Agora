@@ -841,8 +841,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   If `an_adapter_agents_start_holds_no_lock_through_its_handshake` misses the pid file again, check whether the start ended early.
   If `more_than_eight_changes_at_once_are_saved_on_the_next_ticks` loses a run id again, check the named process against its 120 s
   lifetime. Since 723744da7 the test starts all agents before the held programs.
-- **The terminal client does not say when a waiting request lapses** (2027-01-01). The window's card shows the time left; the terminal's
-  list, panel and request box show none (`expires_at_ms` is not read there), so a request can lapse while the person reads it.
 - **A notice whose target is down is not tried again** (2027-01-01). The notifier sends each webhook once and drops the result, so a
   request can wait without the phone being told. Before, a reconnecting machine happened to tell it a second time; now each request is
   told once. A second try belongs in `deliver.rs`, decided by the send's own result.

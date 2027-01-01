@@ -1474,3 +1474,7 @@ tui-forget-uncertain = The agent may have been removed. Check the agent list.
 tui-answer-uncertain = Your answer may have arrived. Check the request before answering again.
 tui-flow-stop-uncertain = The flow may have stopped. Refresh the board to check.
 tui-run-stop-uncertain = The flow may have stopped for this task. Refresh the board to check.
+
+tui-request-left-seconds = { $n } s left
+tui-request-left-minutes = { $n } min left
+tui-request-left-hours = { $n } h left

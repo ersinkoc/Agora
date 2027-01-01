@@ -1370,3 +1370,7 @@ tui-forget-uncertain = Ajan kaldırılmış olabilir. Ajan listesini kontrol edi
 tui-answer-uncertain = Yanıtınız ulaşmış olabilir. Tekrar yanıtlamadan önce isteği kontrol edin.
 tui-flow-stop-uncertain = Akış durmuş olabilir. Görev listesini yenileyip kontrol edin.
 tui-run-stop-uncertain = Bu görevin akışı durmuş olabilir. Görev listesini yenileyip kontrol edin.
+
+tui-request-left-seconds = { $n } sn kaldı
+tui-request-left-minutes = { $n } dk kaldı
+tui-request-left-hours = { $n } sa kaldı
