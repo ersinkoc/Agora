@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 're
 import { t } from '../i18n';
 import type { Reach } from '../net/hubReach';
 import { remoteAccessErrorKey } from '../net/remoteAccess';
-import { answerLost } from '../net/requestKey';
+import { mayBeDone } from '../net/errorText';
 import { visible } from '../net/view';
 import { Button } from './kit';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
@@ -88,7 +88,7 @@ export function ReachSettings({ load, address, toggle, sendProxy, linkLive = tru
     } catch (e) {
       if (!mountedRef.current || genRef.current !== gen) return;
       const err = e as { code?: string; params?: Record<string, string>; unanswered?: boolean };
-      if (answerLost(err)) {
+      if (mayBeDone(err)) {
         setNow(undefined);
         setFreshFrom(Date.now() + REACH_REUSE_MS);
         setSaid({ error: false, text: t(liveNow.current ? 'reach-access-lost-soon' : 'reach-access-lost') });

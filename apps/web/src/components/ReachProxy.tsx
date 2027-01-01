@@ -8,7 +8,7 @@ import type { agora } from '../gen/agora';
 import type { Device } from '../net/approval';
 import type { Reach } from '../net/hubReach';
 import { checkedHeader, checkedHost, remoteProxyErrorKey, signRemoteProxy } from '../net/remoteProxy';
-import { answerLost } from '../net/requestKey';
+import { mayBeDone } from '../net/errorText';
 import { tunnelLines } from '../net/tunnelLines';
 import { visible } from '../net/view';
 import { Icon } from './Icon';
@@ -75,7 +75,7 @@ export default function ReachProxy({ proxy, listen, send, reload, linkLive }: { 
       else { setSaid({ error: false, text: on ? t('reach-proxy-done-on', { host: visible(h) }) : t('reach-proxy-done-off') }); setAck(false); again(); }
     } catch (e) {
       const err = e as { code?: string; params?: Record<string, string>; unanswered?: boolean };
-      if (answerLost(err)) { setSaid({ error: false, text: t('reach-proxy-lost') }); again(); }
+      if (mayBeDone(err)) { setSaid({ error: false, text: t('reach-proxy-lost') }); again(); }
       else setSaid({ error: true, text: t(remoteProxyErrorKey(err.code, err.params?.rule)) });
     } finally {
       busyRef.current = false;
