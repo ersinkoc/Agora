@@ -9090,16 +9090,15 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             |h| crate::daemon::deliver_held(&n.ctx.supervisor, &n.mesh, h, Default::default()),
         );
         assert!(back.is_empty());
+        // Wait for both the paste text and its Enter (150 ms after text) instead of a fixed sleep.
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while n.ctx.sup().terminal(&target).unwrap().inputs() == inputs_after_enter {
+        while n.ctx.sup().terminal(&target).unwrap().inputs() < inputs_after_enter + 2 {
             assert!(
                 std::time::Instant::now() < end,
-                "task never typed after box emptied"
+                "task never typed text and Enter after box emptied"
             );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        // Let Enter (150 ms after text) finish, then verify a second tick types nothing more ("once").
-        std::thread::sleep(std::time::Duration::from_millis(250));
         let inputs_once = n.ctx.sup().terminal(&target).unwrap().inputs();
         let back = n.mesh.dispatches().tick(
             &seen,
@@ -9193,16 +9192,15 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         );
         assert!(back.is_empty());
         assert_eq!(delivered, 1, "held give must go once box empties");
+        // Wait for both the paste text and its Enter (150 ms after text) instead of a fixed sleep.
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while n.ctx.sup().terminal(&target).unwrap().inputs() == inputs_after_enter {
+        while n.ctx.sup().terminal(&target).unwrap().inputs() < inputs_after_enter + 2 {
             assert!(
                 std::time::Instant::now() < end,
-                "held task never typed after box emptied"
+                "held task never typed text and Enter after box emptied"
             );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        // Let Enter (150 ms after text) finish, then verify a second tick types nothing more ("once").
-        std::thread::sleep(std::time::Duration::from_millis(250));
         let inputs_once = n.ctx.sup().terminal(&target).unwrap().inputs();
         let t2 = t1 + std::time::Duration::from_secs(1);
         let back = n.mesh.dispatches().tick(
