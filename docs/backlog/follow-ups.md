@@ -1111,13 +1111,17 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A review its reviewer left without a word shows no wait for the next one** (t-18359, by reading, 2026-12-31). While that review task waits to
   be given again, the run is stored at its `wait`, so the card goes on naming the reviewer and the ten minutes are not counted. It cannot
   simply be stored at the give, as a give of the work is: there the run does not read that the person took the review over (t-17137).
-- **Three ways a card can still stay claimed for an agent that never got it** (t-18337, by reading, 2026-12-31). A flow's give whose claim
-  gets no answer is given back, but not when the machine's Agora ends within the 10 seconds it waits for that answer, before it wrote the
-  claim down; and not when the flow let go of the card meanwhile (stopped for this task, or replaced), or the claim reached the hub only
-  after the flow was stopped, since the hub then holds no digest of it. A person's **Take back** opens such a card.
+- **A card can stay claimed for an agent that never got it if its node ends before the pending claim is recorded** (t-18337 rest,
+  narrowed by t-18985, 2027-01-01). The hub may have committed the claim while its node still waits for the answer; the node's
+  give-back record is kept only after that wait and its callback have both ended, so the gap need not end with the 10-second wait.
+  A node that ends first cannot recover that claim by its digest on restart. A person's **Take back** opens it; an agent that stays
+  running in its keeper can keep the claim, so merely restarting the node is not a guaranteed repair. Recording the pending claim
+  before asking and safely transferring that record before a prompt can be sent remains a separate change. The flow-forgotten case
+  is covered by t-18528's durable claim record (confirmed by t-18985); a late legacy claim's missing record is fixed by t-18985.
 - **A leader's give without a reference is not given back when its claim gets no answer** (t-18337, narrowed by t-18528, 2026-12-31).
   A person's give and a leader's give with a reference are given back by the digest of their reference since t-18528. A leader's give
-  that claims with `claim_revision_wanted` only carries no reference, so a node that never got its answer has nothing to name the claim by;
+  can still omit the reference when the target does not offer `task.dispatch_ref.v1`, the grant's owner is unknown, or issuing it fails
+  (`hub/task_give.rs`). Such a claim with `claim_revision_wanted` has no reference, so a node that never got its answer has nothing to name it by;
   the card can stand in Doing with that agent until somebody takes it back. Naming it needs a reference for every leader's give, which is a
   protocol change.
 - **A question drawn right after the node's last look can get its repeated Enter** (t-17908, agent-335, by reading). The node enters a prompt

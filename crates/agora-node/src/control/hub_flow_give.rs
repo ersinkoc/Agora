@@ -3095,4 +3095,89 @@ mod tests {
         );
         assert!(due && back.is_empty());
     }
+
+    /// t-18985: even if a hub can retain the digest identity of a legacy claim, a node that heard its answer and delivered the prompt
+    /// never fabricates an unanswered-claim release on a periodic retry or reconnect.
+    #[test]
+    fn a_received_claim_and_delivered_prompt_are_not_given_back_on_retry() {
+        let dir = dir_of("t18985-received-claim");
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+        let fake = serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
+        let mut sup = supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"chat\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n\
+                 [adapter]\ncommand = [{fake}, \"--adapter\", \"--turns\"]\n"
+            ))
+            .unwrap(),
+        );
+        let request = crate::supervisor::StartRequest {
+            kind: "chat".into(),
+            checkout: repo.clone(),
+            worktree_root: repo.clone(),
+            name: "chat".into(),
+            base: None,
+        };
+        let agent = sup
+            .start_in_directory(&request, project.clone(), std::time::Instant::now())
+            .unwrap();
+        let project = project.to_string();
+        let n = node_with(dir, sup, repo);
+        statements(&n, &project);
+        started(&n, &project, agent.as_str(), 7);
+        n.mesh
+            .take_team_statement(&team(&project, agent.as_str()))
+            .unwrap();
+        n.mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .register(agora_mesh::broker::AgentInfo {
+                id: agent.clone(),
+                kind: "chat".into(),
+                node: "n".into(),
+                project: project.clone(),
+                label: "chat".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+        let now = crate::grants::now_ms();
+        let statement = flow(&n.owner, &project, agent.as_str(), now + HOUR, true);
+        n.mesh
+            .hub_statements()
+            .unwrap()
+            .take_flow(&statement, now)
+            .unwrap();
+        let hub = Arc::new(CardLink {
+            title: "received work",
+            released: Mutex::default(),
+        });
+        n.mesh.set_remote(hub.clone());
+        let mut given = give(&statement, "developer", agent.as_str());
+        given.dispatch_ref = vec![71; 24];
+        let response = hub_flow_dispatch(&n.ctx, &given, now, true, &mut |_, _| true).unwrap();
+        let Some(v1::command_ok::Result::TaskDispatch(receipt)) = response.result else {
+            panic!("a dispatch receipt");
+        };
+        assert!(
+            !receipt.queued,
+            "the fake adapter accepted the actual prompt immediately"
+        );
+        assert_eq!(
+            n.mesh.flow_task_holder(&project, "t-1"),
+            Some(agent.clone())
+        );
+        for _ in 0..3 {
+            n.mesh
+                .hub_welcomed(&[agora_protocol::handshake::BOARD_HISTORY_V1.to_string()]);
+            n.mesh.retry_releases();
+        }
+        assert!(
+            hub.released.lock().unwrap().is_empty(),
+            "no revision or digest release after acknowledged delivery"
+        );
+        assert_eq!(n.mesh.flow_task_holder(&project, "t-1"), Some(agent));
+    }
 }

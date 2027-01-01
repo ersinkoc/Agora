@@ -406,6 +406,10 @@ note.
   stands at that give again, as for a give its agent cannot take. It happens only while that very claim holds the card: a report, a
   hand-over, a Take back or a new claim since stays. A give without any answer from the machine opens nothing, as its prompt may have
   gone out.
+  The hub keeps the same guarded claim identity for a late legacy claim whose full-length reference was forgotten or whose leader's
+  grant no longer holds (t-18985), independently of the flow's delivery and without creating dispatch provenance. A card the flow
+  stopped or replaced can therefore be released once its machine confirms that it never received the claim's answer. This does not
+  cover a node that ended before recording its pending give-back, or a legacy give with no reference; the follow-ups retain both.
   An older machine with a newer hub: the card goes back when the refusal arrives, and stays claimed when the link was cut. A newer machine
   with an older hub: the card goes back when the claim's answer comes late, and otherwise stays claimed.
 - **A node that stops lets a prompt being typed finish**, for at most half a second (t-15678). One its agent does not read is cut off

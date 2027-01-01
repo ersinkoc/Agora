@@ -4501,7 +4501,13 @@ claim's own revision, so the same checks hold. A person's give and a leader's gi
 unanswered claim the same way (t-18528): beside the claim's dispatch provenance, in the claim's own transaction, the hub keeps a record of
 its own with the agent, the digest and the claim's revision. It is no provenance and gives no notice; a failed answer to the dispatch drops the
 provenance as before and leaves this record, which goes once the dispatch is done, the claim is given back or the card changes hands; the
-hub keeps it across a restart. A leader's give without a reference (`claim_revision_wanted`) has nothing to name it by, and its unanswered
+hub keeps it across a restart. A successful legacy claim by the current live agent run also keeps this independent identity record
+when its full-length reference has been forgotten or its leader's grant no longer holds (t-18985); neither case creates provenance
+or authenticates a giver. A newly committed claim clears an earlier claim's provenance and identity separately, even for the same
+agent and run; cleaning old provenance cannot remove the identity just committed. A done dispatch clears the record only when its
+reference is still known and consumed. For a forgotten or unconsumed reference it can remain until the card changes hands; a node
+that heard its claim's answer and sent the prompt never asks to release that claim by digest. A leader's give without a reference
+(`claim_revision_wanted`) has nothing to name it by, and its unanswered
 claim stays as before. A digest it does not find is `task.not_found`, and the node asks again for a while. An
 older hub answers `protocol.invalid_message` (`field` `claim_revision`) and changes nothing. The node retries failed notifications on reconnect
 while the daemon stays up. A stale release leaves a later assignment alone. The hub binds new dispatch provenance to a digest

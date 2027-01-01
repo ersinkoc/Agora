@@ -367,6 +367,9 @@ pub(crate) fn settle_answer(
     reference: &[u8],
     done: bool,
 ) {
+    // t-18985: a forgotten or unconsumed reference has no provenance to settle. Its independent claim record can remain until the card
+    // changes hands. It releases nothing by itself: after hearing its claim's answer and sending the prompt, a node never asks by digest
+    // to release that claim (control::hub_flow_give's received-claim retry test).
     let outcome = match refs.answered(reference, done) {
         Answered::Nothing => Ok(()),
         Answered::Verify { project, task } => settle_bound(store, &project, &task, reference, true),
@@ -557,7 +560,8 @@ fn claim_key(project: &str, task: &str) -> String {
 
 /// t-18528: the record of a give's claim made with a reference: its agent, the digest of the reference and the claim's revision. It is
 /// no provenance and makes no notice. It stays after a failed answer to the dispatch, so a node that never got the claim's answer can give
-/// back that very claim by the digest; a done answer, a give-back and the card changing hands remove it.
+/// back that very claim by the digest; a done answer for a still-known, consumed reference, a give-back and the card changing hands
+/// remove it. A reference already forgotten by the hub has no answer to settle; that record remains until the claim changes.
 pub(crate) fn claim_row(
     project: &str,
     task: &str,
@@ -717,9 +721,18 @@ pub fn verify(store: &SqliteStore, project: &str, task: &str) -> Result<(), Stor
 /// Forgets `task`'s provenance (the dispatch failed, or the claim it named is no longer the task's), with any kept under the project's
 /// former ids (ADR-0189), so none is read again later.
 pub fn forget(store: &SqliteStore, project: &str, task: &str) -> Result<(), StoreError> {
-    store.remove_setting(&key(project, task))?;
+    forget_provenance(store, project, task)?;
     // t-18528: and the record that names its claim for a give-back.
-    forget_claim(store, project, task)?;
+    forget_claim(store, project, task)
+}
+
+/// t-18985: removes only provenance; a legacy claim may have just stored its own independent release record in the same commit.
+pub(crate) fn forget_provenance(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+) -> Result<(), StoreError> {
+    store.remove_setting(&key(project, task))?;
     for former in agora_core::former_ids(project) {
         store.remove_setting(&key(&former, task))?;
     }

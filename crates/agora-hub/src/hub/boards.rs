@@ -10,6 +10,13 @@ use agora_protocol::handshake::BOARD_JOIN_V2;
 
 const PROMOTION_REFUSAL_BACKOFF_MS: u64 = 60_000;
 
+/// A claim's identity and its provenance are independent: replacing one never cleans up the other just written in the transaction.
+pub(super) struct DispatchForget {
+    task: String,
+    provenance: bool,
+    claim: bool,
+}
+
 struct PromotionRecord {
     transfer_id: [u8; 16],
     prepared_revision: u64,
@@ -1581,9 +1588,20 @@ impl Hub {
         ) {
             Ok(()) => {
                 self.drop_never_sent(&mut g, &never_sent, None);
-                for task in forgotten {
-                    if let Err(e) = crate::dispatch_ref::forget(self.store(), project, &task) {
-                        crate::log_line!("dispatch provenance not forgotten: {e:?}");
+                for old in forgotten {
+                    if old.provenance {
+                        if let Err(e) =
+                            crate::dispatch_ref::forget_provenance(self.store(), project, &old.task)
+                        {
+                            crate::log_line!("dispatch provenance not forgotten: {e:?}");
+                        }
+                    }
+                    if old.claim {
+                        if let Err(e) =
+                            crate::dispatch_ref::forget_claim(self.store(), project, &old.task)
+                        {
+                            crate::log_line!("dispatch claim not forgotten: {e:?}");
+                        }
                     }
                 }
                 if let Some(pending) = pending {
@@ -1681,10 +1699,11 @@ impl Hub {
 
     /// ADR-0130 Amendment B: what this board call does to dispatch provenance: the row to keep when it is a successful `task_claim`
     /// carrying a reference that fits (issued for this person's dispatch of this task to this agent of this node, and the run is the
-    /// agent's current one in the hub's view: the node's word alone never names it), and the tasks of `events` whose owner is now
-    /// another agent or none, whose earlier provenance goes. A reference that does not fit records nothing; the claim stands, as it does
-    /// for a leader's give whose grant no longer holds. `give` is `Some` for a leader's give's reference (t-6239): whether its grant
-    /// still holds; its provenance then says the leader gave the task (`by_leader`).
+    /// agent's current one in the hub's view: the node's word alone never names it). A new claim clears an earlier claim's provenance
+    /// and identity independently, even for the same agent; other `TaskChanged` events clear them when the card changes hands. A matching
+    /// live run and a full-length reference also keep the exact claim's identity without provenance when that reference was forgotten
+    /// or its leader's grant no longer holds; the claim stands as a legacy dispatch's. `give` is `Some` for a leader's give's reference
+    /// (t-6239): whether its grant still holds; provenance then says the leader gave the task (`by_leader`).
     #[allow(clippy::too_many_arguments)] // the board call's parts, its answer and events, and the one check made earlier under the lock
     pub(super) fn dispatch_provenance(
         &self,
@@ -1696,7 +1715,7 @@ impl Hub {
         events: &[Body],
         give: Option<bool>,
         claim: Option<u64>,
-    ) -> (Vec<(String, Vec<u8>)>, Vec<String>) {
+    ) -> (Vec<(String, Vec<u8>)>, Vec<DispatchForget>) {
         let caller = crate::projection::qualified(node, &call.from_agent);
         let claimed = (call.tool == "task_claim"
             && matches!(
@@ -1711,7 +1730,10 @@ impl Hub {
         .and_then(|v| v["task_id"].as_str().map(str::to_string));
         let mut row = None;
         let mut claim_row = None;
-        if let (Some(task), false) = (&claimed, call.dispatch_ref.is_empty()) {
+        if let (Some(task), true) = (
+            &claimed,
+            call.dispatch_ref.len() == crate::dispatch_ref::REF_LEN,
+        ) {
             let run = <[u8; 16]>::try_from(call.from_run_id.as_slice())
                 .ok()
                 .filter(|run| {
@@ -1742,7 +1764,10 @@ impl Hub {
                     },
                     &call.dispatch_ref,
                 ));
-                // t-18528: a record of its own names this claim by the digest of its reference, for a node that never got the answer.
+            }
+            // t-18985: even a forgotten reference or lapsed grant may make a legacy claim. Its identity grants no provenance or rights:
+            // it only lets this node release the exact claim whose answer it never heard. Keep the live-run check and the original length.
+            if run.is_some() {
                 if let Some(claim) = claim {
                     claim_row = Some(crate::dispatch_ref::claim_row(
                         project,
@@ -1760,23 +1785,25 @@ impl Hub {
                 Body::TaskChanged(e) if e.project_id == project => Some(e),
                 _ => None,
             })
-            .filter(|e| {
-                (row.is_none() && claim_row.is_none())
-                    || claimed.as_deref() != Some(e.task_id.as_str())
-            })
-            .filter(|e| {
+            .filter_map(|e| {
+                let new_claim = claimed.as_deref() == Some(e.task_id.as_str());
                 let other = |agent: &str| agent != e.claimed_by_agent_id;
-                crate::dispatch_ref::get(self.store(), project, &e.task_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|p| other(&p.agent))
-                    // t-18528: and the record of an unanswered claim, which outlives a failed answer.
-                    || crate::dispatch_ref::claim_agent(self.store(), project, &e.task_id)
+                let provenance = !(new_claim && row.is_some())
+                    && crate::dispatch_ref::get(self.store(), project, &e.task_id)
                         .ok()
                         .flatten()
-                        .is_some_and(|agent| other(&agent))
+                        .is_some_and(|p| new_claim || other(&p.agent));
+                let claim = !(new_claim && claim_row.is_some())
+                    && crate::dispatch_ref::claim_agent(self.store(), project, &e.task_id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|agent| new_claim || other(&agent));
+                (provenance || claim).then(|| DispatchForget {
+                    task: e.task_id.clone(),
+                    provenance,
+                    claim,
+                })
             })
-            .map(|e| e.task_id.clone())
             .collect();
         (row.into_iter().chain(claim_row).collect(), forgotten)
     }
