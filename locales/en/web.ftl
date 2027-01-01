@@ -145,6 +145,7 @@ skip-approval-unknown-title = A request this window does not understand
 skip-approval-unknown = Update your window to answer it. Nothing was signed.
 skip-approval-dismiss = Dismiss
 skip-approval-read-first = Read it first, then you can allow.
+request-more-below = There is more below
 start-approval-title = { $name } on { $machine } asks to start a { $kind } agent
 start-approval-title-nomachine = { $name } asks to start a { $kind } agent
 approval-someone = An agent

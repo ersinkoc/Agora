@@ -143,6 +143,7 @@ skip-approval-unknown-title = Bu pencerenin anlamadığı bir istek
 skip-approval-unknown = Yanıtlamak için pencerenizi güncelleyin. Hiçbir şey imzalanmadı.
 skip-approval-dismiss = Kapat
 skip-approval-read-first = Önce okuyun, sonra izin verebilirsiniz.
+request-more-below = Aşağıda devamı var
 start-approval-title = { $machine } üzerindeki { $name }, bir { $kind } ajanı başlatmak istiyor
 start-approval-title-nomachine = { $name }, bir { $kind } ajanı başlatmak istiyor
 approval-someone = Bir ajan

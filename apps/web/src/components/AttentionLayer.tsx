@@ -20,6 +20,7 @@ import { AlwaysNote, alwaysNoteId } from './AllowAlways';
 import { type ApprovalModel, visible } from '../net/view';
 import { pinnedOnScreen } from '../net/pinnedOnScreen';
 import { kindOf } from './AgentTile';
+import { MoreBelow } from './MoreBelow';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from './ApprovalRequest';
 import { AgentAvatar, Button, Tag } from './kit';
 import { ReviewDialog, type ReviewResolve } from './ReviewRequest';
@@ -425,6 +426,7 @@ function AttentionCard({ item, more, stale, onResolve, onReview, onLater }: {
                 <pre className="attention-ask m-0 whitespace-pre-wrap break-words font-mono text-sm text-ink">{visible(askLine(x.action, x.detail))}</pre>
               </>}
               {item.kind === 'pair' && <p className="m-0 text-sm text-ink">{t('attention-pair')}</p>}
+              <MoreBelow />
             </div>
             <RequestWaiting count={more} />
             {kind === 'answer' && sentHere && <p role="status" className="attention-sent m-0 text-sm text-muted">{t('attention-sent')}</p>}

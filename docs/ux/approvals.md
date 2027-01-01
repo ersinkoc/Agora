@@ -137,6 +137,8 @@ composer) they are a **card in short** with **Review**, and the whole request is
   **A narrow Review scrolls as one (t-18873):** where the dialog is 17 rem wide or less (a 320 px phone with text from 125 % up), its text
   takes the whole width and Deny and Allow stand after all of it, so what is allowed is read first. In a card's text of 12 rem or less a
   fact's value stands under its label; a label never takes more than half the width.
+  **Text that goes on says so (t-18886):** while the end of a request's text has not been in sight, a line over its lower edge reads "There
+  is more below", in Review and on the floating card, at every size. It takes no room, and goes once the end has been in sight.
   **Review's buttons wait for its open dwell:** in a freshly opened Review, Deny and Allow both stay off (and a press sends nothing)
   for the dwell (`ATTENTION_DWELL_MS`) from the moment it opens, for a start and a switch alike, so a double click on Review (on a card,
   Home's row or the attention dialog) never answers anything (#1070). The same from Home and from the attention dialog: opening or

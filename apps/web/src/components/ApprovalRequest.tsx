@@ -6,6 +6,7 @@ import type { ApprovalModel } from '../net/view';
 import { allowAlwaysWord } from './AllowAlways';
 import { Icon, type IconName } from './Icon';
 import { AnswerButton } from './AnswerButton';
+import { MoreBelow } from './MoreBelow';
 
 // Redesign PR 4: one request, drawn the same way wherever it waits (visual-language.md §3, approvals.md "One request, three sizes"). The
 // tint, the icon chip and the order of the buttons never change; only the density does:
@@ -82,7 +83,7 @@ export function ApprovalRequest({ density, icon, avatar, title, where, titleEnd,
     <section ref={box} {...attrs} className={cls} data-density={stacked ? 'row' : density} aria-labelledby={titleWrap ? undefined : id}>
       <span aria-hidden className="kit-chip"><Icon name={icon} /></span>
       {titleWrap ? titleWrap(head) : head}
-      {children ? <div className="kit-callout__body">{children}</div> : null}
+      {children ? <div className="kit-callout__body">{children}{density === 'full' && <MoreBelow />}</div> : null}
       {actions ? <div className="kit-callout__actions">{actions}</div> : null}
       {foot ? <div className="approval-req__foot">{foot}</div> : null}
     </section>
