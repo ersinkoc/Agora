@@ -2957,6 +2957,11 @@ mod prompt_line_tests {
         }
         match prompt(lines(700)) {
             Ok(_) if cfg!(windows) => {}
+            // Windows' console host keeps the earlier prompts' text in the box of a program that never reads, as for the two above.
+            Err(typed)
+                if cfg!(windows)
+                    && typed.code == "agent.blocked"
+                    && format!("{:?}", typed.params.get("reason")).contains("typed") => {}
             answer => {
                 let full = answer.unwrap_err();
                 assert_eq!(full.code, "agent.queue_full", "{full:?}");

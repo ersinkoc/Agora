@@ -865,7 +865,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `control::tests::prompt_line_tests::a_prompt_into_a_program_that_does_not_read_never_holds_the_start_or_the_prompt_call`, whose third
   prompt was refused `agent.blocked` (`typed`) where the test takes only `Ok` or `agent.queue_full` on Windows. That one reads as the
   test's: the program never reads, Windows' console host keeps the earlier prompts' text in the box, and the test already takes a
-  `typed` refusal for the first two prompts on Windows but not for the third.
+  `typed` refusal for the first two prompts on Windows; since t-18956 it takes it for the third one too.
 - **The phone's Machines tabs were measured 11 px apart once** (`phone.machine-fleet.tabs-stay`, 390 light, AERO,
   2026-12-29): All at 47, Map at 36. In 100 later page states, 12,438 drawn frames, the row stood at 72 in every one, so both values came
   from another layout. The check waits now for theme and fonts on every page and prints the geometry when it is red. Cause not found.
