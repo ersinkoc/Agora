@@ -195,3 +195,41 @@ maintainer's decision of 2026-11-29).
 Corrections to text above, found by the ADR sweep 0100-0176 (`docs/reviews/2026-12-12-adr-sweep-0100-0176.md`); no decision is changed.
 
 - `Hub::take_next` is in `crates/agora-hub/src/hub/` (`hub.rs` is now a folder).
+
+## Amendment B (Proposed 2026-12-30, t-17900): a number asked again never names a task the agent no longer holds
+
+**Nothing below is built. It narrows a sentence of decision 4 and waits for the maintainer.**
+
+### The case
+
+An agent asks for its next task. The hub gives it one and stores the answer, but the answer is lost on the way. Before the agent asks
+again, a person takes the task back and another agent claims it. The agent's machine asks again with the same number, as it should, and
+gets the stored answer: "claimed", with that task. Two agents now work on one task, and the board names only the second. A hub test shows
+it (`a_take_next_asked_again_does_not_say_claimed_for_a_task_another_holds`, red today).
+
+### The sentence
+
+Decision 4 says: "A retry of that sequence returns the same outcome." It would read: "A retry of that sequence returns the same outcome
+while the agent still holds the task it names; otherwise the hub works it as a new request and stores the new outcome under the same
+number."
+
+### The condition
+
+The hub repeats a stored `claimed` or `existing` answer only while the board's owner of its task is still the asking agent, also when
+the task waits in Review or is done. In every other case (taken back, given back, given to another agent, gone from the board) the
+request goes the ordinary way: the owner's settings, the order of the tasks, one task for a run. A stored `empty` answer is repeated as
+today. No run can hold two tasks by it, as the one the old answer named is no longer its own. An older number stays refused, and the
+question for the last number (`request_seq` 0) answers with what is stored, as today.
+
+### What an older node sees
+
+Nothing new: one of the three answers it knows, with the number it asked for. No message, field, capability or stored shape changes.
+
+### Not chosen
+
+- **Answer `empty`.** Untrue when a task waits, and the agent would have to ask once more.
+- **A new outcome "taken back".** It needs words and a rule in every client, for an answer the agent can do nothing with.
+- **Leave it.** The agent finds out only when it reports, after the work.
+
+**Question for the maintainer.** May the hub answer such a repeated question anew instead of naming a task the agent no longer holds
+(recommended)?
