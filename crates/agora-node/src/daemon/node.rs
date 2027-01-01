@@ -544,9 +544,13 @@ impl Node {
         // t-14149: before anything below calls them interrupted.
         let stopped = super::workers::finish_stops_left(&ledger);
         // #932: only an agent just taken up has a session to show again; every other kept session is an earlier process's (also when
-        // there is no holder to attach to).
+        // there is no holder to attach to). t-18809: or an agent that runs on in a keeper that did not answer: the sweeps spare it, so
+        // the start that takes it up finds what its run had.
+        let runs_on = ledger.left_running();
         {
-            let keep: Vec<&str> = taken_up.iter().map(|(id, _)| id.as_str()).collect();
+            let keep: Vec<&str> = (taken_up.iter().map(|(id, _)| id.as_str()))
+                .chain(runs_on.iter().map(String::as_str))
+                .collect();
             ledger.forget_kept_except(&keep);
             // ADR-0118 step 4: a hooks file left by a node that ended without its agents' ends (a crash, a kill) goes now; the agents
             // taken up keep theirs (they were started naming it).
@@ -560,6 +564,7 @@ impl Node {
             }
             // ADR-0197: the runs taken up above (the holder's take-up is the only path that gives the supervisor a run at a start; the
             // t-6465 adoption only records a process in the ledger) have their kept job recipes; every other agent's kept recipe goes.
+            sup.spare_left(runs_on.clone());
             sup.sweep_job_envs();
         }
         // t-6322 (ADR-0167 Amendment B): runs that ended by itself are dormant for mail again, their kept inboxes put back first; before
@@ -1285,12 +1290,18 @@ impl Node {
             // ADR-0133 decision 2: the holder's agents were taken up above; a binding kept on disk comes back only for the same run
             // (the supervisor's list is read and let go before the shared items' lock is taken).
             let agents = supervisor.lock().unwrap_or_else(|e| e.into_inner()).list();
-            // ADR-0199: only the agents taken up from the holder keep their image files.
+            // ADR-0199: only the agents taken up from the holder keep their image files, and those left in it (t-18809).
             let attachments = crate::attachments::Store::new(cfg.data_dir.clone());
-            attachments.sweep(|id| agents.iter().any(|a| a.running && a.id.as_str() == id));
+            attachments.sweep(|id| {
+                runs_on.contains(id) || agents.iter().any(|a| a.running && a.id.as_str() == id)
+            });
             let _ = events.attachments.set(attachments);
             // ADR-0122 Amendment B decision 6: a Codex plugin folder this node wrote for an agent it no longer has goes.
-            shared.sweep_codex_plugins(&agents.iter().map(|v| v.id.as_str().to_string()).collect());
+            shared.sweep_codex_plugins(
+                &(agents.iter().map(|v| v.id.as_str().to_string()))
+                    .chain(runs_on.iter().cloned())
+                    .collect(),
+            );
             let running: Vec<(String, [u8; 16], String, String)> = agents
                 .into_iter()
                 .filter(|v| v.running)

@@ -325,6 +325,19 @@ impl EventSink {
         let _ = self.ledger.set(ledger);
     }
 
+    /// An agent's run is over and not started again: its file of shared servers, its skills, its pictures and its hooks file go.
+    pub(crate) fn agent_files_go(&self, agent: &str) {
+        if let Some(shared) = self.shared.get() {
+            shared.agent_ended(agent);
+        }
+        if let Some(store) = self.attachments.get() {
+            store.ended(agent);
+        }
+        if let Some(dir) = self.hooks_dir.get() {
+            crate::supervisor::remove_hooks_files(dir, agent);
+        }
+    }
+
     /// ADR-0122: where an agent's `AgentStarted.shared_items` come from. Set once; a second call is ignored.
     /// ADR-0118 step 4: where the agents' hooks files are (the supervisor's `set_hooks_root`).
     pub fn set_hooks_dir(&self, dir: PathBuf) {
@@ -1471,14 +1484,8 @@ impl EventSink {
             {
                 let restarts =
                     matches!(e, SupervisorEvent::Exited { .. }) && starts_again(events, agent);
-                if let (Some(shared), false) = (self.shared.get(), restarts) {
-                    shared.agent_ended(agent.as_str());
-                }
-                if let (Some(store), false) = (self.attachments.get(), restarts) {
-                    store.ended(agent.as_str());
-                }
-                if let (Some(dir), false) = (self.hooks_dir.get(), restarts) {
-                    crate::supervisor::remove_hooks_files(dir, agent.as_str());
+                if !restarts {
+                    self.agent_files_go(agent.as_str());
                 }
             }
             match e {

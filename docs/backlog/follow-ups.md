@@ -253,9 +253,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   that is the default 208 KiB); on Windows the pipe has 64 KiB. Keeping a half-sent frame and sending the rest once the keeper reads
   again would close it.
 - **Agents of a keeper that was silent for 30 s at the node's start wait for the next start** (t-13472; the start waits that long while a
-  living agent of its own runs in it, else 10 s). They run on and are shown as interrupted, still running, and keep their mail (t-13655); new agents run in the node itself meanwhile and end with it. Taking them up later in the same run needs the sweeps
-  of the start (hooks files, kept sessions, job recipes) to spare them first. The window says that such an agent is taken up
-  at the next start (ADR-0202 decision 3).
+  living agent of its own runs in it, else 10 s). They run on and are shown as interrupted, still running; the window says that they are
+  taken up at the next start (ADR-0202 decision 3). New agents run in the node itself meanwhile and end with it. The start's sweeps spare
+  what their runs need later (t-18809): mail, hooks file, pictures, terminal modes, job recipe, a chat agent's modes and always answers.
+  Not spared, on purpose: messages that waited for their turn (the person is told they were not sent); the grants of shared servers, so
+  such an agent is without them until it is started anew; its cards, which others can take while it may still work on the same files.
+  Taking them up in the same run is not built, as no real case is known. Should one show up, the cheap way is a node that starts itself
+  again once the keeper answers and nothing runs in the node itself; that is the maintainer's to decide.
 - **A few Mesh waits still look ten times a second** (t-13368). A quiet connection and one that waits in `inbox_wait` sleep now. What is
   left: a run that stands by in its `Stop` hook (`stand_wait`), a connection with an open `ask`, job or helper wait, a host-mode run's
   connection, and on Windows a quiet connection. Once the look a second behind `inbox_wait`'s wake has found nothing for some weeks, it can

@@ -3990,6 +3990,123 @@ fn a_keeper_silent_at_the_nodes_start_does_not_lose_its_agents_at_the_next_launc
     wait_for("its answer", || screen(&node, &id).contains("got-one"));
 }
 
+/// t-18809: what a run keeps in the data folder is still there for the start that takes it up, over two starts that could not; files of
+/// an agent that is not there go as ever. One that ends before that and is started again has nothing of its earlier run.
+#[cfg(unix)]
+#[test]
+fn starts_beside_a_silent_keeper_leave_what_its_agents_need_later() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new(
+        "spared",
+        &agent("echo ready; while read a; do echo got-$a; done", ""),
+    );
+    let data = rig.root.join("data");
+    std::fs::write(data.join("policy"), "jobs = on\n").expect("policy");
+    let node = rig.node();
+    let ids = [(); 4].map(|()| rig.launch(&node));
+    wait_for("all in the ledger", || {
+        ids.iter().all(|id| {
+            screen(&node, id).contains("ready")
+                && node
+                    .ledger
+                    .get(id)
+                    .is_some_and(|e| e.holder_pid != 0 && e.process().is_some())
+        })
+    });
+    let pids = [0, 1, 2, 3].map(|i| pid_of(&node, &ids[i]));
+    for id in &ids {
+        let mode = v1::AgentSessionOptions {
+            agent_id: id.clone(),
+            current_mode: "old".into(),
+            ..Default::default()
+        };
+        let body = v1::event::Body::AgentSessionOptions(mode);
+        node.ledger.observe(&body, 1);
+    }
+    node.ledger.flush_all().expect("kept sessions");
+    let keeper = keeper_of(&rig);
+    drop(node);
+    let files = |id: &str| {
+        [
+            format!("hooks/{id}.json"),
+            format!("jobs/env/{id}"),
+            format!("attachments/{id}/a.png"),
+            format!("sessions/kept-{id}.pb"),
+        ]
+        .map(|f| data.join(f))
+    };
+    let (gone, [waits, ends, stopped, forgotten]) = ("agent-999", &ids);
+    for id in [gone, waits, ends, stopped, forgotten] {
+        for f in files(id) {
+            agora_platform::ensure_private_dir(f.parent().unwrap()).expect("folder");
+            if !f.exists() {
+                std::fs::write(f, "x").expect("file");
+            }
+        }
+    }
+    let mode = |node: &Node, id: &str| {
+        let options = node.ledger.kept_session(id).options;
+        options.map(|o| o.current_mode)
+    };
+    let silent = Stopped::new(keeper);
+    let node = rig.node();
+    for f in ids.iter().flat_map(|id| files(id)) {
+        assert!(f.exists(), "{} was swept", f.display());
+    }
+    for f in files(gone) {
+        assert!(!f.exists(), "{} was left", f.display());
+    }
+    assert_eq!(mode(&node, ends).as_deref(), Some("old"));
+    for pid in [pids[1], pids[3]] {
+        let killed = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status();
+        assert!(killed.expect("kill").success());
+    }
+    drop(silent);
+    wait_for("their ends", || {
+        [ends, forgotten]
+            .iter()
+            .all(|id| !node.ledger.get(id).is_some_and(|e| e.still_running()))
+    });
+    let mut c = Client::connect(node.socket().unwrap()).expect("control");
+    // One that is stopped or forgotten before any start takes it up leaves nothing behind, in this very run.
+    stop_agent(&node, stopped).expect("stopped");
+    c.call(Cmd::AgentForget(v1::AgentForget {
+        agent_id: forgotten.clone(),
+    }))
+    .unwrap()
+    .expect("forgotten");
+    node.ledger.flush_all().expect("the ledger");
+    for f in files(stopped).iter().chain(&files(forgotten)) {
+        assert!(!f.exists(), "{} was left behind", f.display());
+    }
+    c.call(Cmd::AgentResume(v1::AgentResume {
+        agent_id: ends.clone(),
+        new_session: true,
+        ..Default::default()
+    }))
+    .unwrap()
+    .expect("started again");
+    wait_for("its new run", || screen(&node, ends).contains("ready"));
+    assert_eq!(mode(&node, ends), None, "a mode of its earlier run");
+    drop(node);
+    let silent = Stopped::new(keeper);
+    let node = rig.node();
+    drop(silent);
+    for f in files(waits) {
+        assert!(f.exists(), "{} was swept by the second", f.display());
+    }
+    drop(node);
+    let node = rig.node();
+    assert_eq!(pid_of(&node, waits), pids[0], "the same process, taken up");
+    assert_eq!(mode(&node, waits).as_deref(), Some("old"));
+    assert!(files(waits)[0].exists() && files(waits)[2].exists());
+}
+
 /// The process of the keeper in `place`, and how many agents it says it has.
 fn keeper_in(rig: &Rig, place: Place) -> Option<(u32, usize)> {
     read_identity(&rig.root, place).map(|(pid, _, agents)| (pid, agents))

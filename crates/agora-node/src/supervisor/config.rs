@@ -2022,16 +2022,45 @@ impl Supervisor {
         kind.map(|k| self.kind_logins(&k)).unwrap_or_default()
     }
 
-    /// ADR-0197: at a node's start, once the runs the holder kept are taken up: the kept recipes of every other agent go.
+    /// t-18809: the agents this node's start left running in a keeper that did not answer: what their runs keep on disk is not swept.
+    pub(crate) fn spare_left(&mut self, agents: std::collections::BTreeSet<String>) {
+        self.left_running = agents;
+    }
+
+    /// t-18809: an agent of [`Self::spare_left`] was stopped or forgotten before any start took it up: no event of this supervisor says
+    /// its end, so the caller takes its files away. `None` when it is not one of them, or runs here again by now. Else what is left to
+    /// do once the lock is let go (it deletes files).
+    pub(crate) fn left_is_over(&mut self, id: &AgentId) -> Option<impl FnOnce()> {
+        if !self.left_running.remove(id.as_str())
+            || self.agents.contains_key(id)
+            || self.adapters.contains_key(id)
+        {
+            return None;
+        }
+        let (jobs, data) = (self.jobs_data.clone(), self.account_ledger.clone());
+        let agent = id.as_str().to_string();
+        Some(move || {
+            if let Some(jobs) = jobs {
+                crate::jobs::env::forget_kept(&jobs, &agent);
+            }
+            if let Some(data) = data {
+                let _ = crate::terminal_modes::forget(&data, &agent);
+            }
+        })
+    }
+
+    /// ADR-0197: at a node's start, once the runs the holder kept are taken up: the kept recipes of every other agent go, but those of
+    /// [`Self::spare_left`].
     pub fn sweep_job_envs(&self) {
         let Some(data) = self.jobs_data.as_deref() else {
             return;
         };
-        let keep = self
+        let mut keep = self
             .job_env
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .bound_agents();
+        keep.extend(self.left_running.iter().cloned());
         crate::jobs::env::sweep_kept(data, &keep);
     }
 

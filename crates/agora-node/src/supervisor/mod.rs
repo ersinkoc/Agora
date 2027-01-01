@@ -2529,6 +2529,8 @@ pub struct Supervisor {
     modes_rest: BTreeMap<AgentId, (u32, Instant)>,
     modes_first: Option<Instant>,
     modes_swept: bool,
+    /// t-18809: [`Supervisor::spare_left`].
+    left_running: std::collections::BTreeSet<String>,
     /// t-574: the account each agent's current launch uses (`""`: none), as [`Self::note_account`] records it; read into [`AgentView`].
     launched_accounts: std::sync::Mutex<BTreeMap<AgentId, String>>,
     /// ADR-0134 decision 4 (M3.10): the account the start being made uses, set and cleared around it by the caller.
@@ -2762,6 +2764,7 @@ impl Supervisor {
             modes_rest: BTreeMap::new(),
             modes_first: None,
             modes_swept: false,
+            left_running: std::collections::BTreeSet::new(),
             launched_accounts: std::sync::Mutex::default(),
             next_account: None,
             next_session: None,

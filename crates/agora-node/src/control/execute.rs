@@ -1940,6 +1940,7 @@ pub(super) fn forget_agent(ctx: &ControlContext, agent_id: &str) -> Result<v1::C
         mesh.forget_paused(&id);
         mesh.forget_job_inbox(&id);
     }
+    left_files_go(ctx, &id);
     // Written, and the files removed, after the lock is let go (no disk work under the supervisor's lock). No take-up comes meanwhile
     // (that happens only as the node starts) and no resume (the ledger no longer offers the agent).
     if let Some(ledger) = &ctx.ledger {
@@ -1984,11 +1985,24 @@ pub(super) fn stop_survivor(
     ledger.set_process(agent_id, None, 0, crate::daemon::now_ms());
     // t-14149: the node does not bring back by itself what a person stopped, neither now nor at its next start; Resume stays offered.
     ledger.ask_stop(&[agent_id], crate::daemon::now_ms());
+    // Before its end is said: the window offers Resume from then on.
+    left_files_go(ctx, &AgentId::new(agent_id));
     if let (Some(ev), Some(e)) = (&ctx.events, ledger.get(agent_id)) {
         let resumable = ctx.sup().offers_resume(&e);
         ev.agent_interrupted(&e, resumable);
     }
     Ok(())
+}
+
+/// t-18809: the files the start spared for an agent in a silent keeper, when it is over before any start took it up.
+fn left_files_go(ctx: &ControlContext, id: &AgentId) {
+    let Some(rest) = ctx.sup().left_is_over(id) else {
+        return;
+    };
+    rest();
+    if let Some(events) = &ctx.events {
+        events.agent_files_go(id.as_str());
+    }
 }
 
 /// t-12549: before a start or resume of `kind`, with no lock held: a `[host]` kind whose program has no answer that holds is asked,
@@ -2461,6 +2475,10 @@ fn resume_agent_who(
         if let Some((_, text)) = prompt {
             sup.restore_prompt(&id, text);
         }
+        // t-18809: every new process under an earlier agent's name begins here (by a person, by itself, for mail, after a pause), and has
+        // none of what the one before reported or was always allowed: dropped before it can report. A crash's restart drops it at its
+        // `AgentStarted`, a start gets a name of its own.
+        ledger.drop_kept_session(agent_id);
         let mut step = match sup.prepare_resume(&id, checked) {
             Ok(step) => step,
             Err(e) => {

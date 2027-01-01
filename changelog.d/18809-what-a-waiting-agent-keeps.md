@@ -1,0 +1,1 @@
+- An agent that kept running while Agora could not reach it at a start keeps its settings, its always-allow answers and its pictures until Agora takes it up at the next start.

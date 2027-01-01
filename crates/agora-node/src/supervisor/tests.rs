@@ -3717,6 +3717,28 @@ mod split_start_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// t-18809: a minute into the run the files of agents that are not here go, but not that of one the start left in a silent keeper.
+    #[test]
+    fn the_modes_of_an_agent_left_in_its_keeper_are_not_swept() {
+        if !agora_platform::PTY_SUPPORTED {
+            return;
+        }
+        let (root, data, mut sup, _) = quiet_held("modes-left", 1);
+        let folder = data.join("terminal-modes");
+        std::fs::create_dir_all(&folder).unwrap();
+        for agent in ["agent-98", "agent-99"] {
+            std::fs::write(folder.join(agent), b"x").unwrap();
+        }
+        sup.spare_left(["agent-98".to_string()].into());
+        let t0 = Instant::now();
+        sup.keep_terminal_modes(t0);
+        assert!(folder.join("agent-99").exists(), "control: not at once");
+        sup.keep_terminal_modes(t0 + Duration::from_secs(60));
+        assert!(folder.join("agent-98").exists());
+        assert!(!folder.join("agent-99").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// ADR-0201: a save that fails is tried again after a second, not on every tick, and then succeeds with the newest modes.
     #[test]
     fn a_save_that_failed_is_tried_again_after_a_second() {

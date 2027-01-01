@@ -1007,6 +1007,7 @@ impl Supervisor {
                 .keys()
                 .filter(|id| held(id))
                 .map(|id| id.as_str().to_string())
+                .chain(self.left_running.iter().cloned())
                 .collect();
             crate::terminal_modes::sweep(data, &live);
         }

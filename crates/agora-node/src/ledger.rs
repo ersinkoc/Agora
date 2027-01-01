@@ -712,6 +712,9 @@ fn keep(st: &mut State, body: &Body, dir: Option<&Path>) -> Option<String> {
         }
         // An agent that ended or was interrupted has none to keep. The file goes too when only the file has it (a ledger opened by a
         // later node has not read it).
+        // t-18809: one that runs on in its keeper keeps it for the start that takes it up; its resume, should it end before, drops it
+        // ([`Ledger::drop_kept_session`]).
+        Body::AgentInterrupted(i) if i.kept == v1::KeptThroughRestart::Yes as i32 => None,
         Body::AgentExited(v1::AgentExited { agent_id, .. })
         | Body::AgentInterrupted(v1::AgentInterrupted { agent_id, .. }) => {
             drop_kept(st, agent_id, dir)
@@ -1431,6 +1434,13 @@ impl Entry {
         self.holder_pid > 1
             && self.holder_started != 0
             && agora_platform::process_start_time(self.holder_pid) == Some(self.holder_started)
+    }
+
+    /// t-18809: this node's start could not take it up, as its keeper said nothing, and it runs on there: the next start takes it up, and
+    /// needs what its run keeps in the data folder. Not one whose stop was asked for, and not one without a keeper, which no start can
+    /// take up.
+    fn waits_for_next_start(&self) -> bool {
+        self.still_running() && !self.stop_asked && self.keeper_runs()
     }
 
     /// The process it ran as, when one was recorded.
@@ -3108,6 +3118,24 @@ impl Ledger {
             st.kept.insert(agent.to_string(), kept.clone());
         }
         kept
+    }
+
+    /// t-18809: a new run of `agent` is about to start, which knows nothing of what an earlier one reported or was always allowed: an
+    /// interruption that left the agent running kept that. In memory only, as [`Self::forget`]: no reader finds it from here on, and
+    /// the next write removes the file.
+    pub fn drop_kept_session(&self, agent: &str) {
+        let dir = self.dir();
+        let mut st = self.st();
+        if let Some(agent) = drop_kept(&mut st, agent, dir.as_deref()) {
+            st.mark_kept_pending(agent);
+        }
+    }
+
+    /// t-18809: the agents the start that just took up what it could left running in a keeper that did not answer.
+    pub fn left_running(&self) -> std::collections::BTreeSet<String> {
+        let mut left = self.entries();
+        left.retain(Entry::waits_for_next_start);
+        left.into_iter().map(|e| e.agent_id).collect()
     }
 
     /// Removes kept session files from earlier processes at startup, keeping those of agents just taken up from the holder.
@@ -5952,6 +5980,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// t-18809: what such an agent's session last said stays for the start that takes it up, until a resume: the new run never has the
+    /// modes and the always answers of the one before.
+    #[test]
+    fn a_kept_session_outlives_an_interruption_that_left_the_agent_running_but_no_resume() {
+        let dir = temp("kept-left");
+        let mode = |mode: &str| {
+            Body::AgentSessionOptions(v1::AgentSessionOptions {
+                agent_id: "agent-1".into(),
+                current_mode: mode.into(),
+                ..Default::default()
+            })
+        };
+        let interrupted = Body::AgentInterrupted(v1::AgentInterrupted {
+            agent_id: "agent-1".into(),
+            kept: v1::KeptThroughRestart::Yes as i32,
+            ..Default::default()
+        });
+        let file = dir.join(LEDGER_DIR).join("kept-agent-1.pb");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&started("agent-1", "/wt/a", ""), 2);
+        l.observe(&mode("bypassPermissions"), 3);
+        l.observe(
+            &Body::AgentAlwaysAllowed(v1::AgentAlwaysAllowed {
+                agent_id: "agent-1".into(),
+                approval_id: "p1".into(),
+                ..Default::default()
+            }),
+            3,
+        );
+        l.flush_all().unwrap();
+        drop(l);
+        // Two starts in a row that could not take it up.
+        for at in [4, 5] {
+            let l = Ledger::open(&dir, at).unwrap();
+            l.forget_kept_except(&["agent-1"]);
+            l.observe(&interrupted, at);
+            l.flush_all().unwrap();
+            assert!(file.exists());
+            let kept = l.kept_session("agent-1");
+            assert_eq!(kept.options.unwrap().current_mode, "bypassPermissions");
+            assert_eq!(kept.always.len(), 1);
+        }
+        // One that ended before the next start: that start says so, and a resume by itself finds nothing either.
+        let whole = std::fs::read(&file).unwrap();
+        let l = Ledger::open(&dir, 6).unwrap();
+        let mut over = interrupted.clone();
+        if let Body::AgentInterrupted(i) = &mut over {
+            i.kept = v1::KeptThroughRestart::Unspecified as i32;
+        }
+        l.observe(&over, 6);
+        l.flush_all().unwrap();
+        assert!(!file.exists());
+        assert_eq!(l.kept_session("agent-1"), KeptSession::default());
+        drop(l);
+        std::fs::write(&file, whole).unwrap();
+        let l = Ledger::open(&dir, 6).unwrap();
+        l.observe(&interrupted, 6);
+        assert_eq!(l.kept_session("agent-1").always.len(), 1);
+        l.drop_kept_session("agent-1");
+        assert_eq!(l.kept_session("agent-1"), KeptSession::default());
+        // What the new process says before its start is recorded is its own.
+        l.observe(&mode("plan"), 7);
+        l.observe(&started("agent-1", "/wt/a", ""), 8);
+        l.flush_all().unwrap();
+        drop(l);
+        let kept = Ledger::open(&dir, 9).unwrap().kept_session("agent-1");
+        assert_eq!(kept.options.unwrap().current_mode, "plan");
+        assert!(kept.always.is_empty(), "an old always answer came back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Independent review of #928: a report larger than the hub keeps is not kept (and the one before it goes, as it was replaced),
     /// and an unfinished write is swept at the next start.
     #[test]
@@ -7357,6 +7456,42 @@ mod carry_on_tests {
             change(&mut e);
             assert!(!e.left_in(holder, me.pid), "{e:?}");
         }
+    }
+
+    /// t-18809: the start's sweeps spare an agent only while it runs on in a living keeper and nobody asked for its stop.
+    #[test]
+    fn only_an_agent_that_runs_on_in_its_keeper_waits_for_the_next_start() {
+        let me = agora_platform::process_identity(std::process::id()).unwrap();
+        let left = Entry {
+            agent_id: "agent-1".into(),
+            interrupted_at_ms: 1,
+            // Any living process stands for the keeper here.
+            holder_pid: me.pid,
+            holder_started: me.started,
+            pid: me.pid,
+            process_group: me.group,
+            process_started: me.started,
+            process_boot: me.boot.clone(),
+            process_name: me.name.clone(),
+            ..Entry::default()
+        };
+        assert!(left.waits_for_next_start());
+        for change in [
+            |e: &mut Entry| e.process_started += 1,
+            |e: &mut Entry| e.holder_started += 1,
+            |e: &mut Entry| (e.holder_pid, e.holder_started) = (0, 0),
+            |e: &mut Entry| e.interrupted_at_ms = 0,
+            |e: &mut Entry| e.stop_asked = true,
+            |e: &mut Entry| e.ended = true,
+        ] {
+            let mut e = left.clone();
+            change(&mut e);
+            assert!(!e.waits_for_next_start(), "{e:?}");
+        }
+        let l = Ledger::in_memory();
+        l.st().entries.insert("agent-1".into(), left);
+        l.st().entries.insert("agent-2".into(), Entry::default());
+        assert_eq!(Vec::from_iter(l.left_running()), ["agent-1"]);
     }
 
     /// t-13632: what the supervision loop saw of the run before is not written over a newer run's record; the run's own is, and so is one
