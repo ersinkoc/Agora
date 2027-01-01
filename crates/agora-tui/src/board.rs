@@ -2130,7 +2130,9 @@ pub fn refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
         )),
         "approval.grant_required" => Some((key!("tui-give-refused-grant"), Vec::new())),
         "mesh.recipient_unknown" => Some((key!("tui-give-refused-other-project"), Vec::new())),
-        "node.offline" => Some((key!("tui-give-refused-offline"), Vec::new())),
+        "node.offline" if crate::not_relayed(e) => Some((key!("tui-not-relayed"), Vec::new())),
+        "node.offline" => Some((key!("tui-give-offline-uncertain"), Vec::new())),
+        code if crate::outcome_uncertain(code) => Some((key!("tui-give-uncertain"), Vec::new())),
         "auth.forbidden" => Some((key!("tui-give-refused-forbidden"), Vec::new())),
         _ => None,
     };
@@ -2142,6 +2144,12 @@ pub fn refusal_text(e: &ErrorInfo, t: Text<'_>) -> String {
 
 /// The words for an error the board's other requests met: a code this build knows in its own sentence, else the code.
 pub fn code_text(e: &ErrorInfo, t: Text<'_>) -> String {
+    if crate::not_relayed(e) {
+        return t(key!("tui-not-relayed"), &[]);
+    }
+    if crate::outcome_uncertain(&e.code) {
+        return t(key!("tui-board-uncertain"), &[]);
+    }
     board_error(e, t, key!("tui-report-failed"))
 }
 
@@ -4313,7 +4321,21 @@ mod tests {
                 false,
                 "tui-give-refused-other-project",
             ),
-            (err("node.offline", &[]), false, "tui-give-refused-offline"),
+            (
+                err("node.offline", &[]),
+                false,
+                "tui-give-offline-uncertain",
+            ),
+            (
+                err("node.offline", &[("relayed", "true")]),
+                false,
+                "tui-give-offline-uncertain",
+            ),
+            (
+                err("node.offline", &[("relayed", "false")]),
+                false,
+                "tui-not-relayed",
+            ),
             (
                 err("auth.forbidden", &[]),
                 false,
@@ -4328,6 +4350,10 @@ mod tests {
             assert_eq!(lacks_give(&e), lacks, "{e:?}");
             assert_eq!(refusal_text(&e, &text), said, "{e:?}");
         }
+        assert_eq!(
+            code_text(&err("client.unreachable", &[]), &text),
+            "tui-board-uncertain"
+        );
         // A code this build does not know is never looked up (it could name any message of the catalog): the general sentence
         // with the code. A known code's sentence gets only the parameters it takes.
         assert_eq!(

@@ -761,6 +761,8 @@ pub fn config_answer(answer: Result<(), &agora_protocol::v1::ErrorInfo>, t: Text
     match answer {
         Ok(()) => t(key!("tui-option-switched"), &[]),
         Err(e) if e.code == "agent.approval_needed" => t(key!("tui-config-approval-needed"), &[]),
+        Err(e) if crate::not_relayed(e) => t(key!("tui-not-relayed"), &[]),
+        Err(e) if crate::outcome_uncertain(&e.code) => t(key!("tui-config-uncertain"), &[]),
         Err(e) => t(
             key!("tui-send-failed"),
             &[("code", Arg::Str(plain(&e.code)))],
@@ -773,6 +775,7 @@ pub fn stop_answer(answer: Result<(), &str>, drop_queue: bool, t: Text<'_>) -> S
     match answer {
         Ok(()) if drop_queue => t(key!("tui-turn-stopped-dropped"), &[]),
         Ok(()) => t(key!("tui-turn-stopped"), &[]),
+        Err(code) if crate::outcome_uncertain(code) => t(key!("tui-turn-uncertain"), &[]),
         Err(code) => t(
             key!("tui-turn-stop-failed"),
             &[("code", Arg::Str(plain(code)))],

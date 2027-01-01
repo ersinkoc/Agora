@@ -270,8 +270,6 @@ tui-folder-identity = This folder's project changed since an agent last ran here
 tui-forgot = Removed from the list.
 tui-forget-running = It is still running: stop it first ({ $key-stop }).
 tui-forget-failed = Could not remove it: { $reason }
-tui-forget-disconnected = The connection was lost. Wait for it to reconnect.
-tui-forget-timeout = No answer arrived in time. Try again.
 tui-forget-action = removing the agent
 tui-interrupted = stopped with its machine
 tui-tree-resume = stopped { $key-resume }/{ $key-again }
@@ -1458,3 +1456,19 @@ tui-notice-prompt-images = { $count ->
     [one] (The image it carried was not kept.)
    *[other] (The { $count } images it carried were not kept.)
 }
+
+tui-start-uncertain = The agent may have started. Check the agent list before starting another.
+tui-resume-uncertain = The agent may have resumed. Check the agent list.
+tui-request-uncertain = Your request may have arrived. Check your other device before asking again.
+tui-revoke-uncertain = Permission may have been revoked. Press r to refresh this list.
+tui-not-relayed = The machine is offline. Nothing was sent.
+tui-give-offline-uncertain = The machine is offline or its reply was lost. Check the task and the agent.
+tui-batch-uncertain = Save unconfirmed. Refresh the board.
+tui-give-uncertain = Assignment unconfirmed. Check the task and the agent.
+tui-board-uncertain = No confirmation. Refresh the board to check.
+tui-config-uncertain = Change unconfirmed. Check the agent settings.
+tui-prompt-uncertain = Delivery unconfirmed. Check the conversation before sending again.
+tui-turn-uncertain = The turn may have stopped. Check the conversation.
+tui-stop-uncertain = The agent may have stopped. Check the agent list.
+tui-forget-uncertain = The agent may have been removed. Check the agent list.
+tui-answer-uncertain = Your answer may have arrived. Check the request before answering again.

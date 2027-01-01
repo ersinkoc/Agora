@@ -62,14 +62,47 @@ use stood::*;
 /// Fewest milliseconds between two refreshes (each one is a fresh snapshot).
 const REFRESH_MS: u64 = 500;
 
-/// The hub decides whether an agent can be forgotten; keep its localized reason even when the snapshot was stale.
+fn launch_error(say: &Say, code: String) -> String {
+    if agora_tui::outcome_uncertain(&code) {
+        return say.text(key!("tui-start-uncertain"), &[]);
+    }
+    say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))])
+}
+
+fn revoke_error(say: &Say, e: &ErrorInfo) -> String {
+    if agora_tui::not_relayed(e) {
+        return say.text(key!("tui-not-relayed"), &[]);
+    }
+    if agora_tui::outcome_uncertain(&e.code) {
+        return say.text(key!("tui-revoke-uncertain"), &[]);
+    }
+    agora_tui::board::code_text(e, &|id, args| say.text(id, args))
+}
+
+fn stop_error(say: &Say, code: String) -> String {
+    if agora_tui::outcome_uncertain(&code) {
+        return say.text(key!("tui-stop-uncertain"), &[]);
+    }
+    say.text(key!("tui-stop-failed"), &[("code", Arg::Str(code))])
+}
+
+fn answer_error(say: &Say, code: String) -> String {
+    if agora_tui::outcome_uncertain(&code) {
+        return say.text(key!("tui-answer-uncertain"), &[]);
+    }
+    say.text(key!("tui-answer-failed"), &[("code", Arg::Str(code))])
+}
+
+/// Keep the hub's reason when it explicitly refuses to forget an agent.
 fn forget_notice(say: &Say, result: Result<(), ErrorInfo>) -> String {
     let Err(error) = result else {
         return say.text(key!("tui-forgot"), &[]);
     };
     let reason = match error.code.as_str() {
-        "client.unreachable" => say.text(key!("tui-forget-disconnected"), &[]),
-        "node.timeout" if error.params.is_empty() => say.text(key!("tui-forget-timeout"), &[]),
+        code if !agora_tui::not_relayed(&error) && agora_tui::outcome_uncertain(code) => {
+            return say.text(key!("tui-forget-uncertain"), &[])
+        }
+        "node.offline" => return say.text(key!("tui-not-relayed"), &[]),
         _ => {
             let args: Vec<_> = error
                 .params
@@ -240,6 +273,12 @@ fn start_refusal(say: &Say, error: &ErrorInfo, command: &str) -> String {
 /// Why a resume did not happen, in the selected language (the node's code and parameters, rendered from `errors.ftl`; the person's role
 /// in words when the hub refused it for that, #1044).
 fn resume_notice(say: &Say, error: &ErrorInfo) -> String {
+    if agora_tui::not_relayed(error) {
+        return say.text(key!("tui-not-relayed"), &[]);
+    }
+    if agora_tui::outcome_uncertain(&error.code) {
+        return say.text(key!("tui-resume-uncertain"), &[]);
+    }
     if refused_for_role(error, "AgentResume") {
         return say.text(key!("tui-resume-role"), &[]);
     }
@@ -1102,9 +1141,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                                 |s| s.stop_agent_with(node, local, helpers > 0 && with_helpers),
                             ) {
                                 Tried::Done(Ok(())) => say.text(key!("tui-stopped"), &[]),
-                                Tried::Done(Err(code)) => {
-                                    say.text(key!("tui-stop-failed"), &[("code", Arg::Str(code))])
-                                }
+                                Tried::Done(Err(code)) => stop_error(say, code),
                                 Tried::Declined => String::new(),
                                 Tried::Line(l) => l,
                             };

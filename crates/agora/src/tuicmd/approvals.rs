@@ -15,6 +15,9 @@ pub(super) fn ask_approval(say: &Say, session: &mut Session) -> String {
             key!("tui-device-asked"),
             &[("fingerprint", Arg::Str(device.fingerprint()))],
         ),
+        Err(code) if agora_tui::outcome_uncertain(&code) => {
+            say.text(key!("tui-request-uncertain"), &[])
+        }
         Err(code) => say.text(key!("tui-answer-failed"), &[("code", Arg::Str(code))]),
     }
 }
@@ -81,7 +84,7 @@ pub(super) fn approve_device(
     }
     match session.endorse_device(&device, &waiting) {
         Ok(()) => say.text(key!("tui-device-approved"), &[("name", Arg::Str(name))]),
-        Err(code) => fail(code),
+        Err(code) => answer_error(say, code),
     }
 }
 
@@ -162,6 +165,12 @@ pub(super) fn answer_pair(say: &Say, session: &mut Session, ask: &mut Over<'_>) 
                     }
                     // The link is gone: the card says so and offers no answer; leaving still works.
                     Err(e) if e.code == "client.unreachable" => link_up = false,
+                    Err(e) if agora_tui::not_relayed(&e) => {
+                        return say.text(key!("tui-not-relayed"), &[])
+                    }
+                    Err(e) if agora_tui::outcome_uncertain(&e.code) => {
+                        return say.text(key!("tui-answer-uncertain"), &[])
+                    }
                     Err(e) => return fail(e.code),
                 }
             }
@@ -193,6 +202,12 @@ pub(super) fn answer_pair(say: &Say, session: &mut Session, ask: &mut Over<'_>) 
                         return say.text(key!("tui-pair-gone"), &[])
                     }
                     Err(e) if e.code == "client.unreachable" => link_up = false,
+                    Err(e) if agora_tui::not_relayed(&e) => {
+                        return say.text(key!("tui-not-relayed"), &[])
+                    }
+                    Err(e) if agora_tui::outcome_uncertain(&e.code) => {
+                        return say.text(key!("tui-answer-uncertain"), &[])
+                    }
                     Err(e) => return fail(e.code),
                 }
             }
@@ -253,7 +268,13 @@ pub(super) fn answer_request(
             .late_answer(&a.approval_id, &e)
             .map(|id| say.text(id, &[]))
             .or_else(|| not_taken(say, &e.code, true))
-            .unwrap_or_else(|| say.text(key!("tui-answer-failed"), &[("code", Arg::Str(e.code))])),
+            .unwrap_or_else(|| {
+                if agora_tui::not_relayed(&e) {
+                    say.text(key!("tui-not-relayed"), &[])
+                } else {
+                    answer_error(say, e.code)
+                }
+            }),
     }
 }
 
@@ -457,7 +478,7 @@ pub(super) fn ask_grant(
         Ok(()) => Ok(true),
         // No snapshot here: the general sentence.
         Err(code) if code == "approval.signature_invalid" => Err(not_trusted(say, &device, None)),
-        Err(code) => Err(fail(code)),
+        Err(code) => Err(answer_error(say, code)),
     }
 }
 

@@ -41,11 +41,20 @@ pub enum Outcome {
     Refused,
     /// ADR-0195: the task builds on one not accepted yet; tried again once the others of the batch are.
     Blocked,
+    NotSent,
+    Uncertain,
     Failed,
 }
 
 impl Outcome {
     /// What a refused decision means for the person: the stable code, never its text (the window's `outcomeOfError`).
+    pub fn of_error(e: &agora_protocol::v1::ErrorInfo) -> Self {
+        if crate::not_relayed(e) {
+            return Self::NotSent;
+        }
+        Self::of_code(&e.code)
+    }
+
     pub fn of_code(code: &str) -> Self {
         match code {
             "task.review_stale" => Self::Stale,
@@ -53,6 +62,7 @@ impl Outcome {
             "approval.grant_required" => Self::Grant,
             "auth.forbidden" => Self::Refused,
             "task.blocked" => Self::Blocked,
+            _ if crate::outcome_uncertain(code) => Self::Uncertain,
             _ => Self::Failed,
         }
     }
@@ -70,6 +80,8 @@ impl Outcome {
             Self::Grant => key!("tui-batch-why-grant"),
             Self::Refused => key!("tui-batch-why-refused"),
             Self::Blocked => key!("tui-batch-why-blocked"),
+            Self::NotSent => key!("tui-not-relayed"),
+            Self::Uncertain => key!("tui-batch-uncertain"),
             Self::Failed => key!("tui-batch-why-failed"),
         }
     }
@@ -517,7 +529,11 @@ mod tests {
         // ADR-0195: tried again once the rest of the batch is accepted; the run goes on past it.
         assert_eq!(Outcome::of_code("task.blocked"), Outcome::Blocked);
         assert!(Outcome::Blocked.goes_on());
-        assert_eq!(Outcome::of_code("hub.timeout"), Outcome::Failed);
+        assert_eq!(
+            Outcome::of_code("node.timeout").why(),
+            "tui-batch-uncertain"
+        );
+        assert_eq!(Outcome::of_code("internal"), Outcome::Failed);
         assert!(!Outcome::Grant.goes_on());
         assert!(
             Outcome::Stale.goes_on() && Outcome::Failed.goes_on() && Outcome::Accepted.goes_on()

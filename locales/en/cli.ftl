@@ -2228,3 +2228,5 @@ cli-stop-progress = Before stopping, record progress on your claimed task with t
 
 # ADR-0200 layer 1: the message a permission hook gives the agent when the person denied the tool from the window (fixed text).
 cli-ask-denied = The person denied this tool use. Do not try it again another way; ask the person what to do instead.
+
+cli-task-uncertain = The task may have changed. Check the board before trying again.

@@ -660,7 +660,7 @@ pub(super) fn start_folder(
         Err(code) if code == "agent.account_unavailable" => {
             say.text(key!("tui-start-account-refused"), &[])
         }
-        Err(code) => say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))]),
+        Err(code) => launch_error(say, code),
     }
 }
 

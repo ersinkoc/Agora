@@ -855,6 +855,9 @@ pub(super) fn chat_send(
                     }
                     say.text(key!("tui-option-switched"), &[])
                 }
+                Tried::Done(Err(code)) if agora_tui::outcome_uncertain(&code) => {
+                    say.text(key!("tui-config-uncertain"), &[])
+                }
                 Tried::Done(Err(code)) => {
                     say.text(key!("tui-send-failed"), &[("code", Arg::Str(code))])
                 }
@@ -876,6 +879,9 @@ pub(super) fn chat_send(
             match tried {
                 Tried::Done(Ok(())) | Tried::Declined => String::new(),
                 Tried::Done(Err(code)) => not_taken(say, &code, false).unwrap_or_else(|| {
+                    if agora_tui::outcome_uncertain(&code) {
+                        return say.text(key!("tui-prompt-uncertain"), &[]);
+                    }
                     say.text(key!("tui-send-failed"), &[("code", Arg::Str(code))])
                 }),
                 Tried::Line(l) => l,

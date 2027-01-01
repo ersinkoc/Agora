@@ -1443,11 +1443,31 @@ mod forget_tests {
         );
         assert_eq!(
             forget_notice(&tr, Err(error("client.unreachable"))),
-            "Kaldırılamadı: Bağlantı kesildi. Yeniden bağlanmasını bekleyin."
+            tr.text(key!("tui-forget-uncertain"), &[])
         );
         assert_eq!(
             forget_notice(&tr, Err(error("node.timeout"))),
-            "Kaldırılamadı: Zamanında yanıt alınamadı. Tekrar deneyin."
+            tr.text(key!("tui-forget-uncertain"), &[])
+        );
+        assert_eq!(
+            launch_error(&tr, "node.timeout".into()),
+            tr.text(key!("tui-start-uncertain"), &[])
+        );
+        assert_eq!(
+            resume_notice(&tr, &error("node.timeout")),
+            tr.text(key!("tui-resume-uncertain"), &[])
+        );
+        assert_eq!(
+            revoke_error(&tr, &error("client.unreachable")),
+            tr.text(key!("tui-revoke-uncertain"), &[])
+        );
+        assert_eq!(
+            stop_error(&tr, "node.timeout".into()),
+            tr.text(key!("tui-stop-uncertain"), &[])
+        );
+        assert_eq!(
+            answer_error(&tr, "hub.unreachable".into()),
+            tr.text(key!("tui-answer-uncertain"), &[])
         );
         let untrusted = Error::new(ErrorCode::AgentRunning)
             .with("agent_id", "laptop/\u{1b}[2Jagent\n\u{202e}-1")

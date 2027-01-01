@@ -512,10 +512,15 @@ fn the_machines_answers_are_said_in_words() {
         config_answer(Err(&no), &t),
         "tui-send-failed[code=agent.config_unknown]"
     );
+    let lost = ErrorInfo {
+        code: "adapter.crashed".into(),
+        ..Default::default()
+    };
+    assert_eq!(config_answer(Err(&lost), &t), "tui-config-uncertain");
     assert_eq!(stop_answer(Ok(()), true, &t), "tui-turn-stopped-dropped");
     assert_eq!(
         stop_answer(Err("node.offline"), false, &t),
-        "tui-turn-stop-failed[code=node.offline]"
+        "tui-turn-uncertain"
     );
     assert_eq!(
         config_note(&ConfigAsk::NoEffort, &t),

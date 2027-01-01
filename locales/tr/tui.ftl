@@ -258,8 +258,6 @@ tui-folder-identity = Bu klasörün projesi son ajandan beri değişti. Yine de 
 tui-forgot = Listeden kaldırıldı.
 tui-forget-running = Hâlâ çalışıyor: önce durdurun ({ $key-stop }).
 tui-forget-failed = Kaldırılamadı: { $reason }
-tui-forget-disconnected = Bağlantı kesildi. Yeniden bağlanmasını bekleyin.
-tui-forget-timeout = Zamanında yanıt alınamadı. Tekrar deneyin.
 tui-forget-action = ajanı kaldırma
 tui-interrupted = makinesiyle birlikte durdu
 tui-tree-resume = durdu { $key-resume }/{ $key-again }
@@ -1354,3 +1352,19 @@ tui-notice-prompt-images = { $count ->
     [one] (İçerdiği görsel saklanmadı.)
    *[other] (İçerdiği { $count } görsel saklanmadı.)
 }
+
+tui-start-uncertain = Ajan başlamış olabilir. Yenisini başlatmadan önce ajan listesine bakın.
+tui-resume-uncertain = Ajan devam etmiş olabilir. Ajan listesine bakın.
+tui-request-uncertain = İsteğiniz ulaşmış olabilir. Yeniden istemeden önce diğer cihazınıza bakın.
+tui-revoke-uncertain = İzin geri alınmış olabilir. Listeyi yenilemek için r tuşuna basın.
+tui-not-relayed = Makine çevrimdışı. İstek gönderilmedi.
+tui-give-offline-uncertain = Makine çevrimdışı veya yanıtı kayıp. Görevi ve ajanı kontrol edin.
+tui-batch-uncertain = Kayıt doğrulanamadı. Görev listesini yenileyin.
+tui-give-uncertain = Görevin verildiği doğrulanamadı. Görevi ve ajanı kontrol edin.
+tui-board-uncertain = Sonuç doğrulanamadı. Görev listesini yenileyip kontrol edin.
+tui-config-uncertain = Değişiklik doğrulanamadı. Ajan ayarlarını kontrol edin.
+tui-prompt-uncertain = Mesaj ulaşmış olabilir. Tekrar göndermeden önce konuşmayı kontrol edin.
+tui-turn-uncertain = Tur durmuş olabilir. Konuşmayı kontrol edin.
+tui-stop-uncertain = Ajan durmuş olabilir. Ajan listesini kontrol edin.
+tui-forget-uncertain = Ajan kaldırılmış olabilir. Ajan listesini kontrol edin.
+tui-answer-uncertain = Yanıtınız ulaşmış olabilir. Tekrar yanıtlamadan önce isteği kontrol edin.

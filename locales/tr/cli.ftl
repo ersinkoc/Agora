@@ -2147,3 +2147,5 @@ doctor-session-mismatch = { $detail } · Bir bildirim farklı bir konuşma belir
 cli-stop-progress = Durmadan önce üstlendiğiniz görevin ilerlemesini task_checkpoint ile kaydedin veya görevi task_release ile bırakın.
 
 cli-ask-denied = Kişi bu araç kullanımını reddetti. Başka bir yolla yeniden denemeyin; bunun yerine ne yapılacağını kişiye sorun.
+
+cli-task-uncertain = Görev değişmiş olabilir. Tekrar denemeden önce görev listesini kontrol edin.

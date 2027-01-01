@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **CLI exit status after a lost reply** (t-18864, **decision**). A mutation may have succeeded even when the command exits 1.
+  Decide whether to document a state check before retrying or reserve a distinct exit status for scripts.
+  Some terminal commands (stop, prompt, config, start) keep only the code. Preserve the hub’s relayed flag to distinguish unsent requests.
+
 - **Check an ACP agent that ends during take-up** (t-18602). A pipe agent can report running at attach and end before
   `Ledger::reclaim` in `take_up_of`. Test with a fake holder whether a confirmed exit there should leave it interrupted for
   automatic resume, as for terminals, without treating an unanswered request as an exit or starting it twice.

@@ -171,9 +171,7 @@ pub(super) fn command(
                     |s| s.stop_agent_with(&node, &local, helpers > 0 && with_helpers),
                 ) {
                     Tried::Done(Ok(())) => say.text(key!("tui-stopped"), &[]),
-                    Tried::Done(Err(code)) => {
-                        say.text(key!("tui-stop-failed"), &[("code", Arg::Str(code))])
-                    }
+                    Tried::Done(Err(code)) => stop_error(say, code),
                     Tried::Declined => String::new(),
                     Tried::Line(l) => l,
                 }
@@ -1198,7 +1196,7 @@ pub(super) fn helpers_view(
                         Duration::from_secs(10),
                     ) {
                         Ok(_) => say.text(key!("tui-helpers-revoked"), &[]),
-                        Err(e) => board::code_text(&e, &text),
+                        Err(e) => revoke_error(say, &e),
                     };
                     break;
                 }
@@ -1627,7 +1625,7 @@ pub(super) fn accept_several(
                     let hub = rb::accept(&b.project_id, choice);
                     match decide_report(say, session, ask, b, device.as_ref(), local, hub) {
                         Decided::Done(Ok(())) => Outcome::Accepted,
-                        Decided::Done(Err(e)) => Outcome::of_code(&e.code),
+                        Decided::Done(Err(e)) => Outcome::of_error(&e),
                         Decided::Declined | Decided::Line(_) => Outcome::Grant,
                     }
                 }

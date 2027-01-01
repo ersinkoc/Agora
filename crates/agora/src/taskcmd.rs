@@ -470,6 +470,12 @@ pub(crate) fn checkpoint(say: &Say, o: &Opts) -> ExitCode {
 
 /// What a refusal of the hub or the board means for this command, when it says more than the code's own sentence.
 fn transfer_refusal(e: &v1::ErrorInfo, board: &str, task_id: &str, to: &str) -> Option<Refusal> {
+    if agora_tui::not_relayed(e) {
+        return Some((key!("tui-not-relayed"), Vec::new()));
+    }
+    if agora_tui::outcome_uncertain(&e.code) {
+        return Some((key!("cli-task-uncertain"), Vec::new()));
+    }
     let param = |name: &str| match e.params.get(name).and_then(|p| p.value.as_ref()) {
         Some(Value::Str(s)) => Some(s.as_str()),
         _ => None,
@@ -620,6 +626,12 @@ pub(crate) fn transfer(say: &Say, o: &Opts) -> ExitCode {
 
 /// What a refusal of a Take back means for this command, when it says more than the code's own sentence.
 fn take_back_refusal(e: &v1::ErrorInfo, board: &str, task_id: &str) -> Option<Refusal> {
+    if agora_tui::not_relayed(e) {
+        return Some((key!("tui-not-relayed"), Vec::new()));
+    }
+    if agora_tui::outcome_uncertain(&e.code) {
+        return Some((key!("cli-task-uncertain"), Vec::new()));
+    }
     let field = match e.params.get("field").and_then(|p| p.value.as_ref()) {
         Some(Value::Str(s)) => Some(s.as_str()),
         _ => None,
@@ -924,6 +936,22 @@ mod tests {
         ] {
             assert_eq!(parse_id(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn lost_task_replies_ask_for_a_board_check() {
+        let e = v1::ErrorInfo {
+            code: "node.timeout".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            transfer_refusal(&e, "", "t-1", "m/a").unwrap().0,
+            "cli-task-uncertain"
+        );
+        assert_eq!(
+            take_back_refusal(&e, "", "t-1").unwrap().0,
+            "cli-task-uncertain"
+        );
     }
 
     #[test]
