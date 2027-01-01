@@ -182,6 +182,8 @@ pub struct ControlContext {
     git_wake: Option<Arc<crate::nudge::Nudge>>,
     /// t-14105: the folders whose changes a client asked for; the Git watcher goes on reading them every round.
     git_asked: Arc<crate::git_rest::Asked>,
+    /// From receipt of a status or diff request, including folder checks.
+    git_time: Duration,
     /// An explicit status request can notice that Git works again before the watcher's next retry.
     pub(crate) git_paused: Arc<AtomicBool>,
     /// ADR-0060: the session ledger, which holds the agents `agent.resume` can bring back. `None`: nothing can be resumed.
@@ -313,6 +315,7 @@ impl ControlContext {
             spawn: None,
             git_wake: None,
             git_asked: Default::default(),
+            git_time: git::WINDOW_GIT_TIME,
             git_paused: Arc::default(),
             ledger: None,
             parked_helpers: None,

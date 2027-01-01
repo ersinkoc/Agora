@@ -197,6 +197,15 @@ mod idempotency_tests {
     /// t-14105: reading a folder's changes, and the `git.status` a view that stays open sends, keep the Git watch at its short interval.
     #[test]
     fn a_question_for_a_folders_changes_is_noted_for_the_git_watch() {
+        ask_for_changes("asked", git::WINDOW_GIT_TIME);
+    }
+
+    #[test]
+    fn t18734_an_expired_diff_replies_with_both_parts_cut() {
+        ask_for_changes("expired", Duration::from_nanos(1));
+    }
+
+    fn ask_for_changes(name: &str, budget: Duration) {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
             return;
         }
@@ -204,7 +213,7 @@ mod idempotency_tests {
             crate::log_line!("skipped: no `sh` on PATH (on Windows, add Git's usr\\bin to PATH)");
             return;
         }
-        let dir = std::env::temp_dir().join(format!("agora-ctl-asked-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("agora-ctl-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let repo = dir.join("proj");
         std::fs::create_dir_all(&repo).unwrap();
@@ -222,7 +231,7 @@ mod idempotency_tests {
             )
             .unwrap(),
         );
-        let ctx = Arc::new(ControlContext::new(
+        let mut ctx = ControlContext::new(
             Arc::new(Mutex::new(sup)),
             vec![ProjectEntry {
                 id: "p".into(),
@@ -235,7 +244,9 @@ mod idempotency_tests {
             None,
             None,
             Arc::new(crate::chat::ChatBoard::new()),
-        ));
+        );
+        ctx.git_time = budget;
+        let ctx = Arc::new(ctx);
         let sock = dir.join("c.sock");
         let server = ControlServer::start(&sock, Arc::clone(&ctx)).unwrap();
         let mut c = Client::connect(&sock).unwrap();
@@ -256,7 +267,31 @@ mod idempotency_tests {
         ] {
             ctx.git_asked.forget();
             asked.push(ctx.git_asked.lately(&folder, Instant::now()));
-            assert!(c.call(cmd).unwrap().is_ok());
+            if budget == git::WINDOW_GIT_TIME {
+                assert!(c.call(cmd).unwrap().is_ok());
+            } else {
+                let diff_request = matches!(cmd, Cmd::GitDiff(_));
+                let request = v1::CommandRequest {
+                    request_id: format!("read-{}", asked.len()),
+                    command: Some(cmd),
+                    ..Default::default()
+                };
+                let answer = c.request(&request, Duration::from_secs(5)).unwrap().result;
+                if diff_request {
+                    let Some(Res::Ok(v1::CommandOk {
+                        result: Some(v1::command_ok::Result::GitDiff(diff)),
+                    })) = answer
+                    else {
+                        panic!("expected cut diff, got {answer:?}");
+                    };
+                    assert!(diff.diff_truncated && diff.paths_truncated);
+                } else {
+                    assert!(
+                        matches!(answer, Some(Res::Err(ref e)) if e.code == "node.timeout"),
+                        "{answer:?}"
+                    );
+                }
+            }
             asked.push(ctx.git_asked.lately(&folder, Instant::now()));
         }
         for v in &started {

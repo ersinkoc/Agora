@@ -5853,6 +5853,13 @@ pub fn enroll(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     #[test]
+    fn git_reads_leave_time_for_the_routed_reply() {
+        assert!(crate::git::WINDOW_GIT_TIME < super::ROUTED_DEADLINE);
+        assert!(crate::git::WINDOW_LOG_TIME < std::time::Duration::from_secs(10));
+        assert!(crate::git::WINDOW_LOG_TIME < super::ROUTED_DEADLINE);
+    }
+
+    #[test]
     fn not_delivered_is_only_sent_on_an_agreed_link() {
         use agora_protocol::v1::DispatchFailureReason::{NotDelivered, Refused, Unspecified};
         let call = agora_protocol::v1::BoardCall {

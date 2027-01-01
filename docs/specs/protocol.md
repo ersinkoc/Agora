@@ -584,15 +584,21 @@ and never waiting on a FIFO, the rest count as text; a secret file's bytes give 
 A changed tracked file that the node
 cannot open (no permission, held by a program) is left out of the text and named as `MODIFIED` without counts, at most 100 of them; the
 other files are answered as usual (t-13509). `paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. The node gives the
-text and the names 25 s together, under the hub's 30 s wait (t-5149): git is stopped then, and what it had not written is answered as
+text and the names 24 s together from receipt on the node's control connection, under the uplink's 25 s wait and the hub's 30 s wait (t-5149): git is stopped then, and what it had not written is answered as
 cut, with the same two fields (a changed tracked file of some GiB keeps git hashing it that long). An older node sends
 neither: no names, and a cut judged from the text's length. If the optional list of names fails, the text can still be returned without the list.
 An exception is a failure to prepare the private Git index or a resource limit during that read. The node reports a failed
 read so the window can offer a retry. It keeps Git's index refresh and lock in its own data folder for each diff,
 including the counts in `git.status`. A symbolic link in place of the index is refused.
 See [the index lock checks](../reviews/2026-12-24-git-index-lock.md).
-`git.status` has the same 25 s (t-5165). Its counts hash every changed tracked file, so when the time runs out it answers
-`node.timeout` (`node_id`), never counts git had not finished.
+`git.status` has the same 24 s (t-5165). Its counts hash every changed tracked file, so when the time runs out it answers
+`node.timeout` (`node_id`), never counts git had not finished. A history read (`git.log`, including one starting at a given commit) has its own
+9 s (the terminal waits 10 s) and answers the same error on expiry. Folder checks count against these budgets, as do Git calls to check submodules, read filter settings
+and choose a base for a branch without a commit. If the final submodule check cannot finish in time, no unchecked
+text or paths are returned and the corresponding result is marked cut. The node lists new files before hashing
+tracked changes, once for both the text and the names. Both parts still report tracked files first. If hashing
+uses the remaining time, the verified new files can still be shown. The tracked text read leaves up to one second
+of its budget for the final submodule check in case the index changed.
 `files.list` hides `.git`, and refuses a folder with more than 209,715 entries (`node.resource_limit`, `resource = response`, as an answer above the 1 MiB frame is: none that big could fit) without reading the rest; `files.read` refuses
 files above 512 KiB (`files.too_large`) and paths that leave the workspace, symlinks included, and links that never resolve (a missing target, a link to itself, a ring of links) (`files.outside_root`), checked again on the opened file so a link swapped in after the check is still refused.
 

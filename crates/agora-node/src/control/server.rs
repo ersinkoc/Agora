@@ -214,6 +214,7 @@ pub(super) fn handle_request(
     authed: &mut bool,
     streams: &mut Streams,
 ) -> bool {
+    let received = Instant::now();
     let Ok(req) = v1::CommandRequest::decode(frame.payload.as_slice()) else {
         return true;
     };
@@ -547,7 +548,7 @@ pub(super) fn handle_request(
         return true;
     }
 
-    let resp = response(&req.request_id, execute(ctx, cmd));
+    let resp = response(&req.request_id, execute_received(ctx, cmd, received));
     // ADR-0196 (B): a take changes nothing and its answer is an offer's full address, which is kept in the offer table alone and for
     // its life alone, so it is never kept for an idempotency key.
     if !req.idempotency_key.is_empty() && !matches!(cmd, Cmd::OpenUrlTake(_)) {

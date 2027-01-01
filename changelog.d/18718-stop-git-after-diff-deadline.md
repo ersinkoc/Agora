@@ -1,0 +1,1 @@
+- Changes and history no longer hang on a slow Git. New files can still appear when a large change takes too long to compare. History now times out after nine seconds.

@@ -8,7 +8,15 @@ mod images;
 /// t-10692: a terminal agent this command started is in the node's spawn record on disk before it is answered: the answer waits,
 /// without the supervisor's lock, for what this thread noted there (nothing to wait for on any other command).
 pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
-    let answer = run(ctx, cmd);
+    execute_received(ctx, cmd, Instant::now())
+}
+
+pub(super) fn execute_received(
+    ctx: &ControlContext,
+    cmd: &Cmd,
+    received: Instant,
+) -> Result<v1::CommandOk, Error> {
+    let answer = run(ctx, cmd, received);
     crate::spawn_record::flush_noted();
     answer
 }
@@ -149,7 +157,7 @@ fn agent_kinds(ctx: &ControlContext) -> Vec<v1::AgentKind> {
         .collect()
 }
 
-fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
+fn run(ctx: &ControlContext, cmd: &Cmd, received: Instant) -> Result<v1::CommandOk, Error> {
     use v1::command_ok::Result as Ok_;
     // ADR-0104 O2: a node that is stopping runs nothing more; it is going offline.
     let Some(_running) = ctx.admit() else {
@@ -664,7 +672,13 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                     .strip_prefix("directory:")
                     .unwrap_or(&q.workspace_id);
                 let wt = agent_worktree(ctx, id)?;
-                return read_git_log(&wt, q.limit, Some(&q.path));
+                return read_git_log(
+                    ctx.node_id.as_str(),
+                    received + git::WINDOW_LOG_TIME,
+                    &wt,
+                    q.limit,
+                    Some(&q.path),
+                );
             }
             let path = q
                 .workspace_id
@@ -695,7 +709,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
                 }),
                 _ => return Err(invalid("workspace.operation")),
             };
-            execute(ctx, &cmd)
+            execute_received(ctx, &cmd, received)
         }
         Cmd::DirectoryInspect(d) => {
             let registered = ctx
@@ -1573,7 +1587,7 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             ctx.git_asked.note(&wt, std::time::Instant::now());
             // t-5165: bounded as `git.diff` is, so the answer comes before the hub gives up. Counts git had not finished are no
             // counts: the time running out is answered as the node not answering in time, never as zeros.
-            let st = git::status_until(&wt, std::time::Instant::now() + git::WINDOW_GIT_TIME)
+            let st = git::status_until(&wt, received + ctx.git_time)
                 .map_err(|e| e.to_protocol())?
                 .ok_or_else(|| {
                     Error::new(ErrorCode::NodeTimeout).with("node_id", ctx.node_id.as_str())
@@ -1592,7 +1606,13 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
         }
         Cmd::GitLog(g) => {
             let wt = agent_worktree(ctx, &g.worktree_id)?;
-            read_git_log(&wt, g.limit, None)
+            read_git_log(
+                ctx.node_id.as_str(),
+                received + git::WINDOW_LOG_TIME,
+                &wt,
+                g.limit,
+                None,
+            )
         }
         Cmd::GitDiff(g) => {
             let wt = agent_worktree(ctx, &g.worktree_id)?;
@@ -1609,18 +1629,14 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
             }
             // t-5149 F2482: one time bound for the diff and its names together, so the answer reaches the window; what the time cut
             // is answered as cut (`diff_truncated`, `paths_truncated`), as the size bounds are.
-            let until = std::time::Instant::now() + git::WINDOW_GIT_TIME;
-            let (mut diff, secret, timed_out) =
-                git::diff_until(&wt, path, ctx.show_secret, until).map_err(|e| e.to_protocol())?;
-            // ADR-0071: every changed file of the same scope, so a client can say what the cut text leaves out. One more git process;
-            // An unavailable snapshot is a failed read, never an empty changes list. Other failures of the
-            // optional name listing still return the patch as on an older node.
-            let (changed, paths_truncated) = match git::changed_paths_until(&wt, path, until) {
-                Err(e @ (git::GitError::IndexCopy | git::GitError::NoRoom { .. })) => {
-                    return Err(e.to_protocol())
-                }
-                other => other.unwrap_or_default(),
-            };
+            let until = received + ctx.git_time;
+            let git::WindowDiff {
+                text: mut diff,
+                secret,
+                text_cut: timed_out,
+                paths: changed,
+                paths_cut: paths_truncated,
+            } = git::window_diff(&wt, path, ctx.show_secret, until).map_err(|e| e.to_protocol())?;
             let diff_truncated = timed_out || diff.len() > MAX_DIFF_BYTES;
             if diff.len() > MAX_DIFF_BYTES {
                 let mut end = MAX_DIFF_BYTES;
@@ -1789,6 +1805,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, Error> {
 }
 
 fn read_git_log(
+    node_id: &str,
+    until: Instant,
     wt: &std::path::Path,
     limit: u32,
     at: Option<&str>,
@@ -1798,19 +1816,19 @@ fn read_git_log(
     } else {
         (limit as usize).min(200)
     };
-    let commits = match at {
-        Some(commit) => git::log_at(wt, limit, commit),
-        None => git::log(wt, limit),
-    }
-    .map_err(|e| e.to_protocol())?
-    .into_iter()
-    .map(|c| v1::GitCommit {
-        id: c.id,
-        subject: c.subject,
-        author: c.author,
-        at_ms: c.at_ms,
-    })
-    .collect();
+    let commits = git::log_until(wt, limit, at.unwrap_or("HEAD"), until)
+        .map_err(|e| match e {
+            git::GitError::TimedOut => Error::new(ErrorCode::NodeTimeout).with("node_id", node_id),
+            other => other.to_protocol(),
+        })?
+        .into_iter()
+        .map(|c| v1::GitCommit {
+            id: c.id,
+            subject: c.subject,
+            author: c.author,
+            at_ms: c.at_ms,
+        })
+        .collect();
     Ok(v1::CommandOk {
         result: Some(v1::command_ok::Result::GitLog(v1::GitLogResult { commits })),
     })

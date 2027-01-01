@@ -198,8 +198,8 @@ const NODE_IDENT: (&str, &str) = ("node", "node@node.invalid");
 /// filter driver defined in the repository's own config (see [`repository_filters`]) blanked.
 pub(crate) fn hardened(dir: &Path) -> GitCommand {
     let pinned = pin(dir);
-    let filters = Filters::of(dir, &pinned);
-    hardened_with(dir, &filters, pinned)
+    let filters = Filters::of(dir, &pinned, None);
+    hardened_with(dir, &filters, pinned, None)
 }
 
 /// The filter drivers to blank for one repository, asked right before each command. An agent that can write the config could still
@@ -215,7 +215,7 @@ enum Filters {
 }
 
 impl Filters {
-    fn of(dir: &Path, pinned: &Pin) -> Self {
+    fn of(dir: &Path, pinned: &Pin, until: Option<std::time::Instant>) -> Self {
         let mut command = plain_hardened(dir, pinned.clone());
         let out = command
             .args([
@@ -226,7 +226,7 @@ impl Filters {
                 "--get-regexp",
                 r"^filter\..*\.(clean|smudge|process)$",
             ])
-            .output();
+            .output_until(until);
         match out {
             Ok(o) => Self::from_answer(o.status.code(), &o.stdout),
             Err(_) => Self::Refuse,
@@ -244,12 +244,17 @@ impl Filters {
     }
 }
 
-fn hardened_with(dir: &Path, filters: &Filters, pinned: Pin) -> GitCommand {
+fn hardened_with(
+    dir: &Path,
+    filters: &Filters,
+    pinned: Pin,
+    until: Option<std::time::Instant>,
+) -> GitCommand {
     let mut c = plain_hardened(dir, pinned);
     match filters {
         Filters::Blank(keys) if keys.is_empty() => {}
         // Through the environment, not `-c`: a filter's name may hold a `=`, which `-c name=value` splits at, leaving it on.
-        Filters::Blank(keys) if config_env_supported() => {
+        Filters::Blank(keys) if config_env_supported_until(until) => {
             c.command.env("GIT_CONFIG_COUNT", keys.len().to_string());
             for (i, key) in keys.iter().enumerate() {
                 c.command
@@ -271,24 +276,33 @@ const REFUSED: [&str; 2] = ["-c", "refused-filter-driver"];
 
 /// Whether this machine's git reads `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n` (git 2.31 and later). Git's answer is kept for the node's run.
 fn config_env_supported() -> bool {
+    config_env_supported_until(None)
+}
+
+fn config_env_supported_until(until: Option<std::time::Instant>) -> bool {
     static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    config_env_answer(&SUPPORTED, agora_platform::git_command)
+    config_env_answer(&SUPPORTED, agora_platform::git_command, until)
 }
 
 /// [`config_env_supported`] with its memory and its git given. Only what git itself said is remembered: it named the value, or it ended
 /// with 1, "no such key". One that could not be started (not installed yet, no process to spare) or ended otherwise says nothing about
 /// git's age, so this call gets "no" and the next one asks again (t-13694).
-fn config_env_answer(known: &std::sync::OnceLock<bool>, git: impl Fn() -> Command) -> bool {
+fn config_env_answer(
+    known: &std::sync::OnceLock<bool>,
+    git: impl Fn() -> Command,
+    until: Option<std::time::Instant>,
+) -> bool {
     if let Some(answer) = known.get() {
         return *answer;
     }
-    let said = git()
+    let mut command = git();
+    command
         .args(["config", "--get", "probe.configenv"])
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", "probe.configenv")
         .env("GIT_CONFIG_VALUE_0", "yes")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .output();
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    let said = output_until(&mut command, until);
     let answer = match said {
         Ok(o) if o.status.success() => o.stdout.trim_ascii() == b"yes",
         Ok(o) if o.status.code() == Some(1) => false,
@@ -881,14 +895,15 @@ fn with_links<T>(dir: &Path, f: impl FnOnce() -> Result<T, GitError>) -> Result<
 /// linked to that is as long as an object name).
 fn with_work_tree_links<T>(
     dir: &Path,
+    until: Option<std::time::Instant>,
     f: impl FnOnce() -> Result<T, GitError>,
 ) -> Result<T, GitError> {
     let pinned = pin(dir);
     verify_pin(&pinned, dir)?;
-    submodules_contained(dir, &pinned)?;
+    submodules_contained(dir, &pinned, until)?;
     let out = f();
     verify_pin(&pinned, dir)?;
-    submodules_contained(dir, &pinned)?;
+    submodules_contained(dir, &pinned, until)?;
     out
 }
 
@@ -906,7 +921,12 @@ const MAX_CACHED_INDEX: u64 = 64 * 1024 * 1024;
 /// can write: an index swapped for another and back while git reads it (timed with inotify) can never put another index's list under
 /// this one's hash (review of F2410). Without a data folder (a command-line process) or an index too large to copy, git lists the live
 /// index and nothing is kept.
-fn gitlinks(dir: &Path, pinned: &Pin, admin: &Path) -> Result<Vec<String>, GitError> {
+fn gitlinks(
+    dir: &Path,
+    pinned: &Pin,
+    admin: &Path,
+    until: Option<std::time::Instant>,
+) -> Result<Vec<String>, GitError> {
     use std::hash::BuildHasher;
     use std::sync::atomic::{AtomicU64, Ordering};
     static KEY: std::sync::OnceLock<std::collections::hash_map::RandomState> =
@@ -922,7 +942,7 @@ fn gitlinks(dir: &Path, pinned: &Pin, admin: &Path) -> Result<Vec<String>, GitEr
         Err(_) => None,
     };
     let Some((bytes, data)) = index.zip(trusted_alternates::data_dir()) else {
-        return list_gitlinks(dir, pinned, None);
+        return list_gitlinks(dir, pinned, None, until);
     };
     let digest = KEY.get_or_init(Default::default).hash_one(&bytes);
     let cached = GITLINKS
@@ -945,7 +965,7 @@ fn gitlinks(dir: &Path, pinned: &Pin, admin: &Path) -> Result<Vec<String>, GitEr
     agora_platform::write_private(&copy.0, &bytes).map_err(|e| GitError::Io(e.to_string()))?;
     #[cfg(test)]
     around_listing(false);
-    let listed = list_gitlinks(dir, pinned, Some(&copy.0));
+    let listed = list_gitlinks(dir, pinned, Some(&copy.0), until);
     drop(copy);
     #[cfg(test)]
     around_listing(true);
@@ -1059,14 +1079,19 @@ fn around_listing(after: bool) {
 
 /// The submodules git lists in an index: the checkout's own, or `copy` of it ([`gitlinks`]). `ls-files --stage` reads only the index,
 /// no file and no submodule, so it needs no filter question.
-fn list_gitlinks(dir: &Path, pinned: &Pin, copy: Option<&Path>) -> Result<Vec<String>, GitError> {
+fn list_gitlinks(
+    dir: &Path,
+    pinned: &Pin,
+    copy: Option<&Path>,
+    until: Option<std::time::Instant>,
+) -> Result<Vec<String>, GitError> {
     let mut command = plain_hardened(dir, pinned.clone());
     if let Some(copy) = copy {
         command.command.env("GIT_INDEX_FILE", copy);
     }
     let out = command
         .args(["ls-files", "--stage", "-z", "--full-name", "--", ":/"])
-        .output()?;
+        .output_until(until)?;
     if !out.status.success() {
         return Err(GitError::Command {
             args: "ls-files --stage".into(),
@@ -1098,14 +1123,18 @@ fn list_gitlinks(dir: &Path, pinned: &Pin, copy: Option<&Path>) -> Result<Vec<St
 /// [`self_contained`] (no `commondir`, alternates or link at its refs, `HEAD`, `config` and the rest). A `.git` that is a link or
 /// anything else, or a name git would follow elsewhere, is a refusal. A submodule that is not checked out (no `.git`) is not looked at:
 /// git does not look either.
-fn submodules_contained(dir: &Path, pinned: &Pin) -> Result<(), GitError> {
+fn submodules_contained(
+    dir: &Path,
+    pinned: &Pin,
+    until: Option<std::time::Instant>,
+) -> Result<(), GitError> {
     let (admin, work) = match pinned {
         Pin::Dirs(admin, _, work, _) => (admin, work),
         Pin::Plain(git_dir, work, _, _) => (git_dir, work),
         Pin::Refused => return Err(GitError::NotARepository(dir.to_path_buf())),
         Pin::Moved => return Err(GitError::LinksMoved(dir.to_path_buf())),
     };
-    let links = gitlinks(dir, pinned, admin)?;
+    let links = gitlinks(dir, pinned, admin, until)?;
     if links.is_empty() {
         return Ok(());
     }
@@ -1136,6 +1165,41 @@ fn submodules_contained(dir: &Path, pinned: &Pin) -> Result<(), GitError> {
     }
 }
 
+// Timed setup questions need complete bytes (including non-UTF-8 paths), and the
+// exit code distinguishes an empty answer from a refusal. Never parse a partial answer.
+fn output_until(
+    command: &mut Command,
+    until: Option<std::time::Instant>,
+) -> Result<std::process::Output, GitError> {
+    use std::process::Stdio;
+    if until.is_none() {
+        return command.output().map_err(|error| not_run(&error));
+    }
+    check_time(until)?;
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let (mut child, tree) =
+        agora_platform::spawn_git_reader(command, true).map_err(|error| not_run(&error))?;
+    let (stdout, cut, status) = finish_capped(&mut child, tree.as_ref(), u64::MAX, until)?;
+    if cut {
+        return Err(GitError::TimedOut);
+    }
+    Ok(std::process::Output {
+        stdout,
+        status,
+        stderr: Vec::new(),
+    })
+}
+
+fn check_time(until: Option<std::time::Instant>) -> Result<(), GitError> {
+    if time_up(until) {
+        return Err(GitError::TimedOut);
+    }
+    Ok(())
+}
+
 pub(crate) struct GitCommand {
     command: Command,
     pinned: Pin,
@@ -1148,16 +1212,26 @@ impl GitCommand {
         args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
     ) -> &mut Self {
         self.command.args(args);
+        #[cfg(test)]
+        tests::stall_git(&mut self.command);
         self
     }
 
     pub(crate) fn output(&mut self) -> Result<std::process::Output, GitError> {
+        self.output_until(None)
+    }
+
+    fn output_until(
+        &mut self,
+        until: Option<std::time::Instant>,
+    ) -> Result<std::process::Output, GitError> {
         self.verify()?;
+        check_time(until)?;
         #[cfg(test)]
         GIT_STARTS.with(|n| n.set(n.get() + 1));
-        let output = self.command.output().map_err(|error| not_run(&error))?;
+        let output = output_until(&mut self.command, until);
         self.verify()?;
-        Ok(output)
+        output
     }
 
     fn spawn_piped(&mut self) -> Result<agora_platform::GitReader, GitError> {
@@ -1169,6 +1243,7 @@ impl GitCommand {
         until: Option<std::time::Instant>,
     ) -> Result<(agora_platform::GitReader, Option<agora_platform::ChildTree>), GitError> {
         self.verify()?;
+        check_time(until)?;
         #[cfg(test)]
         GIT_STARTS.with(|n| n.set(n.get() + 1));
         self.command
@@ -1292,8 +1367,7 @@ fn run_until(
     }
     let index = diff_index::begin(&mut command, args, until)?;
     let (mut child, tree) = command.args(args).spawn_reader(until)?;
-    let (out, timed_out) = read_capped(&mut child, tree.as_ref(), u64::MAX, until);
-    let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
+    let (out, timed_out, status) = finish_capped(&mut child, tree.as_ref(), u64::MAX, until)?;
     command.verify()?;
     if !timed_out && status.success() {
         if let Some(index) = index {
@@ -2142,7 +2216,7 @@ pub enum Keeps {
 /// What removing `worktree` without force would lose (`None`: nothing), with the checks [`remove_worktree`] makes: pinned and
 /// link-checked like every read ([`with_links`]). Any answer git could not give is an error, never "nothing".
 pub fn keeps_work(checkout: &Path, worktree: &Path) -> Result<Option<Keeps>, GitError> {
-    with_work_tree_links(worktree, || {
+    with_work_tree_links(worktree, None, || {
         if is_dirty(worktree)? || hides_changes(worktree)? {
             return Ok(Some(Keeps::Changes));
         }
@@ -2171,7 +2245,7 @@ pub fn keeps_work(checkout: &Path, worktree: &Path) -> Result<Option<Keeps>, Git
 /// entry ending in `/`; a file matched by its own rule is listed by itself, wherever it is). Pinned and link-checked like every read; an
 /// answer git could not give is an error.
 pub fn ignored_paths(worktree: &Path) -> Result<Vec<String>, GitError> {
-    with_work_tree_links(worktree, || {
+    with_work_tree_links(worktree, None, || {
         let out = git(
             worktree,
             &[
@@ -2316,7 +2390,7 @@ fn untracked_entries(listed: &str) -> u32 {
 }
 
 pub fn status(worktree: &Path) -> Result<GitStatus, GitError> {
-    with_work_tree_links(worktree, || status_unchecked(worktree, None))?
+    with_work_tree_links(worktree, None, || status_unchecked(worktree, None))?
         // Never: with no time bound git is waited for, so nothing is cut.
         .ok_or_else(|| GitError::Io("status cut with no time bound".into()))
 }
@@ -2327,7 +2401,12 @@ pub fn status_until(
     worktree: &Path,
     until: std::time::Instant,
 ) -> Result<Option<GitStatus>, GitError> {
-    with_work_tree_links(worktree, || status_unchecked(worktree, Some(until)))
+    match with_work_tree_links(worktree, Some(until), || {
+        status_unchecked(worktree, Some(until))
+    }) {
+        Err(GitError::TimedOut) => Ok(None),
+        answer => answer,
+    }
 }
 
 fn status_unchecked(
@@ -2343,10 +2422,10 @@ fn status_unchecked(
     // Every untracked file is one entry, as [`diff`] lists each: by default git shows a new folder as one `? dir/` line, and the
     // repository's own `status.showUntrackedFiles=no` would hide them all.
     let pinned = pin(worktree);
-    let filters = Filters::of(worktree, &pinned);
+    let filters = Filters::of(worktree, &pinned, until);
     let git = |args: &[&str]| {
         run_until(
-            hardened_with(worktree, &filters, pinned.clone()),
+            hardened_with(worktree, &filters, pinned.clone(), until),
             args,
             until,
         )
@@ -2453,7 +2532,12 @@ pub fn held_look_until(
     prefix: Option<&str>,
     until: std::time::Instant,
 ) -> Result<Option<(HeldLook, String)>, GitError> {
-    with_work_tree_links(worktree, || held_look_unchecked(worktree, prefix, until))
+    match with_work_tree_links(worktree, Some(until), || {
+        held_look_unchecked(worktree, prefix, until)
+    }) {
+        Err(GitError::TimedOut) => Ok(None),
+        answer => answer,
+    }
 }
 
 fn held_look_unchecked(
@@ -2462,8 +2546,8 @@ fn held_look_unchecked(
     until: std::time::Instant,
 ) -> Result<Option<(HeldLook, String)>, GitError> {
     let pinned = pin(worktree);
-    let filters = Filters::of(worktree, &pinned);
-    let command = || hardened_with(worktree, &filters, pinned.clone());
+    let filters = Filters::of(worktree, &pinned, Some(until));
+    let command = || hardened_with(worktree, &filters, pinned.clone(), Some(until));
     let prefix = match prefix {
         Some(p) => p.to_string(),
         None => match run_until(command(), &["rev-parse", "--show-prefix"], Some(until))? {
@@ -2482,12 +2566,9 @@ fn held_look_unchecked(
     ];
     let mut status = command();
     let (mut child, tree) = status.args(args).spawn_reader(Some(until))?;
-    let (listed, timed_out) = read_capped(&mut child, tree.as_ref(), MAX_HELD_READ, Some(until));
+    let (listed, timed_out, done) =
+        finish_capped(&mut child, tree.as_ref(), MAX_HELD_READ, Some(until))?;
     let cut = timed_out || listed.len() as u64 >= MAX_HELD_READ;
-    if cut {
-        let _ = child.kill();
-    }
-    let done = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
     status.verify()?;
     if cut {
         return Ok(None);
@@ -2537,18 +2618,32 @@ fn parse_status_v1_z(out: &[u8], prefix: &str) -> Vec<String> {
 
 /// git's empty tree, what a branch with no commit yet is compared with (#941): every file is new. Its id depends on the repository's
 /// hash; a git too old to answer `--show-object-format` knows only SHA-1.
-fn empty_tree(dir: &Path) -> &'static str {
-    match git_refs(dir, &["rev-parse", "--show-object-format"]) {
-        Ok(format) if format.trim() == "sha256" => {
-            "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
-        }
-        _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-    }
+fn empty_tree(dir: &Path, until: Option<std::time::Instant>) -> Result<&'static str, GitError> {
+    Ok(
+        match refs_until(dir, &["rev-parse", "--show-object-format"], until) {
+            Err(GitError::TimedOut) => return Err(GitError::TimedOut),
+            Ok(format) if format.trim() == "sha256" => {
+                "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+            }
+            _ => "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+        },
+    )
 }
 
 /// Whether HEAD names no commit: a repository (or a branch) with no commit yet.
-fn no_commit_yet(dir: &Path) -> bool {
-    git_refs(dir, &["rev-parse", "--verify", "-q", "HEAD"]).is_err()
+fn no_commit_yet(dir: &Path, until: Option<std::time::Instant>) -> Result<bool, GitError> {
+    match refs_until(dir, &["rev-parse", "--verify", "-q", "HEAD"], until) {
+        Err(GitError::TimedOut) => Err(GitError::TimedOut),
+        other => Ok(other.is_err()),
+    }
+}
+
+fn refs_until(
+    dir: &Path,
+    args: &[&str],
+    until: Option<std::time::Instant>,
+) -> Result<String, GitError> {
+    run_until(refs_only(dir), args, until)?.ok_or(GitError::TimedOut)
 }
 
 /// Most untracked files a diff shows, and the most bytes of one it reads.
@@ -2560,11 +2655,11 @@ const MAX_UNTRACKED_ALONE: u64 = 512 * 1024;
 /// The most diff output ever held in memory; what is beyond it is dropped as it is read.
 const MAX_DIFF_READ: u64 = 1024 * 1024;
 
-/// t-5149 F2482: the longest a window's `git.diff` keeps its gits running, for the diff and its list of paths together. Under the
-/// hub's `COMMAND_DEADLINE` (30 s, agora-hub `server/client.rs`), so the answer reaches the window before the hub gives up on it;
-/// without it a changed tracked file of some GiB kept git hashing past it, and every retry started one more git. `git.status` has
-/// the same bound (t-5165).
-pub(crate) const WINDOW_GIT_TIME: std::time::Duration = std::time::Duration::from_secs(25);
+/// Leave one second for the reply before the uplink's ROUTED_DEADLINE (25 s).
+/// The diff and its paths share one deadline, counted from receipt on the control connection.
+pub(crate) const WINDOW_GIT_TIME: std::time::Duration = std::time::Duration::from_secs(24);
+/// The terminal waits only ten seconds for history at a commit.
+pub(crate) const WINDOW_LOG_TIME: std::time::Duration = std::time::Duration::from_secs(9);
 
 /// Read at most `cap` bytes. On Unix killing Git alone ends its output: `HARDENED` disables external
 /// diff, textconv, fsmonitor and hooks, filter drivers are blanked, and a pipe has no pager.
@@ -2575,15 +2670,15 @@ fn read_capped(
     tree: Option<&agora_platform::ChildTree>,
     cap: u64,
     until: Option<std::time::Instant>,
-) -> (Vec<u8>, bool) {
+) -> (std::io::Result<Vec<u8>>, bool) {
     use std::io::Read;
     let Some(out) = child.stdout.take() else {
-        return (Vec::new(), false);
+        return (Ok(Vec::new()), false);
     };
     let read = move || {
         let mut buf = Vec::new();
-        let _ = out.take(cap).read_to_end(&mut buf);
-        buf
+        out.take(cap).read_to_end(&mut buf)?;
+        Ok(buf)
     };
     let Some(until) = until else {
         return (read(), false);
@@ -2603,14 +2698,9 @@ fn read_capped(
         }
         let _ = child.kill();
     }
-    let bytes = reader.join().unwrap_or_default();
-    // At the byte cap the reader is already done. End any remaining writers before
-    // the caller waits for the launcher, even while the job handle is still held.
-    if !timed_out && bytes.len() as u64 >= cap {
-        if let Some(tree) = tree {
-            tree.end();
-        }
-    }
+    let bytes = reader
+        .join()
+        .unwrap_or_else(|_| Err(std::io::ErrorKind::Other.into()));
     (bytes, timed_out)
 }
 
@@ -2622,14 +2712,50 @@ fn finish_capped(
     cap: u64,
     until: Option<std::time::Instant>,
 ) -> Result<(Vec<u8>, bool, std::process::ExitStatus), GitError> {
-    let (buf, timed_out) = read_capped(child, tree, cap, until);
-    // Past the cap git may still be writing, and past the time it is not waited for: killing it is how it stops. A git that ended
-    // its output on its own is waited for instead, so its status says whether it worked. It closes its output before its exit
-    // handlers run, and a kill landing in between read as a failure (t-5542).
-    if timed_out || buf.len() as u64 >= cap {
+    let (bytes, mut timed_out) = read_capped(child, tree, cap, until);
+    // A partial config or submodule listing cannot be trusted. Reap the child
+    // before reporting read errors, just as on a timeout or at the cap.
+    let stop = |child: &mut agora_platform::GitReader| {
+        if let Some(tree) = tree {
+            tree.end();
+        }
         let _ = child.kill();
+    };
+    if !timed_out {
+        match bytes.as_ref() {
+            Ok(buf) if (buf.len() as u64) < cap => {
+                if let Some(end) = until {
+                    // Git can close stdout before its exit handlers run (t-5542).
+                    // Give those handlers only the time left in this request.
+                    loop {
+                        match child.try_wait() {
+                            Ok(Some(_)) => break,
+                            Ok(None) => {}
+                            Err(error) => {
+                                stop(child);
+                                let _ = child.wait();
+                                return Err(GitError::Io(error.to_string()));
+                            }
+                        }
+                        let left = end.saturating_duration_since(std::time::Instant::now());
+                        if left.is_zero() {
+                            timed_out = true;
+                            stop(child);
+                            break;
+                        }
+                        std::thread::sleep(left.min(std::time::Duration::from_millis(1)));
+                    }
+                }
+            }
+            _ => stop(child),
+        }
     }
     let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
+    let buf = match bytes {
+        Ok(buf) => buf,
+        Err(_) if timed_out => Vec::new(),
+        Err(e) => return Err(GitError::Io(e.to_string())),
+    };
     Ok((buf, timed_out, status))
 }
 
@@ -2650,6 +2776,11 @@ fn git_capped_until(
     capped_until(hardened(dir), args, cap, until)
 }
 
+/// Whether the optional deadline `until` has already passed.
+fn time_up(until: Option<std::time::Instant>) -> bool {
+    until.is_some_and(|u| std::time::Instant::now() >= u)
+}
+
 /// [`git_capped_until`] with a command already made, so that several commands can share one filter answer ([`diff_unchecked`]).
 fn capped_until(
     mut command: GitCommand,
@@ -2657,6 +2788,9 @@ fn capped_until(
     cap: u64,
     until: Option<std::time::Instant>,
 ) -> Result<(String, bool), GitError> {
+    if time_up(until) {
+        return Ok((String::new(), true));
+    }
     let index = diff_index::begin(&mut command, args, until)?;
     let (mut child, tree) = command.args(args).spawn_reader(until)?;
     let (buf, timed_out, status) = finish_capped(&mut child, tree.as_ref(), cap, until)?;
@@ -2707,17 +2841,30 @@ fn git_capped_bytes_until(
     cap: u64,
     until: Option<std::time::Instant>,
 ) -> Result<(Vec<u8>, bool), GitError> {
-    let mut command = hardened(dir);
+    let pinned = pin(dir);
+    let filters = Filters::of(dir, &pinned, until);
+    capped_bytes_until(
+        hardened_with(dir, &filters, pinned, until),
+        args,
+        cap,
+        until,
+    )
+}
+
+/// [`git_capped_bytes_until`] with a command already made, so that several commands can share one filter answer ([`diff_unchecked`]).
+fn capped_bytes_until(
+    mut command: GitCommand,
+    args: &[&str],
+    cap: u64,
+    until: Option<std::time::Instant>,
+) -> Result<(Vec<u8>, bool), GitError> {
+    if time_up(until) {
+        return Ok((Vec::new(), true));
+    }
     let index = diff_index::begin(&mut command, args, until)?;
     let (mut child, tree) = command.args(args).spawn_reader(until)?;
-    let (buf, timed_out) = read_capped(&mut child, tree.as_ref(), cap, until);
-    // Stopped only when the cap or the time cut its output: a git that ended its output on its own is waited for, so its status says
-    // whether it worked (a kill landing first would read as a failure).
+    let (buf, timed_out, status) = finish_capped(&mut child, tree.as_ref(), cap, until)?;
     let cut = timed_out || buf.len() as u64 >= cap;
-    if cut {
-        let _ = child.kill();
-    }
-    let status = child.wait().map_err(|e| GitError::Io(e.to_string()))?;
     command.verify()?;
     if !cut && status.success() {
         if let Some(index) = index {
@@ -2900,7 +3047,9 @@ pub fn changed_paths(
     worktree: &Path,
     path: Option<&str>,
 ) -> Result<(Vec<ChangedFile>, bool), GitError> {
-    with_work_tree_links(worktree, || changed_paths_unchecked(worktree, path, None))
+    with_work_tree_links(worktree, None, || {
+        changed_paths_unchecked(worktree, path, None)
+    })
 }
 
 /// [`changed_paths`] for a window (t-5149 F2482): git is stopped at `until`, and a list the time cut says so as the cap does.
@@ -2909,15 +3058,30 @@ pub fn changed_paths_until(
     path: Option<&str>,
     until: std::time::Instant,
 ) -> Result<(Vec<ChangedFile>, bool), GitError> {
-    with_work_tree_links(worktree, || {
+    if time_up(Some(until)) {
+        return Ok((Vec::new(), true));
+    }
+    match with_work_tree_links(worktree, Some(until), || {
         changed_paths_unchecked(worktree, path, Some(until))
-    })
+    }) {
+        Err(GitError::TimedOut) => Ok((Vec::new(), true)),
+        answer => answer,
+    }
 }
 
 fn changed_paths_unchecked(
     worktree: &Path,
     path: Option<&str>,
     until: Option<std::time::Instant>,
+) -> Result<(Vec<ChangedFile>, bool), GitError> {
+    changed_paths_capped(worktree, path, until, MAX_CHANGED_READ)
+}
+
+fn changed_paths_capped(
+    worktree: &Path,
+    path: Option<&str>,
+    until: Option<std::time::Instant>,
+    cap: u64,
 ) -> Result<(Vec<ChangedFile>, bool), GitError> {
     if let Some(p) = path {
         if !within_worktree_rel(p) {
@@ -2926,7 +3090,28 @@ fn changed_paths_unchecked(
     }
     let literal = path.map(|p| format!(":(literal){p}"));
     let whole = literal.as_deref().unwrap_or(".");
-    let ((raw, mut cut), held) = tracked_diff(worktree, whole, until, |base, scope| {
+    let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    if let Some(p) = &literal {
+        ls.extend(["--", p]);
+    }
+    let (listed, ls_cut) = git_capped_bytes_until(worktree, &ls, cap, until)?;
+    let new = new_paths(worktree, whole_fields(&listed, ls_cut), ls_cut);
+    let tracked = tracked_paths(worktree, whole, until, cap)?;
+    Ok(join_paths(tracked, new))
+}
+
+type Paths = (Vec<ChangedFile>, bool);
+
+fn tracked_paths(
+    worktree: &Path,
+    whole: &str,
+    until: Option<std::time::Instant>,
+    cap: u64,
+) -> Result<Paths, GitError> {
+    if time_up(until) {
+        return Ok((Vec::new(), true));
+    }
+    let ((raw, cut), held) = tracked_diff(worktree, whole, until, |base, scope| {
         let mut args = vec![
             "diff",
             "--raw",
@@ -2942,7 +3127,7 @@ fn changed_paths_unchecked(
             "--",
         ];
         args.extend(scope);
-        git_capped_bytes_until(worktree, &args, MAX_CHANGED_READ, until)
+        git_capped_bytes_until(worktree, &args, cap, until)
     })?;
     let mut files = parse_raw_numstat(whole_fields(&raw, cut));
     // Named with no counts: the window lists them and says that they could not be read.
@@ -2953,13 +3138,11 @@ fn changed_paths_unchecked(
         binary: false,
         line_counts: None,
     }));
-    let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z"];
-    if let Some(p) = &literal {
-        ls.extend(["--", p]);
-    }
-    let (listed, ls_cut) = git_capped_bytes_until(worktree, &ls, MAX_CHANGED_READ, until)?;
-    let listed = whole_fields(&listed, ls_cut);
-    cut |= ls_cut;
+    Ok((files, cut))
+}
+
+fn new_paths(worktree: &Path, listed: &[u8], cut: bool) -> Paths {
+    let mut files = Vec::new();
     let mut sniffed = 0;
     for name in listed.split(|&b| b == 0).filter(|n| !n.is_empty()) {
         if std::str::from_utf8(name).is_ok_and(|n| !within_worktree_rel(n)) {
@@ -2982,11 +3165,17 @@ fn changed_paths_unchecked(
             line_counts: None,
         });
     }
+    (files, cut)
+}
+
+fn join_paths((mut files, mut cut): Paths, (new, ls_cut): Paths) -> Paths {
+    files.extend(new);
+    cut |= ls_cut;
     if files.len() > MAX_CHANGED_PATHS {
         files.truncate(MAX_CHANGED_PATHS);
         cut = true;
     }
-    Ok((files, cut))
+    (files, cut)
 }
 
 /// A changed secret file (ADR-0080): named, counted, never shown.
@@ -3013,8 +3202,8 @@ pub fn diff_with(
     path: Option<&str>,
     show_secret: bool,
 ) -> Result<(String, Vec<SecretChange>), GitError> {
-    with_work_tree_links(worktree, || {
-        diff_unchecked(worktree, path, show_secret, None)
+    with_work_tree_links(worktree, None, || {
+        diff_unchecked(worktree, path, show_secret, None, None)
     })
     .map(|(text, secret, _)| (text, secret))
 }
@@ -3027,8 +3216,80 @@ pub fn diff_until(
     show_secret: bool,
     until: std::time::Instant,
 ) -> Result<(String, Vec<SecretChange>, bool), GitError> {
-    with_work_tree_links(worktree, || {
-        diff_unchecked(worktree, path, show_secret, Some(until))
+    if time_up(Some(until)) {
+        return Ok((String::new(), Vec::new(), true));
+    }
+    match with_work_tree_links(worktree, Some(until), || {
+        diff_unchecked(worktree, path, show_secret, Some(until), None)
+    }) {
+        Err(GitError::TimedOut) => Ok((String::new(), Vec::new(), true)),
+        answer => answer,
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct WindowDiff {
+    pub text: String,
+    pub secret: Vec<SecretChange>,
+    pub text_cut: bool,
+    pub paths: Vec<ChangedFile>,
+    pub paths_cut: bool,
+}
+
+/// The window has one deadline for both answers. Keep the new names from the
+/// verified text read so they survive even when no time remains for numstat.
+pub(crate) fn window_diff(
+    worktree: &Path,
+    path: Option<&str>,
+    show_secret: bool,
+    until: std::time::Instant,
+) -> Result<WindowDiff, GitError> {
+    if path.is_some_and(|p| !within_worktree_rel(p)) {
+        return Err(GitError::Io("path escapes worktree".into()));
+    }
+    let cut = || WindowDiff {
+        text_cut: true,
+        paths_cut: true,
+        ..Default::default()
+    };
+    if time_up(Some(until)) {
+        return Ok(cut());
+    }
+    let mut new = Paths::default();
+    let (text, secret, text_cut) = match with_work_tree_links(worktree, Some(until), || {
+        diff_unchecked(worktree, path, show_secret, Some(until), Some(&mut new))
+    }) {
+        Err(GitError::TimedOut) => return Ok(cut()),
+        other => other?,
+    };
+    // If hashing ran out of time, do not start hashing the same files again
+    // during the final check's allowance. A byte cap alone still permits numstat.
+    let (paths, paths_cut) = if time_up(Some(until)) || (text_cut && !new.1) {
+        join_paths((Vec::new(), true), new)
+    } else {
+        let literal = path.map(|p| format!(":(literal){p}"));
+        let tracked = with_work_tree_links(worktree, Some(until), || {
+            tracked_paths(
+                worktree,
+                literal.as_deref().unwrap_or("."),
+                Some(until),
+                MAX_CHANGED_READ,
+            )
+        });
+        // The name list is optional, except for snapshot and resource failures.
+        match tracked {
+            Err(e @ (GitError::IndexCopy | GitError::NoRoom { .. })) => return Err(e),
+            Err(GitError::TimedOut) => join_paths((Vec::new(), true), new),
+            Err(_) => Paths::default(),
+            Ok(tracked) => join_paths(tracked, new),
+        }
+    };
+    Ok(WindowDiff {
+        text,
+        secret,
+        text_cut,
+        paths,
+        paths_cut,
     })
 }
 
@@ -3049,22 +3310,28 @@ fn tracked_diff<T>(
 ) -> Result<(T, Vec<String>), GitError> {
     let failed = match run("HEAD", &[scope]) {
         Ok(out) => return Ok((out, Vec::new())),
-        Err(e @ (GitError::IndexCopy | GitError::NoRoom { .. })) => return Err(e),
+        Err(e @ (GitError::TimedOut | GitError::IndexCopy | GitError::NoRoom { .. })) => {
+            return Err(e)
+        }
         Err(e) => e,
     };
     let mut base = "HEAD";
-    if no_commit_yet(worktree) {
-        base = empty_tree(worktree);
+    if no_commit_yet(worktree, until)? {
+        base = empty_tree(worktree, until)?;
         match run(base, &[scope]) {
             Ok(out) => return Ok((out, Vec::new())),
-            Err(e @ (GitError::IndexCopy | GitError::NoRoom { .. })) => return Err(e),
+            Err(e @ (GitError::TimedOut | GitError::IndexCopy | GitError::NoRoom { .. })) => {
+                return Err(e)
+            }
             Err(_) => {}
         }
     }
     // Whatever stops the search (no time left, say), the diff's own error is the one to tell.
     let held = match unopened_changes(worktree, base, scope, until) {
         Ok(held) if !held.is_empty() && held.len() <= MAX_HELD_BACK => held,
-        Err(e @ (GitError::IndexCopy | GitError::NoRoom { .. })) => return Err(e),
+        Err(e @ (GitError::TimedOut | GitError::IndexCopy | GitError::NoRoom { .. })) => {
+            return Err(e)
+        }
         _ => return Err(failed),
     };
     let without: Vec<String> = held
@@ -3102,9 +3369,7 @@ fn unopened_changes(
         until,
     )?;
     let in_time = || match until {
-        Some(u) if std::time::Instant::now() >= u => {
-            Err(GitError::Io("no time left to look for the file".into()))
-        }
+        Some(u) if std::time::Instant::now() >= u => Err(GitError::TimedOut),
         _ => Ok(()),
     };
     // Git stopped by the time gives a part of the list, or none of it.
@@ -3141,6 +3406,7 @@ fn diff_unchecked(
     path: Option<&str>,
     show_secret: bool,
     until: Option<std::time::Instant>,
+    new: Option<&mut Paths>,
 ) -> Result<(String, Vec<SecretChange>, bool), GitError> {
     // Always a pathspec: without one git diffs the whole checkout even when run in a folder inside it (a selected workspace),
     // while `ls-files` below lists only that folder. A named path is a name, not a pattern: a file name may hold `*`, `?` or `[`,
@@ -3149,33 +3415,80 @@ fn diff_unchecked(
     let whole = literal.as_deref().unwrap_or(".");
     // The filter question is asked once for the diff and the list of new files, right before the first, by the same rule as
     // [`status_unchecked`]: one answer for the commands of one call, the diff's retries included. Each git costs time on Windows.
+    if time_up(until) {
+        return Ok((String::new(), Vec::new(), true));
+    }
     let pinned = pin(worktree);
-    let filters = Filters::of(worktree, &pinned);
-    let command = || hardened_with(worktree, &filters, pinned.clone());
+    let filters = Filters::of(worktree, &pinned, until);
+    let command = || hardened_with(worktree, &filters, pinned.clone(), until);
+    // List new files before hashing a tracked file can use the entire budget.
+    // Append their text and names last, in the same order as an unbounded diff.
+    let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    if let Some(p) = &literal {
+        ls.extend(["--", p]);
+    }
+    let (listed, ls_cut) = match until {
+        Some(_) => {
+            let (bytes, ls_cut) = capped_bytes_until(command(), &ls, MAX_CHANGED_READ, until)?;
+            let names = whole_fields(&bytes, ls_cut);
+            if let Some(new) = new {
+                *new = new_paths(worktree, names, ls_cut);
+            }
+            (String::from_utf8_lossy(names).into_owned(), ls_cut)
+        }
+        None => (run(command(), &ls)?, false),
+    };
+    let names: Vec<&str> = listed
+        .split('\0')
+        .filter(|n| !n.is_empty())
+        .take(MAX_UNTRACKED)
+        .collect();
+    let mut new_secret = Vec::new();
+    let new_text = if names.is_empty() {
+        String::new()
+    } else {
+        let most = if path.is_some() {
+            MAX_UNTRACKED_ALONE
+        } else {
+            MAX_UNTRACKED_BYTES
+        };
+        untracked_diff(worktree, &names, most, show_secret, &mut new_secret)?
+    };
+    // The final submodule check may need another Git process if the index
+    // changed or was too large to cache. Leave it up to one second, even
+    // when hashing a tracked file would otherwise consume all remaining time.
+    let tracked_until = until.map(|end| {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        end - (left / 4).min(std::time::Duration::from_secs(1))
+    });
     // HEAD is asked about only when the diff against it fails: a commit is the usual case, and each git costs time on Windows.
-    let ((tracked, timed_out), _) = tracked_diff(worktree, whole, until, |base, scope| {
-        let mut args = vec![
-            "diff",
-            // F518750: the names a window reads from the text, and the pairs of a rename, are the same whatever the person's or
-            // the repository's git is set to (`diff.mnemonicPrefix`, `diff.noprefix`, `diff.renames`).
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "-M",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            SUBMODULE_COMMITS_ONLY,
-            // Names from the folder the diff runs in, like `ls-files` below and like the paths `git.diff` and `files.read`
-            // take: without it a workspace that is a folder inside a repository (ADR-0053) gets tracked files named from the
-            // repository's root (`web/a.txt`) and untracked ones from the folder (`b.txt`). At a checkout's root it changes
-            // nothing.
-            "--relative",
-            base,
-            "--",
-        ];
-        args.extend(scope);
-        capped_until(command(), &args, MAX_DIFF_READ, until)
-    })?;
+    let ((tracked, timed_out), _) =
+        match tracked_diff(worktree, whole, tracked_until, |base, scope| {
+            let mut args = vec![
+                "diff",
+                // F518750: the names a window reads from the text, and the pairs of a rename, are the same whatever the person's or
+                // the repository's git is set to (`diff.mnemonicPrefix`, `diff.noprefix`, `diff.renames`).
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "-M",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                SUBMODULE_COMMITS_ONLY,
+                // Names from the folder the diff runs in, like `ls-files` and like the paths `git.diff` and `files.read`
+                // take: without it a workspace that is a folder inside a repository (ADR-0053) gets tracked files named from the
+                // repository's root (`web/a.txt`) and untracked ones from the folder (`b.txt`). At a checkout's root it changes
+                // nothing.
+                "--relative",
+                base,
+                "--",
+            ];
+            args.extend(scope);
+            capped_until(command(), &args, MAX_DIFF_READ, tracked_until)
+        }) {
+            Err(GitError::TimedOut) => return Ok((new_text, new_secret, true)),
+            other => other?,
+        };
     let (mut out, mut secret) = if show_secret {
         (tracked, Vec::new())
     } else {
@@ -3183,31 +3496,9 @@ fn diff_unchecked(
     };
     // #940: a UTF-16 text file git called binary, as text. After the secret files were cut: no hidden one is decoded.
     out = utf16::decode_sections(worktree, std::mem::take(&mut out), show_secret);
-    let mut ls = vec!["ls-files", "--others", "--exclude-standard", "-z"];
-    if let Some(p) = &literal {
-        ls.extend(["--", p]);
-    }
-    let listed = run(command(), &ls)?;
-    let names: Vec<&str> = listed
-        .split('\0')
-        .filter(|n| !n.is_empty())
-        .take(MAX_UNTRACKED)
-        .collect();
-    if !names.is_empty() {
-        let most = if path.is_some() {
-            MAX_UNTRACKED_ALONE
-        } else {
-            MAX_UNTRACKED_BYTES
-        };
-        out.push_str(&untracked_diff(
-            worktree,
-            &names,
-            most,
-            show_secret,
-            &mut secret,
-        )?);
-    }
-    Ok((out, secret, timed_out))
+    out.push_str(&new_text);
+    secret.extend(new_secret);
+    Ok((out, secret, timed_out || ls_cut))
 }
 
 /// Lines starting with these name a change without showing any content (a mode, a rename).
@@ -3521,21 +3812,36 @@ pub struct Commit {
 
 /// The newest `limit` commits reachable from HEAD. A workspace with no commit yet has an empty log.
 pub fn log(worktree: &Path, limit: usize) -> Result<Vec<Commit>, GitError> {
-    with_links(worktree, || log_unchecked(worktree, limit, "HEAD"))
+    log_until(
+        worktree,
+        limit,
+        "HEAD",
+        std::time::Instant::now() + WINDOW_LOG_TIME,
+    )
 }
 
-pub(crate) fn log_at(worktree: &Path, limit: usize, commit: &str) -> Result<Vec<Commit>, GitError> {
-    with_links(worktree, || log_unchecked(worktree, limit, commit))
+pub(crate) fn log_until(
+    worktree: &Path,
+    limit: usize,
+    revision: &str,
+    until: std::time::Instant,
+) -> Result<Vec<Commit>, GitError> {
+    with_links(worktree, || log_unchecked(worktree, limit, revision, until))
 }
 
-fn log_unchecked(worktree: &Path, limit: usize, revision: &str) -> Result<Vec<Commit>, GitError> {
-    if revision == "HEAD" && git_refs(worktree, &["rev-parse", "--verify", "-q", "HEAD"]).is_err() {
+fn log_unchecked(
+    worktree: &Path,
+    limit: usize,
+    revision: &str,
+    until: std::time::Instant,
+) -> Result<Vec<Commit>, GitError> {
+    if revision == "HEAD" && no_commit_yet(worktree, Some(until))? {
         return Ok(Vec::new());
     }
     let n = format!("-n{limit}");
     // Git terminates each commit with NUL under -z. Use NUL between its four fields too:
     // a commit's author and subject can contain other ASCII control characters.
-    let out = git_refs(
+    let out = refs_until(
         worktree,
         &[
             "log",
@@ -3546,6 +3852,7 @@ fn log_unchecked(worktree: &Path, limit: usize, revision: &str) -> Result<Vec<Co
             revision,
             "--",
         ],
+        Some(until),
     )?;
     let mut fields = out.split_terminator('\0');
     let records = std::iter::from_fn(|| {
@@ -3693,6 +4000,210 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use super::*;
+
+    thread_local! {
+        static STALL: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+    }
+
+    // Replace just the selected command, on this test thread only. The sleep has a backstop
+    // so a regression fails the test instead of wedging the suite.
+    pub(super) fn stall_git(c: &mut Command) {
+        if STALL
+            .with(|s| s.get())
+            .is_some_and(|needle| c.get_args().any(|a| a == needle))
+        {
+            STALL.with(|s| s.set(None));
+            #[cfg(unix)]
+            {
+                *c = Command::new("sleep");
+                c.arg("30");
+            }
+            #[cfg(windows)]
+            {
+                *c = raw_git();
+                c.args(["-c", "alias.hold=!sleep 30", "hold"]);
+            }
+        }
+    }
+
+    fn stalled(needle: &'static str, call: impl FnOnce(std::time::Instant) -> bool) {
+        use std::time::{Duration, Instant};
+        STALL.with(|s| s.set(Some(needle)));
+        let start = Instant::now();
+        // Give a loaded Windows builder time to reach the selected command.
+        let until = start + Duration::from_secs(if cfg!(windows) { 15 } else { 3 });
+        let expired = call(until);
+        let took = start.elapsed();
+        assert_eq!(
+            STALL.with(|s| s.replace(None)),
+            None,
+            "never asked {needle}"
+        );
+        eprintln!("{needle} took {took:?}");
+        assert!(
+            expired && took < Duration::from_secs(30),
+            "{needle}: {took:?}"
+        );
+    }
+
+    #[test]
+    fn t18734_index() {
+        let r = Repo::new(None);
+        stalled("--stage", |u| {
+            status_until(&r.dir, u).expect("read").is_none()
+        });
+    }
+
+    #[test]
+    fn t18734_filters() {
+        let r = Repo::new(None);
+        stalled("--show-scope", |u| {
+            changed_paths_until(&r.dir, None, u).expect("read").1
+        });
+    }
+
+    #[test]
+    fn t18734_unborn() {
+        let r = Repo::unborn();
+        fs::write(r.dir.join("a"), "one").expect("read");
+        r.git(&["add", "a"]);
+        for needle in ["--verify", "--show-object-format"] {
+            stalled(needle, |u| status_until(&r.dir, u).expect("read").is_none());
+        }
+    }
+
+    #[test]
+    fn t18734_stdout_ends_while_git_is_still_running() {
+        let r = Repo::new(None);
+        stalled("log", |u| {
+            let (mut child, tree) = refs_only(&r.dir)
+                .args(["log"])
+                .spawn_reader(Some(u))
+                .expect("spawn");
+            // Model a closed stdout on both platforms. No writer remains to keep the reader waiting.
+            drop(child.stdout.take());
+            let (_, cut, _) =
+                finish_capped(&mut child, tree.as_ref(), 100, Some(u)).expect("finish");
+            cut
+        });
+    }
+
+    #[test]
+    fn t18734_diff_filters() {
+        let r = Repo::new(None);
+        stalled("--show-scope", |u| {
+            diff_until(&r.dir, None, false, u).expect("diff").2
+        });
+    }
+
+    #[test]
+    fn t18734_history() {
+        let r = Repo::new(None);
+        for needle in ["--verify", "log"] {
+            stalled(needle, |u| {
+                matches!(log_until(&r.dir, 30, "HEAD", u), Err(GitError::TimedOut))
+            });
+        }
+    }
+
+    #[test]
+    fn t18734_with_time_to_spare() {
+        let r = Repo::new(None);
+        let cached = trusted_alternates::data_dir().is_some();
+        fs::write(r.dir.join("a.txt"), "two\n").expect("read");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let count = |call: &dyn Fn()| {
+            let before = GIT_STARTS.with(|n| n.get());
+            call();
+            GIT_STARTS.with(|n| n.get()) - before
+        };
+        let status_call = || {
+            assert_eq!(
+                status_until(&r.dir, until)
+                    .expect("read")
+                    .expect("read")
+                    .files_changed,
+                1
+            )
+        };
+        let diff_call = || {
+            assert!(diff_until(&r.dir, None, false, until)
+                .expect("read")
+                .0
+                .contains("+two"))
+        };
+        let paths_call = || {
+            assert_eq!(
+                changed_paths_until(&r.dir, None, until)
+                    .expect("read")
+                    .0
+                    .len(),
+                1
+            )
+        };
+        let history = || assert_eq!(log_until(&r.dir, 30, "HEAD", until).expect("read").len(), 1);
+        let counts = [
+            count(&status_call),
+            count(&diff_call),
+            count(&paths_call),
+            count(&history),
+        ];
+        fs::write(r.dir.join("new.txt"), "hello\n").expect("write");
+        let combined = count(&|| {
+            let answer = window_diff(&r.dir, None, false, until).expect("window");
+            assert!(!answer.text_cut && !answer.paths_cut);
+            assert!(
+                answer.text.find("+two").expect("tracked")
+                    < answer.text.find("+hello").expect("new")
+            );
+            assert_eq!(
+                answer
+                    .paths
+                    .iter()
+                    .map(|f| f.path.as_slice())
+                    .collect::<Vec<_>>(),
+                [b"a.txt".as_slice(), b"new.txt"]
+            );
+        });
+        assert_eq!(combined + 2, counts[1] + counts[2]);
+        eprintln!("status/diff/paths/log starts {counts:?}, window {combined}");
+        // Two index listings per call without node data. With it, only the first
+        // status lists the index. The same bytes then hit the cache.
+        if cached {
+            assert_eq!(counts, [4, 3, 4, 2]);
+        } else {
+            assert_eq!(counts, [5, 5, 6, 2]);
+        }
+    }
+
+    #[test]
+    fn t18734_post_check_discards_the_answer() {
+        let r = Repo::unborn();
+        fs::write(r.dir.join("a"), "one").expect("write");
+        stalled("--stage", |u| {
+            let answer = with_work_tree_links(&r.dir, Some(u), || {
+                r.git(&["add", "a"]);
+                Ok("unchecked")
+            });
+            matches!(answer, Err(GitError::TimedOut))
+        });
+    }
+
+    #[test]
+    fn t18734_a_late_probe_is_not_cached() {
+        let known = std::sync::OnceLock::new();
+        assert!(!config_env_answer(
+            &known,
+            raw_git,
+            Some(std::time::Instant::now())
+        ));
+        assert_eq!(known.get(), None);
+        assert!(config_env_answer(
+            &known,
+            raw_git,
+            Some(std::time::Instant::now() + WINDOW_GIT_TIME)
+        ));
+    }
 
     /// t-15605: a log line names the Git call, past the `-c` settings before it.
     #[test]
@@ -4399,6 +4910,80 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         assert!(timed_out, "the diff was not cut ({took:?})");
         assert!(cut, "the names were not cut ({took:?})");
         assert!(took < Duration::from_secs(5), "{took:?}");
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn t18734_a_slow_tracked_file_keeps_the_new_file() {
+        let r = Repo::new(None);
+        trusted_alternates::set_test_data(&r.extra_dir("data"));
+        grow_slow_diff_fixture(&r.dir.join("a.txt"));
+        fs::write(r.dir.join("new.txt"), "hello\n").expect("write");
+        // Force a cache miss on the last submodule check, just as a concurrent
+        // git add would. Stall the tracked read regardless of hashing speed.
+        let dir = r.dir.clone();
+        fs::write(dir.join("other.txt"), "other\n").expect("write");
+        diff_index::BEFORE_CHECK.with(|hook| {
+            hook.set(Some(Box::new(move || {
+                git(&dir, &["add", "--", "other.txt"]).expect("add during copy");
+            })))
+        });
+        stalled("diff", |until| {
+            let answer = window_diff(&r.dir, None, false, until).expect("window");
+            assert!(
+                answer.text.contains("+hello") && answer.paths.iter().any(|f| f.path == b"new.txt"),
+                "{:?} {:?}",
+                answer.text,
+                answer.paths
+            );
+            answer.text_cut && answer.paths_cut
+        });
+        assert!(r.git(&["ls-files", "other.txt"]).contains("other.txt"));
+    }
+
+    #[test]
+    fn t18734_a_late_head_check_keeps_new_text() {
+        let r = Repo::unborn();
+        trusted_alternates::set_test_data(&r.extra_dir("data"));
+        fs::write(r.dir.join("new.txt"), "hello\n").expect("write");
+        stalled("--verify", |until| {
+            let answer = window_diff(&r.dir, None, false, until).expect("window");
+            assert!(
+                answer.text.contains("+hello") && answer.paths.iter().any(|f| f.path == b"new.txt")
+            );
+            answer.text_cut
+        });
+    }
+
+    #[test]
+    fn an_expired_until_starts_no_git() {
+        use std::time::{Duration, Instant};
+        let r = Repo::new(None);
+        fs::write(r.dir.join("a.txt"), "two\n").expect("write");
+        let past = Instant::now() - Duration::from_secs(1);
+        let before = GIT_STARTS.with(std::cell::Cell::get);
+        let (_, _, timed_out) = diff_until(&r.dir, None, false, past).expect("diff");
+        let (_, cut) = changed_paths_until(&r.dir, None, past).expect("paths");
+        let starts = GIT_STARTS.with(std::cell::Cell::get) - before;
+        assert!(timed_out, "expired diff was not marked cut");
+        assert!(cut, "expired paths were not marked cut");
+        assert_eq!(starts, 0, "expired deadline started {starts} git processes");
+    }
+
+    #[test]
+    fn a_name_list_cut_by_the_cap_with_time_left_still_shows_new_files() {
+        use std::time::{Duration, Instant};
+        let r = Repo::new(None);
+        fs::write(r.dir.join("a.txt"), "two\n").expect("write");
+        fs::write(r.dir.join("new.txt"), "hello\n").expect("write");
+        let spare = Instant::now() + Duration::from_secs(120);
+        let (files, cut) =
+            changed_paths_capped(&r.dir, None, Some(spare), 16).expect("capped paths");
+        assert!(cut, "tiny cap did not cut the list");
+        assert!(
+            files.iter().any(|f| f.path == b"new.txt"),
+            "new.txt was dropped when cap cut the diff with time left: {files:?}"
+        );
     }
 
     /// ADR-0173 (t-5974): a held look lists every changed path relative to the folder (an untracked file in a new folder, a rename by
@@ -6810,7 +7395,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     fn a_filter_that_cannot_be_blanked_stops_the_nodes_git() {
         let r = Repo::new(None);
         let ok = |f: &Filters| {
-            hardened_with(&r.dir, f, pin(&r.dir))
+            hardened_with(&r.dir, f, pin(&r.dir), None)
                 .args(["status", "--porcelain"])
                 .output()
                 .expect("git")
@@ -6829,10 +7414,13 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
     fn a_git_that_could_not_be_started_is_asked_again_and_its_own_answer_is_kept() {
         let missing = || Command::new(std::env::temp_dir().join("agora-no-git-here/git"));
         let known = std::sync::OnceLock::new();
-        assert!(!config_env_answer(&known, missing));
+        assert!(!config_env_answer(&known, missing, None));
         assert_eq!(known.get(), None);
-        assert!(config_env_answer(&known, raw_git));
-        assert!(config_env_answer(&known, missing), "git's answer is kept");
+        assert!(config_env_answer(&known, raw_git, None));
+        assert!(
+            config_env_answer(&known, missing, None),
+            "git's answer is kept"
+        );
         // A git too old for it ends with 1 ("no such key"), and that is kept too.
         let old = || {
             let mut c = raw_git();
@@ -6840,7 +7428,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             c
         };
         let known = std::sync::OnceLock::new();
-        assert!(!config_env_answer(&known, old));
+        assert!(!config_env_answer(&known, old, None));
         assert_eq!(known.get(), Some(&false));
     }
 
@@ -7520,7 +8108,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         fs::write(r.dir.join("a.txt"), "second\n").expect("write");
         fs::write(r.dir.join("new.txt"), "new\n").expect("write");
         let before = GIT_STARTS.with(|n| n.get());
-        let (text, _, timed_out) = diff_unchecked(&r.dir, None, false, None).expect("diff");
+        let (text, _, timed_out) = diff_unchecked(&r.dir, None, false, None, None).expect("diff");
         let starts = GIT_STARTS.with(|n| n.get()) - before;
         assert!(
             text.contains("+second") && text.contains("new.txt"),

@@ -72,6 +72,21 @@ impl From<Child> for GitReader {
 }
 
 impl GitReader {
+    /// Like Child::try_wait, including for a process held in a timed reader's job.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        match &mut self.process {
+            Process::Plain(child) => child.try_wait(),
+            Process::Timed(process) => {
+                // SAFETY: this reader owns the process handle. Once signalled it stays signalled.
+                match unsafe { WaitForSingleObject(process.0, 0) } {
+                    WAIT_OBJECT_0 => self.wait().map(Some),
+                    WAIT_TIMEOUT => Ok(None),
+                    _ => Err(io::Error::last_os_error()),
+                }
+            }
+        }
+    }
+
     pub fn wait(&mut self) -> io::Result<ExitStatus> {
         match &mut self.process {
             Process::Plain(child) => child.wait(),
