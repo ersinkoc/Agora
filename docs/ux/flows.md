@@ -183,6 +183,8 @@ Owner only, with this device's key; a wide dialog.
   writer's refusal is shown in the dialog, by its code.
   On a touch window up to 36rem high, as with the phone's keyboard open, the footer scrolls with the steps instead of staying at the
   bottom, so it does not cover the field one types in (t-17060).
+  On a screen up to 21rem wide (320 px) only its sign that more follows and, while the machine or the link is away, the sentence that says
+  so stay at the bottom; its note and buttons come after the steps.
 
 A wait or check that is not a whole number of minutes shows its exact seconds. The loop line names the Take the edge leads to.
 When several flows will run, the confirmation points to the Flow page to stop one. After the report opens, a Return that can

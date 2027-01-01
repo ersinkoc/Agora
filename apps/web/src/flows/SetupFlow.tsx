@@ -462,7 +462,8 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
   // With no flow known, the words are the draft's: there is no last flow information to speak of.
   const awayReason = lastKnown && t(source.flow(flowKey) ? (lastKnown === 'offline' ? 'flow-machine-offline' : 'flow-machine-reconnecting')
     : lastKnown === 'offline' ? 'flow-draft-offline' : 'flow-draft-reconnecting');
-  const reason = source.away ? t('link-offline') : awayReason ? awayReason : invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
+  const cutOff = source.away ? t('link-offline') : awayReason;
+  const reason = cutOff ? cutOff : invalid ? t('flow-specialist-stale', { part: visible(slotWord(invalid.slot)) }) : !reading.ok ? t('flow-setup-text-refused')
     : acceptedGive !== undefined ? t('flow-setup-give-accepted', { n: acceptedGive + 1 })
     : givenMove !== undefined ? t('flow-setup-move-given', { n: givenMove + 1 })
     : placeReason ? placeReason
@@ -732,14 +733,16 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
           {sentNewer ? <p className="m-0 text-sm text-needs-you" role="status" data-flow-sent-in-force="">{t('flow-setup-sent-in-force-newer')}</p>
             : error && <SetupRefused error={error} />}
           <div className="flow-setup__foot">
-            {moreBelow && (
-              <button type="button" className="flow-setup__scroll-cue" data-flow-scroll-cue=""
+            {/* On a very narrow screen the rest of the foot scrolls away; this stays in sight (flows.css). */}
+            {(moreBelow || cutOff) && <div className="flow-setup__held">
+              {moreBelow && <button type="button" className="flow-setup__scroll-cue" data-flow-scroll-cue=""
                 onClick={() => dialogEl?.scrollBy?.({ top: 240, behavior: 'smooth' })}>
                 <Icon name="chevronDown" className="size-3.5" />{t('flow-setup-more-steps')}
-              </button>
-            )}
+              </button>}
+              {cutOff && <span role="status" className="flow-setup__reason text-needs-you" data-flow-setup-reason="">{cutOff}</span>}
+            </div>}
             <span className="flow-setup__note"><Icon name="lock" className="size-3.5 flex-none" />{t('flow-setup-only-these')}</span>
-            {reason && <span className={`flow-setup__reason ${reviewOff ? 'text-muted' : 'text-needs-you'}`} data-flow-setup-reason="">{reason}</span>}
+            {reason && !cutOff && <span className={`flow-setup__reason ${reviewOff ? 'text-muted' : 'text-needs-you'}`} data-flow-setup-reason="">{reason}</span>}
             {reviewError && <span role="alert" className="text-caption text-danger">{reviewError}</span>}
             <ReviewConfirm enabled open={askingReview} returnFocus={() => reviewButton.current} fallbackFocus={() => cancelButton.current} onCancel={() => setAskingReview(false)} onConfirm={() => {
               if (!turnOn || turningReviewRef.current) return;
@@ -770,7 +773,7 @@ export function SetupFlowDialog({ source, flowKey, current, onClose, returnFocus
               project={visible(source.project?.(flowKey) ?? flowKeyParts(flowKey).projectId)}
               device={source.device ? visible(source.device) : undefined}
               busy={busy}
-              disabledReason={source.away ? t('link-offline') : awayReason ? awayReason
+              disabledReason={cutOff ? cutOff
                 : !busy && !sentInForce && pendingSign.flowShaAtConfirm !== current?.sha ? t('flow-machine-changed') : undefined}
               returnFocus={() => startButton.current}
               fallbackFocus={() => cancelButton.current}

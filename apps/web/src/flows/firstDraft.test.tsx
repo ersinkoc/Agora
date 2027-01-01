@@ -72,6 +72,8 @@ describe('the draft of a first flow', () => {
     expect(q('[data-flow-page]')!.getAttribute('data-flow-page')).toBe('none');
     expect(q<HTMLButtonElement>('[data-flow-start]')!.disabled).toBe(true);
     expect(document.body.textContent).toContain(t('flow-draft-offline'));
+    // In the part of the foot that stays in sight on the narrowest screens (flows.css), once.
+    expect([...document.querySelectorAll('[data-flow-setup-reason]')].map((e) => [!!e.closest('.flow-setup__held'), e.textContent])).toEqual([[true, t('flow-draft-offline')]]);
     // No flow is known here, so none is spoken of.
     expect(document.body.textContent).not.toContain(t('flow-machine-offline'));
     act(() => q<HTMLButtonElement>('[data-flow-start]')!.click());
