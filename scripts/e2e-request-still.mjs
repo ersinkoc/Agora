@@ -3,6 +3,9 @@
 // Turkish on a narrow phone), and a press under way landed on the next answer. Each request is drawn with the app's own styles in the phone's
 // list, with others under it, and in Review's dialog; its height, and the place of every answer on the page, are read in each frame from the
 // moment it stands there until well after its answers are ready.
+// And what a person allows can be read (t-18873): every fact and every text of the card stands whole in its box, once it is scrolled to, and a
+// value never gets a column of a letter or two; where something is still below the edge, its answers are below it too, or the card shows
+// that there is more.
 //   PW_DIR=<playwright-core parent> CHROME=<executable> [E2E_ENGINE=webkit] node scripts/e2e-request-still.mjs
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -21,7 +24,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { PhoneRequest, useAskGuard } from '/src/phone/PhoneRequests.tsx';
 import { ReviewDialog } from '/src/components/ReviewRequest.tsx';
-import { demoApprovals, demoSkipApproval, demoStartApproval } from '/src/fixtures.ts';
+import { demoApprovals, demoSkipApproval, demoStartApproval, demoStartSettingsApproval } from '/src/fixtures.ts';
 import { markSkipCapable } from '/src/net/skipApproval.ts';
 import { setLanguage, languageReady } from '/src/i18n.ts';
 import { initTheme } from '/src/themes/store.ts';
@@ -30,7 +33,7 @@ import '/src/phone/phone.css';
 const q = new URLSearchParams(location.search);
 setLanguage(q.get('lang')); await languageReady(); initTheme(); markSkipCapable('demo');
 document.documentElement.style.setProperty('--text-scale', q.get('scale'), 'important');
-const first = { skip: demoSkipApproval, start: demoStartApproval, plain: demoApprovals[0] };
+const first = { skip: demoSkipApproval, start: demoStartApproval, plain: demoApprovals[0] }, settings = demoStartSettingsApproval;
 const no = () => new Promise(() => {});
 function List({ kind }) {
   const asks = [first[kind], ...Object.entries(first).filter(([k]) => k !== kind).map(([, x]) => x)].map(approval => ({ approval, machine: 'Laptop', docked: false }));
@@ -38,7 +41,7 @@ function List({ kind }) {
   return h('div', { className: 'phone-asks', style: { maxHeight: 'none' } }, asks.map(ask => h(PhoneRequest, { key: ask.approval.id, ask, guard, onResolve: no })));
 }
 let root;
-window.__draw = (place, kind) => { root?.unmount(); root = createRoot(document.getElementById('root')); flushSync(() => root.render(place === 'list' ? h(List, { kind }) : h(ReviewDialog, { approval: first[kind], stale: false, onResolve: no, onClose() {} }))); };
+window.__draw = (place, kind) => { root?.unmount(); root = createRoot(document.getElementById('root')); flushSync(() => root.render(place === 'list' ? h(List, { kind }) : h(ReviewDialog, { approval: kind === 'settings' ? settings : first[kind], stale: false, onResolve: no, onClose() {} }))); };
 window.__ready = true;
 `;
 const PAGE = '/__request-still.html', ID = '\0virtual:request-still';
@@ -64,6 +67,23 @@ const watch = async ([place, kind]) => {
   }
   return { high: Math.round(high), moved: Math.round(moved), buttons: from.at.length, same: from.at.length === last.at.length, waited: from.waits, waits: last.waits, lineBefore: from.line, lineAfter: last.line };
 };
+// Runs in the page once the request stands there: the texts cut off at a side or never to be reached, and whether what is out of sight shows.
+const readable = async (place) => {
+  const card = document.querySelector(place === 'list' ? '.phone-asks > :first-child' : '[data-review-dialog]'), cut = [];
+  const boxes = el => { const out = []; for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) if (getComputedStyle(e).overflowX !== 'visible' || getComputedStyle(e).overflowY !== 'visible') out.push(e); return out; };
+  const inside = (r, el, both) => r.left >= -1 && r.right <= innerWidth + 1 && (!both || (r.top >= -1 && r.bottom <= innerHeight + 1)) && boxes(el).every(e => { const b = e.getBoundingClientRect(); return r.left >= b.left - 1 && r.right <= b.right + 1 && (!both || (r.top >= b.top - 1 && r.bottom <= b.bottom + 1)); });
+  const rects = el => { const range = document.createRange(); range.selectNodeContents(el); return [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0); };
+  const parts = [...card.querySelectorAll('.kit-callout__title, .kit-callout__body :is(p, dt, dd, pre, label)')].filter(el => el.textContent.trim() && el.checkVisibility({ visibilityProperty: true }) && !el.closest('.sr-only'));
+  const allow = [...card.querySelectorAll('.kit-callout__actions button')].at(-1);
+  const body = card.querySelector('.kit-callout__body'), b0 = allow.getBoundingClientRect();
+  const below = parts.filter(el => rects(el).some(r => !inside(r, el, true))).length, answers = inside(b0, allow, true);
+  for (const el of parts) {
+    el.scrollIntoView({ block: 'nearest' }); const name = `${el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 24)}"`, em = parseFloat(getComputedStyle(el).fontSize);
+    if (!rects(el).length || rects(el).some(r => !inside(r, el, false))) cut.push(`${name} is cut`);
+    else if (el.tagName === 'DD' && el.getBoundingClientRect().width < 6 * em && rects(el).length > 4) cut.push(`${name} has ${Math.round(el.getBoundingClientRect().width)} px, ${rects(el).length} lines`);
+  }
+  return { cut, below, answers, parts: parts.length, room: Math.round(body.clientHeight), high: Math.round(body.scrollHeight) };
+};
 let browser, failed = 0, checks = 0;
 const check = (ok, words) => { checks++; if (!ok) failed++; console.log(ok ? 'ok  ' : 'FAIL', words); };
 try {
@@ -79,6 +99,14 @@ try {
       check(r.waited > 0 && r.waits === 0, `${words}: its answers waited and then are ready (${r.waited}, then ${r.waits})`);
       if (kind === 'skip') check(r.lineBefore && !r.lineAfter, `${words}: "Read it first" stands there while they wait and is not seen after`);
     }
+    for (const high of [900, 568]) for (const [place, kind] of [['dialog', 'skip'], ['dialog', 'start'], ['dialog', 'settings'], ...(width === 320 && high === 900 ? [['list', 'skip'], ['list', 'start']] : [])]) {
+      await page.setViewportSize({ width, height: high }); await page.evaluate(([p, k]) => window.__draw(p, k), [place, kind]); await page.waitForTimeout(800);
+      const r = await page.evaluate(readable, place), words = `${lang}, ${width} x ${high} px, text ${scale}, ${place}, ${kind}`;
+      check(r.parts > 3 && !r.cut.length, `${words}: every word can be read (${r.cut.length ? r.cut.slice(0, 4).join('; ') : `${r.parts} texts`})`);
+      if (width < 17 * 16 * scale) check(!r.below || !r.answers, `${words}: no answer stands there before the text has been scrolled through (${r.below} texts out of sight)`);
+      console.log(`     ${words}: ${r.below} texts out of sight, answers ${r.answers ? 'in sight' : 'below'}, body ${r.room} of ${r.high} px`);
+    }
+    await page.setViewportSize({ width, height: 900 });
     check(!errors.length, `${lang}, ${width} px, text ${scale}: no page error${errors.length ? ` (${errors[0].slice(0, 200)})` : ''}`);
     await page.context().close();
   }

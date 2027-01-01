@@ -1,0 +1,1 @@
+- On a small phone with large text, a request to start an agent or to let one act without asking shows its machine, folder and settings whole, and its answers come after them.

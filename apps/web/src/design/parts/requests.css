@@ -101,6 +101,25 @@
   .approval-req__quote::before { content: '“'; }
   .approval-req__quote::after { content: '”'; }
   .review-card .kit-callout__body { @apply self-stretch overflow-y-auto; overscroll-behavior: contain; }
+  /* t-18873: what a person allows is read before it is allowed, on a small phone with large text too. A label of a start or a switch never
+     takes more than half the card, and in a narrow one its value stands under it. */
+  .approval-req:is(.approval-req--start, .approval-req--skip) > .kit-callout__body { container: request-facts / inline-size; }
+  .approval-req .kit-kv { grid-template-columns: fit-content(50%) minmax(0, 1fr); }
+  .approval-req .kit-kv dt { @apply min-w-0 break-words; }
+  @container request-facts (max-width: 12rem) {
+    .approval-req .kit-kv { @apply gap-y-0; grid-template-columns: minmax(0, 1fr); }
+    .approval-req .kit-kv > :not(:last-child) > dd { @apply mb-1.5; }
+  }
+  /* In a narrow Review the text takes the width beside the chip too, and the card scrolls as one: its answers come after all of it, never
+     beside a slit of two lines. (17rem, as a Callout in a dialog: a 320 px phone from 125 % text up, not at 100 %.) */
+  .review-card { container: review-card / inline-size; }
+  @container review-card (max-width: 17rem) {
+    .attention-card.review-card > .approval-req { @apply overflow-y-auto; overscroll-behavior: contain; grid-template-rows: none; grid-auto-rows: max-content; }
+    .review-card > .approval-req > .kit-chip { grid-row: auto; }
+    .review-card > .approval-req > .kit-callout__title { @apply self-center; }
+    .review-card > .approval-req > :is(.kit-callout__body, .kit-callout__actions, .approval-req__foot) { @apply col-start-1 col-end-4; }
+    .review-card > .approval-req > .kit-callout__body { @apply overflow-visible; }
+  }
 
   /* t-10701: accept several reports in Review. The bar docks under the columns while the person chooses; the dialog lists the chosen
      reports (each readable in place), then the run, then what was not accepted. */

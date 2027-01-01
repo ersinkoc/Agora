@@ -134,6 +134,9 @@ composer) they are a **card in short** with **Review**, and the whole request is
   person comes back, the link comes back or an answer settles anywhere); a switch's Allow keeps its dwell, its bar and "Read it first".
   That line is seen only while the answers wait, but keeps its place afterwards: a request never changes its height when its answers get
   ready, so nothing below it, nor a dialog in the middle of the window, moves away from a press (t-18823, `scripts/e2e-request-still.mjs`).
+  **A narrow Review scrolls as one (t-18873):** where the dialog is 17 rem wide or less (a 320 px phone with text from 125 % up), its text
+  takes the whole width and Deny and Allow stand after all of it, so what is allowed is read first. In a card's text of 12 rem or less a
+  fact's value stands under its label; a label never takes more than half the width.
   **Review's buttons wait for its open dwell:** in a freshly opened Review, Deny and Allow both stay off (and a press sends nothing)
   for the dwell (`ATTENTION_DWELL_MS`) from the moment it opens, for a start and a switch alike, so a double click on Review (on a card,
   Home's row or the attention dialog) never answers anything (#1070). The same from Home and from the attention dialog: opening or
