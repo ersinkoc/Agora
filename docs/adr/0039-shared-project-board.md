@@ -285,6 +285,88 @@ STATUS, EXPORT or RESET), because the parse runs under the hub lock on a record 
 project's entry, so a recovered board stops answering `board.unavailable` at once. `board.recover.notice.v1` is offered in every
 window's welcome. The window's side (t-6750, same day): `boardNoticeApi` (`net/boardRecover.ts`, offered only with the notice word and without `board.recover.v1`, so never beside the owner's recovery) and `BoardUnreadableNotice` under `BoardNoticeContext` (`components/BoardRecover.tsx`), shown at the top of the Tasks tab beside the owner's notice for `board.unavailable` only, with `board-recover-title` and `board-notice-line` and no buttons.
 
+## Amendment G (Proposed 2026-12-31, t-18384) — One card the hub cannot read does not take the board away
+
+Status: Proposed. Nothing of it is built, except the test under "Already there".
+
+**Context.** `Boards::load_retaining` reads a saved board whole or not at all. The first cause of refusal ends the load, and the project
+answers `board.unavailable` to the person and every agent until the owner recovers it (Amendment E) or a mended release is installed.
+Twice the cause was one healthy card in a state the reader did not know: an accepted task reopened (t-6485), and an accepted task reopened
+and marked done by hand (t-18383). The hub had written both itself. Nothing was wrong at the moment of the click; the board went at the
+next start. A machine's own board does better in two ways: it refuses a person's edit whose card its store could not read back
+(ADR-0163), and at a start it sets such a card aside and opens the rest (t-6454).
+
+**Why it was made whole.** Amendment E refused to "repair the record automatically (parse what can be parsed): it guesses at damaged data
+and could invent tasks". That stays right, and this amendment guesses nothing: a card is read by all the rules of today or it is not
+read, and one that is not read is kept as it is and named.
+
+**Which refusals are about one card.**
+
+| Cause | About | With this amendment |
+|---|---|---|
+| A field of a card is missing or of another kind; its report, fields or provenance is refused | the card | set aside |
+| Its number is not one, is 0, or is at or above the board's next number | the card | set aside |
+| Two cards with one number | those cards | both set aside: neither is known to be the right one |
+| Its parent is not on the board, or is set aside | the card | set aside with it |
+| It depends on a card that is set aside | the card | stays on the board and waits, as for a number no card has (ADR-0115) |
+| It is the review of a card that is set aside | the review | stays on the board, as today: a review link to a card that is not there is read, and who may not review stands on the review itself |
+| Dependencies in a circle, a tree too deep or too wide | several cards | the whole board, as today |
+| Not JSON, no list of cards or leases, no next number | the board | the whole board, as today |
+| A lease that cannot be read | the board | the whole board, as today: a lease left out would let two agents edit one file |
+| More than 16 cards would be set aside | the board | the whole board: then it is the reader or the record that is wrong, not a card |
+
+**Decision.**
+
+1. **The hub does not write a card it could not read back.** The reader's rules for one card become one function, used by the load and by a
+   check of the cards a change touched, before the change is stored. A card that fails is not stored: the change is undone in memory, as
+   for a store that refuses, the caller gets `protocol.invalid_message` (`field: edit`) as on a machine's own board, and the log names the
+   card and the reason word. A change that already happened on a machine (a join, a legacy revert) is not refused; it is logged.
+2. **At a start, a card that is not read is set aside and the rest opens.** Each such card's own JSON goes, unchanged, to a settings row of
+   its own, `board-unread.<project>.<task id>`, with the time and a reason word, in the transaction that first stores the board without
+   it. If that write fails, the board stays unavailable as today, and its record is untouched. The rows are never trimmed. They are
+   settings rows, so a standby, an export and a backup hold them, and an older hub leaves them alone.
+3. **A mended release takes the card back.** At each load the hub tries the rows set aside, again and again until no more come back, so a
+   child comes back in the same load as its parent. One that reads now, whose number no card has and whose parent is there, is on the
+   board again in the same transaction that removes its row. Two rows with one number both stay: that is decided by hand. The row of a
+   second card with one number has a key with a counter behind it, so neither writes over the other. Numbers are never given twice, as
+   the board's next number does not go back. Its holder, if it had one, is checked as any holder at a start.
+4. **While it is aside, it is not gone.** The board itself (`Mesh`) knows the numbers set aside, so its one look-up of a card answers for
+   every caller: `board.unavailable` (`project_id`), which may be tried again, not `task.not_found`. That covers a read, a claim, a
+   report, an edit, a decision, a take back, the pickup, a pull request's draft link, and a new card that names one as its parent or
+   dependency. The places that read "no such card" as "it is gone" are each given the third answer, with a test of their own:
+   - the flow's own look at its card (`fact_of`, and the review it waits for): no step is made. At the load the run is paused as one that
+     does not match its card (`judge_loaded_flows`, which exists), never ended; the owner lets it go on once the card is back;
+   - the claims and leases kept over a start (`retain_claims`, `reconcile_runs`): the claim is in the row and is judged when it comes back.
+     Leases belong to the board, not to a card, and end with their holder's run as always;
+   - the sweep of the team, the card's history and the settling of a review: they leave such a card alone.
+5. **Who is told.** The log and `agora doctor` on the hub's machine name the project, the number of cards and their reason words, never a
+   title. The window goes on showing the card as last told, since its events are in the log, and a press on it gets the refusal of
+   point 4. A notice at the top of the board needs a way to say it to the window, so it is left to a later step with its own decision.
+6. **Recovery (Amendment E).** RESET moves the project's rows set aside away in its own transaction, under a key no load reads
+   (`board-unread-old.<project>.…`), so what lies under the live key always belongs to the live board. A hash of the record cannot say
+   which board a row is from, as every store changes it. An older hub's RESET does not know the rows: then one whose number the new board
+   has given stays aside, and one whose number it has not given yet could come back into the new board. That needs a step back, a RESET
+   there and a step forward, and shows an old card, never loses one.
+
+**Steps.** (a) The one function for a card and point 1: small, and it alone would have kept both boards. (b) Points 2 to 6 together:
+half of them would hide a card. No `schema/` change, no new error code.
+
+**Already there.** The test `every_card_the_board_can_come_to_is_read_back` in `agora-hub` and `agora-node` does everything the board's own
+buttons, two agents and a flow can do to a card, and reads each state back.
+
+**Going back a release.** After (a): nothing new is stored. After (b): the older hub opens the board without the cards set aside, and does
+not name them; a card that waits for one waits on. The next newer hub takes them back.
+
+**Consequences.** A defect of the kind of t-6485 becomes one refused click with a line in the log, instead of a board that is gone at the
+next start. A card can be out of reach for some time while the rest of the board works; today it is, with all the others. The person
+sees it as it was last told and gets a refusal at a press, and only the log and the doctor say why, until a notice is decided.
+
+**Alternatives.** Leave it and trust the test: the test knows the ways it was given, and twice a way was missing. Only step (b): the
+click still stores a card that is lost to the project later. Only step (a): enough for all we have seen; a record from an older hub or a
+damaged disk still takes the board away. Keep the card's JSON inside the board's record: an older hub would drop it at its next write.
+
+**Question for the maintainer.** (1) Both steps (recommended), or only (a)?
+
 ## Consequences
 - Hub: a board per project in the store, atomic task and lease operations, TTL expiry, a command handler on the node connection.
 - Node: the mesh server routes shared-project tool calls through the uplink (as `MeshPost` does) and renews leases; local-only
