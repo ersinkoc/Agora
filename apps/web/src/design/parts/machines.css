@@ -92,7 +92,8 @@
   /* A request to join or sign in (ADR-0065): the "needs you" tint, an icon chip, who asks, then the number and its two presses. Wide (on
      My machines) the two sit side by side and wrap under each other when there is no room. */
   .pair-card { @apply grid gap-3 rounded-m border p-4 text-ink; background: var(--kit-tint); border-color: var(--kit-line); }
-  .pair-card--float { box-shadow: var(--shadow-pop); }
+  /* Higher than the window (a small phone with large text), it scrolls: who asks stands at its top, and must not be out of reach. */
+  .pair-card--float { @apply overflow-y-auto; max-height: calc(100dvh - 2rem); overscroll-behavior: contain; box-shadow: var(--shadow-pop); }
   .pair-card__who, .pair-card__decide { @apply grid min-w-0 content-start gap-3; }
   .pair-card--wide { @apply flex flex-wrap items-start gap-x-8; }
   .pair-card--wide > .pair-card__who { flex: 1 1 18rem; }

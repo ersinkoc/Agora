@@ -114,7 +114,7 @@ try {
       check(r.waited > 0 && r.waits === 0, `${words}: its answers waited and then are ready (${r.waited}, then ${r.waits})`);
       if (kind === 'skip') check(r.lineBefore && !r.lineAfter, `${words}: "Read it first" stands there while they wait and is not seen after`);
     }
-    for (const high of [900, 568]) for (const [place, kind] of [['dialog', 'skip'], ['dialog', 'start'], ['dialog', 'settings'], ['dialog', 'long'], ...(width > 320 ? [['floating', 'plain'], ['floating', 'wordy']] : []), ...(width === 320 && high === 900 ? [['list', 'skip'], ['list', 'start']] : [])]) {
+    for (const high of [900, 568]) for (const [place, kind] of [['dialog', 'skip'], ['dialog', 'start'], ['dialog', 'settings'], ['dialog', 'long'], ...(width > 320 ? [['floating', 'plain'], ['floating', 'wordy']] : []), ['join', ''], ...(width === 320 && high === 900 ? [['list', 'skip'], ['list', 'start']] : [])]) {
       await page.setViewportSize({ width, height: high }); await page.evaluate(([p, k]) => window.__draw(p, k), [place, kind]);
       if (place === 'floating') await page.locator('[role=alertdialog]').waitFor({ timeout: 5000 }); await page.waitForTimeout(700);
       const r = await page.evaluate(readable, place), words = `${lang}, ${width} x ${high} px, text ${scale}, ${place}, ${kind}`;
