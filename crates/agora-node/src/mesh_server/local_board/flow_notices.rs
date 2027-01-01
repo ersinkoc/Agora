@@ -98,10 +98,12 @@ fn write_or_remove_committed(store: &Path, ids: &BTreeSet<String>) -> bool {
 }
 
 /// Only committed rows are visible between board operations. A step stages
-/// its rows under the board lock, then confirms or removes them before unlock.
+/// its rows under the board lock, then confirms, hides or removes them before unlock.
 #[derive(Default)]
 pub(super) struct Pending {
     rows: Vec<OwedNotice>,
+    // Still part of the bounded file, but only a new opening snapshot can settle these.
+    unsettled: BTreeSet<String>,
     // Match against the board as it was opened, even if a later step has run
     // by the time the unread file becomes available.
     unread: Option<BTreeSet<String>>,
@@ -132,6 +134,13 @@ impl Pending {
         pending
     }
 
+    fn confirmed_ids(&self, rows: &[OwedNotice]) -> BTreeSet<String> {
+        rows.iter()
+            .filter(|n| !self.unsettled.contains(&n.id))
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
     fn retry(&mut self, store: &Path) {
         let Some(live) = &self.unread else {
             if self.dirty {
@@ -147,7 +156,9 @@ impl Pending {
         };
         let before = rows.len();
         rows.retain(|n| {
-            let keep = committed.contains(&n.id) || live.contains(&n.flow_digest);
+            let keep = self.unsettled.contains(&n.id)
+                || committed.contains(&n.id)
+                || live.contains(&n.flow_digest);
             if !keep {
                 crate::log_line!("flow: dropping notice {} of an uncommitted step", n.id);
             }
@@ -168,7 +179,7 @@ impl Pending {
             return;
         }
         // Promote rows proven by the opening snapshot before it advances.
-        let kept = ids(&rows);
+        let kept = self.confirmed_ids(&rows);
         if kept != committed && !write_or_remove_committed(store, &kept) {
             return;
         }
@@ -179,31 +190,36 @@ impl Pending {
 
     pub(super) fn pending(&mut self, store: &Path) -> Vec<OwedNotice> {
         self.retry(store);
-        self.rows.clone()
+        self.rows
+            .iter()
+            .filter(|n| !self.unsettled.contains(&n.id))
+            .cloned()
+            .collect()
     }
 
     fn save(&mut self, store: &Path) {
         // Never retire a marker until the new main file is on disk.
         self.dirty = self.unread.is_some()
             || !write_or_remove(store, &self.rows)
-            || !write_or_remove_committed(store, &ids(&self.rows));
+            || !write_or_remove_committed(store, &self.confirmed_ids(&self.rows));
     }
 
     pub(super) fn committed(&mut self, store: &Path) {
         // Stage already wrote the main file. A failed stage needs both
         // writes retried on the next pass, not just the marker update.
         if self.unread.is_none() && !self.dirty {
-            self.dirty = !write_or_remove_committed(store, &ids(&self.rows));
+            self.dirty = !write_or_remove_committed(store, &self.confirmed_ids(&self.rows));
         }
     }
 
-    pub(super) fn forget(&mut self, drop_ids: &[String]) {
-        self.rows.retain(|n| !drop_ids.contains(&n.id));
+    pub(super) fn defer(&mut self, ids: &[String]) {
+        self.unsettled.extend(ids.iter().cloned());
     }
 
     pub(super) fn remove(&mut self, store: &Path, drop_ids: &[String]) {
         let before = self.rows.len();
-        self.forget(drop_ids);
+        self.rows
+            .retain(|n| self.unsettled.contains(&n.id) || !drop_ids.contains(&n.id));
         if self.rows.len() != before {
             self.save(store);
         }
@@ -508,6 +524,73 @@ mod tests {
         assert!(board.pending_flow_notices().is_empty());
         assert!(!main.exists());
         assert!(!path.with_file_name(COMMITTED_FILE).exists());
+    }
+
+    #[test]
+    fn t18872_frozen_board_keeps_an_unsettled_notice_through_another_delivery() {
+        use agora_mesh::flow_runs::FlowRuns;
+
+        for landed in [false, true] {
+            let (path, mut board) = fixture(&format!("frozen-{landed}"));
+            let delivered = send(&mut board, "earlier", 1);
+            let before = flow(2, 0);
+            let mut after = before.clone();
+            after.task = Some("t-2".into());
+            let staged = board.stage_flow_notices("p", &before, &after, &[notice("later")], 2);
+            assert_eq!(staged.len(), 1);
+
+            // Model both possible disk images when the writer cannot establish the outcome.
+            // A second handle installs the image without updating the first handle's receipt.
+            let mut disk = super::super::LocalBoards::empty(
+                path.clone(),
+                "n",
+                BTreeSet::from(["p".to_string()]),
+            );
+            if landed {
+                disk.flows.entry("p".into()).or_default().insert(
+                    after.sha256,
+                    FlowRuns::of_cards(after.clone(), &[]).unwrap(),
+                );
+            }
+            disk.commit_rows(1, Vec::new()).unwrap();
+            drop(disk);
+            board.fail_store_write = true;
+            assert!(board.commit_rows(1, Vec::new()).is_err());
+            assert!(board.is_failed());
+            board.forget_flow_notices_in_memory(std::slice::from_ref(&staged[0].id));
+            assert_eq!(board.pending_flow_notices(), vec![delivered.clone()]);
+            board.clear_flow_notices(std::slice::from_ref(&delivered.id));
+            assert!(board.pending_flow_notices().is_empty());
+            drop(board);
+
+            let stored: super::super::Stored =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let expected = if landed { staged } else { Vec::new() };
+            assert_eq!(restore(&path, &stored.flows), expected, "landed={landed}");
+        }
+    }
+
+    #[test]
+    fn t18872_delivery_between_unsettled_notices_never_confirms_either() {
+        let (path, mut board) = fixture("between");
+        let first = send(&mut board, "deliver first", 1);
+        let last = send(&mut board, "deliver last", 2);
+        let stage = |board: &mut super::super::LocalBoards, sha, at| {
+            let before = flow(sha, 0);
+            let mut after = before.clone();
+            after.task = Some("t-2".into());
+            let rows = board.stage_flow_notices("p", &before, &after, &[notice("held")], at);
+            board.forget_flow_notices_in_memory(std::slice::from_ref(&rows[0].id));
+            (flows::store_one("p", &after), rows[0].clone())
+        };
+        let (landed, owed) = stage(&mut board, 2, 3);
+        board.clear_flow_notices(&[first.id]);
+        let _ = stage(&mut board, 3, 4);
+        assert_eq!(board.pending_flow_notices(), vec![last.clone()]);
+        board.clear_flow_notices(&[last.id]);
+        assert!(board.pending_flow_notices().is_empty());
+        assert!(read_committed(&path).unwrap().is_empty());
+        assert_eq!(restore(&path, &[landed]), vec![owed]);
     }
 
     #[test]

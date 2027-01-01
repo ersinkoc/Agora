@@ -966,10 +966,9 @@ impl LocalBoards {
         self.flow_notices.remove(&self.path, ids);
     }
 
-    /// t-17166: removes staged notices from memory only (leaving the sidecar file on disk for the next start's `restore` to decide by
-    /// `flow_digest`), used when a commit left the board frozen (`is_failed()`).
+    /// Hide notices after an uncertain write. Keep them on disk for the next opening snapshot.
     pub(in crate::mesh_server) fn forget_flow_notices_in_memory(&mut self, ids: &[String]) {
-        self.flow_notices.forget(ids);
+        self.flow_notices.defer(ids);
     }
 
     /// t-17166: whether a previous write left this board frozen (`BoardUnavailable`, outcome unknown).

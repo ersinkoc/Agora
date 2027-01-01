@@ -1,0 +1,1 @@
+- A flow message can now survive a lost board write confirmation even when another message is delivered before restart.
