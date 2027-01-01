@@ -1,8 +1,9 @@
 # Plugins: write a panel for the web window
 
 A **plugin** adds one to four panels to the web window (and the desktop app). Each panel is shown in a pane like a built-in one,
-inside a sandboxed frame. A plugin reads what the person allowed and draws in its pane. It never acts: it cannot answer a request,
-send a prompt, start, stop or type into anything, change a setting or a theme, or sign anything. It connects to nothing: no fetch,
+inside a sandboxed frame. A plugin reads what the person allowed and draws in its pane. If the person allows it, it can also open a
+panel, focus an agent or prepare a message that is not sent, and only after the person clicks or presses a key in its pane, runs one of its
+commands or clicks terminal text it handles. It cannot answer a request, send a prompt, start, stop or type into anything, change a setting or a theme, or sign anything. It connects to nothing: no fetch,
 WebSocket, WebRTC, or file from another origin. Everything it runs is in its package.
 
 ## Where it goes
@@ -64,7 +65,8 @@ The person allows each one; none is allowed by default. These only read:
 | `theme.read` | the scheme and the colour tokens of the window's theme |
 | `pane.context` | the pane's id and kind, what it follows, and the bound agent's id and name |
 
-These act on the window's layout, and only right after the person clicks or types in the plugin's pane:
+These act on the window. The first three work only right after the person clicks or presses a key in the plugin's pane, or runs one of its
+commands; a command allows one action within two seconds:
 
 | Capability | What it does |
 | --- | --- |

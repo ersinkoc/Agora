@@ -50,7 +50,7 @@ Terminal istemcisinde Boşluk bir İnceleme kartını seçer, `*` görünenlerin
 
 Bekleyen sütunundaki kartta **Bir ajana ver** seçeneğini kullanın.
 Bağlı bir makinede çalışan, görevi alabilecek bir proje ajanı seçin. Seçenek varsa aynı listeden yeni bir ajan da başlatabilirsiniz.
-Alıcıyı kontrol edin ve **Görevi ver** ile onaylayın. Bağımlılıkları tamamlanmamış veya başka bir ajanın üstlendiği görev reddedilebilir.
+Alıcıyı kontrol edin ve **Görevi ver** ile onaylayın. Başka bir ajanın üstlendiği görev reddedilebilir. Dayandığı görevlerden biri hâlâ açık veya sürüyorsa da reddedilebilir; İnceleme'de bekleyen bir görev buna engel olmaz.
 Görev, ajan boşalana kadar bekler. Ajanın terminaline yazılmış ama gönderilmemiş bir yazı varken de bekler: yazıyı gönderin ya da silin.
 15 dakika sonra hâlâ bekliyorsa görev panoya geri döner; paylaşılan panoda bu, kartın **Ayrıntılar** bölümünde yazar. Ajanın kendi ayarları ve onay gereklilikleri korunur.
 
@@ -97,7 +97,8 @@ Bir üst görevin en fazla 50 doğrudan alt görevi olabilir. Ağaç kök dahil 
 İnceleme açık bir paylaşılan panoda sahip proje ayarlarından **Boştaki ajanlar işaretli görevleri alır** seçeneğini açıp uygun makineleri ve ajan türlerini seçebilir.
 Açık kartı **Boştaki bir ajana sun** ile işaretleyin. Uygun makinelerin yerel hizmet ilkesinde `mesh.take_next = true` bulunmalıdır.
 `task_take_next` kullanma izni olan boştaki bir ajan hazır olduğunda bu aracı çağırır.
-Agora oluşturulma sırasına göre ajanın üstlenebileceği, dayandığı her görev bitmiş ya da İnceleme'de bekleyen ilk işaretli açık görevi sunar.
+Agora ajanın üstlenebileceği ilk işaretli açık görevi sunar: önce sıraya koyduğunuz görevler kendi sırasıyla, ardından kalanlar yüksek öncelikten düşüğe gelir. Önceliği eşit olanlarda panodaki yer belirler.
+Görevin dayandığı her görev bitmiş ya da İnceleme'de bekliyor olmalıdır.
 Ajan üstlendiği görevi araç yanıtından okur. Araç ajanın zaten üstlendiği görevi de döndürebilir veya uygun görev bulunmadığını bildirebilir.
 Bu işlem ajan başlatmaz ve talimat yazmaz. Sormadan çalışan ajanlar bu yolla görev alamaz.
 Görev alındığında web kartında **Üstlenildi** görünebilir. Kurallar için ADR-0131’e bakın.

@@ -101,6 +101,9 @@ Key      = a ... z | 0 ... 9 | - = [ ] \ ; ' , . / `
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` (yalnızca görünümleri kapatır) | yok |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset`, `agent.copy-name` | yok |
 
+Tarayıcınız Ctrl+W ve Ctrl+Shift+T tuşlarını kendi sekmeleri için kullanabilir; o zaman Ctrl+W tarayıcı sekmesinin tamamını kapatır.
+Böyle bir tarayıcıda görünümü, sekmesine sağ tıklayınca açılan menüden kapatın veya yeniden açın. Odak terminaldeyken Ctrl+W orada çalışan programa gider.
+
 Geçerli kısayolları görmek için **Ayarlar → Klavye** bölümünü açın. Kimliğini görmek istediğiniz komutun adının üzerine gelin.
 Kimliklerin hep görünmesi için **Ayarlar → Gelişmiş → Komut adlarını göster** seçeneğini açıp **Klavye** bölümüne dönün.
 

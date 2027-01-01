@@ -181,8 +181,8 @@ open additional courts around an orchard, a flower bed and a fountain. The arrow
 one-way paths. Agents leave space for the walker ahead and wait for room before entering a court.
 On the floor overview, their names stay at their desks. Select an agent to see them in the garden. An assignment, delivered
 handoff, or change to a working state brings them back to their floor. Agents waiting
-for your OK stay where you can find them. The **Idle** filter locates agents eligible for a
-break in the directory. The gardens use the same reported state for terminal and
+for your OK stay where you can find them. To find the agents resting in the garden, open **Places**
+and choose **State → On a break**. The gardens use the same reported state for terminal and
 structured agents. A trail marks the way back while the agent is in motion.
 **Returning to work** under **Campus** and **Places** shows who is on the way and the task title when a
 delivery started the trip. Select an agent there or in the scene to follow their route.

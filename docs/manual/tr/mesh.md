@@ -31,7 +31,7 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
 | `task_create` | `title`, `detail`, `depends_on`, `priority` (`none`, `low`, `normal`, `high`, `urgent`), `labels`, `reviews` (bu görevin incelediği görev, yalnızca panoya yazan hizmet `team.v1` destekliyorsa) | `task_id` |
 | `task_create_subtask` | `parent_task_id`, `title`, `detail`, `depends_on`, `priority`, `labels` | O görevin altında açılan yeni görevin `task_id` değeri (en çok üç düzey). İnceleme açık, paylaşılan bir pano gerekir |
 | `task_release` | `task_id`, `reason` | Üstlendiğiniz görev yeniden açıldığında `task_id` |
-| `task_claim` | `task_id` | `ok`. Görev açık, bağımlılıkları tamamlanmış olmalıdır. |
+| `task_claim` | `task_id` | `ok`. Görev açık, dayandığı her görev de bitmiş veya İnceleme'de bekliyor olmalıdır (görev ancak hepsi bitince kabul edilir). |
 | `task_complete` | `task_id`, `summary`, `refs` | `ok` |
 | `task_report_github` | `task_id`, `summary`, `refs` (isteğe bağlı), `operation` (`pull_approve`, `pull_request_changes`, `pull_comment`, `issue_comment`, `issue_close`, `issue_reopen`), `text` (isteğe bağlı, önerilen inceleme veya yorumun tam metni) | Rapor ve işlem taslağı paylaşılan panoya kaydedilince `ok`. Üstlenilmiş GitHub incelemesini tamamlar. |
 | `task_take_next` | Yok | `outcome` (`claimed`, `existing`, `empty`), `request_seq` ve sizin için yeni üstlenilen veya zaten üzerinizde olan `task` |
@@ -72,7 +72,7 @@ Web penceresinde gezinme çubuğundan **Projeler** bölümünü açıp bir proje
   Yanıt kaybolduktan sonra görev taşınmışsa kimliksiz tekrar reddedilir. Bu durumda panoya bakın.
 - `task_checkpoint` üstlendiğiniz görevin ilerlemesini kaydeder. Commit’leri, dalı, etkilenen yolları ve kısa özeti içerir (ADR-0156).
   Önce commit oluşturup uzak depoya gönderin. Yalnızca başka bir çalışma kopyasının getirebildiği değişiklikler devredilebilir.
-  Görevlerini makinenizin kendi panosunda tutan projelerde listelenir. Yeni kayıt öncekinin yerini alır. Görev el değiştirdiğinde kayıt kaldırılır.
+  Görevlerini makinenizin kendi panosunda tutan projelerde, Agora destekliyorsa paylaşılan panolarda da listelenir. Yeni kayıt öncekinin yerini alır. Görev el değiştirdiğinde kayıt kaldırılır.
 - Makine sahibi yerel hizmet ilkesinde `mesh.tell_idle = true` ile boşta bildirimlerini açabilir.
   ADR-0147 Değişiklik C’den beri varsayılan olarak kapalıdır. Belirli türler için `mesh.tell_idle = "codex, claude-code"` kullanılabilir.
   Başka bir ajanın başlattığı veya panodan atanmış bir görevi yürüten ajan ilk turundan sonra boştayken bekleyen mesajları için bildirim alır.
@@ -221,8 +221,8 @@ jobs.uncapped = on
 - Agora durduğunda ya da güncellendiğinde koşan işler başlattıkları her şeyle birlikte biter, bekleyenler sonradan başlamaz; ajana bir
   kez söylenir.
   Agora öldürülürse Linux ve macOS'ta işlerinden geriye kalanlar, Agora yeniden başladığında biter.
-- Yerel hizmetin yeniden başladıktan sonra devraldığı bir ajan, bir güncellemeden sonra da, işlerini sürdürür: yerel hizmet onun nasıl
-  başlatıldığını sakladı. İşler kapalıyken ya da daha eski bir Agora ile başlatılmış bir ajanın işleri ise yeniden başlatılana kadar
+- Yerel hizmetin yeniden başladıktan sonra devraldığı bir ajan, bir güncellemeden sonra da, yeni işler gönderebilir: yerel hizmet onun nasıl
+  başlatıldığını sakladı. Yeniden başlatmanın bitirdiği işler sürmez. İşler kapalıyken ya da daha eski bir Agora ile başlatılmış bir ajanın işleri ise yeniden başlatılana kadar
   `agent_restart_needed` ile geri çevrilir.
 
 ## Sınırlar

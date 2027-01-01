@@ -101,6 +101,9 @@ Keyboard.
 | `tabs.close-others`, `tabs.close-after`, `tabs.close-group`, `layout.close-all` (closing only closes the views) | none |
 | `layout.maximize`, `layout.split-right`, `layout.split-down`, `layout.move-out`, `layout.reset`, `agent.copy-name` | none |
 
+A browser may keep Ctrl+W and Ctrl+Shift+T for its own tabs; Ctrl+W then closes the whole browser tab. In such a browser, close a view or open
+it again from the menu of its tab (right-click). In a terminal, Ctrl+W goes to the program that runs there.
+
 Open **Settings → Keyboard** to see the current shortcuts. Hover over a command name to see its ID.
 To keep IDs visible, turn on **Settings → Advanced → Show command names** and return to **Keyboard**.
 

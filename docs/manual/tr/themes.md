@@ -28,7 +28,7 @@ değişiklik bildirilir; ancak çalışan program başlarken seçtiği renklerde
 
 - **Terminal istemcisi** için dosyayı Agora klasörüne (`$AGORA_HOME`, tanımlı değilse `~/.agora`) `themes/NAME.json` olarak kaydedin.
   Doğrudan `themes` klasöründe bulunan `*.json` dosyaları ada göre listelenir (en fazla 200).
-  `agora tui` içinde ajan listesindeyken `t` tuşuna basın veya komutlardan **Tema…** seçeneğini açın. Bir dosya kullanılamıyorsa tüm nedenleri gösterilir.
+  `agora tui` içinde ajan listesindeyken `t` tuşuna basın veya komutlardan **Tema…** seçeneğini açın. Bir dosya kullanılamıyorsa en fazla 50 neden gösterilir, kalanların sayısı belirtilir.
   Seçiminiz `tui-theme` dosyasında tek satırda tutulur. Değer `terminal`, `built-in ID`, `file dark NAME.json` veya `file light NAME.json` olabilir.
   Kullanılan dosya değiştiğinde yeniden okunur.
 - **Web penceresinde** komut paletinden (Ctrl K) **Temayı düzenle** komutunu açıp **İçe aktar…** seçeneğini kullanın.

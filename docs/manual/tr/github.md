@@ -48,7 +48,7 @@ agora wing github connect
 Makine klasörün `origin` uzak deposunu (github.com) okur, `gh` oturumuyla GitHub’dan depo bilgilerini ister ve projeyi deponun sayısal kimliğine bağlar.
 Deponun adı değişse de bağlantı korunur. Özel depolardakiler dahil tüm başlıkları projeyi okuyabilen herkes görür.
 `agora wing github disconnect` bu bağlantıyı kaldırır. GitHub App bağlantısı etkilenmez. Makinede uygulamaya bağlı olan proje zaten uygulama üzerinden okunur.
-Makine `gh` belirtecini yalnızca kontrol sırasında okur, saklamaz ve iletmez. GitHub’a yalnızca okuma istekleri gönderir.
+Makine `gh` belirtecini yalnızca kontrol sırasında okur ve GitHub’a gönderdiği okuma isteklerinde kimliğini doğrulamak için kullanır. Belirteci kaydetmez ve Agora’ya iletmez. GitHub’a yalnızca okuma istekleri gönderir.
 Kapatmak için makinenin ilke dosyasında `github.gh_read = "off"` ayarını kullanın. `agora doctor` geçerli değeri gösterir.
 
 ## Depo bağlama

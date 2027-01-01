@@ -57,7 +57,8 @@ its `gh` login, and binds the project to GitHub's numeric repository id, which i
 renames. Everyone who can read the project sees the titles, also those of a private repository.
 `agora wing github disconnect` removes the binding; a GitHub App binding is never touched. A project
 with an App binding on that machine reads through the App already. The machine reads its `gh` token
-only for a check, never keeps or sends it, and sends GitHub nothing but reads. Set
+only for a check and signs in to GitHub with it to read. It does not save the token or send it to the hub, and it asks
+GitHub for nothing but reads. Set
 `github.gh_read = "off"` in the machine's policy file to turn this off; `agora doctor` shows the value.
 
 ## Connect a repository

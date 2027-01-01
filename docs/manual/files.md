@@ -91,9 +91,10 @@ The desktop app has its own update. Updating the service does not update the app
 
 ## Kept by the web window, not in the folder
 
-The web window keeps these in the browser. Each can be exported to a file and imported again; the file is the format of its topic.
+The web window keeps these in the browser. Themes, layouts and keybindings can be exported to a file and imported again; the file is in the
+format of its topic. A plugin has no export: to load it again, use its package, or make one from its folder with `agora plugin pack FOLDER`.
 
-| What | Export file | Topic |
+| What | File | Topic |
 | --- | --- | --- |
 | themes | `theme.json` | `agora manual themes` |
 | layouts | `layout.json` | `agora manual layouts` |

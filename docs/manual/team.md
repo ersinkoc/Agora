@@ -113,8 +113,8 @@ one kind on either of two machines, run
 agora hub broadcast --machine laptop --machine desktop --kind codex "The build is ready."
 ```
 
-Repeat `--project`, `--machine` and `--kind` as needed. An agent must match every filter you supply. With no filters,
-even agents outside a project are included. Give the message as one argument or pipe UTF-8 text into the command.
+Repeat `--project`, `--machine` and `--kind` as needed. An agent must match at least one value of each kind of filter
+you use, so the example reaches the Codex agents on either machine. With no filters, even agents outside a project are included. Give the message as one argument or pipe UTF-8 text into the command.
 The limit is 4096 bytes after trimming. The result counts agents the service sent to now and machines still waiting
 to reconnect. It cannot tell you whether an agent has read the message.
 

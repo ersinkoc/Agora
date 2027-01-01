@@ -92,9 +92,10 @@ Masaüstü uygulaması ayrı güncellenir. Yerel hizmeti güncellemek uygulamay�
 
 ## Web penceresinin tarayıcıda sakladıkları
 
-Web penceresi aşağıdaki verileri tarayıcıda tutar. Her birini ilgili konuda açıklanan biçimde dosyaya aktarabilir ve tekrar içe alabilirsiniz.
+Web penceresi aşağıdaki verileri tarayıcıda tutar. Temaları, yerleşimleri ve kısayolları ilgili konuda açıklanan biçimde dosyaya aktarabilir ve tekrar içe alabilirsiniz.
+Eklentiler dışa aktarılmaz. Bir eklentiyi yeniden yüklemek için paketini kullanın veya klasöründen `agora plugin pack FOLDER` ile paket oluşturun.
 
-| İçerik | Dışa aktarılan dosya | Konu |
+| İçerik | Dosya | Konu |
 | --- | --- | --- |
 | Temalar | `theme.json` | `agora manual themes` |
 | Yerleşimler | `layout.json` | `agora manual layouts` |

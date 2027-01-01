@@ -46,8 +46,8 @@ In the terminal client, Space chooses a Review card, `*` chooses all shown (or n
 
 On a Backlog card, choose **Give to an agent**. Pick a running agent from the project on a connected machine that
 can take tasks, or start a new one from the picker when that option is available. Check who will receive the task
-and confirm **Give the task**. A task whose dependencies are unfinished or that another agent has already claimed
-can be refused. A task waits until the agent is free. It also waits while words somebody typed into the agent's terminal
+and confirm **Give the task**. A task that another agent has already claimed can be refused, and so can one that depends
+on a task still open or in progress; a task waiting in Review does not hold it back. A task waits until the agent is free. It also waits while words somebody typed into the agent's terminal
 are not sent yet: send or delete them. If it still waits after 15 minutes, the task comes back to the board; on a shared
 board its **Details** say so. The agent keeps its own settings and approval requirements.
 
@@ -97,7 +97,8 @@ the root.
 On a Review-enabled shared board, the owner can enable **Idle agents take marked tasks** in the project's settings
 and choose eligible machines and agent kinds. Mark an open card with **Offer to an idle agent**. Eligible nodes
 also need `mesh.take_next = true` in their policy. An idle agent that is allowed to use `task_take_next` calls it
-when ready. The hub offers the first marked, open task it can claim in creation order, with each dependency done or waiting in Review.
+when ready. The hub offers the first marked, open task it can claim: tasks you put in order come first, in that order;
+the others follow by higher priority, and tasks of the same priority by their place on the board. Each task it depends on must be done or waiting in Review.
 The agent reads the claimed task from the tool response. The tool can also return its existing claim or say the
 board has nothing available. Pickup starts no agent and types no prompt. An agent that acts without asking is
 ineligible. The web card can show **Picked up** after the claim. See ADR-0131 for the pickup rules.

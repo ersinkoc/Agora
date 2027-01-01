@@ -2,7 +2,8 @@
 
 Bir **eklenti** web penceresine ve masaüstü uygulamasına bir ile dört arasında panel ekler.
 Her panel yerleşik paneller gibi bir bölmede, yalıtılmış bir çerçevede gösterilir.
-Eklenti izin verdiğiniz verileri okur ve kendi bölmesinde gösterir. İstek yanıtlayamaz, talimat gönderemez, bir şey başlatamaz, durduramaz veya terminale yazamaz.
+Eklenti izin verdiğiniz verileri okur ve kendi bölmesinde gösterir.
+İzin verirseniz panel açabilir, bir ajanı öne getirebilir veya gönderilmemiş bir mesaj taslağı hazırlayabilir; bunu yalnızca bölmesinde tıkladığınızda veya bir tuşa bastığınızda, komutlarından birini çalıştırdığınızda ya da terminalde eşleştiği bir metne tıkladığınızda yapabilir. İstek yanıtlayamaz, talimat gönderemez, bir şey başlatamaz, durduramaz veya terminale yazamaz.
 Ayar ya da tema değiştiremez, imza atamaz. Ağ bağlantısı kuramaz. Fetch, WebSocket, WebRTC kullanamaz veya başka bir kaynaktan dosya alamaz.
 Çalıştırdığı her şey paketinde bulunur.
 
@@ -67,7 +68,7 @@ Her yeteneğe ayrı izin verirsiniz. Varsayılan olarak hiçbiri açık değildi
 | `theme.read` | Pencere temasının açık veya koyu oluşu ve renk değerleri |
 | `pane.context` | Bölmenin kimliği, türü, neyi izlediği ve bağlı ajanın kimliği ile adı |
 
-Aşağıdaki yetenekler pencere yerleşimini etkiler. Yalnızca eklenti bölmesinde tıkladıktan veya bir tuşa bastıktan hemen sonra kullanılabilir.
+Aşağıdaki yetenekler pencereyi etkiler. İlk üçü yalnızca eklenti bölmesinde tıkladıktan veya bir tuşa bastıktan ya da eklentinin bir komutunu çalıştırdıktan hemen sonra kullanılabilir. Komut, iki saniye içinde tek bir işleme izin verir.
 
 | Yetenek | İşlevi |
 | --- | --- |

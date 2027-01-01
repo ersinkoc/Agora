@@ -126,7 +126,7 @@ Yerel hizmet çalıştığı hâlde yanıt vermiyorsa komutlar en fazla 15 saniy
 
 | Kod | Anlamı |
 | --- | --- |
-| 0 | Durum idle veya done oldu ya da istenen `--until` durumuna ulaşıldı (`working` dahil) |
+| 0 | Durum idle veya done oldu ya da `--until` ile istendiyse working oldu. Bekleme blocked durumunda biterse 3, exited durumunda biterse 4 döner; `--until` ile istendiğinde de böyledir |
 | 1 | Yerel hizmet yok, ajan bilinmiyor veya yerel hizmet isteği reddetti |
 | 2 | Komut hatalı kullanıldı |
 | 3 | blocked, ajan sizi bekliyor |

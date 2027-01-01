@@ -41,7 +41,7 @@ are notified when it changes, but a running program can keep its initial colours
 
 - **Terminal client:** save it as `themes/NAME.json` in the Agora folder (`$AGORA_HOME`, else `~/.agora`). Every `*.json` file
   directly in that folder is listed (at most 200, by name). In `agora tui`, press `t` in the agent list (or **Theme…** in the
-  commands): a file that cannot be used shows every reason. The choice is kept in `tui-theme` (one line: `terminal`,
+  commands): a file that cannot be used shows up to 50 reasons, then how many more. The choice is kept in `tui-theme` (one line: `terminal`,
   `built-in ID` or `file dark NAME.json` / `file light NAME.json`). The file in use is read again when it changes.
 - **Web window:** the person opens **Edit theme** (command palette, Ctrl K) and chooses **Import…**. The window keeps its themes in
   the browser, not in a folder.

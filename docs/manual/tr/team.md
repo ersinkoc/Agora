@@ -119,7 +119,7 @@ Hizmetin çalıştığı makinede yerel oturumunuzu da kullanabilirsiniz. Örne�
 agora hub broadcast --machine laptop --machine desktop --kind codex "The build is ready."
 ```
 
-`--project`, `--machine` ve `--kind` seçeneklerini gerektiği kadar yineleyin. Ajanın belirttiğiniz her süzgece uyması gerekir.
+`--project`, `--machine` ve `--kind` seçeneklerini gerektiği kadar yineleyin. Ajan, kullandığınız her süzgeç türünde en az bir değere uymalıdır. Yukarıdaki örnek iki makineden herhangi birindeki Codex ajanlarına ulaşır.
 Süzgeç kullanmazsanız proje dışındaki ajanlar da kapsama girer. Mesajı tek bir bağımsız değişken olarak verin veya UTF-8 metni boru hattıyla komuta iletin.
 Baştaki ve sondaki boşluklar atıldıktan sonra sınır 4096 bayttır. Sonuçta hizmetin hemen mesaj gönderdiği ajan sayısı ve yeniden bağlanması beklenen makine sayısı görünür.
 Ajanın mesajı okuyup okumadığını buradan öğrenemezsiniz.

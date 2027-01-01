@@ -126,7 +126,7 @@ Exit codes of `prompt --wait` and `wait`:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | idle or done, or the `--until` state was reached (`working` included) |
+| 0 | idle or done, or working when `--until` asked for it; a wait that ends in blocked returns 3 and one that ends in exited 4, also when `--until` asked for them |
 | 1 | an error: no node, an unknown agent, a refusal from the node |
 | 2 | a usage error |
 | 3 | blocked: the agent needs the person |

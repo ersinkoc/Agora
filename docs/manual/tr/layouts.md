@@ -174,7 +174,7 @@ Daha çok masası olan binalarda meyve ağaçlarının, çiçek tarhının ve ç
 Ajanlar önden yürüyene mesafe bırakır ve avluya girmeden önce yer açılmasını bekler.
 Katın genel görünümünde adları masalarında kalır. Bahçedeki ajanı görmek için adını seçin.
 Atama, teslim edilen bir devir veya çalışma durumuna geçiş ajanı katına geri getirir. Onayınızı bekleyen ajanlar kolay bulabileceğiniz yerde kalır.
-Rehberde **Boşta** süzgeciyle molaya çıkabilecek ajanları bulabilirsiniz. Bahçeler terminal ajanları ve sohbet ajanları için aynı durum bilgisini kullanır.
+Bahçede dinlenen ajanları bulmak için **Rehber** bölümünde **Durum → Molada** seçeneğini kullanın. Bahçeler terminal ajanları ve sohbet ajanları için aynı durum bilgisini kullanır.
 Ajan hareket halindeyken bir iz dönüş yolunu gösterir.
 **Kampüs** ve **Rehber** altındaki **İşe dönen ajanlar** bölümünde yoldaki ajanları ve dönüşü bir teslimat başlattıysa görev başlığını görebilirsiniz.
 Rotasını izlemek için ajanı buradan veya sahneden seçin. Başka yere bakmak için sürükleyin. **Görünümü sıfırla** ile izlemeye devam edin.
