@@ -204,7 +204,8 @@ Main window layout: see `ux/main-window.md`.
 ## 6. Security
 
 - Device enrollment: each node is approved once and receives a client certificate (mTLS).
-- Per-node and per-project policies (for example "agents on this node need approval for shell commands").
+- Per-node policy, a file on the machine that no hub can change (for example `signed_commands`: which commands a hub or window sends need a
+  grant signed by a trusted device). What an agent asks the person is up to the agent's own program.
 - Approvals queue: permission requests from L2/L3 agents (and detected blocked prompts from L1) appear
   centrally and can be answered from any client, including mobile.
 - Secrets stay on nodes. The hub stores references only.

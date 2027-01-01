@@ -76,6 +76,16 @@ a stretch of use.
   expiry. A grant for another node does not verify.
 - The blast radius of a grant is its scope and time; `node` scope with all commands is allowed but the console defaults to one agent, one hour.
 
+> **Note (2027-01-01, t-18699), no decision changed:** `approval_required`, which the Context and the decision name as what the node
+> enforces for an agent's own requests, is not in force. `approvals::Policy` exists in the code and is used by its tests only; no policy
+> line, flag or file fills it. What asks a person on an agent's behalf today is its program's own permission question, a start it asks for, and
+> acting without asking. Certain commands of a person need a device's signature of their own beside that, among them a start in a chosen
+> folder, a clone, a preview, installing an agent, pausing a machine's agents, and a node's update and restart
+> (`crates/agora-node/src/grants.rs`). `signed_commands` is built as this ADR says.
+>
+> Later the same day (t-18703) `approvals::Policy` and its `approval_required` list were taken out of the code, as nothing set them. What a
+> person is asked did not change. A list of actions that always ask would be a new decision.
+
 ## Consequences
 - Schema: `GrantCreate`, `GrantList`, `GrantRevoke` and their results (new message numbers), golden fixtures, error code
   `approval.grant_required`. `schema-breaking` stays green.
