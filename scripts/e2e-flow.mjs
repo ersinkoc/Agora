@@ -355,8 +355,11 @@ try {
   const wide = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${origin}/#/board`);
-  await page.reload();
+  // The new layout writes its own address again while it is drawn, and `goto` can take that for its own arrival: a reload at once then
+  // reads the page before. So it waits for what a person sees.
   const picker = page.locator('[data-phone-board-project]');
+  await picker.waitFor({ timeout: 30000 });
+  await page.reload();
   await picker.waitFor({ timeout: 30000 });
   const [shared, own1] = await picker.locator('option').evaluateAll((o, id) => [o.find((x) => x.value === id)?.value, o.find((x) => x.value !== id && x.value.includes(id))?.value], pid);
   await picker.selectOption(shared);
