@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shortCount } from './components/sessionChoice';
-import { actionKey } from './net/audit';
+import { actionKey } from './pages/auditWords';
 import { addWords, chooseLanguage, directionOf, getLanguage, getLanguagePreference, pickLanguage, setLanguage, subscribeLanguage, t } from './i18n';
 
 // Every key the UI asks for must exist in locales/en/web.ftl (a missing key would render as its id).
@@ -88,7 +88,7 @@ describe('i18n', () => {
   it('keeps a card\'s own words apart: the same keys in both languages, none also in web.ftl (t-15510)', () => {
     const ids = (src: string) => [...src.matchAll(/^([a-z0-9-]+) =/gm)].map((m) => m[1] as string);
     const web = new Set(ids(readFileSync('../../locales/en/web.ftl', 'utf8')));
-    for (const file of ['reach-proxy.ftl', 'device.ftl', 'office.ftl']) {
+    for (const file of ['reach-proxy.ftl', 'device.ftl', 'office.ftl', 'audit.ftl']) {
       const en = ids(readFileSync(`../../locales/en/${file}`, 'utf8'));
       const tr = ids(readFileSync(`../../locales/tr/${file}`, 'utf8'));
       expect(en.length, file).toBeGreaterThan(5);

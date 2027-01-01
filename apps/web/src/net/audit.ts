@@ -59,9 +59,6 @@ export async function loadAudit(token: string, who: string, fetcher: typeof fetc
   }
 }
 
-/** The locale key for an action's name: `AgentStop` → `audit-action-agentstop`, `user.add` → `audit-action-user-add`. */
-export const actionKey = (action: string): string => `audit-action-${action.replace(/[._]/g, '-').toLowerCase()}`;
-
 /** K18: a decision the machine reported carries a mark after its outcome: `:late` (the hub's own request had failed) or `:machine`
  *  (reported by the machine: decided there, or answered after the hub restarted). Only on decision outcomes. */
 export type OutcomeMark = 'late' | 'machine';

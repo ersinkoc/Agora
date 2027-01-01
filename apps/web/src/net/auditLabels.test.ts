@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { t } from '../i18n';
-import { actionKey } from './audit';
+import { actionKey } from '../pages/auditWords';
 
 // t-935: the Activity page names each command the hub audits by its variant of `CommandRequest.command` (the field's name in CamelCase,
 // as prost names it: `enroll` is "Enroll"). One with
-// no words in web.ftl was shown raw ("PreviewList", "hub.record_publish"); every command now has a label, and a new one must too.
+// no words in audit.ftl was shown raw ("PreviewList", "hub.record_publish"); every command now has a label, and a new one must too.
 it('has words for every command the audit trail can name', () => {
   const proto = readFileSync('../../schema/agora/v1/commands.proto', 'utf8');
   const body = proto.slice(proto.indexOf('oneof command {'));

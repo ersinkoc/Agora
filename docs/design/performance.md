@@ -2292,6 +2292,15 @@ the code itself. Comments are left out of these files at build time.
 without a part's words names one of them. It sees keys written out and keys built from a fixed beginning; a key that comes whole from
 data is not seen, except a manifest's label, which it refuses.
 
+**The Activity log too** (2027-01-01): `audit.ftl` (278 messages, `AuditPage`, which opens from Settings, a link or the command palette).
+The entry stood about 500 bytes over its line. Only the log's name and its link stay in `web.ftl`.
+
+| bytes | before | after | line |
+|---|---|---|---|
+| entry (the sign-in screen), gzip | 207,508 | 203,529 | 207,000 |
+| a window opened with a session, gzip | 929,035 | 924,998 | 987,000 |
+| the whole app as embedded | 1,911,441 | 1,913,192 | 1,920,000 |
+
 ### The sign-in screen is its own entry (t-6575, 2026-12-12)
 
 The entry chunk draws what every page needs first (the safe-mode key, the theme and kept theme packs, the desktop app's zoom keys, the

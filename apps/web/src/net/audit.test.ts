@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { actionKey, loadAudit, outcomeKind, outcomeMark } from './audit';
+import { actionKey } from '../pages/auditWords';
+import { loadAudit, outcomeKind, outcomeMark } from './audit';
 
 const reply = (status: number, body: unknown = []) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
 

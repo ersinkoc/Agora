@@ -1,18 +1,20 @@
 {
- "note": "Typed product-name uses per file (check-brand.mjs). It may only shrink.",
- "total": 1498,
- "files": {
-  "locales/en/cli.ftl": 429,
-  "locales/en/desktop.ftl": 1,
-  "locales/en/errors.ftl": 50,
-  "locales/en/notify.ftl": 4,
-  "locales/en/tui.ftl": 28,
-  "locales/en/web.ftl": 229,
-  "locales/tr/cli.ftl": 439,
-  "locales/tr/desktop.ftl": 1,
-  "locales/tr/errors.ftl": 50,
-  "locales/tr/notify.ftl": 4,
-  "locales/tr/tui.ftl": 28,
-  "locales/tr/web.ftl": 235
- }
+  "note": "Typed product-name uses per file (check-brand.mjs). It may only shrink.",
+  "total": 1498,
+  "files": {
+    "locales/en/audit.ftl": 17,
+    "locales/en/cli.ftl": 429,
+    "locales/en/desktop.ftl": 1,
+    "locales/en/errors.ftl": 50,
+    "locales/en/notify.ftl": 4,
+    "locales/en/tui.ftl": 28,
+    "locales/en/web.ftl": 212,
+    "locales/tr/audit.ftl": 18,
+    "locales/tr/cli.ftl": 439,
+    "locales/tr/desktop.ftl": 1,
+    "locales/tr/errors.ftl": 50,
+    "locales/tr/notify.ftl": 4,
+    "locales/tr/tui.ftl": 28,
+    "locales/tr/web.ftl": 217
+  }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { actionKey, outcomeKind, outcomeMark, personId, type AuditResult, type AuditRow } from '../net/audit';
+import { actionKey } from './auditWords';
+import { outcomeKind, outcomeMark, personId, type AuditResult, type AuditRow } from '../net/audit';
 import { errorText } from '../net/errorText';
 import { visible } from '../net/hidden';
 import { getLanguage, t } from '../i18n';
