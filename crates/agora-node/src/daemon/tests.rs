@@ -2357,6 +2357,546 @@ pub(super) mod announce_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(unix)]
+    #[derive(Clone, Copy)]
+    enum PipeTakeUp {
+        Before(i32),
+        OtherProcess,
+        After,
+        Unknown,
+        StopAsked,
+    }
+
+    #[cfg(unix)]
+    struct PipeChild(std::process::Child);
+
+    #[cfg(unix)]
+    impl PipeChild {
+        fn end(&mut self) {
+            if self.0.try_wait().unwrap().is_none() {
+                self.0.kill().unwrap();
+            }
+            self.0.wait().unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for PipeChild {
+        fn drop(&mut self) {
+            // A failed assertion must not leave the fake process behind.
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Attach says Running. A test gate orders a real reader's confirmed exit
+    /// before reclaim; no process has to die at a lucky instant.
+    #[cfg(unix)]
+    fn pipe_take_up(tag: &str, case: PipeTakeUp) {
+        use crate::holder::{HolderHub, HolderSetup};
+        use crate::holder_link::{self as link, Reply, Request};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        if !agora_platform::HOLDER_BUILT {
+            return;
+        }
+        let me = std::process::id();
+        let start = agora_platform::process_start_time(me).unwrap();
+        let child = std::process::Command::new(crate::supervisor::fake_agent_bin::path_buf())
+            .arg("--linger")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let child = Arc::new(Mutex::new(PipeChild(child)));
+        let process = agora_platform::process_identity(pid).unwrap();
+        let old_run = crate::supervisor::held_run_of(&process).unwrap();
+        let dir = std::env::temp_dir().join(format!("a48-{tag}-{me}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = AgentId::new("agent-1");
+        let project =
+            agora_core::ProjectId::portable("12345678-1234-4234-8234-123456789abc").unwrap();
+        let socket = link::socket_path(&dir);
+        agora_platform::ensure_private_dir(socket.parent().unwrap()).unwrap();
+        let key = [9u8; link::PROOF_KEY_LEN];
+        agora_platform::write_private(&link::key_path(&socket), &key).unwrap();
+        let listener = agora_platform::local_listen(&socket).unwrap();
+        let ended = Arc::new(AtomicBool::new(!matches!(
+            case,
+            PipeTakeUp::After | PipeTakeUp::Unknown
+        )));
+        let released = Arc::new(AtomicUsize::new(0));
+        let holder_starts = Arc::new(AtomicUsize::new(0));
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let (peer_ended, peer_released, peer_starts, peer_order) = (
+            ended.clone(),
+            released.clone(),
+            holder_starts.clone(),
+            order.clone(),
+        );
+        let code = if let PipeTakeUp::Before(code) = case {
+            code
+        } else {
+            0
+        };
+        let peer_child = child.clone();
+        let peer = std::thread::spawn(move || {
+            let mut s = listener.accept().unwrap();
+            let next = |s: &mut agora_platform::LocalStream| {
+                link::read_frame(s, Duration::from_secs(10))
+                    .ok()
+                    .flatten()
+                    .map(|(p, _)| Request::decode(&p).unwrap())
+            };
+            let Some(Request::Hello { version }) = next(&mut s) else {
+                panic!("hello")
+            };
+            let Some(Request::Challenge { nonce }) = next(&mut s) else {
+                panic!("challenge")
+            };
+            link::write_frame(
+                &mut s,
+                &Reply::HelloOkProof {
+                    version,
+                    holder_pid: me,
+                    holder_start: start,
+                    proof: link::holder_proof(&key, &nonce, me, start),
+                }
+                .encode(),
+                None,
+            )
+            .unwrap();
+            let info = |state| link::AgentInfo {
+                agent: "agent-1".into(),
+                pid,
+                state,
+            };
+            let data = |state| link::PipeData {
+                info: info(state),
+                dropped: 0,
+                eof: matches!(state, link::AgentState::Exited { .. }),
+                seen: Vec::new(),
+                fresh: Vec::new(),
+            };
+            while let Some(request) = next(&mut s) {
+                let state = if peer_ended.load(Ordering::SeqCst) {
+                    link::AgentState::Exited {
+                        code: Some(code),
+                        signal: None,
+                    }
+                } else {
+                    link::AgentState::Running
+                };
+                let reply = match request {
+                    Request::Attach => Reply::AttachDone { count: 0 },
+                    Request::AttachPipes => {
+                        link::write_frame(
+                            &mut s,
+                            &Reply::PipeData(data(link::AgentState::Running)).encode(),
+                            None,
+                        )
+                        .unwrap();
+                        Reply::AttachDone { count: 1 }
+                    }
+                    Request::PipeRead { .. }
+                        if matches!(case, PipeTakeUp::Unknown)
+                            && !peer_ended.load(Ordering::SeqCst) =>
+                    {
+                        Reply::Refused {
+                            code: link::Refusal::Busy,
+                            holder_version: link::LINK_VERSION_NEWEST,
+                        }
+                    }
+                    Request::PipeRead { .. } => Reply::PipeData(data(state)),
+                    Request::List => Reply::Agents(if peer_released.load(Ordering::SeqCst) == 0 {
+                        vec![info(state)]
+                    } else {
+                        Vec::new()
+                    }),
+                    Request::Signal { .. } => {
+                        peer_child.lock().unwrap().end();
+                        peer_ended.store(true, Ordering::SeqCst);
+                        peer_order.lock().unwrap().push("kill");
+                        Reply::Ok
+                    }
+                    Request::Release { .. } => {
+                        peer_released.fetch_add(1, Ordering::SeqCst);
+                        peer_order.lock().unwrap().push("release");
+                        Reply::Ok
+                    }
+                    Request::StartPipe(_) | Request::StartPipePassing { .. } => {
+                        peer_starts.fetch_add(1, Ordering::SeqCst);
+                        panic!("take-up must not start a second pipe agent")
+                    }
+                    _ => Reply::Ok,
+                };
+                if link::write_frame(&mut s, &reply.encode(), None).is_err() {
+                    break;
+                }
+            }
+        });
+        let cfg = NodeConfig {
+            resume_all: true,
+            node_id: "n1".into(),
+            socket: dir.join("node.sock"),
+            data_dir: dir.join("data"),
+            worktree_root: dir.join("wt"),
+            manifests_dir: dir.join("manifests"),
+            projects: vec![],
+            limits: Default::default(),
+        };
+        let shared = crate::shared_items::agent_servers_file(
+            &cfg.data_dir.join(crate::shared_items::DIR),
+            id.as_str(),
+        );
+        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        std::fs::write(&shared, b"{}").unwrap();
+        let git_dir = crate::gitconfig::directory(&cfg.data_dir);
+        std::fs::create_dir_all(&git_dir).unwrap();
+        let git_file = git_dir
+            .canonicalize()
+            .unwrap()
+            .join("agent-0123456789abcdef0123456789abcdef");
+        std::fs::write(&git_file, b"[user]\nname = test\n").unwrap();
+        for copy in crate::gitconfig::companions(&git_file) {
+            std::fs::write(copy, b"test").unwrap();
+        }
+        let ledger = crate::ledger::Ledger::open(&cfg.data_dir, 1).unwrap();
+        let Body::AgentStarted(mut started) = started_body(id.as_str()) else {
+            unreachable!()
+        };
+        started.run_id = old_run.to_vec();
+        started.project_id = project.to_string();
+        let folder = dir.canonicalize().unwrap().to_string_lossy().into_owned();
+        let workspace_id = format!("directory:{folder}");
+        ledger.observe(
+            &Body::WorkspaceRegistered(v1::WorkspaceRegistered {
+                workspace_id: workspace_id.clone(),
+                node_id: "n1".into(),
+                project_id: project.to_string(),
+                path: folder.clone(),
+                git_root: folder,
+                branch: String::new(),
+                managed_worktree: false,
+                files_changed: 0,
+            }),
+            2,
+        );
+        ledger.observe(
+            &Body::AgentWorkspaceBound(v1::AgentWorkspaceBound {
+                agent_id: id.as_str().into(),
+                workspace_id,
+            }),
+            2,
+        );
+        ledger.observe(&Body::AgentStarted(started), 2);
+        ledger.observe(
+            &Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: id.as_str().into(),
+                session_id: "s-1".into(),
+            }),
+            3,
+        );
+        let mut recorded = process;
+        if matches!(case, PipeTakeUp::OtherProcess) {
+            recorded.started += 1;
+        }
+        assert!(ledger.record_held_adapter(
+            id.as_str(),
+            &crate::ledger::HeldAdapterRecord {
+                run: old_run,
+                holder: (me, start),
+                process: recorded,
+                since_ms: 0,
+                session: "s-1",
+                capabilities: &[],
+                launched_level: Some("worktree"),
+                next_level: "worktree",
+                held: Some((false, Some(&git_file))),
+            },
+            4
+        ));
+        if matches!(case, PipeTakeUp::StopAsked) {
+            ledger.ask_stop(&[id.as_str()], 5);
+        }
+        ledger.flush().unwrap();
+        drop(ledger);
+        let ledger = Arc::new(crate::ledger::Ledger::open(&cfg.data_dir, 5000).unwrap());
+        let info = |id: &AgentId| agora_mesh::broker::AgentInfo {
+            id: id.clone(),
+            kind: "probe".into(),
+            node: "n1".into(),
+            project: project.to_string(),
+            label: id.as_str().into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        let open = || {
+            let server =
+                crate::mesh_server::MeshServer::new(&dir.join("m"), Default::default()).unwrap();
+            server.open_inboxes(&cfg.data_dir).unwrap();
+            server.mesh().lock().unwrap().reserve_ids(10_000, 1_000_000);
+            server
+        };
+        let sender = AgentId::new("agent-2");
+        {
+            let old = open();
+            for (who, run) in [(&id, old_run), (&sender, [2; 16])] {
+                old.bind_handoff_run(who, &project.to_string(), Some(run));
+                old.register(info(who)).unwrap();
+            }
+            old.mesh()
+                .lock()
+                .unwrap()
+                .send_message(&sender, id.as_str(), "keep this", &[], None, now_ms())
+                .unwrap();
+            old.flush_inboxes();
+        }
+        let inbox = cfg
+            .data_dir
+            .join("inboxes")
+            .join(crate::ledger::run_hex(&old_run));
+        assert!(inbox.exists());
+        let mesh = Arc::new(open());
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n1"),
+            restart: Default::default(),
+            terminal: Default::default(),
+            limits: Default::default(),
+        });
+        let command = serde_json::to_string(&[
+            crate::supervisor::fake_agent_bin::path(),
+            "--adapter".into(),
+        ])
+        .unwrap();
+        sup.register(agora_adapters::Manifest::parse(&format!(
+            "kind = \"probe\"\ndisplay_name = \"P\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = {command}\n"
+        )).unwrap());
+        let runs = mesh.clone();
+        sup.set_run_hook(Box::new(move |agent, project, run| {
+            runs.bind_handoff_run(agent, project, run)
+        }));
+        let launches = Arc::new(AtomicUsize::new(0));
+        let (launched, registry, launch_order) = (launches.clone(), mesh.clone(), order.clone());
+        sup.set_launch_hook(Box::new(move |l| {
+            registry
+                .register(agora_mesh::broker::AgentInfo {
+                    id: l.id.clone(),
+                    kind: "probe".into(),
+                    node: "n1".into(),
+                    project: l.project.clone(),
+                    label: "probe".into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap();
+            launched.fetch_add(1, Ordering::SeqCst);
+            launch_order.lock().unwrap().push("bind");
+            None
+        }));
+        let abort = mesh.clone();
+        let log = ledger.clone();
+        sup.set_abort_hook(Box::new(move |id| abort.start_failed(id, &log)));
+        let hub = Arc::new(HolderHub::new(HolderSetup {
+            home: dir.clone(),
+            exe: dir.join("unused"),
+        }));
+        let greeting = hub.greet_existing(Instant::now(), |_| false);
+        let gated_child = child.clone();
+        super::END_HELD_PIPE_CHILD.with(|end| {
+            *end.borrow_mut() = Some(Box::new(move || gated_child.lock().unwrap().end()));
+        });
+        super::WAIT_FOR_HELD_PIPE_EXIT.set(matches!(
+            case,
+            PipeTakeUp::Before(_) | PipeTakeUp::OtherProcess
+        ));
+        let taken =
+            crate::daemon::workers::take_up_held(&hub, greeting, &mut sup, &ledger, &cfg, &[]);
+        super::WAIT_FOR_HELD_PIPE_EXIT.set(false);
+        super::END_HELD_PIPE_CHILD.with(|end| {
+            end.borrow_mut().take();
+        });
+        if matches!(case, PipeTakeUp::After | PipeTakeUp::Unknown) {
+            assert_eq!(taken.len(), 1);
+            assert!(sup.list().iter().any(|v| v.id == id && v.running));
+            assert!(!ledger.get(id.as_str()).unwrap().interrupted());
+            assert!(queued_for_resume(&ledger, now_ms()).is_empty());
+            assert_eq!(released.load(Ordering::SeqCst), 0);
+            // Only now does it end: the successful reclaim is an ordinary end.
+            child.lock().unwrap().end();
+            ended.store(true, Ordering::SeqCst);
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                let events = sup.tick(Instant::now());
+                if events
+                    .iter()
+                    .any(|e| matches!(e, SupervisorEvent::Exited { agent, .. } if *agent == id))
+                {
+                    ledger.observe(
+                        &Body::AgentExited(v1::AgentExited {
+                            agent_id: id.as_str().into(),
+                            exit_code: 0,
+                            ..Default::default()
+                        }),
+                        now_ms(),
+                    );
+                    break;
+                }
+                assert!(Instant::now() < until, "pipe exit was not processed");
+                std::thread::yield_now();
+            }
+            assert_eq!(
+                ledger.get(id.as_str()).unwrap().end,
+                crate::ledger::END_SELF
+            );
+            assert!(queued_for_resume(&ledger, now_ms()).is_empty());
+        } else {
+            assert!(
+                taken.is_empty(),
+                "a confirmed exit must not be announced as taken up"
+            );
+            assert!(sup.list().is_empty());
+            assert!(!mesh.is_registered(&id));
+            assert_eq!(launches.load(Ordering::SeqCst), 0);
+            assert!(
+                released.load(Ordering::SeqCst) > 0,
+                "old holder id must be released before resume"
+            );
+            if matches!(case, PipeTakeUp::StopAsked) {
+                assert!(crate::daemon::workers::still_wanted(
+                    &ledger,
+                    vec![id.as_str().to_string()],
+                    &Default::default(),
+                    true,
+                    &[],
+                    now_ms()
+                )
+                .is_empty());
+                assert!(ledger.get(id.as_str()).unwrap().stop_asked);
+            } else {
+                assert!(ledger.get(id.as_str()).unwrap().interrupted());
+                assert_eq!(queued_for_resume(&ledger, now_ms()), ["agent-1"]);
+                assert!(!shared.exists());
+                let wrong = matches!(case, PipeTakeUp::OtherProcess);
+                assert_eq!(
+                    git_file.exists(),
+                    wrong,
+                    "only the recorded process's Git file goes"
+                );
+                for copy in crate::gitconfig::companions(&git_file) {
+                    assert_eq!(copy.exists(), wrong);
+                }
+                assert!(inbox.exists());
+                assert_eq!(
+                    mesh.plan_lost_mail(&ledger, "n1", &cfg.data_dir, now_ms(), &|kind| sup
+                        .resumable(kind))
+                        .unwrap(),
+                    0
+                );
+                mesh.sweep_inboxes(&ledger);
+                assert!(inbox.exists());
+                let token = mesh.begin_kept_resume(&id).unwrap();
+                sup.restore(crate::supervisor::Restore {
+                    id: id.clone(),
+                    kind: "probe".into(),
+                    project: project.clone(),
+                    folder: dir.canonicalize().unwrap(),
+                    directory: true,
+                    branch: String::new(),
+                    session: Some("s-1".into()),
+                    carry_on: false,
+                    private_config: None,
+                    account: None,
+                    picked: false,
+                    fork_of: None,
+                    moved: None,
+                })
+                .unwrap();
+                assert!(released.load(Ordering::SeqCst) > 0);
+                sup.resume(&id, Instant::now()).unwrap();
+                let run = sup.live_run_id(&id).unwrap();
+                mesh.bind_handoff_run(&id, &project.to_string(), Some(run));
+                assert!(mesh.adopt_kept(&id, token, run));
+                assert!(!mesh.adopt_kept(&id, token, run));
+                let page = mesh.mesh().lock().unwrap().inbox(&id, None, 50).unwrap();
+                let bodies: Vec<_> = page
+                    .iter()
+                    .filter(|m| m.kind == "message")
+                    .map(|m| m.body.as_str())
+                    .collect();
+                assert_eq!(bodies, ["keep this"]);
+                assert!(matches!(
+                    sup.resume(&id, Instant::now()),
+                    Err(crate::supervisor::SupervisorError::StillRunning(_))
+                ));
+                assert_eq!(launches.load(Ordering::SeqCst), 1);
+                let order = order.lock().unwrap();
+                assert!(
+                    order.iter().position(|v| *v == "release").unwrap()
+                        < order.iter().position(|v| *v == "bind").unwrap()
+                );
+                drop(order);
+                let now = now_ms();
+                ledger.observe(&started_body(id.as_str()), now);
+                ledger.mark_auto_resumed(id.as_str(), now);
+                assert!(crate::daemon::workers::still_wanted(
+                    &ledger,
+                    vec![id.as_str().to_string()],
+                    &Default::default(),
+                    true,
+                    &[],
+                    now
+                )
+                .is_empty());
+                sup.stop(&id).unwrap();
+            }
+        }
+        assert_eq!(holder_starts.load(Ordering::SeqCst), 0);
+        drop(sup);
+        drop(hub);
+        peer.join().unwrap();
+        drop(mesh);
+        drop(ledger);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t18948_a_clean_exit_during_pipe_take_up_keeps_one_resume_and_unread_mail() {
+        pipe_take_up("clean", PipeTakeUp::Before(0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t18948_a_crash_during_pipe_take_up_keeps_one_resume_and_unread_mail() {
+        pipe_take_up("crash", PipeTakeUp::Before(7));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t18948_a_different_process_keeps_its_git_file() {
+        pipe_take_up("other", PipeTakeUp::OtherProcess);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t18948_a_pipe_exit_after_reclaim_is_an_ordinary_end() {
+        pipe_take_up("after", PipeTakeUp::After);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t18948_a_passing_pipe_read_refusal_does_not_restart_the_agent() {
+        pipe_take_up("unknown", PipeTakeUp::Unknown);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn t18948_a_stop_asked_for_before_take_up_does_not_resume() {
+        pipe_take_up("stop", PipeTakeUp::StopAsked);
+    }
+
     /// ADR-0060 Amendment D: an agent whose last state could not be written is not brought back by itself, whatever the setting, neither
     /// at once nor in a later round.
     #[test]
@@ -6014,6 +6554,27 @@ fn a_round_that_hangs_is_waited_for_less_at_a_stop() {
 #[cfg(unix)]
 thread_local! {
     static WAIT_FOR_HELD_EXIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WAIT_FOR_HELD_PIPE_EXIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static END_HELD_PIPE_CHILD: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(unix)]
+pub(super) fn wait_for_held_pipe_exit(adapter: &mut agora_adapters::host::Adapter) {
+    if WAIT_FOR_HELD_PIPE_EXIT.get() {
+        END_HELD_PIPE_CHILD.with(|end| {
+            if let Some(end) = end.borrow_mut().take() {
+                end();
+            }
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        while adapter.exit_status(Duration::ZERO).is_none() {
+            assert!(
+                Instant::now() < until,
+                "the pipe reader did not collect the fake holder's exit"
+            );
+            std::thread::yield_now();
+        }
+    }
 }
 
 #[cfg(unix)]

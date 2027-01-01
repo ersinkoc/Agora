@@ -3259,13 +3259,50 @@ fn take_up_of(
         // as step 5 checks a terminal; its Git file is taken only once the adoption succeeded, the process checked once more then.
         let held_pid = p.info.pid;
         let confined = confined_take_up(&entry, held_pid, session.pid);
-        if sup
-            .adopt_held_pipe(restore, reattach, p, session, confined, Instant::now())
-            .is_err()
-        {
-            say_not_taken(&id, "not attached");
-            ended_pipes.push(gone(&id));
-            continue;
+        // Once the exit is confirmed the process can already be gone. Remember
+        // this proof now so only that launch's private Git file can be collected.
+        let recorded_launch = entry.confined_by == agora_platform::CONFINED_BY
+            && !entry.git_config.is_empty()
+            && recorded_process(&entry, held_pid);
+        match sup.adopt_held_pipe_with(
+            restore,
+            reattach,
+            p,
+            session,
+            confined,
+            Instant::now(),
+            |adapter| {
+                #[cfg(all(test, unix))]
+                super::tests::wait_for_held_pipe_exit(adapter);
+                reclaim_terminal(ledger, &id, (session.pid, session.start), || {
+                    adapter.exit_status(Duration::ZERO).is_some()
+                })
+            },
+        ) {
+            Ok(true) => {}
+            Ok(false) => {
+                // The adapter has been dropped and its holder id released. Do not
+                // bind the old inbox or announce this ended run as taken up.
+                crate::log_line!("holder: {id}: ended during take-up");
+                if crate::ledger::id_number(&id).is_some() {
+                    let _ = std::fs::remove_file(crate::shared_items::agent_servers_file(
+                        &cfg.data_dir.join(crate::shared_items::DIR),
+                        &id,
+                    ));
+                }
+                if recorded_launch {
+                    drop(crate::gitconfig::LaunchFile::take_over(
+                        &cfg.data_dir,
+                        Path::new(&entry.git_config),
+                    ));
+                }
+                continue;
+            }
+            Err(_) => {
+                say_not_taken(&id, "not attached");
+                ended_pipes.push(gone(&id));
+                continue;
+            }
         }
         if let Some(file) = taken_launch_file(cfg, &entry, held_pid) {
             sup.take_up_adapter_file(&AgentId::new(id.clone()), file);
@@ -3300,7 +3337,6 @@ fn take_up_of(
             &entry.start_grant_id,
             &grant_project,
         );
-        ledger.reclaim(&id, (session.pid, session.start), now_ms());
         let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
         taken_up.push((AgentId::new(id), known));
     }

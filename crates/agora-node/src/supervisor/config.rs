@@ -584,12 +584,30 @@ impl Supervisor {
     pub fn adopt_held_pipe(
         &mut self,
         r: Restore,
-        mut reattach: Reattach,
+        reattach: Reattach,
         pipe: HeldPipe,
         session: &Arc<HolderSession>,
         confined: bool,
         now: Instant,
     ) -> Result<(), SupervisorError> {
+        self.adopt_held_pipe_with(r, reattach, pipe, session, confined, now, |_| true)
+            .map(|_| ())
+    }
+
+    /// Reclaim before binding the old run's inbox or announcing it as running.
+    /// A confirmed exit leaves the interruption and inbox for resume. Dropping the
+    /// local adapter collects and releases its held process before this returns false.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn adopt_held_pipe_with(
+        &mut self,
+        r: Restore,
+        mut reattach: Reattach,
+        pipe: HeldPipe,
+        session: &Arc<HolderSession>,
+        confined: bool,
+        now: Instant,
+        reclaim: impl FnOnce(&mut Adapter) -> bool,
+    ) -> Result<bool, SupervisorError> {
         if reattach.session_id.is_empty() {
             return Err(SupervisorError::Spawn("no session".into()));
         }
@@ -604,20 +622,31 @@ impl Supervisor {
         // ADR-0093 decision 3 and ADR-0104 decision 1: the waiting requests and the newest reports from what the earlier node had.
         let replay = newest_reported(&mut reattach, &pipe.seen);
         let io = session.pipe_io(id.as_str(), pipe.fresh, pipe.dropped, pipe.info.pid);
-        let adapter = match Adapter::attach_held(io, replay) {
+        let mut adapter = match Adapter::attach_held(io, replay) {
             Ok(a) => a,
             Err(e) => {
                 self.unrestore(&id);
                 return Err(SupervisorError::Spawn(e.to_string()));
             }
         };
+        // Check before reclaim: an error must not clear the interruption of an
+        // adapter this supervisor cannot keep. No fallible step follows reclaim.
+        if !self.adapters.contains_key(&id) {
+            return Err(SupervisorError::NotFound(id));
+        }
+        if !reclaim(&mut adapter) {
+            self.unrestore(&id);
+            return Ok(false);
+        }
         // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working.
         let run_id = process_run_id(adapter.pid(), adapter.is_held());
         self.notify_run(&id, &project, run_id);
         let mesh = self.join_mesh(&id, &kind, &project, &worktree, None, true);
         let skip_policy = self.skip_permissions;
+        // Infallible: checked before reclaim; the shared hooks above cannot remove
+        // an entry from this supervisor's plain adapter map.
         let Some(e) = self.adapters.get_mut(&id) else {
-            return Err(SupervisorError::NotFound(id));
+            unreachable!("adapter checked before reclaim; shared hooks cannot remove it");
         };
         e.run_id = run_id;
         if let Some(wake) = &self.supervise_wake {
@@ -660,7 +689,7 @@ impl Supervisor {
         }
         let turns = e.capabilities.iter().any(|c| c == "turns");
         e.rich.taken_up(reattach.state, turns, now);
-        Ok(())
+        Ok(true)
     }
 
     /// t-12031: the modes a node that ended unclean saw the held process `pid` set, when this take-up has no snapshot: from the file

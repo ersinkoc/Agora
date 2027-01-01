@@ -12,9 +12,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Decide whether to document a state check before retrying or reserve a distinct exit status for scripts.
   Some terminal commands (stop, prompt, config, start) keep only the code. Preserve the hub’s relayed flag to distinguish unsent requests.
 
-- **Check an ACP agent that ends during take-up** (t-18602). A pipe agent can report running at attach and end before
-  `Ledger::reclaim` in `take_up_of`. Test with a fake holder whether a confirmed exit there should leave it interrupted for
-  automatic resume, as for terminals, without treating an unanswered request as an exit or starting it twice.
+- **ACP take-up limits** (t-18948, t-18602). An exit not yet in the adapter's cached status when take-up reclaims it is still an
+  ordinary end; the check narrows that interval but does not eliminate it. Lines still held when a confirmed exit prevents take-up are not
+  shown, as for terminals. A confined launch's Git file stays when its process ended before its identity could be checked for
+  adoption: the node has no proof that it may collect that file.
 
 - **A bounded Windows helper can stay suspended if its launcher ends at creation** (t-18507, agent-12, by reading, 2026-12-31).
   `windows::spawn_bounded_child` creates the process suspended and only then puts it into its kill-on-close job. The timed change counter
