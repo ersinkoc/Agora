@@ -512,6 +512,7 @@ mod tests {
         "tui-app-cmd-allow",
         "tui-app-cmd-deny",
         "tui-app-start-read",
+        "tui-app-start-read-first",
         "tui-tab-answer",
         "tui-tab-answer-",
         "tui-chat-answer",

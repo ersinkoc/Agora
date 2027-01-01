@@ -457,7 +457,11 @@ tui-cleanup-done = { $count ->
 tui-cleanup-failed = Could not forget a machine ({ $code }); { $count } forgotten before it.
 # ADR-0106: "Clean up old machines" chosen by a member or a viewer. Nothing was sent.
 tui-cleanup-role = Only the owner can clean up old machines. Nothing was sent.
-tui-app-start-read = You read the whole request. Press y to allow it or n to deny it.
+tui-app-start-read = Request read. y allows, n denies.
+tui-app-start-read-first = Press y to read the whole request.
+tui-tab-answer-read-first = Press Alt+Y to read the whole request.
+tui-tab-answer-reader = q goes back, then Alt+Y allows and Alt+N denies
+tui-app-card-more = … { $count } more lines
 
 # ADR-0088: a machine saw a server listening. The terminal cannot show the page; the window's Preview opens it.
 tui-preview-suggested = { $agent } says its app is on port { $port } ({ $machine }). Open it from Preview in the window.

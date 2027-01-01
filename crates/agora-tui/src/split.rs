@@ -1080,8 +1080,14 @@ pub fn details_with_signs(
         crate::client::answered_approval(s, Some(selected))
     };
     if let Some(a) = answered {
-        if let Some(card) = start_card_lines_for(a, usize::from(width).saturating_sub(1), t, viewer)
+        if let Some(mut card) =
+            start_card_lines_for(a, usize::from(width).saturating_sub(1), t, viewer)
         {
+            if in_tab && !viewer {
+                if let Some(hint) = card.last_mut() {
+                    *hint = t(key!("tui-tab-answer"), &[]);
+                }
+            }
             let mut lines = vec![t(key!("tui-attention"), &[])];
             lines.extend(card);
             let whole = width > 0 && lines.len() <= room;
@@ -1090,7 +1096,7 @@ pub fn details_with_signs(
                 let hidden = lines.len() - (room - 1);
                 lines.truncate(room - 1);
                 lines.push(t(
-                    key!("tui-split-card-more"),
+                    key!("tui-app-card-more"),
                     &[("count", Arg::Num(i64::try_from(hidden).unwrap_or(i64::MAX)))],
                 ));
             }
@@ -2851,7 +2857,7 @@ mod tests {
         assert_eq!(short.start, Some(("mac2/a9".into(), false)));
         assert_eq!(short.lines.len(), 4);
         assert!(
-            short.lines[3].starts_with("tui-split-card-more"),
+            short.lines[3].starts_with("tui-app-card-more"),
             "{:#?}",
             short.lines
         );
@@ -2867,7 +2873,7 @@ mod tests {
             !hidden
                 .lines
                 .iter()
-                .any(|l| l.starts_with("tui-split-card-more")),
+                .any(|l| l.starts_with("tui-app-card-more")),
             "{:#?}",
             hidden.lines
         );

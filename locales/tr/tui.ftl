@@ -427,7 +427,11 @@ tui-cleanup-keys = y unutur · r unutur ve yeniden bağlanırlarsa reddeder · b
 tui-cleanup-done = { $count } makine unutuldu.
 tui-cleanup-failed = Bir makine unutulamadı ({ $code }); öncesinde { $count } unutuldu.
 tui-cleanup-role = Eski makineleri yalnızca sahip temizleyebilir. Hiçbir şey gönderilmedi.
-tui-app-start-read = İsteğin tamamını okudunuz. İzin vermek için y, reddetmek için n.
+tui-app-start-read = Tamamını okudunuz. y izin verir, n reddeder.
+tui-app-start-read-first = Tamamını okumak için y tuşuna basın.
+tui-tab-answer-read-first = Tamamını okumak için Alt+Y tuşlarına basın.
+tui-tab-answer-reader = q geri döner, sonra Alt+Y izin verir, Alt+N reddeder
+tui-app-card-more = … { $count } satır daha
 
 # ADR-0088: bir makine dinleyen bir sunucu gördü. Terminal sayfayı gösteremez; pencerenin Önizleme bölümü açar.
 tui-preview-suggested = { $agent }, uygulamasının { $port } portunda olduğunu söylüyor ({ $machine }). Pencerede Önizleme'den açın.

@@ -537,6 +537,16 @@ pub(super) fn answer_in_tab(
     answer_command(say, session, rx, c, area, target, reply)
 }
 
+pub(super) fn start_reader_notice(say: &Say, in_tab: bool, read: bool) -> String {
+    let id = match (in_tab, read) {
+        (false, false) => key!("tui-app-start-read-first"),
+        (true, false) => key!("tui-tab-answer-read-first"),
+        (false, true) => key!("tui-app-start-read"),
+        (true, true) => key!("tui-tab-answer"),
+    };
+    say.text(id, &[])
+}
+
 /// Answers the request `target` names with `reply`. Returns whether the hub's state will change.
 pub(super) fn answer_command(
     say: &Say,
@@ -607,15 +617,23 @@ pub(super) fn answer_command(
             c.drawn_requests.mark_read(&id);
         }
         if reply == Answer::Allow && !c.drawn_requests.read(&id) {
+            let in_tab = c.app.focus == agora_tui::app::Focus::Terminal;
             let read = over_console(say, c, session, None, rx, |_, ask| {
-                read_start(&a, ask, &text, false)
+                read_start_with_hint(
+                    &a,
+                    ask,
+                    &text,
+                    Some(if in_tab {
+                        key!("tui-tab-answer-reader")
+                    } else {
+                        key!("tui-split-answer-read")
+                    }),
+                )
             });
             if read {
                 c.drawn_requests.mark_read(&id);
-                c.notice = say.text(key!("tui-app-start-read"), &[]);
-            } else {
-                c.notice = say.text(key!("tui-split-read-first"), &[]);
             }
+            c.notice = start_reader_notice(say, in_tab, read);
             return false;
         }
         if reply == Answer::Allow

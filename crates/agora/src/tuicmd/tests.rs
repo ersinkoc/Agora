@@ -4433,7 +4433,7 @@ mod viewer_console_tests {
                 "back={back}"
             );
             assert!(rows(&h).is_empty());
-            assert_eq!(c.notice, say.text(key!("tui-split-read-first"), &[]));
+            assert_eq!(c.notice, say.text(key!("tui-app-start-read-first"), &[]));
         }
     }
 
@@ -4505,6 +4505,29 @@ mod viewer_console_tests {
     }
 
     #[test]
+    fn t18951_start_reader_hints_fit_the_footer_without_covering_the_card() {
+        let area = Area { width: 80, ..WIDE };
+        for catalog in [
+            agora_i18n::Catalog::english(),
+            agora_i18n::Catalog::turkish(),
+        ] {
+            let say = Say(catalog);
+            for in_tab in [false, true] {
+                for read in [false, true] {
+                    let mut c = wide_console(area);
+                    c.notice = start_reader_notice(&say, in_tab, read);
+                    assert!(!c.notice.contains("Enter"));
+                    assert!(c.notice.contains(if in_tab { "Alt+Y" } else { "y" }));
+                    assert!(agora_tui::app::text_width(&c.notice) <= 53, "{}", c.notice);
+                    c.note.open = true;
+                    picture(&say, &mut c, area, None);
+                    assert!(!c.note.drawn, "{}", c.notice);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn t18923_a_long_notice_does_not_forget_a_read_start_at_eighty_columns() {
         let say = Say(agora_i18n::Catalog::english());
         let area = Area { width: 80, ..WIDE };
@@ -4522,10 +4545,11 @@ mod viewer_console_tests {
             let id = a.approval_id.clone();
             picture(&say, &mut c, area, None);
             c.drawn_requests.mark_read(&id);
+            let long = notice != say.text(key!("tui-app-start-read"), &[]);
             c.notice = notice;
             c.note.open = true;
             picture(&say, &mut c, area, None);
-            assert!(c.note.drawn);
+            assert_eq!(c.note.drawn, long);
             c.note.open = false;
             c.notice.clear();
             picture(&say, &mut c, area, None);

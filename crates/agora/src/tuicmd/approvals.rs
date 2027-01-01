@@ -357,6 +357,20 @@ pub(super) fn read_start(
     text: agora_tui::render::Text<'_>,
     viewer: bool,
 ) -> bool {
+    read_start_with_hint(
+        a,
+        ask,
+        text,
+        (!viewer).then_some(key!("tui-split-answer-read")),
+    )
+}
+
+pub(super) fn read_start_with_hint(
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    ask: &mut dyn Asker,
+    text: agora_tui::render::Text<'_>,
+    hint: Option<&str>,
+) -> bool {
     read_request_rows(
         ask,
         text,
@@ -364,9 +378,9 @@ pub(super) fn read_start(
             // The reader takes no answer, so its card names the way to one instead of the keys the side panel names.
             let width = usize::from(cols).saturating_sub(3);
             let mut lines = start_card_lines_for(a, width, text, true)?;
-            if !viewer {
+            if let Some(hint) = hint {
                 lines.push(String::new());
-                lines.push(text(key!("tui-split-answer-read"), &[]));
+                lines.push(text(hint, &[]));
             }
             Some(lines)
         },
