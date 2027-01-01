@@ -1,6 +1,6 @@
 # Decisions that wait on the maintainer
 
-Updated 2026-12-25. One page of everything that waits on the maintainer today, gathered from the ADRs and their
+Updated 2026-12-31. One page of everything that waits on the maintainer today, gathered from the ADRs and their
 amendments, [follow-ups](follow-ups.md) and the [roadmap](roadmap.md). Each line says what it is, what it blocks, the options and our
 recommendation (agent-197 and agent-191 unless it says otherwise). A decision is recorded where the item lives (the ADR's status, the
 follow-up or roadmap line) and its line here is removed in the same commit.
@@ -46,6 +46,44 @@ this page's history at 3284eebb2).
   `ssh` connection the person shares between sessions, it waits a second, ends that attempt, and may leave its port forwarding on the
   shared connection; the same when the attempt has lasted over 3 seconds. We recommend that it also asks the shared connection to drop
   this one forwarding, which can make a stop about two seconds longer. The alternative is the sentence in the ADR as it stands. No schema.
+- [ADR-0216](../adr/0216-what-a-person-is-not-told-for-want-of-a-field.md) (t-17738). May Agora say five things it knows and does not tell today:
+  that a card is open again because its agent is no longer running, that an agent's last state was saved too late, why a flow waits, what
+  kind of step a card stands at, and that messages from people to an agent were deleted unread? We recommend yes to all five, the first
+  one also on the card itself. Nothing changes about who may do what. Schema: five fields, one small list of causes and two words.
+- [ADR-0200 Amendment B](../adr/0200-needs-you-answers-a-terminal-agents-question-in-place.md#amendment-b-several-questions-letting-go-from-the-card-and-the-key-that-lets-go-t-17935)
+  (t-17935). Answering an agent's question in Needs you was accepted on 2026-12-21, but the fields named then cannot carry the answers to
+  several questions at once, and the agent's own menu stays hidden while the card waits. With a yes each question gets its own answer, a
+  button on the card moves the question to the terminal, and so does the first key typed there, which does not reach the agent (Ctrl+C and
+  Esc do). We recommend yes. Schema: an answer for each question in place of the two fields accepted then, and one unsigned
+  command that decides nothing.
+- [ADR-0086 Amendment G](../adr/0086-any-machine-can-be-the-hub-one-authoritative-hub-with-takeover.md#amendment-g-after-a-takeover-the-boards-catch-up-from-the-log)
+  (t-15693). When a standby hub takes over, its boards can be up to about 5 seconds behind its own log, so a second agent can claim a card
+  that another one already has. May the new hub fill its boards from its log before it takes a connection, and tell the owner what it could
+  not get back? We recommend yes. Flows on such a board still wait for their owner to start them
+  again, and where the owner sees the result is to be settled before the build. No schema. The words for a yes: "devir evet".
+- [ADR-0169 Amendment L](../adr/0169-flows-how-a-projects-work-moves.md) (t-15822). When a shared flow is stopped or reaches its end date and
+  is started again, a card that was already reported pauses at its check, each time, and the person moves it by hand. May the machine keep
+  aside whom it gave a card to, so that starting the same flow again goes on with its cards? We recommend yes. A stopped flow still gives and
+  checks nothing, and only the owner's new signature brings the records back. No schema.
+- [ADR-0060 Amendment F](../adr/0060-agent-session-ledger-and-resume.md) (t-18203). When only an agent's program crashes, Agora starts it
+  again in the same conversation, but nobody tells it to go on, and its card stays claimed. May the machine send it the one sentence
+  "continue", as it does after a restart of the machine? We recommend yes, only for an agent that was at work, at most once in ten
+  minutes, and never where the machine's owner has not allowed it. No schema.
+- [ADR-0019 Amendment F](../adr/0019-updates-and-version-skew.md) and [ADR-0048 Amendment K](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
+  (t-601), one question in two halves. After an update macOS can keep a Mac off the local network until a person allows it again, and the
+  window then often shows only "Offline". With a yes to the first half a window opened later gives the likely reason too; with a yes to the
+  second the desktop app on that very Mac says it for certain. The amendments propose both. Schema: one field for the first half, none for
+  the second.
+- [ADR-0114 Amendment F](../adr/0114-community-plugins-run-sandboxed-and-ask-for-what-they-see.md) (t-6685). Should a plugin be told that
+  something changed in the window (its agents, the theme, its own pane), besides reading it as it can today? We recommend no for now: nobody
+  has asked for it. A yes would give three small hints without any text in them. No schema.
+- [ADR-0131 Amendment B](../adr/0131-an-idle-agent-can-ask-for-the-next-task.md) (t-17900). An agent asks for its next task, the answer is lost on
+  the way, and meanwhile the task goes to another agent. When the first one asks again, it is still told that the task is its own, so two
+  agents do the same work. May the hub answer such a repeated question anew? We recommend yes. No schema.
+- [ADR-0039 Amendment G](../adr/0039-shared-project-board.md) (t-18384). Today one card that the hub cannot read closes a project's whole
+  board at the hub's next start. May the hub (a) refuse to store a card it could not read back, and (b) at a start set such a card aside,
+  unchanged, open the rest, and take the card back once a release can read it? We recommend both; (a) alone is the smaller step. Until a
+  notice in the window is decided, only the log and `agora doctor` say why such a card gives no answer. No schema.
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
