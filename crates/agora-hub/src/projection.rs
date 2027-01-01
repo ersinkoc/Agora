@@ -6353,6 +6353,57 @@ pub(crate) mod tests {
         assert!(a.signed_detail);
     }
 
+    /// The waiting requests stand in the order they were asked, whatever their ids: a new one never comes before the one being read.
+    #[test]
+    fn waiting_requests_stand_oldest_first_in_the_snapshot() {
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, started("a")));
+        let order = |v: &View| -> Vec<String> {
+            let s = crate::server::snapshot_of(v, 1);
+            s.approvals.into_iter().map(|a| a.approval_id).collect()
+        };
+        for (seq, id, at_ms) in [
+            (2, "z-first", 100),
+            (3, "m-second", 200),
+            (4, "a-third", 300),
+            (5, "b-same-time", 300),
+            (6, "0-no-time", 0),
+        ] {
+            let mut e = ev("n1", seq, asked(id));
+            e.at_ms = at_ms;
+            v.apply(&e);
+            assert_eq!(order(&v)[0], "n1/z-first", "after {id}");
+        }
+        let all = [
+            "n1/z-first",
+            "n1/m-second",
+            "n1/a-third",
+            "n1/b-same-time",
+            "n1/0-no-time",
+        ];
+        assert_eq!(order(&v), all);
+        // The machine comes back and says them again, each with the time it was asked: the same order.
+        v.apply(&ev(
+            "n1",
+            7,
+            Body::NodeOnline(agora_protocol::v1::NodeOnline {
+                node_id: "n1".into(),
+                ..Default::default()
+            }),
+        ));
+        assert!(order(&v).is_empty());
+        for (seq, id, at_ms) in [
+            (8, "a-third", 300),
+            (9, "m-second", 200),
+            (10, "z-first", 100),
+        ] {
+            let mut e = ev("n1", seq, asked(id));
+            e.at_ms = at_ms;
+            v.apply(&e);
+        }
+        assert_eq!(order(&v), all[..3]);
+    }
+
     #[test]
     fn approval_cards_keep_each_machines_time_and_identity_after_replay() {
         let store = SqliteStore::open_in_memory().unwrap();

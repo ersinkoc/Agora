@@ -346,6 +346,15 @@ fn keep_fitting<T: Message>(items: Vec<T>, tag: u32, remaining: &mut usize, list
     kept
 }
 
+/// The requests that wait, the one asked first in front, so that a new one always goes behind: clients show them in this order, and the
+/// terminal client answers the first. Equal times go by id; one whose time is not known stands last.
+fn waiting_oldest_first(view: &View) -> Vec<(&String, &crate::projection::ApprovalView)> {
+    let mut waiting: Vec<_> = view.approvals.iter().collect();
+    // Stable, over a map in the order of its ids.
+    waiting.sort_by_key(|(_, a)| (a.requested_at_ms == 0, a.requested_at_ms));
+    waiting
+}
+
 /// G020: a snapshot whose lists without a fitting of their own are over the frame keeps whole items of each, in a fixed order (the
 /// pending approvals first), until the frame is full; the rest is left out (a log line says how many). Nothing else can say it at the
 /// snapshot's position.
@@ -871,9 +880,8 @@ fn fitted_window_snapshot(
                 title: t.title.clone(),
             })
             .collect(),
-        approvals: view
-            .approvals
-            .iter()
+        approvals: waiting_oldest_first(view)
+            .into_iter()
             .map(|(id, a)| v1::ApprovalSnapshot {
                 approval_id: id.clone(),
                 agent_id: a.agent_id.clone(),

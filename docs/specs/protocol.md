@@ -108,7 +108,8 @@ node resynchronizes instead of stalling (ADR-0054): it appends a resync announce
 `AgentStarted`, `AgentStateChanged` with its current state and where it came from, `AgentSessionReported` when known and
 `TerminalOpened` when it has one; for each agent of this process that has ended `AgentExited` with the last exit code the node recorded for it
 (`i32::MIN` when none was) and `TerminalClosed` when it had a terminal; `ApprovalResolved` again for the last 256 approvals
-resolved in this process; then `ApprovalRequested` for every approval still waiting. It begins with `NodeOnline` only when
+resolved in this process; then `ApprovalRequested` for every approval still waiting, oldest first, each with the `at_ms` at which it
+was asked (an older node says them by their ids, with the time of the announcement). It begins with `NodeOnline` only when
 the node's last `NodeOnline` (its process start, or an earlier announcement's) is in the lost range, at or after `from_seq`
 and before the oldest retained event; then the agents before it really died, and the announcement names only what runs now
 (no ended agents, no resolved approvals), as after a restart. If the hub has that `NodeOnline`, or the replay delivers it,
@@ -4013,7 +4014,9 @@ its `AgentStarted`, an `AgentStateChanged` that changes the state, its `AgentExi
 of an agent already done. A node that says an agent's run again (`AgentStarted` with `same_process`, after the node restarts or
 resyncs) does not re-date it: an idle agent keeps its time, and an agent in another state keeps its time if the next
 `AgentStateChanged` reports that same state back. An interrupted agent is dated by its `interrupted_at_ms` in the window when it has
-one. `ApprovalSnapshot.requested_at_ms` (10) is the `ApprovalRequested` event's `at_ms`, as the hub keeps it.
+one. `ApprovalSnapshot.requested_at_ms` (10) is the `ApprovalRequested` event's `at_ms`, as the hub keeps it. A snapshot lists the
+waiting requests by it, oldest first (equal times by id, unknown ones last), and the terminal client shows and answers them in that
+order; across machines it is as good as their clocks.
 Both are scoped exactly as the agent and the request are; 0 means unknown (a hub that does not fill them). A window seeds an agent's
 time in its state and a request's time from them, never later than its own clock, and from then on follows the events by the same
 rule: the Office's "Waiting 3 min", the desk tags' time and the dated rows of its change feed survive a reload. Neither needs a

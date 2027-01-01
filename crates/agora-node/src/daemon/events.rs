@@ -1210,7 +1210,18 @@ impl EventSink {
 
     /// `keep`: an event the disk refuses waits for room; otherwise it is an error, and the caller's to give again. Whether it was
     /// written (or waits for room): a registration that [`Known`] leaves out is not.
-    fn try_write_as(&self, mut body: Body, known: Known, keep: bool) -> io::Result<bool> {
+    fn try_write_as(&self, body: Body, known: Known, keep: bool) -> io::Result<bool> {
+        self.try_write_at(body, known, keep, now_ms())
+    }
+
+    /// [`Self::try_write_as`] for a fact of the time `at_ms`.
+    fn try_write_at(
+        &self,
+        mut body: Body,
+        known: Known,
+        keep: bool,
+        at_ms: u64,
+    ) -> io::Result<bool> {
         if let Some(ledger) = self.ledger.get().filter(|_| known == Known::Learned) {
             ledger.observe(&body, now_ms());
         }
@@ -1287,7 +1298,7 @@ impl EventSink {
         let mut ev = v1::Event {
             producer_id: self.producer.clone(),
             seq: 0,
-            at_ms: now_ms(),
+            at_ms,
             body: Some(body),
         };
         // t-13332: what waits for room goes before it.
@@ -1621,8 +1632,16 @@ impl EventSink {
         }
     }
 
+    /// A request that waits, raised now or said again: its event carries the time it was asked, so that it keeps its age and its place
+    /// among the others when the node connects anew.
     pub fn approval_requested(&self, p: &crate::approvals::Pending) {
-        self.record(Body::ApprovalRequested(v1::ApprovalRequested {
+        let now = now_ms();
+        // Unknown, or a clock that was set back since: now.
+        let asked = match p.requested_ms {
+            0 => now,
+            at => at.min(now),
+        };
+        let body = self.redact_body(Body::ApprovalRequested(v1::ApprovalRequested {
             approval_id: p.id.clone(),
             agent_id: p.agent_id.clone(),
             action: p.action.clone(),
@@ -1645,6 +1664,8 @@ impl EventSink {
             // requires v2). The start, skip and remote-start cards have domains of their own and never read it.
             signed_detail: true,
         }));
+        // As every record: what a full disk refuses waits for room.
+        let _ = self.try_write_at(body, Known::Learned, true, asked);
     }
 
     pub fn approval_resolved(&self, approval_id: &str, approved: bool, signer_device_id: &str) {

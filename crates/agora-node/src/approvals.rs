@@ -2671,10 +2671,12 @@ impl NodeApprovals {
     /// Hands every request still waiting for a decision to `record`, for the node to announce again (ADR-0054), under this queue's
     /// lock: a decision, an expiry or a withdrawal takes its request out under the same lock before its `ApprovalResolved` is
     /// recorded, so a request is announced only before that record, never after it (#1150, review of #1216, N3). `record` may take
-    /// the event sink's locks (the lock order is spawner, routes, queue, event sink) and nothing else.
+    /// the event sink's locks (the lock order is spawner, routes, queue, event sink) and nothing else. Oldest first, as they were asked.
     pub fn announce_waiting(&self, mut record: impl FnMut(&Pending)) {
         let q = self.q();
-        for p in q.pending() {
+        let mut waiting: Vec<&Pending> = q.pending().collect();
+        waiting.sort_by(|a, b| (a.requested_ms, &a.id).cmp(&(b.requested_ms, &b.id)));
+        for p in waiting {
             record(p);
         }
     }

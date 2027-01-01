@@ -2583,6 +2583,11 @@ mod rollup_tests {
         }
 
         fn feed(&mut self, body: Body) {
+            self.feed_at(self.seq + 1, body);
+        }
+
+        /// [`Self::feed`] with the time the event says.
+        fn feed_at(&mut self, at_ms: u64, body: Body) {
             let sup = Support {
                 generations: vec![1],
                 capabilities: vec![],
@@ -2607,7 +2612,9 @@ mod rollup_tests {
             })
             .unwrap();
             self.seq += 1;
-            self.hub.ingest(&mut s, &event(self.seq, body)).unwrap();
+            let mut e = Event::decode(event(self.seq, body).as_slice()).unwrap();
+            e.at_ms = at_ms;
+            self.hub.ingest(&mut s, &e.encode_to_vec()).unwrap();
         }
 
         fn state(&mut self, state: v1::AgentState) {
@@ -2637,6 +2644,43 @@ mod rollup_tests {
             )),
             ..Default::default()
         }
+    }
+
+    /// A request to start an agent that its machine says again after a new connection carries the time it was asked: its audit row has
+    /// that earlier time, stands after the rows written before it, and the chain holds.
+    #[test]
+    fn a_start_request_said_again_is_audited_at_the_time_it_was_asked() {
+        let mut f = Fixture::new(SqliteStore::open_in_memory().unwrap());
+        let ask = |id: &str| {
+            Body::ApprovalRequested(v1::ApprovalRequested {
+                approval_id: id.into(),
+                agent_id: "a-1".into(),
+                action: "agent.start".into(),
+                detail: "{}".into(),
+                ..Default::default()
+            })
+        };
+        f.feed_at(1_000, ask("first"));
+        f.feed_at(5_000, ask("second"));
+        f.feed_at(1_000, ask("first"));
+        let store = f.hub.store();
+        let rows: Vec<(u64, String)> = Audit::new(store)
+            .list(0, Some("n1/a-1"), 100)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.action == "agent.start.asked")
+            .map(|e| (e.at_ms, e.outcome))
+            .collect();
+        let row = |at, id: &str| (at, id.to_string());
+        assert_eq!(
+            rows,
+            [
+                row(1_000, "first"),
+                row(5_000, "second"),
+                row(1_000, "first")
+            ]
+        );
+        assert!(crate::audit_chain::verify(&store.lock().unwrap()).is_ok());
     }
 
     /// A minute of ok input is one row at its start, linked; a refusal, an error, an answer without a result, and an input whose agent

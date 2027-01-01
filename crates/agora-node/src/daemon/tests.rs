@@ -2611,6 +2611,48 @@ pub(super) mod announce_tests {
         );
     }
 
+    /// A node that says its waiting requests again says them oldest first, each with the time it was asked, whatever their ids: the hub
+    /// keeps their age and their order.
+    #[test]
+    fn waiting_requests_are_said_again_oldest_first_with_the_time_they_were_asked() {
+        let s = sink("restated-requests");
+        let approvals =
+            crate::approvals::NodeApprovals::new("n1", Box::new(crate::approvals::DenyAll));
+        let now = now_ms();
+        let agent = AgentId::new("agent-1");
+        let mut asked: Vec<(String, u64)> = (1..=8u64)
+            .map(|i| {
+                // The later the call, the earlier its time: the order must come from the time, not from the calls or the ids.
+                let at = now - i * 60_000;
+                let p = approvals
+                    .request(&agent, &format!("a-{i}"), "shell.exec", "ls", at)
+                    .unwrap();
+                (p.id, at)
+            })
+            .collect();
+        asked.reverse();
+        let mark = s.next_seq() - 1;
+        approvals.announce_waiting(|p| s.approval_requested(p));
+        let said: Vec<(String, u64)> = s
+            .events_after(mark)
+            .into_iter()
+            .filter_map(|e| match e.body {
+                Some(Body::ApprovalRequested(r)) => Some((r.approval_id, e.at_ms)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, asked);
+        // A time this clock has not reached yet (it was set back), and none at all: now.
+        let mut p = approvals.waiting().remove(0);
+        for at in [now + 3_600_000, 0] {
+            p.requested_ms = at;
+            let mark = s.next_seq() - 1;
+            s.approval_requested(&p);
+            let e = s.events_after(mark).remove(0);
+            assert!(e.at_ms >= now && e.at_ms <= now_ms(), "{at}: {}", e.at_ms);
+        }
+    }
+
     /// #1150 (review of #1216, N3): a request decided while an announcement runs (after it read what to say, before it records) is
     /// never stated again after its `ApprovalResolved`, whatever kind it is; a request still waiting is stated. The announcer is the
     /// one the node installs, paused where it has read the supervisor and the ledger.

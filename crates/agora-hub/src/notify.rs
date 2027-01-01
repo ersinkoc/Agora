@@ -165,6 +165,18 @@ pub enum Dropped {
 /// Same trigger and subject within this window counts as a repeat.
 pub const DEDUPE_MS: u64 = 60_000;
 
+/// A request for an answer is one thing however often its machine says it again (after each new connection), so its notice is a repeat
+/// for as long as this: far longer than a request waits.
+pub const REQUEST_TOLD_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// How long a notice of `trigger` counts as told.
+fn told_for(trigger: Trigger) -> u64 {
+    match trigger {
+        Trigger::ApprovalRequested => REQUEST_TOLD_MS,
+        _ => DEDUPE_MS,
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Router {
     last: BTreeMap<(Trigger, String), u64>,
@@ -179,7 +191,7 @@ impl Router {
     pub fn route(&mut self, prefs: &Prefs, ctx: &Context, n: &Notice) -> Outcome {
         let key = (n.trigger, n.subject.clone());
         if let Some(&prev) = self.last.get(&key) {
-            if n.at_ms >= prev && n.at_ms - prev < DEDUPE_MS {
+            if n.at_ms >= prev && n.at_ms - prev < told_for(n.trigger) {
                 return Outcome::Dropped(Dropped::Repeat);
             }
         }
@@ -224,7 +236,7 @@ impl Router {
     /// Forget dedupe entries older than the window so the table does not grow without bound.
     pub fn prune(&mut self, now_ms: u64) {
         self.last
-            .retain(|_, at| now_ms.saturating_sub(*at) < DEDUPE_MS);
+            .retain(|(trigger, _), at| now_ms.saturating_sub(*at) < told_for(*trigger));
     }
 }
 
@@ -268,6 +280,51 @@ mod tests {
             ),
             Outcome::Deliver(vec![Channel::InApp, Channel::Desktop])
         );
+    }
+
+    /// A machine that connects again says its waiting requests again, hours after other notices too: each is told once. A hub that
+    /// started again knows of none and tells it again.
+    #[test]
+    fn a_request_said_again_is_told_once_until_the_hub_restarts() {
+        let p = Prefs::default();
+        let request = |at| notice(Trigger::ApprovalRequested, "n1/a", at);
+        let mut r = Router::new();
+        assert!(matches!(
+            r.route(&p, &ctx(), &request(1_000)),
+            Outcome::Deliver(_)
+        ));
+        // What the notifier does for each later notice: the table is pruned at its time.
+        r.prune(1_000 + 9 * DEDUPE_MS);
+        let _ = r.route(
+            &p,
+            &ctx(),
+            &notice(Trigger::NodeOffline, "n1", 1_000 + 9 * DEDUPE_MS),
+        );
+        // With the time it was asked, and as an older machine says it, with the time of the new connection.
+        for at in [1_000, 1_000 + 10 * DEDUPE_MS] {
+            r.prune(at);
+            assert_eq!(
+                r.route(&p, &ctx(), &request(at)),
+                Outcome::Dropped(Dropped::Repeat),
+                "{at}"
+            );
+        }
+        // Another request is no repeat, and what is long over is forgotten.
+        assert!(matches!(
+            r.route(
+                &p,
+                &ctx(),
+                &notice(Trigger::ApprovalRequested, "n1/b", 2_000)
+            ),
+            Outcome::Deliver(_)
+        ));
+        r.prune(2_000 + REQUEST_TOLD_MS + 10 * DEDUPE_MS);
+        assert!(r.last.is_empty(), "{:?}", r.last);
+        let mut restarted = Router::new();
+        assert!(matches!(
+            restarted.route(&p, &ctx(), &request(1_000)),
+            Outcome::Deliver(_)
+        ));
     }
 
     #[test]

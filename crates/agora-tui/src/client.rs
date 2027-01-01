@@ -616,6 +616,13 @@ impl Seen {
         })
     }
 
+    /// A snapshot as it arrives now, ready for the client.
+    fn arrived(&mut self, s: &mut Snapshot) {
+        self.snapshot_at(s.pos);
+        self.hold_cert_ends(s);
+        oldest_first(s);
+    }
+
     /// t-6444: a snapshot as it arrives now: the certificate ends still to come are held back from it, and kept to watch.
     fn hold_cert_ends(&mut self, s: &mut Snapshot) {
         let now = std::time::SystemTime::now()
@@ -1471,8 +1478,7 @@ impl Session {
                 Ok(Ok(Some(f))) if f.stream_id == STREAM_EVENTS && f.kind == kinds::SNAPSHOT => {
                     match Snapshot::decode(f.payload.as_slice()) {
                         Ok(mut s) => {
-                            seen.snapshot_at(s.pos);
-                            seen.hold_cert_ends(&mut s);
+                            seen.arrived(&mut s);
                             Update::Snapshot(Box::new(s))
                         }
                         Err(_) => Update::Closed,
@@ -3125,6 +3131,18 @@ pub fn exact_approval<'a>(
         .find(|a| a.approval_id == approval && a.agent_id == agent)
 }
 
+/// Puts the waiting requests in the order they were asked, as the hub does now; an older hub sends them by their random ids, where a new
+/// one could stand before the one being read. Equal times go by id; one whose time is not known stands last.
+fn oldest_first(s: &mut Snapshot) {
+    s.approvals.sort_by(|a, b| {
+        let at =
+            |x: &agora_protocol::v1::ApprovalSnapshot| (x.requested_at_ms == 0, x.requested_at_ms);
+        at(a)
+            .cmp(&at(b))
+            .then_with(|| a.approval_id.cmp(&b.approval_id))
+    });
+}
+
 /// The request `y` / `n` answer: `agent`'s when it has one, else the first waiting.
 pub fn answered_approval<'a>(
     snapshot: &'a Snapshot,
@@ -3386,8 +3404,7 @@ fn set_aside(
         }
     } else if f.stream_id == STREAM_EVENTS && f.kind == kinds::SNAPSHOT {
         if let Ok(mut s) = Snapshot::decode(f.payload.as_slice()) {
-            seen.snapshot_at(s.pos);
-            seen.hold_cert_ends(&mut s);
+            seen.arrived(&mut s);
             *kept = Some(Box::new(s));
             // The snapshot is newer than any event before it.
             *changed = false;
@@ -3931,6 +3948,60 @@ mod set_aside_tests {
         feed(commands("mac", "agent-3", many), &mut seen);
         assert_eq!(seen.configs.commands["mac/agent-3"].len(), 100);
         assert_eq!(seen.configs.commands["mac/agent-3"][0].name, "c0");
+    }
+
+    /// An older hub sends the waiting requests by their random ids: y and n still answer the one asked first, the agent's own or the
+    /// first of all, and a new one goes behind it.
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_snapshots_requests_stand_oldest_first_and_the_oldest_is_answered() {
+        use agora_protocol::v1::ApprovalSnapshot;
+        let request = |id: &str, agent: &str, at: u64| ApprovalSnapshot {
+            approval_id: id.into(),
+            agent_id: agent.into(),
+            requested_at_ms: at,
+            ..Default::default()
+        };
+        let mut approvals = vec![
+            request("n1/0", "n1/a", 0),
+            request("n1/b", "n1/a", 300),
+            request("n1/c", "n1/b", 300),
+            request("n1/y", "n1/a", 200),
+            request("n1/z", "n1/b", 100),
+        ];
+        let arrive = |approvals: &[ApprovalSnapshot]| {
+            let s = Snapshot {
+                approvals: approvals.to_vec(),
+                ..Default::default()
+            };
+            let f = Frame {
+                stream_id: STREAM_EVENTS,
+                kind: kinds::SNAPSHOT,
+                seq: None,
+                payload: s.encode_to_vec(),
+            };
+            let mut kept = None;
+            set_aside(
+                f,
+                &mut false,
+                &mut false,
+                &mut kept,
+                &mut std::collections::VecDeque::new(),
+                &mut Seen::default(),
+            );
+            kept.unwrap()
+        };
+        let s = arrive(&approvals);
+        let ids: Vec<&str> = s.approvals.iter().map(|a| a.approval_id.as_str()).collect();
+        assert_eq!(ids, ["n1/z", "n1/y", "n1/b", "n1/c", "n1/0"]);
+        let answered =
+            |s: &Snapshot, agent| answered_approval(s, agent).unwrap().approval_id.clone();
+        assert_eq!(answered(&s, Some("n1/a")), "n1/y");
+        assert_eq!(answered(&s, None), "n1/z");
+        approvals.insert(0, request("n1/-new", "n1/a", 400));
+        let s = arrive(&approvals);
+        assert_eq!(answered(&s, Some("n1/a")), "n1/y");
+        assert_eq!(answered(&s, None), "n1/z");
     }
 
     #[test]
