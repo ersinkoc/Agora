@@ -164,10 +164,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   A way: say it in the window on the agent's row after the start, from the same plan.
   It needs a field: the smallest is a count of the person's deleted messages in `AgentUnreadChanged`, for a day when a schema step is
   open anyway. Since ADR-0211 it happens only to an agent that cannot be resumed.
-- **Handle interrupted installer and release scratch files** (t-13756). The shell installer uses an exit trap and
+- **Handle interrupted installer and release scratch files** (t-13756, t-18579). The shell installer uses an exit trap and
   the PowerShell installer uses `finally`. A hard kill can leave their staging directories, as it can for an update
   that had to use the system temporary directory. Give those files a private owner before considering recovery.
-  Do not scan shared temporary storage.
+  Do not scan shared temporary storage. `crates/agora/src/update.rs` already clears ended `.new-<32 hex>` copies
+  beside the program after an hour (plain files with our exact name, round 79, t-18525). Left for the installers:
+  - `install.ps1` (Windows): move `$probeDir` and `$tmp` into a per-user `install-work` dir under an exclusive
+    `FileStream` lock and sweep only under it; guard the `$Dir` `.new-*`/`.old-*` sweeps with a lock so concurrent
+    runs cannot delete each other's live files.
+  - `install.sh` (Linux/macOS): stage under a per-user `0700` dir (`install-work`) with a lock, track macOS
+    `.app.old.<pid>` in the `EXIT` trap after `mv`, and sweep `.app.{new,old}.<pid>` only when `<pid>` is dead.
 - **Who may read an ended chat agent's conversation after its node restarted** (t-13973). A limited device and a grant for one project
   are refused (the node finds an agent's project among the agents it runs, and an ended one is not there), and
   `chat.earlier_history`, the conversation before a "Start again", still answers `agent.not_found` for it. Widening either needs a
