@@ -198,7 +198,7 @@ device-endorsement_expired = { $device_id } cihazına güvenme izninin süresi d
 device-not_in_scope = { $device_id } cihazına güvenme izni { $node_id } makinesini kapsamıyor.
 device-revoked = { $device_id } cihazı onaylandıktan sonra kaldırıldı.
 device-trust_file_unreadable = { $node_id } makinesi { $file } dosyasını okuyamıyor. Dosya düzelene kadar o makine cihazlarınızın orada imzaladıklarını reddeder, cihaz onaylayamaz ya da kaldıramaz; bu yüzden kaldırdığınız bir cihaz orada hâlâ güvenilir olabilir. O makinede dosyadaki bozuk satırı düzeltin ya da çıkarın (diğerlerini koruyun) veya dosyayı bir yedekten geri yükleyin. Dosyanın tamamını silmeyin: diğer satırları o makinenin hangi cihazlara güvendiğini ya da hangilerini dışarıda tuttuğunu belirler.
-lease-held = { $path }, { $holder_agent_id } ajanının kilitlediği bir yolla çakışıyor. Düzenlemeden önce ajandan kilidi kaldırmasını isteyin ve yeniden kontrol edin.
+lease-held = { $path }, { $holder_agent_id } ajanının { $expires_at } saatine kadar ayırdığı bir yolla çakışıyor; ajan çalışmayı sürdürürse bu süre uzayabilir. Düzenlemeden önce ajandan rezervasyonu kaldırmasını isteyin, sonra yeniden kontrol edin.
 board-unavailable = { $project_id } projesinin görev listesi şu anda kullanılamıyor. Biraz sonra yeniden deneyin. Düzelmezse bağlantıyı kontrol edin ve görev listesini saklayan makinede agora doctor çalıştırın.
 board-not_saved = { $project_id } projesinin görev listesi bu makinede kaydedilemedi, bu yüzden hiçbir şey değişmedi. Makinedeki boş disk alanına bakın.
 board-full = { $limit ->
@@ -255,7 +255,7 @@ task-checkpoint_unchecked = { $reason ->
    *[other] { $task_id } görevi devredilmedi: diğer makine proje kopyasını denetleyemedi. Hiçbir şey değişmedi. Yeniden deneyin.
 }
 task-checkpoint_unreachable = { $task_id } görevi devredilmedi: diğer ajanın proje kopyasında henüz { $missing } yok. Diğer kopyanın güncellenmesini bekleyip yeniden deneyin.
-task-leases_held = { $task_id } görevi devredilmedi. Görevi üstlenen ajanın kilitlediği dosyalar var ({ $paths }). Ajanın kilitleri kaldırmasını bekleyin.
+task-leases_held = { $task_id } görevi devredilmedi. Görevi üstlenen ajanın ayırdığı dosyalar var ({ $paths }). Ajanın rezervasyonları kaldırmasını bekleyin.
 task-transfer_reused = { $task_id } görevi devredilmedi: bu istek daha önce başka bir devir için kullanıldı. Yeni bir devir başlatmadan önce görevin kimde olduğunu kontrol edin.
 # ADR-0155: needs a native read.
 team-joining = { $project_id } projesinin ekibi ortak görev listesine taşınıyor. Biraz sonra tekrar deneyin.
@@ -267,8 +267,8 @@ team-grant_refused = { $reason ->
     [version] Liderin { $project_id } projesindeki izni bu makinenin bildiğinden eski, bu yüzden kullanılmadı.
    *[other] Bu makine liderin { $project_id } projesindeki iznini doğrulayamadı, bu yüzden kullanılmadı.
 }
-lease-not_found = { $lease_id } dosya kilidi bulunamadı. Hangi dosyaların hâlâ kilitli olduğunu kontrol edin.
-lease-invalid_path = { $path } kilitlenemez.
+lease-not_found = { $lease_id } dosya rezervasyonu bulunamadı. Hangi dosyaların hâlâ ayrılmış olduğunu kontrol edin.
+lease-invalid_path = { $path } için rezervasyon yapılamaz.
 files-not_found = { $path } bulunamadı.
 files-too_large = { $path } çok büyük (sınır: { $limit }).
 files-outside_root = { $path } proje klasörünün dışında.

@@ -28,6 +28,11 @@ function bundleOf(lang: string): FluentBundle | undefined {
 /** The message key of an error code: `approval.signature_invalid` → `approval-signature_invalid`. */
 export const errorKey = (code: string): string => code.replace(/\./g, '-');
 
+/** A refusal brings a time as milliseconds since the epoch (`expires_at`); a sentence shows it as the clock does. */
+const clocked = (params: Record<string, FluentVariable>, lang: string): Record<string, FluentVariable> =>
+  /^\d{12,14}$/.test(String(params.expires_at))
+    ? { ...params, expires_at: new Date(Number(params.expires_at)).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' }) } : params;
+
 // Stands for a parameter the caller does not know while the sentence is put together; taken out again before it is shown.
 const GAP = '\u0001';
 
@@ -39,7 +44,7 @@ export function errorText(code: string, params: Record<string, FluentVariable> =
     if (!b) continue;
     const pattern = b.getMessage(errorKey(code))?.value;
     if (!pattern) continue;
-    const args: Record<string, FluentVariable> = { ...params };
+    const args: Record<string, FluentVariable> = { ...clocked(params, l) };
     let errors: Error[] = [];
     let text = b.formatPattern(pattern, args, errors);
     const missing = errors.map((e) => /Unknown variable: \$([\w-]+)/.exec(e.message)?.[1]).filter((n): n is string => !!n);
