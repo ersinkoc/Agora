@@ -3879,8 +3879,14 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::from(1);
     }
     let dest = dir.join("hub.db");
-    match agora_hub::store::restore(Path::new(file), &dest) {
-        Ok(kept) => {
+    let local = std::fs::read_to_string(dir.join("ca.pem"))
+        .ok()
+        .and_then(|pem| agora_hub::hub_record::ca_fingerprint(&pem));
+    match agora_hub::store::restore_with_authority(Path::new(file), &dest, local.as_deref()) {
+        Ok((kept, different)) => {
+            if different {
+                say.out(key!("cli-hub-restore-other-ca"), &[]);
+            }
             say.out(
                 key!("cli-hub-restored"),
                 &[("path", dest.display().to_string().into())],

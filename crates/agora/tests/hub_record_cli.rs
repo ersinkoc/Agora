@@ -128,3 +128,92 @@ fn the_record_in_force_is_shown_cleaned_with_a_machines_claim_of_a_newer_epoch()
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// t-18764: restore warns only when the last hub publication names another CA.
+/// Earlier authorities remain in the log after a takeover.
+#[test]
+fn restore_compares_only_the_last_published_authority() {
+    let root = tmp("restore-ca");
+    let hub = root.join("hub");
+    std::fs::create_dir_all(&hub).unwrap();
+    let ca = agora_hub::ca::Ca::generate("local").unwrap();
+    let local = agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap();
+    std::fs::write(hub.join("ca.pem"), ca.cert_pem()).unwrap();
+    std::fs::write(hub.join("ca.key"), ca.key_pem()).unwrap();
+    let other = agora_hub::ca::Ca::generate("other").unwrap();
+    let other = agora_hub::hub_record::ca_fingerprint(other.cert_pem()).unwrap();
+    let backup = root.join("backup.db");
+    let store = SqliteStore::open(&backup).unwrap();
+    let publish = |epoch: u64, fingerprint: &str| {
+        published(
+            &store,
+            epoch,
+            v1::HubRecord {
+                epoch,
+                serial: 1,
+                ca_fingerprint: fingerprint.to_owned(),
+                ..Default::default()
+            },
+        );
+    };
+    let restore = |warn: bool| {
+        let (ok, text) = agora(
+            &root,
+            &[
+                "hub",
+                "restore",
+                backup.to_str().unwrap(),
+                "--hub-dir",
+                hub.to_str().unwrap(),
+            ],
+        );
+        assert!(ok, "{text}");
+        let done = text.find("Database restored").expect("success line");
+        let warning = text.find("different certificate authority");
+        assert_eq!(warning.is_some(), warn, "{text}");
+        if let Some(at) = warning {
+            assert!(at < done, "{text}");
+            assert!(
+                text.contains("join again") && text.contains("hub import"),
+                "{text}"
+            );
+        }
+    };
+    restore(false);
+    publish(1, &local);
+    restore(false);
+    publish(2, &other);
+    restore(true);
+    assert!(hub.join("hub.db.before-restore-2").is_file());
+    let turkish = Command::new(AGORA)
+        .args(["hub", "restore"])
+        .arg(&backup)
+        .arg("--hub-dir")
+        .arg(&hub)
+        .env("AGORA_HOME", &root)
+        .env("AGORA_LANG", "tr")
+        .output()
+        .unwrap();
+    assert!(turkish.status.success());
+    let text = String::from_utf8_lossy(&turkish.stdout);
+    assert!(
+        text.contains("başka bir sertifika yetkilisini") && text.contains("hub import"),
+        "{text}"
+    );
+    publish(3, &local);
+    restore(false);
+    publish(4, &other);
+    // A newer event of a different kind does not replace the record.
+    let later = v1::Event {
+        producer_id: "hub".into(),
+        seq: 5,
+        at_ms: 2,
+        body: Some(v1::event::Body::NodeUpdateProgress(Default::default())),
+    };
+    store.append("hub", 5, 2, &later.encode_to_vec()).unwrap();
+    restore(true);
+    publish(6, "unreadable");
+    restore(false);
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}

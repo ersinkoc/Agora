@@ -67,7 +67,7 @@ pub fn ca_fingerprint(pem: &str) -> Option<String> {
 }
 
 /// Whether `s` is 64 lowercase hex.
-fn is_hash(s: &str) -> bool {
+pub(crate) fn is_hash(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))

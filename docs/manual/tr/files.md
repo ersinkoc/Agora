@@ -70,6 +70,12 @@ Agora’ya bağlanması gerekiyorsa farklı bir hizmet kimliğiyle kaydedin.
 
 Gizli değerleri yazdığınız dosyalara koymayın. `agora wing secret set NAME` değeri standart girdiden okur ve bu makinede saklar.
 
+`agora hub restore FILE` komutunu çalıştırmadan önce `agora down` ile Agora’yı durdurun. Yedekteki son adres kaydında belirtilen
+sertifika yetkilisi `ca.pem` dosyasındakinden farklıysa komut uyarı verir ve veritabanını yine de geri yükler.
+Diğer yetkiliye kayıtlı makinelerin yeniden katılması gerekebilir. Önceki veritabanı geri yüklenen dosyanın
+yanında saklanır. Bu Agora’yı `hub import` ile taşıdıysanız son adres kaydı hâlâ önceki yetkiliyi gösterebilir.
+Yedekte okunabilir bir kayıt yoksa yetkililer farklı olsa bile uyarı görmeyebilirsiniz.
+
 Linux veya macOS üzerinde 0.3.95 ya da daha eski bir sürümle alınmış yedek dosyalarını saklıyorsanız diğer kullanıcıların bunları okuyamaması için `chmod 600 FILE` çalıştırın.
 
 ## Agora bu makinenin güncellemesini reddettiğinde

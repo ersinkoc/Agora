@@ -993,11 +993,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   under stderr's lock (a machine's link was silent for more than 20 s with 4 s for every disk call); now it is one write for the line. Lines
   of many links at the same moment still wait one after the other. A way: a bounded queue and a thread that writes, emptied before the
   process ends.
-- **A stopped hub with its own certificate authority accepts another hub's database through `hub restore`** (t-13672,
-  published 0.3.95, reproduced in private scratch homes). It reports success and keeps the previous database beside the restored
-  one, but the authority does not belong to that history, so enrolled machines cannot treat it as the old hub. The new restore
-  preflight checks that both authority files exist; it cannot tell whose they are. Binding a database to an authority or signed
-  hub record needs a separate identity design and review. For now, carry the original pair by hand or use `hub import` and rejoin.
+- **A backup without a readable hub record can still belong to another certificate authority** (t-13672).
+  `hub restore` warns when the last published record names a different authority. Without a readable record
+  it cannot tell whose backup this is. Keep the original authority files with the backup or use `hub import`
+  and rejoin. Binding the database to an authority would need a separate identity design and review.
 - **The web files inside the program stand close to their line** (t-15541): 1,879,990 of 1,920,000 bytes when the message table below
   landed (2026-12-29), as `check-web-size.mjs` counts them (deflated); measure again before relying on it. The line rose by 30,000 for the
   new look on 2026-12-28. Giving a part its own words costs a little here, so no further part gets them until there is

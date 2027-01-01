@@ -748,6 +748,7 @@ cli-device-state-revoked = {" "}· removed
 cli-device-state-waiting = {" "}· waiting for confirmation
 cli-hub-backup = Backup written to { $path }.
 cli-hub-restore-needs-ca = { $dir } has no complete certificate authority pair (ca.pem and ca.key). If you kept both original files, put them in this folder and run `agora hub restore FILE --hub-dir DIR` again (DIR is this folder). Without them, run `agora hub import FILE --hub-dir FRESH_DIR` into a fresh data folder and join your machines again, or take over from a standby copy. Nothing changed.
+cli-hub-restore-other-ca = Warning: The last address record in this backup names a different certificate authority. If the backup comes from another Agora, its machines may need to join again. If you moved this Agora with hub import, the record may simply be old.
 cli-hub-restored = Database restored from the backup into { $path }.
 cli-hub-exported = Export written to { $path }. It holds this Agora's history, its people's sign-ins and the screen password (as hashes), and no key: keep it like a backup, readable by you only. `agora hub import` takes it on the new machine.
 cli-hub-export-exists = { $path } already exists; an export never writes over a file. Give another name.

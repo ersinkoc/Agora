@@ -2026,6 +2026,16 @@ pub fn verify(path: &Path) -> Result<(), StoreError> {
 /// with its write-ahead log as the same name and `-wal` when it has one (after a crash it holds the file's last commits). Returns that
 /// name.
 pub fn restore(from: &Path, dest: &Path) -> Result<Option<String>, StoreError> {
+    restore_with_authority(from, dest, None).map(|(kept, _)| kept)
+}
+
+/// Like [`restore`], also reporting whether the last published record names a
+/// different certificate authority. This is a warning only, never a trust decision.
+pub fn restore_with_authority(
+    from: &Path,
+    dest: &Path,
+    local_fingerprint: Option<&str>,
+) -> Result<(Option<String>, bool), StoreError> {
     verify(from)?;
     let alone = Alone::take(dest)?;
     let tmp = beside(dest, ".restoring");
@@ -2042,12 +2052,37 @@ pub fn restore(from: &Path, dest: &Path) -> Result<Option<String>, StoreError> {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
+    // Read the exact snapshot about to be installed, including any WAL commits.
+    // Close the reader before the move, particularly on Windows.
+    let different = local_fingerprint
+        .is_some_and(|local| last_published_authority(&tmp).is_some_and(|saved| saved != local));
     let placed = alone.put_in_place(&tmp, "before-restore");
     // F518611: not put in place, it is no one's.
     if placed.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    placed
+    placed.map(|kept| (kept, different))
+}
+
+/// Only the hub's publications count, as in the projection. Read its stream
+/// backwards using the unique (producer, seq) index. An unreadable publication
+/// must not let an earlier authority stand in for the one after a takeover.
+fn last_published_authority(path: &Path) -> Option<String> {
+    use agora_protocol::v1::{event::Body, Event};
+    use prost::Message;
+    let conn = open_reader(path).ok()?;
+    let mut stmt = conn
+        .prepare("SELECT payload FROM events WHERE producer = ?1 ORDER BY seq DESC")
+        .ok()?;
+    let mut rows = stmt.query([crate::ca::RESERVED_HUB_ID]).ok()?;
+    while let Some(row) = rows.next().ok()? {
+        let event = Event::decode(row.get_ref(0).ok()?.as_blob().ok()?).ok()?;
+        if let Some(Body::HubRecordPublished(publication)) = event.body {
+            let hash = publication.record?.ca_fingerprint;
+            return crate::hub_record::is_hash(&hash).then_some(hash);
+        }
+    }
+    None
 }
 
 /// `<path><suffix>`, beside it.

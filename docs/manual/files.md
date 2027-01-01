@@ -68,6 +68,12 @@ If `agora join` or re-enrollment says the local service is already running, run 
 
 Secrets never go in a file you write: `agora wing secret set NAME` reads the value from standard input and keeps it on this machine.
 
+Run `agora down` before running `agora hub restore FILE`. If the last address record in the backup names a different
+certificate authority than the one in `ca.pem`, the command warns you and still restores the database. Machines enrolled
+with the other authority may need to join again. The command keeps the previous database beside the restored one.
+If you moved this Agora with `hub import`, its last address record may still name the previous authority.
+If the backup has no readable record, you may see no warning even when the authorities differ.
+
 For backup files made on Linux or macOS with 0.3.95 or older, run `chmod 600 FILE` if you keep them, so other users of that computer cannot read them.
 
 ## When your Agora refuses an update from this machine
