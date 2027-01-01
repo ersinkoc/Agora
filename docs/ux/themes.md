@@ -13,8 +13,9 @@ as the person's own opaque value and never reads them. The hub also keeps the [c
 fetches on its owner's command (build step 5).
 
 A saved light or dark (`agora.theme` in the browser) is set before the first paint by a small script of its own,
-`apps/web/src/themes/themeFirst.js`, so a window never opens in the system's scheme first. It sets the scheme only: a theme of your own
-or from a pack brings its colours with the main script a moment later. Beside it, **Corners** and **Room** (`agora.theme.shape.v1`,
+`apps/web/src/themes/themeFirst.js`, so a window never opens in the system's scheme first. It also gives the still empty page the chosen theme's own
+background, from a copy of that one colour for each scheme (`agora.theme.ground.v1`, written whenever the theme is drawn; a value that is no
+plain colour is passed over); everything else of a theme comes with the main script a moment later. Beside it, **Corners** and **Room** (`agora.theme.shape.v1`,
 Settings › Appearance) are chosen separately from the theme so switching themes keeps your shape choice; they are applied only when
 drawing (never written into a theme file) and travel across devices as an optional top-level `shape` key in the theme sync value.
 

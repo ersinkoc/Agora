@@ -19,6 +19,9 @@ export type Mode = 'system' | Scheme;
 export const MODE_KEY = 'agora.theme'; // as before this rung: absent = follow the system
 export const CHOICE_KEY = 'agora.theme.choice.v1';
 export const USER_KEY = 'agora.themes.v1';
+/** The page's own colour under the chosen dark and light theme (`#101010,#fafafa`; a default's is left out), for `themeFirst.js`: it
+ *  cannot read a theme, and an empty page in the plain colour first is a flash (t-18999). Written from the choice, never read back. */
+export const GROUND_KEY = 'agora.theme.ground.v1';
 export const MAX_USER_THEMES = 20;
 /** The largest local id the reader accepts (`user-` plus one to six digits). */
 const MAX_USER_ID = 999_999;
@@ -172,12 +175,19 @@ export function createThemeStore(env: ThemeStoreEnv = {}) {
     const side = hasScheme(chosen, want) ? chosen : byId(state.choice[want]);
     return terminalVariables(side && hasScheme(side, want) ? side : BUILT_IN.find((t) => t.id === DEFAULT_THEME[want]) as Theme, want);
   };
+  const keepGround = () => {
+    const of = (s: Scheme) => (state.choice[s] === DEFAULT_THEME[s] ? '' : looksOf(byId(state.choice[s]) ?? (BUILT_IN[0] as Theme))[s]?.tokens['surface-0'] ?? '');
+    const ground = `${of('dark')},${of('light')}`;
+    const next = ground === ',' ? undefined : ground;
+    if (read(env.kv, GROUND_KEY) !== (next ?? null)) write(env.kv, GROUND_KEY, next);
+  };
   const apply = () => {
     if (env.root) {
       applyTheme(env.root, active(), scheme(), shape.corners, terminalSide());
       const density = roomAttr(shape.room);
       if (density) env.root.dataset.density = density;
     }
+    keepGround();
     env.onApply?.();
   };
   const set = (next: ThemeState) => { state = next; apply(); notify(); };
