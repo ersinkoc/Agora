@@ -1599,6 +1599,13 @@ impl Pairing {
         Some(std::mem::take(&mut self.unannounced))
     }
 
+    /// How many requests wait for the owner's answer now.
+    pub fn waiting(&mut self, now: u64) -> u32 {
+        self.tick(now);
+        let pending = |s: &&Session| matches!(s.phase, Phase::Pending);
+        u32::try_from(self.sessions.values().filter(pending).count()).unwrap_or(u32::MAX)
+    }
+
     #[cfg(test)]
     fn number_of(&self, pair_id: &PairId) -> Option<String> {
         self.sessions.get(pair_id).map(|s| digits(s.number))
@@ -3047,6 +3054,9 @@ mod browser_tests {
         assert_eq!(cards[0].address, ip(1).to_string());
         assert_eq!(cards[0].number, c.number);
         assert_eq!(p.take_push(1_000), Some(1));
+        // t-18934: a notice tried again counts who waits now, and its look at them ends nothing.
+        assert_eq!((p.waiting(1_000), p.waiting(1_000)), (1, 1));
+        assert_eq!(p.waiting(1_000 + BROWSER_MS), 0);
     }
 
     #[test]

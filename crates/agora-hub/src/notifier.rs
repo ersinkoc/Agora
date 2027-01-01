@@ -1,7 +1,8 @@
 //! Turns what happens in the hub into notifications on the owner's delivery targets (`deliver`): an approval is waiting, an
 //! agent is blocked or done, a machine went offline. It watches the hub's live events from the moment it starts (history is
 //! never replayed as news), routes each through the rules in `notify` (dedupe), renders the text from `locales/` and sends it
-//! from a short-lived thread so a slow target never holds up anything else. Requests to join (ADR-0065, M7.5) are not events: a second
+//! from a short-lived thread so a slow target never holds up anything else; what a target was not told waits in its own list
+//! (`notify_again`). Requests to join (ADR-0065, M7.5) are not events: a second
 //! thread asks the pairing state every few seconds for what arrived ([`crate::pairing::Pairing::take_push`], at most one notice a
 //! minute for the whole hub, the requests in between counted into it).
 
@@ -10,9 +11,10 @@ use std::sync::Arc;
 use agora_i18n::{Arg, Catalog};
 use agora_protocol::v1::{event::Body, AgentState, Event};
 
-use crate::deliver::{self, Target};
+use crate::deliver::Target;
 use crate::hub::Hub;
 use crate::notify::{Channel, Context, Notice, Outcome, Prefs, Router, Trigger};
+use crate::notify_again::{About, Line, News, WAITS};
 
 /// The notice an event is worth, with the name to show in its text. `decided(producer, approval_id)`: whether that approval was
 /// already decided, so a request stated after its decision (a late re-announcement, #1150) is worth none.
@@ -107,37 +109,52 @@ pub fn pair_notice(catalog: &Catalog, count: u32, public_url: Option<&str>) -> S
 
 /// Watches `hub` and delivers to `targets` until the hub is gone. Returns at once when there is nothing to deliver to.
 pub fn spawn(hub: Arc<Hub>, targets: Vec<Target>, catalog: Catalog, public_url: Option<String>) {
+    spawn_with(hub, targets, catalog, public_url, &WAITS);
+}
+
+/// [`spawn`] with the waits between tries given.
+pub(crate) fn spawn_with(
+    hub: Arc<Hub>,
+    targets: Vec<Target>,
+    catalog: Catalog,
+    public_url: Option<String>,
+    waits: &[std::time::Duration],
+) {
     if targets.is_empty() {
         return;
     }
+    let title = catalog.render("notify-title", &[]).unwrap_or_default();
+    let lines: Vec<Arc<Line>> = targets
+        .into_iter()
+        .map(|target| {
+            let (catalog, public_url) = (catalog.clone(), public_url.clone());
+            let join_text = move |count| pair_notice(&catalog, count, public_url.as_deref());
+            Line::new(target, title.clone(), waits, join_text, &hub)
+        })
+        .collect();
     // Requests to join: whatever the pairing state says is due, sent like the notices below (high priority).
     {
-        let (hub, targets, catalog, public_url) = (
+        let (hub, lines, catalog, public_url) = (
             Arc::clone(&hub),
-            targets.clone(),
+            lines.clone(),
             catalog.clone(),
             public_url.clone(),
         );
-        std::thread::spawn(move || {
-            let title = catalog.render("notify-title", &[]).unwrap_or_default();
-            loop {
-                std::thread::sleep(PAIR_POLL);
-                let Some(count) = hub
-                    .pairing()
-                    .with(|p| p.take_push(crate::pairing_net::mono()))
-                else {
-                    continue;
-                };
-                let text = pair_notice(&catalog, count, public_url.as_deref());
-                for t in targets.iter().cloned() {
-                    let (title, text) = (title.clone(), text.clone());
-                    std::thread::spawn(move || {
-                        let _ = deliver::send(
-                            &t.url,
-                            &deliver::request(&t, &title, &text, PAIR_PRIORITY),
-                        );
-                    });
-                }
+        std::thread::spawn(move || loop {
+            std::thread::sleep(PAIR_POLL);
+            let Some(count) = hub
+                .pairing()
+                .with(|p| p.take_push(crate::pairing_net::mono()))
+            else {
+                continue;
+            };
+            let text = pair_notice(&catalog, count, public_url.as_deref());
+            for line in &lines {
+                line.send(News {
+                    about: About::Join,
+                    text: text.clone(),
+                    priority: PAIR_PRIORITY,
+                });
             }
         });
     }
@@ -148,7 +165,6 @@ pub fn spawn(hub: Arc<Hub>, targets: Vec<Target>, catalog: Catalog, public_url: 
         };
         let (prefs, ctx) = (Prefs::webhooks_only(), Context::default());
         let mut router = Router::new();
-        let title = catalog.render("notify-title", &[]).unwrap_or_default();
         while let Ok(d) = sub.live.recv() {
             // Asked of the hub's view now, which may be past this event: a request decided before its notice went out needs none.
             let Some((notice, name)) = notice_for(&d.event, |p, id| hub.approval_decided(p, id))
@@ -172,12 +188,19 @@ pub fn spawn(hub: Arc<Hub>, targets: Vec<Target>, catalog: Catalog, public_url: 
                 }
                 _ => {}
             }
-            for t in targets.iter().cloned() {
-                let (title, text, priority) =
-                    (title.clone(), text.clone(), notice.trigger.priority());
-                // A target that is down is not the hub's problem; the next notice tries again.
-                std::thread::spawn(move || {
-                    let _ = deliver::send(&t.url, &deliver::request(&t, &title, &text, priority));
+            let expires_at_ms = match &d.event.body {
+                Some(Body::ApprovalRequested(a)) => a.expires_at_ms,
+                _ => 0,
+            };
+            for line in &lines {
+                line.send(News {
+                    about: About::Event {
+                        trigger: notice.trigger,
+                        subject: notice.subject.clone(),
+                        expires_at_ms,
+                    },
+                    text: text.clone(),
+                    priority: notice.trigger.priority(),
                 });
             }
         }
@@ -332,7 +355,8 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         let hub =
             Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
-        let (targets, _) = deliver::parse_targets(&format!("webhook http://127.0.0.1:{port}/hook"));
+        let (targets, _) =
+            crate::deliver::parse_targets(&format!("webhook http://127.0.0.1:{port}/hook"));
         spawn(Arc::clone(&hub), targets, Catalog::english(), None);
         let t0 = Instant::now();
         while hub.subscriber_count() == 0 {

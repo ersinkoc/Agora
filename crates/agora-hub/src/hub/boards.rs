@@ -620,6 +620,18 @@ impl Hub {
         self.lock().view.approval_decided(producer, approval_id)
     }
 
+    /// t-18934: whether a notice that waits to be sent again is true now.
+    pub(crate) fn look_at_notice(
+        &self,
+        trigger: crate::notify::Trigger,
+        subject: &str,
+        expires_at_ms: u64,
+        wall_ms: u64,
+    ) -> crate::notify_again::Look {
+        let view = &self.lock().view;
+        crate::notify_again::look(view, trigger, subject, expires_at_ms, wall_ms)
+    }
+
     /// #1150: the board notices kept for `node` while it was not connected (see [`OWED_NOTICES_KEY`]), for the connection that
     /// just opened to send; each is given once. If the store refuses to remove them they are still given (a notice given twice is
     /// better than one never given), and may be given again at the next connection.

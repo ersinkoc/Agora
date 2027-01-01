@@ -374,8 +374,13 @@ fn open_within(url: &Url, step: Duration, deadline: Instant) -> io::Result<Box<d
     }
     let name = rustls::pki_types::ServerName::try_from(url.host.clone())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
-    let conn = rustls::ClientConnection::new(tls_config()?, name)
+    let mut conn = rustls::ClientConnection::new(tls_config()?, name)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e.to_string()))?;
+    let mut bounded = bounded;
+    // Here, not inside the first write: whatever fails up to now, no byte of a request left.
+    while conn.is_handshaking() {
+        conn.complete_io(&mut bounded)?;
+    }
     Ok(Box::new(rustls::StreamOwned::new(conn, bounded)))
 }
 
@@ -386,6 +391,56 @@ pub fn send(url: &Url, bytes: &[u8]) -> io::Result<u16> {
         open_within(url, TIMEOUT, Instant::now() + SEND_DEADLINE)?,
         bytes,
     )
+}
+
+/// What became of one notification ([`post`]). It names no target and carries no error text: a topic or a hook's path is a secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// The server took it.
+    Told,
+    /// It certainly did not arrive: no connection, or the server said to come later (429, 503).
+    NotTold,
+    /// The server said a failure of its own (500, 502). A proxy before a stopped server says so; one that took it may too.
+    Failed,
+    /// It left and no answer came (504 says the same of the server behind): it may have arrived.
+    Perhaps,
+    /// Another try would end the same: a wrong address, no right, a certificate that is not trusted.
+    Refused,
+}
+
+impl Sent {
+    fn of(status: u16) -> Self {
+        match status {
+            200..=299 => Self::Told,
+            429 | 503 => Self::NotTold,
+            504 => Self::Perhaps,
+            500..=599 => Self::Failed,
+            _ => Self::Refused,
+        }
+    }
+
+    /// Of an error before the request's first byte.
+    fn before(e: &io::Error) -> Self {
+        let inner = e.get_ref().and_then(|e| e.downcast_ref());
+        let bad_certificate = matches!(inner, Some(rustls::Error::InvalidCertificate(_)));
+        if bad_certificate || e.kind() == io::ErrorKind::InvalidInput {
+            Self::Refused
+        } else {
+            Self::NotTold
+        }
+    }
+}
+
+/// [`send`], with what became of the request instead of its status.
+pub fn post(url: &Url, bytes: &[u8]) -> Sent {
+    post_within(url, bytes, TIMEOUT)
+}
+
+fn post_within(url: &Url, bytes: &[u8], step: Duration) -> Sent {
+    match open_within(url, step, Instant::now() + SEND_DEADLINE) {
+        Ok(stream) => exchange(stream, bytes).map_or(Sent::Perhaps, Sent::of),
+        Err(e) => Sent::before(&e),
+    }
 }
 
 /// `GET` the URL and return the status and the body (at most `max` bytes; more is an error). HTTP/1.0 so the body is not
@@ -1170,6 +1225,87 @@ mod tests {
         assert_eq!(status, 200);
         let seen = server.join().unwrap();
         assert!(seen.starts_with("POST /hook HTTP/1.1") && seen.contains("hello"));
+    }
+
+    #[test]
+    fn each_status_says_what_became_of_the_notification() {
+        for (sent, statuses) in [
+            (Sent::Told, &[200, 202, 204][..]),
+            (Sent::NotTold, &[429, 503]),
+            (Sent::Failed, &[500, 502]),
+            (Sent::Perhaps, &[504]),
+            (Sent::Refused, &[301, 400, 401, 403, 404, 410]),
+        ] {
+            for status in statuses {
+                assert_eq!(Sent::of(*status), sent, "{status}");
+            }
+        }
+    }
+
+    /// Whether the request's bytes may have left decides: a broken connection or handshake is certain, a missing answer is not.
+    #[test]
+    fn a_post_says_whether_it_may_have_arrived() {
+        use std::net::TcpListener;
+        let step = Duration::from_millis(500);
+        let to = |scheme: &str, port: u16| {
+            let u = Url::parse(&format!("{scheme}://127.0.0.1:{port}/hook")).unwrap();
+            post_within(&u, b"POST /hook HTTP/1.1\r\n\r\n", step)
+        };
+        let serve = |answer: fn(&mut TcpStream)| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                let (mut s, _) = accept_client(&l);
+                answer(&mut s);
+            });
+            port
+        };
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert_eq!(to("http", port), Sent::NotTold, "no connection");
+        assert_eq!(
+            to("http", serve(|_| {})),
+            Sent::Perhaps,
+            "closed, no answer"
+        );
+        let silent = |_: &mut TcpStream| std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(
+            to("http", serve(silent)),
+            Sent::Perhaps,
+            "no answer in time"
+        );
+        assert_eq!(to("https", serve(|_| {})), Sent::NotTold, "no handshake");
+        // Connected, and nobody reads the handshake.
+        let held = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert_eq!(to("https", port), Sent::NotTold, "a late handshake");
+    }
+
+    #[test]
+    fn a_certificate_that_is_not_trusted_is_final() {
+        use std::net::TcpListener;
+        let rcgen::CertifiedKey { cert, signing_key } =
+            rcgen::generate_simple_self_signed(["127.0.0.1".to_string()]).unwrap();
+        let key = rustls::pki_types::PrivateKeyDer::try_from(signing_key.serialize_der()).unwrap();
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.der().clone()], key)
+        .unwrap();
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut conn = rustls::ServerConnection::new(Arc::new(config.clone())).unwrap();
+                let _ = conn.complete_io(&mut s.unwrap());
+            }
+        });
+        let u = Url::parse(&format!("https://127.0.0.1:{port}/hook")).unwrap();
+        assert_eq!(post_within(&u, b"x", Duration::from_secs(5)), Sent::Refused);
     }
 
     #[test]
