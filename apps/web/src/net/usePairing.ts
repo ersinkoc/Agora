@@ -17,6 +17,19 @@ const windowOf = (s: { open?: boolean | null; closesAtMs?: unknown; pending?: nu
 /** How often the switch's state is read again while the owner has the window open (the hub closes it by itself after 10 minutes). */
 export const WINDOW_POLL_MS = 20_000;
 
+/** t-18853: what a refused answer says about a request that was already answered. Allowed before and denied now: whoever asked may be in, so
+ *  the card says where that is undone. A request the hub no longer holds does not tell how it ended. */
+function before(e: { code?: string; params?: Record<string, string> }, kind: PairCard['kind'], approve: boolean): PairAnswer | undefined {
+  if (e.code === 'pair.unknown' || e.code === 'pair.expired' || e.code === 'pair.closed') return 'before-over';
+  if (e.code !== 'pair.state') return undefined;
+  switch (e.params?.state) {
+    case 'approved': return approve ? 'before-allowed' : kind === 'machine' ? 'before-allowed-machine' : 'before-allowed-browser';
+    case 'denied': return 'before-denied';
+    case 'expired': case 'closed': return 'before-over';
+    default: return undefined;
+  }
+}
+
 export function usePairing(api: Live | undefined, link: LinkState, role: PersonRole = 'unspecified', loopbackOnly?: boolean, signer?: Device): { ui: PairingUi | undefined; owner: PairOwner; dispatch: (n: PairNote) => void } {
   const [state, setState] = useState(emptyPairState);
   const dispatch = useCallback((n: PairNote) => setState((s) => applyPairNote(s, n)), []);
@@ -65,12 +78,13 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
       await current.command('', approve ? { pairApprove: { pairId: card.pairId, replace: replace && !!card.nameTaken, ...(endorsement ? { endorsement } : {}) } } : { pairDeny: { pairId: card.pairId } });
       return 'ok';
     } catch (e) {
+      // Nobody knows whether it arrived, also when the connection went with it: asked before anything else.
+      if (mayBeDone(e)) return 'unanswered';
       if (apiRef.current !== current) return 'failed';
       // The hub keeps the request open and says the name already belongs to a machine: the card then asks about Replace.
       const c = e as { code?: string; params?: Record<string, string> };
       if (c.code === 'pair.state' && c.params?.state === 'name_in_use') { dispatch({ type: 'name-taken', id: card.id }); return 'taken'; }
-      if (mayBeDone(e)) return 'unanswered';
-      return trusting ? 'trust-failed' : 'failed';
+      return before(c, card.kind, approve) ?? (trusting ? 'trust-failed' : 'failed');
     }
   }, [api, dispatch]);
   const onOpen = useCallback(async (): Promise<boolean> => {

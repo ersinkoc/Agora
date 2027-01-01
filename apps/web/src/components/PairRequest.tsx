@@ -7,12 +7,12 @@ import { span } from '../net/fleet';
 import { Icon } from './Icon';
 import { AnswerButton } from './AnswerButton';
 import { Button } from './kit';
-import { initialPairCard, isolated, MIN_THINK_MS, pairCardReducer, pairTitle, peerText, systemName, type PairCardState, type PairRequestModel } from './pairChoice';
+import { initialPairCard, isolated, MIN_THINK_MS, pairCardReducer, pairTitle, peerText, systemName, type PairCardState, type PairRequestModel, type PairBefore } from './pairChoice';
 import { RequestWaiting } from './RequestWaiting';
 
 /** What the hub answered when the owner decided: `taken` is `pair.state name_in_use` (the name already belongs to an enrolled machine). */
 /** `unanswered`: nobody knows whether the answer arrived (t-18853). */
-export type PairAnswer = 'ok' | 'taken' | 'failed' | 'trust-failed' | 'unanswered';
+export type PairAnswer = 'ok' | 'taken' | 'failed' | 'trust-failed' | 'unanswered' | PairBefore;
 
 // ADR-0065 decision 3a: a machine that wants to join, or a browser on another machine that wants to sign in, waits for the owner's
 // answer in a window they are already signed in to. The card names who asks and from where, and shows the number the other screen
@@ -118,7 +118,7 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
   print?: string;
   trust?: { on: boolean; set: (on: boolean) => void };
 }) {
-  const { step, failed, replace, trustFailed, unsure } = state;
+  const { step, failed, replace, trustFailed, unsure, before } = state;
   const box = useRequestFocus<HTMLElement>();
   // A join may expire or gain a Replace choice above an answer (T44). Watch the box itself:
   // a countdown tick at the same height must not keep the answers below it locked.
@@ -197,6 +197,7 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
         )}
         {failed && <p role="alert" className="m-0 text-danger">{t(trustFailed ? 'pair-trust-failed' : 'pair-failed')}</p>}
         {unsure && <p role="alert" className="m-0 text-danger">{t('pair-uncertain')}</p>}
+        {before && <p role="alert" className="m-0 text-danger">{t(`pair-${before}`)}</p>}
         {why && <p id={`${id}-why`} className="m-0 text-xs text-muted">{t(why)}</p>}
         {step === 'sent' && <p role="status" className="m-0 text-xs text-muted">{t('pair-sent')}</p>}
         {/* The question has a place of its own above the buttons, so the buttons never move when it appears: the yes is not under the
