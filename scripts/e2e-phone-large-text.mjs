@@ -419,6 +419,7 @@ try {
               await page.goto(`${base}${place.url}`, { timeout: 120_000 });
               if (place.url.endsWith('#/demo')) await page.waitForSelector(ready, { timeout: 120_000 });
               await grow(page);
+              await page.waitForLoadState('networkidle'); // a part that lands above the button moves it between press and release (WebKit): the press is lost
               await place.open?.(page);
               await page.locator(place.part).first().waitFor({ timeout: 120_000 });
               await page.waitForLoadState('networkidle'); // parts that load late draw the gallery anew
