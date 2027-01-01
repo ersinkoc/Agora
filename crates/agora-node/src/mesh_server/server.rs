@@ -3462,6 +3462,10 @@ impl MeshServer {
                 self.dispatches().kept.settled(&held.given);
                 false
             }
+            Ok(crate::task_dispatch::PasteOutcome::HeldBack) => {
+                self.give_back_held_back(&held.given);
+                false
+            }
             Ok(
                 crate::task_dispatch::PasteOutcome::EnterMissed
                 | crate::task_dispatch::PasteOutcome::Withdrawn,
@@ -3541,6 +3545,56 @@ impl MeshServer {
             attempt
         );
         None
+    }
+
+    /// t-18749: someone typed behind `given`'s text before its Enter, so none was pressed: the agent was not told, and its box holds the
+    /// text with their letters. The card is open again at once, and no other task is pasted there until the box let them go
+    /// ([`crate::supervisor::Supervisor::box_left_behind`]). Nobody said no to the card: a flow's run stands at that very give again.
+    /// Any other card of this node's own board is told to the leader; a shared board's history says it.
+    fn give_back_held_back(&self, given: &crate::task_dispatch::Given) {
+        crate::log_line!(
+            "task {}: someone typed in the input box of {} before its Enter; not sent, its text stays there",
+            given.task_id,
+            given.agent.as_str()
+        );
+        self.dispatches().kept.left_in_box(given);
+        if self.put_back_at_its_give(given, "someone typed behind it", true) {
+            return;
+        }
+        self.give_back_with_reason(given, agora_protocol::v1::DispatchFailureReason::Refused);
+        if !given.shared && given.leader.as_ref().is_none_or(|tag| tag.flow.is_none()) {
+            self.tell_leader(given, agora_mesh::broker::Mesh::task_held_back_notice);
+        }
+    }
+
+    /// The node's start: an agent taken up with its terminal still has in its box what stood there ([`Self::give_back_held_back`]).
+    pub(crate) fn restore_held_back(&self, sup: &crate::supervisor::Supervisor) {
+        let kept = &self.dispatches().kept;
+        for (agent, same) in kept.boxes_left(|a| sup.live_run_id(a)) {
+            match sup.terminal(&agent).filter(|_| same) {
+                Some(t) => t.set_held_back(true),
+                None => kept.box_let_go(&agent),
+            }
+        }
+    }
+
+    /// The node's tick: forgets the boxes that let their text go.
+    pub(crate) fn look_at_held_back(
+        &self,
+        sup: &std::sync::Mutex<crate::supervisor::Supervisor>,
+        state_of: impl Fn(&AgentId) -> Option<agora_core::AgentState>,
+    ) {
+        let kept = &self.dispatches().kept;
+        for (agent, _) in kept.boxes_left(|_| None) {
+            let stands = state_of(&agent).is_some_and(|state| {
+                sup.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .still_held_back(&agent, state)
+            });
+            if !stands {
+                kept.box_let_go(&agent);
+            }
+        }
     }
 
     /// The paste of `given`'s prompt failed: its terminal is gone, and the card is given back. A node that stops cuts off a paste its
@@ -3816,19 +3870,31 @@ impl MeshServer {
         reason: agora_protocol::v1::DispatchFailureReason,
         counted: bool,
     ) {
-        let kept = &self.dispatches().kept;
         use agora_protocol::v1::DispatchFailureReason::{Expired, FlowStopped};
         let why = match reason {
             FlowStopped => "flow.policy_off",
             Expired => "its time is over",
             _ => return self.give_back_with_reason(given, reason),
         };
+        if !self.put_back_at_its_give(given, why, counted) {
+            self.give_back_with_reason(given, reason);
+        }
+    }
+
+    /// Puts a flow's give on this node's own board back at that very give; `false`, with nothing done, for any other.
+    fn put_back_at_its_give(
+        &self,
+        given: &crate::task_dispatch::Given,
+        why: &str,
+        counted: bool,
+    ) -> bool {
+        let kept = &self.dispatches().kept;
         let undone = !given.shared
             && kept
                 .step_of(given)
                 .is_some_and(|at| self.undo_untyped_give(given, &at, counted));
         if !undone {
-            return self.give_back_with_reason(given, reason);
+            return false;
         }
         crate::log_line!(
             "task {}: not given to {} ({why}): back at the flow's give",
@@ -3840,6 +3906,7 @@ impl MeshServer {
             .forget(&given.agent, &given.task_id);
         self.dispatches().task_over(&given.agent, &given.task_id);
         kept.settled(given);
+        true
     }
 
     /// t-15709: `given`, a give on this node's own board of a project being handed to the hub, never reached its agent and was taken back.
@@ -3866,6 +3933,14 @@ impl MeshServer {
     }
 
     fn tell_leader_untyped(&self, given: &crate::task_dispatch::Given) {
+        self.tell_leader(given, agora_mesh::broker::Mesh::task_untyped_notice);
+    }
+
+    fn tell_leader(
+        &self,
+        given: &crate::task_dispatch::Given,
+        notice: impl FnOnce(&mut agora_mesh::broker::Mesh, &AgentId, &str, u64) -> bool,
+    ) {
         let Some(anchor) = &given.anchor else { return };
         let team = self.local_team(&anchor.project);
         let Some((leader, _)) = team.leader() else {
@@ -3876,7 +3951,7 @@ impl MeshServer {
             .agent_info(&leader.agent)
             .is_some_and(|a| a.node == leader.node.as_str())
         {
-            mesh.task_untyped_notice(&leader.agent, &given.task_id, now_ms());
+            notice(&mut mesh, &leader.agent, &given.task_id, now_ms());
         }
     }
 

@@ -173,9 +173,20 @@ impl Row {
     }
 }
 
+/// t-18749: an agent in whose box a task's text stands with what someone typed behind it, and no Enter ([`super::PasteOutcome::HeldBack`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Left {
+    agent: String,
+    /// The agent's run (hex); empty when it is not known.
+    run: String,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct File {
     gives: Vec<Row>,
+    /// A node before t-18749 reads past it, and drops it at its next write.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left: Vec<Left>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     again: Vec<Again>,
 }
@@ -218,7 +229,55 @@ impl Kept {
         let mut rows = self.rows();
         rows.gives.extend(left.gives.iter().cloned());
         rows.again = left.again;
+        rows.left = left.left;
         left.gives
+    }
+
+    /// t-18749: the text of `given` stands in its agent's box with someone's letters behind it. Said before its row is settled, which
+    /// names the run. Kept in memory also without a file.
+    pub(crate) fn left_in_box(&self, given: &Given) {
+        let row = Row::of(given, None);
+        let mut rows = self.rows();
+        let run = row.and_then(|row| Some(rows.gives.iter().find(|r| r.is(&row))?.run.clone()));
+        let agent = given.agent.as_str().to_owned();
+        rows.left.retain(|l| l.agent != agent);
+        if rows.left.len() >= MAX_ROWS {
+            rows.left.remove(0);
+        }
+        rows.left.push(Left {
+            agent,
+            run: run.unwrap_or_default(),
+        });
+        if let Some(file) = self.file.get() {
+            self.write(file, &rows);
+        }
+    }
+
+    /// The agents [`Self::left_in_box`] was said of, each with whether it may still be its run `now` gives.
+    pub(crate) fn boxes_left(
+        &self,
+        now: impl Fn(&AgentId) -> Option<[u8; 16]>,
+    ) -> Vec<(AgentId, bool)> {
+        let left = self.rows().left.clone();
+        left.into_iter()
+            .map(|l| {
+                let agent = AgentId::new(l.agent);
+                let same = now(&agent).is_some_and(|run| l.run.is_empty() || l.run == hex(&run));
+                (agent, same)
+            })
+            .collect()
+    }
+
+    /// The box of `agent` let that text go, or the agent's run is over.
+    pub(crate) fn box_let_go(&self, agent: &AgentId) {
+        let mut rows = self.rows();
+        let before = rows.left.len();
+        rows.left.retain(|l| l.agent != agent.as_str());
+        if rows.left.len() != before {
+            if let Some(file) = self.file.get() {
+                self.write(file, &rows);
+            }
+        }
     }
 
     /// A flow's run on this node's own board claimed `task` at `revision`, at `step`.
@@ -455,6 +514,7 @@ fn read(path: &Path) -> std::io::Result<File> {
     let mut file: File = serde_json::from_slice(&std::fs::read(path)?)?;
     file.gives.truncate(MAX_ROWS);
     file.again.truncate(MAX_ROWS);
+    file.left.truncate(MAX_ROWS);
     Ok(file)
 }
 

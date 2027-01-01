@@ -285,12 +285,16 @@ impl Supervisor {
 
     /// t-18075 part 2 (small form): whether a dispatched task should wait rather than be pasted into `id`'s box now.
     /// True while a window prompt is being typed (`prompts_typing > 0`), a person left an unsent draft matching `[[typed]]`,
-    /// or the node's own standing prompt still holds in the box (`left_look` holds — never `left.is_some()`).
+    /// or the node's own standing prompt still holds in the box (`left_look` holds — never `left.is_some()`), or a task's text stands
+    /// there with someone's letters behind it ([`Self::box_left_behind`]).
     pub(crate) fn box_holds_task(&self, id: &AgentId) -> bool {
         let Some(e) = self.agents.get(id) else {
             return false;
         };
-        if e.prompts_typing > 0 || self.check_box_for_prompt(id, "x").is_err() {
+        if e.prompts_typing > 0
+            || self.box_left_behind(id)
+            || self.check_box_for_prompt(id, "x").is_err()
+        {
             return true;
         }
         if let Some(w) = &e.left {
@@ -299,6 +303,27 @@ impl Supervisor {
             }
         }
         false
+    }
+
+    /// t-18749: whether a task's text whose Enter was held back may still stand in `id`'s box with what someone typed behind it. Judged by
+    /// the writes, so a kind whose box cannot be read is no exception; a box seen empty on an idle screen is free whatever they say.
+    pub(crate) fn box_left_behind(&self, id: &AgentId) -> bool {
+        self.terminal(id).is_some_and(|t| t.held_back())
+            && !self
+                .screen_check(id, "x")
+                .is_some_and(|c| c.state == Some(AgentState::Idle) && c.ready)
+    }
+
+    /// The node's tick: whether that mark of `id` still stands. A turn that began took what was in the box, and ends it.
+    pub(crate) fn still_held_back(&self, id: &AgentId, state: AgentState) -> bool {
+        let Some(t) = self.terminal(id).filter(|t| t.held_back()) else {
+            return false;
+        };
+        if state == AgentState::Working {
+            t.set_held_back(false);
+            return false;
+        }
+        true
     }
 
     fn left_look(&self, id: &AgentId, texts: &[String]) -> Option<Look> {

@@ -2591,6 +2591,12 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   of the agent, and every sensitive action the agent later asks for still needs the person (ADR-0020). Like `AgentPrompt` it needs the
   sender's access to the agent (a viewer may not send it; a scoped window needs the project and the agent); on a node with limited
   devices it is in the team default of `signed_commands` and a grant covers it by the agent's own project (ADR-0041).
+  Between a terminal agent's text and its Enter the node waits 150 ms. When someone types in that time it presses no Enter and deletes
+  nothing (t-18749): the text stands in the box with what they typed, and the card is open again at once. The release says
+  `DISPATCH_FAILURE_REASON_REFUSED`, so a flow's run stands at that give again; on the machine's own board so does it there, at most three
+  times for a card in one run, and the leader gets one line about a card no flow gave. Further gives to that agent wait, and a flow passes
+  it over, until an Enter went out, a turn began, the program started anew or its box is seen empty. `untyped-gives.json` keeps which
+  agents' boxes those are (`left`: the agent and its run), so a restart of the node that keeps the terminal still knows.
   A restart of the node loses neither (t-15701): each dispatch that waits, held or in a structured agent's queue, is a row of
   `untyped-gives.json` in the data folder (the agent and its run, the task, its claim's revision, the flow; never the prompt), written
   before it waits and taken off once it is typed with its Enter, or right before it is sent. A crash in the milliseconds after that Enter

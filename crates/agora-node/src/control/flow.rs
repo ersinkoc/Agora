@@ -694,7 +694,8 @@ pub(super) fn free_for_a_give(
         return false;
     }
     let sup = ctx.sup();
-    if sup.pauses().holds_agent(agent.as_str()) {
+    // t-18749: a task's text stands in its box with what someone typed behind it, and the next one would wait for that.
+    if sup.pauses().holds_agent(agent.as_str()) || sup.box_left_behind(agent) {
         return false;
     }
     match sup.terminal_readiness(agent) {
@@ -8888,6 +8889,11 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
     /// t-18075 part 2 helper: starts a real terminal agent with a `[[typed]]` box (`BOOT-FOOTER\n> `) where a person's typed
     /// words echo inside the box and Enter draws a fresh empty box.
     fn spawn_draft_box(n: &Node) -> Option<AgentId> {
+        spawn_draft_box_without(n, &[])
+    }
+
+    /// [`spawn_draft_box`] of a kind that lacks the tables `without` (`ready`, `typed`) or its `input_box`.
+    fn spawn_draft_box_without(n: &Node, without: &[&str]) -> Option<AgentId> {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED
             || !agora_platform::PTY_SUPPORTED
             || !std::process::Command::new("sh")
@@ -8935,9 +8941,19 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             "[[typed]]\nid = \"typed\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(12)\"\nregex = '^>[^\\S\\n]+\\S'\nall = [{ contains = \"BOOT-FOOTER\" }]\n",
             "[process]\nlaunch = [\"sh\", \"-c\", \"printf '\\\\033[?2004h\\\\nBOOT-FOOTER\\\\n> '; while IFS= read -r _; do printf '\\\\nBOOT-FOOTER\\\\n> '; done\"]\n",
         );
+        let manifest: String = manifest
+            .split_inclusive('\n')
+            .scan(false, |skip, line| {
+                if line.starts_with('[') {
+                    *skip = without.iter().any(|w| line.contains(w));
+                }
+                let lone = line.starts_with("input_box") && without.contains(&"input_box");
+                Some(if *skip || lone { "" } else { line })
+            })
+            .collect();
         n.ctx
             .sup()
-            .register(agora_adapters::Manifest::parse(manifest).unwrap());
+            .register(agora_adapters::Manifest::parse(&manifest).unwrap());
         let begun = super::super::execute::execute(
             &n.ctx,
             &Cmd::AgentStart(v1::AgentStart {
@@ -9114,6 +9130,202 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         );
         assert!(back.is_empty());
         assert_eq!(n.ctx.sup().terminal(&target).unwrap().inputs(), inputs_once);
+    }
+
+    fn task_notices(n: &Node, agent: &str) -> Vec<String> {
+        let mesh = n.mesh.mesh();
+        let mesh = mesh.lock().unwrap();
+        let all = mesh.inbox(&AgentId::new(agent), None, 100).unwrap();
+        let of = all.iter().filter(|m| m.kind == "task");
+        of.map(|m| m.body.clone()).collect()
+    }
+
+    /// t-18749: a key typed between a task's text and its Enter keeps the Enter back: the card is open again at once, the leader hears of
+    /// it once, no Enter follows on any later tick, and nothing else is pasted there, also after a restart of the node, until an Enter
+    /// went out or a turn began. So for a kind with `[[typed]]` rules, without them, and with no box that can be read. With no key, or
+    /// only a report of the window's terminal, the task goes out; with the person's own Enter it went out too, and none is added.
+    #[test]
+    fn a_key_typed_behind_a_tasks_text_keeps_its_enter_back_and_opens_the_card() {
+        use std::time::{Duration, Instant};
+        for (tag, without, key) in [
+            ("typed", &[][..], Some(&b"x"[..])),
+            ("untyped", &["typed"][..], Some(b"x")),
+            ("blind", &["typed", "ready", "input_box"][..], Some(b"x")),
+            ("nokey", &[][..], None),
+            ("focus", &[][..], Some(b"\x1b[I")),
+            ("enter", &[][..], Some(b"x\r")),
+        ] {
+            let n = led(&format!("flow-held-back-{tag}"));
+            let Some(target) = spawn_draft_box_without(&n, without) else {
+                return;
+            };
+            n.mesh.dispatches().kept.open(&n.dir.join("data"));
+            let terminal = |f: &dyn Fn(&crate::terminal::TerminalHandle) -> u64| {
+                f(n.ctx.sup().terminal(&target).unwrap())
+            };
+            let inputs = || terminal(&|t| t.inputs());
+            let input = n.ctx.sup().terminal(&target).unwrap().input_handle();
+            let input = input.unwrap();
+            let wait = |what: &str, f: &dyn Fn() -> bool| {
+                let end = Instant::now() + Duration::from_secs(10);
+                while !f() {
+                    assert!(Instant::now() < end, "{tag}: {what}");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            let task = agent_task(&n, "work");
+            let claim = n.mesh.dispatch_claim(P, &target, &task, None).unwrap();
+            let held = crate::task_dispatch::Held {
+                prompt: "DO THE WORK".into(),
+                given: crate::task_dispatch::Given {
+                    agent: target.clone(),
+                    task_id: task.clone(),
+                    shared: false,
+                    anchor: claim.anchor,
+                    leader: None,
+                },
+            };
+            n.mesh.dispatches().claimed(&target, &task, false);
+            let run = n.ctx.sup().live_run_id(&target);
+            n.mesh.dispatches().kept.unmarked(&held.given, run);
+            let before = inputs();
+            std::thread::scope(|s| {
+                s.spawn(|| n.mesh.paste_given(&input, &held));
+                if let Some(key) = key {
+                    wait("the text written", &|| inputs() > before);
+                    input.write_input(key).unwrap();
+                }
+            });
+            assert!(!n.mesh.dispatches().kept.has(&held.given), "{tag}: settled");
+            let typed = 1 + u64::from(key.is_some());
+            if key != Some(b"x") {
+                assert_eq!(holder(&n, &task).as_deref(), Some(target.as_str()), "{tag}");
+                // The person's own Enter took the text along: none is added.
+                let enters = u64::from(tag != "enter");
+                assert_eq!(inputs() - before, typed + enters, "{tag}: one Enter");
+                assert!(!n.ctx.sup().box_left_behind(&target), "{tag}");
+                assert!(task_notices(&n, "a").is_empty(), "{tag}");
+                continue;
+            }
+            assert_eq!(holder(&n, &task), None, "{tag}: open again");
+            assert!(!n.mesh.dispatches().runs_dispatched(&target), "{tag}");
+            let said = task_notices(&n, "a");
+            assert_eq!(said.len(), 1, "{tag}: {said:?}");
+            assert!(
+                said[0].contains(&task) && said[0].contains("someone was typing"),
+                "{said:?}"
+            );
+            let left = || n.ctx.sup().box_left_behind(&target);
+            wait("the text in the box", &left);
+            // The ticker, which presses Enter again for a prompt of the node that still stands, leaves this one alone.
+            let looked = Instant::now();
+            while looked.elapsed() < Duration::from_millis(2500) {
+                crate::supervisor::left_prompt::tick(&n.ctx.supervisor);
+                n.mesh
+                    .look_at_held_back(&n.ctx.supervisor, |_| Some(agora_core::AgentState::Idle));
+                assert!(left(), "{tag}");
+                assert!(!crate::daemon::takes_held(&n.ctx.sup(), &target), "{tag}");
+                assert!(!free_for_a_give(&n.ctx, &n.mesh, &target), "{tag}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert_eq!(inputs() - before, typed, "{tag}: no Enter");
+            // The next give waits and types nothing.
+            let mut claim = |_: &str, _: &AgentId| {
+                Ok(crate::mesh_server::DispatchClaim {
+                    prompt: "THE NEXT WORK".into(),
+                    shared: false,
+                    anchor: None,
+                })
+            };
+            let views = n.ctx.sup().list();
+            let dispatch = v1::TaskDispatch {
+                project_id: views.into_iter().find(|v| v.id == target).unwrap().project,
+                task_id: "t-next".into(),
+                agent_id: target.as_str().into(),
+                local_board_node_id: n.ctx.node_id.clone(),
+                ..Default::default()
+            };
+            let ok =
+                super::actions::task_dispatch_claiming(&n.ctx, &dispatch, None, Some(&mut claim))
+                    .unwrap();
+            let Some(v1::command_ok::Result::TaskDispatch(res)) = ok.result else {
+                panic!("not a TaskDispatch result");
+            };
+            assert!(res.queued, "{tag}: {res:?}");
+            // The node starts again over the same folder, with the terminal kept: its memory of the writes is gone.
+            n.ctx.sup().terminal(&target).unwrap().set_held_back(false);
+            let kept = crate::task_dispatch::kept::Kept::default();
+            kept.open(&n.dir.join("data"));
+            assert_eq!(kept.boxes_left(|_| run), [(target.clone(), true)], "{tag}");
+            assert_eq!(
+                kept.boxes_left(|_| Some([0xee; 16])),
+                [(target.clone(), false)],
+                "{tag}: another run has another box"
+            );
+            n.mesh.restore_held_back(&n.ctx.sup());
+            assert!(left(), "{tag}: known after the restart");
+            assert_eq!(inputs() - before, typed, "{tag}: nothing typed");
+            if tag == "blind" {
+                // A turn began: what stood in the box went with it.
+                n.mesh.look_at_held_back(&n.ctx.supervisor, |_| {
+                    Some(agora_core::AgentState::Working)
+                });
+            } else {
+                input.write_input(b"\r").unwrap();
+                n.mesh
+                    .look_at_held_back(&n.ctx.supervisor, |_| Some(agora_core::AgentState::Idle));
+            }
+            assert!(!left(), "{tag}: the box let it go");
+            assert!(
+                n.mesh.dispatches().kept.boxes_left(|_| run).is_empty(),
+                "{tag}: forgotten"
+            );
+        }
+    }
+
+    /// t-18749: a flow's give whose Enter was held back stands at that very give again: nobody gave the card back, and no way drawn for
+    /// that is followed.
+    #[test]
+    fn a_flows_give_held_back_stands_at_its_give_again() {
+        let w = with_agent("flow-give-held-back");
+        let (n, ctx) = (&w.n, &w.n.ctx);
+        n.mesh
+            .give_back_untyped_of_last_run(&n.dir.join("data"), |_| None);
+        let (_, sent) = super::super::actions::submit_to_adapter_inner(
+            ctx,
+            ctx.sup(),
+            &w.agent,
+            "hold:busy",
+            Vec::new(),
+            Vec::new(),
+            |_| (),
+        );
+        assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+        let task = agent_task(n, "work");
+        let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+        n.mesh.drive_flows(crate::grants::now_ms(), &mut cache);
+        assert_eq!(holder(n, &task).as_deref(), Some(w.agent.as_str()));
+        let (_, given) = n.mesh.dispatches().queued_flow_gives().remove(0);
+        let held = crate::task_dispatch::Held {
+            prompt: "work".into(),
+            given,
+        };
+        let back = Ok(crate::task_dispatch::PasteOutcome::HeldBack);
+        assert!(!n.mesh.paste_given_outcome(&held, back, None));
+        assert_eq!(holder(n, &task), None);
+        let run = stored_flow(n)["run"].clone();
+        assert_eq!(
+            (&run["phase"]["kind"], &run["loop_count"]),
+            (&"at".into(), &0.into()),
+            "{run}"
+        );
+        let card = n.mesh.read_own_board(P, &task).unwrap();
+        let missed = card
+            .history
+            .iter()
+            .filter(|e| e.text == "give · not_delivered · went back 0");
+        assert_eq!(missed.count(), 1, "{:?}", card.history);
+        assert!(!n.mesh.dispatches().kept.has(&held.given));
     }
 
     /// t-18075 part 2 (a-held): with a real person's draft on screen, a held give waits; once the person empties the box, it goes once.

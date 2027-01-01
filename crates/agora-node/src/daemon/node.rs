@@ -580,6 +580,7 @@ impl Node {
                 let running = views.iter().find(|v| v.id == *agent && v.running);
                 running.and_then(|v| v.run_id)
             });
+            mesh.restore_held_back(&sup);
         }
         mesh.release_unadopted_local_board_claims();
         // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go. t-13886: what in them was
@@ -2307,6 +2308,13 @@ impl Node {
                                 }
                             }
                         }
+                        // t-18749: whose box let go a task's text that was held back; before the gives below.
+                        mesh.look_at_held_back(&sup, |a| {
+                            views
+                                .iter()
+                                .find(|v| v.id == *a && v.running)
+                                .map(|v| v.state)
+                        });
                         // ADR-0095: every dispatch of an agent no longer running (stopped by a person or its parent, ended, crashed)
                         // is dropped and its task on this node's broker given back; a held prompt of a terminal agent between turns
                         // is pasted on a thread of its own (the paste pauses). A paste that cannot start, or that fails, gives the task

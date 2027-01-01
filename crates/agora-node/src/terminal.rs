@@ -990,6 +990,10 @@ impl DraftSnap {
 #[derive(Debug, Default)]
 struct DraftState {
     at: Option<u64>,
+    /// t-18749: a task's text of the node stands in the box with what someone typed behind it, and no Enter went out: until the next one.
+    held_back: bool,
+    /// The last write by someone that held an Enter.
+    entered: u64,
     in_paste: bool,
     esc_pending: bool,
     marker: [u8; 6],
@@ -1046,6 +1050,10 @@ impl DraftState {
                 saw_draft = true;
             }
         }
+        if saw_submit {
+            self.held_back = false;
+            self.entered = gen;
+        }
         if saw_submit && !saw_draft {
             self.at = None;
         } else if saw_draft {
@@ -1056,6 +1064,7 @@ impl DraftState {
     fn record_enter_ok(&mut self, bytes: &[u8]) {
         if !self.in_paste && bytes.ends_with(b"\r") && !bytes.ends_with(b"\x1b\r") {
             self.at = None;
+            self.held_back = false;
         }
     }
 }
@@ -1254,20 +1263,38 @@ impl InputHandle {
             .write_as_draft(wrote, bytes, || self.write_counted(bytes))
     }
 
-    /// Check Stop only after acquiring the writer, before counting or writing any input.
+    /// Check Stop only after acquiring the writer, before counting or writing any input. Gives the paste's number, for
+    /// [`Self::write_behind`]; `None`: Stop was first, and nothing was written.
     pub(crate) fn write_paste_if(
         &self,
         bytes: &[u8],
         start: impl FnOnce() -> bool,
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<u64>> {
         let wrote = Wrote::of(bytes);
         let writer = self.line.write_generation();
         if !start() {
-            return Ok(false);
+            return Ok(None);
         }
+        let paste = writer.wrapping_add(1);
         self.line
             .write_draft_locked(writer, wrote, bytes, || self.write_counted(bytes))?;
-        Ok(true)
+        Ok(Some(paste))
+    }
+
+    /// t-18749: the Enter of a task's text, pasted as the write `paste`, when nobody typed since. `true` also when the person pressed
+    /// Enter there meanwhile: the text went with it, and none is added. `false`: somebody typed, and the box holds the text with their letters, and is marked so in the same hold of the writer ([`TerminalHandle::held_back`]).
+    pub(crate) fn enter_behind_paste(&self, paste: u64) -> io::Result<bool> {
+        let writer = self.line.write_generation();
+        if self.line.typed.load(Ordering::Relaxed) != paste {
+            let mut draft = self.line.draft();
+            let entered = draft.entered > paste;
+            draft.held_back = !entered;
+            return Ok(entered);
+        }
+        let (_, wrote) = self
+            .line
+            .write_next(writer, b"\r", false, || self.write_counted(b"\r"));
+        wrote.map(|()| true)
     }
 
     /// t-18075: types `bytes` for the node, refusing with `Ok(None)` (nothing written) if a later draft key arrived after `seen`
@@ -1764,6 +1791,17 @@ impl TerminalHandle {
             node_write: d.last_node_write,
             typing,
         }
+    }
+
+    /// t-18749: whether a task's text stands in the box with someone's letters behind it, its Enter never pressed, as far as the writes
+    /// say: no Enter went out since, and no turn began ([`Self::set_held_back`]).
+    pub(crate) fn held_back(&self) -> bool {
+        self.line.draft().held_back
+    }
+
+    /// Says so after a restart of the node, whose writes before it are not known here; or that a turn began, so the box let it go.
+    pub(crate) fn set_held_back(&self, held_back: bool) {
+        self.line.draft().held_back = held_back;
     }
 
     /// A handle that writes input without the terminal (or whatever lock reached it): clone it, let go of the locks, then

@@ -125,14 +125,8 @@ pub fn paste_bytes(prompt: &str) -> Vec<u8> {
 
 /// Types `text` into a terminal agent the way a window's prompt is typed: the text, a short pause, then Enter. Two writes: a terminal
 /// program that reads both in one go takes them for a paste and keeps the Enter as a newline in its input box. Blocks for the pause.
-pub fn type_prompt(control: &crate::terminal::InputHandle, text: &str) -> io::Result<()> {
-    control.write_input(text.as_bytes())?;
-    std::thread::sleep(Duration::from_millis(150));
-    control.write_input(b"\r")
-}
-
-/// [`type_prompt`], but with no Enter once someone else typed after the text: a person's half-written words are never sent by the node
-/// (t-17908). Gives the last write that was typed before the text, and the Enter's, or `None` when it was not pressed, also when the
+///
+/// No Enter once someone else typed after the text: a person's half-written words are never sent by the node (t-17908). Gives the last write that was typed before the text, and the Enter's, or `None` when it was not pressed, also when the
 /// terminal refused it. `Err`: the text itself was not written.
 pub(crate) fn type_prompt_counted(
     control: &crate::terminal::InputHandle,
@@ -158,6 +152,8 @@ pub(crate) enum PasteOutcome {
     Withdrawn,
     /// Both the prompt text and Enter were written.
     Entered,
+    /// t-18749: the prompt text was written and someone typed behind it, so the node pressed no Enter: both stand in the box.
+    HeldBack,
     /// The prompt text was written, then Enter failed for a reason other than a closed input pipe (the agent may still be alive).
     EnterMissed,
     /// The prompt text was written, then Enter failed with `BrokenPipe` (`ERROR_NO_DATA` on Windows maps to `BrokenPipe` in `std`).
@@ -170,7 +166,7 @@ pub(crate) fn is_input_pipe_closed(e: &io::Error) -> bool {
 }
 
 /// ADR-0095: pastes a dispatch prompt ([`paste_bytes`]), then, after a short pause, Enter. Blocks for the pause. An error: the text was
-/// not taken whole. [`PasteOutcome::EnterMissed`]: the text was written, Enter failed for a reason other than `BrokenPipe`.
+/// not taken whole. [`PasteOutcome::HeldBack`]: no Enter, since someone typed in the pause. [`PasteOutcome::EnterMissed`]: the text was written, Enter failed for a reason other than `BrokenPipe`.
 /// [`PasteOutcome::EnterPipeClosed`]: the text was written, then Enter hit `BrokenPipe` (t-17217): on a direct (non-kept) terminal
 /// when the node is not stopping (`!pastes_cut_off()`), the task is given back at once instead of waiting for `leave_as`.
 pub(crate) fn paste_prompt(
@@ -178,12 +174,13 @@ pub(crate) fn paste_prompt(
     given: &Held,
     start: &PasteStart,
 ) -> io::Result<PasteOutcome> {
-    if !control.write_paste_if(&paste_bytes(&given.prompt), || start.take())? {
+    let Some(paste) = control.write_paste_if(&paste_bytes(&given.prompt), || start.take())? else {
         return Ok(PasteOutcome::Withdrawn);
-    }
+    };
     std::thread::sleep(Duration::from_millis(150));
-    match control.write_input(b"\r") {
-        Ok(()) => Ok(PasteOutcome::Entered),
+    match control.enter_behind_paste(paste) {
+        Ok(true) => Ok(PasteOutcome::Entered),
+        Ok(false) => Ok(PasteOutcome::HeldBack),
         Err(e) => {
             crate::log_line!(
                 "task {}: its prompt is in the input box of {}, but Enter was not taken ({e})",

@@ -4851,6 +4851,16 @@ impl Mesh {
         })
     }
 
+    /// t-18749: tells `to`, the project's leader, that task `task_id` is open again because someone was typing in the input box of the
+    /// agent it was given to, so the node did not press Enter, with one fixed notice, as [`Self::task_moved_notice`].
+    pub fn task_held_back_notice(&mut self, to: &AgentId, task_id: &str, now_ms: u64) -> bool {
+        self.claim_ended_notice(to, task_id, now_ms, |task_id| {
+            format!(
+                "Task {task_id} is open again: someone was typing in the input box of the agent it was given to, so it was not sent. Its text still stands in that box, with what they typed. Give it again if it is still wanted."
+            )
+        })
+    }
+
     /// One fixed notice of kind `task` to `to` that its claim on `task_id` ended, its body `body` of the board's own task id.
     fn claim_ended_notice(
         &mut self,
