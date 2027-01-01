@@ -722,6 +722,23 @@ impl Supervisor {
         now: Instant,
         kept: super::KeptRun,
     ) -> Result<(), SupervisorError> {
+        self.adopt_held_with(r, held, session, started, now, kept, |_| true)
+            .map(|_| ())
+    }
+
+    /// Reclaim once the terminal is ready, before binding its inbox or registering it.
+    /// Returns false if the terminal already ended and the interruption must stand.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn adopt_held_with(
+        &mut self,
+        r: Restore,
+        held: Held,
+        session: &std::sync::Arc<HolderSession>,
+        started: Option<SystemTime>,
+        now: Instant,
+        kept: super::KeptRun,
+        reclaim: impl FnOnce(&TerminalHandle) -> bool,
+    ) -> Result<bool, SupervisorError> {
         let id = r.id.clone();
         let (kind, project, worktree) = (r.kind.clone(), r.project.to_string(), r.folder.clone());
         let private_config = r.private_config.clone();
@@ -772,6 +789,10 @@ impl Supervisor {
             }
         };
         let run_id = process_run_id(terminal.pid(), terminal.is_held());
+        if !reclaim(&terminal) {
+            self.unrestore(&id);
+            return Ok(false);
+        }
         self.notify_run(&id, &project, run_id);
         // The agent's mesh endpoint was the old node's: made again at the same path, so its configuration keeps working. A
         // restart of its process launches with what a launch gets for that endpoint (`extras_for`), not bare: without them the
@@ -865,7 +886,7 @@ impl Supervisor {
             e.inside = None;
             e.front = FrontLook::default();
         }
-        Ok(())
+        Ok(true)
     }
 
     /// ADR-0079 decision 4: an agent taken up from the holder starts at `Unknown`, and an idle program writes nothing for screen detection

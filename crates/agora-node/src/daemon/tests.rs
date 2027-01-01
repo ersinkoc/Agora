@@ -1999,6 +1999,364 @@ pub(super) mod announce_tests {
         assert_eq!(seen.len(), 4, "each reason was met: {seen:?}");
     }
 
+    /// A terminal initially reported running at Attach. Move its exit across the point
+    /// where the node clears the interruption, without a real process or a sleep.
+    fn held_exit_at_reclaim(
+        tag: &str,
+        before: bool,
+    ) -> (std::path::PathBuf, Arc<crate::ledger::Ledger>) {
+        use crate::daemon::workers::reclaim_terminal;
+        use crate::holder_link::AgentState::{Exited, Running};
+
+        let dir = std::env::temp_dir().join(format!("agora-{tag}-{}", std::process::id()));
+        let id = "agent-1";
+        let ledger = interrupted_ledger(&dir, &[id]);
+        let keeper = (4242, 99);
+        assert!(ledger.set_holder(id, Some(keeper), 5001));
+        ledger.observe(
+            &Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: id.into(),
+                session_id: "s-1".into(),
+            }),
+            5002,
+        );
+        let exit = Exited {
+            code: Some(0),
+            signal: None,
+        };
+        let holder = std::cell::Cell::new(Running);
+        assert_eq!(holder.get(), Running);
+        if before {
+            holder.set(exit);
+        }
+        let taken = reclaim_terminal(&ledger, id, keeper, || {
+            matches!(holder.get(), Exited { .. })
+        });
+        if taken {
+            if !before {
+                holder.set(exit);
+            }
+            assert_eq!(holder.get(), exit);
+            ledger.observe(
+                &Body::AgentExited(v1::AgentExited {
+                    agent_id: id.into(),
+                    exit_code: 0,
+                    ..Default::default()
+                }),
+                5003,
+            );
+        }
+        assert_eq!(taken, !before);
+        (dir, ledger)
+    }
+
+    fn queued_for_resume(ledger: &crate::ledger::Ledger, now: u64) -> Vec<String> {
+        use crate::daemon::workers::bring_back;
+        bring_back(&ledger.interrupted(), &Default::default(), true, &[], now)
+            .waiting
+            .into()
+    }
+
+    #[test]
+    fn t18602_an_exit_before_reclaim_leaves_one_resume_in_the_queue() {
+        let (dir, ledger) = held_exit_at_reclaim("exit-before-reclaim", true);
+        assert!(ledger.get("agent-1").unwrap().interrupted());
+        assert_eq!(queued_for_resume(&ledger, now_ms()), ["agent-1"]);
+        drop(ledger);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn t18602_an_exit_after_reclaim_is_an_ordinary_end() {
+        let (dir, ledger) = held_exit_at_reclaim("exit-after-reclaim", false);
+        assert_eq!(ledger.get("agent-1").unwrap().end, crate::ledger::END_SELF);
+        assert!(queued_for_resume(&ledger, now_ms()).is_empty());
+        drop(ledger);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn t18602_an_auto_resume_is_not_repeated_even_if_the_node_restarts() {
+        use crate::daemon::workers::still_wanted;
+        let (dir, ledger) = held_exit_at_reclaim("exit-reclaim-once", true);
+        let now = 2 * AUTO_RESUME_COOLDOWN_MS;
+        let ready = queued_for_resume(&ledger, now);
+        assert_eq!(ready, ["agent-1"]);
+        ledger.observe(&started_body(&ready[0]), now);
+        ledger.mark_auto_resumed(&ready[0], now);
+        assert!(still_wanted(&ledger, ready, &Default::default(), true, &[], now).is_empty());
+        drop(ledger);
+
+        let reopened = crate::ledger::Ledger::open(&dir, now + 1).unwrap();
+        assert!(reopened.get("agent-1").unwrap().interrupted());
+        assert!(queued_for_resume(&reopened, now + 1).is_empty());
+        assert_eq!(
+            queued_for_resume(&reopened, now + AUTO_RESUME_COOLDOWN_MS),
+            ["agent-1"]
+        );
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Exercise the whole terminal take-up, including the inbox of the interrupted run.
+    /// The peer passes an already closed stream as its terminal and reports the end
+    /// on List. No real process has to die at a particular instant.
+    #[cfg(unix)]
+    #[test]
+    fn t18602_take_up_keeps_unread_mail_for_a_single_resume() {
+        use crate::holder::{HolderHub, HolderSetup};
+        use crate::holder_link::{self as link, Reply, Request};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        if !agora_platform::HOLDER_BUILT {
+            return;
+        }
+        let me = std::process::id();
+        let start = agora_platform::process_start_time(me).unwrap();
+        let dir = std::env::temp_dir().join(format!("a62-{me}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = AgentId::new("agent-1");
+        let project =
+            agora_core::ProjectId::portable("12345678-1234-4234-8234-123456789abc").unwrap();
+        let socket = link::socket_path(&dir);
+        agora_platform::ensure_private_dir(socket.parent().unwrap()).unwrap();
+        let key = [9u8; link::PROOF_KEY_LEN];
+        agora_platform::write_private(&link::key_path(&socket), &key).unwrap();
+        let listener = agora_platform::local_listen(&socket).unwrap();
+        let peer = std::thread::spawn(move || {
+            let mut s = listener.accept().unwrap();
+            let next = |s: &mut agora_platform::LocalStream| {
+                link::read_frame(s, Duration::from_secs(10))
+                    .ok()
+                    .flatten()
+                    .map(|(p, _)| Request::decode(&p).unwrap())
+            };
+            let Some(Request::Hello { version }) = next(&mut s) else {
+                panic!("hello")
+            };
+            let Some(Request::Challenge { nonce }) = next(&mut s) else {
+                panic!("challenge")
+            };
+            let hello = Reply::HelloOkProof {
+                version,
+                holder_pid: me,
+                holder_start: start,
+                proof: link::holder_proof(&key, &nonce, me, start),
+            };
+            link::write_frame(&mut s, &hello.encode(), None).unwrap();
+            let info = |state| link::AgentInfo {
+                agent: "agent-1".into(),
+                pid: 123456789,
+                state,
+            };
+            while let Some(request) = next(&mut s) {
+                let reply = match request {
+                    Request::Attach => {
+                        let terminal = Reply::Terminal(link::TerminalInfo {
+                            info: info(link::AgentState::Running),
+                            buffer: Vec::new(),
+                            buffer_dropped: false,
+                        });
+                        let (read, write) = std::os::unix::net::UnixStream::pair().unwrap();
+                        drop(write);
+                        let fd = agora_platform::TerminalHandle::from_owned_fd(read.into());
+                        link::write_frame(&mut s, &terminal.encode(), Some(&fd)).unwrap();
+                        Reply::AttachDone { count: 1 }
+                    }
+                    Request::AttachPipes => Reply::AttachDone { count: 0 },
+                    Request::List => Reply::Agents(vec![info(link::AgentState::Exited {
+                        code: Some(0),
+                        signal: None,
+                    })]),
+                    _ => Reply::Ok,
+                };
+                if link::write_frame(&mut s, &reply.encode(), None).is_err() {
+                    break;
+                }
+            }
+        });
+        let cfg = NodeConfig {
+            resume_all: true,
+            node_id: "n1".into(),
+            socket: dir.join("node.sock"),
+            data_dir: dir.join("data"),
+            worktree_root: dir.join("wt"),
+            manifests_dir: dir.join("manifests"),
+            projects: vec![],
+            limits: Default::default(),
+        };
+        let shared = crate::shared_items::agent_servers_file(
+            &cfg.data_dir.join(crate::shared_items::DIR),
+            id.as_str(),
+        );
+        std::fs::create_dir_all(shared.parent().unwrap()).unwrap();
+        std::fs::write(&shared, b"{}").unwrap();
+        let ledger = crate::ledger::Ledger::open(&cfg.data_dir, 1).unwrap();
+        let Body::AgentStarted(mut started) = started_body(id.as_str()) else {
+            unreachable!()
+        };
+        let old_run = [1; 16];
+        started.run_id = old_run.to_vec();
+        started.project_id = project.to_string();
+        started.start_grant_id = "0123456789abcdef0123456789abcdef".into();
+        ledger.observe(&Body::AgentStarted(started), 2);
+        ledger.observe(
+            &Body::AgentSessionReported(v1::AgentSessionReported {
+                agent_id: id.as_str().into(),
+                session_id: "s-1".into(),
+            }),
+            3,
+        );
+        let mut gone = agora_platform::process_identity(me).unwrap();
+        gone.started += 1;
+        assert!(ledger.set_process(id.as_str(), Some(gone), 0, 4));
+        assert!(ledger.set_holder(id.as_str(), Some((me, start)), 4));
+        let info = |id: &AgentId| agora_mesh::broker::AgentInfo {
+            id: id.clone(),
+            kind: "probe".into(),
+            node: "n1".into(),
+            project: project.to_string(),
+            label: id.as_str().into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        let open = || {
+            let server =
+                crate::mesh_server::MeshServer::new(&dir.join("m"), Default::default()).unwrap();
+            server.open_inboxes(&cfg.data_dir).unwrap();
+            server.mesh().lock().unwrap().reserve_ids(10_000, 1_000_000);
+            server
+        };
+        let sender = AgentId::new("agent-2");
+        {
+            let old = open();
+            for (who, run) in [(&id, old_run), (&sender, [2; 16])] {
+                old.bind_handoff_run(who, &project.to_string(), Some(run));
+                old.register(info(who)).unwrap();
+            }
+            old.mesh()
+                .lock()
+                .unwrap()
+                .send_message(&sender, id.as_str(), "keep this", &[], None, now_ms())
+                .unwrap();
+            old.flush_inboxes();
+        }
+        let inbox = cfg
+            .data_dir
+            .join("inboxes")
+            .join(crate::ledger::run_hex(&old_run));
+        assert!(inbox.exists());
+        ledger.flush().unwrap();
+        drop(ledger);
+        let ledger = Arc::new(crate::ledger::Ledger::open(&cfg.data_dir, 5000).unwrap());
+        let mesh = Arc::new(open());
+        mesh.bind_handoff_run(&sender, &project.to_string(), Some([2; 16]));
+        mesh.register(info(&sender)).unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n1"),
+            restart: Default::default(),
+            terminal: Default::default(),
+            limits: Default::default(),
+        });
+        let exe = crate::supervisor::fake_agent_bin::path_buf();
+        sup.register(agora_adapters::Manifest::parse(&format!(
+            "kind = \"probe\"\ndisplay_name = \"P\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{exe:?}]\n[resume]\nargv = [{exe:?}, \"{{session_id}}\"]\n"
+        )).unwrap());
+        let runs = mesh.clone();
+        sup.set_run_hook(Box::new(move |agent, project, run| {
+            runs.bind_handoff_run(agent, project, run);
+        }));
+        let count = Arc::new(AtomicUsize::new(0));
+        let launches = count.clone();
+        let registry = mesh.clone();
+        sup.set_launch_hook(Box::new(move |l| {
+            assert!(!registry.is_registered(&l.id));
+            registry
+                .register(agora_mesh::broker::AgentInfo {
+                    id: l.id.clone(),
+                    kind: "probe".into(),
+                    node: "n1".into(),
+                    project: l.project.clone(),
+                    label: "probe".into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap();
+            launches.fetch_add(1, Ordering::SeqCst);
+            None
+        }));
+        let abort = mesh.clone();
+        let log = ledger.clone();
+        sup.set_abort_hook(Box::new(move |id| abort.start_failed(id, &log)));
+        let hub = Arc::new(HolderHub::new(HolderSetup {
+            home: dir.clone(),
+            exe: dir.join("unused"),
+        }));
+        let greeting = hub.greet_existing(Instant::now(), |_| false);
+        super::WAIT_FOR_HELD_EXIT.set(true);
+        let taken =
+            crate::daemon::workers::take_up_held(&hub, greeting, &mut sup, &ledger, &cfg, &[]);
+        super::WAIT_FOR_HELD_EXIT.set(false);
+        assert!(taken.is_empty());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        assert!(!mesh.is_registered(&id));
+        assert!(sup.list().is_empty());
+        assert!(sup.start_grant_of(&id).is_none());
+        assert!(!shared.exists());
+        assert!(ledger.get(id.as_str()).unwrap().interrupted());
+        assert_eq!(queued_for_resume(&ledger, now_ms()), ["agent-1"]);
+        assert!(inbox.exists());
+        assert_eq!(
+            mesh.plan_lost_mail(&ledger, "n1", &cfg.data_dir, now_ms(), &|kind| sup
+                .resumable(kind))
+                .unwrap(),
+            0
+        );
+        mesh.sweep_inboxes(&ledger);
+        assert!(inbox.exists());
+        let token = mesh.begin_kept_resume(&id).unwrap();
+        sup.restore(crate::supervisor::Restore {
+            id: id.clone(),
+            kind: "probe".into(),
+            project: project.clone(),
+            folder: dir.canonicalize().unwrap(),
+            directory: true,
+            branch: String::new(),
+            session: Some("s-1".into()),
+            carry_on: false,
+            private_config: None,
+            account: None,
+            picked: false,
+            fork_of: None,
+            moved: None,
+        })
+        .unwrap();
+        sup.resume(&id, Instant::now()).unwrap();
+        assert!(mesh.is_registered(&id));
+        let run = sup.live_run_id(&id).unwrap();
+        mesh.bind_handoff_run(&id, &project.to_string(), Some(run));
+        assert!(mesh.adopt_kept(&id, token, run));
+        assert!(!mesh.adopt_kept(&id, token, run));
+        let page = mesh.mesh().lock().unwrap().inbox(&id, None, 50).unwrap();
+        let bodies: Vec<_> = page
+            .iter()
+            .filter(|m| m.kind == "message")
+            .map(|m| m.body.as_str())
+            .collect();
+        assert_eq!(bodies, ["keep this"]);
+        assert!(matches!(
+            sup.resume(&id, Instant::now()),
+            Err(crate::supervisor::SupervisorError::StillRunning(_))
+        ));
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        sup.stop(&id).unwrap();
+        drop(sup);
+        drop(hub);
+        peer.join().unwrap();
+        drop(mesh);
+        drop(ledger);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// ADR-0060 Amendment D: an agent whose last state could not be written is not brought back by itself, whatever the setting, neither
     /// at once nor in a later round.
     #[test]
@@ -5609,4 +5967,27 @@ fn a_round_that_hangs_is_waited_for_less_at_a_stop() {
     );
     drop(round);
     assert!(ended_within(&told, Duration::from_secs(60), &stop));
+}
+
+#[cfg(unix)]
+thread_local! {
+    static WAIT_FOR_HELD_EXIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(unix)]
+pub(super) fn wait_for_held_exit(terminal: &crate::terminal::TerminalHandle) {
+    if WAIT_FOR_HELD_EXIT.get() {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut snapshot = terminal.snapshot();
+        while snapshot.exit.is_none() {
+            assert!(
+                Instant::now() < until,
+                "the terminal did not collect the fake holder's exit"
+            );
+            snapshot = terminal.wait_change(
+                snapshot.seq,
+                until.saturating_duration_since(Instant::now()),
+            );
+        }
+    }
 }

@@ -2939,6 +2939,22 @@ pub(super) fn take_up_held(
     taken_up
 }
 
+/// Finish taking up a terminal that Attach reported running.
+pub(super) fn reclaim_terminal(
+    ledger: &crate::ledger::Ledger,
+    id: &str,
+    holder: (u32, u64),
+    exited: impl FnOnce() -> bool,
+) -> bool {
+    // Only a confirmed exit leaves the interruption in place. A failed ledger match
+    // alone says nothing about whether this process is still running.
+    if exited() {
+        return false;
+    }
+    ledger.reclaim(id, holder, now_ms());
+    true
+}
+
 /// [`take_up_held`] for the agents of one holder.
 #[allow(clippy::too_many_arguments)]
 fn take_up_of(
@@ -3056,36 +3072,56 @@ fn take_up_of(
             },
         );
         // A failed take-up consumes the terminal: the agent is ended by name below, like the others.
-        if sup
-            .adopt_held(
-                restore,
-                h,
-                session,
-                held_since(since_ms),
-                Instant::now(),
-                crate::supervisor::KeptRun {
-                    sid: kept_sid.clone(),
-                    host: recorded_mode(&entry, held_pid),
-                },
-            )
-            .is_err()
-        {
-            say_not_taken(&id, "not attached");
-            ended.push(crate::holder_link::Held {
-                snapshot: None,
-                info: crate::holder_link::TerminalInfo {
-                    info: crate::holder_link::AgentInfo {
-                        agent: id,
-                        pid: 0,
-                        state: Held::Running,
+        match sup.adopt_held_with(
+            restore,
+            h,
+            session,
+            held_since(since_ms),
+            Instant::now(),
+            crate::supervisor::KeptRun {
+                sid: kept_sid.clone(),
+                host: recorded_mode(&entry, held_pid),
+            },
+            |terminal| {
+                let holder = (session.pid, session.start);
+                if recorded.is_some() {
+                    ledger.set_holder(&id, Some(holder), now_ms());
+                }
+                #[cfg(all(test, unix))]
+                super::tests::wait_for_held_exit(terminal);
+                reclaim_terminal(ledger, &id, holder, || terminal.exit_status().is_some())
+            },
+        ) {
+            Ok(true) => {}
+            Ok(false) => {
+                // Startup sweeps hooks and attachments for agents not taken up.
+                // SharedItems is not open yet, so remove this file here.
+                if crate::ledger::id_number(&id).is_some() {
+                    let _ = std::fs::remove_file(crate::shared_items::agent_servers_file(
+                        &cfg.data_dir.join(crate::shared_items::DIR),
+                        &id,
+                    ));
+                }
+                continue;
+            }
+            Err(_) => {
+                say_not_taken(&id, "not attached");
+                ended.push(crate::holder_link::Held {
+                    snapshot: None,
+                    info: crate::holder_link::TerminalInfo {
+                        info: crate::holder_link::AgentInfo {
+                            agent: id,
+                            pid: 0,
+                            state: Held::Running,
+                        },
+                        buffer_dropped: false,
+                        buffer: Vec::new(),
                     },
-                    buffer_dropped: false,
-                    buffer: Vec::new(),
-                },
-                terminal: None,
-                token: None,
-            });
-            continue;
+                    terminal: None,
+                    token: None,
+                });
+                continue;
+            }
         }
         // ADR-0160 Amendment B decision 2: a confined terminal agent taken up after its fresh check is evidence that this keeper keeps
         // them (`holder_confined_terminals_offered`).
@@ -3135,10 +3171,6 @@ fn take_up_of(
             &entry.start_grant_id,
             &grant_project,
         );
-        if recorded.is_some() {
-            ledger.set_holder(&id, Some((session.pid, session.start)), now_ms());
-        }
-        ledger.reclaim(&id, (session.pid, session.start), now_ms());
         let known = (!entry.session_id.is_empty()).then(|| entry.session_id.clone());
         taken_up.push((AgentId::new(id), known));
     }

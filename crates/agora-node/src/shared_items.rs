@@ -36,6 +36,12 @@ pub const POLL: Duration = Duration::from_secs(60);
 pub const RETRY: Duration = Duration::from_secs(5);
 /// The folder under the node's data folder.
 pub const DIR: &str = "shared-items";
+
+/// Also used during take-up, before SharedItems opens.
+pub(crate) fn agent_servers_file(dir: &Path, agent: &str) -> PathBuf {
+    dir.join("agents").join(format!("{agent}.json"))
+}
+
 const NEWEST_FILE: &str = "newest";
 /// t-15488: `<name>.gone` beside `<name>.pb` says that the item is not used here any more and only its file could not be removed (on
 /// Windows another program may hold it for a moment). Without it the next start would take the file up again. A new file and not a list,
@@ -1759,7 +1765,7 @@ impl SharedItems {
 
     /// The file of the shared servers an agent was given (outside its worktree, readable by this user only).
     pub fn agent_file(&self, agent: &str) -> PathBuf {
-        self.dir.join("agents").join(format!("{agent}.json"))
+        agent_servers_file(&self.dir, agent)
     }
 
     /// ADR-0122 Amendment A: where this node's secrets are read from (its store, ADR-0084).

@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Check an ACP agent that ends during take-up** (t-18602). A pipe agent can report running at attach and end before
+  `Ledger::reclaim` in `take_up_of`. Test with a fake holder whether a confirmed exit there should leave it interrupted for
+  automatic resume, as for terminals, without treating an unanswered request as an exit or starting it twice.
+
 - **A bounded Windows helper can stay suspended if its launcher ends at creation** (t-18507, agent-12, by reading, 2026-12-31).
   `windows::spawn_bounded_child` creates the process suspended and only then puts it into its kill-on-close job. The timed change counter
   no longer has this gap (`wingit::start_in_job`, t-17218); five `git status` left suspended on WHITE began before that mend. A general one
@@ -797,6 +801,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **A third agent missed its resume deadline once on macOS** (2026-12-31, round 79).
+  `agents_whose_node_ended_right_after_their_start_are_taken_up_confined` in `crates/agora/tests/node_start_step.rs` timed out
+  at line 74 in the full workspace run. After the service restarted, `demo/runs.log` still had only the three starts when the
+  15 s wait for the third agent's resume ended. The unchanged test passed alone 10 times on 79 (`fffc8d2e5cbb`) and 10 on
+  78 (`643f329ef83f`).
+  The 15 s wait starts after the node answers, when the first resume round may still be running past its 10 s wait.
+  The three starts alone do not distinguish a late resume from a missed one. The node now keeps an exit it sees before
+  reclaim interrupted (t-18602). The test sends the kill without waiting for exit: the holder can still report running and the
+  terminal can collect the exit only after reclaim, when it counts as an ordinary end and no resume is queued.
+  If it recurs, capture the test node's log before cleanup to tell a late resume from a missed one.
 - **A test of a job's memory cap has a limit of 0.9 s that a loaded machine misses** (2026-12-31, blackview).
   `a_child_ended_at_the_cap_is_told_and_a_plain_failure_is_not` (`crates/agora-node/src/jobs/run.rs`) took 1.25 s for a job of 0.3 s once
   in a whole run, and passed three times alone. The limit is there to show that no wait of the system's record is added; it should compare

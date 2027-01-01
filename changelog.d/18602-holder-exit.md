@@ -1,0 +1,1 @@
+- An agent that ends just while Agora on its machine starts again can now go on by itself, as one that ended a moment earlier, and keeps its unread messages.
