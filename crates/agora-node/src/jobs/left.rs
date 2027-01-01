@@ -702,7 +702,8 @@ mod tests {
         })
         .unwrap();
         let first = First::of(&agora_platform::process_identity(child.id()).unwrap());
-        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let start = std::time::Instant::now();
+        let until = start + Duration::from_secs(20);
         while !named.exists() && std::time::Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -711,14 +712,35 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        let member = agora_platform::process_identity(pid).unwrap();
+        // bash can publish $! before exec. The name is part of the identity we check below.
+        let member = loop {
+            match agora_platform::process_identity(pid) {
+                Ok(id) if id.name == "sleep" => break id,
+                seen if std::time::Instant::now() >= until => {
+                    agora_platform::kill_process_tree(&mut child);
+                    panic!(
+                        "waiting for sleep pid {pid} after {:?}: {seen:?}",
+                        start.elapsed()
+                    );
+                }
+                _ => std::thread::sleep(Duration::from_millis(20)),
+            }
+        };
+        let runs = || agora_platform::process_still_running(&member);
+        let details = || {
+            format!(
+                "after {:?}, member {member:?}, now {:?}",
+                start.elapsed(),
+                agora_platform::process_identity(pid),
+            )
+        };
         assert_ne!(
             member.group, first.pid,
             "the member leads a group of its own"
         );
         // Its node is killed: the group goes, the member does not.
         agora_platform::kill_process_tree(&mut child);
-        assert!(agora_platform::process_still_running(&member));
+        assert!(runs(), "{}", details());
 
         assert_eq!(end_left(&dir, [&first]), 0, "never seen running");
         std::fs::create_dir_all(dir.join("jobs")).unwrap();
@@ -743,17 +765,17 @@ mod tests {
             }]
         );
         assert_eq!(end_left(&dir, [&first]), 0, "seen only before it was born");
-        assert!(agora_platform::process_still_running(&member));
+        assert!(runs(), "{}", details());
 
         let other = First {
             started: first.started + 1_000_000_000,
             ..first.clone()
         };
         assert_eq!(end_left(&dir, [&other]), 0, "another job's number");
-        assert!(agora_platform::process_still_running(&member));
+        assert!(runs(), "{}", details());
         keep(member.started + 1);
         assert!(end_left(&dir, [&first]) >= 1);
-        assert!(!agora_platform::process_still_running(&member));
+        assert!(!runs(), "{}", details());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

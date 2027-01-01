@@ -549,8 +549,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - **Claude Code on Windows without Git Bash**: the node has the PowerShell form (`windows_powershell_min_version`), and the shipped
     manifest leaves it off until a report is seen to reach a node there. The Windows Sandbox refuses the unsigned `agora.exe`, so
     this waits for code signing or a machine without Git Bash.
-  - **Codex signed in**, on macOS and Windows: not run. Codex ignores an unknown hook name silently, so check the six names when it
-    changes them.
+  - **Codex signed in** on macOS and Windows: [the signed-in runs](../reviews/2026-12-12-hook-mail-real-runs.md) verified that
+    `Stop` waited for mail and woke on both. [All six hooks ran on macOS](../reviews/2026-12-06-codex-hooks-macos.md) with a
+    fake model. Check that the node gets all six state reports with a real login on each system. Codex silently ignores unknown names.
   - **Every other kind**, until a check of how it runs a hook command.
 - **ADR-0130 channel notices, the rest**: a channel used only in Team chat older than the window's recent messages cannot be chosen
   for a board's notices (the saved one is always offered, `BoardNotices.tsx`). Choosing one needs either a field where a person types a
@@ -871,7 +872,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-29), at load about 2: 2 s after the kill the job's plain child still ran. One path to exactly that was found and mended (t-17318:
   the watcher left before a slowly ending node was gone), but not shown to be the cause of that run. A second sighting reopens it.
 - **`jobs::left::tests::a_member_of_a_gone_jobs_session_is_ended_only_when_proven` was red once** (`agora-node/src/jobs/left.rs:746`,
-  2026-12-28), in a whole run of the node's tests on the Mac at load about 20; 3 of 3 green alone after it. Cause not looked for.
+  2026-12-28), in a whole run of the node's tests on the Mac at load about 20; 3 of 3 green alone after it.
+  The cause of that failure is unknown. A separate Mac probe (t-18831) held the child before `exec` after bash gave out
+  `$!`. In all three runs the pid and start time stayed the same, but the name changed from `bash` to `sleep`, so the
+  old identity failed the running check while the child was alive. The test now waits for `sleep`. If the check fails
+  again, compare the saved and current identities and the elapsed time against the 60 s sleep.
 - **A late start can still outlast the first board call’s retry window** (t-15731). The node retries `agent.not_found` for the
   calling agent while the same run is alive, with a three-second retry budget. If the hub still has not heard of the start, the
   refusal reaches the agent. On a recurrence in `e2e-live-controls` or `e2e-task-handoff-status`, check when the hub heard of it.
