@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { mayHaveHappened } from '../net/errorText';
 import { refusalKey, type ActionResult } from '../net/refusal';
 import { NoAskBadge } from './NoAskBadge';
 import { approvedHere, skipAnswerOf } from '../net/skipApproval';
@@ -108,7 +109,7 @@ export function SessionBar({ agentKey, launchSettings, session, choose, setConfi
     if (typeof r === 'object') { setFailed(false); setWaits((w) => [...w.filter((x) => x.control !== control), { control, value, approval: r.approvalNeeded, state: 'asking' as const, at: Date.now() }]); return; }
     const code = typeof r === 'string' ? r : '';
     if (code === 'agent.option_forbidden') setRefused((c) => new Set(c).add(refusedKey(control, value)));
-    setFailed(refusalKey(code) ?? 'session-change-failed');
+    setFailed(refusalKey(code) ?? (mayHaveHappened({ code }) ? 'session-change-uncertain' : 'session-change-failed'));
   };
   // What the agent reports now for a control: a setting of its own, else the older mode or model.
   const reported = (s: SessionModel, control: string): string | undefined => {

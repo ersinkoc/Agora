@@ -42,7 +42,7 @@ export function HubRecordCard({ draft, current, onConfirm, onLater, inline, more
   const caChanged = !!current && (current.caFingerprint ?? '') !== (draft.caFingerprint ?? '');
   const epochChanged = !!current && String(current.epoch ?? 0) !== String(draft.epoch ?? 0);
   const confirm = async () => {
-    if (!fingerprint) { setFailed('hub-record-failed'); return; }
+    if (!fingerprint) { setFailed('hub-record-failed-fingerprint'); return; }
     if (busyRef.current) return;
     busyRef.current = true;
     const mine = gen.current;

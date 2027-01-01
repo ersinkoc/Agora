@@ -108,7 +108,7 @@ import { DeviceRequest } from './components/DeviceRequest';
 import { SignInRequest } from './components/SignInRequest';
 import { hubNow } from './net/hubClock';
 import { HubRecordCard } from './components/HubRecordCard';
-import { hubRecordFailureKey, recordToOffer, signHubRecord, type HubRecord } from './net/hubRecord';
+import { hubRecordRefusal, recordToOffer, signHubRecord, type HubRecord } from './net/hubRecord';
 import { useRegisterTakeOver } from './net/standbyGrant';
 import { useRegisterStartGrants } from './net/startGrant';
 import { AUTO_TAKEOVER_CAPABILITY, useRegisterAutoTakeover } from './net/autoTakeover';
@@ -1090,7 +1090,7 @@ export function App() {
       if (code === 'hub.record_stale' || code === 'hub.record_conflict') {
         void api.command('', { hubRecordDraft: {} }).then((ok) => setRecordDraft(ok.hubRecordDraft?.record ?? undefined), () => undefined);
       }
-      return hubRecordFailureKey(code);
+      return hubRecordRefusal(e);
     }
   };
   const signInOutcome = shownSignIn ? live?.signInsEnded?.find((x) => x.key === `${shownSignIn.node}/${shownSignIn.agentId}`)?.outcome : undefined;

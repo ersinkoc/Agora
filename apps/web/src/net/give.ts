@@ -5,6 +5,7 @@ import { useSyncExternalStore } from 'react';
 import type { agora } from '../gen/agora.js';
 import { helperTree, type AgentTileModel } from '../model';
 import type { CommandBody } from './live';
+import { mayBeDone } from './errorText';
 import { refusalCode, refusalKey } from './refusal';
 import { actsFreely } from '../components/sessionChoice';
 import { sameProject } from '../terminal/typingGrant';
@@ -157,6 +158,8 @@ async function run(command: Command, node: string, body: CommandBody): Promise<G
     const code = err.code ?? '';
     noteRefusal(node, code, err.params);
     // A local card's board that is frozen, moved to the hub or gone: the card shown is not the one there any more.
+    // t-18845: the machine may have the task although nobody said so; it is never sent again by itself.
+    if (mayBeDone(e)) return { ok: false, key: 'give-uncertain' };
     const said = code === 'board.unavailable' && body.taskDispatch?.localBoardNodeId ? { key: 'give-refused-local-board' } : giveRefusal(code, err.params);
     if (code !== 'approval.grant_required') return { ok: false, ...said };
     const key = waitKey(node, body);

@@ -1,6 +1,7 @@
 // What a refused change of an agent says (ADR-0090). A command that did not go through carries a stable code; the window says it in plain
 // words from its locale files, and falls back to its general sentence for a code it does not know.
 
+import { mayBeDone, UNCERTAIN } from './errorText';
 import { markSkipCapable } from './skipApproval';
 
 /** The machine neither applied nor refused the choice: it waits for the owner's signed approval (ADR-0090 Amendment A, `agent.approval_needed`).
@@ -20,6 +21,8 @@ export function failure(node: string, e: unknown): ActionResult {
   }
   // The one limit that has its own words: too many requests waiting for this agent (the others read as the machine's general limit).
   if (err.code === 'node.resource_limit' && err.params?.resource === 'skip_approvals_agent') return 'node.resource_limit.skip_approvals_agent';
+  // t-18845: a code that often comes after the effect, here certain not to (it never left): a plain no, so only the others read as unknown.
+  if (err.code && UNCERTAIN.has(err.code) && !mayBeDone(e)) return false;
   return err.code ? refusalCode(err.code, err.params) : false;
 }
 

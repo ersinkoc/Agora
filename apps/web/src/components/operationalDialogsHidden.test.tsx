@@ -52,7 +52,7 @@ describe('operational dialog labels', () => {
       expect(dialogText()).not.toContain('9F:86');
       await act(async () => { [...document.querySelectorAll('button')].find((b) => b.textContent === 'Confirm')?.click(); });
       expect(confirmed, fp).toBe(0);
-      expect(document.querySelector('[role=alert]')?.textContent).toBe('It could not be confirmed. Try again.');
+      expect(document.querySelector('[role=alert]')?.textContent).toBe('This certificate fingerprint is not a valid one, so nothing was confirmed.');
     }
     expect(dialogText()).toContain('9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08');
   });

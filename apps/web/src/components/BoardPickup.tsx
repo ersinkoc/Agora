@@ -1,6 +1,7 @@
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { sharesName } from '../model';
+import { maybeWords, mayBeDone } from '../net/errorText';
 import { visible } from '../net/hidden';
 import type { PickupSettings } from '../net/pickup';
 import { Toggle } from './kit';
@@ -14,6 +15,7 @@ export function BoardPickup({ projectId }: { projectId: string }) {
   const id = useId();
   const [settings, setSettings] = useState<PickupSettings>();
   const [state, setState] = useState<'reading' | 'ready' | 'unread' | 'saving' | 'failed'>('reading');
+  const [error, setError] = useState<unknown>();
   const gen = useRef(0);
   const savingRef = useRef(false);
   useEffect(() => {
@@ -41,7 +43,13 @@ export function BoardPickup({ projectId }: { projectId: string }) {
     setState('saving');
     api.save(projectId, { enabled: settings.enabled, nodeIds: settings.nodeIds, agentKinds: settings.agentKinds, ...next })
       .then((s) => { if (gen.current === g) { setSettings(s); setState('ready'); } })
-      .catch(() => { if (gen.current === g) setState('failed'); })
+      .catch((e: unknown) => {
+        if (gen.current !== g) return;
+        setError(e);
+        setState('failed');
+        // It may be saved: what is kept is read again, so the card shows it. Nothing is saved again.
+        if (mayBeDone(e)) api.read(projectId).then((s) => { if (gen.current === g) setSettings(s); }, () => undefined);
+      })
       .finally(() => { if (gen.current === g) savingRef.current = false; });
   };
   const locked = !api.save || state === 'saving';
@@ -77,7 +85,7 @@ export function BoardPickup({ projectId }: { projectId: string }) {
         <p className="m-0 text-muted">{t('board-pickup-hint')}</p>
       </>}
       {paused && <p className="m-0 text-muted">{t(REASONS[settings.inactiveReason] ?? 'board-pickup-paused')}</p>}
-      {state === 'failed' && <p role="alert" className="m-0 text-danger">{t('board-pickup-failed')}</p>}
+      {state === 'failed' && <p role="alert" className="m-0 text-danger">{maybeWords(error, 'board-task-uncertain') ?? t('board-pickup-failed')}</p>}
     </div>
   );
 }
@@ -87,14 +95,14 @@ export function PickupMark({ projectId, taskId, marked }: { projectId: string; t
   const api = useContext(BoardPickupContext);
   const canMark = !!api?.mark;
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<{ error: unknown }>();
   const gen = useRef(0);
   const busyRef = useRef(false);
   useEffect(() => {
     gen.current++;
     busyRef.current = false;
     setBusy(false);
-    setFailed(false);
+    setFailed(undefined);
   }, [projectId, taskId, canMark]);
   useEffect(() => () => { gen.current++; busyRef.current = false; }, []);
   if (!api) return null;
@@ -108,13 +116,13 @@ export function PickupMark({ projectId, taskId, marked }: { projectId: string; t
         busyRef.current = true;
         const cur = ++gen.current;
         setBusy(true);
-        setFailed(false);
+        setFailed(undefined);
         mark(projectId, taskId, !marked)
-          .catch(() => { if (gen.current === cur) setFailed(true); })
+          .catch((error: unknown) => { if (gen.current === cur) setFailed({ error }); })
           .finally(() => { if (gen.current === cur) { busyRef.current = false; setBusy(false); } });
       }}>
       {t(marked ? 'board-pickup-unmark' : 'board-pickup-mark')}
     </button>
-    {failed && <span role="alert" className="text-xs text-danger">{t('board-pickup-failed')}</span>}
+    {failed && <span role="alert" className="text-xs text-danger">{maybeWords(failed.error, 'board-task-uncertain') ?? t('board-pickup-failed')}</span>}
   </span>;
 }

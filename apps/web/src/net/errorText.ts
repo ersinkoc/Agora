@@ -6,6 +6,7 @@ import { FluentBundle, FluentResource, type FluentVariable } from '@fluent/bundl
 import errorsEn from '../../../../locales/en/errors.ftl?raw';
 import { errorSource, getLanguage, t } from '../i18n';
 import { visible } from './hidden';
+import { answerLost } from './requestKey';
 
 // English is here; another language's words come with that language's chunk (i18n.ts, t-12050), which is in before the window
 // shows that language.
@@ -172,6 +173,15 @@ export const mayHaveHappened = (refusal: unknown): boolean => {
   const code = (typeof refusal === 'object' && refusal !== null ? (refusal as { code?: unknown }).code : undefined);
   return typeof code === 'string' && UNCERTAIN.has(code) && windowLink(refusal) !== 'unsent' && !neverSent(refusal);
 };
+
+/** t-18845: whether a command that failed here may have been done all the same: its refusal can come after the effect, or nobody answered. */
+export const mayBeDone = (e: unknown): boolean => mayHaveHappened(e) || answerLost((e ?? {}) as { code?: string; unanswered?: boolean });
+
+/** t-18845: the one way a flow with a general "It did not go through. Try again." says that it does not know: what happened, then `look`
+ *  (a key that says where to look before doing it again). Undefined when it is certain that nothing was done: the flow's own words hold.
+ *  Nothing is sent again by itself. */
+export const maybeWords = (e: unknown, look: string): string | undefined =>
+  (mayBeDone(e) ? refusalSentence(e, { general: look, notDone: look, uncertain: look }) : undefined);
 
 /** t-14077: a machine's `node.offline` whose command never left the hub (`relayed` `false`). Without the parameter (an older hub) nobody
  *  knows. */

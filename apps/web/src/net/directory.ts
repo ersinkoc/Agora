@@ -134,7 +134,7 @@ export function directoryReasonKey(code: string | undefined): string {
     case 'auth.forbidden': return 'start-directory-forbidden';
     case ROLE_REFUSAL: return 'start-directory-role';
     // t-13471: the machine could not look (no more open files, or Git could not be started); the folder may be fine.
-    case 'node.resource_limit': return 'start-limit';
+    case 'node.resource_limit': return 'start-directory-limit';
     default: return 'start-directory-failed';
   }
 }

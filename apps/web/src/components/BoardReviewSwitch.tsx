@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { CommandError } from '../net/live';
-import { errorText } from '../net/errorText';
+import { errorText, maybeWords } from '../net/errorText';
 import { Icon } from './Icon';
 import { Button } from './kit';
 import { restoreDialogFocus, type DialogReturnFocus } from './kit/dialogFocus';
@@ -33,9 +33,10 @@ export function ReviewConfirm({ enabled, open, onCancel, onConfirm, returnFocus,
   );
 }
 
-/** The words of a refused switch: the hub's code in words (a task still waiting names it), else a plain failure. */
+/** The words of a refused switch: the hub's code in words (a task still waiting names it), else a plain failure; one that may have been
+ *  done says so. */
 export function reviewRefusal(e: unknown): string {
-  return (e instanceof CommandError && errorText(e.code, e.params)) || t('board-review-failed');
+  return maybeWords(e, 'board-task-uncertain') || (e instanceof CommandError && errorText(e.code, e.params)) || t('board-review-failed');
 }
 
 /** The switch on a shared board's settings: whether reported tasks wait for the owner's decision, and a button to change it. */

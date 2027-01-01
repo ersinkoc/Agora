@@ -16,7 +16,7 @@ import type { View } from './view';
 import { planWait } from './flowPlan';
 import type { QuotaObs } from './quota';
 import { refusalKey } from './refusal';
-import { answerLost } from './requestKey';
+import { mayBeDone } from './errorText';
 import { sameProject } from '../terminal/typingGrant';
 import { runsAgain, teamKey, teamRows, type TeamAgentLike, type TeamRoleName, type TeamV } from './team';
 import { BOARD_STAGE_CAPABILITY } from './boardEdit';
@@ -101,7 +101,7 @@ export function flowRefusal(error: unknown): string {
 
 /** A refused FlowStop. For one task `flow.not_enabled` says that its run is over, whether the flow goes on with others or not. */
 const stopRefused = (e: unknown, taskId?: string): unknown => {
-  if (answerLost((e ?? {}) as { code?: string })) return 'flow-stop-answer-lost';
+  if (mayBeDone(e)) return 'flow-stop-answer-lost';
   const refused = flowRefused(e);
   return taskId && refused === 'flow-refused-not-enabled' ? 'flow-refused-task-ended' : refused;
 };
@@ -179,7 +179,7 @@ export interface LiveFlowInputs<A extends FlowAgent> {
 }
 
 /** F518993: an enable's refusal; one whose answer the link (or the machine) lost may be done, and is said so, never sent again by itself. */
-const enableRefused = (e: unknown): unknown => (answerLost((e ?? {}) as { code?: string }) ? 'flow-setup-answer-lost' : flowRefused(e));
+const enableRefused = (e: unknown): unknown => (mayBeDone(e) ? 'flow-setup-answer-lost' : flowRefused(e));
 
 export const machineFlowChoice = (caps: readonly string[] | undefined): MachineFlowChoice =>
   caps?.includes(FLOW_CHECK_CAPABILITY) ? 'give_and_check' : caps?.includes(FLOW_GIVE_CAPABILITY) ? 'give' : 'off';

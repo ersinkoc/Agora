@@ -5,6 +5,7 @@
 
 import type { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
+import { mayBeDone } from './errorText';
 
 export type HubRecord = agora.v1.IHubRecord;
 
@@ -120,6 +121,10 @@ export async function signHubRecord(device: Device, draft: HubRecord, nowMs: num
 }
 
 /** The words for a publish the hub refused, by its code. */
+/** t-18845: what a confirmation that failed says: unknown where it may have been kept (the card goes by itself then), else the refusal's key. */
+export const hubRecordRefusal = (e: unknown): string =>
+  (mayBeDone(e) ? 'hub-record-uncertain' : hubRecordFailureKey((e as { code?: string } | undefined)?.code));
+
 export function hubRecordFailureKey(code: string | undefined): string {
   switch (code) {
     case 'hub.record_untrusted': return 'hub-record-failed-untrusted';

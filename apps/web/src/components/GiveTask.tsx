@@ -140,7 +140,8 @@ export function GiveConfirm({ task, agent, machines, busy, onSend, onBack }: { t
 
 /** What happened: given now, given and waiting for the turn to end, or why it was not. While the machine waits for the owner's permission
  *  (`grant`) it says so and shows the answer of the command the grant dialog sends again; choosing another agent is not offered then,
- *  since that would be another try while this one may still go through. */
+ *  since that would be another try while this one may still go through; nor when nobody answered (`give-uncertain`): the agent and the
+ *  board say first whether it has the task. */
 export function GiveOutcome({ result, agent, fresh, onClose, onBack, onSettled }: { result: GiveResult; agent: AgentTileModel; fresh?: boolean; onClose: () => void; onBack: () => void; onSettled?: (r: GiveResult) => void }) {
   const done = useRef<HTMLButtonElement>(null);
   useEffect(() => { done.current?.focus(); }, []);
@@ -157,7 +158,7 @@ export function GiveOutcome({ result, agent, fresh, onClose, onBack, onSettled }
         ? <p role="status" className="m-0 text-sm text-ink">{t(result.queued ? (fresh ? 'give-queued-new' : 'give-queued') : 'give-sent', { agent: plain(agent.name, FULL) })}</p>
         : <p role={grant ? 'status' : 'alert'} className="m-0 text-sm text-ink">{t(result.key, result.args)}</p>}
       <div className="flex flex-wrap justify-end gap-2">
-        {!result.ok && !grant && <button type="button" className="kit-btn min-h-11" onClick={onBack}>{t('give-other-agent')}</button>}
+        {!result.ok && !grant && result.key !== 'give-uncertain' && <button type="button" className="kit-btn min-h-11" onClick={onBack}>{t('give-other-agent')}</button>}
         <button ref={done} type="button" className="kit-btn kit-btn--primary min-h-11" onClick={onClose}>{t('give-done')}</button>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { useContext, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
+import { maybeWords, mayBeDone } from '../net/errorText';
 import { visible } from '../net/hidden';
 import type { NoticeSettings } from '../net/notices';
 import { BoardNoticesContext } from './boardContexts';
@@ -12,6 +13,7 @@ export function BoardNotices({ projectId }: { projectId: string }) {
   const id = useId();
   const [settings, setSettings] = useState<NoticeSettings>();
   const [state, setState] = useState<'reading' | 'ready' | 'unread' | 'saving' | 'failed'>('reading');
+  const [error, setError] = useState<unknown>();
   const gen = useRef(0);
   const savingRef = useRef(false);
   useEffect(() => {
@@ -43,7 +45,13 @@ export function BoardNotices({ projectId }: { projectId: string }) {
     setState('saving');
     save(projectId, settings, channel, dispatcher)
       .then((s) => { if (gen.current === g) { setSettings(s); setState('ready'); } })
-      .catch(() => { if (gen.current === g) setState('failed'); })
+      .catch((e: unknown) => {
+        if (gen.current !== g) return;
+        setError(e);
+        setState('failed');
+        // It may be saved: what is kept is read again, so the card shows it. Nothing is saved again.
+        if (mayBeDone(e)) api.read(projectId).then((s) => { if (gen.current === g) setSettings(s); }, () => undefined);
+      })
       .finally(() => { if (gen.current === g) savingRef.current = false; });
   };
   const choose = (channel: string) => store(channel, settings.dispatcher);
@@ -62,7 +70,7 @@ export function BoardNotices({ projectId }: { projectId: string }) {
         <span>{t('board-notices-dispatcher')}</span>
       </label>
       {paused && <p className="m-0 text-muted">{t(REASONS[settings.inactiveReason] ?? 'board-notices-paused')}</p>}
-      {state === 'failed' && <p role="alert" className="m-0 text-danger">{t('board-notices-failed')}</p>}
+      {state === 'failed' && <p role="alert" className="m-0 text-danger">{maybeWords(error, 'board-task-uncertain') ?? t('board-notices-failed')}</p>}
     </div>
   );
 }

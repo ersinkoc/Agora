@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { t } from '../i18n';
+import { mayBeDone } from '../net/errorText';
 import { grantFailureKey } from '../net/useGrantFlow';
 import { signedAs } from './signedHere';
 import { EXTEND_BEFORE_MS, extendable, grantsChanged, machineReturned, minutesLeft, onGrantsChanged, sameProject, typingGrantFor, wideTypingGrants,
@@ -63,8 +64,10 @@ function TypingGrantShown({ machine, grant, project, machineName }: { machine: s
     try {
       await end(machine, grant.id);
       grantsChanged(machine);
-    } catch {
-      setFailed('typing-grant-end-failed');
+    } catch (e) {
+      // It may have ended: the machine's list is read again, and the chip goes if it did.
+      if (mayBeDone(e)) grantsChanged(machine);
+      setFailed(mayBeDone(e) ? 'typing-grant-end-uncertain' : 'typing-grant-end-failed');
     } finally {
       inFlight.current = false;
       setEnding(false);
