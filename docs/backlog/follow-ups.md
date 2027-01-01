@@ -69,11 +69,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the snapshot, and only a card paused as `expired` still says it. A window that was open at the end does show it. Keeping the last ended
   flow in the snapshot needs a field in `schema/`.
 
-- **A paused agent that went on while its machine was away can lose its card after seven days** (t-15779, 2026-12-31, from reading, never
-  seen). The hub counts the seven days of a paused agent's cards by its own clock. When the agent goes on before they are over but its
-  machine links again only after, the first look at the board that comes before its start arrives gives the card back: any board call,
-  or a flow's pass from 30 seconds after the link (`LINK_SETTLED_MS`). Nothing else a late machine still has to say gives a card back
-  too early (`a_machine_judged_before_it_has_said_all_gives_back_no_other_card`), so no message has to say "that was all".
+- **A paused agent that went on while its machine was away can lose its card after seven days** (t-15779, t-18578, **decision**).
+  Reproduced on a shared board. The agent paused on day zero and went on on day six. Its start reached the hub on day eight.
+  If the hub read the start first, the agent kept the card. If another agent read the board first, the card went back and stayed
+  open after the start arrived. A flow can also read the board 30 seconds after the link came up (`LINK_SETTLED_MS`).
+  At that first read the hub cannot tell a start still on its way from an agent still paused. Either the machine tells the hub
+  when it has sent all the missed events (a schema change), or the seven-day rule for a paused agent's claim changes (ADR-0210 §7).
 - **A card says only "Waiting" while its machine refuses the give because its own clock is past the flow's end** (t-16103, **decision**,
   2026-12-28). The machine's clock is ahead of the hub's, or it still keeps an earlier end. The hub asks it again less and less often, up to each
   minute, and after ten minutes the leader hears that no agent takes the card, which is not the cause. The reason on the card needs a word in
