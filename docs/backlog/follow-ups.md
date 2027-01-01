@@ -831,22 +831,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   exceeded 5 s in the full web run while checking that sign-in forgets drafts without loading the draft store.
   The first isolated run also timed out (5,011 ms, 1 of 2 passed). The second passed both at the original timeout.
   Check which file reads or imports wait under load before changing the timeout.
-- **win**: `git::tests::a_windows_diff_stops_git_at_its_time_bound_and_says_it_was_cut` is red in whole runs on WHITE (7.57 s in round 56,
-  7.14 s in round 61, 8.88 s in round 80, under heavy load and with the cut and the time bound both reported, against 5 s) and green alone
-  (5 of 5 on 2026-12-29; 10 of 10 on round 79's tree and 10 of 10 on round 80's on 2027-01-01). Whether only the machine's load makes it
-  late, or the bound itself is kept late when Git is slow to end, is not measured: the test prints the time the call took only when it is
-  red. Print it on green too, then say which before the test's limit is touched.
-- **win**: Three `agora-node` tests were each red once, only in a whole `--lib` run on WHITE under load, and 10 of 10 green alone (round 80's
-  trial tree `f7f9d1ce4efc`, 2027-01-01; two whole runs of 737 s and 2985 s, a different one each time). What each waits for and what it got:
-  (1) `split_start_tests::an_adapter_agents_start_holds_no_lock_through_its_handshake`: `wait_for` gives the slow fake adapter 20 s to
-  write its pid file (`supervisor/tests.rs`, "the adapter never started"); it did not come in 20 s. (2)
-  `split_start_tests::more_than_eight_changes_at_once_are_saved_on_the_next_ticks`: `after_a_kill` found no run id
-  (`process_run_id(pid, true)` was `None`), so one of the 20 `--linger` fake agents had no readable process at that moment; there is no
-  time bound, the test assumes every one still runs. (3) `control::flow::tests::a_direct_give_waits_for_a_persons_draft_then_goes_once`:
-  after the text it sleeps 250 ms for Enter, which goes 150 ms after the text, counts the terminal's inputs (3), and after a second
-  tick found 4 (`control/flow.rs`): either Enter came after the 250 ms or that tick typed again, the fault the test guards; 10 of 10 alone
-  points to the first, a log of what the fourth input was would tell. Each wants a wait for the event it needs instead of a fixed time,
-  or in (2) a check that the agent still runs.
+- **win**: `a_windows_diff_stops_git_at_its_time_bound_and_says_it_was_cut` took up to 8.88 s on WHITE under load before
+  t-18718 and t-18734. An expired deadline now stops the next Git call. All six Git runs on WHITE passed, three under load.
+  The old delay is unexplained. If it returns, time the diff and the path list separately under the same load before changing the 5 s limit.
+- **win**: Two `split_start_tests` failed under load on WHITE before 723744da7. Both passed in round 83's whole library run and three runs under load.
+  If `an_adapter_agents_start_holds_no_lock_through_its_handshake` misses the pid file again, check whether the start ended early.
+  If `more_than_eight_changes_at_once_are_saved_on_the_next_ticks` loses a run id again, check the named process against its 120 s
+  lifetime. Since 723744da7 the test starts all agents before the held programs.
 - **Terminal client, answers: two small leftovers** (2027-01-01). A request to start an agent that was read to its end in the reader is
   allowed by the next y although the panel shows its card cut; if two such requests were both read and one takes the other's place, a y
   more than 600 ms later allows the second. And the earlier split view's rule for y and n (`split_may_answer`) is tested, but no test
