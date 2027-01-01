@@ -37,6 +37,8 @@ pub(super) struct Console {
     pub(super) links: agora_tui::termio::LinkConfirm,
     /// A request shown whole outside the inspector (the chat tab's pane shows its agent's): y / n may answer it without asking again.
     pub(super) shown_request: Option<String>,
+    /// The requests on the screen now and since when: an answer key counts only for one of these.
+    pub(super) drawn_requests: Drawn,
     pub(super) note: Note,
     /// ADR-0065: the machines that ask to join, for an owner's session. Memory only.
     pub(super) pair: agora_tui::pair::Book,
@@ -390,6 +392,7 @@ impl Console {
             armed: None,
             read_whole: std::collections::HashSet::new(),
             shown_request: None,
+            drawn_requests: Drawn::default(),
             stale: false,
             not_sized: std::collections::HashSet::new(),
             drafts: std::collections::HashMap::new(),

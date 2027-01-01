@@ -83,6 +83,8 @@ tui-provider-moonshot = Moonshot
 tui-state-unknown = Unknown
 tui-no-project = (no project)
 tui-hint-answer = Press y to allow, n to deny the first request above.
+# An answer key pressed for a request that was not on the screen, or came there a moment ago: nothing was sent.
+tui-look-again = Look again, then press.
 tui-allowed = Allowed.
 # ADR-0101: an answer the agent remembers. The session words are the ADR's, for a kind known to drop it when its session ends; no kind is
 # marked so yet, so the "-kept" words are shown.

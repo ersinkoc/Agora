@@ -77,10 +77,11 @@ pub(super) fn draw_console(
         .map(|(a, p)| (a, p.screen()))
         .chain(preview.map(|p| (p.agent.as_str(), p.screen())))
         .collect();
-    let mut details = c
+    let (mut details, start) = c
         .snapshot
         .as_ref()
-        .map(|s| inspector_details(c, s, area, &text).lines)
+        .map(|s| inspector_details(c, s, area, &text))
+        .map(|d| (d.lines, d.start))
         .unwrap_or_default();
     // M6.7: the finished mark in words, under the selected agent's name (a check alone says little without colours). Only when the
     // inspector shows no request: a request there is judged in view from the lines `inspector_details` gives, so nothing may push it.
@@ -186,6 +187,12 @@ pub(super) fn draw_console(
     let conversation = chat
         .filter(|p| Some(p.agent.as_str()) == c.app.active_agent())
         .map(|p| conversation_lines(say, c, p, pane));
+    let chat_whole = chat
+        .filter(|p| Some(p.agent.as_str()) == c.app.active_agent())
+        .and_then(|p| {
+            let a = waiting_for(c.snapshot.as_ref()?, &p.agent)?;
+            chat_shows_whole(say, p, a, pane).then(|| a.approval_id.clone())
+        });
     // A notice too long for the footer, whole in a box while it is new.
     let note: Option<Vec<String>> = (c.note.open
         && agora_tui::app::text_width(&notice) > usize::from(area.width) * 2 / 3)
@@ -219,6 +226,12 @@ pub(super) fn draw_console(
     let activity = c.snapshot.as_ref().and_then(|s| {
         agora_tui::activity::line_of(s, c.app.active_agent()?, usize::from(area.width) / 2, &text)
     });
+    // A box over the console hides what is under it: a request stands on the screen from the picture after the box.
+    let requests = if dialog.is_some() || note.is_some() {
+        Vec::new()
+    } else {
+        console_requests(c, &details, start.as_ref(), area, chat_whole.as_deref())
+    };
     let (app, colors) = (&c.app, c.colors);
     let drawn = c.window.draw(|f| {
         app.draw(
@@ -242,6 +255,12 @@ pub(super) fn draw_console(
             },
         );
     });
+    let requests = if drawn.is_ok() { requests } else { Vec::new() };
+    if c.app.palette.is_some() {
+        c.drawn_requests.show_covered(requests, Instant::now());
+    } else {
+        c.drawn_requests.show(requests, Instant::now());
+    }
     // The footer with the question about an address is on screen now: a second Ctrl+click may open it.
     if drawn.is_ok() && !c.notice.is_empty() {
         c.links.drawn();
@@ -343,6 +362,27 @@ pub(super) fn chat_shows_request(
         && block.iter().all(|line| {
             !line.contains('\n') && agora_tui::app::text_width(line) <= usize::from(width)
         })
+}
+
+/// [`chat_shows_request`] for the conversation `p` in its pane as it is now.
+pub(super) fn chat_shows_whole(
+    say: &Say,
+    p: &ChatPane,
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    pane: Area,
+) -> bool {
+    let head = p
+        .snapshot
+        .as_ref()
+        .and_then(|x| agora_tui::chat::session_line(x, &p.options, &|id, args| say.text(id, args)))
+        .is_some();
+    let width = usize::from(pane.width).max(12);
+    let note_rows = if p.note.is_empty() {
+        0
+    } else {
+        agora_tui::render::wrap_row(&plain(&p.note), width, width).len()
+    };
+    chat_shows_request(say, a, (pane.width, pane.height), head, note_rows)
 }
 
 /// What [`conversation_lines`] fits a conversation with: the line of what it runs with, a request that waits, who speaks, the size

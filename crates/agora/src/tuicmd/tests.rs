@@ -3843,6 +3843,429 @@ mod viewer_console_tests {
         }
     }
 
+    /// A console whose inspector is wide enough to show the whole request, so that a key answers it without the request box.
+    fn wide_console(area: Area) -> Console {
+        let mut c = console();
+        c.window = agora_tui::backend::Window::offscreen(area.width, area.height).unwrap();
+        c.app.inspector = agora_tui::app::Panel::Shown;
+        c.app.inspector_width = 60;
+        c.app.focus = agora_tui::app::Focus::Tree;
+        c.snapshot.as_mut().unwrap().approvals[0].detail = "request A".into();
+        c
+    }
+
+    /// Longer than a request has to stand on the screen.
+    fn stand() {
+        std::thread::sleep(STAND_FOR + Duration::from_millis(50));
+    }
+
+    fn picture(say: &Say, c: &mut Console, area: Area, dialog: Option<&[String]>) {
+        draw_console(say, c, &[], None, None, None, area, dialog, None);
+    }
+
+    /// The request drawn is answered from elsewhere and another takes its place before this client draws again.
+    fn replace_request(c: &mut Console) {
+        let a = &mut c.snapshot.as_mut().unwrap().approvals[0];
+        a.approval_id = "n1/r2".into();
+        a.detail = "request B".into();
+    }
+
+    /// Whether the inspector would show the request of the newest snapshot whole.
+    fn whole_now(say: &Say, c: &Console, area: Area) -> bool {
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let s = c.snapshot.as_ref().unwrap();
+        lines_fit(
+            &inspector_details(c, s, area, &text).lines,
+            c.app.areas(area).inspector,
+        )
+    }
+
+    fn no_keys() -> mpsc::Receiver<u8> {
+        mpsc::channel().1
+    }
+
+    const WIDE: Area = Area {
+        x: 0,
+        y: 0,
+        width: 160,
+        height: 40,
+    };
+
+    fn tree_key_does_not_follow_an_unseen_replacement(key: char, action: &str) {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = wide_console(WIDE);
+        picture(&say, &mut c, WIDE, None);
+        stand();
+        replace_request(&mut c);
+        c.snapshot.as_mut().unwrap().approvals[0].action = action.into();
+        assert!(action == "agent.start" || whole_now(&say, &c, WIDE));
+        let changed = command(&say, &mut session, &no_keys(), false, &mut c, WIDE, key);
+        assert!(
+            !changed,
+            "{key} answered a request nobody saw: {}",
+            c.notice
+        );
+        assert_eq!(c.notice, say.text(key!("tui-look-again"), &[]));
+        assert!(
+            rows(&h).is_empty(),
+            "the replacement must receive no answer"
+        );
+        // Once it is drawn and stood there, the same key answers it.
+        picture(&say, &mut c, WIDE, None);
+        stand();
+        if action != "agent.start" {
+            assert!(command(
+                &say,
+                &mut session,
+                &no_keys(),
+                false,
+                &mut c,
+                WIDE,
+                key
+            ));
+        }
+    }
+
+    #[test]
+    fn a_tree_allow_does_not_follow_an_unseen_replacement() {
+        tree_key_does_not_follow_an_unseen_replacement('y', "Edit");
+    }
+
+    #[test]
+    fn a_tree_deny_does_not_follow_an_unseen_replacement() {
+        tree_key_does_not_follow_an_unseen_replacement('n', "Edit");
+    }
+
+    /// A Deny of a request to start an agent goes without a box, whether its card fits or not.
+    #[test]
+    fn a_tree_deny_does_not_follow_an_unseen_start_request() {
+        tree_key_does_not_follow_an_unseen_replacement('n', "agent.start");
+    }
+
+    /// Alt+Y and Alt+N name the tab's request from the newest list too.
+    #[test]
+    fn a_tab_answer_does_not_follow_an_unseen_replacement() {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        for answer in [Answer::Allow, Answer::Deny] {
+            let mut c = wide_console(WIDE);
+            c.app.focus = agora_tui::app::Focus::Terminal;
+            picture(&say, &mut c, WIDE, None);
+            stand();
+            replace_request(&mut c);
+            assert!(whole_now(&say, &c, WIDE));
+            let tab = Target::Tab {
+                agent: "n1/agent-1".into(),
+                approval: "n1/r2".into(),
+            };
+            let rx = no_keys();
+            assert!(!answer_command(
+                &say,
+                &mut session,
+                &rx,
+                &mut c,
+                WIDE,
+                &tab,
+                answer
+            ));
+            assert_eq!(c.notice, say.text(key!("tui-look-again"), &[]));
+        }
+        assert!(rows(&h).is_empty());
+    }
+
+    /// Alt+N from the key itself, in the agent's tab: the request on the screen is denied, one that took its place is not.
+    #[test]
+    fn alt_n_in_a_tab_denies_only_the_request_on_the_screen() {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let rx = no_keys();
+        for replaced in [true, false] {
+            let mut c = wide_console(WIDE);
+            c.app.tabs = vec!["n1/agent-1".into()];
+            c.app.active = 0;
+            c.app.focus = agora_tui::app::Focus::Terminal;
+            picture(&say, &mut c, WIDE, None);
+            stand();
+            if replaced {
+                replace_request(&mut c);
+            }
+            let s = c.snapshot.clone().unwrap();
+            let rows = app_rows_with_signs(&s, now_ms(), &text, &c.signs, false);
+            let mut answers = Vec::new();
+            for e in c.parser.push(b"\x1bn") {
+                let cx = agora_tui::app::Ctx {
+                    rows: &rows,
+                    area: WIDE,
+                    modes: Default::default(),
+                    prog: Default::default(),
+                    covered: false,
+                    t: &text,
+                };
+                // The app also says how large the pane is; only the answers count here.
+                let acts = c.app.handle(e, &cx).into_iter();
+                answers.extend(acts.filter(|a| matches!(a, Action::Answer { .. })));
+            }
+            let [Action::Answer {
+                agent,
+                approval,
+                answer: Answer::Deny,
+            }] = answers.as_slice()
+            else {
+                panic!("one Deny, not {answers:?}");
+            };
+            assert_eq!(approval, if replaced { "n1/r2" } else { "n1/r1" });
+            let tab = Target::Tab {
+                agent: agent.clone(),
+                approval: approval.clone(),
+            };
+            let sent = answer_in_tab(
+                &say,
+                &mut session,
+                &rx,
+                &mut c,
+                WIDE,
+                None,
+                &tab,
+                Answer::Deny,
+            );
+            assert_eq!(sent, !replaced, "{}", c.notice);
+            assert_eq!(c.notice == say.text(key!("tui-look-again"), &[]), replaced);
+        }
+    }
+
+    /// A Deny of a request to start an agent goes at once only from its whole card. A cut card, or another agent's request named by a
+    /// command from a tab, opens a box first, and only the key pressed there denies it.
+    #[test]
+    fn a_start_request_not_shown_whole_is_denied_only_in_its_box() {
+        let say = Say(agora_i18n::Catalog::english());
+        for (case, boxed) in [("whole", false), ("cut", true), ("another", true)] {
+            let h = hub(PersonRoleOnHub::Owner);
+            let mut session = Session::connect(&h.hub, "token").unwrap();
+            let mut c = wide_console(WIDE);
+            let a = &mut c.snapshot.as_mut().unwrap().approvals[0];
+            a.action = "agent.start".into();
+            let prompt = "fix it. ".repeat(if case == "cut" { 2_000 } else { 1 });
+            a.detail = format!(r#"{{"kind":"codex","prompt":"{prompt}"}}"#);
+            if case == "another" {
+                a.agent_id = "n1/agent-2".into();
+                c.app.focus = agora_tui::app::Focus::Terminal;
+            }
+            picture(&say, &mut c, WIDE, None);
+            stand();
+            c.asked = false;
+            let rx = no_keys();
+            let sent = command(&say, &mut session, &rx, false, &mut c, WIDE, 'n');
+            assert_eq!((sent, c.asked), (!boxed, boxed), "{case}: {}", c.notice);
+            assert_eq!(rows(&h).is_empty(), boxed, "{case}");
+            if !boxed {
+                continue;
+            }
+            // The same again, with the key pressed while the box is open.
+            picture(&say, &mut c, WIDE, None);
+            let (tx, rx) = mpsc::channel();
+            let typing = std::thread::spawn(move || {
+                while tx.send(b'n').is_ok() {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            });
+            assert!(
+                command(&say, &mut session, &rx, false, &mut c, WIDE, 'n'),
+                "{case}"
+            );
+            drop(rx);
+            typing.join().unwrap();
+            assert!(c.notice.contains("node.unknown"), "{case}: {}", c.notice);
+        }
+    }
+
+    /// The ordinary press: the request drawn, standing there, is answered at once, by one send.
+    #[test]
+    fn a_key_answers_the_request_that_stood_on_the_screen() {
+        for key in ['y', 'n'] {
+            let h = hub(PersonRoleOnHub::Owner);
+            let say = Say(agora_i18n::Catalog::english());
+            let mut session = Session::connect(&h.hub, "token").unwrap();
+            let mut c = wide_console(WIDE);
+            picture(&say, &mut c, WIDE, None);
+            stand();
+            // A picture drawn again for something else does not start the time over.
+            picture(&say, &mut c, WIDE, None);
+            assert!(whole_now(&say, &c, WIDE));
+            let rx = no_keys();
+            assert!(
+                command(&say, &mut session, &rx, false, &mut c, WIDE, key),
+                "{key}: {}",
+                c.notice
+            );
+            // Sent: this hub knows no such machine, and says so.
+            assert!(c.notice.contains("node.unknown"), "{key}: {}", c.notice);
+            assert_eq!(rows(&h).len(), 1, "{key} goes once");
+        }
+    }
+
+    /// The request on the screen was answered from elsewhere and none took its place: nothing is sent, and the line says to look.
+    #[test]
+    fn a_key_for_a_request_that_is_gone_sends_nothing_and_says_so() {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = wide_console(WIDE);
+        picture(&say, &mut c, WIDE, None);
+        stand();
+        c.snapshot.as_mut().unwrap().approvals.clear();
+        let rx = no_keys();
+        assert!(!command(&say, &mut session, &rx, false, &mut c, WIDE, 'y'));
+        assert_eq!(c.notice, say.text(key!("tui-look-again"), &[]));
+        // Nothing waits in the picture either: the key does nothing, as before.
+        c.notice.clear();
+        picture(&say, &mut c, WIDE, None);
+        assert!(!command(&say, &mut session, &rx, false, &mut c, WIDE, 'y'));
+        assert_eq!(c.notice, "");
+        assert!(rows(&h).is_empty());
+    }
+
+    /// A request that came on the screen a moment ago is not answered at once; nor is one a box over the console just uncovered.
+    #[test]
+    fn a_request_is_answered_only_once_it_stood_on_the_screen() {
+        let say = Say(agora_i18n::Catalog::english());
+        let again = say.text(key!("tui-look-again"), &[]);
+        let rx = no_keys();
+        for box_before in [false, true] {
+            let h = hub(PersonRoleOnHub::Owner);
+            let mut session = Session::connect(&h.hub, "token").unwrap();
+            let mut c = wide_console(WIDE);
+            if box_before {
+                picture(&say, &mut c, WIDE, None);
+                stand();
+                picture(&say, &mut c, WIDE, Some(&["a question".to_string()]));
+            }
+            picture(&say, &mut c, WIDE, None);
+            for key in ['y', 'n'] {
+                c.notice.clear();
+                assert!(!command(&say, &mut session, &rx, false, &mut c, WIDE, key));
+                assert_eq!(c.notice, again, "{key}, after a box: {box_before}");
+            }
+            assert!(rows(&h).is_empty());
+            stand();
+            assert!(command(&say, &mut session, &rx, false, &mut c, WIDE, 'y'));
+            assert!(c.notice.contains("node.unknown"), "{}", c.notice);
+        }
+    }
+
+    /// A request the inspector does not show whole still opens the request box at once, which shows all of it and takes the answer.
+    #[test]
+    fn a_request_out_of_view_still_opens_the_request_box() {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = wide_console(WIDE);
+        c.app.inspector_width = 20;
+        picture(&say, &mut c, WIDE, None);
+        assert!(!whole_now(&say, &c, WIDE));
+        c.asked = false;
+        let rx = no_keys();
+        assert!(!command(&say, &mut session, &rx, false, &mut c, WIDE, 'y'));
+        assert!(c.asked, "the box was on the screen");
+        assert_eq!(c.notice, "");
+        assert!(rows(&h).is_empty());
+    }
+
+    /// With the keyboard in a tab, the commands name the first request of all agents, which the inspector beside the tab does not show: its
+    /// box opens, as before.
+    #[test]
+    fn a_command_from_a_tab_still_opens_the_box_of_another_agents_request() {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let mut c = wide_console(WIDE);
+        c.snapshot.as_mut().unwrap().approvals[0].agent_id = "n1/agent-2".into();
+        c.app.focus = agora_tui::app::Focus::Terminal;
+        picture(&say, &mut c, WIDE, None);
+        stand();
+        c.asked = false;
+        let rx = no_keys();
+        assert!(!command(&say, &mut session, &rx, false, &mut c, WIDE, 'y'));
+        assert!(c.asked, "the box was on the screen: {}", c.notice);
+        assert!(rows(&h).is_empty());
+    }
+
+    /// The list of commands lies over the console: a request that came under it was not read. The one that stood before is answered from
+    /// the list at once.
+    #[test]
+    fn a_request_that_came_under_the_commands_is_not_answered_from_them() {
+        let h = hub(PersonRoleOnHub::Owner);
+        let say = Say(agora_i18n::Catalog::english());
+        let mut session = Session::connect(&h.hub, "token").unwrap();
+        let rx = no_keys();
+        for replaced in [true, false] {
+            let mut c = wide_console(WIDE);
+            picture(&say, &mut c, WIDE, None);
+            stand();
+            c.app.palette = Some(Default::default());
+            picture(&say, &mut c, WIDE, None);
+            if replaced {
+                replace_request(&mut c);
+            }
+            picture(&say, &mut c, WIDE, None);
+            stand();
+            picture(&say, &mut c, WIDE, None);
+            c.app.palette = None;
+            let sent = command(&say, &mut session, &rx, false, &mut c, WIDE, 'y');
+            assert_eq!(sent, !replaced, "{}", c.notice);
+            assert_eq!(c.notice == say.text(key!("tui-look-again"), &[]), replaced);
+        }
+    }
+
+    #[test]
+    fn a_request_stands_from_its_first_picture() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let one = |id: &str, whole: bool| vec![(id.to_string(), whole)];
+        let mut d = Drawn::default();
+        assert_eq!(d.seen("a", at(0)), Seen::Not);
+        d.show(one("a", true), at(0));
+        d.show(one("a", true), at(500));
+        assert_eq!(d.seen("a", at(599)), Seen::JustNow { whole: true });
+        assert_eq!(d.seen("a", at(600)), Seen::Stood { whole: true });
+        // In view only now: what the person could read of it is new.
+        d.show(one("b", false), at(700));
+        d.show(one("b", true), at(2_000));
+        assert_eq!(d.seen("a", at(2_000)), Seen::Not);
+        assert_eq!(d.seen("b", at(2_599)), Seen::JustNow { whole: true });
+        // The same request in the inspector and in its tab: in view when one of them shows all of it.
+        let mut d = Drawn::default();
+        d.show(vec![("a".into(), true), ("a".into(), false)], at(0));
+        assert_eq!(d.seen("a", at(600)), Seen::Stood { whole: true });
+    }
+
+    /// The earlier split view: y and n answer only the request of the last picture, once it stood there.
+    #[test]
+    fn the_split_view_answers_only_the_request_it_drew() {
+        let mut c = console();
+        let t = Instant::now();
+        let mut d = Drawn::default();
+        let s = c.snapshot.clone().unwrap();
+        d.show(split_requests(&s, &c.selected), t);
+        assert!(!split_may_answer(&s, &c.selected, &d, t));
+        assert!(split_may_answer(&s, &c.selected, &d, t + STAND_FOR));
+        replace_request(&mut c);
+        let s = c.snapshot.clone().unwrap();
+        assert!(!split_may_answer(&s, &c.selected, &d, t + STAND_FOR));
+        // The one it drew is gone; then nothing waits and nothing was drawn: the key is as it was.
+        assert!(!split_may_answer(&Snapshot::default(), "", &d, t));
+        assert!(split_may_answer(
+            &Snapshot::default(),
+            "",
+            &Drawn::default(),
+            t
+        ));
+    }
+
     #[test]
     fn a_viewers_console_learns_it_on_connecting_and_sends_nothing_its_keys_or_answers_would_have_refused(
     ) {

@@ -220,7 +220,10 @@ A structured agent can offer an answer it remembers (ACP `allow_always`); the wi
   agent decides what "always" covers and how long it keeps the answer, possibly longer than this session. The request box takes its
   answer as one deliberate key (a key typed before it appeared, or a paste, never answers). A single Allow or a Deny goes at once only when that
   exact request is in view: its own card whole in the inspector (beside a tab the inspector shows only the selected agent's own request,
-  so a command from a tab never answers another agent's request unseen) or whole in its chat tab; otherwise the box opens. "Always" is
+  so a command from a tab never answers another agent's request unseen) or whole in its chat tab; otherwise the box opens, for a Deny of a
+  request to start an agent too. A key answers only the
+  request that was on the screen when it was pressed, and at once only when that request stood there for 600 ms: another one that took its
+  place since the last picture gets nothing, and the line says "Look again, then press.". "Always" is
   never taken from a box last drawn cut: it says the window is too small and sends nothing. A key that comes with a change of the
   window's size is dropped until the box is drawn again. The agent's line says `[asks less]`.
 - Bulk actions only for identical low-risk requests.

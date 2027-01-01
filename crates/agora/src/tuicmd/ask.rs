@@ -475,6 +475,60 @@ pub(super) fn request_in_view(
         || shown == Some(a.approval_id.as_str())
 }
 
+/// A request to start an agent, in a box that only denies it: allowing one goes through its reader. One too long for the window leaves
+/// only the key, as for every other request.
+fn confirm_start_deny(
+    say: &Say,
+    s: &Snapshot,
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    ask: &mut dyn Asker,
+) -> bool {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let window = window_area();
+    let width = usize::from(window.width).saturating_sub(8);
+    let mut lines = match agora_tui::split::start_card_lines_for(a, width, &text, true) {
+        Some(card) => {
+            let mut lines = vec![say.text(key!("tui-attention"), &[])];
+            lines.extend(card);
+            lines
+        }
+        None => request_text_lines(say, s, a),
+    };
+    lines.push(String::new());
+    lines.extend(request_confirm_lines(say, Answer::Deny));
+    if !always_box_shown(&lines, window) {
+        lines = request_confirm_lines(say, Answer::Deny);
+    }
+    let key = ask.answer(&lines, Duration::from_secs(120));
+    request_confirm_answer(key, Answer::Deny).is_some()
+}
+
+/// Answers the request of an agent's tab (Alt+Y, Alt+N, Alt+A). A chat tab shows its agent's request in place of the input line: it is in
+/// view there only when all of it, the always lines included, fits the pane as drawn; otherwise the box shows it and takes the answer.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn answer_in_tab(
+    say: &Say,
+    session: &mut Session,
+    rx: &mpsc::Receiver<u8>,
+    c: &mut Console,
+    area: Area,
+    chat: Option<&ChatPane>,
+    target: &Target,
+    reply: Answer,
+) -> bool {
+    if let Target::Tab { agent, approval } = target {
+        let asked = c
+            .snapshot
+            .as_ref()
+            .and_then(|s| agora_tui::client::exact_approval(s, agent, approval));
+        if let (Some(p), Some(a)) = (chat.filter(|p| p.agent == *agent), asked) {
+            let pane = c.app.areas(area).terminal;
+            c.shown_request = chat_shows_whole(say, p, a, pane).then(|| approval.clone());
+        }
+    }
+    answer_command(say, session, rx, c, area, target, reply)
+}
+
 /// Answers the request `target` names with `reply`. Returns whether the hub's state will change.
 pub(super) fn answer_command(
     say: &Say,
@@ -496,14 +550,32 @@ pub(super) fn answer_command(
     };
     let selected = c.selected.clone();
     let Some((a, _owner)) = target_request(&s, &selected, target) else {
-        // A tab's request that is no longer waiting: nothing is answered, and never another request instead.
+        // A request that is no longer waiting: nothing is answered, and never another request instead.
         c.shown_request = None;
+        if c.drawn_requests.any() {
+            c.notice = say.text(key!("tui-look-again"), &[]);
+        }
         return false;
     };
     let shown = c.shown_request.take();
     // ADR-0101: "always" on a request that does not offer it is refused at once; nothing is shown or sent.
     if let Some(id) = agora_tui::client::not_offered(&a, reply) {
         c.notice = say.text(id, &[]);
+        return false;
+    }
+    // The key answers the request that was on the screen when it was pressed, never one that took its place since. One that came a moment
+    // ago is not answered at once either; the request box may open for it, as it shows all of it before it takes an answer.
+    let seen = c.drawn_requests.seen(&a.approval_id, Instant::now());
+    let whole = match seen {
+        Seen::Not => false,
+        Seen::JustNow { whole } | Seen::Stood { whole } => whole,
+    };
+    // Read in its reader before, a start request is allowed without another box.
+    let read = a.action == "agent.start"
+        && reply == Answer::Allow
+        && c.read_whole.contains(&a.approval_id);
+    if seen == Seen::Not || matches!(seen, Seen::JustNow { whole } if whole || read) {
+        c.notice = say.text(key!("tui-look-again"), &[]);
         return false;
     }
     let inspector = c.app.areas(area).inspector;
@@ -514,11 +586,8 @@ pub(super) fn answer_command(
         &selected,
         c.app.focus == agora_tui::app::Focus::Terminal,
     );
-    let fits = inspector.width > 0
-        && details.lines.len() <= usize::from(inspector.height)
-        && details.lines.iter().all(|line| {
-            !line.contains('\n') && agora_tui::app::text_width(line) <= usize::from(inspector.width)
-        });
+    let fits = inspector_shows(&a, &details.lines, details.start.as_ref(), inspector);
+    let in_view = whole && request_in_view(&a, displayed, fits, shown.as_deref());
     // ADR-0057: a start request is allowed only once all of it was in view: its own card whole in the inspector, or the reader, which
     // y opens.
     if a.action == "agent.start" {
@@ -547,10 +616,19 @@ pub(super) fn answer_command(
             c.notice = String::new();
             return false;
         }
+        // A Deny goes at once only when the whole card is in view; otherwise a box shows it first.
+        if reply == Answer::Deny
+            && !in_view
+            && !over_console(say, c, session, None, rx, |_, ask| {
+                confirm_start_deny(say, &s, &a, ask)
+            })
+        {
+            c.notice = String::new();
+            return false;
+        }
         c.notice = answer_request(say, session, &s, &a, reply);
         return true;
     }
-    let in_view = request_in_view(&a, displayed, fits, shown.as_deref());
     let reply = match take_answer(reply, in_view) {
         Take::Send(r) => r,
         Take::Box => {

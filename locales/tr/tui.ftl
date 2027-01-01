@@ -83,6 +83,8 @@ tui-provider-moonshot = Moonshot
 tui-state-unknown = Bilinmiyor
 tui-no-project = (proje yok)
 tui-hint-answer = Yukarıdaki ilk isteğe izin vermek için y, reddetmek için n tuşuna basın.
+# Ekranda olmayan ya da ekrana az önce gelen bir istek için basılan yanıt tuşu: hiçbir şey gönderilmedi.
+tui-look-again = Bir daha bakın, sonra basın.
 tui-allowed = İzin verildi.
 # ADR-0101: ajanın hatırladığı bir yanıt. Oturum sözleri ADR'nindir; hiçbir tür henüz böyle işaretli değil, "-kept" sözleri gösterilir.
 tui-allowed-always = Bu oturum için izin verildi.

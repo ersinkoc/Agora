@@ -45,6 +45,7 @@ mod everyone;
 mod keys;
 mod plain;
 mod start;
+mod stood;
 
 use approvals::*;
 use ask::*;
@@ -56,6 +57,7 @@ use draw::*;
 use keys::*;
 use plain::*;
 use start::*;
+use stood::*;
 
 /// Fewest milliseconds between two refreshes (each one is a fresh snapshot).
 const REFRESH_MS: u64 = 500;
@@ -650,6 +652,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         let mut last_refresh = Instant::now();
         // With a keyboard: machines and agents on the left, the selected agent's terminal on the right, a status line. Without one
         // (output piped): the plain list, as before.
+        let drawn_requests = std::cell::RefCell::new(Drawn::default());
         let paint = |snapshot: &Option<Snapshot>,
                      selected: &str,
                      notice: &str,
@@ -671,7 +674,13 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                         now_ms: now_ms(),
                         viewer,
                     };
-                    let _ = out.write_all(frame_with_signs(&view, &text, signs).as_bytes());
+                    let sent = out.write_all(frame_with_signs(&view, &text, signs).as_bytes());
+                    let shown = if sent.is_ok() {
+                        split_requests(s, selected)
+                    } else {
+                        Vec::new()
+                    };
+                    drawn_requests.borrow_mut().show(shown, Instant::now());
                 } else {
                     let lines = render_with_signs(
                         s,
@@ -875,6 +884,17 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     }
                     PlainKey::Answer => {
                         if let Some(s) = &snapshot {
+                            // Only the request on the screen, once it stood there: never one that took its place since.
+                            if !split_may_answer(
+                                s,
+                                &selected,
+                                &drawn_requests.borrow(),
+                                Instant::now(),
+                            ) {
+                                notice = say.text(key!("tui-look-again"), &[]);
+                                draw(&snapshot, &selected, &notice, cost, preview.as_ref());
+                                continue;
+                            }
                             if k == b'y' {
                                 if let Some(a) =
                                     agora_tui::client::answered_approval(s, Some(&selected))

@@ -607,44 +607,8 @@ pub(super) fn console(
                     } => {
                         c.notice.clear();
                         c.note.seen.clear();
-                        // A chat tab shows its agent's request in place of the input line: it is in view there only when all of it,
-                        // the always lines included, fits the pane as drawn (otherwise the box shows it and takes the answer).
-                        if let (Some(p), Some(a)) = (
-                            chat.as_ref().filter(|p| p.agent == agent),
-                            c.snapshot
-                                .as_ref()
-                                .and_then(|s| {
-                                    agora_tui::client::exact_approval(s, &agent, &approval)
-                                })
-                                .cloned(),
-                        ) {
-                            let pane = c.app.areas(area).terminal;
-                            let head = p
-                                .snapshot
-                                .as_ref()
-                                .and_then(|x| {
-                                    agora_tui::chat::session_line(x, &p.options, &|id, args| {
-                                        say.text(id, args)
-                                    })
-                                })
-                                .is_some();
-                            let width = usize::from(pane.width).max(12);
-                            let note_rows = if p.note.is_empty() {
-                                0
-                            } else {
-                                agora_tui::render::wrap_row(&plain(&p.note), width, width).len()
-                            };
-                            c.shown_request = chat_shows_request(
-                                say,
-                                &a,
-                                (pane.width, pane.height),
-                                head,
-                                note_rows,
-                            )
-                            .then(|| approval.clone());
-                        }
                         let target = Target::Tab { agent, approval };
-                        if answer_command(say, session, rx, c, area, &target, answer)
+                        if answer_in_tab(say, session, rx, c, area, chat.as_ref(), &target, answer)
                             | std::mem::take(&mut c.stale)
                         {
                             dirty_since.get_or_insert_with(Instant::now);
