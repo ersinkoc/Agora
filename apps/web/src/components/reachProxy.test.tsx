@@ -85,7 +85,7 @@ describe('the public-name card', () => {
     act(() => { host.querySelector<HTMLInputElement>('[data-reach-proxy] input[type=checkbox]')?.click(); });
     await act(async () => { button().click(); });
     await wait(() => host.querySelector('[data-reach-proxy] .set-item__meta[role="status"]') !== null);
-    expect(host.querySelector('[data-reach-proxy] .set-item__meta[role="status"]')?.textContent).toContain('already set');
+    expect(host.querySelector('[data-reach-proxy] .set-item__meta[role="status"]')?.textContent).toContain('already set up');
     expect(host.querySelector('[data-reach-proxy] [role="alert"]')).toBeNull();
   });
   it('says a refusal in words and signs again at the next press', async () => {
@@ -94,7 +94,7 @@ describe('the public-name card', () => {
     expect(card()?.getAttribute('data-reach-proxy')).toBe('on');
     await act(async () => { button().click(); });
     await wait(() => host.querySelector('[data-reach-proxy] [role="alert"]') !== null);
-    expect(host.querySelector('[data-reach-proxy] [role="alert"]')?.textContent).toContain('agora remote off');
+    expect(host.querySelector('[data-reach-proxy] [role="alert"]')?.textContent).toContain('do not match this request');
     await act(async () => { button().click(); });
     await wait(() => signed.length === 2);
     expect(signed.map((s) => s.host)).toEqual(['hub.example.com', 'hub.example.com']);

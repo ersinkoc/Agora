@@ -5,4 +5,4 @@
   conversations; only those with a conversation that can be continued do, and plain terminals close for good. A name you give an agent is not
   kept to one browser. A lost connection in Team chat sends a message only once when you send it again within a day. A preview a machine
   refused is not always a matter of trust, an agent in a separate Git copy does not get your uncommitted changes, and a theme's check covers
-  the colour pairs it tests.
+  the colour pairs it tests. Where Agora names `agora remote off` for a proxy, it now says that the command closes your other ways in too.
