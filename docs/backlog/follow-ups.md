@@ -846,6 +846,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A notice whose target is down is not tried again** (2027-01-01). The notifier sends each webhook once and drops the result, so a
   request can wait without the phone being told. Before, a reconnecting machine happened to tell it a second time; now each request is
   told once. A second try belongs in `deliver.rs`, decided by the send's own result.
+- **win**: Three tests of `crates/agora-node/tests/startup_prompt.rs` were refused `agent.blocked` (`typed`) on a box that should be empty, once each,
+  in one whole `agora-node` integration run on WHITE under load (2027-01-01, tree `c3655d616` with t-18703, 1560 s): `a_folded_prompt_sent_as_a_turn_ends_goes_too`
+  (:855), `a_prompt_into_an_empty_box_after_startup_goes_through` (:1149) and `a_submitted_before_x_still_refuses_b_with_x_in_the_box` (:1245),
+  each `left: Err(("agent.blocked", "Str(\"typed\")"))`, `right: Ok(())`. They did not come back in four passes of the file beside the
+  `agora-node` lib tests at 16 threads, two with t-18703 and two without. A refusal there is safe (the prompt is not sent); why the node
+  read the box as typed is not known.
 - **The phone's Machines tabs were measured 11 px apart once** (`phone.machine-fleet.tabs-stay`, 390 light, AERO,
   2026-12-29): All at 47, Map at 36. In 100 later page states, 12,438 drawn frames, the row stood at 72 in every one, so both values came
   from another layout. The check waits now for theme and fonts on every page and prints the geometry when it is red. Cause not found.
