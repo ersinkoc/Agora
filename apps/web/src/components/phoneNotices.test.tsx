@@ -23,6 +23,7 @@ function Fixture({ phone = true, inner = false, frame = true, footer = true }: {
 }
 const settle = async () => { for (let i = 0; i < 3; i++) await act(async () => { await Promise.resolve(); }); };
 const resize = async () => { await act(async () => { for (const run of [...resizes]) run(); }); await settle(); };
+const nextFrame = async () => { await act(async () => { vi.advanceTimersToNextFrame(); }); await settle(); };
 beforeEach(() => {
   vi.useFakeTimers(); height = 0; viewportHeight = 844; resizes = new Set();
   vi.stubGlobal('ResizeObserver', class {
@@ -81,7 +82,7 @@ it('reserves one combined bounded space and keeps the composer slot ahead of the
   expect(box.style.maxHeight).toBe(`${844 * .35}px`);
   expect(slots[0]!.style.getPropertyValue('--phone-notice-height')).toBe('296px');
   expect(slots[1]!.style.getPropertyValue('--phone-notice-height')).toBe('');
-  viewportHeight = 360; await resize();
+  viewportHeight = 360; await resize(); await nextFrame();
   expect(Number.parseFloat(box.style.maxHeight)).toBeCloseTo(126);
   expect(slots[0]!.style.getPropertyValue('--phone-notice-height')).toBe('126px');
 });
@@ -117,4 +118,16 @@ it('restarts request dwell for actual notice insertion and removal, not just for
   height = 0; act(() => savedFile.close()); await settle();
   expect(guard.canAnswer('r1')).toBe(false);
   act(() => { vi.advanceTimersByTime(ATTENTION_DWELL_MS + 1); }); expect(guard.canAnswer('r1')).toBe(true);
+});
+
+it('gives its box no new size inside the observer call, yet takes ready answers back there', async () => {
+  height = 80; act(() => savedFile.show({ name: 'file.txt', folder: 'Downloads', ok: true })); await settle();
+  const box = host.querySelector<HTMLElement>('.window-notices')!;
+  act(() => { vi.advanceTimersByTime(ATTENTION_DWELL_MS + 1); }); expect(guard.canAnswer('r1')).toBe(true);
+  const before = [box.style.width, box.style.maxHeight];
+  viewportHeight = 360; await resize();
+  expect([box.style.width, box.style.maxHeight]).toEqual(before);
+  expect(box.style.top).toBe('220px'); expect(guard.canAnswer('r1')).toBe(false);
+  await nextFrame();
+  expect(Number.parseFloat(box.style.maxHeight)).toBeCloseTo(126);
 });

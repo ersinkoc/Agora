@@ -40,8 +40,11 @@ export function WindowNotices({ children }: { children: ReactNode }) {
     box.classList.add('window-notices--phone');
     let height = -1, count = -1, lastTop: number | undefined, lastLeft: number | undefined;
     let footer: Element | null = null, main: Element | null = null;
-    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => layout());
-    const layout = () => {
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => layout(true));
+    let frameId = 0, lastWidth = '', lastMaxHeight = '';
+    // `observed`: inside the observer's own call, where a new size of the notice box, which it observes too, is a "ResizeObserver loop" page
+    // error (WebKit). So the box gets that size on the next frame; the answers are still invalidated at once, before anything is painted.
+    const layout = (observed = false) => {
       if (!anchor.isConnected) return;
       // An agent's dock can arrive or leave while this frame, slot and notice all keep the same size.
       const nextFooter = frame.querySelector(':scope > .phone__foot, :scope > .page-frame__phonenav');
@@ -56,9 +59,12 @@ export function WindowNotices({ children }: { children: ReactNode }) {
         main = nextMain;
         if (main) resize?.observe(main);
       }
-      const width = anchor.getBoundingClientRect().width;
-      box.style.width = `${width}px`;
-      box.style.maxHeight = `${frame.getBoundingClientRect().height * .35}px`;
+      const width = `${anchor.getBoundingClientRect().width}px`, maxHeight = `${frame.getBoundingClientRect().height * .35}px`;
+      if (!observed) { box.style.width = lastWidth = width; box.style.maxHeight = lastMaxHeight = maxHeight; }
+      else if (width !== lastWidth || maxHeight !== lastMaxHeight) {
+        cancelAnimationFrame(frameId);
+        frameId = requestAnimationFrame(moves);
+      }
       box.style.right = 'auto';
       const nextHeight = Math.ceil(box.getBoundingClientRect().height), nextCount = box.childElementCount;
       const bottom = !!frameSlot && !footer && nextHeight > 0;
@@ -75,20 +81,21 @@ export function WindowNotices({ children }: { children: ReactNode }) {
       lastTop = rect.top; lastLeft = rect.left;
       box.style.top = `${rect.top}px`; box.style.left = `${rect.left}px`;
     };
+    const moves = () => layout();
     layout();
     resize?.observe(box); resize?.observe(frame); resize?.observe(anchor);
     // The following footer/composer can grow without resizing the frame itself.
     if (anchor.nextElementSibling) resize?.observe(anchor.nextElementSibling);
-    const changed = typeof MutationObserver === 'undefined' ? undefined : new MutationObserver(layout);
+    const changed = typeof MutationObserver === 'undefined' ? undefined : new MutationObserver(moves);
     changed?.observe(box, { childList: true });
     changed?.observe(frame, { childList: true });
     if (anchor.parentElement && anchor.parentElement !== frame) changed?.observe(anchor.parentElement, { childList: true });
-    window.addEventListener('resize', layout);
+    window.addEventListener('resize', moves);
     const viewport = window.visualViewport;
-    viewport?.addEventListener('resize', layout); viewport?.addEventListener('scroll', layout);
+    viewport?.addEventListener('resize', moves); viewport?.addEventListener('scroll', moves);
     return () => {
-      resize?.disconnect(); changed?.disconnect(); window.removeEventListener('resize', layout);
-      viewport?.removeEventListener('resize', layout); viewport?.removeEventListener('scroll', layout);
+      cancelAnimationFrame(frameId); resize?.disconnect(); changed?.disconnect(); window.removeEventListener('resize', moves);
+      viewport?.removeEventListener('resize', moves); viewport?.removeEventListener('scroll', moves);
       if (height > 0) moved?.();
       anchor.style.removeProperty(HEIGHT);
       anchor.removeAttribute('data-phone-notice-bottom');
