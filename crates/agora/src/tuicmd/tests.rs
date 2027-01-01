@@ -6795,19 +6795,59 @@ mod alert_tests {
 mod confirm_tests {
     use super::*;
 
+    /// The plain view's question, telling the test when it stands there: drawn, and the keys typed before it set aside. A key sent
+    /// after that is pressed after the question, however slowly the screen was drawn (a fixed sleep raced the drawing on a loaded
+    /// machine).
+    struct Shown<'a> {
+        plain: Plain<'a>,
+        shown: mpsc::Sender<()>,
+    }
+
+    impl Asker for Shown<'_> {
+        fn rx(&self) -> &mpsc::Receiver<u8> {
+            self.plain.rx()
+        }
+
+        fn show(&mut self, lines: &[String]) {
+            self.plain.show(lines);
+        }
+
+        fn frame(&mut self, bytes: &[u8]) {
+            self.plain.frame(bytes);
+        }
+
+        fn answer(&mut self, lines: &[String], wait: Duration) -> Option<u8> {
+            self.plain.show(lines);
+            self.plain.discard();
+            let _ = self.shown.send(());
+            self.plain.answer_more(lines, wait)
+        }
+    }
+
     fn asked(key: Option<u8>, typed_before: Option<u8>) -> bool {
         let (tx, rx) = mpsc::channel();
         if let Some(k) = typed_before {
             let _ = tx.send(k);
         }
-        let mut plain = Plain::new(&rx);
+        if key.is_none() {
+            // Nothing pressed after the question: the plain view's own answer() is asked, so a y typed before it is set aside by
+            // the product's discard() and not by this test's.
+            drop(tx);
+            return confirmed(&mut Plain::new(&rx), "Stop it?", Duration::from_millis(600));
+        }
+        let (shown_tx, shown_rx) = mpsc::channel();
+        let mut question = Shown {
+            plain: Plain::new(&rx),
+            shown: shown_tx,
+        };
         let sender = std::thread::spawn(move || {
             if let Some(k) = key {
-                std::thread::sleep(Duration::from_millis(150));
-                let _ = tx.send(k);
+                if shown_rx.recv_timeout(Duration::from_secs(10)).is_ok() {
+                    let _ = tx.send(k);
+                }
             }
         });
-        let answer = confirmed(&mut plain, "Stop it?", Duration::from_millis(600));
+        let answer = confirmed(&mut question, "Stop it?", Duration::from_millis(600));
         let _ = sender.join();
         answer
     }
