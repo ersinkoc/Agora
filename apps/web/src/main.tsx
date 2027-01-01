@@ -8,6 +8,7 @@ import './design/app.css';
 import { initTheme } from './themes/store';
 import { initKeptPacks } from './themes/kept';
 import { installDialogKeys } from './keys/dialogKeys';
+import { keepTyped } from './keys/keepTyped';
 import { installSafeKey } from './plugins/safe';
 import { installDesktopStillPage } from './net/desktopShell';
 import { installDesktopZoom } from './net/desktopZoom';
@@ -22,6 +23,8 @@ import { SignInRoot, signInFirst, WindowMissing } from './signInRoot';
 // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme.
 installSafeKey();
 installDialogKeys(window);
+// Before React, and before any other listener for what is typed (t-18744).
+keepTyped(window);
 // A lazy part's styles dropped while the page is leaving are no error (t-5385).
 installPreloadErrorHandler();
 initTheme();

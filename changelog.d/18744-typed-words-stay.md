@@ -1,0 +1,1 @@
+- On a computer's keyboard, a letter typed in the very moment an answer of a machine redraws the window is no longer lost: messages, searches, tasks, settings and flows. Words a phone is still putting together are as before.
