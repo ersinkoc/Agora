@@ -25,7 +25,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 use crate::daemon::EventSink;
+
+mod last_dial;
 use crate::uplink::{Replay, Uplink, UplinkError};
+pub(crate) use last_dial::FILE as LAST_DIAL_FILE;
 
 /// What this node offers the hub when it dials in. The hub agrees only on what it supports too, so each one must also be in the
 /// hub's list (`crates/agora/src/hubcli.rs`, checked there by a test), or the hub refuses every command that needs it.
@@ -1436,8 +1439,8 @@ pub async fn run_once(
     .await
 }
 
-/// t-18252: the last address the hub accepted this process on, tied to the signed hub record it came from (in memory only: never
-/// written to disk). Used only to put that address first on the next fast dial of the same record; never adds an address or skips a check.
+/// The last address the hub accepted, tied to its signed record. Process memory changes at every accepted run; a hint from a settled
+/// connection can seed it after a restart. Only fast dials prefer it; it never adds an address or skips a check.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct LastDial {
     record: Option<String>,
@@ -5265,6 +5268,8 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                     let mut redial = Redial::default();
                     let mut away = Away::default();
                     let mut last_dial = LastDial::default();
+                    let mut last_dial_loaded = false;
+                    let mut saved_dial = last_dial::Saver::default();
                     // t-6238: the hub's refusals of one of this node's events in a row (`EventRefused`); a link the hub took and ended
                     // otherwise starts it over, a dial that failed does not.
                     let mut refusals = 0u32;
@@ -5399,11 +5404,23 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                         // change at any moment after it is seen.
                         let (dir, holder) =
                             (dialled.state_dir.clone(), dialled.holder_confined.clone());
+                        let load_dial = !last_dial_loaded;
                         let read = tokio::task::spawn_blocking(move || {
-                            offers_for(dir.as_deref(), holder.as_deref())
+                            let offers = offers_for(dir.as_deref(), holder.as_deref());
+                            let hint = load_dial.then(|| {
+                                dir.as_deref().map(last_dial::read).unwrap_or_default()
+                            });
+                            (offers, hint)
                         });
                         let dialled_offers = match read.await {
-                            Ok(offers) => offers,
+                            Ok((offers, hint)) => {
+                                if let Some(hint) = hint {
+                                    saved_dial = last_dial::Saver::new(hint.clone());
+                                    last_dial = hint;
+                                }
+                                last_dial_loaded = true;
+                                offers
+                            }
                             Err(e) => {
                                 crate::log_line!("hub link: this machine's offers: {e}");
                                 let wait = redial.next(false, std::time::Instant::now(), 0);
@@ -5454,7 +5471,7 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                     });
                                 }
                                 // A hub that takes a connection and drops it is not back.
-                                tokio::time::sleep(REDIAL_STEADY).await;
+                                saved_dial.after_settled(dialled.state_dir.as_deref(), &connected).await;
                                 if let Some(line) = away.back(at) {
                                     crate::log_line!("{line}");
                                 }
@@ -6485,6 +6502,12 @@ mod tests {
     /// t-17817, with real TLS: a hub of another CA that connects at once is not talked to, and the right one after it is.
     #[tokio::test]
     async fn over_tls_the_pinned_ca_decides_and_not_who_connects_first() {
+        for stored in [false, true] {
+            pinned_ca_with_stored_preference(stored).await;
+        }
+    }
+
+    async fn pinned_ca_with_stored_preference(stored: bool) {
         use crate::hub_notify::tests::{leaf, old_hub, test_ca};
         let (ours, other) = (test_ca("ours"), test_ca("other"));
         let (cert_pem, key_pem) = leaf(&ours, false);
@@ -6508,8 +6531,24 @@ mod tests {
         };
         let secured = std::sync::Mutex::new(Vec::new());
         let talked = std::sync::Mutex::new(Vec::new());
+        // Even a persisted preference for the wrong endpoint changes order only.
+        let hint_dir = std::env::temp_dir().join(format!("a71-ca-{stored}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&hint_dir);
+        agora_platform::ensure_private_dir(&hint_dir).unwrap();
+        let hash = "a".repeat(64);
+        if stored {
+            agora_platform::write_private(
+                &hint_dir.join(LAST_DIAL_FILE),
+                format!("1\n{hash}\n{wrong}\n").as_bytes(),
+            )
+            .unwrap();
+        }
+        let mut preference = last_dial::read(&hint_dir);
+        let mut urls = vec![right.clone(), wrong.clone()];
+        preference.prefer(QUICK, Some(&hash), &mut urls);
+        assert_eq!(&urls[0], if stored { &wrong } else { &right });
         let r = dial_round(
-            &[right.clone(), wrong.clone()],
+            &urls,
             (false, QUICK),
             &AtomicBool::new(false),
             async |_: &[String]| Err(LinkError::Closed),
@@ -6542,6 +6581,7 @@ mod tests {
         assert_eq!(talked.into_inner().unwrap(), [right]);
         right_hub.abort();
         wrong_hub.abort();
+        let _ = std::fs::remove_dir_all(&hint_dir);
     }
 
     /// t-17817: addresses that are all on this machine are raced as before, whatever the pace: none is dialled again when the race has a
@@ -6796,10 +6836,27 @@ mod tests {
     /// first address gets any connection.
     #[tokio::test]
     async fn a_reconnect_tries_the_second_record_address_first_before_the_first() {
+        reconnect_with_last_dial(false, false).await;
+    }
+
+    #[tokio::test]
+    async fn a_fresh_process_hint_dials_the_last_record_address_first_over_tls() {
+        reconnect_with_last_dial(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn spawn_loads_the_hint_before_its_first_dial() {
+        reconnect_with_last_dial(true, true).await;
+    }
+
+    async fn reconnect_with_last_dial(fresh: bool, spawned: bool) {
         use crate::hub_notify::tests::{leaf, test_ca};
         use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 
-        let dir = std::env::temp_dir().join(format!("agora-last-dial-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "agora-last-dial-{fresh}-{spawned}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -6850,8 +6907,10 @@ mod tests {
         let second_port = second.local_addr().unwrap().port();
         let accepted = Arc::new(AtomicBool::new(false));
         let accepted_srv = Arc::clone(&accepted);
+        let finish_spawn = Arc::new(AtomicBool::new(false));
+        let finish_server = Arc::clone(&finish_spawn);
         let second_task = tokio::spawn(async move {
-            for _ in 0..2 {
+            for round in 0..2 {
                 let (tcp, _) = second.accept().await.unwrap();
                 let tls = acceptor.accept(tcp).await.unwrap();
                 let mut c = ws::accept(tls).await.unwrap();
@@ -6878,15 +6937,21 @@ mod tests {
                 .await
                 .unwrap();
                 // Wait until the client has observed ResumeOk before closing the socket.
-                while !accepted_srv.load(Ordering::Acquire) {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
+                if spawned && round == 1 {
+                    while !finish_server.load(Ordering::Acquire) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                } else {
+                    while !accepted_srv.load(Ordering::Acquire) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
                 }
                 drop(c);
             }
         });
 
         // Epoch 1 keeps the link's own address (`first`) ahead of the record's address (`second`).
-        let record = agora_protocol::v1::HubRecord {
+        let mut record = agora_protocol::v1::HubRecord {
             group_id: "0123456789abcdef0123456789abcdef".into(),
             epoch: 1,
             serial: 1,
@@ -6894,6 +6959,11 @@ mod tests {
             addresses: vec![format!("localhost:{second_port}")],
             ..Default::default()
         };
+        if spawned {
+            // An unspecified address is not an interface address: it selects the
+            // paced remote branch without any dial outside these local listeners.
+            record.addresses.insert(0, format!("0.0.0.0:{first_port}"));
+        }
         agora_platform::write_private_durable(
             &dir.join(crate::hub_record::FILE),
             &record.encode_to_vec(),
@@ -6944,8 +7014,52 @@ mod tests {
         );
         last_dial.finish(true, connected.lock().unwrap().take());
 
+        if fresh {
+            let saved = last_dial::Saver::default();
+            saved.note(&dir, last_dial.clone());
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while last_dial::read(&dir) != last_dial {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            // This value has no memory of round 1: the record-bound hint is its
+            // only source for round 2's preference. TLS and Resume still run.
+            last_dial = last_dial::read(&dir);
+        }
+
         // Round 2: `second` is now remembered, so it connects and is accepted before `first` gets any hit.
         first_hits.store(0, Ordering::SeqCst);
+        if spawned {
+            let urls = crate::hub_record::dial_urls(&link.url, link.state_dir.as_deref());
+            assert!(
+                !all_on_this_machine(&urls).await,
+                "fixture must select paced dials"
+            );
+            let uplink = crate::uplink_client::spawn(Arc::clone(&sink), link.clone()).unwrap();
+            let connected_in_time = tokio::time::timeout(Duration::from_secs(20), async {
+                while sink.hub_link() != crate::daemon::HubLinkState::Up {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            let hits = first_hits.load(Ordering::SeqCst);
+            finish_spawn.store(true, Ordering::Release);
+            tokio::task::spawn_blocking(move || uplink.end(Duration::from_secs(5)))
+                .await
+                .unwrap();
+            first_task.abort();
+            second_task.abort();
+            drop(sink);
+            let _ = std::fs::remove_dir_all(&dir);
+            connected_in_time.unwrap();
+            assert_eq!(
+                hits, 0,
+                "spawn must load the hint before its first dial, not after a reconnect"
+            );
+            return;
+        }
         accepted.store(false, Ordering::Release);
         let connected = std::sync::Mutex::new(None);
         let r2 = run_once_noting_with_together(

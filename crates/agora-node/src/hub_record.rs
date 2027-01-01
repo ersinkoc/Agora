@@ -781,6 +781,9 @@ fn set_aside(dir: &Path, unix_secs: u64) -> std::io::Result<Option<PathBuf>> {
             went = Some(to);
         }
     }
+    // This is only an address-order hint. A stale copy would fail its record-hash
+    // check anyway; failing to remove it must not block joining another hub.
+    let _ = std::fs::remove_file(dir.join(crate::uplink_client::LAST_DIAL_FILE));
     Ok(went)
 }
 
@@ -1797,6 +1800,8 @@ pub(crate) mod tests {
         for (i, (what, noted, before, reached, pinned, finishes)) in cases.into_iter().enumerate() {
             let d = base.join(i.to_string());
             std::fs::create_dir_all(&d).unwrap();
+            let hint = d.join(crate::uplink_client::LAST_DIAL_FILE);
+            agora_platform::write_private(&hint, b"advisory hint").unwrap();
             if before {
                 keep(&d, &first, &old.0).unwrap();
             }
@@ -1810,6 +1815,11 @@ pub(crate) mod tests {
             let pins = Pins::default();
             leave_strange(&d, &pinned.0, 7);
             let moved = reconcile(&d, &pinned.0, &devices, &pins, now);
+            assert_eq!(
+                hint.exists(),
+                finishes,
+                "{what}: leaving also clears the hint"
+            );
             assert_eq!(moved.is_some(), finishes, "{what}");
             assert_eq!(epoch(&d), if finishes { 2 } else { 0 }, "{what}");
             let names = |suffix: &str| {

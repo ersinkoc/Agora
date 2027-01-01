@@ -664,10 +664,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   change and no longer seven times (t-17994). What is left is that one list, the boards and the drawing. A change should cost what it changes.
 - **The website's build belongs before a round is frozen** (2026-12-30). It ran last in round 64 and found two pages that differ from their
   Turkish ones when the tree was already under test on five machines. It takes a quarter of a minute.
-- **A freshly started node away from home still waits about a second for each dead address ahead of the one that works** (t-17817,
-  measured on Windows, AERO, 2026-12-30). After the first accepted connection, fast reconnect rounds remember that address and try it
-  first for the same hub record (`t-18252`), but the memory lives in the process only, so a freshly started node (and slow rounds after
-  five minutes without the hub) still tries addresses in their original order.
+- **Hub address preference limits** (t-18971, t-17817, t-18252). Slow rounds after five minutes without the hub deliberately keep the
+  original address order. The disk hint is written only after an accepted connection settles; a pair skipped while another write
+  runs is not marked saved and is tried again at the next settled connection. A refused connection clears this process's memory,
+  not the disk hint: a later process can try that address first again, still only for the same signed record and a current candidate.
+  No hint changes a trust decision. An unreadable one falls back to the original order; a failed write may leave the previous hint for a
+  later start, still bound to the exact record and the current candidates.
 - **A stopped flow does not tell its owner that the board was behind the log** (t-18371, by inspection, 2026-12-31; narrowed by t-18379).
   After a hub takeover the leader gets the reason, and a press refused on a card held behind says why and what to do. The task's
   history still has no line for it, so the flow's page and the TUI cannot show it. Add a `BoardBehind` line to the history of each task in

@@ -1,0 +1,1 @@
+- Away from home, a machine finds its hub sooner after the app restarts: the address that worked last is tried first.
