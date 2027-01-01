@@ -22,6 +22,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   no longer has this gap (`wingit::start_in_job`, t-17218); five `git status` left suspended on WHITE began before that mend. A general one
   that keeps any `Command`'s pipes and std's `Child` waits for a stable `CommandExt::spawn_with_attributes`, or for a child type of our own.
   `PROC_THREAD_ATTRIBUTE_JOB_LIST` needs Windows 10 or Server 2016: refuse an older system before the helper is made.
+  Left unchanged after t-18962's read-only review (2027-01-01): a custom child across nine production call sites would have to preserve
+  `env_clear`, safe `.bat`/`.cmd` quoting and the adapter's concrete `Child`/`ChildStdout` pipes, a greater regression risk than this
+  suspended-process resource leak. Revisit when `CommandExt::spawn_with_attributes` is stable, keeping std's command and pipe semantics.
 
 - **decision** **A machine's own board has no box for the reason of a Return** (t-18367, 2026-12-31). The machine takes the words and states
   `board.review_note.v1` since 0.3.112, but the hub does not pass that word on: it is not in `PUBLISHED_CAPABILITIES`
