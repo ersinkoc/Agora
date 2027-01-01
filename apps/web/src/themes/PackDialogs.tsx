@@ -157,7 +157,7 @@ export function ExportPack({ onClose, themes: store = themeStore, keys = keyStor
           title={t('pack-keys-own')} meta={keyFile.entries.length === 0 ? t('pack-keys-none') : t('pack-keys-count', { count: keyFile.entries.length })} />
       </Section>
       {problem && <p role="alert" className="m-0 text-xs text-danger">{problem}</p>}
-      <div className="kit-dialog__actions">
+      <div className="dialog-actions kit-dialog__actions">
         <Button onClick={onClose}>{t('layout-cancel')}</Button>
         <Button variant="primary" disabled={nothing || name.trim().length === 0} onClick={save}>{t('pack-export-do')}</Button>
       </div>
@@ -225,7 +225,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
     return (
       <Shell title={t('pack-import-title')} icon="upload" onClose={onClose} label="done">
         <ul role="status" className="m-0 grid list-none gap-1 p-0">{step.lines.map((l) => <li key={l} className="flex items-start gap-2"><Icon name="check" className="mt-0.5 size-3.5 text-finished" />{l}</li>)}</ul>
-        <div className="kit-dialog__actions"><Button variant="primary" onClick={onClose}>{t('pack-close')}</Button></div>
+        <div className="dialog-actions kit-dialog__actions"><Button variant="primary" onClick={onClose}>{t('pack-close')}</Button></div>
       </Shell>
     );
   }
@@ -251,7 +251,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
           </ul>
         </Section>}
         {problem && <p role="alert" className="m-0 text-xs text-danger">{problem}</p>}
-        <div className="kit-dialog__actions">
+        <div className="dialog-actions kit-dialog__actions">
           <Button onClick={() => { setProblem(undefined); setStep({ at: 'preview', pack: step.pack }); }}>{t('pack-back')}</Button>
           <Button variant="primary" onClick={() => apply(step.pack)}>{t('pack-keys-merge-do')}</Button>
         </div>
@@ -295,7 +295,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
           </Check>
         </Section>}
         {problem && <p role="alert" className="m-0 text-xs text-danger">{problem}</p>}
-        <div className="kit-dialog__actions">
+        <div className="dialog-actions kit-dialog__actions">
           <Button onClick={() => setStep({ at: 'read' })}>{t('pack-back')}</Button>
           <Button variant="primary" disabled={nothing} onClick={() => (withKeys ? setStep({ at: 'keys', pack }) : apply(pack))}>
             {withKeys ? t('pack-next') : t('pack-apply')}
@@ -333,7 +333,7 @@ export function ImportPack({ onClose, themes: store = themeStore, keys = keyStor
           <ul className="m-0 grid gap-0.5 ps-5">{issues.map((i, n) => <li key={n}>{packIssueText(i)}</li>)}</ul>
         </div>
       )}
-      <div className="kit-dialog__actions">
+      <div className="dialog-actions kit-dialog__actions">
         <Button onClick={requestClose}>{t('layout-cancel')}</Button>
         <Button variant="primary" disabled={!text.trim()} onClick={preview}>{t('pack-preview-do')}</Button>
       </div>

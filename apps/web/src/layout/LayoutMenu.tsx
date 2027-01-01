@@ -110,10 +110,10 @@ function SaveDialog({ onSave, onClose }: { onSave: (name: string) => void; onClo
     <Shell title={t('layout-save-title')} onClose={onClose}>
       <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); if (name.trim()) onSave(name); }}>
         <label className="grid gap-1 text-[0.8125rem]">{t('layout-save-name')}
-          <input autoFocus value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} />
+          <input autoFocus className="w-full min-w-0" value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} />
         </label>
         {taken && <p className="muted m-0">{t('layout-save-replaces')}</p>}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="button" onClick={onClose}>{t('layout-cancel')}</button>
           <button type="submit" className="button button--primary" disabled={!name.trim()}>{t('layout-save')}</button>
         </div>
@@ -181,7 +181,7 @@ function ImportDialog({ onImport, onClose }: { onImport: (l: import('./tree').La
         }} />
       </label>
       {error && <p id="layout-import-error" role="alert" className="m-0 text-danger">{errorText(error, field)}</p>}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <button type="button" className="button" onClick={onClose}>{t('layout-cancel')}</button>
         <button type="button" className="button button--primary" disabled={!text.trim()} onClick={submit}>{t('layout-import-do')}</button>
       </div>
