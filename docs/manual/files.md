@@ -51,7 +51,7 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `hub/hub.db.before-raise` | your Agora's database as it was before an update that changed its form. It is kept for 7 days, then removed, and `agora status` names it. It may still hold what was removed since. Agora puts it back by itself when the updated program ends with an error before it is up |
 | `hub/ca.pem` | the public certificate of your Agora's certificate authority. `agora hub ca path` locates it. Keep the private key `hub/ca.key` on this machine |
 | `hub/releases/` | copies of programs for other machines, kept only on the machine running your Agora. You may remove old copies here only on a machine that joined another Agora |
-| `hub/backups/` | `agora hub backup` saves a database copy here and keeps the newest seven automatic copies by default. The copy excludes separate key files. Use `agora hub backup FILE` with a distinct name, not Agora's `hub-<timestamp>.db` form, for a copy the automatic clean-up leaves alone |
+| `hub/backups/` | Agora saves a database copy here only when you run `agora hub backup`. By default, it keeps the newest seven copies it named itself. The copy excludes separate key files. Use `agora hub backup FILE` with a distinct name, not Agora's `hub-<timestamp>.db` form, for a copy the automatic clean-up leaves alone |
 | `logs/hub.log`, `logs/node.log` | logs; a line of Agora's own starts with its time in UTC (`2026-12-24T06:52:03Z`); one over 5 MiB at a start is renamed to `.1` |
 | `worktrees/` | git worktrees made for agents (`agora agent start KIND --worktree`) |
 | `agents/` | programs installed by `agora agent install NAME --list FILE --root-key KEY` |
