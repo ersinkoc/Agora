@@ -680,6 +680,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the background, the one that tells (`net/tellOnce.ts`) may have been opened after the agent stopped and never saw it, and then nobody tells;
   or it tells and is closed just before the other window's time comes, and that one tells again. Mend: keep what was told, per agent and
   stop, where all windows of a person read it, as the read marks are.
+- **More places type the product's name than in December** (2027-01-01). `scripts/check-brand.mjs` counts 1,923, its baseline says 1,498: 26
+  are in code, the rest in the locale files. Nothing runs its `--ratchet` mode. The flip (t-10324, [shelved](shelved-cards.md)) changes the
+  locale files by a tool; turn the mode on with it, and take the names in code from the shared constant.
 
 ## Windows (**win**)
 

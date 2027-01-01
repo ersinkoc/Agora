@@ -255,10 +255,12 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   Checkpoint-fetch hardening is tracked separately in [follow-ups](follow-ups.md) and t-4618.
 
 - [ ] **M8.12 Project flows** ([ADR-0169](../adr/0169-flows-how-a-projects-work-moves.md), Accepted, in progress, t-5521).
-  Phase (a) starts with the schema and validator, then runs a flow on a one-machine board before adding shared boards and the window.
+  Phases (a) and (b) are built: one machine's own board, shared boards, the window with its editor, the terminal client, messages to the
+  person and use counts. Left: a run with real agents on two machines (**human**, t-19072), then whether a new kind of step comes, phase
+  (c) (**decision**, t-19075). What waits for the maintainer's word is in [decisions](decisions.md).
   The [specialist acceptance checks](../reviews/2026-12-16-specialist-acceptance.md) now cover
   a shared board, a local board and a hub restart with fake agents (t-10342, t-9195, `dbb15b112`,
-  `e4ef95914`). Specialist activation still awaits the real-machine checks.
+  `e4ef95914`). Specialist activation still awaits the real-machine checks, which are part of t-19072.
 
 ---
 
@@ -438,7 +440,7 @@ checkpoint and retention decision.
     (t-6515, a794a61ac): a manifest's `[quota.command]` (engine 35), and the shipped antigravity manifest names the command.
   - [x] Antigravity's two kinds share one command read (`f30b056dc`). The source check for WrongStack
     and OpenCode is complete (t-6707, `9e94ac65c`, M8.6).
-  - [ ] Left: a check against a real `agy usage --json` on a machine with a signed-in agy (t-6636).
+  - [ ] Left: a check against a real `agy usage --json` on a machine with a signed-in agy (t-19073, was t-6636).
     WrongStack and OpenCode have no plan windows to read (tokens only; provider API keys).
 - [x] **M2.9 ACP registry** (ADR-0092): the reviewed registry feeds the release-signed first-party list used by "Add an agent".
   `scripts/update-acp-registry.sh` updates the registry and `scripts/build-agent-list.sh` assembles the reviewed entries
@@ -456,7 +458,8 @@ checkpoint and retention decision.
   - [x] step 1, the modes in the repaint (#953); step 2, the history before the repaint when a window asks (#959); step 3, the web
     window and the terminal client ask for it (#964)
 - [ ] **M2.12 Code signing** (ADR-0077, **human**): SignPath for Windows, Apple Developer ID for macOS; one signed release recorded (t-6637; its steps: the SignPath application t-6659, the Apple
-  Developer ID t-6660, `release.yml` signing Windows t-6662 and macOS t-6664, one signed release checked t-6666)
+  Developer ID t-6660, `release.yml` signing Windows t-6662 and macOS t-6664, one signed release checked t-6666).
+  The cards' text: [shelved cards](shelved-cards.md#signed-programs-for-windows-and-macos-m212-m42).
 
 ## M3. New features (Accepted, not built)
 
@@ -541,6 +544,7 @@ checkpoint and retention decision.
 ## M4. Ready for other people
 
 - [ ] **M4.1 Name, logo, domain** ([Q1](../open-questions.md), [ADR-0188](../adr/0188-agora-wing-the-product-name-and-the-wing.md))
+  The Wing cards' text: [shelved cards](shelved-cards.md#the-name-agora-wing-m41-adr-0188).
   - [x] Project identity survives a repository move (ADR-0189, t-10323, `24a4559cf`).
   - [x] Name and domain chosen. The code uses a shared product name constant in 0.3.84 (`039f48e1d`).
   - [ ] Confirm the logo and trademark checks (**human**).
@@ -582,7 +586,7 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   - [ ] sync the machine colour across a person's devices (**decision**, an additional key in the hub's closed UserSettings set).
   - [x] per project, in the web window and the terminal client (t-571: the project's folder icon where it is named, changed from
     its Project heading's menu; the project heading's name in the terminal client; `e4f4adecf`, `605a3f7d9`)
-- [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B covers P1 and P2, and Amendment C covers P3). P4 is accepted in Amendment D and awaits the build. P5 awaits its decision.
+- [ ] **M5.4 Plugins can act** (ADR-0114 Amendment B covers P1 and P2, and Amendment C covers P3). P4 is built (Amendment D). P5 awaits its decision.
   - [x] the gesture proof (build step 1, B3), in all three desktop webviews too (the actions script there is in follow-ups):
     `scripts/e2e-plugin-gesture.mjs`, in CI under Chromium and WebKit. Under the hub's frame policy,
     a click or a key inside the opaque frame gives the window activation, and a message the frame sends from a timer finds none. A click
@@ -600,7 +604,8 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   - [x] P3 a status-line segment and notices the window draws ([ADR-0114 Amendment C](../adr/0114-community-plugins-run-sandboxed-and-ask-for-what-they-see.md#amendment-c-accepted-2026-12-05-proposed-2026-12-04-p3-a-status-line-segment-and-notices-the-host-draws), `95e3d5d3d`)
   - [x] P4 link handlers (t-6655). Clicking a match in the desktop browser terminal opens the granted plugin's panel.
     The local plugin build (`9018366df`) records the hover and pane benchmarks. Reviewed hub packages followed in
-    `270ebdb9f`. Checks in the Linux, macOS and Windows desktop webviews remain under t-6678.
+    `270ebdb9f`. It passed three runs of three in the desktop app on Linux (2026-12-15), macOS (2026-12-22) and Windows
+    (2026-12-24, t-6678; [plugins](../ux/plugins.md#tests)).
   - [ ] P5 read-only window-side events (**decision**). Node-side automations need their own ADR, with timing also to be decided.
 - [x] **M5.5 A gallery** for the theme and plugin catalogs (ADR-0120): previews, sort by popular, new, name or author, search, plugin
   screenshots, one-step theme install (a plugin is still installed by the hub's owner)
@@ -617,6 +622,7 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
 
 - [ ] **M6.1 More coding tools out of the box** (G1, **human**): L1 manifests with real fixture screens (Gemini CLI, Copilot CLI,
   Cursor, Amp, Kiro, Droid, Qwen, Cline, ...); the 41 ACP registry kinds checked with real programs. The largest gap.
+  The cards' text: [shelved cards](shelved-cards.md#more-coding-tools-m61).
 - [ ] **M6.2 Detection engine and self-reported state** (G2): ADR-0117's engine steps 1 to 4 and ADR-0118's state reports and shipped
   hooks are built, with fake-agent verification (t-3535, t-3548). ADR-0117 step 6 now validates, signs, publishes and keeps the
   rule list under Amendment A (`291434069`, `ec7ad214a`, `1df8bca8b`). Left: timed and full-screen captures of real agents to set
@@ -685,11 +691,13 @@ Items already in M2 and M3 are not repeated here.
   - [x] a signature-checking install script: `install.sh` and `install.ps1` install the newest release, checked against its `.sha256`
     and the release key's `.sig` (92c534de3, 2026-11-27); `--desktop` / `-Desktop` install the desktop app the same way (95cb737b8,
     d3c0b3983, ADR-0048 Amendment G); CI installs the newest release with both and verifies it (463abbdfd)
-  - [ ] publish preview releases on demand. Add the Homebrew tap with M4 once signed macOS builds are ready (t-6644, 2026-12-13).
+  - [ ] publish the first preview release, on the maintainer's word, and see a machine on the preview channel take it; after that,
+    previews on demand. None has been published so far, and no card holds this. Add the Homebrew tap with M4 once signed macOS builds are ready (t-6644, 2026-12-13).
   - [x] `bench.yml` started by hand builds the base too and fails on a regression over 10% (t-6745, c701b75a2)
 - [x] **M7.10 Terminal repaint leftovers** (ADR-0100): origin mode and scroll region restored
-- [ ] **M7.11 QUIC and the direct path** (ADR-0011, ADR-0023): **deferred** (2026-12-03). Order with M3.8's follow-up, which the board
-  cannot hold: the WAN measurement (t-6740) comes first, and the watch card (t-6649) closes or opens on its number. Measured first (M3.8): through the hub relay a
+- [ ] **M7.11 QUIC and the direct path** (ADR-0011, ADR-0023): **deferred** (2026-12-03). No card holds it:
+  the WAN measurement comes first and stands in [follow-ups](follow-ups.md) ("The direct terminal path", t-6740); its number decides whether
+  a card is made. Measured first (M3.8): through the hub relay a
   key's echo is back in 1.1 ms p95 on one machine and about 3.7 ms over a LAN, output drains at about 29 MB/s a pane, and the hub spends
   about 30 ms of CPU per MB it sends, all within ADR-0022; so neither a direct path nor QUIC buys a budget today. Reopens when a hub
   is used across a WAN with window and node together and that hairpin's measured echo passes 16 ms (follow-ups; the estimate

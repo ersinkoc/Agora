@@ -84,6 +84,15 @@ this page's history at 3284eebb2).
   board at the hub's next start. May the hub (a) refuse to store a card it could not read back, and (b) at a start set such a card aside,
   unchanged, open the rest, and take the card back once a release can read it? We recommend both; (a) alone is the smaller step. Until a
   notice in the window is decided, only the log and `agora doctor` say why such a card gives no answer. No schema.
+- [ADR-0199 Amendment C](../adr/0199-pasting-images-to-agents-chat-prompts-and-terminal-panes.md), decision 4 (t-17596). The amendment is
+  accepted, and pictures a person sends show in every window. A picture an agent gives by itself, such as a screenshot from one of its
+  steps, still shows nowhere, because the protocol between Agora and its adapters has no place for it. May that protocol get one? We
+  recommend yes: only bytes the agent hands over, within the limits already accepted, and a path or an address it writes is never opened.
+  No change under `schema/`. Which agents really hand over pictures is not known yet.
+- An imported hub and the first start (t-14359). A person who imports a hub's data into the usual folder before any set-up, and then runs
+  `agora`, is told how to start that hub by hand. Should `agora` offer to set it up there, with the answer no as the default? We have no
+  strong recommendation: it happens seldom, and the instructions are there since t-14349. A yes needs proof that this very import put
+  the data there, and it would only write this machine's settings, never the data, the keys or who is trusted. No schema.
 
 Schema means an additive protocol step that the maintainer approves before it is built (AGENTS.md).
 
@@ -489,7 +498,7 @@ and “Türkçe arayüz resmi dil olsun”.
   against main when implemented.
   - 1 (c), t-6674: reopen and give again only work the flow gave in this run. Review stays with the person.
   - 2 (c), t-6675: the person's Accept or Return of the work also settles the linked review task and names the person on both.
-  - 3 (5), then (3) if needed, t-6689: wait for t-6687. Consider timers across tasks first after the real run.
+  - 3 (5), then (3) if needed, t-6689 (now t-19075): wait for t-6687 (now t-19072). Consider timers across tasks first after the real run.
   - 4 (b), t-6712: add the optional dispatch-failure reason and `TaskHistoryEntry.reason = 7`. Older nodes may omit it.
   - 5 (a), t-6705: record the owner-only `TeamGiveRefused` notice in ADR-0155 and add its approved schema.
   - 6 (a), t-6785: record one-time starts in the terminal client and standing grants in the window. No build.
@@ -642,7 +651,7 @@ and “Türkçe arayüz resmi dil olsun”.
 - **A Codex dialog after the empty composer?** ([the audit](../reviews/2026-12-04-codex-framed-composer-audit.md), O3): one real Codex
   start, to see whether any dialog can appear while the node types (the hook review's detail screen takes `t` as trust). Unblocks:
   knowing whether the node must check the screen again while it types.
-- **Antigravity's plan windows against a real `agy usage --json`** (M2.8, ADR-0091 Amendment A, t-6636; the mapping is built and tested
+- **Antigravity's plan windows against a real `agy usage --json`** (M2.8, ADR-0091 Amendment A, t-19073, was t-6636; the mapping is built and tested
   on a fixture, never run against the tool). It is a request for the person's own Antigravity account, so an agent does not make it
   (agent-224, 2026-12-13). The person's three steps: (1) run `agy usage --json` once, by hand, in a terminal; (2) save the output and
   black out anything that names the account (an email, an account id) before it goes anywhere; (3) compare it with the shipped fixture
