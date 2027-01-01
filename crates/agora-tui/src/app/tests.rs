@@ -357,6 +357,54 @@ mod app_tests {
     }
 
     #[test]
+    fn t18983_dialog_does_not_report_an_attached_terminal_as_opening() {
+        let rows = rows();
+        let app = App {
+            tabs: vec![rows[0].id.clone()],
+            focus: Focus::Terminal,
+            ..Default::default()
+        };
+        let mut tui = Tui::new(TestBackend::new(80, 24)).unwrap();
+        let lines = ["question".to_owned()];
+        for (box_open, reason, expected) in [
+            (false, None, "tui-app-no-screen"),
+            (true, None, ""),
+            (true, Some("offline"), "offline"),
+            (false, None, "tui-app-no-screen"),
+        ] {
+            tui.draw(|f| {
+                app.draw(
+                    f,
+                    &Screen {
+                        rows: &rows,
+                        terminal: None,
+                        details: &[],
+                        notice: "",
+                        panels: None,
+                        no_screen: reason,
+                        conversation: None,
+                        dialog: box_open.then_some(lines.as_slice()),
+                        note: None,
+                        tiles: &[],
+                        frame: None,
+                        projects: None,
+                        activity: None,
+                        colors: ColorMode::Mono,
+                        t: &text,
+                    },
+                )
+            })
+            .unwrap();
+            let buf = tui.backend().buffer();
+            let r = app.areas(buf.area).terminal;
+            let top = (r.x..r.right())
+                .map(|x| buf[(x, r.y)].symbol())
+                .collect::<String>();
+            assert_eq!(top.trim(), expected);
+        }
+    }
+
+    #[test]
     fn t18951_start_footer_names_each_answer_once_at_eighty_columns() {
         use agora_protocol::v1::{ApprovalSnapshot, Snapshot};
         let mut rows = rows();
