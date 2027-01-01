@@ -723,6 +723,12 @@ fn in_a_turn(name: &str) -> (Env, String) {
     (env, id)
 }
 
+/// How many writes of input reached the agent's program (the node's and the person's alike).
+fn inputs_of(env: &Env, id: &str) -> u64 {
+    let sup = env.node().supervisor.lock().unwrap();
+    sup.terminal(&AgentId::new(id)).unwrap().inputs()
+}
+
 fn input_of(env: &Env, id: &str) -> agora_node::terminal::InputHandle {
     let sup = env.node().supervisor.lock().unwrap();
     let terminal = sup.terminal(&AgentId::new(id)).unwrap();
@@ -963,16 +969,23 @@ fn with_letters<T: Send>(env: &Env, id: &str, text: &str, ask: impl FnOnce() -> 
 }
 
 /// A person who types while the node types a prompt: no Enter comes behind their letters, though the program would take one now, and the
-/// sender hears that the text was not sent.
+/// sender hears that the text was not sent. The rule holds whatever the order on a slow machine: the prompt is refused and never sent, or
+/// it is sent as exactly its text; never a line that holds the text and a letter of the person's.
 #[test]
 fn letters_typed_with_a_prompt_are_never_sent_by_the_node() {
     let (env, id) = in_a_turn("turn-end-letters");
     env.wait_screen(&id, "the end of the turn", ready_box);
     // Past the moment in which the program reads nothing: a prompt goes at once now.
     std::thread::sleep(Duration::from_millis(2500));
+    let before = inputs_of(&env, &id);
     let answer = std::thread::scope(|s| {
         let asked = s.spawn(|| env.prompt(&id, "second"));
-        env.wait_screen(&id, "the text in the box", |s| s.contains("> second"));
+        // The person types as soon as the node's text is written, not once the screen shows it: that look can come after the Enter.
+        let end = Instant::now() + Duration::from_secs(30);
+        while inputs_of(&env, &id) == before {
+            assert!(Instant::now() < end, "the node never typed the text");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let done = std::sync::atomic::AtomicBool::new(false);
         let hands = input_of(&env, &id);
         std::thread::scope(|inner| {
@@ -987,9 +1000,16 @@ fn letters_typed_with_a_prompt_are_never_sent_by_the_node() {
             answer
         })
     });
-    assert!(typed_only(&answer), "{answer:?}");
     std::thread::sleep(Duration::from_secs(3));
-    assert_eq!(submitted(&env), ["submitted first"]);
+    let got = submitted(&env);
+    let keys = env.keys("turn-end");
+    if answer.is_ok() {
+        // The Enter came before any letter of the person's: the line is the text alone.
+        assert_eq!(got, ["submitted first", "submitted second|"], "{keys:?}");
+    } else {
+        assert!(typed_only(&answer), "{answer:?}");
+        assert_eq!(got, ["submitted first"], "{keys:?}");
+    }
 }
 
 /// The person who typed behind "second" takes `letters` of it back. Its sender hears that it was not sent, and nothing was, also once the
