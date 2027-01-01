@@ -736,6 +736,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `LOOK_WAIT` is a failed attempt); at the restart, under the lock, given is checked against the scope again without waiting (more
   revoked since: one try, else the file goes, as now); every writer of the file takes a per-agent sequence, and the prune renames only
   while it is unchanged, one try at a time inside a small mutex, so a stop or a new launch is never overwritten.
+  Read-only review at 84 (t-18967, 2027-01-01) found no smaller safe repair: `write_private_patient` sleeps, while this restart
+  hook still holds the supervisor lock. The folder lookup supplies no sequence for the servers-file writers or late scope check,
+  so moving the prune still needs the machinery already set aside above.
 
 - **Windows test for `agora-node/tests/git_config_cleanup.rs`** (a launch's own Git configuration goes with its launch): on Windows that file exists only
   under confinement, which is off unless `AGORA_WINDOWS_CONFINEMENT=1`; its Windows form belongs on a CI runner or a VM, not a
@@ -1069,7 +1072,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   undoes the ledgers a crashed node left in `%LOCALAPPDATA%\agora\acl-ledger` (`recover_sandbox_leftovers`), the person's too, and every
   confined test agent writes its own there. The variable is not simply moved: the nodes of one user look in that folder whether another
   still uses a shared folder's entry (`line_in_use_elsewhere`), so a test that cannot see the person's agents could take back one they
-  need. If reading shows that a test's agent never gets the same line as a person's, `scratch_home` may move it.
+  need. Read-only review at 84 (t-18967, 2027-01-01) found that distinct agent SIDs do not separate the path-only `#label` and
+  `#socketlabel` lines or a shared logon SID's `#wo` line. Moving `LOCALAPPDATA` would split the sibling-ledger check, so
+  `scratch_home` stays unchanged; no enforced separation of those shared resources was found.
 - **A press that the short wait swallows says nothing** (measured 2026-12-28, Chrome and WebKit). Allow and Deny do nothing for a moment after
   a card moved or the person came back to the window (`useAnswerGuard`), so the first click into a window that was not in front only brings
   it back. The buttons are drawn as off meanwhile, but nothing says "press again". A few quiet words would change what an approval says, so
