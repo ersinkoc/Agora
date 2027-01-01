@@ -347,7 +347,14 @@ impl crate::PtyControlOps for UnixControl {
         if self.reaped.load(Ordering::Acquire) {
             return Ok(());
         }
-        kill_group(self.pid)
+        // Collected by whoever waits for it while this was asked: ended all the same.
+        kill_group(self.pid).or_else(|e| {
+            if self.reaped.load(Ordering::Acquire) {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })
     }
 
     fn foreground_pid(&self) -> io::Result<u32> {
@@ -366,12 +373,27 @@ fn kill_group(pid: u32) -> io::Result<()> {
     let r = unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
     if r < 0 {
         let e = io::Error::last_os_error();
-        // The group is already gone: nothing left to kill.
-        if e.raw_os_error() != Some(libc::ESRCH) {
+        let leader = || {
+            crate::unixhold::child_state(pid as libc::pid_t)
+                .is_ok_and(|s| s == crate::unixhold::ChildState::Ended)
+        };
+        if !group_is_gone(&e, leader) {
             return Err(e);
         }
     }
     Ok(())
+}
+
+/// Whether the refusal `e` of a signal to a group means that there is nothing left to end: no such group; or, t-18793, macOS's `EPERM`
+/// for a group whose members have all ended while its leader, a child of this process, is not collected yet (`leader_ended`). Any other
+/// `EPERM` is a real refusal. A member of another user that outlives an ended leader cannot be told from that; no signal reached it
+/// before either.
+fn group_is_gone(e: &io::Error, leader_ended: impl FnOnce() -> bool) -> bool {
+    match e.raw_os_error() {
+        Some(libc::ESRCH) => true,
+        Some(libc::EPERM) => leader_ended(),
+        _ => false,
+    }
 }
 
 pub(crate) fn winsize(cols: u16, rows: u16) -> libc::winsize {
@@ -3674,6 +3696,44 @@ zz10db8000000000000000000000005 02 40 00 01 eth0
                 _ if Instant::now() > deadline => panic!("output channel never closed"),
                 _ => {}
             }
+        }
+    }
+
+    /// t-18793: a program that ended by itself and is not collected yet is ended: macOS answers `EPERM` to a signal for its group.
+    #[test]
+    fn ending_a_program_that_has_just_ended_by_itself_is_no_error() {
+        let mut p = run(&["sh", "-c", "exit 7"]);
+        let pid = p.pid() as libc::pid_t;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while crate::unixhold::child_state(pid).expect("state")
+            != crate::unixhold::ChildState::Ended
+        {
+            assert!(Instant::now() < deadline, "the program never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        p.control()
+            .expect("control")
+            .kill()
+            .expect("by its control");
+        p.kill().expect("by its own handle");
+        // It was not collected for that, and its own end is still told.
+        assert_eq!(p.wait().expect("wait").code, Some(7));
+    }
+
+    #[test]
+    fn a_refused_signal_is_an_error_unless_our_own_leader_has_ended() {
+        let e = std::io::Error::from_raw_os_error;
+        for (errno, ended, gone) in [
+            (libc::ESRCH, false, true),
+            (libc::EPERM, true, true),
+            (libc::EPERM, false, false),
+            (libc::EINVAL, true, false),
+        ] {
+            assert_eq!(
+                super::group_is_gone(&e(errno), || ended),
+                gone,
+                "{errno} {ended}"
+            );
         }
     }
 
