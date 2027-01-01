@@ -140,8 +140,8 @@ function Shell({ data, title, children, onClose, busy }: { data: string; title: 
           onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }}
           onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
           onKeyDown={(e) => { if (e.key === 'Escape' || (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1)) e.stopPropagation(); }}
-          className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
-          <span aria-hidden className="kit-chip row-span-2 kit-tone-accent max-[21rem]:row-span-1"><Icon name="agents" /></span>
+          className="@container/grant fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(34rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
+          <span aria-hidden className="kit-chip row-span-2 kit-tone-accent @max-[16.4rem]/grant:row-span-1"><Icon name="agents" /></span>
           <Dialog.Title className="m-0 min-w-0 break-words text-title font-semibold normal-case tracking-normal text-ink">{title}</Dialog.Title>
           {children}
         </Dialog.Content>
@@ -274,7 +274,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
   const field = 'w-20';
   return (
     <Shell data="data-start-grant-dialog" busy={busy} onClose={onClose} title={t('start-grant-title', { machine: visible(machine.name) })}>
-      <div className="col-start-2 m-0 grid min-w-0 gap-3 wrap-anywhere text-muted max-[21rem]:col-span-2">
+      <div className="col-start-2 m-0 grid min-w-0 gap-3 wrap-anywhere text-muted @max-[16.4rem]/grant:col-span-2">
         <p className="m-0">{t('start-grant-body')}</p>
         {projects.length > 1 && <label className="grid gap-1">
           <span className={label}>{t('start-grant-project')}</span>
@@ -304,7 +304,7 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
           <span className={label}>{t('start-grant-folders')}</span>
           {folders.map((f) => <span key={f} className="flex items-center gap-2">
             <code className="min-w-0 break-all">{visible(f)}</code>
-            <button type="button" className="link text-xs" disabled={busy} onClick={() => setFolders(folders.filter((x) => x !== f))}>{t('start-grant-folder-remove')}</button>
+            <button type="button" className="link text-xs @max-[16.4rem]/grant:flex-none" disabled={busy} onClick={() => setFolders(folders.filter((x) => x !== f))}>{t('start-grant-folder-remove')}</button>
           </span>)}
           <span className="text-xs">{t('start-grant-folders-below')}</span>
         </div>
@@ -312,8 +312,8 @@ export function StartGrantDialog({ ask, onClose, onDone }: { ask: Extract<StartG
           <span id={`${id}-skip`} className={label}>{t('start-grant-skip')}</span>
           <Toggle checked={skip} onChange={setSkip} labelledBy={`${id}-skip`} risk disabled={busy} />
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] max-[21rem]:grid-cols-1 items-center gap-x-3 gap-y-2">
-          <label htmlFor={`${id}-running`} className={label}>{t('start-grant-max-running', { max: MAX_RUNNING_CAP })}</label>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] @max-[16.4rem]/grant:grid-cols-1 items-center gap-x-3 gap-y-2">
+          <label htmlFor={`${id}-running`} className={`${label} @max-[16.4rem]/grant:text-balance`}>{t('start-grant-max-running', { max: MAX_RUNNING_CAP })}</label>
           <input id={`${id}-running`} className={field} inputMode="numeric" value={maxRunning} disabled={busy} onChange={(e) => setMaxRunning(e.target.value)} />
           <label htmlFor={`${id}-hour`} className={label}>{t('start-grant-per-hour', { max: STARTS_PER_HOUR_CAP })}</label>
           <input id={`${id}-hour`} className={field} inputMode="numeric" value={perHour} disabled={busy} onChange={(e) => setPerHour(e.target.value)} />
@@ -437,7 +437,7 @@ export function CoordinatorGrantDialog({ projectId, leader, machines, onClose, o
   };
 
   return <Shell data="data-coordinator-grant" title={t('coordinator-grant-title', { agent: leader })} busy={busy} onClose={onClose}>
-    <div className="col-start-2 grid min-w-0 gap-3 wrap-anywhere text-muted max-[21rem]:col-span-2">
+    <div className="col-start-2 grid min-w-0 gap-3 wrap-anywhere text-muted @max-[16.4rem]/grant:col-span-2">
       <p className="m-0">{t('coordinator-grant-role')}</p>
       <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0" disabled={busy}>
         <legend className="mb-1 text-xs font-medium text-ink">{t('coordinator-grant-machines')}</legend>
