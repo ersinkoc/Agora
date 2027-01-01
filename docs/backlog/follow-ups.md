@@ -942,9 +942,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (t-13417, web build `4d8706f62`), three more runs on two CPUs measured all five controls 24 px high at the
   first check. One check ran before the first animation callback after the probe was installed and two after one
   callback. Keep the boxes and frame timing on a miss before changing the test.
-- **Keep the terminal visible behind a question** (t-18983). The focused terminal goes blank while a box is open. Other tiles
-  can still say the terminal is opening because `Over::show` draws without the preview or tile streams. Check whether to show the last
-  picture of the right agent, clearly marked as paused, even after a resize or a change of tab.
 - `scripts/e2e-terminal-repaint.mjs` D1 (`terminal client, late attach: the first click is reported`) got nothing once on blackview
   (2026-12-20, agent-272, load about 5.6, on 0e6fe03ef with a palette-only change). The run straight after passed 16 of 16. Not
   reproduced in three isolated mouse runs on two CPUs either (t-13417, Linux, CLI `1d09e0314`): each probe recorded

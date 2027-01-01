@@ -1289,6 +1289,30 @@ pub fn text_dialog_key(event: &Event, area: Rect, lines: &[String]) -> Option<u8
     }
 }
 
+/// A label on the bottom border, away from the deadline and outside the question's lines.
+pub struct PausedView {
+    rect: Rect,
+    word: String,
+}
+
+impl PausedView {
+    pub fn for_box(area: Rect, lines: &[String], t: Text<'_>) -> Option<Self> {
+        let (rect, _) = dialog_layout(area, lines);
+        let word = t(key!("tui-view-paused"), &[]);
+        (rect.height >= 3 && text_width(&word) + 4 <= usize::from(rect.width))
+            .then_some(Self { rect, word })
+    }
+
+    pub fn paint(self, f: &mut Frame<'_>) {
+        f.buffer_mut().set_string(
+            self.rect.x + 2,
+            self.rect.bottom() - 1,
+            self.word,
+            Style::default().add_modifier(Modifier::BOLD),
+        );
+    }
+}
+
 fn dialog(area: Rect, buf: &mut ratatui::buffer::Buffer, lines: &[String]) {
     let (r, wrapped) = dialog_layout(area, lines);
     Clear.render(r, buf);

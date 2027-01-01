@@ -1382,3 +1382,4 @@ tui-run-stop-uncertain = Bu görevin akışı durmuş olabilir. Görev listesini
 tui-request-left-seconds = { $n } sn kaldı
 tui-request-left-minutes = { $n } dk kaldı
 tui-request-left-hours = { $n } sa kaldı
+tui-view-paused = Görüntü duraklatıldı

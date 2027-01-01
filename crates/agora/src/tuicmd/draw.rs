@@ -254,11 +254,17 @@ pub(super) fn draw_console(
     let expiry = c.box_expiry;
     let (app, colors) = (&c.app, c.colors);
     let drawn = c.window.draw(|f| {
+        // A live console frame has its session. A box can only borrow the previous picture.
+        let paused = session.is_none() && dialog.is_some() && !tile_screens.is_empty();
+        let marker = dialog
+            .filter(|_| paused && area == f.area())
+            .and_then(|lines| agora_tui::app::PausedView::for_box(area, lines, &text));
+        let show = !paused || marker.is_some();
         next = next.min(app.draw_timed(
             f,
             &AppScreen {
                 rows,
-                terminal: term,
+                terminal: if show { term } else { None },
                 details: &details,
                 notice: &notice,
                 no_screen,
@@ -266,7 +272,7 @@ pub(super) fn draw_console(
                 conversation: conversation.as_deref(),
                 dialog,
                 note: note.as_deref(),
-                tiles: &tile_screens,
+                tiles: if show { &tile_screens } else { &[] },
                 frame,
                 projects: Some(&projects),
                 activity: activity.as_deref(),
@@ -277,6 +283,9 @@ pub(super) fn draw_console(
             now,
             expiry,
         ));
+        if let Some(marker) = marker {
+            marker.paint(f);
+        }
     });
     c.request_tick = if drawn.is_ok() { next } else { u64::MAX };
     let requests = if drawn.is_ok() { requests } else { Vec::new() };

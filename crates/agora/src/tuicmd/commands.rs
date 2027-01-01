@@ -13,6 +13,20 @@ pub(super) fn command(
     area: Area,
     k: char,
 ) -> bool {
+    command_with_backdrop(say, session, rx, color, c, area, k, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn command_with_backdrop(
+    say: &Say,
+    session: &mut Session,
+    rx: &mpsc::Receiver<u8>,
+    color: bool,
+    c: &mut Console,
+    area: Area,
+    k: char,
+    backdrop: Option<&AnswerBackdrop<'_>>,
+) -> bool {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     let Some(s) = c.snapshot.clone() else {
         return false;
@@ -36,7 +50,16 @@ pub(super) fn command(
                 ALLOW_ALWAYS => Answer::AllowAlways,
                 _ => Answer::Deny,
             };
-            answer_command(say, session, rx, c, area, &Target::Selected, reply)
+            answer_command(
+                say,
+                session,
+                rx,
+                c,
+                area,
+                &Target::Selected,
+                reply,
+                backdrop,
+            )
         }
         READ_FILES => {
             read_files_again(c);

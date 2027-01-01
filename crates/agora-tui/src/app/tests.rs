@@ -357,6 +357,67 @@ mod app_tests {
     }
 
     #[test]
+    fn t18989_paused_picture_keeps_the_request_and_its_clock_at_eighty_columns() {
+        let rows = rows();
+        let app = App {
+            tabs: vec![rows[0].id.clone()],
+            focus: Focus::Terminal,
+            ..Default::default()
+        };
+        let mut term = AlacrittyTerminal::new(Size { cols: 40, rows: 8 });
+        term.feed(b"last output");
+        let mut tui = Tui::new(TestBackend::new(80, 24)).unwrap();
+        for lang in ["en", "tr"] {
+            let catalog = in_words(lang);
+            let say = |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap();
+            let lines = [
+                say("tui-attention", &[]),
+                "agent-1".into(),
+                String::new(),
+                say("tui-request-confirm-deny", &[]),
+            ];
+            let area = Rect::new(0, 0, 80, 24);
+            let (r, _) = dialog_layout(area, &lines);
+            let mark = PausedView::for_box(area, &lines, &say).unwrap();
+            assert!(PausedView::for_box(Rect::new(0, 0, 12, 4), &lines, &say).is_none());
+            tui.draw(|f| {
+                app.draw_timed(
+                    f,
+                    &Screen {
+                        rows: &rows,
+                        terminal: Some(&term),
+                        details: &[],
+                        notice: "",
+                        panels: None,
+                        no_screen: None,
+                        conversation: None,
+                        dialog: Some(&lines),
+                        note: None,
+                        tiles: &[],
+                        frame: None,
+                        projects: None,
+                        activity: None,
+                        colors: ColorMode::Mono,
+                        t: &say,
+                    },
+                    None,
+                    1000,
+                    61_000,
+                );
+                mark.paint(f);
+            })
+            .unwrap();
+            let buf = tui.backend().buffer();
+            let row = |y: u16| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>();
+            assert!(row(r.y).contains("60"));
+            assert!(row(r.bottom() - 1).contains(&say("tui-view-paused", &[])));
+            assert!(row(r.bottom() - 2).contains(&lines[3]));
+            assert!(row(r.y + 2).contains("agent-1"));
+            assert!((0..24).any(|y| row(y).contains("last output")));
+        }
+    }
+
+    #[test]
     fn t18983_dialog_does_not_report_a_terminal_or_chat_as_opening() {
         let mut rows = rows();
         let app = App {

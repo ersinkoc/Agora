@@ -98,11 +98,64 @@ impl Asker for Plain<'_> {
     }
 }
 
+/// Borrowed until the answer returns. No session reads or terminal copies while the box is open.
+pub(super) struct AnswerBackdrop<'a> {
+    area: Area,
+    active: Option<String>,
+    selected: String,
+    tiled: Option<agora_tui::app::Tiled>,
+    preview: Option<&'a Preview>,
+    tiles: Option<&'a agora_tui::layout::streams::Streams<Preview>>,
+}
+
+impl<'a> AnswerBackdrop<'a> {
+    pub(super) fn new(
+        c: &Console,
+        area: Area,
+        preview: Option<&'a Preview>,
+        streams: &'a agora_tui::layout::streams::Streams<Preview>,
+    ) -> Self {
+        let active = c.app.active_agent();
+        let live = |id: &str, p: &Preview| {
+            p.agent == id
+                && p.is_open()
+                && p.painted()
+                && c.snapshot.as_ref().is_some_and(|s| {
+                    s.terminals.iter().any(|term| term.agent_id == id)
+                        && agora_tui::split::machine_away(s, id).is_none()
+                })
+        };
+        let preview = preview.filter(|p| active.is_some_and(|id| live(id, p)));
+        let visible = c.app.tile_streams(area, |_| true);
+        let tiles = (!streams.is_empty()
+            && streams
+                .iter()
+                .all(|(id, p)| live(id, p) && visible.iter().any(|(a, _)| a == id)))
+        .then_some(streams);
+        Self {
+            area,
+            active: active.map(str::to_owned),
+            selected: c.selected.clone(),
+            tiled: c.app.tiled.clone(),
+            preview,
+            tiles,
+        }
+    }
+
+    pub(super) fn matches(&self, c: &Console, area: Area) -> bool {
+        self.area == area
+            && self.active.as_deref() == c.app.active_agent()
+            && self.selected == c.selected
+            && self.tiled == c.app.tiled
+    }
+}
+
 /// ADR-0063: a question asked in a box over the console, which stays in view around it (its tree, tabs and inspector as they were).
 pub(super) struct Over<'a> {
     pub(super) say: &'a Say,
     pub(super) c: &'a mut Console,
     pub(super) chat: Option<&'a ChatPane>,
+    pub(super) backdrop: Option<&'a AnswerBackdrop<'a>>,
     pub(super) rx: &'a mpsc::Receiver<u8>,
     /// A screen the question drew itself is on the terminal: the next box is drawn over a cleared one.
     pub(super) stale: bool,
@@ -138,13 +191,16 @@ impl Asker for Over<'_> {
             .map(|s| app_rows_with_signs(s, now_ms(), &text, &self.c.signs, self.c.app.viewer))
             .unwrap_or_default();
         let area = window_area();
+        // The loop is stopped here. Borrow only a painted screen belonging to this exact view.
+        // Once invalidated, even a resize back to the original dimensions must not revive it.
+        self.backdrop = self.backdrop.filter(|b| b.matches(self.c, area));
         draw_console(
             self.say,
             self.c,
             &rows,
-            None,
+            self.backdrop.and_then(|b| b.preview),
             self.chat,
-            None,
+            self.backdrop.and_then(|b| b.tiles),
             area,
             Some(lines),
             None,
@@ -280,12 +336,25 @@ pub(super) fn over_console<T>(
     rx: &mpsc::Receiver<u8>,
     run: impl FnOnce(&mut Session, &mut Over<'_>) -> T,
 ) -> T {
+    over_with_backdrop(say, c, session, chat, rx, None, run)
+}
+
+fn over_with_backdrop<T>(
+    say: &Say,
+    c: &mut Console,
+    session: &mut Session,
+    chat: Option<&ChatPane>,
+    rx: &mpsc::Receiver<u8>,
+    backdrop: Option<&AnswerBackdrop<'_>>,
+    run: impl FnOnce(&mut Session, &mut Over<'_>) -> T,
+) -> T {
     // The mouse stays as the console had it while a box is open; a screen the question draws itself switches it off.
     let mouse = c.app.mouse;
     let mut ask = Over {
         say,
         c,
         chat,
+        backdrop,
         rx,
         stale: false,
         mouse,
@@ -577,6 +646,7 @@ pub(super) fn answer_in_tab(
     chat: Option<&ChatPane>,
     target: &Target,
     reply: Answer,
+    backdrop: Option<&AnswerBackdrop<'_>>,
 ) -> bool {
     if let Target::Tab { agent, approval } = target {
         let asked = c
@@ -588,7 +658,7 @@ pub(super) fn answer_in_tab(
             c.shown_request = chat_shows_whole(say, p, a, pane).then(|| approval.clone());
         }
     }
-    answer_command(say, session, rx, c, area, target, reply)
+    answer_command(say, session, rx, c, area, target, reply, backdrop)
 }
 
 pub(super) fn start_reader_notice(say: &Say, in_tab: bool, read: bool) -> String {
@@ -602,6 +672,7 @@ pub(super) fn start_reader_notice(say: &Say, in_tab: bool, read: bool) -> String
 }
 
 /// Answers the request `target` names with `reply`. Returns whether the hub's state will change.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn answer_command(
     say: &Say,
     session: &mut Session,
@@ -610,6 +681,7 @@ pub(super) fn answer_command(
     area: Area,
     target: &Target,
     reply: Answer,
+    backdrop: Option<&AnswerBackdrop<'_>>,
 ) -> bool {
     // ADR-0106: a viewer answers nothing (y / n from the list, Alt+Y / Alt+N in a tab): the hub would refuse it and write it down.
     if c.app.viewer {
@@ -672,7 +744,7 @@ pub(super) fn answer_command(
         }
         if reply == Answer::Allow && !c.drawn_requests.read(&id) {
             let in_tab = c.app.focus == agora_tui::app::Focus::Terminal;
-            let read = over_console(say, c, session, None, rx, |_, ask| {
+            let read = over_with_backdrop(say, c, session, None, rx, backdrop, |_, ask| {
                 read_start_with_hint(
                     &a,
                     ask,
@@ -691,7 +763,7 @@ pub(super) fn answer_command(
             return false;
         }
         if reply == Answer::Allow
-            && !over_console(say, c, session, None, rx, |_, ask| {
+            && !over_with_backdrop(say, c, session, None, rx, backdrop, |_, ask| {
                 confirm_skipping_request(say, &a, &text, ask)
             })
         {
@@ -701,7 +773,7 @@ pub(super) fn answer_command(
         // A Deny goes at once only when the whole card is in view; otherwise a box shows it first.
         if reply == Answer::Deny
             && !in_view
-            && !over_console(say, c, session, None, rx, |_, ask| {
+            && !over_with_backdrop(say, c, session, None, rx, backdrop, |_, ask| {
                 ask.c.box_expiry = a.expires_at_ms;
                 confirm_start_deny(say, &s, &a, ask)
             })
@@ -718,7 +790,7 @@ pub(super) fn answer_command(
             let full = request_box_lines(say, &s, &a);
             // One deliberate key or click, never a paste, a key typed before the box was shown, or one that came with a resize
             // before the box was drawn again (`Over::read`); the box's size is the one it was last drawn at.
-            let response = over_console(say, c, session, None, rx, |_, ask| {
+            let response = over_with_backdrop(say, c, session, None, rx, backdrop, |_, ask| {
                 let area = window_area();
                 let compact = !always_box_shown(&full, area);
                 if compact && reply != Answer::Deny && !review_request(say, &s, &a, ask) {

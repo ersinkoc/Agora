@@ -593,9 +593,13 @@ pub(super) fn console(
                         // box again instead of staying cut in the footer.
                         c.notice.clear();
                         c.note.seen.clear();
-                        if command(say, session, rx, color, c, area, k)
-                            | std::mem::take(&mut c.stale)
-                        {
+                        let changed = if matches!(k, 'y' | 'n' | ALLOW_ALWAYS) {
+                            let back = AnswerBackdrop::new(c, area, preview.as_ref(), &tiles);
+                            command_with_backdrop(say, session, rx, color, c, area, k, Some(&back))
+                        } else {
+                            command(say, session, rx, color, c, area, k)
+                        };
+                        if changed | std::mem::take(&mut c.stale) {
                             dirty_since.get_or_insert_with(Instant::now);
                         }
                     }
@@ -608,8 +612,18 @@ pub(super) fn console(
                         c.notice.clear();
                         c.note.seen.clear();
                         let target = Target::Tab { agent, approval };
-                        if answer_in_tab(say, session, rx, c, area, chat.as_ref(), &target, answer)
-                            | std::mem::take(&mut c.stale)
+                        let back = AnswerBackdrop::new(c, area, preview.as_ref(), &tiles);
+                        if answer_in_tab(
+                            say,
+                            session,
+                            rx,
+                            c,
+                            area,
+                            chat.as_ref(),
+                            &target,
+                            answer,
+                            Some(&back),
+                        ) | std::mem::take(&mut c.stale)
                         {
                             dirty_since.get_or_insert_with(Instant::now);
                         }

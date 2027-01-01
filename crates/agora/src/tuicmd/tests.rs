@@ -4053,7 +4053,8 @@ mod viewer_console_tests {
                 &mut c,
                 WIDE,
                 &tab,
-                answer
+                answer,
+                None
             ));
             assert_eq!(c.notice, say.text(key!("tui-look-again"), &[]));
         }
@@ -4116,6 +4117,7 @@ mod viewer_console_tests {
                 None,
                 &tab,
                 Answer::Deny,
+                None,
             );
             assert_eq!(sent, !replaced, "{}", c.notice);
             assert_eq!(c.notice == say.text(key!("tui-look-again"), &[]), replaced);
@@ -4562,6 +4564,22 @@ mod viewer_console_tests {
     }
 
     #[test]
+    fn t18989_a_question_never_reuses_another_tabs_picture() {
+        let mut c = wide_console(WIDE);
+        c.app.tabs = vec!["mac/a".into(), "win/a".into()];
+        c.app.active = 0;
+        let tiles = Default::default();
+        let back = AnswerBackdrop::new(&c, WIDE, None, &tiles);
+        assert!(back.matches(&c, WIDE));
+        assert!(!back.matches(&c, Area { width: 80, ..WIDE }));
+        c.app.active = 1;
+        assert!(!back.matches(&c, WIDE));
+        c.app.active = 0;
+        c.selected = "win/a".into();
+        assert!(!back.matches(&c, WIDE));
+    }
+
+    #[test]
     fn t18951_start_reader_hints_fit_the_footer_without_covering_the_card() {
         let area = Area { width: 80, ..WIDE };
         for catalog in [
@@ -4716,7 +4734,8 @@ mod viewer_console_tests {
             &mut c,
             area,
             &tab,
-            Answer::Allow
+            Answer::Allow,
+            None
         ));
         assert_eq!(c.notice, watching);
         // Anything the hub would answer has had time to arrive.
@@ -6191,6 +6210,7 @@ mod viewer_console_tests {
             say,
             c: &mut c,
             chat: None,
+            backdrop: None,
             rx: &rx,
             stale: false,
             mouse: false,

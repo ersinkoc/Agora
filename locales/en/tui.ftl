@@ -1486,3 +1486,4 @@ tui-run-stop-uncertain = The flow may have stopped for this task. Refresh the bo
 tui-request-left-seconds = { $n } s left
 tui-request-left-minutes = { $n } min left
 tui-request-left-hours = { $n } h left
+tui-view-paused = View paused
