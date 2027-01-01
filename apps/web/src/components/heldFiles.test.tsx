@@ -82,6 +82,6 @@ describe('files another agent holds', () => {
 
   it('says it in Turkish', () => {
     setLanguage('tr');
-    expect(t('files-held', { agent: 'agent-7', when: '14:05' })).toBe('agent-7 bunu 14:05 saatine kadar tutuyor');
+    expect(t('files-held', { agent: 'agent-7', when: '14:05' })).toBe('Bu dosya 14:05 saatine kadar agent-7 ajanının rezervasyonunda');
   });
 });
