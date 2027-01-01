@@ -2924,7 +2924,7 @@ colour-custom = Özel renk…
 colour-auto = Otomatik renge dön
 colour-pick = Renk seç
 colour-code = Renk kodu
-colour-code-hint = Rakamlar ve a–f harflerinden oluşan altı karakter, örneğin #1f8fff.
+colour-code-hint = Rakamlardan ve a’dan f’ye kadar harflerden oluşan altı karakter, örneğin #1f8fff.
 colour-use = Bu rengi kullan
 # Proje bazında sol liste (docs/ux/sidebar-projects.md, ADR-0157).
 sidebar-projects-title = Projeler
