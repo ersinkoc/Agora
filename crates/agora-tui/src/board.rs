@@ -2336,6 +2336,9 @@ pub fn stop_refusal_text(e: &ErrorInfo, flow: &FlowStopTarget, whole: bool, t: T
         "flow.not_enabled" if flow.spent => key!("tui-flow-stop-refused"),
         "flow.not_enabled" if whole => key!("tui-flow-ended"),
         "flow.not_enabled" => key!("tui-flow-task-ended"),
+        _ if crate::not_relayed(e) => key!("tui-not-relayed"),
+        code if crate::outcome_uncertain(code) && whole => key!("tui-flow-stop-uncertain"),
+        code if crate::outcome_uncertain(code) => key!("tui-run-stop-uncertain"),
         _ => return code_text(e, t),
     };
     t(key, &[])
@@ -2436,7 +2439,9 @@ mod tests {
             ("flow.not_enabled", &on, true, "tui-flow-ended"),
             ("flow.not_enabled", &spent, false, "tui-flow-stop-refused"),
             ("flow.not_enabled", &spent, true, "tui-flow-stop-refused"),
-            ("node.offline", &on, true, "node-offline"),
+            // Without the hub's explicit relayed=false the stop may already have reached the machine.
+            ("node.offline", &on, true, "tui-flow-stop-uncertain"),
+            ("node.offline", &on, false, "tui-run-stop-uncertain"),
         ] {
             assert_eq!(said(code, flow, whole), want, "{code} {whole}");
         }

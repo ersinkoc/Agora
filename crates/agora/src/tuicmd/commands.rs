@@ -1200,7 +1200,7 @@ pub(super) fn helpers_view(
                     };
                     break;
                 }
-                Some(b'r') => {
+                Some(GRANTS_REFRESH) => {
                     notice.clear();
                     break;
                 }

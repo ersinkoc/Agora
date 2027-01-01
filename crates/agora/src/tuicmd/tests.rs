@@ -1459,7 +1459,10 @@ mod forget_tests {
         );
         assert_eq!(
             revoke_error(&tr, &error("client.unreachable")),
-            tr.text(key!("tui-revoke-uncertain"), &[])
+            tr.text(
+                key!("tui-revoke-uncertain"),
+                &[("refresh", Arg::Str("r".into()))]
+            )
         );
         assert_eq!(
             stop_error(&tr, "node.timeout".into()),

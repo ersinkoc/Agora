@@ -1835,8 +1835,11 @@ mod tests {
             "tui-prompt-uncertain",
             "tui-stop-uncertain",
             "tui-config-uncertain",
+            "tui-flow-stop-uncertain",
+            "tui-run-stop-uncertain",
+            "tui-revoke-uncertain",
         ] {
-            let notice = say(id, &[]);
+            let notice = say(id, &[("refresh", Arg::Str("r".into()))]);
             let view = View {
                 snapshot: &s,
                 selected: "mac2/agent-2",

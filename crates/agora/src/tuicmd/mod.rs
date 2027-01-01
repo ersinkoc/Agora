@@ -69,12 +69,18 @@ fn launch_error(say: &Say, code: String) -> String {
     say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))])
 }
 
+// The grants list handles this key locally.
+const GRANTS_REFRESH: u8 = b'r';
+
 fn revoke_error(say: &Say, e: &ErrorInfo) -> String {
     if agora_tui::not_relayed(e) {
         return say.text(key!("tui-not-relayed"), &[]);
     }
     if agora_tui::outcome_uncertain(&e.code) {
-        return say.text(key!("tui-revoke-uncertain"), &[]);
+        return say.text(
+            key!("tui-revoke-uncertain"),
+            &[("refresh", Arg::Str(char::from(GRANTS_REFRESH).to_string()))],
+        );
     }
     agora_tui::board::code_text(e, &|id, args| say.text(id, args))
 }
