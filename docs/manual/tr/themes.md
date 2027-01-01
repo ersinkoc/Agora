@@ -18,6 +18,19 @@ Kapanan ajanların çıkış kodunu ve çalışma süresini görmek için **Çal
 Tasarımı bu cihazda kullanmak için **Uygula** düğmesine basın. Tasarımları düzenlediyseniz **Kaydet ve uygula** veya **Değişiklikleri kaydet (N) ve uygula** seçeneğini kullanın.
 Belirli bir ajan, proje veya makine için ajanın satırında **⋯ → Kart tasarımı seç** yolunu izleyin.
 
+## Yazı boyutu
+
+Yazı boyutunu birbirinden bağımsız üç ayar değiştirir:
+
+- **Tarayıcınızın yazı boyutu**, tarayıcının kendi ayarlarındadır. Terminaller dışında bütün pencere ona uyar. Sayfayı yakınlaştırmak ise
+  farklıdır: terminaller dahil her şeyi büyütür. Masaüstü uygulamasında bunun kısayolları vardır
+  (`keys` sayfasına bakın).
+- **Agora'nın yazı boyutu** temaya aittir. **Büyük yazı** temasını seçin veya komut paletinden (Ctrl K) **Temayı düzenle** komutunu açıp
+  **Yazı boyutu** değerini değiştirin. Tarayıcının boyutuyla birlikte etki eder: ikisini de büyütürseniz iki artış birlikte uygulanır.
+- **Terminallerin yazı boyutu.** Terminal bölmesinin **⋯** menüsünde **Terminal** başlığı altındaki **Daha küçük yazı** veya
+  **Daha büyük yazı** seçeneğini kullanın. Seçiminiz bu tarayıcıda veya masaüstü uygulamasında
+  saklanır ve oradaki bütün terminaller için geçerlidir. Tarayıcının yazı boyutu ve tema onu değiştirmez.
+
 ## Pencerede terminal renkleri
 
 **Ayarlar → Terminal → Terminal renkleri** bölümünde **Pencereyle aynı**, **Her zaman koyu** veya **Her zaman açık** seçin.
@@ -36,19 +49,6 @@ değişiklik bildirilir; ancak çalışan program başlarken seçtiği renklerde
   **Temalarım tüm cihazlarımda aynı olsun** varsayılan olarak açıktır. Bu seçenek temalarınızı, paketlerinizi, seçili temayı ve
   makinelere ve projelere verdiğiniz çerçeve renklerini cihazlarınız arasında eşitler. Klasördeki tema dosyaları eşitlenmez.
   Çerçeve renkleri tema dosyasına yazılmaz.
-
-## Yazı boyutu
-
-Yazı boyutunu birbirinden bağımsız üç ayar değiştirir:
-
-- **Tarayıcınızın yazı boyutu**, tarayıcının kendi ayarlarındadır. Terminaller dışında bütün pencere ona uyar. Sayfayı yakınlaştırmak ise
-  farklıdır: terminaller dahil her şeyi büyütür. Masaüstü uygulamasında bunun kısayolları vardır
-  (`keys` sayfasına bakın).
-- **Agora'nın yazı boyutu** temaya aittir. **Büyük yazı** temasını seçin veya komut paletinden (Ctrl K) **Temayı düzenle** komutunu açıp
-  **Yazı boyutu** değerini değiştirin. Tarayıcının boyutuyla birlikte etki eder: ikisini de büyütürseniz iki artış birlikte uygulanır.
-- **Terminallerin yazı boyutu.** Terminal bölmesinin **⋯** menüsünde **Terminal** başlığı altındaki **Daha küçük yazı** veya
-  **Daha büyük yazı** seçeneğini kullanın. Seçiminiz bu tarayıcıda veya masaüstü uygulamasında
-  saklanır ve oradaki bütün terminaller için geçerlidir. Tarayıcının yazı boyutu ve tema onu değiştirmez.
 
 ## Biçim 2
 
