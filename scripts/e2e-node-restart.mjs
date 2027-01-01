@@ -10,6 +10,7 @@
 //   cargo build -p agora --bin agora -p agora-fake-agent && (cd apps/web && npm ci && npm run gen && npm run build)
 //   PW_DIR=<dir with node_modules/playwright-core> [CHROME=<chromium>] node scripts/e2e-node-restart.mjs
 // AGORA_TEST_BINARY overrides target/debug/agora.
+import './own-git.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';

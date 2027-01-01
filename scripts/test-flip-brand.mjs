@@ -1,6 +1,7 @@
 // Self-test of scripts/flip-brand.mjs (ADR-0188): the closed Turkish suffix table, what is left alone, idempotence, and that the table covers
 // every suffix the real message files hold today.
 //   node scripts/test-flip-brand.mjs
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';

@@ -5,6 +5,7 @@
 // beside the right sidebar open on Needs you: the campus column's Needs you is then one line naming who waits (t-4478, t-5495/t-5498
 // polish), written as `office-needs-sidebar-1280-<scheme>.png` (docs/ux/main-window.md).
 //   PW_DIR=<dir with node_modules/playwright-core> AGORA_PERF_BIN=<agora> [AGORA_PERF_WEB=<web dist>] node scripts/screenshots-office-states.mjs [outdir] [prefix]
+import './own-git.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';

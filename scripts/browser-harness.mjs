@@ -14,6 +14,7 @@
 // from `agora hub code` there) and AGORA_REMOTE_LOGIN (a browser login code from `agora hub login` there). Only the node and the
 // browser run here; nothing of that hub is stopped, started or removed (`stopHub` and `startHub` do nothing), and `addNode` is not
 // offered (it needs a second enrollment code).
+import './own-git.mjs';
 import { chooseFrame, goPlace, shellShown } from './e2e-frame.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { connect, createServer } from 'node:net';

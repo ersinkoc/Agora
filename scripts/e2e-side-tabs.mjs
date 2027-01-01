@@ -7,6 +7,7 @@
 //      and Keep it keeps it. Removed again, the project stays out of the list after a reload.
 // Only shells and the fake agent's mesh relay are used; see browser-harness.mjs for prerequisites. E2E_SHOTS=<dir> writes
 // side-tabs-e2e-{chat,projects}.png, and -failed.png on a failure.
+import './own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

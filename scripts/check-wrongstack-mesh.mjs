@@ -15,6 +15,7 @@
 // lines there. `--lost-bridge` also ends the run's mesh server while the run is idle, until WrongStack gives up starting it, and
 // waits up to four minutes for it to come back. `--restart` ends the node, starts it again and sends the same run a message (ADR-0190
 // Amendment D): the run has to go on as the same process and be woken. Not a joint run with a real model or a person's settings.
+import './own-git.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';

@@ -6,6 +6,7 @@
 // identities and unsigned commits must be repository-local, and a script's own later Git overrides must still work.
 //
 //   node scripts/check-scratch-home.mjs
+import './own-git.mjs';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';

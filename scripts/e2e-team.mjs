@@ -13,6 +13,7 @@
 // - Each check prints `ok` or `FAIL`; a FAIL names the card that tracks it when one does. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the Team tab in both themes.
+import './own-git.mjs';
 import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

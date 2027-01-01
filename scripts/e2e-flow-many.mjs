@@ -10,6 +10,7 @@
 // - Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites and an agora built with the several-flows steps (AGORA_TEST_BINARY names it).
 // AGORA_TEST_WEB names a built web folder (else apps/web/dist). AGORA_SCREENSHOTS=<dir> saves the Flow page and the line in both themes.
+import './own-git.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

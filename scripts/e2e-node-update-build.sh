@@ -10,6 +10,8 @@
 # Prints the line to run the rehearsal with. Run from the repository root (Git Bash on Windows):
 #   scripts/e2e-node-update-build.sh [<where to put the newer program>]
 set -eu
+# This script makes a repository of its own: the caller's git variables must not send that work to the caller's (scripts/own-git.mjs).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
 root=$(pwd)
 ext=""
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) ext=".exe" ;; esac

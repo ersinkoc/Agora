@@ -18,6 +18,7 @@
 // task 3's check (a 30 s script) runs on lap when the owner clears the specialty, and the hub ends it (ADR-0191). Linux only (it finds
 // D's adapter by /proc, and the check is a shell script).
 // AGORA_SCREENSHOTS=<dir> also saves screenshots of the shared Flow page in both themes.
+import './own-git.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';

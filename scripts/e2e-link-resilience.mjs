@@ -4,6 +4,7 @@
 // its own agents are delivered, while a message to the other machine comes back to its sender as not delivered. After the hub is
 // back the node and the window reconnect by themselves, the window is still signed in and shows what happened meanwhile.
 // The reconnect times are printed, not checked. Only shells and agora-fake-agent are used. See browser-harness.mjs for prerequisites.
+import './own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

@@ -5,6 +5,7 @@
 //
 // Everything runs in bubblewrap (`bwrap`), without a network and with small file systems in memory as its only writable places: no disk,
 // home or running Agora of this machine is touched. It takes a bit over a minute, because a supervisor looks for room once a minute.
+import './own-git.mjs';
 import { spawn, spawnSync, execFileSync } from 'node:child_process';
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statfsSync, writeFileSync, writeSync } from 'node:fs';
 import { connect } from 'node:net';

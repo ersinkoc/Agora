@@ -10,6 +10,7 @@
 // Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites (agora and agora-fake-agent built side by side, PW_DIR, CHROME). AGORA_TEST_BINARY
 // names the agora binary (else target/debug/agora); AGORA_TEST_WEB a built web folder (else apps/web/dist).
+import './own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

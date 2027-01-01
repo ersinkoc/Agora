@@ -4,6 +4,8 @@
 # usage: scripts/e2e-confined-namespaces.sh BIN [expect-yes|expect-fallback]
 # (expect-fallback: a machine without the namespaces, where agents must start as before.)
 set -u
+# This script makes a repository of its own: the caller's git variables must not send that work to the caller's (scripts/own-git.mjs).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
 BIN=${1:?the agora program}
 EXPECT=${2:-expect-yes}
 T=$(mktemp -d /tmp/agora-ns-e2e.XXXX)

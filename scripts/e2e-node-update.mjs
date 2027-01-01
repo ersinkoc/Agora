@@ -16,6 +16,7 @@
 //   AGORA_NEW_BINARY=<this code built with the workspace version raised, e.g. 0.3.52> \
 //   PW_DIR=<dir with node_modules/playwright-core> [CHROME=<chromium>] node scripts/e2e-node-update.mjs
 // Needs ssh-keygen and curl. AGORA_TEST_BINARY overrides target/debug/agora (the version the nodes start on).
+import './own-git.mjs';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';

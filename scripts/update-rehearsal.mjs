@@ -37,6 +37,7 @@
 // What it does not show: systemd and launchd themselves; the root step of a machine whose services run a root-owned copy (the
 // protected updater, its path unit and the AppArmor profile need root and change the machine: --copied-program only replaces the copy
 // the way the printed `install` line does); real agents and accounts.
+import './own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { pressAnswer } from './e2e-frame.mjs';
 import { createHash } from 'node:crypto';

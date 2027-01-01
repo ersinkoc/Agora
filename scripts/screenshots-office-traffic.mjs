@@ -4,6 +4,7 @@
 // message sent after the Office opened, then nothing once Traffic is open). Both themes. Machines and agents are throw-away; the
 // messages are real mesh messages from a fake structured agent.
 //   PW_DIR=<dir with node_modules/playwright-core> AGORA_PERF_BIN=<agora> [AGORA_PERF_WEB=<web dist>] node scripts/screenshots-office-traffic.mjs [outdir] [prefix]
+import './own-git.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';

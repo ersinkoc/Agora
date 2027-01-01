@@ -2,6 +2,7 @@
 // lists the folder once, labelled as a shared folder, with the same files the review screen shows, also after the window reloads
 // (a reload reads the hub's snapshot, where the second agent's registration of the folder once left a count of 0: "All clean").
 // Uses only a throw-away project and two shells. See browser-harness.mjs for prerequisites. AGORA_SCREENSHOTS=<dir> saves both themes.
+import './own-git.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';

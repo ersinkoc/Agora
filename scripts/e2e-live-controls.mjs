@@ -13,6 +13,7 @@
 //
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-live-controls.mjs
 // See browser-harness.mjs for prerequisites. AGORA_TEST_BINARY names the agora binary (else target/debug/agora).
+import './own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

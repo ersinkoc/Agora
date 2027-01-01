@@ -1,5 +1,6 @@
 // Self-test of scripts/check-brand.mjs (ADR-0188): a throwaway git tree with planted names; each mode must say what it should.
 //   node scripts/test-check-brand.mjs
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

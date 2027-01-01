@@ -1,5 +1,6 @@
 // Same portable project on separately enrolled nodes with identical host names. Only fake adapters are started.
 // AGORA_TEST_BINARY + AGORA_TEST_EMBEDDED_WEB can exercise a previously installed client as a regression baseline.
+import './own-git.mjs';
 import { copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';

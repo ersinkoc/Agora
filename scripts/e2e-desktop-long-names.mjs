@@ -1,4 +1,5 @@
 // t-9756, t-9774. Use the local browser harness binaries and production web build.
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';

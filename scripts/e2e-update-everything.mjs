@@ -22,6 +22,7 @@
 // than the file they replaced; measured on WHITE, 2026-12-15: the hub's machine did not come back), so there it is the newer
 // program built with a drill-only patch (`agora-<newer>-hubless.exe`, made by the build script, found beside AGORA_NEW_BINARY or
 // named by AGORA_HUBLESS_BINARY) that ends `hub run` while `<home>\hubless.flag` exists. This script makes that file just for (b).
+import './own-git.mjs';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';

@@ -1,5 +1,6 @@
 // The demo in e2e-phone-frame has no team provider. Exercise the positive path on a disposable
 // local stack (browser-harness.mjs prerequisites), with one shell and no changes to its roles.
+import './own-git.mjs';
 import { meshRelay } from './mesh-relay.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';

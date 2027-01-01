@@ -19,6 +19,7 @@
 // - Only when both tasks in hand stand still is there a notice of a pause.
 // - The page's clock keeps what it was moved on: a wait that begins later is told at once. After a reload or a cut link it has to be moved again.
 // - The owner's reason is in the agent's prompt, not in its task_list or inbox.
+import './own-git.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';

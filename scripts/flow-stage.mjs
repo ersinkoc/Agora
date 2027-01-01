@@ -1,6 +1,7 @@
 // The stage of the browser scripts that follow a whole flow through stops (t-18367): machines run as real ones do (`agora supervise node`), so
 // their agents live on while a machine is stopped (`away`) and started again (`back`); each agent writes down every prompt it gets; the
 // flow's check stands until the test names its outcome. Used by e2e-flow-own and e2e-flow-away. Not on Windows (the check is a shell script).
+import './own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';

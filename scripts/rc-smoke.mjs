@@ -1,4 +1,5 @@
 // Run through rc-smoke.sh. Only the executable under test supplies the browser assets.
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

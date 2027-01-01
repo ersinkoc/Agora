@@ -1,5 +1,6 @@
 // #289: projects selected after both nodes start share tasks and exclude conflicting path leases.
 // Requires the normal scripts/browser-harness.mjs prerequisites; uses agora-fake-agent, never real agents/accounts.
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';

@@ -90,8 +90,10 @@ if command -v node >/dev/null 2>&1; then
     printf '%s\n' "$flip" | grep 'no rule for the suffix' || printf '%s\n' "$flip" | tail -20
     echo "scripts/test-flip-brand.mjs is red (a new ending goes into TR_SUFFIX in scripts/flip-brand.mjs)"; fail=1
   }
+  # A script that makes a git repository of its own never writes into the one the caller's GIT_DIR names (t-18770).
+  node "$(dirname "$0")/test-own-git.mjs" >/dev/null || fail=1
 else
-  echo "node is not installed: scripts/test-flip-brand.mjs was not run"
+  echo "node is not installed: scripts/test-flip-brand.mjs and scripts/test-own-git.mjs were not run"
 fi
 # Every shell script keeps its executable bit in git (100755): a commit made from a temporary index that wrote each file as 100644
 # dropped it from check-docs.sh and local-ci.sh (0cc9f1cc6) and from install.sh and test-install.sh (c44429b89), and `./install.sh`

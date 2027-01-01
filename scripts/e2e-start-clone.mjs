@@ -10,6 +10,7 @@
 //   audit event (RepoCloneFinished, with the address) is in the hub's store.
 // Needs the normal browser-harness prerequisites, `git` and `openssl`, and a build with `files.folder_create.v1` and `git.clone.v1`
 // (AGORA_TEST_BINARY may name it).
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';

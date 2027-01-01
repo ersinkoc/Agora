@@ -10,6 +10,8 @@
 #
 # Usage: scripts/update-acp-registry.sh   (ACP_REGISTRY_URL names another clone source, for a mirror or a test)
 set -eu
+# This script makes a repository of its own: the caller's git variables must not send that work to the caller's (scripts/own-git.mjs).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 out=manifests/agents/registry

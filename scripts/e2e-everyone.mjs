@@ -1,5 +1,6 @@
 // ADR-0192. Disposable local hub, two separate projects, fake agents only.
 // As for e2e-team-chat-post.mjs, build the binary, fake agent and web window first.
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';

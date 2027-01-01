@@ -2,6 +2,7 @@
 // one in its own worktree, a structured (ACP) agent on the other machine, a helper started by an agent with the user's approval,
 // messages between machines, the shared board, changes, a reload, and one machine going away and coming back.
 // Only shells and agora-fake-agent are used. See browser-harness.mjs for prerequisites.
+import './own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { pressAnswer } from './e2e-frame.mjs';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';

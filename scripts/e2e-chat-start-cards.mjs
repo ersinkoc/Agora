@@ -7,6 +7,7 @@
 // - At 390 px the phone's agent screen has the same, no wider than the screen.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
 // AGORA_SCREENSHOTS=<dir> also saves the page in both themes, in a pane and at phone width; AGORA_LANG=tr takes them in Turkish.
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';

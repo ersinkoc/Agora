@@ -11,6 +11,7 @@
 // The committed pictures are then made smaller with libimagequant (256 colours, dithered; no visible change, about 60 % less), here
 // through Pillow: python3 -c "import glob; from PIL import Image; [Image.open(f).convert('RGB').quantize(256,
 //   method=Image.Quantize.LIBIMAGEQUANT).save(f, optimize=True) for f in glob.glob('docs/screenshots/0.3.109/*.png')]"
+import './own-git.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

@@ -1,5 +1,6 @@
 // #286 / LAN L15: real shared boards for two same-named projects, with two disposable nodes and shell sessions.
 // No live hub or real coding agent/account is used. Needs the normal browser-harness prerequisites.
+import './own-git.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
