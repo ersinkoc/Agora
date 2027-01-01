@@ -850,6 +850,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   allowed by the next y although the panel shows its card cut; if two such requests were both read and one takes the other's place, a y
   more than 600 ms later allows the second. And the earlier split view's rule for y and n (`split_may_answer`) is tested, but no test
   presses a key through its loop.
+- **The terminal client does not say when a waiting request lapses** (2027-01-01). The window's card shows the time left; the terminal's
+  list, panel and request box show none (`expires_at_ms` is not read there), so a request can lapse while the person reads it.
+- **A notice whose target is down is not tried again** (2027-01-01). The notifier sends each webhook once and drops the result, so a
+  request can wait without the phone being told. Before, a reconnecting machine happened to tell it a second time; now each request is
+  told once. A second try belongs in `deliver.rs`, decided by the send's own result.
 - **The phone's Machines tabs were measured 11 px apart once** (`phone.machine-fleet.tabs-stay`, 390 light, AERO,
   2026-12-29): All at 47, Map at 36. In 100 later page states, 12,438 drawn frames, the row stood at 72 in every one, so both values came
   from another layout. The check waits now for theme and fonts on every page and prints the geometry when it is red. Cause not found.
