@@ -1091,6 +1091,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `tui_code_password`, `helper_signin`, and `front_door::agora_down_right_after_the_hubs_supervisor_died_lets_the_next_start_take_its_address`
   now retry through `support/ports.rs::start_on_free_port`; the remaining `free_port()` sites in `front_door.rs`, `hub_takeover_keep.rs`,
   and the ignored drills `takeover_drill.rs` and `takeover_auto_drill.rs` still share `ports::free_port()` without retry.
+- **`agora update` calls a program that is too large a wrong checksum** (update rehearsal, 2027-01-01). The updater takes a program of at
+  most 200 MB (`MAX_PROGRAM_BYTES`). A larger one is refused with "The download does not match its published checksum", so the person looks
+  for a damaged file (`update.rs`, `Download::TooLarge`). Release programs are far below the limit; a debug build is not.
 - **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
   check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
   or could not finish …") and the leader is told, but neither says that updating the machine is the way on.

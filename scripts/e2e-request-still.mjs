@@ -91,7 +91,8 @@ const readable = async (place) => {
   if (scroller) { const before = tops(), by = scroller.contains(allow) ? scrolls : 0; scroller.scrollTop = scroller.scrollHeight; await new Promise(done => setTimeout(done, 200)); signAfter = sign();
     still = card.getBoundingClientRect().height === high0 && tops().every((y, i) => Math.abs(before[i] - by - y) <= 1); scroller.scrollTop = 0; await new Promise(done => setTimeout(done, 100)); signAfter ||= sign(); }
   for (const el of parts) {
-    el.scrollIntoView({ block: 'start' }); const head = rects(el)[0]; if (head && !inside(head, el, true)) cut.push(`${el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 24)}" is never in sight`);
+    // (WebKit counts the spaces that hang out at a line's end into the line: a `pre`'s first line goes to its own box's edge at most.)
+    el.scrollIntoView({ block: 'start' }); const first = rects(el)[0], head = first && el.tagName === 'PRE' ? { left: first.left, top: first.top, bottom: first.bottom, right: Math.min(first.right, el.getBoundingClientRect().right) } : first; if (head && !inside(head, el, true)) cut.push(`${el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 24)}" is never in sight`);
     el.scrollIntoView({ block: 'nearest' }); const name = `${el.tagName.toLowerCase()} "${el.textContent.trim().slice(0, 24)}"`, em = parseFloat(getComputedStyle(el).fontSize);
     // (Spaces at a line's end hang out of a `pre`: its own box and its overflow tell there.)
     if (!rects(el).length || (el.tagName === 'PRE' ? [el.getBoundingClientRect()].some(r => !inside(r, el, false)) || el.scrollWidth > el.clientWidth + 1 : rects(el).some(r => !inside(r, el, false)))) cut.push(`${name} is cut`);

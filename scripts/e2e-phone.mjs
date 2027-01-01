@@ -147,9 +147,9 @@ try {
       await actions.waitFor();
       await page.evaluate(() => document.fonts.ready);
       const compact = await actions.locator('xpath=ancestor::*[@data-phone-machine-row]').count();
-      const [manage, start, terminal] = compact ? await Promise.all([
-        actions.locator('a').first(), actions.locator('[data-machine-start]'), actions.locator('[data-machine-terminal]'),
-      ].map(node => node.evaluate(el => el.getBoundingClientRect().toJSON()))) : await actions.locator('a, button').evaluateAll(nodes =>
+      // Read in one go: the page above may still grow by a line, and three readings of their own would see the row at two places.
+      const [manage, start, terminal] = compact ? await actions.evaluate(row => ['a', '[data-machine-start]', '[data-machine-terminal]']
+        .map(one => row.querySelector(one).getBoundingClientRect().toJSON())) : await actions.locator('a, button').evaluateAll(nodes =>
         nodes.map(node => node.getBoundingClientRect().toJSON()));
       if (compact) {
         // M7c: the maintainer's compact phone row keeps all three direct actions on its second line.
