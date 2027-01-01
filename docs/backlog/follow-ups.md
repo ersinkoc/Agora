@@ -814,9 +814,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   78 (`643f329ef83f`).
   The 15 s wait starts after the node answers, when the first resume round may still be running past its 10 s wait.
   The three starts alone do not distinguish a late resume from a missed one. The node now keeps an exit it sees before
-  reclaim interrupted (t-18602). The test sends the kill without waiting for exit: the holder can still report running and the
-  terminal can collect the exit only after reclaim, when it counts as an ordinary end and no resume is queued.
-  If it recurs, capture the test node's log before cleanup to tell a late resume from a missed one.
+  reclaim interrupted (t-18602). The test used to restart before checking that the third process had ended, so the holder
+  could still report it running and the terminal could collect the exit after reclaim, when no resume is due. It now waits
+  for exit before restarting. If it recurs, check the log tails in the test output for a late or refused resume.
 - **A test of a job's memory cap has a limit of 0.9 s that a loaded machine misses** (2026-12-31, blackview).
   `a_child_ended_at_the_cap_is_told_and_a_plain_failure_is_not` (`crates/agora-node/src/jobs/run.rs`) took 1.25 s for a job of 0.3 s once
   in a whole run, and passed three times alone. The limit is there to show that no wait of the system's record is added; it should compare

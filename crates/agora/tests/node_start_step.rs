@@ -404,6 +404,9 @@ impl Drop for Service {
         if self.kept {
             return;
         }
+        if std::thread::panicking() {
+            eprintln!("{}", logs_tail(&self.home));
+        }
         let _ = cli(&self.home, &["down", "--agents"]);
         let _ = self.supervisor.kill();
         let _ = self.supervisor.wait();
@@ -1083,6 +1086,19 @@ fn ends_after_its_take_ups(name: &str, first: First) {
         .status()
         .unwrap()
         .success());
+
+    // A successful kill only sent the signal. If the third agent is still running
+    // at take-up, an exit after reclaim is an ordinary end with no resume.
+    let end = Instant::now() + Duration::from_secs(15);
+    while running(pids[2]) {
+        assert!(
+            Instant::now() < end,
+            "third agent (pid {}) still running before restart: {}",
+            pids[2],
+            logs_tail(&home)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 
     let _next = Service::start(&home, &dir);
     let back = lines(&log, 4).pop().unwrap();
