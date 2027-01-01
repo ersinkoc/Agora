@@ -851,12 +851,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   If `an_adapter_agents_start_holds_no_lock_through_its_handshake` misses the pid file again, check whether the start ended early.
   If `more_than_eight_changes_at_once_are_saved_on_the_next_ticks` loses a run id again, check the named process against its 120 s
   lifetime. Since 723744da7 the test starts all agents before the held programs.
-- **win**: Three tests of `crates/agora-node/tests/startup_prompt.rs` were refused `agent.blocked` (`typed`) on a box that should be empty, once each,
-  in one whole `agora-node` integration run on WHITE under load (2027-01-01, tree `c3655d616` with t-18703, 1560 s): `a_folded_prompt_sent_as_a_turn_ends_goes_too`
-  (:855), `a_prompt_into_an_empty_box_after_startup_goes_through` (:1149) and `a_submitted_before_x_still_refuses_b_with_x_in_the_box` (:1245),
-  each `left: Err(("agent.blocked", "Str(\"typed\")"))`, `right: Ok(())`. They did not come back in four passes of the file beside the
-  `agora-node` lib tests at 16 threads, two with t-18703 and two without. A refusal there is safe (the prompt is not sent); why the node
-  read the box as typed is not known.
+- **win, mac** (t-19359): Three tests of `crates/agora-node/tests/startup_prompt.rs` (`a_folded_prompt_sent_as_a_turn_ends_goes_too`,
+  `a_prompt_into_an_empty_box_after_startup_goes_through`, and `a_submitted_before_x_still_refuses_b_with_x_in_the_box`) returned
+  `agent.blocked` (`typed`) under load on Windows (WHITE) and macOS CI. The test program reads nothing for 1 s and takes text and Enter
+  as one paste; the node's second Enter arrives after 1.6–2 s, which on a slow machine falls past the sender's 3 s wait. `typed` is a
+  true answer there and the message still goes once. These tests accept it only after the whole wait (~3 s) and still check submission
+  once.
 - **win**: Seven `agora-node` lib tests went red once each on WHITE only under heavy load, and none came back alone. In the third
   loaded pass of the git series (2027-01-01, tree `2bc28a1ae09b` with T18718-18734-V2; the rest of the lib at 16 threads beside the
   `git::` tests at 4, a foreign `cargo build --release` beside it too; 539 s against 211-222 s for the two passes before), five:

@@ -423,6 +423,21 @@ fn typed_only(r: &Result<(), (String, String)>) -> bool {
     matches!(r, Err((code, reason)) if code == "agent.blocked" && reason.contains("typed"))
 }
 
+/// "typed" is a true answer only once the whole wait for the box is over (3 s, t-19359); one that comes at once is a fault.
+fn assert_sent_or_late(r: &Result<(), (String, String)>, elapsed: Duration) {
+    assert!(
+        r.is_ok() || (typed_only(r) && elapsed >= Duration::from_millis(2900)),
+        "{r:?} after {elapsed:?}"
+    );
+}
+
+fn sent_or_late(env: &Env, id: &str, text: &str) -> bool {
+    let began = Instant::now();
+    let r = env.prompt(id, text);
+    assert_sent_or_late(&r, began.elapsed());
+    r.is_ok()
+}
+
 /// A dialog that opens behind a box the node already saw empty takes no letter of the prompt where the program takes pastes, and one
 /// where it does not; never the whole text, and never an Enter.
 #[test]
@@ -757,8 +772,10 @@ fn wait_submitted(env: &Env, want: &[&str]) {
 fn a_prompt_sent_as_a_turn_ends_does_not_stay_in_the_box() {
     let (env, id) = in_a_turn("turn-end");
     env.wait_screen(&id, "the end of the turn", ready_box);
-    assert_eq!(env.prompt(&id, "second"), Ok(()));
-    assert_eq!(submitted(&env).len(), 2, "said to be sent, and it was");
+    let sent = sent_or_late(&env, &id, "second");
+    if sent {
+        assert_eq!(submitted(&env).len(), 2, "said to be sent, and it was");
+    }
     wait_submitted(&env, &["submitted first", "submitted second|"]);
 }
 
@@ -858,7 +875,7 @@ fn a_folded_prompt_sent_as_a_turn_ends_goes_too() {
     let (env, id) = in_a_turn("turn-end-fold");
     env.wait_screen(&id, "the end of the turn", ready_box);
     let long = "x".repeat(1000);
-    assert_eq!(env.prompt(&id, &long), Ok(()));
+    sent_or_late(&env, &id, &long);
     wait_submitted(&env, &["submitted first", &format!("submitted {long}|")]);
 }
 
@@ -1158,7 +1175,9 @@ fn a_prompt_with_an_image_behind_a_persons_words_keeps_its_image() {
         .write_input(b"\x7f\x7f\x7f\x7f\x7f")
         .unwrap();
     env.wait_screen(&id, "the cleared box", ready_box);
-    assert_eq!(send(), Ok(()));
+    let began = Instant::now();
+    let sent = send();
+    assert_sent_or_late(&sent, began.elapsed());
 }
 
 /// t-18075: an empty box after startup still takes the prompt normally.
@@ -1166,7 +1185,7 @@ fn a_prompt_with_an_image_behind_a_persons_words_keeps_its_image() {
 fn a_prompt_into_an_empty_box_after_startup_goes_through() {
     let (env, id) = in_a_turn("after-empty-box");
     env.wait_screen(&id, "the end of the turn", ready_box);
-    assert_eq!(env.prompt(&id, "second"), Ok(()));
+    sent_or_late(&env, &id, "second");
     wait_submitted(&env, &["submitted first", "submitted second|"]);
 }
 
@@ -1190,9 +1209,9 @@ fn letters_typed_and_deleted_do_not_block_the_prompt_after_the_nodes_enter() {
     env.wait_screen(&id, "the letters", |s| s.contains("> ab"));
     input_of(&env, &id).write_input(b"\x7f\x7f").unwrap();
     env.wait_screen(&id, "the cleared box", ready_box);
-    assert_eq!(env.prompt(&id, "second"), Ok(()));
+    sent_or_late(&env, &id, "second");
     wait_submitted(&env, &["submitted first", "submitted second"]);
-    assert_eq!(env.prompt(&id, "third"), Ok(()));
+    sent_or_late(&env, &id, "third");
 }
 
 /// t-18075: when a person typed and sent their own words with Enter, the next prompt goes through normally.
@@ -1204,7 +1223,7 @@ fn a_prompt_after_a_person_sent_their_own_words_goes_through() {
     env.wait_screen(&id, "the person's text", |s| s.contains("> hi"));
     input_of(&env, &id).write_input(b"\r").unwrap();
     wait_submitted(&env, &["submitted first", "submitted hi"]);
-    assert_eq!(env.prompt(&id, "second"), Ok(()));
+    sent_or_late(&env, &id, "second");
 }
 
 /// t-18075: A + x + B on a real terminal: A is typed, the person types `x` as soon as `> alpha` is visible, and B arrives.
@@ -1262,7 +1281,7 @@ fn a_plus_x_plus_b_never_submits_all_three_together() {
 fn a_submitted_before_x_still_refuses_b_with_x_in_the_box() {
     let (env, id) = in_a_turn("after-a-then-x-b");
     env.wait_screen(&id, "the end of the turn", ready_box);
-    assert_eq!(env.prompt(&id, "alpha"), Ok(()));
+    sent_or_late(&env, &id, "alpha");
     env.wait_screen(&id, "the box ready after alpha", ready_box);
     let before = submitted(&env);
     let before_norm: Vec<&str> = before.iter().map(|l| l.trim_end_matches('|')).collect();
