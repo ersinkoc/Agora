@@ -84,10 +84,15 @@ async function drill() {
     const out = [];
     for (let n = 1; n <= runs + out.length; n++) {
       const title = `Crash ${n}`;
-      // Shared by both machines: the board is the hub's, or there is no claim to lose.
+      // The board must be the hub's, or there is no claim to lose. A card made before the hub called the project shared moves there with a
+      // new number, so it is looked up by its title, and by the agent of the other machine: only the hub's board shows it there.
       let made;
-      await until(async () => { made = (await tool(looker, 'task_create', { title }))?.task_id; return made; }, 30000);
-      check(await until(async () => (await card(made))?.status === 'open', 30000), `run ${n}: the card is on the shared board`);
+      await until(async () => (await tool(looker, 'task_create', { title }))?.task_id, 30000);
+      check(await until(async () => {
+        const found = await tool(given, 'task_list', {}).catch(() => []);
+        made = Array.isArray(found) ? found.find((t) => t.title === title && t.status === 'open')?.task_id : undefined;
+        return made;
+      }, 60000), `run ${n}: the card is on the shared board`);
       await give(title);
       const claimed = await until(async () => { for (let i = 0; i < 20; i++) { if ((await card(made))?.status === 'claimed') return true; await sleep(50); } return false; }, 30000);
       const shown = claimed ? '' : (await page.locator('[data-give-dialog]').innerText({ timeout: 500 }).catch(() => 'nothing')).replace(/\s+/g, ' ');
