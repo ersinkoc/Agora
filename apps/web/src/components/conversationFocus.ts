@@ -13,7 +13,7 @@ export function onButtonRemoval(container: HTMLElement, target: () => HTMLElemen
 }
 
 // A request's card, wherever it is drawn. The attention dialog keeps its own focus, and is in none of the regions.
-const CARDS = '.approval-req, .pair-card, [data-needs-page]';
+const CARDS = '.approval-req, .pair-card, [data-needs-page], .phone-dock';
 const REGION = '[data-pane], aside, .phone, main';
 
 /** Focus on the element itself, never on a control in it: a second Enter must never answer another request. */
@@ -39,7 +39,9 @@ export function onRequestRemoval(request: HTMLElement, lost?: HTMLElement) {
     const next = () => {
       if (!pane.isConnected) return null;
       // Focus the card itself. A second Enter must never answer another request.
-      return scope.querySelector<HTMLElement>('[data-pinned-request], .phone-asks [id^="phone-ask-"]')
+      // On a phone the next request stands in the bar at the bottom (t-19125); the lines above it come after.
+      return scope.querySelector<HTMLElement>('.phone-dock')
+        ?? scope.querySelector<HTMLElement>('[data-pinned-request], .phone-asks [id^="phone-ask-"]')
         ?? pane.querySelector<HTMLTextAreaElement>('form textarea');
     };
     onButtonRemoval(request, next);

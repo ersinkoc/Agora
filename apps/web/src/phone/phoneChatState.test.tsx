@@ -7,7 +7,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel, SessionModel } from '../model';
-import type { ChatSource } from '../net/chat';
+import type { ChatLine, ChatSource } from '../net/chat';
+import type { ApprovalModel } from '../net/view';
 import { PhoneAgent } from './Phone';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -85,6 +86,37 @@ describe('the phone top bar above a conversation (M6)', () => {
       await letters('16px');
       expect(inBar()).toEqual([true]);
     } finally { window.matchMedia = real; document.documentElement.style.fontSize = ''; }
+  });
+
+  // t-19125: a request on the screen says what it asks itself; its record in the conversation says it again only once it stands alone.
+  describe('a request that waits', () => {
+    const ask = (id: string): ApprovalModel => ({ id: `n1/${id}`, node: 'n1', localId: id, agentId: 'n1/a1', agentName: 'amber', action: 'Write', detail: JSON.stringify({ path: `${id}.rs`, content: 'x' }), expiresAtMs: 9e12 });
+    const record = (id: number, over: Partial<ChatLine>): ChatLine => ({ id, atMs: id, role: 'agent', kind: 'permission', text: `asks-${id}`, path: '', ...over });
+    const lines = [record(1, { approvalId: 'gone', outcome: 'pending' }), record(2, { approvalId: 'never' }), record(3, { outcome: 'pending' }), record(4, { approvalId: 'r1', outcome: 'pending' })];
+    const source: ChatSource = { connect(on) { on(lines, true); return { close() {} }; } };
+    const show = (approvals: ApprovalModel[]) => act(() => root.render(<PhoneAgent agent={{ ...agent, terminal: false, state: 'needs-you' }} agents={[]} machines={machines}
+      approvals={approvals} onResolve={() => undefined} chatSource={source} sendPrompt={async () => true} onOpen={() => undefined} onBack={() => undefined} />));
+    const said = () => lines.filter((l) => host.querySelector('[role=log]')?.textContent?.includes(l.text)).map((l) => l.id);
+
+    it('leaves what it asks out of its own record alone, and only while it is listed', () => {
+      show([ask('r1')]);
+      expect(host.querySelectorAll('[data-permission=pending]').length).toBe(4);
+      expect(said()).toEqual([1, 2, 3]);
+      show([]);
+      expect(said()).toEqual([1, 2, 3, 4]);
+    });
+
+    it('hands the keyboard from a card that was answered to the next request, in the bar', async () => {
+      show([ask('r1'), ask('r2'), ask('r3')]);
+      act(() => host.querySelector<HTMLButtonElement>('.phone-dock__btn')?.click());
+      const answer = [...host.querySelectorAll<HTMLButtonElement>('.phone-asks button')].find((b) => b.textContent === 'Deny');
+      act(() => answer?.focus());
+      expect(document.activeElement).toBe(answer);
+      show([ask('r2'), ask('r3')]);
+      await act(async () => { await Promise.resolve(); });
+      expect(host.querySelector('.phone-dock')?.textContent).toContain('Needs you · 2');
+      expect(document.activeElement).toBe(host.querySelector('.phone-dock'));
+    });
   });
 
   // t-17828: an ended chat agent's summary took the place of its conversation, and of the words in the box.

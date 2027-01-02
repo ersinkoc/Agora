@@ -98,15 +98,17 @@ that page stays open. One Back returns to the page underneath the sheet (t-13876
    a chevron, on the needs tint), so the terminal or the conversation keeps its room (visual pass 2026-11, finding 16). The line answers
    nothing: a tap on it opens the card in place, whose Deny and Allow wait for a fresh dwell (the fold is part of what the guard
    watches), and the open card can be folded again. **Review and decide** opens the bar's own request the same way, and the bar goes
-   while it is open, so the card has its room. The conversation's record of a waiting request says **Asked for permission** without the
-   ask a second time. The request is never hidden.
+   while it is open, so the card has its room. The conversation's record of a request
+   that is listed on this screen says **Asked for permission** without the ask a second time; the record of one that is not listed (its
+   answer never came) keeps what was asked. The request is never hidden.
    The list's cards and the bar keep T44 as every other surface does, with the shared guard (`useAnswerGuard`, #1048,
    [approvals.md](approvals.md)): Allow and Deny do nothing for 600 ms after anything the card or the bar shows changed (a request that
    has just replaced another, a card that came in above, the trust notice, the link row), after the person came back to the window and
    after the link came back. A request is answered once for the whole window, also from one phone screen to the next: held while its
    answer goes, **Answer sent** once it went (Allow and Deny stay off while it is listed), answerable again after a fresh dwell when it
    failed. The bar also answers one request at a time: while its answer goes, the next request it shows waits. It is announced politely
-   (a status, not an alert) and a focus that was on its button moves to the bar. It uses the fleet console's order (a request with no expiry never takes the bar from one about to lapse),
+   (a status, not an alert), in words without the time left, which would read the bar again at every tick; a focus that was on its button,
+   or on an open card that was answered, moves to the bar. It uses the fleet console's order (a request with no expiry never takes the bar from one about to lapse),
    and a tab, no-break or wide space makes a request not plain.
    A phone has no card over the window (that is the desktop's, [main-window.md](main-window.md#needs-you-loudly)); this bar is its way of keeping Needs you in reach.
    While the link is down Allow and Deny are disabled everywhere on the phone and say why. The state of the link has a row of its own

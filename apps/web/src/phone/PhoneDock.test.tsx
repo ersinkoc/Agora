@@ -229,11 +229,25 @@ describe('the phone bar for what needs you', () => {
   describe('what a screen reader and the keyboard get', () => {
     it('is a polite status (never an alert), and its reason is inside it', () => {
       screen([ask('p1')], { link: 'offline' });
-      const d = dock()!;
-      expect(d.getAttribute('role')).toBe('status');
-      expect(d.getAttribute('aria-live')).toBe('polite');
-      expect(d.textContent).toContain('Cannot answer while the connection is down.');
-      expect(d.querySelector('[role=alert]')).toBeNull();
+      const says = dock()!.querySelector('[role=status]')!;
+      expect(says.getAttribute('aria-live')).toBe('polite');
+      expect(says.getAttribute('aria-atomic')).toBe('true');
+      expect(says.textContent).toContain('Cannot answer while the connection is down.');
+      expect(dock()!.querySelector('[role=alert]')).toBeNull();
+    });
+    it('keeps the time left in sight and out of what is announced, for a request it answers and one it leads to', async () => {
+      const left = { requestedAtMs: Date.now(), expiresAtMs: Date.now() + 50_000 };
+      for (const over of [{}, { action: 'Write', detail: JSON.stringify({ path: 'a.rs', content: 'x' }) }]) {
+        screen([ask('p1', { ...left, ...over })]);
+        const time = () => dock()!.querySelector('[data-ask-left]')!;
+        const says = dock()!.querySelector('[role=status]')!;
+        expect(time().closest('[aria-live], [role=status], [role=alert]')).toBeNull();
+        const was = [time().textContent, says.textContent];
+        expect(says.textContent).toContain('claude · amber');
+        await dwell(3000);
+        expect(time().textContent).not.toBe(was[0]);
+        expect(says.textContent).toBe(was[1]);
+      }
     });
     it('moves a focus that was on the request that went to the bar, not to the page; takes no focus otherwise', async () => {
       const r = vi.fn(async () => undefined);
@@ -314,7 +328,7 @@ describe('the phone bar for what needs you', () => {
     expect(host.querySelectorAll('.phone-link button')).toHaveLength(1);
     act(() => host.querySelector<HTMLButtonElement>('.phone-link button')!.click());
     expect(retry).toHaveBeenCalledOnce();
-    expect(host.querySelectorAll('[role=status]:not(.phone-dock)').length).toBe(1);
+    expect(host.querySelectorAll('[role=status]:not(.phone-dock *)').length).toBe(1);
     expect(host.textContent).not.toContain('Cannot reach your Agora');
   });
 });

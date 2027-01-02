@@ -107,7 +107,7 @@ image = "acp"
         else {
           await pane.locator('form textarea').waitFor();
           if (state === 'waiting') {
-            await pane.locator('[data-pinned-approvals], [id^=phone-ask-]').first().waitFor();
+            await pane.locator('[data-pinned-approvals], .phone-dock, [id^=phone-ask-]').first().waitFor();
             // Sample after the 600 ms answer guard on a layout change. Never answer the request.
             await page.waitForTimeout(900);
           }

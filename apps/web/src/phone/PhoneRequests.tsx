@@ -164,7 +164,7 @@ export function TrustCallout({ machines, nodes }: { machines: readonly string[];
   return (
     <Callout tone="info" icon="lock" title={t('phone-untrusted-title')}>
       <p className="m-0">{t('phone-untrusted-machines', { machines: list, count: machines.length })}</p>
-      {hint ? <div className="mt-2 grid gap-2"><TrustHint {...hint} variant="first" /></div> : askApproval && <div className="mt-2"><AskApproval ask={askApproval} /></div>}
+      {hint ? <div className="mt-2 grid gap-2"><TrustHint {...hint} variant="first" /></div> : askApproval && <div className="mt-2"><AskApproval ask={askApproval} answers /></div>}
       {/* t-5395: one button across the card, as the request cards' answers below it, not a small box beside them. */}
       <a className="kit-btn mt-2 w-full justify-center" href="#/device">{t('device-link')}</a>
     </Callout>
@@ -230,13 +230,21 @@ export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, 
   }, [id, dock.kind]);
   const why = 'phone-dock-why';
   const sent = !!id && guard.status(id) === 'sent';
+  const says = [t('phone-needs', { count }),
+    dock.kind === 'answer' || dock.kind === 'review' ? askTitle(dock.approval, visible(who)) : visible(who),
+    dock.kind === 'answer' && visible(line), visible(where),
+    dock.kind === 'answer' && (!onResolve ? t('approval-watching') : refused ? t('phone-untrusted-machines', { machines: visible(where || dock.approval.node), count: 1 }) : stale ? t('fleet-stale-no-answer') : sent && t('approval-sent')),
+  ].filter(Boolean).join(' · ');
   const off = { disabled: stale || !onResolve, 'aria-disabled': busy || !(id && guard.canAnswer(id)) || undefined, 'aria-describedby': stale ? why : undefined };
   return (
-    <section ref={box} tabIndex={-1} role="status" aria-live="polite" aria-atomic="true" className="phone-dock" aria-label={t('phone-needs', { count })}
+    <section ref={box} tabIndex={-1} className="phone-dock" aria-label={t('phone-needs', { count })}
       onFocus={() => { had.current = true; }} onBlur={(e) => {
         // Switching windows keeps the active element. Clicking empty space leaves the bar.
         if (!e.currentTarget.contains(document.activeElement)) had.current = e.currentTarget.contains(e.relatedTarget as Node | null);
       }}>
+      {/* What is announced is in words of its own: the time left changes each second at the end, and inside a live region every change
+          would read the whole bar again. */}
+      <p role="status" aria-live="polite" aria-atomic="true" className="sr-only" data-dock-says="">{says}</p>
       <div className="phone-dock__head">
         <span className="phone-dock__title">{t('attention-title')}<Pill tone="needs"><span className="sr-only">· </span>{count}</Pill></span>
         {/* The request the bar answers says who and where in its own card; anything else says it here. */}

@@ -310,6 +310,7 @@ signin-ask-too-many = Çok fazla istek bekliyor. Bir dakika sonra yeniden deneyi
 trust-ask = Başka bir cihazdan onay iste
 trust-asked = İstendi. Bu tarayıcıyı o makinenin güvendiği bir cihazda onaylayın, sonra yeniden başlatın.
 trust-asked-goes-on = İstendi. Bu tarayıcıyı orada onaylayın; bu pencere kendiliğinden devam eder.
+trust-asked-answers = İstendi. Parmak izi aynıysa bu tarayıcıyı diğer cihazınızda onaylayın. Ardından İzin ver ve Reddet burada görünür.
 
 signin-title = Agora’nıza giriş yapın
 signin-locked = Kilitlendi. Ajanlar çalışmaya devam ediyor.

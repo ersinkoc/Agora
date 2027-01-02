@@ -329,6 +329,7 @@ signin-ask-too-many = Too many requests are waiting. Try again in a minute.
 trust-ask = Ask another device to approve
 trust-asked = Asked. Approve this browser on a device that machine trusts, then start again.
 trust-asked-goes-on = Asked. Approve this browser there, and this window goes on by itself.
+trust-asked-answers = Asked. Approve this browser on your other device if the fingerprint is the same. Then Allow and Deny appear here.
 
 signin-title = Sign in to your Agora
 signin-locked = Locked. Agents keep running.

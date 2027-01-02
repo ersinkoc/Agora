@@ -32,6 +32,7 @@ import { OpenUrlNotice } from '../components/OpenUrlNotice';
 import { BrowserNotice } from '../components/BrowserNotice';
 import { showsUnread, wakeDetails } from '../components/UnreadChip';
 import { TerminalChatSwitch } from '../components/TerminalChatSwitch';
+import { AskShownAbove } from '../components/ChatEntry';
 import { keepsDraft, PromptBox } from '../components/PromptBox';
 import type { PromptSend } from '../components/chatActions';
 import { ClosedSummary } from '../components/ClosedSummary';
@@ -173,6 +174,9 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
   const elsewhere = needsYou(approvals, agents).filter((n) => (n.kind === 'approval' ? n.approval.agentId : n.agent.id) !== agent?.id);
   const next = elsewhere[0] && (elsewhere[0].kind === 'approval' ? elsewhere[0].approval.agentId : elsewhere[0].agent.id);
   const mine = agent ? approvals.filter((x) => x.agentId === agent.id) : [];
+  // t-19125: the bar, a line or an open card says what each of these asks; the conversation's records need not say it again.
+  const asked = agent?.closed ? '' : mine.map((x) => x.localId).join('\n');
+  const shownAbove = useMemo(() => new Set(asked ? asked.split('\n') : []), [asked]);
   const { dock } = dockOf(mine.map((approval): NeedsItem => ({ kind: 'approval', approval, agent })));
   const stale = link !== 'live';
   // t-10753: the agent's machine, while this window is connected: its head and Conversation say when that machine is away.
@@ -321,7 +325,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         </div> : readingChat ? <div className="phone-pane" role="group" aria-label={t('chat-log')}>
           <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} />
         </div> : agent.closed ? <div className="min-h-0 flex-1 overflow-y-auto"><ClosedSummary onConversation={canReadChat ? () => setOutputFor(agent.id) : undefined} onLastOutput={canReadLast ? () => setOutputFor(agent.id) : undefined} agent={agent} now={now} source={agent.terminal === false || agent.surfaceUnknown ? chatSource : undefined} onResume={resume && canResume(agent) ? (action) => resume(agent, action) : undefined} resuming={resuming === agent.id} resumeError={resumeError?.id === agent.id ? resumeError.code : undefined} onReview={loadDiff ? () => setShown('changes') : undefined} onFiles={files ? () => setShown('files') : undefined} onDismiss={() => { dismiss([agent.id]); onBack(); }} /></div>
-          : <div className="phone-pane" role="group" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
+          : <AskShownAbove.Provider value={shownAbove}><div className="phone-pane" role="group" aria-label={agent.terminal === false || asChat ? t('chat-log') : t('focus-terminal')}>
             <TerminalSurface key={agent.id} source={source} reading={asChat}>
           {agent.terminal === false ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} />
               : asChat && !chatSource && source ? <TerminalHistory key={agent.id} source={source} away={awayMachine?.online === false ? agent.machine : undefined} /> : asChat ? <PromptBox bar={false} stale={stale} machineAway={awayMachine?.online === false} key={`${agent.id}:chat`} agent={agent} source={chatSource} send={sendPrompt} /> : (
@@ -330,7 +334,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
               </Suspense></PartBoundary>
             )}
           </TerminalSurface>
-          </div>}
+          </div></AskShownAbove.Provider>}
         {shown === 'changes' && loadDiff && <DiffDialog agent={agent} load={loadDiff} read={files?.read} onClose={() => setShown(undefined)} />}
         {shown === 'files' && files && <FilesDialog agent={agent} files={files} load={loadDiff} held={heldFiles(boards ?? [], agent)} onClose={() => setShown(undefined)} />}
         {shown === 'tasks' && boards && <PartBoundary><Suspense fallback={null}><AgentTasksDialog agent={agent} boards={boards} now={Date.now()} onClose={() => setShown(undefined)} /></Suspense></PartBoundary>}

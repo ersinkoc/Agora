@@ -521,7 +521,7 @@ describe('a request on an agent\'s screen folds to one line while the bar holds 
       return on;
     };
     const words = () => [...host.querySelectorAll('button')].map((b) => b.textContent);
-    it('offers the way to approve the phone in the bar in place of Deny and Allow', () => {
+    it('offers the way to approve the phone in the bar in place of Deny and Allow', async () => {
       const asked = vi.fn(async () => true);
       show([plain('r1', 'a.rs')], { askApproval: asked });
       dwell();
@@ -532,6 +532,11 @@ describe('a request on an agent\'s screen folds to one line while the bar holds 
       expect(bar.textContent).toContain(t('phone-untrusted-machines', { machines: 'laptop', count: 1 }));
       act(() => [...bar.querySelectorAll('button')].find((b) => b.textContent === t('trust-ask'))!.click());
       expect(asked).toHaveBeenCalledTimes(1);
+      await flush();
+      // What to compare is in sight, and the words promise the buttons, never the answer.
+      expect(bar.querySelector('[data-trust-fingerprint]')?.closest('details')).toBeNull();
+      expect(bar.querySelector('[data-trust-fingerprint]')?.textContent).toBe('ab:cd');
+      expect(bar.querySelector('[data-trust-first] [role=status]')?.textContent).toBe(t('trust-asked-answers'));
     });
     it('keeps what is asked and the time left, and its answers come back by themselves once the phone is trusted, after a dwell', () => {
       const r = plain('r1', 'a.rs', { expiresAtMs: Date.now() + 300_000 });

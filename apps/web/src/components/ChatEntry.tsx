@@ -1,7 +1,7 @@
 import { AgentAvatar } from './kit';
 import { writeClipboardText } from '../net/clipboard';
 import { TaskRefText } from './TaskRef';
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type MouseEvent as ReactMouseEvent } from 'react';
 import { getLanguage, t } from '../i18n';
 import { useLanguage } from '../useLanguage';
 import type { CallStatus, ChatLine } from '../net/chat';
@@ -816,17 +816,23 @@ const PlanEntry = memo(function PlanEntry({ line, latest }: { line: ChatLine; la
 // stands and never answers it; Allow and Deny stay in the pinned bar. While it waits, "Show the request" takes the reader there.
 const OUTCOME_ICON: Record<NonNullable<ChatLine['outcome']>, IconName> = { pending: 'lock', approved: 'check', denied: 'close', cancelled: 'step' };
 const OUTCOME_TONE: Record<NonNullable<ChatLine['outcome']>, string> = { pending: 'text-needs-you', approved: 'text-finished', denied: 'text-removed', cancelled: 'text-muted' };
+/** The requests (by their machine's own id) this screen shows outside the conversation: their records leave what is asked to it. */
+export const AskShownAbove = createContext<ReadonlySet<string> | undefined>(undefined);
+
 // The pinned card or the shell announces the pending request. Keep its record browsable and still announce the outcome.
 const PermissionRecord = memo(function PermissionRecord({ line, onShow }: { line: ChatLine; onShow?: () => void }) {
   useLanguage();
   const outcome = line.outcome ?? 'pending';
+  // A record whose answer never came, or whose request is gone from the list, is the only place that still says what was asked.
+  const above = useContext(AskShownAbove);
+  const elsewhere = outcome === 'pending' && !!line.approvalId && !!above?.has(line.approvalId);
   return (
     <div role="note" aria-live={outcome === 'pending' && onShow ? 'off' : undefined} className={`flex max-w-3xl flex-wrap items-center gap-x-2.5 gap-y-1 rounded-m border border-transparent py-1.5 text-[0.8125rem] ${outcome === 'pending' ? 'bg-tint-needs px-3' : ''}`} data-permission={outcome} title={fullStamp(line.atMs)}>
       <span aria-hidden className={`grid size-5 flex-none place-items-center ${OUTCOME_TONE[outcome]}`}><Icon name={OUTCOME_ICON[outcome]} className="size-3.5" /></span>
       <span className="min-w-0 flex-1 break-words">
         {/* ADR-0101: an approval answered "always" says so (the agent remembers it). */}
         <span className="font-medium text-ink">{outcome === 'approved' && line.always ? t(alwaysText('permission-approved-always')) : t(`permission-${outcome}`)}</span>
-        {line.text && <> <code dir="ltr" className="rounded-xs border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-muted">{visible(line.text)}</code></>}
+        {line.text && !elsewhere && <> <code dir="ltr" className="rounded-xs border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-xs text-muted">{visible(line.text)}</code></>}
       </span>
       {outcome === 'pending' && onShow && <button type="button" className="tap-target text-xs text-muted underline underline-offset-2 hover:text-ink" onClick={onShow}>{t('permission-show')}</button>}
     </div>

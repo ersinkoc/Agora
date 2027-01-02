@@ -33,7 +33,8 @@ export function TrustCommand({ command }: { command: string }) {
 }
 
 // ADR-0061: another device of this person that the machine trusts can approve this one; asking puts a card on that device.
-export function AskApproval({ ask, goesOn }: { ask: () => Promise<boolean>; goesOn?: boolean }) {
+// `answers`: asked where a request waits. What comes back is Allow and Deny, never the answer itself, and the words say so.
+export function AskApproval({ ask, goesOn, answers }: { ask: () => Promise<boolean>; goesOn?: boolean; answers?: boolean }) {
   const [state, setState] = useState<'idle' | 'busy' | 'asked' | 'failed' | 'uncertain'>('idle');
   const askGen = useRef(0);
   const busyRef = useRef(false);
@@ -51,7 +52,7 @@ export function AskApproval({ ask, goesOn }: { ask: () => Promise<boolean>; goes
           () => { if (askGen.current === gen) setState('uncertain'); },
         ).finally(() => { if (askGen.current === gen) busyRef.current = false; });
       }}>{t('trust-ask')}</Button>
-    {state === 'asked' && <span role="status" className="text-body text-muted">{t(goesOn ? 'trust-asked-goes-on' : 'trust-asked')}</span>}
+    {state === 'asked' && <span role="status" className="text-body text-muted">{t(answers ? 'trust-asked-answers' : goesOn ? 'trust-asked-goes-on' : 'trust-asked')}</span>}
     {(state === 'failed' || state === 'uncertain') && <span role="alert" className="text-body text-danger">{t(state === 'failed' ? 'device-ask-failed' : 'device-ask-uncertain')}</span>}
   </div>;
 }
@@ -90,12 +91,11 @@ export function TrustHint({ machine, os, binary, fingerprint, askApproval, varia
     ? <code className="break-all font-mono text-caption text-muted">{binary}</code>
     : <button type="button" className="self-start text-caption text-muted underline" onClick={() => setWholePath(true)}>{t('trust-show-path')}</button>);
   if (variant === 'first') {
-    const command = <>
-      <TrustCommand command={trustCommand(binary, os)} />
-      {fingerprint && <p className="m-0 text-caption text-muted">{t('device-fingerprint')}: <code className="font-mono text-ink" data-trust-fingerprint="">{fingerprint}</code></p>}
-    </>;
+    const command = <TrustCommand command={trustCommand(binary, os)} />;
     return <>
-      {askApproval ? <AskApproval ask={askApproval} /> : command}
+      {askApproval ? <AskApproval ask={askApproval} answers /> : command}
+      {/* In sight both ways: the other device and the command each show one to compare with it. */}
+      {fingerprint && <p className="m-0 text-caption text-muted">{t('device-fingerprint')}: <code className="font-mono text-ink wrap-anywhere" data-trust-fingerprint="">{fingerprint}</code></p>}
       <details className="text-caption text-muted">
         <summary className="min-h-6 cursor-pointer">{t('trust-how')}</summary>
         <div className="mt-1 grid gap-1.5">
