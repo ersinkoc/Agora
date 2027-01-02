@@ -8,6 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A slow disk may delay every structured agent's reply in the conversation** (from reading, an inference, not measured, 2027-01-02). The
+  supervision thread takes a reply in `tick` and puts it in the conversation at the end of the same pass (`chat_event` in
+  `crates/agora-node/src/daemon/node.rs`). Between the two it can write the ledger and its second copy, each synced to disk, as it does when
+  an agent is new. It is the guess behind one red of `a_pending_first_report_wait_keeps_the_supervisor_and_another_agents_reply_free` on
+  WHITE under load. To measure: time `tick`, the ledger's flush and `chat_event` in each pass while agents start on a busy disk, and set the
+  reply's delay beside the flush's time. Only if the flush leads, move it off that thread or put the replies before it.
+
 - **No machine and no agent is told of a restore** (t-19144, same run, two machines). Of 14 cards the 4 made after the backup were gone, and
   of the 10 in it one claim and one report. The reported card stood as being worked on again, by an agent whose report had been taken.
   Nothing said so: `resyncs` stayed empty and no log had a line. A machine that joined after the backup saw only transport errors, and its

@@ -1369,9 +1369,79 @@ fn an_allowing_policy_keeps_an_agent_that_starts_in_a_mode_that_skips() {
     assert!(skip_refusals(&n, &id).is_empty());
 }
 
+/// How often a first-report wait is looked at before a slow machine is no longer the answer. A reply also waits for the node's
+/// supervision pass and what that pass writes to disk, so it may miss one wait; a wait that holds the lock is missed every time.
+const WAIT_ROUNDS: usize = 3;
+
+/// How long before the 2 s wait's end a reply must have come to count as given during it. Where the wait holds the lock, everything
+/// goes on the moment it ends, and a reply some 10 ms later could still come before the end was noted.
+const WELL_BEFORE: Duration = Duration::from_millis(500);
+
+/// One look at the node while something else waits: when it began, and from there the supervisor's lock taken, the prompt to `other`
+/// answered, and its reply in the chat.
+struct Look {
+    asked: Instant,
+    locked: Duration,
+    accepted: Duration,
+    replied: Duration,
+}
+
+impl Look {
+    fn well_before(&self, end: Instant) -> bool {
+        self.asked + self.replied + WELL_BEFORE < end
+    }
+
+    fn steps(looks: &[Look]) -> String {
+        let steps: Vec<_> = looks
+            .iter()
+            .map(|l| (l.locked, l.accepted, l.replied))
+            .collect();
+        format!("(lock, prompt answered, reply) {steps:?}")
+    }
+}
+
+/// Takes the supervisor's lock for `under_lock`, prompts `other` and waits for its reply. The 20 s only end a reply that never comes.
+fn look(
+    n: &Node,
+    c: &mut Client,
+    other: &str,
+    text: &str,
+    under_lock: impl FnOnce(&agora_node::supervisor::Supervisor),
+) -> Look {
+    let asked = Instant::now();
+    under_lock(&n.supervisor.lock().unwrap());
+    let locked = asked.elapsed();
+    ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
+        attachment_ids: Vec::new(),
+        agent_id: other.into(),
+        text: text.into(),
+    })));
+    let accepted = asked.elapsed();
+    let agent = agora_core::AgentId::new(other);
+    while !n
+        .chat
+        .snapshot(&agent)
+        .iter()
+        .any(|e| e.role == v1::ChatRole::Agent as i32 && e.text.contains(text))
+    {
+        assert!(
+            asked.elapsed() < Duration::from_secs(20),
+            "no reply to {text}: lock {locked:?}, prompt answered {accepted:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Look {
+        asked,
+        locked,
+        accepted,
+        replied: asked.elapsed(),
+    }
+}
+
 /// P2-16 (review of #1244): the wait for an agent's first reports never holds the supervisor's lock and never runs in the tick. Under
 /// `forbid`, while a start waits for an agent that does not report (its wait runs out after 2 s), another running agent takes a
-/// prompt and answers it at once (its answer is read by the tick); the agent still being judged takes no prompt.
+/// prompt and its reply (read by the tick) is in the chat well before the start is answered; the agent still being judged takes no prompt.
+/// Judged by that order, not by a limit ([`WAIT_ROUNDS`]): a round that misses it starts one more agent that does not report.
 #[test]
 fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
     if !local() {
@@ -1382,79 +1452,90 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
     let mut c = Client::connect(n.socket().unwrap()).unwrap();
     let (other, _) = agent(&n, &mut c);
     let sock = n.socket().unwrap().to_path_buf();
-    let began = Instant::now();
-    let (progress, times) = std::sync::mpsc::channel();
-    let slow = std::thread::spawn(move || {
-        let _ = progress.send(("thread started", began.elapsed()));
-        let mut c2 = Client::connect(&sock).unwrap();
-        let _ = progress.send(("connected", began.elapsed()));
-        let r = c2.call(Cmd::AgentStart(v1::AgentStart {
-            kind: "neverreports".into(),
-            ..Default::default()
-        }));
-        (r, began.elapsed())
-    });
-    // Registration includes worktree and process launch. Give setup patience on a loaded machine; the reply bound below stays 1.5 s.
-    // Registration alone cannot prove overlap with the report wait; the Pending-handshake test below covers that.
-    let end = Instant::now() + Duration::from_secs(30);
-    while !n
-        .supervisor
-        .lock()
-        .unwrap()
-        .list()
-        .iter()
-        .any(|v| v.kind == "neverreports")
-    {
-        if Instant::now() >= end {
-            let elapsed = began.elapsed();
-            let finished = slow.is_finished();
-            let outcome = if finished {
-                match slow.join() {
-                    Ok((answer, at)) => format!("answered at {at:?}: {answer:?}"),
-                    Err(panic) => {
-                        let reason = panic
-                            .downcast_ref::<String>()
-                            .map(String::as_str)
-                            .or_else(|| panic.downcast_ref::<&str>().copied())
-                            .unwrap_or("non-string panic");
-                        format!("panicked: {reason}")
+    let mut seen = Vec::new();
+    let mut judged = None;
+    for round in 1..=WAIT_ROUNDS {
+        let sock = sock.clone();
+        let began = Instant::now();
+        let (progress, times) = std::sync::mpsc::channel();
+        let slow = std::thread::spawn(move || {
+            let _ = progress.send(("thread started", began.elapsed()));
+            let mut c2 = Client::connect(&sock).unwrap();
+            let _ = progress.send(("connected", began.elapsed()));
+            let r = c2.call(Cmd::AgentStart(v1::AgentStart {
+                kind: "neverreports".into(),
+                ..Default::default()
+            }));
+            (r, Instant::now())
+        });
+        // Registration includes worktree and process launch: setup, with patience on a loaded machine. Seen alone it cannot prove
+        // overlap with the report wait; the Pending-handshake test below covers that.
+        let end = Instant::now() + Duration::from_secs(30);
+        // A wait that holds the lock holds up this list, so the longest one is told too.
+        let mut longest_list = Duration::ZERO;
+        loop {
+            let asked = Instant::now();
+            let views = n.supervisor.lock().unwrap().list();
+            longest_list = longest_list.max(asked.elapsed());
+            if views.iter().filter(|v| v.kind == "neverreports").count() >= round {
+                break;
+            }
+            if Instant::now() >= end {
+                let elapsed = began.elapsed();
+                let finished = slow.is_finished();
+                let outcome = if finished {
+                    match slow.join() {
+                        Ok((answer, at)) => {
+                            format!("answered at {:?}: {answer:?}", at.duration_since(began))
+                        }
+                        Err(panic) => {
+                            let reason = panic
+                                .downcast_ref::<String>()
+                                .map(String::as_str)
+                                .or_else(|| panic.downcast_ref::<&str>().copied())
+                                .unwrap_or("non-string panic");
+                            format!("panicked: {reason}")
+                        }
                     }
-                }
-            } else {
-                "still running".to_owned()
-            };
-            let steps: Vec<_> = times.try_iter().collect();
-            panic!("the slow agent never started after {elapsed:?}; {steps:?}; {outcome}");
+                } else {
+                    "still running".to_owned()
+                };
+                let steps: Vec<_> = times.try_iter().collect();
+                panic!("the slow agent never started after {elapsed:?}; {steps:?}; {outcome}; {seen:?}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        std::thread::sleep(Duration::from_millis(10));
+        let mut looks = Vec::new();
+        loop {
+            let text = format!("still here {round}-{}", looks.len());
+            looks.push(look(&n, &mut c, &other, &text, |_| ()));
+            if slow.is_finished() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (r, answered) = slow.join().unwrap();
+        let id = match ok(r).result {
+            Some(Ok_::AgentStart(s)) => s.agent_id,
+            other => panic!("{other:?}"),
+        };
+        let waited = answered.duration_since(began);
+        assert!(waited >= Duration::from_millis(1900), "{waited:?}");
+        let free = looks.iter().any(|l| l.well_before(answered));
+        seen.push(format!(
+            "round {round}: start answered after {waited:?}, longest wait for the list {longest_list:?}, {}",
+            Look::steps(&looks)
+        ));
+        if free {
+            judged = Some(id);
+            break;
+        }
     }
-    let asked = Instant::now();
-    ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
-        attachment_ids: Vec::new(),
-        agent_id: other.clone(),
-        text: "still here".into(),
-    })));
-    let agent = agora_core::AgentId::new(&other);
-    while !n
-        .chat
-        .snapshot(&agent)
-        .iter()
-        .any(|e| e.role == v1::ChatRole::Agent as i32 && e.text.contains("still here"))
-    {
-        assert!(
-            asked.elapsed() < Duration::from_millis(1500),
-            "another agent's answer waited for the judgement"
+    let Some(id) = judged else {
+        panic!(
+            "no round had the other agent's reply well before the start was answered: {seen:#?}"
         );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let answered = asked.elapsed();
-    let (r, waited) = slow.join().unwrap();
-    let id = match ok(r).result {
-        Some(Ok_::AgentStart(s)) => s.agent_id,
-        other => panic!("{other:?}"),
     };
-    assert!(waited >= Duration::from_millis(1900), "{waited:?}");
-    assert!(answered < Duration::from_millis(1500), "{answered:?}");
     // Still being judged: no prompt reaches it.
     let err = error(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
         attachment_ids: Vec::new(),
@@ -1465,8 +1546,9 @@ fn an_agent_that_does_not_report_delays_no_other_agent_and_not_the_tick() {
     assert_eq!(param(&err, "call"), "session");
 }
 
-/// Prepare a real Pending entry before releasing the first-report helper. Each other-agent reply is measured from before
-/// acquiring the supervisor lock, repeatedly across the wait, so a held lock or a zero wait must fail independently of setup.
+/// While the first-report helper waits for an agent that does not report, the supervisor's lock can be taken and another agent's reply
+/// reaches its chat. Judged by order, not by a limit: both must lie between the helper's begin and its end. A round that misses it calls
+/// the helper again on the same agent, which stays Pending (its report comes after 60 s).
 #[test]
 fn a_pending_first_report_wait_keeps_the_supervisor_and_another_agents_reply_free() {
     use agora_node::supervisor::{await_first_reports, FirstReport, StartRequest};
@@ -1486,90 +1568,68 @@ fn a_pending_first_report_wait_keeps_the_supervisor_and_another_agents_reply_fre
         name: "pending-reports".into(),
         base: None,
     };
-    let sup = Arc::clone(&n.supervisor);
+    // Worktree and process launch are setup, on a thread of their own so that one that hangs is named.
     let (ready, prepared) = mpsc::channel();
-    let (go, begin) = mpsc::channel();
-    let waiter = std::thread::spawn(move || {
-        // Only preparation holds the lock across the legacy direct start. No preparation cost enters the measurement below.
-        let id = match sup.lock().unwrap().start(&request, Instant::now()) {
-            Ok(id) => id,
-            Err(error) => {
-                let _ = ready.send(Err(error));
-                return None;
-            }
-        };
-        if ready.send(Ok(id.clone())).is_err() || begin.recv().is_err() {
-            return None;
-        }
-        let began = Instant::now();
-        let result = await_first_reports(&sup, &id);
-        Some((id, result, began, Instant::now()))
+    let sup = Arc::clone(&n.supervisor);
+    std::thread::spawn(move || {
+        let started = sup.lock().unwrap().start(&request, Instant::now());
+        let _ = ready.send(started);
     });
-    // Worktree/process launch is setup. The helper has not begun yet, so this check cannot hide a wait inside it.
     let pending = prepared
         .recv_timeout(Duration::from_secs(30))
         .expect("the slow agent was prepared within setup patience")
         .expect("prepare the slow agent");
-    assert_eq!(
-        n.supervisor.lock().unwrap().first_report_state(&pending),
-        FirstReport::Pending,
-        "the fixture must reach the pending-first-report path"
-    );
-    let mut asked = Instant::now();
-    go.send(()).unwrap();
 
-    // Keep measuring across the wait, so winning one lock acquisition just before the waiter starts cannot make a broken helper
-    // pass by luck. The 60-second report delay keeps the fixture Pending throughout the helper's two-second wait.
-    let end = Instant::now() + Duration::from_secs(5);
-    let mut replies = Vec::new();
-    loop {
-        assert!(Instant::now() < end, "the first-report wait did not end");
-        let state = n.supervisor.lock().unwrap().first_report_state(&pending);
-        assert_eq!(state, FirstReport::Pending);
-        let text = format!("pending-wait-reply-{}", replies.len());
-        ok(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
-            attachment_ids: Vec::new(),
-            agent_id: other.clone(),
-            text: text.clone(),
-        })));
-        let other_id = agora_core::AgentId::new(&other);
-        while !n
-            .chat
-            .snapshot(&other_id)
-            .iter()
-            .any(|event| event.role == v1::ChatRole::Agent as i32 && event.text.contains(&text))
-        {
-            assert!(
-                asked.elapsed() < Duration::from_millis(1500),
-                "taking the lock and receiving the other agent's reply waited for first reports"
-            );
+    let mut seen = Vec::new();
+    let mut free = false;
+    for round in 1..=WAIT_ROUNDS {
+        let (sup, id) = (Arc::clone(&n.supervisor), pending.clone());
+        let (begins, begun) = mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let began = Instant::now();
+            let _ = begins.send(());
+            let result = await_first_reports(&sup, &id);
+            (result, began, Instant::now())
+        });
+        begun.recv().unwrap();
+        // Asked again until the helper ends.
+        let mut looks = Vec::new();
+        loop {
+            let text = format!("pending-wait-reply-{round}-{}", looks.len());
+            looks.push(look(&n, &mut c, &other, &text, |sup| {
+                assert_eq!(
+                    sup.first_report_state(&pending),
+                    FirstReport::Pending,
+                    "the fixture must stay on the pending-first-report path; {seen:?}"
+                );
+            }));
+            if waiter.is_finished() {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(
-            asked.elapsed() < Duration::from_millis(1500),
-            "taking the lock and receiving the other agent's reply took {:?}",
-            asked.elapsed()
-        );
-        replies.push(Instant::now());
-        if waiter.is_finished() {
+        let (result, began, ended) = waiter.join().unwrap();
+        result.expect("the unreported mode remains pending after its wait");
+        // Measured from the helper's call: a wait that ends at once must not pass.
+        let waited = ended.duration_since(began);
+        assert!(waited >= Duration::from_millis(1900), "{waited:?}");
+        // Every look began after the helper did, so one whose reply came well before its end lies within the wait, its lock too.
+        free = looks.iter().any(|l| l.well_before(ended));
+        seen.push(format!(
+            "round {round}: helper waited {waited:?}, {}",
+            Look::steps(&looks)
+        ));
+        if free {
             break;
         }
-        asked = Instant::now();
-        std::thread::sleep(Duration::from_millis(10));
     }
-    let (id, result, began, ended) = waiter.join().unwrap().expect("the waiter was started");
-    result.expect("the unreported mode remains pending after its wait");
-    assert_eq!(id, pending);
     assert!(
-        replies.iter().any(|at| *at >= began && *at < ended),
-        "the other agent actually replied during the wait"
+        free,
+        "no round had the lock taken and the other agent's reply during the first-report wait: {seen:#?}"
     );
-    // Measured from the helper call, without Git or process launch: a zero wait must not pass on preparation time.
-    let waited = ended.duration_since(began);
-    assert!(waited >= Duration::from_millis(1900), "{waited:?}");
     let refused = error(c.call(Cmd::AgentPrompt(v1::AgentPrompt {
         attachment_ids: Vec::new(),
-        agent_id: id.as_str().to_string(),
+        agent_id: pending.as_str().to_string(),
         text: "still pending".into(),
     })));
     assert_eq!(refused.code, "adapter.no_answer");
