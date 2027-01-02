@@ -2558,3 +2558,95 @@ fn a_silent_turn_that_keeps_writing_errors_says_so_once() -> std::io::Result<()>
     );
     Ok(())
 }
+
+/// t-19512: between turns nothing is due by time, so the bridge waits for a line; joined text, an answer on its way and a running turn's
+/// silence each wake it in their time, whichever comes first.
+#[test]
+fn the_bridge_rests_until_something_is_due() -> std::io::Result<()> {
+    use super::*;
+
+    let now = Instant::now();
+    let mut b = bridge_with_buffered_chat()?;
+    b.text.clear();
+    b.silence = Silence::new(now);
+    assert_eq!(b.rest(now), REST, "nothing is due");
+    b.waiting.insert(
+        1,
+        Waiting::Prompt {
+            cancelling: false,
+            superseded: false,
+        },
+    );
+    assert_eq!(b.rest(now), LEAST_REST, "a new turn is looked at first");
+    b.look_at_silence(now)?;
+    assert_eq!(b.rest(now), SILENT_LOOK);
+    // A tool that runs, a question the person has not answered, a cancelled turn beside this one: any may take hours, and none is a
+    // reason to look more often.
+    let held = |b: &mut Bridge<Vec<u8>>, what: &str| -> std::io::Result<()> {
+        b.silence = Silence::new(now);
+        for n in 0..3 {
+            let at = now + SILENT_LOOK * n;
+            b.look_at_silence(at)?;
+            assert_eq!(b.rest(at), SILENT_LOOK, "{what}, look {n}");
+        }
+        Ok(())
+    };
+    let mut tool =
+        json!({"sessionUpdate": "tool_call", "toolCallId": "t", "status": "in_progress"});
+    b.calls.note(&tool);
+    assert!(b.calls.any());
+    held(&mut b, "a tool runs")?;
+    tool["status"] = json!("completed");
+    b.calls.note(&tool);
+    assert!(!b.calls.any());
+    b.perms.insert(
+        "a".into(),
+        Permission {
+            request: json!(1),
+            once: None,
+            always: None,
+            reject: None,
+        },
+    );
+    held(&mut b, "a question waits")?;
+    b.perms.clear();
+    b.waiting.insert(
+        9,
+        Waiting::Prompt {
+            cancelling: true,
+            superseded: false,
+        },
+    );
+    held(&mut b, "a cancelled turn")?;
+    b.waiting.remove(&9);
+    b.silence.broken(now);
+    b.look_at_silence(now)?;
+    b.text.push('x');
+    b.text_since = now;
+    let later = now + JOIN / 3;
+    assert_eq!(b.rest(later), JOIN - JOIN / 3, "the text comes first");
+    assert_eq!(b.rest(now + JOIN), LEAST_REST);
+    b.text.clear();
+    b.waiting.clear();
+    b.delivering.insert(
+        7,
+        Delivering {
+            node_id: json!(1),
+            by: now + Duration::from_secs(2),
+        },
+    );
+    assert_eq!(b.rest(now), Duration::from_secs(2));
+    assert_eq!(b.take_overdue(now + Duration::from_secs(2)).len(), 1);
+    assert_eq!(b.rest(now), REST);
+    // Said once: the rest of that turn has nothing to look for.
+    b.waiting.insert(
+        2,
+        Waiting::Prompt {
+            cancelling: false,
+            superseded: false,
+        },
+    );
+    b.silence.told = true;
+    assert_eq!(b.rest(now), REST);
+    Ok(())
+}

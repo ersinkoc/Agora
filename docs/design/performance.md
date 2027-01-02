@@ -425,6 +425,22 @@ after. The longest are not shorter: 49 and 119 ms before, 121 and 116 after, and
 100 ms the supervision keeps between two passes that an agent's output woke (`notify_paced`), when the quicker reader takes an answer in
 two parts: by reading, not traced.
 
+The bridge of a structured agent that speaks ACP (`agora acp-bridge`, one process for each such agent) looked every 50 ms for what is due by
+time. Since t-19512 it sleeps until the nearest of these: joined text (150 ms), an answer whose delivery is given up (5 s), the look at a
+running turn's silence (1 s); a line from either side wakes it at once. 2027-01-02, the same Mac, release builds, fake agents, the bridge
+alone, 12 s in each state, the system's count, one run each:
+
+| One bridge, before → after | Wake-ups a second | Percent of a core |
+| --- | ---: | ---: |
+| quiet, no turn | 17.6 → 0.3 | 0.037 → 0.001 |
+| a turn in which the agent says nothing | 17.6 → 0.9 | 0.038 → 0.005 |
+| a turn while a tool runs | 17.6 → 0.9 | 0.036 → 0.003 |
+| a turn while the person is asked something | 17.5 → 0.9 | 0.035 → 0.003 |
+| text comes every 50 ms | 10.6 → 5.9 | 0.166 → 0.162 |
+
+Every state is measured, not only the quiet one: a first version of this change took a whole core while a tool ran or a question waited, as its
+next look was always due at once. So the wait also has a shortest length, 5 ms. Beside a whole node, eight quiet ones together: 141 → 1.6.
+
 Without an agent the node had 157, the hub 69, before the change. Supervisors: 0.0. On Windows the stop watches still look every 100 ms.
 
 With the Git watch and the control socket asleep too (t-13912, the same way, one run each, side by side with a build that has the change above):

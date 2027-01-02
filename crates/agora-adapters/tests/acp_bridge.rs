@@ -97,6 +97,58 @@ fn the_bridge_ends_cleanly_only_when_its_agent_did() {
     assert!(ended.is_err(), "{ended:?}");
 }
 
+/// t-19512: an agent that says one thing between turns, a while after its session began, and then sends nothing more.
+#[test]
+fn acp_child_speaks_once_between_turns() {
+    if std::env::var_os("AGORA_TEST_ACP").is_none()
+        || !std::env::args().any(|a| a == "acp_child_speaks_once_between_turns")
+    {
+        return;
+    }
+    println!();
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    for result in [
+        json!({"protocolVersion": 1, "agentCapabilities": {}}),
+        json!({"sessionId": "acp-s1"}),
+    ] {
+        let mut line = String::new();
+        input.read_line(&mut line).unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+        writeln!(out, "{reply}").unwrap();
+        out.flush().unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let said = json!({
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {"sessionId": "acp-s1", "update": {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "by the way"},
+        }},
+    });
+    writeln!(out, "{said}").unwrap();
+    out.flush().unwrap();
+    let _ = io::copy(&mut input, &mut io::sink());
+}
+
+/// t-19512: with nothing due the bridge waits seconds for a line; text that waits to be joined still goes out in its time, though no
+/// other line comes to wake the bridge.
+#[test]
+fn text_said_between_turns_goes_out_without_another_line() {
+    let mut n = Node::start_with("acp_child_speaks_once_between_turns");
+    n.call("initialize", json!({"protocolGeneration": 1}));
+    n.call(
+        "session/start",
+        json!({"projectRoot": ".", "worktree": "."}),
+    );
+    let asked = Instant::now();
+    n.wait(|m| m["method"] == "chat/append" && m["params"]["text"]["text"] == "by the way");
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(4), "said after {took:?}");
+}
+
 /// An agent that sends an oversized line instead of answering initialize, then leaves stdout open.
 #[test]
 fn acp_child_sends_an_oversized_line() {

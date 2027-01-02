@@ -66,6 +66,11 @@ const AGENT_WRITE_BYTES: usize = 8 * 1024 * 1024;
 const SILENT_AFTER: Duration = Duration::from_secs(30);
 const SILENT_ERRORS: usize = 2;
 const SILENT_LOOK: Duration = Duration::from_secs(1);
+/// t-19512: the longest the bridge waits for a line while nothing is due by time; a net only, every line wakes it.
+const REST: Duration = Duration::from_secs(5);
+/// The shortest such wait. What is due is done right after it, so two in a row mean something stays due that nothing does: then this keeps
+/// the fault from taking a whole core.
+const LEAST_REST: Duration = Duration::from_millis(5);
 /// How long agent text chunks are joined into one chat item.
 const JOIN: Duration = Duration::from_millis(150);
 /// The most text one joined item holds: a chunk that would take it past this is sent in an item of its own (Audit F54).
@@ -816,6 +821,8 @@ impl<W: Write> Bridge<W> {
         self.silence.look = now + SILENT_LOOK;
         if !self.prompt_open() || self.cancel_open() || !self.perms.is_empty() || self.calls.any() {
             self.silence.broken(now);
+            // `broken` asks for a look at once; nothing is to be seen here before the next one (and [`Self::rest`] would not rest).
+            self.silence.look = now + SILENT_LOOK;
             return Ok(());
         }
         let Some(mark) = self.silence.mark else {
@@ -1032,6 +1039,19 @@ impl<W: Write> Bridge<W> {
         } else {
             self.undelivered(&d.node_id)
         }
+    }
+
+    /// t-19512: how long nothing is due by time: joined text goes out after [`JOIN`], an answer's delivery is given up at its `by`, and a
+    /// turn's silence is looked at every [`SILENT_LOOK`]. Between turns an agent's bridge has none of these and wakes no machine.
+    fn rest(&self, now: Instant) -> Duration {
+        let text = (!self.text.is_empty()).then(|| self.text_since + JOIN);
+        let silence = (!self.silence.told && self.prompt_open()).then_some(self.silence.look);
+        let due = self.delivering.values().map(|d| d.by);
+        due.chain(text)
+            .chain(silence)
+            .map(|at| at.saturating_duration_since(now))
+            .fold(REST, Duration::min)
+            .max(LEAST_REST)
     }
 
     /// ADR-0101: takes every node request whose line waited longer than [`DELIVER_WAIT`] for the writer's report, oldest first. The
@@ -1666,7 +1686,7 @@ where
     };
     let result = (|| -> io::Result<Option<Value>> {
         let failure = loop {
-            match rx.recv_timeout(Duration::from_millis(50)) {
+            match rx.recv_timeout(b.rest(Instant::now())) {
                 Ok(Ev::Node(Input::Line(line))) => {
                     if let Ok(m) = serde_json::from_slice(&line) {
                         if let ControlFlow::Break(id) = b.handle_node(&m)? {

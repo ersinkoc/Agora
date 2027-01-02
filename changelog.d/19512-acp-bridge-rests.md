@@ -1,0 +1,1 @@
+- A quiet structured agent no longer wakes the computer: with eight of them, Agora's helpers beside them went from about 140 to 2 wake-ups a second.
