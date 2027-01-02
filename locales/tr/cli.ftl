@@ -5,11 +5,11 @@ cli-usage =
       agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADRES]
       agora web
       agora desktop
-      agora status
+      agora status [--data DİZİN]
       agora down [--agents]
       agora service install|remove|status
-      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs
-      agora wing run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto]
+      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs [--data DİZİN]
+      agora wing run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto] [--max-agents SAYI]
       agora wing trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start TÜR [--cwd YOL] [--worktree] [--project AD] [--name AD] [--setting KİMLİK=DEĞER]... [--option KİMLİK]... [--prompt METİN] [--accept-project-id-change] [--socket YOL]
       agora project init [--cwd YOL] [--socket YOL]
@@ -23,7 +23,7 @@ cli-usage =
       agora agent list [--socket YOL] [--data DİZİN]
       agora agent standby AJAN_KİMLİĞİ on|off | show [--data KLASÖR]
       agora agent kinds [--socket YOL]
-      agora agent explain TÜR --file EKRAN [--size SÜTUNxSATIR] [--manifests KLASÖR]
+      agora agent explain TÜR --file EKRAN [--size SÜTUNxSATIR] [--manifests KLASÖR] [--data DİZİN]
       agora open-url ADRES
       agora terminal attach AJAN_KİMLİĞİ [--socket YOL]
       agora wing stdio [--socket YOL]
@@ -62,7 +62,7 @@ cli-usage =
       agora hub record [--takeover-off | --takeover MAKİNE[,…] [--voter MAKİNE[,…]] --days N [--yes]] [--hub-dir DİZİN]
       agora hub takeover --from DOSYA [--listen ADRES] [--name AD]... [--replace] [--yes --old-hub AD] [--hub-dir DİZİN]
       agora hub takeover --from-standby [--listen ADRES] [--name AD]... [--yes --old-hub AD [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DİZİN]
-      agora wing follow DOSYA [--yes --fingerprint FP]
+      agora wing follow DOSYA [--yes --fingerprint FP] [--data DİZİN]
       agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
       agora hub machines rename KİMLİK "Ad" [--hub-dir DİZİN]   (boş ad yeniden ana makine adını gösterir)
@@ -79,7 +79,7 @@ cli-usage =
       agora task checkpoint TASK_ID --project PROJECT_ID [--board MACHINE] [--hub-dir DIR]
       agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]
       agora task take-back TASK_ID --project PROJECT_ID [--board MACHINE] [--claim N] [--hub-dir DIR]
-      agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
+      agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace] [--data DİZİN]
       agora wing enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
       agora wing trust CİHAZ_ID AÇIK_ANAHTAR_HEX [--data DİZİN]
@@ -96,10 +96,10 @@ cli-usage =
       agora workspaces clean [--older-than 7d] [--dry-run] [--data DİZİN] [--worktrees DİZİN] [--socket YOL]
       agora tui [--hub ADRES:PORT --ca DOSYA --code KOD] [--hub-dir DİZİN]
       agora update [--check] [--version X] [--release-url URL] [--release-key DOSYA] [--unsigned]
-      agora adapter install AD [--registry URL] [--root-key DOSYA] [--yes] | update [AD] | list | remove AD
+      agora adapter install AD [--registry URL] [--root-key DOSYA] [--yes] [--manifests DİZİN] | update [AD] [--manifests DİZİN] | list | remove AD [--manifests DİZİN]
       agora agent install AD --list DOSYA [--root-key HEX|DOSYA] [--go-back]
       agora agent source add DOSYA
-      agora wing github forget EYLEM | connect [--project AD|YOL] | disconnect [--project AD|YOL] | post-commit
+      agora wing github forget EYLEM [--data DİZİN] | connect [--project AD|YOL] | disconnect [--project AD|YOL] | post-commit [--data DİZİN]
       `agora node …`, `agora wing …` komutunun önceki adıdır; ikisi de her zaman çalışır.
       agora plugin new KİMLİK [KLASÖR] | check KLASÖR|DOSYA | pack KLASÖR [--out DOSYA] [--write-hashes] [--watch]
       agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL] [--hub-dir DİZİN] [--release-url URL]

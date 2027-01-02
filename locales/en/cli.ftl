@@ -5,11 +5,11 @@ cli-usage =
       agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADDR]
       agora web
       agora desktop
-      agora status
+      agora status [--data DIR]
       agora down [--agents]
       agora service install|remove|status
-      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs
-      agora wing run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]
+      agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs [--data DIR]
+      agora wing run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto] [--max-agents N]
       agora wing trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--option ID]... [--prompt TEXT] [--accept-project-id-change] [--socket PATH]
       agora project init [--cwd PATH] [--socket PATH]
@@ -23,7 +23,7 @@ cli-usage =
       agora agent list [--socket PATH] [--data DIR]
       agora agent standby AGENT_ID on|off | show [--data DIR]
       agora agent kinds [--socket PATH]
-      agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]
+      agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR] [--data DIR]
       agora open-url ADDRESS
       agora terminal attach AGENT_ID [--socket PATH]
       agora wing stdio [--socket PATH]
@@ -62,7 +62,7 @@ cli-usage =
       agora hub record [--takeover-off | --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N [--yes]] [--hub-dir DIR]
       agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]
       agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]
-      agora wing follow FILE [--yes --fingerprint FP]
+      agora wing follow FILE [--yes --fingerprint FP] [--data DIR]
       agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
       agora hub machines rename ID "Name" [--hub-dir DIR]   (an empty name shows the host name again)
@@ -79,7 +79,7 @@ cli-usage =
       agora task checkpoint TASK_ID --project PROJECT_ID [--board MACHINE] [--hub-dir DIR]
       agora task transfer TASK_ID --project PROJECT_ID --to MACHINE/AGENT_ID [--board MACHINE] [--id HEX --claim N] [--hub-dir DIR]
       agora task take-back TASK_ID --project PROJECT_ID [--board MACHINE] [--claim N] [--hub-dir DIR]
-      agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
+      agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]
       agora wing enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
       agora panel
       agora wing trust DEVICE_ID PUBLIC_KEY_HEX [--data DIR]
@@ -96,10 +96,10 @@ cli-usage =
       agora workspaces clean [--older-than 7d] [--dry-run] [--data DIR] [--worktrees DIR] [--socket PATH]
       agora tui [--hub HOST:PORT --ca FILE --code CODE] [--hub-dir DIR]
       agora update [--check] [--version X] [--release-url URL] [--release-key FILE] [--unsigned]
-      agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME
+      agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] [--manifests DIR] | update [NAME] [--manifests DIR] | list | remove NAME [--manifests DIR]
       agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]
       agora agent source add FILE
-      agora wing github forget ACTION | connect [--project NAME|PATH] | disconnect [--project NAME|PATH] | post-commit
+      agora wing github forget ACTION [--data DIR] | connect [--project NAME|PATH] | disconnect [--project NAME|PATH] | post-commit [--data DIR]
       `agora node …` is the earlier name of `agora wing …`; both always work.
       agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
       agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]
