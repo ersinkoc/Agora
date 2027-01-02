@@ -419,6 +419,18 @@ fn a_kind_without_ready_rules_is_typed_at_once() {
     assert_eq!(env.prompt(&id, "straight in"), Ok(()));
 }
 
+/// The program's keys once `came` holds for them (the program writes down what it read when it reads it, which a loaded machine can
+/// make late), and then half a second more in which nothing else may come: the keys as they stand after that.
+fn keys_came(env: &Env, mode: &str, came: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !came(&env.keys(mode)) {
+        assert!(Instant::now() < end, "{mode}: {:?}", env.keys(mode));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    env.keys(mode)
+}
+
 fn typed_only(r: &Result<(), (String, String)>) -> bool {
     matches!(r, Err((code, reason)) if code == "agent.blocked" && reason.contains("typed"))
 }
@@ -448,8 +460,8 @@ fn a_dialog_that_opens_before_the_program_reads_takes_no_word_of_the_prompt() {
         env.wait_screen(&id, "the empty box", ready_box);
         let refused = env.prompt(&id, "trust the tests, then quit");
         assert!(typed_only(&refused), "{mode}: {refused:?}");
-        std::thread::sleep(Duration::from_millis(500));
-        assert_eq!(env.keys(mode), [took], "{mode}: {:?}", env.screen(&id));
+        let keys = keys_came(&env, mode, |k| !k.is_empty());
+        assert_eq!(keys, [took], "{mode}: {:?}", env.screen(&id));
     }
 }
 

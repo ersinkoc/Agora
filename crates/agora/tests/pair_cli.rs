@@ -229,6 +229,28 @@ impl Screen {
         }
     }
 
+    /// Presses `key` every 100 ms until the screen says it came too soon, and stops: the first one the question reads is within its
+    /// minimum wait, however late it started to read, and no further key is sent to count against the next question.
+    fn too_soon(&mut self, key: &[u8]) {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.pty.write_input(key).unwrap();
+            let pressed = Instant::now();
+            while pressed.elapsed() < Duration::from_millis(100) {
+                if self.seen[self.from..].contains("came too soon") {
+                    self.wait_for("came too soon");
+                    return;
+                }
+                self.pump();
+            }
+            assert!(
+                Instant::now() < end,
+                "never said too soon: {:?}",
+                &self.seen[self.from..]
+            );
+        }
+    }
+
     /// Types `keys` after the question was shown and the owner had time to read it (longer than the screen's minimum wait).
     fn answer(&mut self, keys: &str) {
         self.wait_for("[y/N]");
@@ -795,10 +817,9 @@ fn a_key_that_comes_too_soon_after_the_question_is_not_an_answer() {
     m.wait_for("Number ");
     screen.wait_for("wants to join");
     screen.wait_for("[y/N]");
-    // Past the point where what was typed before the question is thrown away, but well within the time a person needs to read it.
-    std::thread::sleep(Duration::from_millis(150));
-    screen.pty.write_input(b"y\r").unwrap();
-    screen.wait_for("came too soon");
+    // The question throws away what was typed before it once it starts to read, which a loaded machine may do well after it was
+    // printed: a y is pressed every 100 ms until one lands after that point, always within the question's first 500 ms.
+    screen.too_soon(b"y");
     // It was not taken as a yes: the person then answers no, and that is what the machine gets.
     screen.answer("n\r");
     let (ok, text) = m.finish();

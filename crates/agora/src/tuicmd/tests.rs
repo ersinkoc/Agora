@@ -6202,7 +6202,8 @@ mod viewer_console_tests {
     }
 
     /// t-17665 (ADR-0125 Amendment E): an Over whose keys come in `steps`, each after a pause, so every step reaches the box it is meant
-    /// for (a box sets aside the keys typed before it shows).
+    /// for (a box sets aside the keys typed before it shows). The pauses are timed on purpose: nothing a test can see tells it that a box
+    /// has shown (t-19097), so a machine that takes longer than 400 ms to draw one can still turn a test of these red.
     fn over_typed<T>(say: &Say, steps: Vec<Vec<u8>>, run: impl FnOnce(&mut Over<'_>) -> T) -> T {
         let mut c = console();
         let (tx, rx) = mpsc::channel();
@@ -6761,11 +6762,16 @@ mod alert_tests {
     fn f343_escape_key_lone_esc_and_ss3_arrows() {
         // 1. Lone Esc followed by 'x' well after escape_key's 15 ms wait must return Esc and NOT swallow 'x'. The gap is 200 ms, not
         // 20: Windows' ~15.6 ms timer tick stretches the 15 ms wait to ~31 ms, which then took the 'x' (Windows CI on f8dea927).
+        // The 200 ms count from the moment escape_key starts to wait, not from the thread's start: a loaded machine can keep this
+        // thread from reaching escape_key for longer than that, and the 'x' would then be waiting for it already.
         let (tx, rx) = mpsc::channel();
+        let (go, waiting) = mpsc::channel::<()>();
         let h = std::thread::spawn(move || {
+            waiting.recv().unwrap();
             std::thread::sleep(Duration::from_millis(200));
             let _ = tx.send(b'x');
         });
+        go.send(()).unwrap();
         assert_eq!(escape_key(&rx), Some(0x1b));
         h.join().unwrap();
         assert_eq!(
