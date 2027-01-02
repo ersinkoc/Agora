@@ -51,3 +51,22 @@ kind on one machine. Only the agent in the selected project should receive the b
 exactly once. The recipient sends the other agent a direct message to check that inbox works.
 This checks the unpacked executable and its embedded web client.
 It does not install an update, exercise a native desktop shell or validate a signature.
+
+Before a release, also check first opening each part that brings its own words against the
+candidate's production web build. From its exact source tree, with `PW_DIR` and `CHROME`
+set as above, put the matching fake agent beside `AGORA_TEST_BINARY`, set `AGORA_TEST_WEB`
+to the absolute path of that tree's built `apps/web/dist`, and run
+`node scripts/e2e-reachable.mjs --cold-own-words` (no `REACH_ONLY` or remote origin).
+Each discovered part opens in separate fresh English and Turkish contexts. The observer
+starts before the first DOM and rejects visible raw message IDs through two animation
+frames after opening. A new locale owner without a route fixture fails immediately.
+The JSON receipt records artifact/source hashes and actual elapsed time; 180 seconds is
+a hang limit, not a performance budget. `--cold-own-words-shots` also requires
+`AGORA_SCREENSHOTS` and adds 390-pixel Turkish screenshots in both themes for Device,
+Office and card designs. Keep the normal reachable walk as a separate release check.
+
+When changing this guard, prove its failure once by removing a part's word-owner import
+(for example `setupWords`) only in a disposable source copy, rebuilding production
+assets, and observing raw keys on that part's first opening. Restore the exact source
+bytes, rebuild, and require the complete English/Turkish run to pass. Deleting a locale
+key alone does not model an owner loading too late.

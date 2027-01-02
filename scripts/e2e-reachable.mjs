@@ -3,10 +3,12 @@
 // width, as a phone and on a touch tablet, and must show what its entry expects with no page error. A UI slice runs this before its push and adds
 // what it adds to the list; an entry leaves the list only with the maintainer's OK.
 // See browser-harness.mjs for prerequisites. REACH_ONLY=<id prefix> runs matching entries and their desktop project lookup if needed.
+// --cold-own-words runs only discovered owners x EN/TR on an explicit production dist; --cold-own-words-shots adds 390px TR images in both themes for three owners.
 // E2E_ENGINE=webkit runs the same list headlessly in WebKit. See docs/fordevs/for_macos_dev.md for the release check.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { collectPageErrors, root, startStack } from './browser-harness.mjs';
 
@@ -24,6 +26,13 @@ import { machineAllState } from './machine-all-state.mjs';
 
 const list = JSON.parse(readFileSync(join(root, 'scripts/reachable.json'), 'utf8'));
 const only = process.env.REACH_ONLY ?? '';
+// Dedicated option: no extra cold contexts are added to the normal reachable walk.
+const coldWordShots = process.argv.includes('--cold-own-words-shots');
+const coldWordsMode = process.argv.includes('--cold-own-words') || coldWordShots;
+if (coldWordsMode && (only || process.env.AGORA_REMOTE_ORIGIN || !process.env.AGORA_TEST_BINARY || !process.env.AGORA_TEST_WEB)) {
+  throw new Error('--cold-own-words requires a disposable local stack, explicit AGORA_TEST_BINARY/AGORA_TEST_WEB and no REACH_ONLY');
+}
+if (coldWordShots && !process.env.AGORA_SCREENSHOTS) throw new Error('--cold-own-words-shots requires AGORA_SCREENSHOTS');
 // t-17180: only the desktop shell exposes the scratch project id. Resolve it before switching to a phone,
 // even when a prefix skips the desktop rows that normally fill projectId.
 const needsProject = only && [...list.phone, ...list.phoneRestart].some(row =>
@@ -50,6 +59,177 @@ async function waitForPeer(bin, peer, phase) {
   throw new Error(`restart-peer: agent list did not answer after ${phase}`, { cause });
 }
 
+// Match partWords.test.ts: a new part must have an explicit first-open fixture.
+const COLD_SHARED_WORD_FILES = new Set(['cli.ftl', 'desktop.ftl', 'errors.ftl', 'main.ftl', 'notify.ftl', 'tui.ftl', 'web.ftl']);
+const COLD_WORD_ROUTES = {
+  'reach-proxy': { hash: '#/settings/sign-in', selector: '[data-reach-proxy]' },
+  device: { hash: '#/device/device', selector: '.codebox' },
+  office: { hash: '#/office', selector: '.office' },
+  audit: { hash: '#/audit', selector: '#settings-audit' },
+  'card-design': { hash: '#/device/appearance', selector: '.card-gallery' },
+  'flow-setup': { selector: '[data-flow-setup]' },
+  'agent-choice': { hash: '#/agents', selector: '[data-agent-choice-dialog]' },
+};
+
+// Dedicated production-only proof; normal reachable runs keep their existing fixtures and timing.
+async function coldOwnWords(stack) {
+  const owned = language => readdirSync(join(root, 'locales', language))
+    .filter(file => !COLD_SHARED_WORD_FILES.has(file)).map(file => file.replace(/\.ftl$/, '')).sort();
+  const COLD_WORD_FILES = owned('en');
+  if (JSON.stringify(COLD_WORD_FILES) !== JSON.stringify(owned('tr'))) throw new Error('cold own-word EN/TR owner files differ');
+  const missingRoutes = COLD_WORD_FILES.filter(file => !Object.hasOwn(COLD_WORD_ROUTES, file));
+  if (missingRoutes.length) throw new Error(`cold own-word owners need first-open fixtures: ${missingRoutes.join(', ')}`);
+  const began = performance.now(), deadline = began + 180_000;
+  const left = () => {
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0) throw new Error('cold-own-words exceeded its 180-second hang limit');
+    return remaining;
+  };
+  const cli = args => new Promise((resolve, reject) => execFile(stack.bin, args,
+    { env: stack.env, timeout: Math.min(8000, left()) }, (error, stdout) =>
+      error ? reject(new Error(`cold fixture CLI failed (${args.slice(0, 2).join(' ')}): ${error.code ?? 'unknown'}`)) : resolve(stdout)));
+  const files = ['web', 'errors', ...COLD_WORD_FILES];
+  const messages = new Map(), sourceHashes = {};
+  const parse = text => {
+    const parts = text.replace(/^#[^\r\n]*/gm, '').replace(/\r\n/g, '\n').split(/^(-?[A-Za-z][\w-]*)[ \t]*=[ \t]*/m);
+    return new Map(Array.from({ length: (parts.length - 1) / 2 }, (_, i) => [parts[i * 2 + 1], parts[i * 2 + 2].trim()]));
+  };
+  const keys = new Set();
+  for (const language of ['en', 'tr']) for (const file of files) {
+    const source = readFileSync(join(root, 'locales', language, file + '.ftl'), 'utf8');
+    const entries = parse(source);
+    messages.set(language + '/' + file, entries);
+    sourceHashes[language + '/' + file] = createHash('sha256').update(source).digest('hex');
+    if (COLD_WORD_FILES.includes(file)) for (const id of entries.keys()) keys.add(id);
+  }
+  // Both languages seed the guard, including a key absent from one language.
+  // Include shared-message references too. The causal negative control removes a
+  // part owner import from a private production build, then restores it for GREEN.
+  for (let size = -1; size !== keys.size;) {
+    size = keys.size;
+    for (const entries of messages.values()) for (const [id, text] of entries) if (keys.has(id)) {
+      for (const match of text.matchAll(/\{\s*(-?[A-Za-z][\w-]*)/g)) {
+        if ([...messages.values()].some(table => table.has(match[1]))) keys.add(match[1]);
+      }
+    }
+  }
+  const label = (language, id) => {
+    const value = messages.get(language + '/web').get(id);
+    if (!value || /[\n{]/.test(value)) throw new Error(`expected a plain ${language} action label: ${id}`);
+    return value;
+  };
+  const artifact = readFileSync(join(process.env.AGORA_TEST_WEB, 'index.html'), 'utf8');
+  if (!/\/assets\/index-[\w-]+\.js/.test(artifact) || artifact.includes('/src/main.tsx')) throw new Error('cold-own-words requires a compiled production dist');
+  const artifactHtmlSha256 = createHash('sha256').update(artifact).digest('hex');
+  // One idle fake ACP agent makes the existing phone list menu and project visible.
+  // No real agent/account is involved; the normal stack owns and stops the fixture.
+  await cli(['agent', 'start', 'session-agent', '--cwd', stack.proj]);
+  await goPlace(stack.page, 'Projects');
+  const projectRow = stack.page.locator('[data-board-projects] [data-shell-project]').first();
+  await projectRow.waitFor({ timeout: Math.min(8000, left()) });
+  const projectId = await projectRow.getAttribute('data-shell-project');
+  if (!projectId) throw new Error('cold fixture project missing');
+  const browser = stack.page.context().browser();
+  await stack.page.close();
+  // Leave the picker last: its table preference must not influence other owner cases.
+  const orderedFiles = [...COLD_WORD_FILES.filter(file => file !== 'agent-choice'), ...COLD_WORD_FILES.filter(file => file === 'agent-choice')];
+  const variants = orderedFiles.flatMap(file => ['en', 'tr'].map(language => ({ file, language, width: 1440, theme: 'dark', shot: false })));
+  if (coldWordShots) for (const file of ['device', 'office', 'card-design']) for (const theme of ['dark', 'light']) {
+    variants.push({ file, language: 'tr', width: 390, theme, shot: true });
+  }
+  const routeHash = file => file === 'flow-setup' ? `#/projects/${encodeURIComponent(projectId)}/flow` : COLD_WORD_ROUTES[file].hash;
+  const observations = [];
+  for (const variant of variants) {
+    left();
+    const started = performance.now();
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: variant.width, height: variant.width === 390 ? 844 : 900 }, locale: variant.language, colorScheme: variant.theme, hasTouch: variant.width === 390 });
+    const pageErrors = [], assets = new Set();
+    try {
+      await context.addInitScript(({ language, theme, ids }) => {
+        try { localStorage.setItem('ui.language', language); localStorage.setItem('agora.theme', theme); } catch { /* about:blank has no store */ }
+        const known = new Set(ids), found = new Set();
+        window.__coldRawWords = [];
+        const scan = () => {
+          if (!document.body) return;
+          const texts = [document.body.innerText];
+          for (const el of document.querySelectorAll('[aria-label],[title],[placeholder],[alt]')) {
+            if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
+            for (const attr of ['aria-label', 'title', 'placeholder', 'alt']) texts.push(el.getAttribute(attr) ?? '');
+          }
+          for (const text of texts) for (const token of text.match(/[A-Za-z0-9_-]+/g) ?? []) {
+            if (known.has(token) && !found.has(token)) { found.add(token); window.__coldRawWords.push(token); }
+          }
+        };
+        const observer = new MutationObserver(scan);
+        observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-label', 'title', 'placeholder', 'alt'] });
+        window.__finishColdWords = () => { scan(); observer.disconnect(); return [...window.__coldRawWords]; };
+      }, { language: variant.language, theme: variant.theme, ids: [...keys] });
+      const page = await context.newPage();
+      page.setDefaultTimeout(Math.min(8000, left()));
+      collectPageErrors(page, pageErrors, process.env.E2E_ENGINE === 'webkit');
+      page.on('request', request => { const url = new URL(request.url()); if (/\/assets\/.*\.js$/.test(url.pathname)) assets.add(url.pathname); });
+      const hash = variant.file === 'card-design' && variant.width === 390 ? '#/agents' : routeHash(variant.file);
+      const firstHash = variant.file === 'flow-setup' ? '#/device/device' : hash;
+      await page.goto(stack.origin + '/' + firstHash, { timeout: Math.min(8000, left()) });
+      await page.locator('.signin__form').waitFor({ timeout: Math.min(8000, left()) });
+      const login = await cli(['hub', 'login', '--hub-dir', stack.hubDir]);
+      const code = /app: (\S+) \(/.exec(login)?.[1];
+      if (!code) throw new Error('cold fixture did not issue a sign-in code');
+      const codeField = page.locator('.signin__form input');
+      let held = false;
+      for (let attempt = 0; attempt < 4 && !held; attempt++) {
+        left();
+        await codeField.fill(code);
+        await page.waitForTimeout(100);
+        held = await codeField.inputValue() === code;
+      }
+      if (!held) throw new Error('cold sign-in field did not retain its fixture code');
+      await page.locator('.signin__form button[type=submit]').click();
+      await page.locator('.signin__form').waitFor({ state: 'hidden', timeout: Math.min(8000, left()) });
+      await page.waitForFunction(language => document.documentElement.lang === language, variant.language, { timeout: Math.min(8000, left()) });
+      if (variant.file === 'flow-setup') {
+        // The flow's existing owner gate needs a trusted signing device. Trust only
+        // this disposable fixture browser; its flow words have not been opened yet.
+        const codebox = page.locator('.codebox');
+        await codebox.waitFor({ timeout: Math.min(8000, left()) });
+        const trust = (await codebox.innerText()).trim().split(/\s+/);
+        if (!trust[3] || !trust[4]) throw new Error('cold fixture trust code missing');
+        await cli(['node', 'trust', trust[3], trust[4]]);
+      }
+      // A canonical route redirect is fine; change only the hash, never reload away
+      // the observer's first-DOM history or warm this owner in a prior document.
+      if (new URL(page.url()).hash !== hash) await page.evaluate(value => { location.hash = value; }, hash);
+      if (variant.file === 'card-design') {
+        if (variant.width === 390) {
+          await page.locator('[data-list-view-menu] button').first().click();
+          await page.locator(`[role=menuitem][data-label=${JSON.stringify(label(variant.language, 'list-view-designs'))}]`).click();
+        } else await page.locator('[data-settings-cards]').click();
+      }
+      if (variant.file === 'agent-choice') {
+        await page.locator('[data-list-view-menu] button').first().click();
+        await page.locator(`[role=menuitemradio][data-label=${JSON.stringify(label(variant.language, 'list-view-table'))}]`).click();
+        await page.locator('[data-agent-row][data-view=table]').first().click({ button: 'right' });
+        await page.locator(`[role=menuitem][data-label=${JSON.stringify(label(variant.language, 'agent-look-choose'))}]`).click();
+      }
+      if (variant.file === 'flow-setup') await page.locator('main [data-flow-setup-open]').click();
+      await page.locator(COLD_WORD_ROUTES[variant.file].selector).first().waitFor({ timeout: Math.min(8000, left()) });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const rawKeys = await page.evaluate(() => window.__finishColdWords());
+      if (rawKeys.length || pageErrors.length) throw new Error(`cold ${variant.file}/${variant.language}: ${JSON.stringify({ rawKeys, pageErrors })}`);
+      if (!assets.size) throw new Error('cold context fetched no compiled JavaScript');
+      if (variant.shot) {
+        mkdirSync(process.env.AGORA_SCREENSHOTS, { recursive: true });
+        await page.screenshot({ path: join(process.env.AGORA_SCREENSHOTS, `cold-${variant.file}-${variant.language}-${variant.theme}-${variant.width}.png`), fullPage: true });
+      }
+      observations.push({ ...variant, milliseconds: Math.round(performance.now() - started), rawKeys, pageErrors, assets: [...assets] });
+      check(true, `cold ${variant.file} ${variant.language} ${variant.width} ${variant.theme}: first DOM through two frames, no raw keys`);
+    } finally { await context.close(); }
+  }
+  const milliseconds = Math.round(performance.now() - began);
+  if (milliseconds > 180_000) throw new Error(`cold-own-words took ${milliseconds} ms, hang limit 180000`);
+  console.log(JSON.stringify({ kind: 'T19292-COLD-V2', artifactHtmlSha256, sourceHashes, unionAndReferencedKeys: keys.size, cases: observations, blockMilliseconds: milliseconds, hangLimitMilliseconds: 180_000 }));
+}
+
 let stack;
 try {
   // A terminal agent whose kind takes images (ADR-0199): the phone's Send an image is reached on its screen. And a chat agent whose kind
@@ -60,7 +240,7 @@ try {
   const idle = [process.execPath, '-e', 'setTimeout(() => {}, 600000)'];
   // ADR-0197 (t-12005): the owner turned jobs on (uncapped: the rows are about the window, not this machine's memory caps), so a
   // machine's Jobs, a job's Output and an agent's jobs line can be reached.
-  stack = await startStack({ groupBy: 'project', meshRelay: true, nodePolicy: 'jobs = on\njobs.uncapped = on\n', manifests: {
+  stack = await startStack({ ...(coldWordsMode ? { web: process.env.AGORA_TEST_WEB } : {}), groupBy: 'project', meshRelay: true, nodePolicy: 'jobs = on\njobs.uncapped = on\n', manifests: {
     // A scratch terminal kind that accepts a private system prompt. The draft check never starts it.
     'prompt.toml': `kind = "prompt-agent"\ndisplay_name = "Prompt agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ${JSON.stringify(idle)}\n[resume]\nargv = ${JSON.stringify([...idle, '{session_id}'])}\n[sessions]\nglob = "{home}/scratch/*.jsonl"\nid = "sessionId"\ncwd = "cwd"\nlaunch_args = true\nappend_system_prompt = true\n`,
     'pasting.toml': `kind = "pasting-agent"\ndisplay_name = "Pasting agent"\nversion = "1"\nmin_engine = 47\n[process]\nlaunch = ${JSON.stringify(idle)}\n[paste]\nimage = "path"\n`,
@@ -68,6 +248,9 @@ try {
     'session.toml': `kind = "session-agent"\ndisplay_name = "Session agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp', '--start-bypass'])} }\n`,
     'imaging.toml': `kind = "imaging-agent"\ndisplay_name = "Imaging agent"\nversion = "1"\nmin_engine = 47\n[structured]\nacp = { argv = ${JSON.stringify([fake, '--acp'])} }\n[paste]\nimage = "acp"\n[[launch.setting]]\nid = "effort"\nlabel = "setting-effort"\nargs = ["--effort", "{value}"]\nvalues = ["low", "high"]\n`,
   } });
+  if (coldWordsMode) {
+    await coldOwnWords(stack);
+  } else {
   const { origin, errors, proj, run } = stack;
   let { page } = stack;
   const desktop = page.context();
@@ -861,6 +1044,7 @@ try {
     page.setDefaultTimeout(8000);
     await walk(list.untrusted, 'untrusted', stack.errors);
   }
+  } // unchanged normal reachable walk
 } catch (err) {
   console.log(`FAIL the run stopped: ${err?.stack ?? err}`);
   failed++;
