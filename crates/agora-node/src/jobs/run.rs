@@ -1357,22 +1357,32 @@ mod tests {
             &AtomicBool::new(false),
         );
         assert_eq!(out.ended, Ended::MemoryCap);
-        let mut p = place(&root, "plain");
-        p.memory_cap = Some(64 << 20);
-        let (_l, file) = log_n(&root, 0xaf);
-        let out = run(
-            &job("sleep 0.3; exit 1"),
-            &p,
-            file,
-            &no_secrets,
-            &AtomicBool::new(false),
-        );
-        assert_eq!(out.ended, Ended::Exit(1));
-        // No wait for the system's record, and none for a scope left empty: its own 0.3 s and the start's moment only.
-        assert!(
-            out.duration < Duration::from_millis(900),
-            "{:?}",
+        // No wait for the system's record, and none for a scope left empty. Compared on this machine, in this run, with the same job
+        // without a cap, and that one with the bare script: a wait put in is there in every turn, a busy machine's is not.
+        const SCRIPT: &str = "sleep 0.3; exit 1";
+        let fail = |cap: Option<u64>, turn: u8| {
+            let mut p = place(&root, &format!("plain-{}-{turn}", cap.is_some()));
+            p.memory_cap = cap;
+            let (_l, file) = log_n(&root, 0xb0 + 2 * turn + u8::from(cap.is_some()));
+            let out = run(&job(SCRIPT), &p, file, &no_secrets, &AtomicBool::new(false));
+            assert_eq!(out.ended, Ended::Exit(1));
             out.duration
+        };
+        let (mut bare, mut plain, mut capped) = (Duration::MAX, Duration::MAX, Duration::MAX);
+        let no_wait = (0..16).any(|turn| {
+            let at = Instant::now();
+            let ended = std::process::Command::new("/bin/sh")
+                .args(["-c", SCRIPT])
+                .status();
+            assert_eq!(ended.unwrap().code(), Some(1));
+            bare = bare.min(at.elapsed());
+            plain = plain.min(fail(None, turn));
+            capped = capped.min(fail(Some(64 << 20), turn));
+            plain < bare + LEFT_GRACE && capped < plain + LEFT_GRACE
+        });
+        assert!(
+            no_wait,
+            "fastest: bare {bare:?}, without a cap {plain:?}, with one {capped:?}"
         );
     }
 
