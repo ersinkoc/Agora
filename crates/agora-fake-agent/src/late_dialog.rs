@@ -65,6 +65,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mut dialog = false;
     let mut worked = false;
     let mut first_done = false;
+    let mut delayed_once = false;
     let mut rest = !held.is_empty();
     loop {
         // `cut`: what came with the mark is here already.
@@ -130,19 +131,34 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
             for c in piece.chars() {
                 if c == '\u{7f}' {
                     text.pop();
-                } else if c == '\r' && mode == "turn-end" {
-                    if piece.len() > 1 {
+                } else if c == '\r'
+                    && matches!(mode.as_str(), "turn-end" | "turn-end-late" | "stays-busy")
+                {
+                    if piece.chars().any(|ch| ch != '\r') {
                         text.push('\n');
+                        if mode == "turn-end-late" && !delayed_once {
+                            delayed_once = true;
+                            draw(&mut out, &mode, &text, false)?;
+                            std::thread::sleep(std::time::Duration::from_millis(2000));
+                        } else if mode == "stays-busy" && first_done {
+                            let shown = text.replace('\n', "\r\n  ");
+                            write!(out, "\x1b[2J\x1b[HWORKING:\r\nBOOT-FOOTER\r\n> {shown}")?;
+                            out.flush()?;
+                        }
+                        continue;
+                    }
+                    if mode == "turn-end-late" && text.is_empty() {
                         continue;
                     }
                     writeln!(record, "submitted {}", text.replace('\n', "|"))?;
                     text.clear();
-                    let pause = || std::thread::sleep(std::time::Duration::from_secs(1));
+                    first_done = true;
                     write!(out, "\x1b[2J\x1b[HWORKING:\r\nBOOT-FOOTER\r\n> ")?;
                     out.flush()?;
-                    pause();
+                    std::thread::sleep(std::time::Duration::from_secs(1));
                     draw(&mut out, &mode, &text, false)?;
-                    pause();
+                    let idle_read_wait = if mode == "turn-end-late" { 1800 } else { 1000 };
+                    std::thread::sleep(std::time::Duration::from_millis(idle_read_wait));
                 } else if c == '\r' && mode == "work-empty" {
                     writeln!(record, "submitted {}", text.replace('\n', "|"))?;
                     text.clear();
@@ -184,7 +200,9 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
             }
             if !text.is_empty() || piece.contains('\u{7f}') {
                 dialog = mode.starts_with("after-first");
-                if mode == "work-empty" && first_done {
+                if mode == "stays-busy" && first_done && text.contains('\n') {
+                    // Keep WORKING: with the pasted text standing in the box.
+                } else if mode == "work-empty" && first_done {
                     let shown = if text.is_empty() {
                         "Ask Codex to do anything"
                     } else {

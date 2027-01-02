@@ -78,6 +78,8 @@ impl Env {
             "box-bare",
             "box-one",
             "turn-end",
+            "turn-end-late",
+            "stays-busy",
             "half-draw-200",
             "work-empty",
             "no-box",
@@ -90,7 +92,10 @@ impl Env {
             ])
             .unwrap();
             let mut rules = rules("BOOT-FOOTER");
-            if matches!(mode, "turn-end" | "half-draw-200") {
+            if matches!(
+                mode,
+                "turn-end" | "turn-end-late" | "stays-busy" | "half-draw-200"
+            ) {
                 // Its box has more than one line.
                 let lines = "([^\\n]*(?:\\n  \\S[^\\n]*)*)[^\\S\\n]*$";
                 rules = rules.replacen("([^\\n]*?)[^\\S\\n]*$", lines, 1);
@@ -1425,5 +1430,53 @@ fn r2c_working_empty_box_after_arrow_key_lets_b_through() {
         rb,
         Ok(()),
         "R2c: B must go through when box is readable with placeholder while working: {rb:?}"
+    );
+}
+
+/// t-19359: a retry Enter that the program takes only at about 4 s returns Ok and submits once.
+#[test]
+fn a_prompt_whose_retry_enter_lands_at_four_seconds_succeeds() {
+    let env = Env::new("turn-end-late");
+    let id = env.launch("turn-end-late");
+    env.wait_screen(&id, "the box", ready_box);
+    assert_eq!(env.prompt(&id, "first"), Ok(()), "{:?}", env.screen(&id));
+    env.wait_screen(&id, "the turn", |s| s.contains("WORKING:"));
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let began = Instant::now();
+    let r = env.prompt(&id, "second");
+    let elapsed = began.elapsed();
+    assert_eq!(
+        r,
+        Ok(()),
+        "expected Ok after late retry Enter, got {r:?} in {elapsed:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_secs(3),
+        "expected wait past 3 s ANSWER_WITHIN, got {elapsed:?}"
+    );
+    let mut keys = env.keys("turn-end-late");
+    keys.retain(|k| k.starts_with("submitted"));
+    assert_eq!(keys, vec!["submitted first", "submitted second|"]);
+}
+
+/// t-19359: a program that stays busy with the text standing returns "typed" near 3 s, not 6 s.
+#[test]
+fn a_prompt_that_stays_busy_returns_typed_near_answer_within() {
+    let env = Env::new("stays-busy");
+    let id = env.launch("stays-busy");
+    env.wait_screen(&id, "the box", ready_box);
+    assert_eq!(env.prompt(&id, "first"), Ok(()), "{:?}", env.screen(&id));
+    env.wait_screen(&id, "the turn", |s| s.contains("WORKING:"));
+    env.wait_screen(&id, "the end of the turn", ready_box);
+    let began = Instant::now();
+    let r = env.prompt(&id, "second");
+    let elapsed = began.elapsed();
+    assert!(
+        typed_only(&r),
+        "expected typed while busy with text standing, got {r:?} in {elapsed:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(2900) && elapsed < Duration::from_millis(4500),
+        "expected return near 3 s ANSWER_WITHIN (not 6 s), got {elapsed:?}"
     );
 }

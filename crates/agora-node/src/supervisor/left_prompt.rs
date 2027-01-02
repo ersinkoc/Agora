@@ -29,6 +29,9 @@ const MAX_TEXTS: usize = 8;
 /// How long the prompt's sender waits for the box to let its text go. A program that reads nothing yet shows the text late, so one that
 /// was not seen at all is waited for as long.
 const ANSWER_WITHIN: Duration = Duration::from_secs(3);
+/// Stop when the node is still acting on this text or waiting for its last Enter to land
+/// (the watch itself normally ends about 2.5 s after the text was first seen).
+const ANSWER_WITHIN_RETRY: Duration = Duration::from_secs(6);
 /// How often, and how far apart, the last look before an Enter is tried while someone else has the supervisor.
 const LAST_LOOKS: u8 = 40;
 const LAST_LOOK_EVERY: Duration = Duration::from_millis(5);
@@ -78,6 +81,18 @@ enum Next {
 }
 
 impl LeftPrompt {
+    /// Whether the node is still about to press Enter for `text` on `launch`, or waiting for what its last Enter did.
+    /// Depends on `now` and `self.held`, so callers must read it outside any screen-keyed cache.
+    fn is_acting(&self, launch: u64, text: &str, wrote_else: bool, now: Instant) -> bool {
+        self.launch == launch
+            && !self.foreign
+            && !wrote_else
+            && self.texts.iter().any(|t| t == text)
+            && (self.entering
+                || self.held.is_some()
+                || now.saturating_duration_since(self.entered) < AGAIN_AFTER + HELD_APART)
+    }
+
     /// What to do on a look at `now`. Pure, so the rule is tested without a terminal.
     fn next(&mut self, look: Look, now: Instant) -> Next {
         if self.entering {
@@ -520,6 +535,15 @@ pub(crate) enum BoxAnswer {
     Draft,
 }
 
+/// How long `ask_the_box` waits: longer only when the prompt is already typed, still stands, and this watch is still acting on it.
+fn answer_deadline(done: bool, stands: bool, acting: bool) -> Duration {
+    if done && stands && acting {
+        ANSWER_WITHIN_RETRY
+    } else {
+        ANSWER_WITHIN
+    }
+}
+
 /// Waits for what the sender of the prompt `text`, queued on the input line of `id`, has to be told. `entered` is set once its typing
 /// ended. With no Enter pressed the node did not send it, whatever the box shows by then: what the person who typed behind it did with it
 /// (sent, changed, cleared) cannot be told from the box. The supervisor's lock is held for each look only.
@@ -552,7 +576,7 @@ pub(crate) fn ask_the_box(
             Some(TypedIn::Entered) => true,
             None => false,
         };
-        let (stands, box_read, foreign) = {
+        let (stands, box_read, foreign, acting) = {
             let sup = supervisor.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(e) = sup.agents.get(id) else {
                 return ended();
@@ -571,11 +595,16 @@ pub(crate) fn ask_the_box(
             if !ruled && began.elapsed() >= ANSWER_WITHIN {
                 return BoxAnswer::Untyped;
             }
+            // Read outside `last`: depends on time (`entered`) and `held`, not only on screen/write counters.
+            let acting = e.left.as_ref().is_some_and(|w| {
+                let else_wrote = wrote_else(e, w);
+                w.is_acting(term.launch(), text, else_wrote, Instant::now())
+            });
             let at = (
                 (term.seq(), term.inputs(), e.prompts_typing),
                 e.left.as_ref().map(|w| (w.generation, w.foreign)),
             );
-            match last {
+            let (stands, box_read, foreign) = match last {
                 Some((same, look)) if same == at => look,
                 _ => {
                     let stands = sup.stands(id, text);
@@ -592,7 +621,8 @@ pub(crate) fn ask_the_box(
                     last = Some((at, look));
                     look
                 }
-            }
+            };
+            (stands, box_read, foreign, acting)
         };
         if done && seen {
             if box_read && !stands {
@@ -625,7 +655,7 @@ pub(crate) fn ask_the_box(
             return BoxAnswer::Went;
         }
         seen |= stands;
-        if began.elapsed() >= ANSWER_WITHIN {
+        if began.elapsed() >= answer_deadline(done, stands, acting && !foreign) {
             return match (done, stands) {
                 (false, _) => BoxAnswer::Untyped,
                 (true, true) => BoxAnswer::Stands,
@@ -711,5 +741,47 @@ mod tests {
         let mut long = watch(start);
         assert_eq!(long.next(covered, start + WATCH_FOR), Next::Over);
         assert_eq!(long.next(IN_BOX, start + WATCH_FOR), Next::Left);
+    }
+
+    #[test]
+    fn ask_the_box_waits_past_answer_within_only_while_watch_is_acting() {
+        let start = Instant::now();
+        let after = |ms| start + Duration::from_millis(ms);
+
+        assert_eq!(answer_deadline(true, true, true), ANSWER_WITHIN_RETRY);
+        assert_eq!(answer_deadline(true, true, false), ANSWER_WITHIN);
+        assert_eq!(answer_deadline(false, true, true), ANSWER_WITHIN);
+        assert_eq!(answer_deadline(true, false, true), ANSWER_WITHIN);
+
+        // Idle and held (even after the grace window): still acting.
+        let mut held = watch(start);
+        held.again = MAX_AGAIN;
+        held.held = Some(after(1_600));
+        assert!(held.is_acting(1, "hello", false, after(2_000)));
+
+        // Busy (not held) past the grace window: not acting, returns Stands at 3 s.
+        let busy = watch(start);
+        assert!(!busy.is_acting(1, "hello", false, after(2_000)));
+
+        // Last Enter written 200 ms ago: still acting (grace window).
+        let mut last = watch(start);
+        last.again = MAX_AGAIN;
+        assert!(last.is_acting(1, "hello", false, after(200)));
+
+        // Last Enter written 2 s ago with no held box: no longer acting.
+        assert!(!last.is_acting(1, "hello", false, after(2_000)));
+
+        // In-flight Enter keeps acting past the grace window.
+        last.entering = true;
+        assert!(last.is_acting(1, "hello", false, after(2_000)));
+        last.entering = false;
+
+        // Foreign key, other write, wrong launch, or different prompt text: never acting.
+        assert!(!watch(start).is_acting(1, "hello", true, after(200)));
+        assert!(!watch(start).is_acting(2, "hello", false, after(200)));
+        assert!(!watch(start).is_acting(1, "other", false, after(200)));
+        let mut foreign = watch(start);
+        foreign.foreign = true;
+        assert!(!foreign.is_acting(1, "hello", false, after(200)));
     }
 }
