@@ -925,9 +925,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A phone's window that did not come within 60 s** (t-15604, gmktec, 2026-12-26). Once, in Chromium at 390 px with 500 ms added to each
   request, at a load of about 20; which build and which request were not recorded. Not seen again in 240 loads under a load of 21 to 41.
   If it recurs, record the page's open requests and its text.
-- **An ended terminal's emulator after a failed copy** (ADR-0100 Amendment C, 2026-12-26, read, never seen). Were the copy of its last
-  screen (`terminal/ended.rs`, `EndedOutput::keep`) to panic, its entry would keep the emulator, not a copy, until the agent runs again
-  or 24 hours pass, for at most 16 agents.
 - **`hub_dial`'s `a_message_between_agents_on_one_machine_reaches_the_hub_and_a_window_on_its_own`** (Windows, AERO, 2026-12-25). Red once
   beside the file's other tests on all 16 cores ("did not reach the hub within 2 s"); green 19/19 alone and 5/5 whole runs. Now reports
   line, elapsed, the 2 s limit (against the 1 s window slack) and load on timeout.

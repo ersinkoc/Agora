@@ -101,10 +101,28 @@ pub struct EndedOutput {
     inner: Arc<Inner>,
 }
 
+impl Drop for EndedOutput {
+    fn drop(&mut self) {
+        // If copying unwinds, no one will replace this emulator with the smaller snapshot.
+        // Leave the panic to the caller, and leave a newer run or an already saved copy alone.
+        if std::thread::panicking() {
+            self.list.ended.lock().retain(|e| {
+                e.agent != self.agent
+                    || e.launch != self.launch
+                    || !matches!(&e.what, What::Live(inner) if Arc::ptr_eq(inner, &self.inner))
+            });
+        }
+    }
+}
+
 impl EndedOutput {
     /// Copies the screen and history and lets the emulator go. Nothing is kept when the agent runs again or was removed meanwhile.
     pub fn keep(self) {
-        let kept = Arc::new(Kept::of(&self.inner));
+        self.keep_with(Kept::of);
+    }
+
+    fn keep_with(self, copy: impl FnOnce(&Inner) -> Kept) {
+        let kept = Arc::new(copy(&self.inner));
         let mut entries = self.list.ended.lock();
         if let Some(e) = entries
             .iter_mut()
@@ -352,6 +370,28 @@ mod tests {
         assert!(list.subscribe_ended("a", 0).is_none());
         list.settle_ended(|_| false);
         assert!(list.subscribe_ended("a", 0).is_some());
+    }
+
+    #[test]
+    fn a_panicking_copy_releases_only_its_own_emulator() {
+        let list = Arc::new(Terminals::default());
+        let fail = |out: EndedOutput| {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                out.keep_with(|_| panic!("copy failed"));
+            }));
+            assert!(result.is_err());
+        };
+        let live = inner(SIZE, 3, ended(0));
+        fail(hold(&list, "a", 1, true, &live));
+        assert_eq!(Arc::strong_count(&live), 1);
+        assert!(agents(&list).is_empty());
+
+        let late = hold(&list, "a", 2, true, &live);
+        let next = hold(&list, "a", 3, true, &inner(SIZE, 0, ended(7)));
+        fail(late);
+        next.keep();
+        let (_, screen, _) = list.subscribe_ended("a", 0).unwrap();
+        assert_eq!(screen.exit, ended(7));
     }
 
     /// A copy that is ready only after the agent ran again or was removed is not put back.
