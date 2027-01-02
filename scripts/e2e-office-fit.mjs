@@ -198,6 +198,38 @@ try {
       for (const issue of issues) fail('Office phone: ' + issue);
     } finally { await ctx.close(); }
   }, tally);
+  // A short stage needs the same space for its tags as a narrow one.
+  await net.part('Short Office stage with large text', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 960, height: 800 }, locale: 'tr', reducedMotion: 'reduce' });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${port}/?office-fleet=m5#/office`);
+      await page.locator('.office-building-tag:visible').first().waitFor();
+      await page.evaluate(() => document.documentElement.style.setProperty('--text-scale', '1.5', 'important'));
+      const actions = page.locator('.office-actions');
+      const toggle = actions.getByRole('button', { name: 'Saat ve etiketler' });
+      await toggle.waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(1000);
+      const covered = await page.locator('.office-building-tag:visible').evaluateAll(tags => {
+        const top = document.querySelector('.office-hud').getBoundingClientRect().top;
+        return !tags.length || tags.some(tag => tag.getBoundingClientRect().bottom > top + 1);
+      });
+      if (covered) fail('Short Office stage: controls cover a building');
+      await toggle.click();
+      if (await actions.locator('select:visible').count() !== 2) fail('Office time or labels unavailable');
+      await toggle.click();
+      const labels = await actions.locator('.office-camera-buttons button').allTextContents();
+      await actions.getByRole('button', { name: 'Kamera', exact: true }).click();
+      for (const label of labels) await page.getByText(label, { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 3000 });
+      await page.getByText('Görünümü sıfırla', { exact: true }).filter({ visible: true }).first().click();
+      await page.locator('.office-more button').click();
+      const machines = page.locator('.office-nav select').first();
+      await machines.waitFor();
+      if (await machines.locator('option').count() !== 6) fail('Office list must include campus and all five machines');
+    } finally { await ctx.close(); }
+  }, tally);
+
   // t-15922: at 1440 px the two panels leave about 700 px for the scene. In Turkish, with
   // motion reduced, Full screen used to be the only control left on a second row.
   await net.part('Turkish Office controls', async () => {

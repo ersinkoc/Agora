@@ -604,7 +604,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
     };
   }, [Scene, hasBuildings, directoryOnly, visit, leaveWalk, openSceneBoard, showRepository, openSceneAgentMenu]);
 
-  // t-3145: on a narrow stage (the compact one of office.css, 28rem) the title card and the controls cover much of the canvas; the
+  // t-3145: on a narrow or short stage (see office.css, 28rem wide or 22rem high) the title card and the controls cover much of the canvas; the
   // scene frames the campus between them. Measured when any of the three changes size, never per frame.
   useEffect(() => {
     const stage = host.current;
@@ -612,7 +612,7 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
     const measure = () => {
       const box = stage.getBoundingClientRect();
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-      const narrow = box.width <= 28 * rem;
+      const narrow = box.width <= 28 * rem || box.height <= 22 * rem;
       const top = topBar.current ? Math.max(0, topBar.current.getBoundingClientRect().bottom - box.top) : 0;
       const bottom = narrow && hud.current ? Math.max(0, box.bottom - hud.current.getBoundingClientRect().top) : 0;
       engine.current?.setInsets(narrow ? top : 0, bottom, top);

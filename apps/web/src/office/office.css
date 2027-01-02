@@ -11,7 +11,7 @@
 
 .office-stage {
   position: relative;
-  container: office-stage / inline-size;
+  container: office-stage / size;
   /* Controls float over the scene, whose light changes independently of the theme. */
   --fill: var(--surface-1);
   --field: var(--surface-1);
@@ -558,7 +558,7 @@
 /* t-3145: a narrow stage (a pane or a window of about a phone's width) draws campus tags compact, so four buildings' tags fit over
    the campus: a building's name and its counts, without its project chips or its last-change note; "N need you" as its mark and N. */
 .office-narrow-only { display: none; }
-@container office-stage (max-width: 28rem) {
+@container office-stage (max-width: 28rem) or (max-height: 22rem) {
   .office-narrow-only { display: inline; }
   button.office-narrow-only { display: inline-flex; }
   /* The title card on one line, its legend a "?" until opened (its words stay for a screen reader); the scene keeps the card's height
@@ -722,7 +722,7 @@
 /* t-3326 (gap 20): the board tag's columns in words on a wide stage, its marks on a narrow one (the 28rem rule below). */
 .office-board-words { color: var(--text-muted); font-size: var(--text-12); font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .office-board-counts.office-narrow-only { display: none; }
-@container office-stage (max-width: 28rem) { .office-board-counts.office-narrow-only { display: inline-flex; } }
+@container office-stage (max-width: 28rem) or (max-height: 22rem) { .office-board-counts.office-narrow-only { display: inline-flex; } }
 .office-board-counts > span { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); }
 .office-board-counts > span::before { content: ''; width: 0.45rem; height: 0.45rem; border-radius: min(22%, var(--radius-xs)); background: var(--office-column, var(--text-muted)); }
 .office-board-counts > [data-status='claimed'] { --office-column: var(--state-working); }
