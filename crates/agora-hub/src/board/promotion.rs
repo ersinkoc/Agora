@@ -293,7 +293,7 @@ impl Boards {
             return None;
         }
         // Future shared grants must not reuse a source alias that agents still hold.
-        let mut first = before;
+        let mut first = before.max(self.number_floor);
         for batch in &snapshot.leases {
             if let Some(raw) = batch.lease_id.strip_prefix("l-") {
                 let number: u64 = raw.parse().ok()?;
@@ -749,6 +749,14 @@ mod tests {
         alone.team.as_mut().unwrap().local_board_node_id = "one".into();
         let fresh = Boards::new();
         fresh.stage_promotion(&view, "one", "p", &alone, 1).unwrap();
+        // t-19147: on a hub whose numbers jumped ahead, a machine's own cards come in beyond the floor too.
+        let ahead = Boards::numbered_from(2000)
+            .stage_promotion(&view, "one", "p", &alone, 1)
+            .unwrap();
+        assert!(ahead
+            .task_ids
+            .iter()
+            .all(|m| m.shared_task_id.as_str() >= "t-2000" && m.shared_task_id.len() == 6));
         assert_eq!(
             (fresh.team("p").version(), fresh.team("p").members().count()),
             (1, 0)

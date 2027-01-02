@@ -765,6 +765,7 @@ cli-hub-restored = Database restored from the backup into { $path }.
 cli-hub-restored-until = The last thing recorded in this backup is from { $when }.
 cli-hub-restored-file = Nothing is recorded in this backup; the file itself is from { $when }.
 cli-hub-restored-lost = Tasks that were made, taken or reported after the backup are gone, and your machines cannot bring them back. A machine that joined after it has to join again.
+cli-hub-restored-numbers = New tasks jump ahead in number, so that they do not take the numbers of lost ones.
 cli-hub-exported = Export written to { $path }. It holds this Agora's history, its people's sign-ins and the screen password (as hashes), and no key: keep it like a backup, readable by you only. `agora hub import` takes it on the new machine.
 cli-hub-export-exists = { $path } already exists; an export never writes over a file. Give another name.
 cli-hub-imported = Imported into { $path }. When your machines reconnect, they send what they kept: their agents, terminals and history. Shared tasks that were made, taken or reported after this file was written do not come back.

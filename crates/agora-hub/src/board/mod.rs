@@ -345,6 +345,8 @@ pub(crate) type StoppedCardEpochs = std::sync::Arc<Mutex<(u64, BTreeMap<(String,
 
 #[derive(Default)]
 pub struct Boards {
+    /// Below it no new card is numbered, on any board ([`crate::store::number_floor`]).
+    number_floor: u64,
     by_project: Mutex<BTreeMap<String, Mesh>>,
     joins: Mutex<Joins>,
     /// Per-card `(project, task_id)` generation bumped when `take_again` clears that card
@@ -415,6 +417,14 @@ pub(crate) fn subtasks_unavailable(project: &str) -> Answer {
 impl Boards {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Boards whose new cards are numbered from `number_floor` on.
+    pub(crate) fn numbered_from(number_floor: u64) -> Self {
+        Self {
+            number_floor,
+            ..Self::default()
+        }
     }
 
     /// Per-card counter map bumped whenever a person moves that card back to To do (`take_again`).
@@ -2238,7 +2248,7 @@ impl Boards {
         } else if let Some(error) = matches!(tool, "task_create" | SUBTASK_TOOL)
             .then(|| {
                 self.make_room_and_check_growth(mesh, project, 1, &named_tasks(&args))
-                    .and_then(|()| Self::skip_logged_numbers(mesh, view, project))
+                    .and_then(|()| self.skip_logged_numbers(mesh, view, project))
                     .err()
             })
             .flatten()
@@ -2711,7 +2721,7 @@ impl Boards {
             return Err(self.legacy_join_full(mesh, project));
         }
         if matches!(edit, Edit::Create(_)) {
-            Self::skip_logged_numbers(mesh, view, project)?;
+            self.skip_logged_numbers(mesh, view, project)?;
         }
         // t-15828: a flow's own move of a card (it reopens work it sends back) is no word of the person's.
         let to_do = agora_mesh::flow_drive::put_in_to_do(&edit)
@@ -2748,12 +2758,14 @@ impl Boards {
     /// Moves the board's counter past every number the hub's log already gave a card of `project`, before a card is made: a shared
     /// number must not take the projection key of another card, be it a machine's own, a Done one, or (t-15811) one made just before a
     /// takeover, which the log knows and the copied board does not. Every way to make a card on a shared board calls it.
+    /// Nor does it take a number below the hub's floor ([`crate::store::number_floor`]), which a restored backup may not know as given.
     pub(super) fn skip_logged_numbers(
+        &self,
         mesh: &mut Mesh,
         view: &View,
         project: &str,
     ) -> Result<(), Error> {
-        let next = (mesh.next_id()..u64::MAX)
+        let next = (mesh.next_id().max(self.number_floor)..u64::MAX)
             .find(|id| {
                 let key = format!("{project}/t-{id}");
                 !view.tasks.contains_key(&key) && !view.archived_tasks.contains_key(&key)
@@ -2775,7 +2787,7 @@ impl Boards {
             .entry(project.to_string())
             .or_insert_with(|| Mesh::new(Limits::default()));
         self.make_room_and_check_growth(mesh, project, 1, &[])?;
-        Self::skip_logged_numbers(mesh, view, project)?;
+        self.skip_logged_numbers(mesh, view, project)?;
         Self::board_agent(mesh, project);
         let task = mesh
             .task_create(&AgentId::new(BOARD_AGENT), reference, url, &[])
@@ -2941,7 +2953,7 @@ impl Boards {
                 Self::board_agent(mesh, project);
                 AgentId::new(BOARD_AGENT)
             };
-            if Self::skip_logged_numbers(mesh, view, project).is_err() {
+            if self.skip_logged_numbers(mesh, view, project).is_err() {
                 continue;
             }
             let Ok(id) = mesh.task_create(&creator, title, detail, &[]) else {

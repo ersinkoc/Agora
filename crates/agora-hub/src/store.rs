@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
+pub mod number_floor;
 pub mod raise;
 
 /// Outcome of [`EventStore::append`].
@@ -2038,7 +2039,7 @@ pub fn verify(path: &Path) -> Result<(), StoreError> {
 /// Replaces the database at `dest` with the verified backup `from`; refused while a hub or a command has `dest` open. The old file is
 /// kept next to it as `<dest>.before-restore` (`-2`, `-3`, ... when an earlier restore's is there), so a wrong restore can be undone,
 /// with its write-ahead log as the same name and `-wal` when it has one (after a crash it holds the file's last commits). Returns that
-/// name.
+/// name. New cards on the shared boards start beyond every number either database knows ([`number_floor`]).
 pub fn restore(from: &Path, dest: &Path) -> Result<Option<String>, StoreError> {
     restore_with_authority(from, dest, None).map(|(kept, _)| kept)
 }
@@ -2061,7 +2062,8 @@ pub fn restore_with_authority(
     let materialized =
         Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(StoreError::from)
-            .and_then(|conn| vacuum_into(&conn, &tmp));
+            .and_then(|conn| vacuum_into(&conn, &tmp))
+            .and_then(|()| number_floor::raise(&tmp, dest));
     if let Err(e) = materialized {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);

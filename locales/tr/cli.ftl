@@ -697,6 +697,7 @@ cli-hub-restored = Veritabanı yedekten { $path } konumuna geri yüklendi.
 cli-hub-restored-until = Bu yedekteki son kayıt { $when } tarihli.
 cli-hub-restored-file = Bu yedekte hiç kayıt yok; dosyanın kendisi { $when } tarihli.
 cli-hub-restored-lost = Yedekten sonra açılan, üstlenilen veya raporlanan görevler kayboldu; makineleriniz bunları geri getiremez. Yedekten sonra katılan makinelerin yeniden katılması gerekir.
+cli-hub-restored-numbers = Yeni görevlerin numaraları ileri atlar; böylece kaybolan görevlerin numaralarını almazlar.
 cli-hub-exported = Dışa aktarma { $path } dosyasına yazıldı. Bu Agora'nın geçmişini, kişilerinin oturumlarını ve ekran parolasını (özet olarak) içerir, hiçbir anahtar içermez: bir yedek gibi, yalnızca sizin okuyabileceğiniz bir yerde saklayın. Yeni makinede `agora hub import` ile alınır.
 cli-hub-export-exists = { $path } zaten var; dışa aktarma hiçbir dosyanın üzerine yazmaz. Başka bir ad verin.
 cli-hub-imported = { $path } içine aktarıldı. Makineler yeniden bağlandığında sakladıklarını gönderir: ajanlarını, terminallerini ve geçmişlerini. Bu dosya yazıldıktan sonra açılan, üstlenilen veya raporlanan ortak görevler geri gelmez.

@@ -1309,7 +1309,8 @@ impl super::Boards {
                 mut made,
                 task,
                 step_id,
-            } => match Self::skip_logged_numbers(mesh, view, project)
+            } => match self
+                .skip_logged_numbers(mesh, view, project)
                 .and_then(|()| mesh.flow_create_review(project, &task, step.now_ms))
             {
                 Ok(review) => {

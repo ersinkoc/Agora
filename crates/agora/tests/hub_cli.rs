@@ -502,6 +502,7 @@ fn backup_and_restore_say_what_a_backup_does_not_hold() {
         "{text}"
     );
     assert!(text.contains("joined after it has to join again"), "{text}");
+    assert!(text.contains("New tasks jump ahead in number"), "{text}");
 
     // With events: the last one's time, whatever the file's is.
     let store = SqliteStore::open(&elsewhere).unwrap();
@@ -514,10 +515,12 @@ fn backup_and_restore_say_what_a_backup_does_not_hold() {
     let text = run("tr", &["hub", "restore", file]);
     assert!(text.contains("2026-11-13 14:02 UTC tarihli"), "{text}");
     assert!(text.contains("görevler kayboldu"), "{text}");
+    assert!(text.contains("numaraları ileri atlar"), "{text}");
 
     // An import promises the machines' own things only.
     let fresh = home.join("fresh").display().to_string();
     let text = run("en", &["hub", "import", file, "--hub-dir", &fresh]);
+    assert!(text.contains("New tasks jump ahead in number"), "{text}");
     assert!(text.contains("do not come back"), "{text}");
     let _ = std::fs::remove_dir_all(home);
 }

@@ -3937,6 +3937,7 @@ pub fn hub_restore(say: &Say, o: &Opts) -> ExitCode {
             );
             say_backup_reach(say, Path::new(file));
             say.out(key!("cli-hub-restored-lost"), &[]);
+            say.out(key!("cli-hub-restored-numbers"), &[]);
             if let Some(name) = kept {
                 say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
             }
@@ -4410,13 +4411,14 @@ pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
         );
         return ExitCode::from(1);
     }
-    let result = import_db(&dir, src);
+    let result = import_db(&dir, src, Numbers::JumpAhead);
     match result {
         Ok(kept) => {
             say.out(
                 key!("cli-hub-imported"),
                 &[("path", db.display().to_string().into())],
             );
+            say.out(key!("cli-hub-restored-numbers"), &[]);
             if let Some(name) = kept {
                 say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
             }
@@ -4436,10 +4438,23 @@ pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
+/// How new cards on the shared boards are numbered on a database put in place ([`import_db`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Numbers {
+    /// The file may lack cards made after it: beyond every number known ([`agora_hub::store::number_floor`]).
+    JumpAhead,
+    /// The file is as good as the hub it comes from: where that one stopped.
+    GoOn,
+}
+
 /// Puts the hub database `src` (checked by the caller) in place as `<dir>/hub.db`: what was there moves aside, dated (its write-ahead
 /// log with it), never deleted; the database is copied in owner-only (as SQLite reads it, [`agora_hub::store::copy_for_import`]) before
 /// anything moves, then renamed. Returns the name the old database was kept under.
-pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String> {
+pub(crate) fn import_db(
+    dir: &Path,
+    src: &Path,
+    numbers: Numbers,
+) -> Result<Option<String>, String> {
     private_hub_dir(dir)?;
     let io = |e: std::io::Error| e.to_string();
     let db = dir.join("hub.db");
@@ -4449,9 +4464,17 @@ pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String
     let tmp = dir.join("hub.db.importing");
     let _ = std::fs::remove_file(&tmp);
     agora_hub::store::copy_for_import(src, &tmp).map_err(|e| e.to_string())?;
-    if let Err(e) = agora_platform::close_to_others(&tmp) {
+    let ready = agora_platform::close_to_others(&tmp)
+        .map_err(io)
+        .and_then(|()| match numbers {
+            Numbers::JumpAhead => {
+                agora_hub::store::number_floor::raise(&tmp, &db).map_err(|e| e.to_string())
+            }
+            Numbers::GoOn => Ok(()),
+        });
+    if let Err(e) = ready {
         let _ = std::fs::remove_file(&tmp);
-        return Err(io(e));
+        return Err(e);
     }
     // What was there moves aside, dated (its write-ahead log with it), never deleted; a stop in between is undone at the next open.
     let label = format!("before-import-{}", stamp(server::now_ms()));
@@ -7630,13 +7653,29 @@ mod hub_ca_tests {
         let e = SqliteStore::open(&export).unwrap();
         e.set_setting("k", b"imported").unwrap();
         drop(e);
-        import_db(&hub, &export).unwrap();
+        import_db(&hub, &export, Numbers::JumpAhead).unwrap();
         let read = |p: &Path| {
             let v = SqliteStore::open(p).map_err(|e| e.to_string())?;
             v.setting("k").map_err(|e| e.to_string())
         };
         let now = read(&hub.join("hub.db"));
         assert_eq!(now, Ok(Some(b"imported".to_vec())));
+        // t-19147: new cards jump ahead, as far again when the same file is imported again, and not for a copy that lacks none.
+        let floor = || {
+            let v = SqliteStore::open(&hub.join("hub.db")).unwrap();
+            v.setting("board_number_floor").unwrap()
+        };
+        assert_eq!(floor().as_deref(), Some(&b"1000"[..]));
+        import_db(&hub, &export, Numbers::JumpAhead).unwrap();
+        assert_eq!(floor().as_deref(), Some(&b"1000"[..]));
+        import_db(&hub, &export, Numbers::GoOn).unwrap();
+        assert_eq!(floor(), None);
+        // Such a copy brings the floor its hub had: a hub that comes back from it does not count from below.
+        let e = SqliteStore::open(&export).unwrap();
+        e.set_setting("board_number_floor", b"5000").unwrap();
+        drop(e);
+        import_db(&hub, &export, Numbers::GoOn).unwrap();
+        assert_eq!(floor().as_deref(), Some(&b"5000"[..]));
         // Whose the log is cannot be told, so it is beside no database; put beside its own by hand, nothing is missing.
         let kept = hub.join("hub.db.before-import-20261222");
         std::fs::rename(

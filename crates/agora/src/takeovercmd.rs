@@ -204,6 +204,21 @@ pub(crate) enum Source {
     Standby(StandbyFacts),
 }
 
+/// A standby's copy is this close behind its hub, in seconds since it last heard from it: what it lacks then is what its own log already
+/// names (t-15811). One that heard nothing for longer may lack a day of cards.
+const FRESH_S: u64 = 5 * 60;
+
+/// t-19147: whether new cards must jump ahead of numbers the taken-over state may not know.
+fn numbers(source: &Source) -> crate::hubcli::Numbers {
+    match source {
+        Source::Standby(StandbyFacts {
+            heard_s: Some(0..=FRESH_S),
+            ..
+        }) => crate::hubcli::Numbers::GoOn,
+        _ => crate::hubcli::Numbers::JumpAhead,
+    }
+}
+
 /// What a standby copy is, as its files say (`standbyrun::take_over`).
 pub(crate) struct StandbyFacts {
     /// ADR-0086 Amendment E (t-3558 S6b): the won round an automatic takeover runs on; checked again against the copy's record, and
@@ -738,7 +753,7 @@ pub(crate) fn take_over_from(
     };
     still()?;
     // The state put in place, then the record signed and made the one in force on it.
-    let kept = match crate::hubcli::import_db(&dir, src) {
+    let kept = match crate::hubcli::import_db(&dir, src, numbers(source)) {
         Ok(kept) => kept,
         Err(reason) => {
             say.err(key!("cli-hub-failed"), &[("reason", reason.into())]);
@@ -861,6 +876,9 @@ pub(crate) fn take_over_from(
     let file = dir.join(record_name);
     if let Some(name) = kept {
         say.out(key!("cli-hub-import-kept"), &[("name", name.into())]);
+    }
+    if numbers(source) == crate::hubcli::Numbers::JumpAhead {
+        say.out(key!("cli-hub-restored-numbers"), &[]);
     }
     warn_unlogged(say, unlogged);
     // Only an automatic win goes on to configure and start the hub (standbyrun::serve_after_auto).
@@ -1076,6 +1094,30 @@ pub(crate) fn warn_unlogged(say: &Say, rows: Vec<String>) {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// t-19147: only a standby that heard from its hub within five minutes goes on with the numbers; one that heard longer ago, or does
+    /// not know when, and every export jump ahead.
+    #[test]
+    fn a_takeover_jumps_ahead_in_numbers_unless_its_copy_is_fresh() {
+        use crate::hubcli::Numbers;
+        let standby = |heard_s| {
+            Source::Standby(StandbyFacts {
+                won: None,
+                committed_pos: 1,
+                behind: crate::standbyrun::Lag::Unknown,
+                heard_s,
+            })
+        };
+        for (source, expected) in [
+            (Source::Export, Numbers::JumpAhead),
+            (standby(None), Numbers::JumpAhead),
+            (standby(Some(301)), Numbers::JumpAhead),
+            (standby(Some(300)), Numbers::GoOn),
+            (standby(Some(0)), Numbers::GoOn),
+        ] {
+            assert!(numbers(&source) == expected);
+        }
+    }
 
     /// The old hub's addresses: an IP address is used as it is, a name resolved within the bound; something listening answers, a closed
     /// port is silent.

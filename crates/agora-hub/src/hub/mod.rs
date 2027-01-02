@@ -1153,6 +1153,9 @@ impl Hub {
         let hub_seq = store.acked(RESERVED_HUB_ID)?;
         let handoffs = crate::handoff::load(&store)?;
         let task_notices = crate::task_notice::load(&store)?;
+        let number_floor = crate::store::number_floor::read(
+            store.setting(crate::store::number_floor::KEY)?.as_deref(),
+        );
         let store = Arc::new(store);
         let router = crate::router::Router::new();
         let previews = Arc::new(crate::preview_net::PreviewNet::with_validity(
@@ -1185,7 +1188,7 @@ impl Hub {
                 crate::dispatch::MAX_GRANT_WRITES,
                 crate::dispatch::WRITE_WINDOW,
             ),
-            boards: crate::board::Boards::new(),
+            boards: crate::board::Boards::numbered_from(number_floor),
             github_people: crate::dispatch::WriteRates::new(1, std::time::Duration::from_secs(10)),
             github_bindings: crate::dispatch::WriteRates::new(
                 1,
