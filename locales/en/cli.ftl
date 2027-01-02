@@ -1475,13 +1475,13 @@ status-hub-database-kept = The last update changed your Agora's database. The on
 status-hub-audit-counts = Command activity log since your Agora started { $since } min ago: retries { $delayed }; writes still missing { $lost }.
 status-hub-audit-unknown = Activity log write counts: unknown (your Agora has not reported them yet, or its status file cannot be read).
 # ADR-0086 Amendment E (t-3558 S1): automatic takeover is only watched, never acted on. "Would have" throughout: nothing paused.
-status-hub-takeover-watch-none = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would not have paused in the last { $minutes } min; it hears { $heard } of { $machines } now.
+status-hub-takeover-watch-none = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would not have paused in the last { $minutes } min; it hears { $heard } of { $machines } now. It hears this machine and each machine whose standby copy is running (`agora hub standby enable` on it); a machine that is only connected is not counted.
 status-hub-takeover-watch = Automatic takeover is off. Had it been on with these { $machines } machines, your Agora would have paused { $lapses ->
     [one] once
    *[other] { $lapses } times
-    } in the last { $minutes } min (the longest for { $longest } s, the last { $ago } min ago); it hears { $heard } of { $machines } now.
-status-hub-takeover-on = Automatic takeover is on: your Agora serves while it hears most of its machines, and it hears { $heard } of its { $machines } machines now.
-status-hub-takeover-paused = Your Agora is paused: automatic takeover is on, and it hears { $heard } of its { $machines } machines. It serves windows and machines again once it hears { $need }, so that only one machine ever serves it. Paused for { $ago } min. Your agents keep running.
+    } in the last { $minutes } min (the longest for { $longest } s, the last { $ago } min ago); it hears { $heard } of { $machines } now. It hears this machine and each machine whose standby copy is running (`agora hub standby enable` on it); a machine that is only connected is not counted.
+status-hub-takeover-on = Automatic takeover is on: your Agora serves while it hears most of its machines, and it hears { $heard } of its { $machines } machines now. It hears this machine and each machine whose standby copy is running (`agora hub standby enable` on it); a machine that is only connected is not counted.
+status-hub-takeover-paused = Your Agora is paused: automatic takeover is on, and it hears { $heard } of its { $machines } machines. It hears this machine and each machine whose standby copy is running (`agora hub standby enable` on it); a machine that is only connected is not counted. It serves windows and machines again once it hears { $need }, so that only one machine ever serves it. Paused for { $ago } min. Your agents keep running.
 status-hub-record-offer-refused = Your last request to turn automatic takeover off from this machine was refused { $ago } min ago: { $reason }
 status-standby-silences-none = Silences of 90 s or more from your Agora: none in the last { $minutes } min.
 status-standby-silences = Silences of 90 s or more from your Agora: { $count } in the last { $minutes } min (the longest { $longest } s, the last ended { $ago } min ago).

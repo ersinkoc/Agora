@@ -1383,13 +1383,13 @@ status-hub-database-kept = Son güncelleme Agora'nızın veritabanını değişt
 status-hub-audit-counts = Agora'nız { $since } dakika önce başladığından beri komut etkinlik günlüğü: yeniden deneme { $delayed }; henüz yazılamayan kayıt { $lost }.
 status-hub-audit-unknown = Etkinlik günlüğü yazma sayıları bilinmiyor (Agora'nız henüz bildirmedi veya durum dosyası okunamıyor).
 # ADR-0086 Amendment E (t-3558 S1): otomatik devir yalnızca izleniyor, hiçbir şey yapılmıyor. Hep "olurdu": hiçbir şey duraklamadı.
-status-hub-takeover-watch-none = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada hiç duraklamazdı; şu an { $machines } makineden { $heard } tanesini duyuyor.
+status-hub-takeover-watch-none = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada hiç duraklamazdı; şu an { $machines } makineden { $heard } tanesini duyuyor. Bu makineyi ve yedek kopyası çalışan her makineyi (o makinede `agora hub standby enable`) duyar; yalnızca bağlı olan bir makine sayılmaz.
 status-hub-takeover-watch = Otomatik devir kapalı. Bu { $machines } makineyle açık olsaydı Agora'nız son { $minutes } dakikada { $lapses ->
     [one] bir kez
    *[other] { $lapses } kez
-    } duraklardı (en uzunu { $longest } sn, sonuncusu { $ago } dakika önce); şu an { $machines } makineden { $heard } tanesini duyuyor.
-status-hub-takeover-on = Otomatik devir açık: Agora'nız makinelerinin çoğunu duyduğu sürece hizmet verir; şu an { $machines } makinesinden { $heard } tanesini duyuyor.
-status-hub-takeover-paused = Agora'nız duraklatıldı: otomatik devir açık ve { $machines } makinesinden { $heard } tanesini duyuyor. Hep yalnızca tek bir makine hizmet versin diye, { $need } makineyi duyunca pencerelere ve makinelere yeniden hizmet verir. { $ago } dakikadır duraklatılmış. Ajanlarınız çalışmaya devam eder.
+    } duraklardı (en uzunu { $longest } sn, sonuncusu { $ago } dakika önce); şu an { $machines } makineden { $heard } tanesini duyuyor. Bu makineyi ve yedek kopyası çalışan her makineyi (o makinede `agora hub standby enable`) duyar; yalnızca bağlı olan bir makine sayılmaz.
+status-hub-takeover-on = Otomatik devir açık: Agora'nız makinelerinin çoğunu duyduğu sürece hizmet verir; şu an { $machines } makinesinden { $heard } tanesini duyuyor. Bu makineyi ve yedek kopyası çalışan her makineyi (o makinede `agora hub standby enable`) duyar; yalnızca bağlı olan bir makine sayılmaz.
+status-hub-takeover-paused = Agora'nız duraklatıldı: otomatik devir açık ve { $machines } makinesinden { $heard } tanesini duyuyor. Bu makineyi ve yedek kopyası çalışan her makineyi (o makinede `agora hub standby enable`) duyar; yalnızca bağlı olan bir makine sayılmaz. Hep yalnızca tek bir makine hizmet versin diye, { $need } makineyi duyunca pencerelere ve makinelere yeniden hizmet verir. { $ago } dakikadır duraklatılmış. Ajanlarınız çalışmaya devam eder.
 status-hub-record-offer-refused = Bu makineden otomatik devri kapatma isteğiniz { $ago } dakika önce reddedildi: { $reason }
 status-standby-silences-none = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada hiç yok.
 status-standby-silences = Agora'nızdan 90 sn ya da daha uzun sessizlik: son { $minutes } dakikada { $count } (en uzunu { $longest } sn, sonuncusu { $ago } dakika önce bitti).

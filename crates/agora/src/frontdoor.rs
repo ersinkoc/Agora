@@ -3481,6 +3481,12 @@ mod tests {
             "{line}"
         );
         assert!(line.contains("it hears 3 of 3 now"), "{line}");
+        // t-19300: the count is of running standby copies, not of connected machines; the line says which ones count.
+        assert!(
+            line.contains("each machine whose standby copy is running")
+                && line.contains("a machine that is only connected is not counted"),
+            "{line}"
+        );
         let once = Observed {
             lapses: 1,
             last_lapse_ms: NOW - 5 * 60_000,
@@ -3505,6 +3511,7 @@ mod tests {
         assert!(line.contains("would have paused 2 times"), "{line}");
         let tr = takeover_watch_text(&Say(Catalog::for_locale("tr")), &twice, NOW).unwrap();
         assert!(tr.contains("2 kez") && tr.contains("duraklardı"), "{tr}");
+        assert!(tr.contains("yedek kopyası çalışan her makineyi"), "{tr}");
         let two = Observed {
             applies: false,
             machines: 0,
@@ -3519,6 +3526,7 @@ mod tests {
         let line = takeover_watch_text(&say(), &on, NOW).unwrap();
         assert!(line.contains("Automatic takeover is on"), "{line}");
         assert!(line.contains("hears 3 of its 3 machines"), "{line}");
+        assert!(line.contains("only connected is not counted"), "{line}");
         let paused = Observed {
             enforced: true,
             would_serve: false,
@@ -3532,7 +3540,10 @@ mod tests {
         assert!(line.contains("once it hears 2"), "{line}");
         assert!(line.contains("Your agents keep running"), "{line}");
         let tr = takeover_watch_text(&Say(Catalog::for_locale("tr")), &paused, NOW).unwrap();
-        assert!(tr.contains("duraklatıldı"), "{tr}");
+        assert!(
+            tr.contains("duraklatıldı") && tr.contains("yalnızca bağlı olan bir makine sayılmaz"),
+            "{tr}"
+        );
         // From the file, which a hub not running never shows (the caller asks only while it holds its lock).
         let dir = std::env::temp_dir().join(format!("agora-takeover-watch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
