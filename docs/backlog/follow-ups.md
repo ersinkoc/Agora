@@ -8,6 +8,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The node's Enter-again trusts a loose idle rule** (t-19547, agent-169, by reading, 2027-01-02). For a prompt left in the box
+  (`supervisor/left_prompt.rs`) and a helper's first prompt (`spawn.rs`), a second Enter goes out when the box holds exactly the node's
+  text on a screen read as idle. A kind's idle rule may be looser than its box: Antigravity's `prompt_box` needs only a `─{20,}` line and
+  any line starting with `>`, so a menu drawn under a box that still holds the text, its cursor on `> 1. …`, reads as idle, and that Enter
+  picks the menu's first option. agy's "Quota limit reached" menu (upgrade link, AI credits) is now its own blocked rule (`quota_menu`);
+  another kind's menu could meet the same. A `[[typed]]`-shaped screen alone would not help (agy's matches a box with the text anywhere in
+  the last 12 lines, so also with a menu under it; agent-305): an Enter-again only while nothing but the kind's known footer stands below
+  the box (for agy `? for shortcuts` or its counters). Each kind needs its captures first, so a card with a table per kind.
+
 - **A small leftover of the pages' one width** (t-19487, agent-305, by reading, 2027-01-02). The comment over `.agent-tasks` in
   `apps/web/src/design/parts/panes.css` still says that its lines stay readable in a wide pane, although the column's limit is gone.
 - **An ended agent's past output says "no longer available" when its machine is only slow** (t-19522, by reading, 2027-01-02). For an
