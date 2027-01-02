@@ -591,6 +591,29 @@ impl MeshServer {
         }
     }
 
+    /// t-19273: take an unpinned check's answer without running the next step, or
+    /// take just one step (including a dispatch), so a claim can be tried in between.
+    #[cfg(test)]
+    pub(crate) fn take_check_answers_for_test(&self, cache: &mut FlowCache) -> usize {
+        self.take_check_answers(cache, &HashMap::new())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn step_run_for_test(
+        &self,
+        project: &str,
+        sha: &[u8; 32],
+        now: u64,
+        cache: &mut FlowCache,
+    ) -> bool {
+        let card = self
+            .flow_lanes(project, sha, cache)
+            .into_iter()
+            .next()
+            .flatten();
+        self.step_run(project, sha, card.as_deref(), now, cache)
+    }
+
     #[cfg(test)]
     pub(crate) fn step_flow_once_for_test(
         &self,

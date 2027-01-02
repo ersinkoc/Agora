@@ -6465,6 +6465,10 @@ next = "take"
                [[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"look\"\nnext = \"ask\"\n\n\
                [[steps]]\nid = \"ask\"\nkind = \"ask\"\nfor = \"review\"\nnext = \"take\"\n"
             + returned;
+        with_ask(tag, flow)
+    }
+
+    fn with_ask(tag: &str, flow: String) -> (Node, Arc<ClaimFirst>) {
         let n = led(tag);
         guarded(&n);
         n.run(set(1, who("b", 2), &[0xb1; 16], v1::TeamRole::Developer))
@@ -6477,6 +6481,166 @@ next = "take"
         let gives = Arc::new(ClaimFirst::default());
         n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
         (n, gives)
+    }
+
+    fn return_local(n: &Node, task: &str, report_revision: u64, now: u64) {
+        let decide = v1::LocalTaskReviewDecide {
+            project_id: P.into(),
+            task_id: task.into(),
+            report_revision,
+            decision: v1::TaskReviewDecision::Return as i32,
+            authorization: None,
+            return_note: String::new(),
+        };
+        n.mesh.local_review_decide(&decide, "dev-1", now).unwrap();
+    }
+
+    fn own_claim_refused(n: &Node, task: &str) {
+        assert_eq!(holder(n, task), None);
+        let err = n
+            .mesh
+            .dispatch_claim_bound(P, &AgentId::new("b"), task, "n")
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::FlowNotEnabled);
+        assert_eq!(
+            err.params.get("reason"),
+            Some(&agora_protocol::ParamValue::Str("giving".into()))
+        );
+    }
+
+    /// Take one stored step at a time. Only the flow's own give may claim the card.
+    fn follow_local_return(
+        n: &Node,
+        task: &str,
+        agent: &str,
+        cache: &mut crate::mesh_server::flow_driver::FlowCache,
+        now: u64,
+    ) {
+        let sha: [u8; 32] = n.mesh.flow_info(P).unwrap().flow_sha256.try_into().unwrap();
+        for pass in 0..10 {
+            own_claim_refused(n, task);
+            assert!(
+                n.mesh.step_run_for_test(P, &sha, now + pass, cache),
+                "pass {pass}"
+            );
+            if let Some(owner) = holder(n, task) {
+                assert_eq!(owner, agent);
+                assert_eq!(stored_flow(n)["tasks_taken"], 1);
+                return;
+            }
+        }
+        panic!("no give after Return");
+    }
+
+    #[test]
+    fn t19273_return_to_the_same_agent() {
+        let back = r#"{ to = "give-developer", max = 2 }"#;
+        let say = "[[steps]]\nid = \"say\"\nkind = \"message\"\nto = \"leader\"\ntext = \"done\"\nnext = \"take\"\n";
+        for (tag, step) in [
+            (
+                "ask",
+                format!("kind = \"ask\"\nfor = \"review\"\nnext = \"take\"\nreturned = {back}\n"),
+            ),
+            (
+                "wait",
+                format!("kind = \"wait\"\nfor = \"review_decided\"\nnext = {back}\n"),
+            ),
+            (
+                "say",
+                format!(
+                    "kind = \"ask\"\nfor = \"review\"\nnext = \"say\"\nreturned = {back}\n\n{say}"
+                ),
+            ),
+        ] {
+            let head = REVIEWED
+                .split("[[steps]]\nid = \"wait-developer\"")
+                .next()
+                .unwrap();
+            let flow = head
+                .replace("\"developer\", \"reviewer\"", "\"developer\"")
+                .replace("next = \"wait-developer\"", "next = \"ask\"")
+                + "[[steps]]\nid = \"ask\"\n"
+                + &step;
+            let (n, gives) = with_ask(&format!("local-return-{tag}"), flow);
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            let mut now = crate::grants::now_ms();
+            for revision in 1..=2 {
+                n.mesh.drive_flows(now, &mut cache);
+                assert_eq!(holder(&n, &task).as_deref(), Some("b"));
+                report(&n, &task);
+                n.mesh.drive_flows(now + 1000, &mut cache);
+                return_local(&n, &task, revision, now + 1500);
+                follow_local_return(&n, &task, "b", &mut cache, now + 2000);
+                now += 3000;
+            }
+            assert_eq!(gives.prompts.lock().unwrap().len(), 3);
+        }
+    }
+
+    #[test]
+    fn t19273_return_around_a_failed_check() {
+        let text = String::from_utf8(checked("exit 1")).unwrap();
+        let head = text.split("[[steps]]\nid = \"passed\"").next().unwrap();
+        let flow = head
+            .replace("name = \"checked\"", "name = \"reviewed\"")
+            .replace(
+                "slots = [\"developer\"]",
+                "slots = [\"developer\", \"reviewer\"]",
+            )
+            + r#"[[steps]]
+id = "passed"
+kind = "branch"
+if_true = "ask"
+if_false = { to = "give", max = 1 }
+[[steps]]
+id = "ask"
+kind = "ask"
+for = "review"
+next = "take"
+returned = "other"
+[[steps]]
+id = "other"
+kind = "give"
+slot = "reviewer"
+next = "reported"
+[[steps]]
+id = "reported"
+kind = "wait"
+for = "reported"
+next = "take"
+"#;
+        for answered in [true, false] {
+            let (n, gives) = reviewing_on(
+                led(&format!("local-return-check-{answered}")),
+                reviewer_a(),
+                &flow,
+            );
+            let _checks = install_checks(&n, Box::new(|_, _, _, _| true));
+            let task = agent_task(&n, "work");
+            let mut cache = crate::mesh_server::flow_driver::FlowCache::default();
+            let now = crate::grants::now_ms();
+            n.mesh.drive_flows(now, &mut cache);
+            report(&n, &task);
+            n.mesh.drive_flows(now + 1000, &mut cache);
+            assert_eq!(stored_flow(&n)["run"]["phase"]["kind"], "check_sent");
+            // The check may finish at any time. Only taking its queued answer moves the board.
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !n.mesh.has_check_answer() {
+                assert!(std::time::Instant::now() < until, "no check answer");
+                std::thread::yield_now();
+            }
+            if answered {
+                assert_eq!(n.mesh.take_check_answers_for_test(&mut cache), 1);
+            }
+            return_local(&n, &task, 1, now + 1500);
+            if !answered {
+                own_claim_refused(&n, &task);
+                assert_eq!(n.mesh.take_check_answers_for_test(&mut cache), 1);
+            }
+            follow_local_return(&n, &task, "a", &mut cache, now + 2000);
+            assert_eq!(gives.prompts.lock().unwrap().len(), 2);
+        }
     }
 
     /// t-17210: an agent's no is not the person's Return: the flow tells of it once, and at its `ask` the card goes to Blocked, not back to
@@ -6894,6 +7058,17 @@ next = "take"
         info(&n, enable).unwrap();
         let gives = Arc::new(ClaimFirst::default());
         n.mesh.set_flow_gives(Arc::clone(&gives) as Arc<_>);
+        let (checks, on) = install_checks(&n, holds);
+        (n, gives, checks, on, guard)
+    }
+
+    fn install_checks(
+        n: &Node,
+        holds: crate::flow_checks::HoldsOf,
+    ) -> (
+        Arc<crate::flow_checks::FlowChecks>,
+        Arc<std::sync::atomic::AtomicBool>,
+    ) {
         let checkout = n.dir.join("checkout");
         std::fs::create_dir_all(&checkout).unwrap();
         let on = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -6937,7 +7112,7 @@ next = "take"
             crate::grants::now_ms,
         ));
         n.mesh.set_flow_checks(Arc::clone(&checks));
-        (n, gives, checks, on, guard)
+        (checks, on)
     }
 
     /// Drives `n`'s flows until its stored flow meets `until` (a check answers on its own thread), at most 20 s.
