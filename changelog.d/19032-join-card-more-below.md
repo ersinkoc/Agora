@@ -1,0 +1,1 @@
+- The card of a machine that asks to join says "There is more below" too, when it is higher than the window.

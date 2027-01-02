@@ -130,6 +130,12 @@
   .more-below > span { @apply absolute inset-x-0 bottom-0 block border-t border-edge py-1 text-center font-medium text-ink; font-size: var(--text-caption); background: var(--kit-tint); }
   /* Where the whole card scrolls, its own padding lies under the line too. */
   @container review-card (max-width: 17rem) { .review-card .more-below { bottom: -1rem; } }
+  /* The join card is a grid: in rows of their own both parts would bring a gap with them, so they lie in the rows of the text. */
+  .pair-card--float { grid-template-rows: auto auto; }
+  .pair-card--float > .pair-card__who { grid-area: 1 / 1; }
+  .pair-card--float > .pair-card__decide { grid-area: 2 / 1; }
+  .pair-card--float > .more-below__end { @apply m-0 self-end; grid-area: 2 / 1; }
+  .pair-card--float > .more-below { @apply self-end; grid-area: 1 / 1 / -1 / 1; bottom: -1rem; }
 
   /* t-10701: accept several reports in Review. The bar docks under the columns while the person chooses; the dialog lists the chosen
      reports (each readable in place), then the run, then what was not accepted. */

@@ -61,6 +61,13 @@ it('a box that gets lower while it is wholly in sight is looked at anew', () => 
   watches[2]!.tell(true); expect(said()).toBe(false); expect(over).toBe(true); // read to its end: no more watching
   box.mockRestore();
 });
+it('a title that scrolls with the text is not counted as text', () => {
+  const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) { return { top: this.id === 'facts' ? 60 : 10, height: 300 } as DOMRect; });
+  act(() => root.render(<div role="dialog"><h2>Who</h2><p id="facts">long</p><MoreBelow from="facts" /></div>));
+  watches[0]!.room(90, false); expect(said()).toBe(false); // 50 of them are the title's
+  watches[0]!.room(110); expect(said()).toBe(true);
+  box.mockRestore();
+});
 it('a request on a page says nothing: the page scrolls', () => {
   act(() => root.render(<main><div>long<MoreBelow /></div></main>));
   expect(watches).toHaveLength(0); expect(said()).toBe(false);

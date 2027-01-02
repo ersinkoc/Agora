@@ -3,7 +3,7 @@
 // Turkish on a narrow phone), and a press under way landed on the next answer. Each request is drawn with the app's own styles in the phone's
 // list, with others under it, and in Review's dialog; its height, and the place of every answer on the page, are read in each frame from the
 // moment it stands there until well after its answers are ready.
-// And what a person allows can be read (t-18873, t-18886): every fact and every text of the card stands whole in its box, once it is scrolled to, and a
+// And what a person allows can be read (t-18873, t-18886, t-19032): every fact and every text of the card stands whole in its box, once it is scrolled to, and a
 // value never gets a column of a letter or two; where something is still below the edge, its answers are below it too, or the card shows
 // that there is more.
 //   PW_DIR=<playwright-core parent> CHROME=<executable> [E2E_ENGINE=webkit] node scripts/e2e-request-still.mjs
@@ -84,11 +84,11 @@ const readable = async (place) => {
   const allow = [...card.querySelectorAll('.kit-callout__actions button, .pair-card__decide button')].at(-1);
   const body = card.querySelector('.kit-callout__body') ?? card, b0 = allow.getBoundingClientRect();
   const below = parts.filter(el => rects(el).some(r => !inside(r, el, true))).length, answers = inside(b0, allow, true);
-  const sign = () => { const el = card.querySelector('[data-more-below] > span'); const edge = el && boxes(el)[0].getBoundingClientRect().bottom; return !!el && inside(el.getBoundingClientRect(), el, true) && Math.abs(el.getBoundingClientRect().bottom - edge) <= 2; }, tops = () => [...card.querySelectorAll('.kit-callout__actions button')].map(b => b.getBoundingClientRect().top);
+  const sign = () => { const el = card.querySelector('[data-more-below] > span'); const edge = el && boxes(el)[0].getBoundingClientRect().bottom; return !!el && inside(el.getBoundingClientRect(), el, true) && Math.abs(el.getBoundingClientRect().bottom - edge) <= 2; }, tops = () => [...card.querySelectorAll('.kit-callout__actions button, .pair-card__decide button')].map(b => b.getBoundingClientRect().top);
   const scroller = [card.querySelector('#attention-what'), body, card.querySelector('.approval-req')].find(el => el && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1);
-  // What of the text itself is below the edge: a card that scrolls as one has its answers below the text too.
+  // What of the text itself is below the edge: a card that scrolls as one has its answers below the text too. (Without an end mark, all that scrolls.)
   const scrolls = scroller ? scroller.scrollHeight - scroller.clientHeight : 0, last = (scroller?.id === 'attention-what' ? scroller : body).querySelector('.more-below__end');
-  const more = scroller && last ? Math.max(0, Math.round(last.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom)) : 0, fits = (() => { const t = last?.parentElement ?? body, a = t.getBoundingClientRect(), b = (scroller ?? t).getBoundingClientRect(); return Math.min(a.bottom, b.bottom, innerHeight) - Math.max(a.top, b.top, 0) >= 3.5 * parseFloat(getComputedStyle(t).fontSize) - 1; })(), signBefore = sign(), high0 = card.getBoundingClientRect().height; let signAfter = false, still = true;
+  const more = !scroller ? 0 : last ? Math.max(0, Math.round(last.getBoundingClientRect().top - scroller.getBoundingClientRect().bottom)) : scrolls, fits = (() => { const t = last?.parentElement ?? body, a = t.getBoundingClientRect(), b = (scroller ?? t).getBoundingClientRect(); return Math.min(a.bottom, b.bottom, innerHeight) - Math.max(a.top, b.top, 0) >= 3.5 * parseFloat(getComputedStyle(card.querySelector('.pair-card dl') ?? t).fontSize) + (card.matches('.pair-card') ? card.querySelector('dl').getBoundingClientRect().top - a.top : 0) - 1; })(), signBefore = sign(), high0 = card.getBoundingClientRect().height; let signAfter = false, still = true;
   if (scroller) { const before = tops(), by = scroller.contains(allow) ? scrolls : 0; scroller.scrollTop = scroller.scrollHeight; await new Promise(done => setTimeout(done, 200)); signAfter = sign();
     still = card.getBoundingClientRect().height === high0 && tops().every((y, i) => Math.abs(before[i] - by - y) <= 1); scroller.scrollTop = 0; await new Promise(done => setTimeout(done, 100)); signAfter ||= sign(); }
   for (const el of parts) {
@@ -103,9 +103,9 @@ const readable = async (place) => {
 };
 // Runs in the page: whether the sign lies over the title or leaves no line of the text above it.
 const covers = () => {
-  const sign = document.querySelector('[data-more-below] > span'), title = document.querySelector('.kit-callout__title'), body = document.querySelector('.kit-callout__body');
+  const sign = document.querySelector('[data-more-below] > span'), title = document.querySelector('.kit-callout__title, .pair-card h2'), body = document.querySelector('.kit-callout__body, .pair-card dl');
   if (!sign) return { said: false, bad: false };
-  const s = sign.getBoundingClientRect(), edge = Math.min(innerHeight, ...[...document.querySelectorAll('main, [data-review-dialog], [role=alertdialog], .approval-req')].filter(e => getComputedStyle(e).overflowY !== 'visible').map(e => e.getBoundingClientRect().bottom));
+  const s = sign.getBoundingClientRect(), edge = Math.min(innerHeight, ...[...document.querySelectorAll('main, [data-review-dialog], [role=alertdialog], .approval-req, .pair-card')].filter(e => getComputedStyle(e).overflowY !== 'visible').map(e => e.getBoundingClientRect().bottom));
   const top = Math.max(title.getBoundingClientRect().bottom, body.getBoundingClientRect().top);
   return { said: true, bad: s.top < edge - 1 && s.bottom > 0 && s.top < top + parseFloat(getComputedStyle(body).fontSize) - 1, by: Math.round(top - s.top) };
 };
@@ -138,21 +138,21 @@ try {
       if (place === 'floating') await page.locator('[role=alertdialog]').waitFor({ timeout: 5000 }); await page.waitForTimeout(700);
       const r = await page.evaluate(readable, place), words = `${lang}, ${width} x ${high} px, text ${scale}, ${place}, ${kind}`;
       check(r.parts > 1 && !r.cut.length, `${words}: every word can be read (${r.cut.length ? r.cut.slice(0, 4).join('; ') : `${r.parts} texts`})`);
-      if (place !== 'list' && place !== 'join') check(r.more > 0 && r.fits ? r.signBefore && !r.signAfter && r.still : !r.signBefore, `${words}: ${r.more > 0 && !r.fits ? `no room for a line above the sign, nothing said (${r.signBefore})` : r.more > 0 ? `${r.more} px of text below are said, until its end was in sight, and nothing moves (${r.signBefore}, ${r.signAfter}, ${r.still})` : `nothing below, nothing said (${r.signBefore})`}`);
+      if (place !== 'list') check(r.more > 0 && r.fits ? r.signBefore && !r.signAfter && r.still : !r.signBefore, `${words}: ${r.more > 0 && !r.fits ? `no room for a line above the sign, nothing said (${r.signBefore})` : r.more > 0 ? `${r.more} px of text below are said, until its end was in sight, and nothing moves (${r.signBefore}, ${r.signAfter}, ${r.still})` : `nothing below, nothing said (${r.signBefore})`}`);
       if (place === 'dialog' && width - 32 <= 17 * 16 * scale) check(!r.below || !r.answers, `${words}: no answer stands there before the text has been scrolled through (${r.below} texts out of sight)`);
       console.log(`     ${words}: ${r.below} texts out of sight, answers ${r.answers ? 'in sight' : 'below'}, body ${r.room} of ${r.high} px`);
     }
     // The lower edge at 0 to 90 px under the title: on a page that scrolls (Needs you) no sign is due at all, in a window never over the title.
-    for (const [place, kind] of [['page', 'skip'], ['page', 'long'], ['dialog', 'skip'], ['dialog', 'long']]) {
+    for (const [place, kind] of [['page', 'skip'], ['page', 'long'], ['dialog', 'skip'], ['dialog', 'long'], ['join', '']]) {
       await page.setViewportSize({ width, height: 900 }); await page.evaluate(([p, k]) => window.__draw(p, k), [place, kind]); await page.waitForTimeout(150);
       const bad = []; let said = 0;
       for (const under of [0, 6, 12, 18, 24, 30, 45, 60, 90]) {
         if (place === 'page') await page.evaluate(px => { const box = document.querySelector('main'); box.scrollTop += document.querySelector('.kit-callout__title').getBoundingClientRect().bottom + px - box.getBoundingClientRect().bottom; }, under);
         // (A window keeps its margins and, where its text scrolls alone, its answers: it is made lower until so much of the text is left.)
-        else { let high = 900; for (let i = 0; i < 12; i++) { const off = await page.evaluate(px => { const body = document.querySelector('.kit-callout__body'), card = document.querySelector('.approval-req'); return Math.min(body.getBoundingClientRect().bottom, card.getBoundingClientRect().bottom) - document.querySelector('.kit-callout__title').getBoundingClientRect().bottom - px; }, under); if (Math.abs(off) <= 1 || high - off < 120) break; high = Math.round(high - off); await page.setViewportSize({ width, height: high }); } }
+        else { let high = 900; for (let i = 0; i < 12; i++) { const off = await page.evaluate(px => { const body = document.querySelector('.kit-callout__body, .pair-card dl'), card = document.querySelector('.approval-req, .pair-card'); return Math.min(body.getBoundingClientRect().bottom, card.getBoundingClientRect().bottom) - document.querySelector('.kit-callout__title, .pair-card h2').getBoundingClientRect().bottom - px; }, under); if (Math.abs(off) <= 1 || high - off < 120) break; high = Math.round(high - off); await page.setViewportSize({ width, height: high }); } }
         const r = await settled(page, r => r.bad || (place === 'page' && r.said)); said += r.said; if (r.wrong) bad.push(`${under} px: ${r.wrong}`);
         // And a window that is as low from its first drawing.
-        if (place === 'dialog' && [6, 24, 45].includes(under)) {
+        if (place !== 'page' && [6, 24, 45].includes(under)) {
           await page.evaluate(([p, k]) => window.__draw(p, k), [place, kind]);
           const first = await settled(page, r => r.bad, 150); if (first.wrong) bad.push(`${under} px, low from the start: ${first.wrong}`);
         }

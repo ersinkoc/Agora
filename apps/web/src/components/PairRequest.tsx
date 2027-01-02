@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { fingerprint } from '../net/devices';
 import { span } from '../net/fleet';
 import { Icon } from './Icon';
+import { MoreBelow } from './MoreBelow';
 import { AnswerButton } from './AnswerButton';
 import { Button } from './kit';
 import { initialPairCard, isolated, MIN_THINK_MS, pairCardReducer, pairTitle, peerText, systemName, type PairCardState, type PairRequestModel, type PairBefore } from './pairChoice';
@@ -159,7 +160,7 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
         {/* Who asks, one fact for each row. The name and the system are what the other side says about itself; the address is what the
             hub saw. They never share a sentence, so one cannot pass for another. Each is isolated (`bdi`) so text that runs the other way
             cannot reorder the labels around it. */}
-        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+        <dl id={`${id}-facts`} className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
           <dt className="text-muted">{t('pair-name')}</dt>
           <dd className="m-0 min-w-0 break-words text-ink"><bdi>{name}</bdi></dd>
           {request.kind === 'machine' && systemName(request.os) && (<>
@@ -218,6 +219,8 @@ export function PairCardView({ waiting, onHeightChange, request, state, inline, 
         )}
         {moreWaiting !== undefined && <RequestWaiting count={moreWaiting} />}
       </div>
+      {/* t-19032: floating, it may be higher than a small phone's window, its answers below the edge. On a page the page scrolls. */}
+      {!inline && !wide && <MoreBelow from={`${id}-facts`} />}
     </section>
   );
 }
