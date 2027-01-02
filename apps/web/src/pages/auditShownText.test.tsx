@@ -45,5 +45,19 @@ it('a machine is shown by its name, its id beside it on hover; one that is gone 
   expect(items[0]?.textContent).toContain('Lap\\u{202e}top');
   expect(items[0]?.querySelector('[title="n1"]')).not.toBeNull();
   expect(items[1]?.textContent).toContain('gone');
+  // On a touch screen nothing hovers: the id stands beside the name there.
+  expect(items[0]?.querySelector('[data-audit-machine-id]')?.textContent).toBe(' · n1');
+  expect(items[0]?.querySelector('[data-audit-machine-id]')?.className).toContain('hidden pointer-coarse:inline');
+  expect(items[1]?.querySelector('[data-audit-machine-id]')).toBeNull();
   for (const item of items.slice(2)) { expect(item.textContent).toContain('n1'); expect(item.textContent).not.toContain('Lap'); }
+});
+
+it('two machines of one name are told apart by their ids', async () => {
+  const row = (id: number, node: string): AuditRow => ({ id, atMs: 1, who: 'owner', session: '', action: 'DirectoryInspect', node, agentId: '', outcome: 'ok' });
+  await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows: [row(1, 'n1'), row(2, 'n2'), row(3, 'n3')], older: false })}
+    machines={[{ id: 'n1', name: 'Laptop' }, { id: 'n2', name: 'Laptop' }, { id: 'n3', name: 'Server' }]} />); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+  const ids = [...host.querySelectorAll('[data-audit-machine-id]')];
+  expect(ids.map((e) => e.textContent)).toEqual([' · n1', ' · n2', ' · n3']);
+  expect(ids.map((e) => e.className.includes('hidden'))).toEqual([false, false, true]);
 });

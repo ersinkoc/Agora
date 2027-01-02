@@ -179,8 +179,10 @@ describe('Give to an agent on the board', () => {
     const focused = document.activeElement!;
     expect(document.getElementById(focused.getAttribute('aria-describedby')!)?.textContent).toBe('Sent to claude · a-1.');
     act(() => void vi.advanceTimersByTime(SENT_SHOWN_MS - 1));
-    act(() => void dialog().dispatchEvent(new Event('pointermove', { bubbles: true })));
-    act(() => void vi.advanceTimersByTime(SENT_SHOWN_MS - 1));
+    for (const move of ['pointermove', 'keydown', 'focusin']) {
+      act(() => void focused.dispatchEvent(new Event(move, { bubbles: true })));
+      act(() => void vi.advanceTimersByTime(SENT_SHOWN_MS - 1));
+    }
     expect(document.querySelector('[data-give-dialog]')).not.toBeNull();
     act(() => void vi.advanceTimersByTime(1));
     expect(document.querySelector('[data-give-dialog]')).toBeNull();

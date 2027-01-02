@@ -12,6 +12,8 @@ import { browserName, originParts } from '../components/SignedIn';
 export function AuditPage({ load, machines = [] }: { load: (who: string) => Promise<AuditResult>; machines?: readonly { id: string; name: string }[] }) {
   // A machine is called by its name, as on every other page; one that is gone keeps its id.
   const named = (node: string) => visible(machines.find((m) => m.id === node)?.name.trim() || node);
+  // Its id is said on hover; beside the name where nothing hovers, and where another machine has the same name.
+  const shared = (node: string) => machines.some((m) => m.id !== node && visible(m.name.trim()) === named(node));
   const [who, setWho] = useState('');
   const [result, setResult] = useState<AuditResult | undefined>();
   // F519064: the person the shown result was asked for, so an empty one says it of them (not of the field while it is being typed).
@@ -61,7 +63,7 @@ export function AuditPage({ load, machines = [] }: { load: (who: string) => Prom
                 <span className="min-w-0 flex-1 basis-36 wrap-anywhere">{decision && r.agentId
                   ? t('audit-approval-from-agent', { kind: action, agent: visible(r.agentId) })
                   : action}</span>
-                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' || signInWay(r.action, r.node) ? 'muted' : 'muted mono'} title={isMachine(r) && named(r.node) !== visible(r.node) ? visible(r.node) : undefined}>{isMachine(r) ? named(r.node) : visible(targetLabel(r.action, r.node))}</span> : null}
+                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' || signInWay(r.action, r.node) ? 'muted' : 'muted mono'} title={isMachine(r) && named(r.node) !== visible(r.node) ? visible(r.node) : undefined}>{isMachine(r) ? <>{named(r.node)}{named(r.node) !== visible(r.node) && <span className={shared(r.node) ? undefined : 'hidden pointer-coarse:inline'} data-audit-machine-id="">{` · ${visible(r.node)}`}</span>}</> : visible(targetLabel(r.action, r.node))}</span> : null}
                 {role ? <span className="muted">{role}</span> : outcome === 'problem' ? (
                   <span className="min-w-0 wrap-anywhere">
                     {problem(r, named) ?? t('audit-outcome-problem')} <CodeDetails code={r.outcome} />

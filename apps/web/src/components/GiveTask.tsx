@@ -157,11 +157,12 @@ export function GiveOutcome({ result, agent, fresh, onClose, onBack, onSettled }
   useEffect(() => {
     if (!over) return;
     let id = setTimeout(() => close.current(), SENT_SHOWN_MS);
-    // A person who moves in the window is not done with it: the time begins anew. (The pointer that pressed the button rests here anyway.)
+    // A person who moves in the window, with the pointer or the keyboard, is not done with it: the time begins anew. (The pointer that pressed the button rests here anyway.)
     const again = () => { clearTimeout(id); id = setTimeout(() => close.current(), SENT_SHOWN_MS); };
     const box = done.current?.closest('[data-give-dialog]');
-    box?.addEventListener('pointermove', again);
-    return () => { clearTimeout(id); box?.removeEventListener('pointermove', again); };
+    const moves = ['pointermove', 'keydown', 'focusin'] as const;
+    for (const move of moves) box?.addEventListener(move, again);
+    return () => { clearTimeout(id); for (const move of moves) box?.removeEventListener(move, again); };
   }, [over]);
   const grant = !result.ok ? result.grant : undefined;
   useEffect(() => {
