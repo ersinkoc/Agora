@@ -4,6 +4,7 @@
 // environment copied as it is. No browser and no Agora binary: CI runs it on Linux, macOS and Windows.
 // It also imports the browser harness before real Git fixture commands: malformed personal settings must not be read, fixture
 // identities and unsigned commits must be repository-local, and a script's own later Git overrides must still work.
+// And nothing a real node gave its agents, or a supervisor its node, reaches what a script starts (own-node.mjs, t-19540).
 //
 //   node scripts/check-scratch-home.mjs
 import './own-git.mjs';
@@ -12,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OF_A_REAL_NODE } from './own-node.mjs';
 import { assertScratchHome, childHome, scratchHomeEnv } from './scratch-home.mjs';
 
 const work = mkdtempSync(join(tmpdir(), 'agt-home-'));
@@ -66,6 +68,29 @@ try {
     }
     check(homeOnly, 'on Windows, HOME alone leaves the real home visible (why USERPROFILE is set too)');
   }
+  // What a real Agora's terminal has in its environment: a program started by a script has none of it, whichever of the two shared files the
+  // script imports; without them it has all of it (the negative control).
+  const real = Object.fromEntries(OF_A_REAL_NODE.map((key) => [key, join(work, 'the-real-one')]));
+  const inherited = (first) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', `${first}
+      import { execFileSync } from 'node:child_process';
+      process.stdout.write(execFileSync(process.execPath, ['-p', 'JSON.stringify(Object.keys(process.env))'], { env: { ...process.env } }));`],
+    { env: { ...process.env, ...real }, encoding: 'utf8', timeout: 15000, windowsHide: true });
+    if (r.status !== 0) throw new Error(`could not read a started program's environment: ${r.stderr || r.error}`);
+    return OF_A_REAL_NODE.filter((key) => JSON.parse(r.stdout).includes(key));
+  };
+  check(inherited('').length === OF_A_REAL_NODE.length, "a program started without the shared files has the real node's variables");
+  for (const name of ['own-git.mjs', 'scratch-home.mjs', 'browser-harness.mjs']) {
+    const left = inherited(`import ${JSON.stringify(new URL(`./${name}`, import.meta.url).href)};`);
+    check(!left.length, `a program started after ${name} has none of the real node's variables${left.length ? `: ${left.join(', ')}` : ''}`);
+  }
+  // Every script that starts a node, a hub or their supervisor comes by own-node.mjs through what it imports.
+  const sources = new Map(readdirSync(scripts).filter((name) => name.endsWith('.mjs')).map((name) => [name, readFileSync(join(scripts, name), 'utf8')]));
+  const reaches = (name, seen = new Set()) => name === 'own-node.mjs' || (!seen.has(name) && sources.has(name) && !!seen.add(name)
+    && [...sources.get(name).matchAll(/(?:^import (?:[^;]*? from )?|\bawait import\()'\.\/([\w.-]+\.mjs)'/gm)].some((m) => reaches(m[1], seen)));
+  const starts = [...sources].filter(([, code]) => /\bstartStack\(|'(?:node|hub)',\s*'run'|'supervise',/.test(code)).map(([name]) => name);
+  const without = starts.filter((name) => !reaches(name));
+  check(starts.length > 100 && !without.length, `all ${starts.length} scripts that start a node or a hub import own-node.mjs, directly or not${without.length ? `; not: ${without.join(', ')}` : ''}`);
   // Browser fixtures can run git before startStack makes a scratch home. Import the real harness in a child with deliberately bad
   // global/system/command settings and a foreign template, then make real commits. No browser, binary, real key or account is used.
   const harness = new URL('./browser-harness.mjs', import.meta.url).href;

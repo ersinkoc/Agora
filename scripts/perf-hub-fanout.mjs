@@ -21,6 +21,7 @@
 // reported apart. t-5298: AGORA_FANOUT_LEGACY_HALF=1 subscribes every odd window as a legacy one (no `local_review_boards`) and reports
 // their delays apart (`legacyHalf`).
 
+import './own-node.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { X509Certificate, createHash, randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';

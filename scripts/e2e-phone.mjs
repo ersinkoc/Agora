@@ -9,7 +9,8 @@
 //   AGORA_SCREENSHOTS=<dir> node scripts/e2e-phone.mjs   # also writes phone-*.png in both themes
 //
 // Needs git, sh and a Chromium (CHROME=<path>, default: Playwright's cache). Uses a throw-away folder; changes nothing else.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { pressAnswer } from './e2e-frame.mjs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
@@ -20,6 +21,10 @@ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if
 const shots = process.env.AGORA_SCREENSHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 let stack;
+// Machines says "this Agora keeps no release" only while a machine takes updates, so this node is told that a supervisor runs it, as an
+// installed one is. The program an update would swap is a path in a folder of this run, where nothing stands; never the real program.
+const programs = mkdtempSync(join(tmpdir(), 'agt-program-'));
+const nodeEnv = { AGORA_SUPERVISOR: 'update-v1', AGORA_PROGRAM: join(programs, 'agora') };
 
 // Whether the phone's screen scrolls sideways (something wider than the phone pushes the rest off it).
 const sideways = (page) => page.evaluate(() => { const m = document.querySelector('.phone__main'); return !!m && m.scrollWidth > m.clientWidth + 1; });
@@ -34,7 +39,7 @@ const tooSmall = (page) => page.evaluate(() => [...document.querySelectorAll('.p
 const screen = (page) => page.evaluate(() => document.querySelector('.xterm-rows')?.innerText ?? '');
 
 try {
-  stack = await startStack({ viewport: { width: 1440, height: 900 } });
+  stack = await startStack({ viewport: { width: 1440, height: 900 }, nodeEnv });
   const { start, errors, origin } = stack;
   let { page } = stack;
   await start('Shell');
@@ -295,5 +300,6 @@ try {
   failed = true;
 } finally {
   await stack?.close();
+  rmSync(programs, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

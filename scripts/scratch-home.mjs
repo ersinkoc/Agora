@@ -3,6 +3,7 @@
 // Code reads its login from it, so a screenshot or a log can show the real account. Every script that starts a node or an agent
 // gives it these variables instead: HOME (the node's own `home_dir` reads it first, and every Unix tool), USERPROFILE (what Windows
 // programs and Node's `os.homedir()` read there) and, on Windows, HOMEDRIVE and HOMEPATH (what older programs build the home from).
+import './own-node.mjs';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';

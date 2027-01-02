@@ -9,6 +9,7 @@
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/perf-tree.mjs
 // Existing build artifacts can be supplied with AGORA_PERF_BIN and AGORA_PERF_WEB_DIR. PYTHON selects the Python executable
 // (default python3); on Windows also set CHROME and AGORA_PERF_BIN to the installed browser and built agora.exe.
+import './own-node.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
