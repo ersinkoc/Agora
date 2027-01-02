@@ -40,8 +40,11 @@ try {
     try { rules = l.sheet?.cssRules.length ?? 0; } catch { /* a refused one in some engines */ }
     return { file: new URL(l.href).pathname, rules };
   }));
-  const styled = async (p, file, why, wait = 8000) => {
-    const end = Date.now() + wait;
+  // Without a graphics card the Office's first picture holds the page's own timers, and with them the next request: 20 s with two processors,
+  // 36 s with one (agent-304). So the limit is long; it ends at once when the styles are there.
+  const LONG = 60000;
+  const styled = async (p, file, why) => {
+    const end = Date.now() + LONG;
     for (;;) {
       const all = await styles(p), its = all.filter((l) => file.test(l.file));
       if (its.length === 1 && its[0].rules > 0) return all.map((l) => l.file);
@@ -63,7 +66,7 @@ try {
   };
   // After the project's pages are fetched ahead: else their stylesheet stands now before the Office's and now after it.
   const openOffice = async (p) => {
-    await styled(p, PROJECT, 'the fetch ahead', 20000);
+    await styled(p, PROJECT, 'the fetch ahead');
     await p.keyboard.press('Control+k');
     await p.locator('.palette input').fill('office');
     await p.locator('#palette-place-office').first().click();
@@ -120,7 +123,7 @@ try {
   // 3.
   {
     const v = await visit(PROJECT, 1);
-    await styled(v.p, PROJECT, 'fetched ahead', 20000);
+    await styled(v.p, PROJECT, 'fetched ahead');
     assert.equal(v.asked, 2, 'fetched ahead: requests');
     assert.equal(await said(v.p), 0, 'fetched ahead: nothing is said');
     assert.deepEqual(faults(v), []);
@@ -153,7 +156,7 @@ try {
     /** The terminal once it stands still for a second: what it says of its size, and where its screen and its cursor are. */
     const shape = async (p) => {
       let last = '', since = Date.now();
-      for (const end = Date.now() + 30000; ;) {
+      for (const end = Date.now() + LONG; ;) {
         const now = await p.evaluate(() => {
           const at = (e) => { const r = e?.getBoundingClientRect(); return r ? [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10) : null; };
           const box = document.querySelector('[data-cols][data-rows]'), cursor = box?.querySelector('.xterm-cursor');
@@ -168,7 +171,7 @@ try {
     let quiet;
     for (const [why, times, refuse] of [['no trouble', 0], ['refused once', 1], ['the hub said no three times', 3, (r) => r.fulfill(GONE)]]) {
       const v = await visit(TERMINAL, times, refuse, shell);
-      await styled(v.p, TERMINAL, `terminal, ${why}`, 20000);
+      await styled(v.p, TERMINAL, `terminal, ${why}`);
       const its = await shape(v.p);
       quiet ??= its;
       // Places to half a pixel: WebKit can measure a letter 1/32 px narrower with a late stylesheet (agent-69).
@@ -194,7 +197,7 @@ try {
   await away.p.waitForTimeout(1000);
   away.left = 0;
   stack.startHub();
-  await styled(away.p, OFFICE, 'the hub is back', 60000);
+  await styled(away.p, OFFICE, 'the hub is back');
   assert.equal(away.asked, 6, 'the hub is back: one more request');
   await away.own.close();
   console.log('PASS: refused for good it is asked for five times, and once more when the hub is back.');
@@ -205,7 +208,7 @@ try {
   stack.startHub(updated);
   await old.p.locator('[data-updated-notice]').first().waitFor({ timeout: 60000 });
   await openOffice(old.p);
-  await old.p.locator('[data-part-updated]').first().waitFor();
+  await old.p.locator('[data-part-updated]').first().waitFor({ timeout: LONG });
   await old.p.waitForTimeout(4000);
   assert.equal(old.asked, 1, 'another build: asked once');
   await shot(old.p, 'another-build');
