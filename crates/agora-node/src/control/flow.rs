@@ -4604,6 +4604,7 @@ next = "take"
                         ctx.sup().skip_permissions_for_test(&w.agent);
                     }
                     Ok(crate::mesh_server::DispatchClaim {
+                        asked: None,
                         prompt: "hold:work".into(),
                         shared: false,
                         anchor: None,
@@ -8992,6 +8993,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 |_: &str, agent: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
                     recorded.borrow_mut().push(agent.as_str().to_string());
                     Ok(crate::mesh_server::DispatchClaim {
+                        asked: None,
                         prompt: "work".into(),
                         shared: false,
                         anchor: None,
@@ -9063,6 +9065,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
                 |_: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
                     claimed.set(claimed.get() + 1);
                     Ok(crate::mesh_server::DispatchClaim {
+                        asked: None,
                         prompt: "work".into(),
                         shared: false,
                         anchor: None,
@@ -9432,6 +9435,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
         let mut claim =
             |task: &str, _: &AgentId| -> Result<crate::mesh_server::DispatchClaim, Error> {
                 Ok(crate::mesh_server::DispatchClaim {
+                    asked: None,
                     prompt: format!("DIRECT_TASK_{task}"),
                     shared: false,
                     anchor: None,
@@ -9613,6 +9617,7 @@ next = { to = "give", max = 1, note = "Please repeat this work." }
             // The next give waits and types nothing.
             let mut claim = |_: &str, _: &AgentId| {
                 Ok(crate::mesh_server::DispatchClaim {
+                    asked: None,
                     prompt: "THE NEXT WORK".into(),
                     shared: false,
                     anchor: None,

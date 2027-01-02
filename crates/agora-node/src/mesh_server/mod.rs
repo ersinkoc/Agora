@@ -2736,12 +2736,14 @@ pub struct MeshServer {
 }
 
 /// ADR-0095: a task claimed for an agent and the prompt that gives it the task.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct DispatchClaim {
     pub prompt: String,
     /// Claimed on the hub's shared board (ADR-0039), which has no release: it cannot be given back.
     pub shared: bool,
     pub(crate) anchor: Option<crate::task_dispatch::DispatchAnchor>,
+    /// t-19468: its row from before the hub was asked, to be handed over before the prompt goes anywhere.
+    pub(crate) asked: Option<crate::task_dispatch::kept::Asked>,
 }
 
 /// Where a board call went: the node's own broker answers it, the hub's board answered it (its MCP tool result), or the project is
@@ -2951,11 +2953,26 @@ impl ClaimSaid {
 /// The wait for the answer to such a claim. The hub's answer and the end of the wait come from two threads, in either order; `settle`
 /// runs once, when both came. A call that never ends (its link never took it) asks for nothing.
 struct ClaimWatch {
+    /// What names the claim: the give, and the digest of its reference.
+    asked: (crate::task_dispatch::Given, String),
+    dispatches: Arc<crate::task_dispatch::Dispatches>,
     state: Mutex<(bool, Option<ClaimSaid>)>,
     settle: Box<dyn Fn(ClaimSaid) + Send + Sync>,
 }
 
 impl ClaimWatch {
+    /// The hub is asked next (t-19468).
+    fn asking(&self) {
+        let (given, digest) = &self.asked;
+        self.dispatches.kept.asking(given, digest);
+    }
+
+    /// The caller heard the answer and sees to the row from here on.
+    fn heard(&self) -> crate::task_dispatch::kept::Asked {
+        let (given, digest) = self.asked.clone();
+        crate::task_dispatch::kept::Asked::new(Arc::clone(&self.dispatches), given, digest)
+    }
+
     fn answered(&self, said: ClaimSaid) {
         self.step(|state| state.1 = Some(said));
     }
@@ -3038,6 +3055,17 @@ mod claim_watch_tests {
             let settled = Arc::new(Mutex::new(Vec::new()));
             let seen = Arc::clone(&settled);
             let watch = ClaimWatch {
+                asked: (
+                    crate::task_dispatch::Given {
+                        agent: AgentId::new("a"),
+                        task_id: "t-1".into(),
+                        shared: true,
+                        anchor: None,
+                        leader: None,
+                    },
+                    String::new(),
+                ),
+                dispatches: Arc::default(),
                 state: Mutex::default(),
                 settle: Box::new(move |said| seen.lock().unwrap().push(said)),
             };
@@ -3091,6 +3119,38 @@ mod claim_watch_tests {
             watch.answered(said);
             assert_eq!(waits(&server), kept, "{said:?}");
         }
+    }
+
+    /// t-19468: what was written down before the question is on the disk until the hub's last word, and then names what is known.
+    #[test]
+    fn a_claims_row_follows_an_answer_that_comes_after_the_wait() {
+        let dir = std::env::temp_dir().join(format!("claim-row-{}", std::process::id()));
+        for (said, rows) in [
+            (ClaimSaid::Refused, 0),
+            (ClaimSaid::Nothing, 1),
+            (ClaimSaid::Made(7), 1),
+        ] {
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let (server, _) = node("row");
+            let left = || crate::task_dispatch::kept::Kept::default().open(&dir);
+            let _ = server.dispatches().kept.open(&dir);
+            let (agent, digest) = (AgentId::new("a"), Some([1; 32]));
+            let watch = server.watch_claim("p", &agent, "t-1", digest, b"reference");
+            watch.asking();
+            watch.given_up();
+            assert!(left()[0].digest().is_some(), "{said:?}: no answer yet");
+            watch.answered(said);
+            let left = left();
+            assert_eq!(left.len(), rows, "{said:?}");
+            let by_digest = left.iter().filter(|r| r.digest().is_some()).count();
+            assert_eq!(
+                by_digest,
+                usize::from(said == ClaimSaid::Nothing),
+                "{said:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// t-18528: a person's or a leader's give has a reference and no flow. Its claim is watched as a flow's is: given up on and not

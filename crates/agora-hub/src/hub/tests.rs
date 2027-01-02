@@ -11696,6 +11696,46 @@ pub(super) mod hub_tests {
         remove_db(&path);
     }
 
+    /// t-19468: a node that started again can ask before the claim it lost is stored. It hears that there is none, and its next try finds it.
+    #[test]
+    fn a_give_back_that_comes_before_its_claim_finds_it_at_the_next_try() {
+        use agora_protocol::handshake::TASK_DISPATCH_REF_V1;
+        let (hub, path) = hub_on_file("t19468-early");
+        let (_task, _links) = stage_handoff(&hub, vec![TASK_DISPATCH_REF_V1.into()]);
+        let task = board_result(call_task_board(
+            &hub,
+            "receiver",
+            "task_create",
+            serde_json::json!({ "title": "asked early" }),
+        ))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let reference = person_gives(&hub, &task);
+        let early = given_back_by_digest(&hub, &task, &reference).verdict;
+        assert!(
+            matches!(&early, crate::board::Verdict::Done { is_error: true, .. })
+                && format!("{early:?}").contains("task.not_found"),
+            "{early:?}"
+        );
+        claim_with(&hub, &task, &reference);
+        assert_eq!(owner_of(&hub, &task), "receiver/a", "the claim came after");
+        let next = given_back_by_digest(&hub, &task, &reference).verdict;
+        assert!(
+            matches!(
+                &next,
+                crate::board::Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{next:?}"
+        );
+        assert_eq!(owner_of(&hub, &task), "", "open again");
+        drop(hub);
+        remove_db(&path);
+    }
+
     /// t-18528: the same after the hub started again between the failed answer and the give-back: what names the claim is stored.
     #[test]
     fn a_persons_unanswered_claim_is_given_back_after_a_hub_restart() {

@@ -372,6 +372,7 @@ fn move_task(
             prompt: moved.prompt.clone(),
             shared: false,
             anchor: moved.anchor.clone(),
+            asked: None,
         };
         done = Some(moved);
         Ok(claim)

@@ -71,8 +71,8 @@ pub(crate) struct Row {
     /// The board could not take the give-back, whose reason this is (`DispatchFailureReason`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     back: Option<i32>,
-    /// t-18337: the digest (SHA-256, in hex) of the reference of a flow's give whose claim got no answer, with no revision (0): the hub
-    /// finds the claim by it. An older node gives such a row back at revision 0, which the hub refuses.
+    /// t-18337: the digest (SHA-256, in hex) of the reference of a give whose claim got no answer, or is only asked for (t-19468), with no
+    /// revision (0): the hub finds the claim by it. An older node gives such a row back at revision 0, which the hub refuses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     digest: Option<String>,
     /// Only while the prompt cannot have reached its agent. Missing on older rows and on immediate pastes.
@@ -343,7 +343,11 @@ impl Kept {
     }
 
     fn remember(&self, given: &Given, run: Option<[u8; 16]>, queued: bool) {
-        let row = Row::of(given, run).map(|mut row| {
+        self.put(self.row(given, run, queued));
+    }
+
+    fn row(&self, given: &Given, run: Option<[u8; 16]>, queued: bool) -> Option<Row> {
+        Row::of(given, run).map(|mut row| {
             row.queued = queued && row.shared;
             let mut gave = self.gave.lock().unwrap_or_else(|e| e.into_inner());
             let this = |g: &mut (String, u64, FlowStep)| g.0 == row.task && g.1 == row.revision;
@@ -351,8 +355,7 @@ impl Kept {
                 row.step = gave.take_if(this).map(|g| g.2);
             }
             row
-        });
-        self.put(row);
+        })
     }
 
     /// A structured prompt starts unmarked. Only the round that has put a live tag on hold
@@ -431,19 +434,70 @@ impl Kept {
 
     /// t-18337: the claim of `given`, whose reference has `digest`, got no answer, and nothing was typed.
     pub(crate) fn unanswered(&self, given: &Given, digest: &str) {
-        self.put(Row::of(given, None).map(|mut row| {
-            row.back = Some(DispatchFailureReason::Refused as i32);
-            row.digest = Some(digest.to_owned());
-            row
-        }));
+        self.put(Self::asked(given, digest));
     }
 
     /// The hub answered for good about that claim.
     pub(crate) fn unanswered_settled(&self, given: &Given, digest: &str) {
-        self.take_off(Row::of(given, None).map(|mut row| {
+        self.take_off(Self::asked(given, digest));
+    }
+
+    /// t-19468: the claim of `given`, whose reference has `digest`, is about to be asked for: should this node end before it hears the
+    /// answer and hands the row over ([`Self::handed_over`]), its next start gives the claim back. `false` when no such row is on the
+    /// disk: then nothing holds the prompt back either, as a full disk must not stop every give.
+    pub(crate) fn asking(&self, given: &Given, digest: &str) -> bool {
+        let (Some(path), Some(row)) = (self.file.get(), Self::asked(given, digest)) else {
+            return false;
+        };
+        let mut file = self.rows();
+        // It takes no other row's place: what those keep is known, this only may be.
+        if file.gives.len() >= MAX_ROWS {
+            return false;
+        }
+        file.gives.push(row.clone());
+        // A write that failed may have put the new file in place first. What cannot be read was in its place before and took no row.
+        if self.write(path, &file) || names(path, &row) == Some(true) {
+            return true;
+        }
+        file.gives.retain(|r| !r.is(&row));
+        false
+    }
+
+    /// The answer to that claim is here. In one write its row goes and `now`'s comes, whose prompt waits (`queued`) or may leave: no prompt
+    /// leaves while the claim's row is on the disk, or the next start would give away again what its agent works on. `false`: it still is.
+    pub(crate) fn handed_over(
+        &self,
+        (given, digest): (&Given, &str),
+        now: Option<(&Given, Option<[u8; 16]>, bool)>,
+    ) -> bool {
+        let (Some(path), Some(row)) = (self.file.get(), Self::asked(given, digest)) else {
+            return true;
+        };
+        let mut file = self.rows();
+        let Some(at) = file.gives.iter().position(|r| r.is(&row)) else {
+            return true;
+        };
+        let asked = file.gives.remove(at);
+        let now = now.and_then(|(given, run, queued)| self.row(given, run, queued));
+        let added = now.is_some();
+        file.gives.extend(now);
+        // Without the file the next start gives back too few, never one that is worked on (as in `take_off`).
+        if self.write(path, &file) || names(path, &row) == Some(false) || gone(path) {
+            return true;
+        }
+        if added {
+            file.gives.pop();
+        }
+        file.gives.push(asked);
+        false
+    }
+
+    fn asked(given: &Given, digest: &str) -> Option<Row> {
+        Row::of(given, None).map(|mut row| {
+            row.back = Some(DispatchFailureReason::Refused as i32);
             row.digest = Some(digest.to_owned());
             row
-        }));
+        })
     }
 
     fn write(&self, path: &Path, file: &File) -> bool {
@@ -466,11 +520,11 @@ impl Kept {
         }
         rows.gives.retain(|r| !r.is(&row));
         // An evicted mark may still be on disk if this write fails. Keep it in memory too,
-        // so before_send cannot let that prompt through while the mark is still there.
+        // so before_send cannot let that prompt through while the mark is still there, nor handed_over one whose claim's row is.
         let evicted = (rows.gives.len() >= MAX_ROWS).then(|| rows.gives.remove(0));
         rows.gives.push(row);
         if !self.write(file, &rows) {
-            if let Some(old) = evicted.filter(|r| r.queued) {
+            if let Some(old) = evicted.filter(|r| r.queued || r.digest.is_some()) {
                 rows.gives.pop();
                 rows.gives.insert(0, old);
             }
@@ -513,8 +567,72 @@ impl Kept {
         // The file still names a card whose prompt goes out: without the file the next start gives back too few, never one that is
         // worked on. The give-backs that wait for their board and the counts of give-agains are not on disk either then. The next change
         // writes it whole again.
-        if let Err(e) = std::fs::remove_file(file) {
-            crate::log_line!("{}: not removed ({e})", file.display());
+        gone(file);
+    }
+}
+
+/// t-19468: a claim whose answer is here and whose row ([`Kept::asking`]) is still on the disk. Every way to a prompt goes through
+/// [`Self::handed_over`]; on any other way out its end takes the row off.
+pub(crate) struct Asked {
+    dispatches: std::sync::Arc<super::Dispatches>,
+    given: Given,
+    digest: String,
+    over: bool,
+}
+
+impl Asked {
+    pub(crate) fn new(
+        dispatches: std::sync::Arc<super::Dispatches>,
+        given: Given,
+        digest: String,
+    ) -> Self {
+        Self {
+            dispatches,
+            given,
+            digest,
+            over: false,
+        }
+    }
+
+    /// See [`Kept::handed_over`]. A write to the disk: not for a caller that holds the supervisor's lock.
+    pub(crate) fn handed_over(mut self, now: Option<(&Given, Option<[u8; 16]>, bool)>) -> bool {
+        let kept = &self.dispatches.kept;
+        // One that failed is tried once more at this value's end.
+        self.over = kept.handed_over((&self.given, &self.digest), now);
+        self.over
+    }
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        if !self.over {
+            let kept = &self.dispatches.kept;
+            kept.unanswered_settled(&self.given, &self.digest);
+        }
+    }
+}
+
+impl std::fmt::Debug for Asked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Asked({})", self.given.task_id)
+    }
+}
+
+/// Whether the file names `row`, after a write that failed: it may have failed once the new file was in place. `None`: it cannot be read.
+fn names(path: &Path, row: &Row) -> Option<bool> {
+    match read(path) {
+        Ok(file) => Some(file.gives.iter().any(|r| r.is(row))),
+        Err(e) => (e.kind() == std::io::ErrorKind::NotFound).then_some(false),
+    }
+}
+
+fn gone(path: &Path) -> bool {
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            crate::log_line!("{}: not removed ({e})", path.display());
+            false
         }
     }
 }
@@ -569,6 +687,133 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// What the next start would read.
+    fn on_disk(dir: &Path) -> Vec<Row> {
+        read(&dir.join(FILE)).map_or(Vec::new(), |f| f.gives)
+    }
+
+    /// t-19468: the row from before the hub was asked names the claim by its digest, and one write puts the prompt's own in its place.
+    #[test]
+    fn a_claims_row_is_replaced_in_one_write_before_its_prompt_goes() {
+        let dir = dir("asking");
+        let (asked, claimed) = (given("t-1", 0), given("t-1", 5));
+        for queued in [None, Some(false), Some(true)] {
+            let kept = Kept::default();
+            kept.open(&dir);
+            assert!(kept.asking(&asked, "d1"));
+            let rows = on_disk(&dir);
+            assert_eq!(rows.len(), 1, "{queued:?}");
+            assert_eq!(rows[0].digest(), Some("d1"));
+            assert!(kept.handed_over((&asked, "d1"), queued.map(|q| (&claimed, None, q))));
+            let rows = on_disk(&dir);
+            assert!(rows.iter().all(|r| r.digest().is_none()), "{queued:?}");
+            assert_eq!(rows.len(), usize::from(queued.is_some()));
+            assert_eq!(kept.has(&claimed), queued.is_some());
+            assert!(rows.iter().all(|r| Some(r.queued) == queued));
+            kept.settled(&claimed);
+            assert!(on_disk(&dir).is_empty());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What a give waits for on this disk (each write is synced): before the question, and before the prompt.
+    /// `AGORA_MEASURE_DIR=<folder on the disk> cargo test --release -p agora-node --lib -- --ignored --nocapture what_a_claims_row_costs`
+    #[test]
+    #[ignore = "a measurement"]
+    fn what_a_claims_row_costs() {
+        let on =
+            std::env::var_os("AGORA_MEASURE_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        let dir = on.join(format!("agora-claims-row-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for others in [0, 20] {
+            let kept = Kept::default();
+            kept.open(&dir);
+            for i in 0..others {
+                kept.waits(&given(&format!("t-other-{i}"), 3), Some([1; 16]));
+            }
+            let (mut before, mut after) = (Vec::new(), Vec::new());
+            for i in 0..200 {
+                let digest = format!("{i:064}");
+                let at = std::time::Instant::now();
+                assert!(kept.asking(&given("t-1", 0), &digest));
+                before.push(at.elapsed());
+                let at = std::time::Instant::now();
+                assert!(kept.handed_over((&given("t-1", 0), &digest), None));
+                after.push(at.elapsed());
+            }
+            for (what, mut took) in [
+                ("before the question", before),
+                ("before the prompt", after),
+            ] {
+                took.sort();
+                let (p50, p99, most) = (took[100], took[198], took[199]);
+                println!("{others} other rows, {what}: p50 {p50:?}, p99 {p99:?}, longest {most:?}");
+            }
+            for i in 0..others {
+                kept.settled(&given(&format!("t-other-{i}"), 3));
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Any way out without a prompt takes the row off: nobody has to remember it.
+    #[test]
+    fn a_claims_row_goes_when_its_answer_leads_to_no_prompt() {
+        let dir = dir("asked-dropped");
+        let d = std::sync::Arc::new(super::super::Dispatches::default());
+        d.kept.open(&dir);
+        assert!(d.kept.asking(&given("t-1", 0), "d1"));
+        drop(Asked::new(d.clone(), given("t-1", 0), "d1".into()));
+        assert!(on_disk(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A disk that takes nothing from the start: no row, also not in memory, and nothing holds the prompt back.
+    #[test]
+    fn a_disk_that_takes_no_row_holds_no_prompt_back() {
+        let dir = dir("asking-full");
+        let kept = Kept::default();
+        kept.open(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(!kept.asking(&given("t-1", 0), "d1"));
+        assert!(kept.handed_over(
+            (&given("t-1", 0), "d1"),
+            Some((&given("t-1", 5), None, false))
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        kept.waits(&given("t-2", 3), None);
+        assert_eq!(
+            on_disk(&dir).len(),
+            1,
+            "the next good write brings no claim's row"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The row got to the disk and can be taken off in no way: the prompt must not go. Once it can, it goes.
+    #[test]
+    fn a_claims_row_that_stays_on_the_disk_holds_its_prompt_back() {
+        let dir = dir("asked-stays");
+        let kept = Kept::default();
+        kept.open(&dir);
+        assert!(kept.asking(&given("t-1", 0), "d1"));
+        // A folder that is not empty in the file's place: it can be neither replaced nor removed, nor read.
+        std::fs::remove_file(dir.join(FILE)).unwrap();
+        std::fs::create_dir_all(dir.join(FILE).join("x")).unwrap();
+        let over = || {
+            kept.handed_over(
+                (&given("t-1", 0), "d1"),
+                Some((&given("t-1", 5), None, true)),
+            )
+        };
+        assert!(!over());
+        assert!(!kept.has(&given("t-1", 5)));
+        std::fs::remove_dir_all(dir.join(FILE)).unwrap();
+        assert!(over());
+        assert!(kept.has(&given("t-1", 5)));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -779,6 +1024,26 @@ mod tests {
             Kept::default().open(&dir)[0].given().1,
             DispatchFailureReason::NotDelivered
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// t-19468: the same for a claim's row: thrown out of memory only, it would let its prompt go and give the card away at the next start.
+    #[test]
+    fn a_claims_row_cannot_be_forgotten_by_a_failed_eviction() {
+        let dir = dir("asked-eviction");
+        let kept = Kept::default();
+        kept.open(&dir);
+        let asked = given("first", 0);
+        assert!(kept.asking(&asked, "d1"));
+        for n in 1..MAX_ROWS as u64 {
+            let row = Row::of(&given("t", n), None).unwrap();
+            kept.rows().gives.push(row);
+        }
+        kept.full.store(true, std::sync::atomic::Ordering::Relaxed);
+        kept.waits(&given("last", 1), None);
+        assert_eq!(on_disk(&dir).len(), 1, "the claim's row is still there");
+        assert!(kept.handed_over((&asked, "d1"), None));
+        assert!(on_disk(&dir).is_empty(), "its prompt may go");
         let _ = std::fs::remove_dir_all(dir);
     }
 

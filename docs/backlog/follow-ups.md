@@ -1142,13 +1142,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the pause comes before a restart of the machine, the run would be lost anyway; what is missing is that the person is told. Once the
   figure is right (t-19502) and the window says "busy in the background", the preview can say it beside that agent with the same words. To
   wait for it is not meant: a dev server under load would hold the pause up for ever.
-- **A card can stay claimed for an agent that never got it if its node ends before the pending claim is recorded** (t-18337 rest,
-  narrowed by t-18985, 2027-01-01). The hub may have committed the claim while its node still waits for the answer; the node's
-  give-back record is kept only after that wait and its callback have both ended, so the gap need not end with the 10-second wait.
-  A node that ends first cannot recover that claim by its digest on restart. A person's **Take back** opens it; an agent that stays
-  running in its keeper can keep the claim, so merely restarting the node is not a guaranteed repair. Recording the pending claim
-  before asking and safely transferring that record before a prompt can be sent remains a separate change. The flow-forgotten case
-  is covered by t-18528's durable claim record (confirmed by t-18985); a late legacy claim's missing record is fixed by t-18985.
+- **Two small gaps in which a card can stay claimed for an agent that never got it when its node ends** (t-19468, the rest of t-18337,
+  2027-01-02). A node now writes the claim down before it asks, and gives it back at its next start. Left are: no row was written, as the
+  disk took none or 256 rows stood already (the prompt is not held back for that, or a full disk would stop every give), and a prompt that
+  leaves at once, between the write that takes the row off and the send (by reading, about as long as a write; not measured). A person's
+  **Take back** opens such a card. A claim that replaces another agent's (a hand-over, a reassignment) is not watched and writes nothing
+  down, as before.
 - **A leader's give without a reference is not given back when its claim gets no answer** (t-18337, narrowed by t-18528, 2026-12-31).
   A person's give and a leader's give with a reference are given back by the digest of their reference since t-18528. A leader's give
   can still omit the reference when the target does not offer `task.dispatch_ref.v1`, the grant's owner is unknown, or issuing it fails

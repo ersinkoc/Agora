@@ -411,8 +411,12 @@ note.
   gone out.
   The hub keeps the same guarded claim identity for a late legacy claim whose full-length reference was forgotten or whose leader's
   grant no longer holds (t-18985), independently of the flow's delivery and without creating dispatch provenance. A card the flow
-  stopped or replaced can therefore be released once its machine confirms that it never received the claim's answer. This does not
-  cover a node that ended before recording its pending give-back, or a legacy give with no reference; the follow-ups retain both.
+  stopped or replaced can therefore be released once its machine confirms that it never received the claim's answer. A legacy give with
+  no reference is not covered; the follow-ups keep it.
+  A node that ends while it waits for the claim's answer gives that claim back at its next start (t-19468): right before it asks it
+  writes the give's digest to `untyped-gives.json`. When the answer is here, one write puts the prompt's own row in its place, or none
+  for a prompt that leaves at once, and only then may the prompt go. If that row can be taken off the disk in no way, the prompt is not
+  sent and the card goes back (`board.not_saved`). A disk that took no row before the question holds no prompt back.
   An older machine with a newer hub: the card goes back when the refusal arrives, and stays claimed when the link was cut. A newer machine
   with an older hub: the card goes back when the claim's answer comes late, and otherwise stays claimed.
 - **A node that stops lets a prompt being typed finish**, for at most half a second (t-15678). One its agent does not read is cut off

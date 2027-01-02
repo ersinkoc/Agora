@@ -262,12 +262,28 @@ pub(super) fn task_dispatch_claiming(
             return Err(e);
         }
     };
+    // t-19468: the row that gives the claim back should the node end here. Any way out below takes it off; a prompt only follows once it is
+    // handed over, or the next start would give away again what the agent works on.
+    let asked = claim.asked;
     let given = Given {
         agent: id.clone(),
         task_id: d.task_id.clone(),
         shared: claim.shared,
         anchor: claim.anchor,
         leader,
+    };
+    let hand_over = |asked: Option<crate::task_dispatch::kept::Asked>, queued: Option<bool>| {
+        let now = queued.map(|queued| (&given, run, queued));
+        if asked.is_none_or(|asked| asked.handed_over(now)) {
+            return Ok(());
+        }
+        crate::log_line!(
+            "task {}: not given to {}: the row that would give it away again after a restart could not be taken off the disk",
+            given.task_id,
+            given.agent.as_str()
+        );
+        mesh.give_back_with_reason(&given, v1::DispatchFailureReason::Refused);
+        Err(Error::new(ErrorCode::BoardNotSaved).with("project_id", project.as_str()))
     };
     if let Some((e, reason)) = super::team::lapsed_in_claim(ctx, &given, crate::grants::now_ms()) {
         if let Some(t) = token {
@@ -333,6 +349,7 @@ pub(super) fn task_dispatch_claiming(
                                 prompt: claim.prompt.clone(),
                                 given: given.clone(),
                             };
+                            hand_over(asked, Some(false))?;
                             // t-15701: until its Enter is written, which a program that does not read can put off.
                             dispatches.kept.unmarked(&given, run);
                             let start = dispatches.track_direct(&given);
@@ -378,6 +395,10 @@ pub(super) fn task_dispatch_claiming(
                         prompt: claim.prompt.clone(),
                         given: given.clone(),
                     };
+                    if let Err(e) = hand_over(asked, Some(true)) {
+                        dispatches.cancel(&id, token);
+                        return Err(e);
+                    }
                     // t-15701: known to the node's next start before it waits.
                     dispatches.kept.waits(&given, run);
                     if dispatches.fill(token, held) {
@@ -391,6 +412,10 @@ pub(super) fn task_dispatch_claiming(
     } else {
         // t-15701: a prompt that will wait in the agent's queue is known to the node's next start before it does, one that goes out now
         // is not. Which of the two it is may change while the disk is written, with the supervisor's lock let go.
+        if asked.is_some() {
+            let waits = !ctx.sup().adapter_free(&id);
+            hand_over(asked, waits.then_some(false))?;
+        }
         let mut sup = ctx.sup();
         let mut agreed = false;
         for _ in 0..3 {

@@ -927,15 +927,22 @@ impl MeshServer {
             Arc::clone(&self.dispatches),
         );
         Arc::new(ClaimWatch {
+            asked: (claim.given.clone(), claim.digest.clone()),
+            dispatches: Arc::clone(&dispatches),
             state: Mutex::default(),
             settle: Box::new(move |said| {
+                let asked = claim.clone();
                 let mut claim = claim.clone();
                 match (said, claim.given.anchor.as_mut()) {
-                    (ClaimSaid::Refused, _) => return,
-                    (ClaimSaid::Made(revision), Some(anchor)) => anchor.revision = revision,
-                    _ => {}
+                    (ClaimSaid::Refused, _) => asked.settled(&dispatches),
+                    (ClaimSaid::Made(revision), Some(anchor)) => {
+                        anchor.revision = revision;
+                        claim.wait_for_the_hub(&queue, &dispatches);
+                        // Named by its revision now.
+                        asked.settled(&dispatches);
+                    }
+                    _ => claim.wait_for_the_hub(&queue, &dispatches),
                 }
-                claim.wait_for_the_hub(&queue, &dispatches);
             }),
         })
     }
@@ -4111,6 +4118,7 @@ impl MeshServer {
                     prompt,
                     shared: false,
                     anchor: None,
+                    asked: None,
                 })
                 .map_err(|e| e.to_error(limits))
         };
@@ -4616,6 +4624,7 @@ impl MeshServer {
                         prompt,
                         shared: false,
                         anchor: None,
+                        asked: None,
                     })
                     .map_err(|e| e.to_error(&limits))
             };
@@ -4688,6 +4697,7 @@ impl MeshServer {
             args["replace_claim_revision"] = json!(replace_revision.to_string());
         }
         let claim_args = args.to_string();
+        let mut asked = None;
         let claimed = match dispatch {
             Some((reference, run)) => {
                 // t-18528: a person's or a leader's give is watched as a flow's is; a transfer's claim (it replaces one) is not.
@@ -4695,6 +4705,9 @@ impl MeshServer {
                     .then(|| self.watch_claim(project, agent, task_id, flow, reference));
                 let told = watch.clone();
                 let route = self.board_route(project, |link, done| {
+                    if let Some(watch) = &told {
+                        watch.asking();
+                    }
                     let done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send> = match told {
                         Some(watch) => Box::new(move |answer| {
                             let said = ClaimSaid::of(&answer);
@@ -4713,8 +4726,10 @@ impl MeshServer {
                     )
                 });
                 let heard = matches!(&route, BoardRoute::Shared(v) if tool_text(v).is_some());
-                if let Some(watch) = watch.filter(|_| !heard) {
-                    watch.given_up();
+                match watch {
+                    Some(watch) if heard => asked = Some(watch.heard()),
+                    Some(watch) => watch.given_up(),
+                    None => {}
                 }
                 route
             }
@@ -4781,6 +4796,7 @@ impl MeshServer {
             prompt,
             shared: true,
             anchor,
+            asked,
         })
     }
 

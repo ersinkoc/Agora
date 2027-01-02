@@ -1889,6 +1889,230 @@ mod tests {
         }
     }
 
+    /// A hub that takes the claim, and reads the node's file of untyped gives while it does: what a node that ends there leaves behind.
+    #[derive(Default)]
+    struct SeesFile {
+        file: std::path::PathBuf,
+        seen: Mutex<Vec<String>>,
+        /// Once it has read the file, nothing can replace or remove it any more.
+        stuck: bool,
+        released: Mutex<Vec<v1::DispatchFailureReason>>,
+    }
+
+    impl crate::mesh_server::RemoteLink for SeesFile {
+        fn post(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[String],
+            done: Box<dyn FnOnce(Result<(), String>) + Send>,
+        ) {
+            done(Err("node.offline".into()));
+        }
+
+        fn board(&self, _: &str, _: &str, _: &str, _: &str, done: Done) {
+            let card = serde_json::json!([
+                {"task_id": "t-1", "title": "a card", "detail": "", "status": "open"}
+            ]);
+            CardLink::answer(done, &card);
+        }
+
+        fn claim_dispatched(&self, _: &str, _: &str, _: &str, _: [u8; 16], _: &[u8], done: Done) {
+            let now = std::fs::read_to_string(&self.file).unwrap_or_default();
+            self.seen.lock().unwrap().push(now);
+            if self.stuck {
+                let _ = std::fs::remove_file(&self.file);
+                std::fs::create_dir_all(self.file.join("in the way")).unwrap();
+            }
+            CardLink::answer(
+                done,
+                &serde_json::json!({"ok": true, "claim_revision": "7"}),
+            );
+        }
+
+        fn release_dispatch(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            why: v1::DispatchFailureReason,
+            done: Done,
+        ) {
+            self.released.lock().unwrap().push(why);
+            CardLink::answer(done, &serde_json::json!({"ok": true}));
+        }
+    }
+
+    /// A node with one agent of its own, structured or in a terminal, and a flow that gives it card `t-1`; its data folder, and the give.
+    fn one_give(name: &str, terminal: bool) -> (Node, PathBuf, v1::TaskDispatch) {
+        let dir = dir_of(name);
+        let repo = dir.join("proj");
+        std::fs::create_dir_all(&repo).unwrap();
+        let project = agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap();
+        let program = if terminal {
+            // It takes a paste, and reads what it is given.
+            "[process]\nlaunch = [\"sh\", \"-c\", \"printf '\\\\033[?2004h'; exec cat\"]\n"
+                .to_string()
+        } else {
+            let fake = serde_json::to_string(&crate::supervisor::fake_agent_bin::path()).unwrap();
+            format!("[adapter]\ncommand = [{fake}, \"--adapter\", \"--turns\"]\n")
+        };
+        let mut sup = supervisor();
+        sup.register(
+            agora_adapters::Manifest::parse(&format!(
+                "kind = \"chat\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 2\n{program}"
+            ))
+            .unwrap(),
+        );
+        let request = crate::supervisor::StartRequest {
+            kind: "chat".into(),
+            checkout: repo.clone(),
+            worktree_root: repo.clone(),
+            name: "chat".into(),
+            base: None,
+        };
+        let agent = sup
+            .start_in_directory(&request, project.clone(), std::time::Instant::now())
+            .unwrap();
+        let project = project.to_string();
+        let n = node_with(dir, sup, repo);
+        statements(&n, &project);
+        started(&n, &project, agent.as_str(), 7);
+        n.mesh
+            .take_team_statement(&team(&project, agent.as_str()))
+            .unwrap();
+        n.mesh
+            .mesh()
+            .lock()
+            .unwrap()
+            .register(agora_mesh::broker::AgentInfo {
+                id: agent.clone(),
+                kind: "chat".into(),
+                node: "n".into(),
+                project: project.clone(),
+                label: "chat".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+        let data = n.dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        n.mesh.dispatches().kept.open(&data);
+        let now = crate::grants::now_ms();
+        let s = flow(&n.owner, &project, agent.as_str(), now + HOUR, true);
+        n.mesh.hub_statements().unwrap().take_flow(&s, now).unwrap();
+        let d = give(&s, "developer", agent.as_str());
+        let takes_a_paste = || {
+            let sup = n.ctx.sup();
+            sup.terminal(&agent).is_some_and(|t| t.bracketed_paste())
+        };
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while terminal && !takes_a_paste() {
+            assert!(std::time::Instant::now() < end, "it never took a paste");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        (n, data, d)
+    }
+
+    fn gives(n: &Node, d: &v1::TaskDispatch) -> Result<(), ErrorCode> {
+        let given = hub_flow_dispatch(&n.ctx, d, crate::grants::now_ms(), true, &mut |_, _| true);
+        given.map(|_| ()).map_err(|e| e.code)
+    }
+
+    /// t-19468: what names the claim cannot be taken off the disk any more: its prompt does not go out, or the next start would give away
+    /// again what its agent works on. The card goes back. A disk that took nothing from the start holds no prompt back.
+    #[test]
+    fn a_claims_row_that_cannot_go_gives_the_card_back_and_a_full_disk_stops_no_give() {
+        // A structured agent, a terminal that takes the prompt now, and one whose prompt would be held: it was given one just now.
+        for (terminal, held) in [(false, false), (true, false), (true, true)] {
+            if terminal && !agora_platform::PTY_SUPPORTED {
+                continue;
+            }
+            let what = format!("terminal {terminal}, held {held}");
+            let (n, data, d) = one_give(&format!("claim-row-stuck-{terminal}-{held}"), terminal);
+            let agent = AgentId::new(d.agent_id.clone());
+            let dispatches = n.mesh.dispatches();
+            if held {
+                let now = std::time::Instant::now();
+                let token = dispatches.reserve(&agent, now).unwrap();
+                let first =
+                    dispatches.decide(&agent, token, agora_core::AgentState::Unknown, false, now);
+                assert_eq!(first, Some(crate::task_dispatch::Slot::PasteNow));
+            }
+            let hub = Arc::new(SeesFile {
+                file: data.join("untyped-gives.json"),
+                stuck: true,
+                ..Default::default()
+            });
+            n.mesh.set_remote(hub.clone());
+            assert_eq!(gives(&n, &d), Err(ErrorCode::BoardNotSaved), "{what}");
+            let refused = [v1::DispatchFailureReason::Refused];
+            assert_eq!(*hub.released.lock().unwrap(), refused, "{what}");
+            assert!(dispatches.is_empty(), "{what}: nothing waits");
+            let now = std::time::Instant::now();
+            assert!(
+                dispatches.reserve(&agent, now).is_ok(),
+                "{what}: its place is free"
+            );
+        }
+
+        let (n, data, d) = one_give("claim-row-full", false);
+        // A folder in the file's place from the start: no row gets to the disk.
+        std::fs::create_dir_all(data.join("untyped-gives.json").join("in the way")).unwrap();
+        let hub = Arc::new(SeesFile::default());
+        n.mesh.set_remote(hub.clone());
+        assert_eq!(gives(&n, &d), Ok(()));
+        assert!(hub.released.lock().unwrap().is_empty());
+    }
+
+    /// t-19468: a node that ends between its question and the hub's answer knows nothing of the claim but what it wrote before it asked.
+    /// Its next start gives that claim back by the digest; once the prompt went out, nothing on the disk names the claim any more.
+    #[test]
+    fn a_node_that_ends_before_the_claims_answer_gives_it_back_at_its_next_start() {
+        let (n, data, d) = one_give("claim-crash", false);
+        let file = data.join("untyped-gives.json");
+        let hub = Arc::new(SeesFile {
+            file: file.clone(),
+            ..Default::default()
+        });
+        n.mesh.set_remote(hub.clone());
+        assert_eq!(gives(&n, &d), Ok(()));
+
+        let digest = ring::digest::digest(&ring::digest::SHA256, &d.dispatch_ref);
+        let digest = hex(digest.as_ref());
+        let left = std::fs::read_to_string(&file).unwrap_or_default();
+        assert!(!left.contains(&digest), "its prompt went out: {left}");
+        let seen = hub.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1, "asked once");
+        assert!(
+            seen[0].contains(&digest),
+            "before the question: {}",
+            seen[0]
+        );
+
+        // The node ended there: a new one over the file as it was at the question.
+        let after = n.dir.join("after");
+        std::fs::create_dir_all(&after).unwrap();
+        std::fs::write(after.join("untyped-gives.json"), &seen[0]).unwrap();
+        let again = crate::mesh_server::MeshServer::new(
+            &n.dir.join("m2"),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        again.give_back_untyped_of_last_run(&after, |_| Some([7; 16]));
+        let lost = Arc::new(LostLink::default());
+        lost.found.store(true, std::sync::atomic::Ordering::Relaxed);
+        again.set_remote(lost.clone());
+        again.hub_welcomed(&[agora_protocol::handshake::BOARD_HISTORY_V1.to_string()]);
+        let args = serde_json::json!({"task_id": "t-1", "dispatch_digest": digest}).to_string();
+        assert_eq!(
+            *lost.released.lock().unwrap(),
+            [(args, v1::DispatchFailureReason::Refused)]
+        );
+        let left = std::fs::read_to_string(after.join("untyped-gives.json")).unwrap_or_default();
+        assert!(!left.contains(&digest), "given back once: {left}");
+    }
+
     /// t-17692: when a person cancels an agent's turn and throws its queue away (`drop_queue: true`), a queued shared-flow dispatch
     /// goes back as `Unspecified` on purpose (so it stops for the person), unlike an agent that merely ended (`Refused`).
     #[test]

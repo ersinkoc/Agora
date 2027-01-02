@@ -1838,6 +1838,7 @@ impl MeshServer {
                 revision,
                 previous,
             }),
+            asked: None,
         })
     }
 }
