@@ -3827,7 +3827,16 @@ impl MeshServer {
                 reason
             };
             if given.shared || given.leader.is_some() || !row.waited() {
-                self.give_back_with_reason(&given, reason);
+                // A failed local give-back retries the same history edit as an in-memory retry.
+                let dropped_flow = if !given.shared
+                    && !row.waited()
+                    && reason == agora_protocol::v1::DispatchFailureReason::Refused
+                {
+                    given.leader.as_ref().and_then(|tag| tag.flow)
+                } else {
+                    None
+                };
+                self.give_back_again(&given, reason, None, dropped_flow);
                 continue;
             }
             // Given by the leader or a person, on this node's own board: nobody else gives it again, so the leader hears of it.
@@ -4847,7 +4856,7 @@ impl MeshServer {
                         return released;
                     }
                     Err(error) => {
-                        kept.not_taken(&given, reason);
+                        kept.not_taken_with_flow(&given, reason, dropped_flow);
                         crate::log_line!(
                             "local board: could not commit dispatch release: {}",
                             error.code.as_str()

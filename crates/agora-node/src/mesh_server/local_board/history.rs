@@ -281,7 +281,8 @@ impl LocalBoards {
         now_ms: u64,
     ) -> Option<Undo> {
         let run = self.flow_runs.get(task)?;
-        if run.flow_sha256.as_slice() != flow {
+        // The owner can stop the run just before the agent exits with the give still queued.
+        if run.flow_sha256.as_slice() != flow || run.paused_why == "stopped" {
             return None;
         }
         // The run can already be at wait. The latest give at this claim names the actual step.

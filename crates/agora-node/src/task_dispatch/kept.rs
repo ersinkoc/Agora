@@ -409,7 +409,20 @@ impl Kept {
 
     /// The board could not take the give-back of `given` yet.
     pub(crate) fn not_taken(&self, given: &Given, reason: DispatchFailureReason) {
+        self.not_taken_with_flow(given, reason, None);
+    }
+
+    /// A failed local release must keep the dropped give's flow for the history retry, too.
+    pub(crate) fn not_taken_with_flow(
+        &self,
+        given: &Given,
+        reason: DispatchFailureReason,
+        dropped_flow: Option<[u8; 32]>,
+    ) {
         let row = Row::of(given, None).map(|mut row| {
+            if let Some(flow) = dropped_flow {
+                row.flow = Some((row.project.clone(), hex(&flow)));
+            }
             row.back = Some(reason as i32);
             row
         });

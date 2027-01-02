@@ -4069,6 +4069,88 @@ next = "take"
         }
     }
 
+    #[test]
+    fn t19065_a_dropped_give_keeps_its_history_after_a_failed_write_and_restart() {
+        dropped_give_history(false);
+    }
+
+    #[test]
+    fn t19065_a_stop_before_queue_withdrawal_does_not_also_report_a_missed_give() {
+        dropped_give_history(true);
+    }
+
+    fn dropped_give_history(stopped: bool) {
+        let w = with_agent(&format!("dropped-history-{stopped}"));
+        let (n, ctx) = (&w.n, &w.n.ctx);
+        let data = n.dir.join("data");
+        n.mesh.give_back_untyped_of_last_run(&data, |_| None);
+        let (_, sent) = super::super::actions::submit_to_adapter_inner(
+            ctx,
+            ctx.sup(),
+            &w.agent,
+            "hold:busy",
+            Vec::new(),
+            Vec::new(),
+            |_| (),
+        );
+        assert_eq!(sent.map_err(|e| e.code), Ok((false, 0)));
+        let task = agent_task(n, "work");
+        n.mesh
+            .drive_flows(crate::grants::now_ms(), &mut Default::default());
+        let (tag, given) = n.mesh.dispatches().queued_flow_gives().remove(0);
+        if stopped {
+            // The Stop has committed, but take_back_flow_work has not withdrawn the queued prompt yet.
+            let sha = given.leader.as_ref().unwrap().flow.unwrap();
+            n.mesh.stop_flow(P, &sha).unwrap();
+        } else {
+            n.mesh.fail_next_board_write();
+        }
+        let before = n.mesh.card_run_for_test(&task).unwrap();
+        n.mesh.give_back_dropped(&w.agent, &[tag]);
+        assert_eq!(holder(n, &task).is_some(), !stopped);
+        if !stopped {
+            assert!(n.mesh.dispatches().kept.has(&given));
+        }
+        for folder in ["m2", "m3"] {
+            let again = crate::mesh_server::MeshServer::new(
+                &n.dir.join(folder),
+                agora_mesh::broker::Limits::default(),
+            )
+            .unwrap();
+            again.open_local_boards(&data, "n", &BTreeSet::from([P.to_string()]));
+            again.give_back_untyped_of_last_run(&data, |_| None);
+            again.retry_releases();
+            let card = again.read_own_board(P, &task).unwrap();
+            assert!(again
+                .mesh()
+                .lock()
+                .unwrap()
+                .board_task(P, &task)
+                .unwrap()
+                .owner
+                .is_none());
+            assert_eq!(again.card_run_for_test(&task).unwrap(), before);
+            let missed = card
+                .history
+                .iter()
+                .filter(|e| {
+                    e.kind() == v1::TaskHistoryKind::FlowStep
+                        && e.actor_agent_id == "flow:give"
+                        && e.text == "give · not_delivered · went back 0"
+                })
+                .count();
+            assert_eq!(
+                missed,
+                usize::from(!stopped),
+                "{folder}: {:?}",
+                card.history
+            );
+            assert!(crate::task_dispatch::kept::Kept::default()
+                .open(&data)
+                .is_empty());
+        }
+    }
+
     /// t-15701: a give waits in a structured agent's queue when the node ends. A start of the node over the same folder gives its card back,
     /// while the agent runs that very run or none; not one of another run, nor one whose prompt went out.
     #[test]

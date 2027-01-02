@@ -643,10 +643,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Who may wake an idle agent is set only in a file** (2026-12-25). `mesh.wake_terminal = off | leader | any` is a line of the node policy,
   read when the node starts; the window neither shows it nor offers to change it, so a person whose agents stay asleep cannot see why.
   Showing it needs a field in the node's snapshot, and changing it from the window is a policy change the node must check itself (ADR-0020).
-- **A failed give-back can lose its history across a node restart** (t-18156, 2026-12-31). If the local board cannot write the
-  release of a queued flow task when its agent stops, an in-memory retry knows the flow. If the node exits before it can retry,
-  the saved refusal lacks that context. The card can reopen without the flow's `not_delivered` line. If an agent exits after the owner
-  stops the whole flow but before the node withdraws the queued task, the history can show both the stop and the missed delivery.
 - **A request's words are three or four letters wide on a small phone with large text** (t-18037, 2026-12-31). At 320 px with 200% text
   the card on Home keeps its two icons beside the words. Nothing is cut. Below the icons the words would have the whole width; the card's
   words, order and buttons would stay. Where a request's parts stand is the maintainer's to decide.
