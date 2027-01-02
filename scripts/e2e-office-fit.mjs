@@ -230,6 +230,25 @@ try {
     } finally { await ctx.close(); }
   }, tally);
 
+  // Just above the compact height the full controls can wrap over the last row of buildings.
+  await net.part('Wide Office controls leave the campus labels clear', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 960, height: 900 }, locale: 'tr', reducedMotion: 'reduce' });
+    try {
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${port}/?office-fleet=m12#/office`);
+      await page.addStyleTag({ content: '.office-stage { max-height: 26rem; }' });
+      await page.locator('.office-camera-buttons button:visible').first().waitFor();
+      await page.locator('.office-building-tag:visible').first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      await page.waitForTimeout(1000);
+      const issues = await page.locator('.office-building-tag:visible, .office-needs-chip:visible').evaluateAll(tags => {
+        const top = document.querySelector('.office-hud').getBoundingClientRect().top;
+        return tags.filter(tag => tag.getBoundingClientRect().bottom > top + 1).map(tag => tag.title || tag.innerText);
+      });
+      if (issues.length) fail('Wide Office controls cover ' + issues.join(', '));
+    } finally { await ctx.close(); }
+  }, tally);
+
   // t-15922: at 1440 px the two panels leave about 700 px for the scene. In Turkish, with
   // motion reduced, Full screen used to be the only control left on a second row.
   await net.part('Turkish Office controls', async () => {

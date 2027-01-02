@@ -1162,7 +1162,7 @@ export class OfficeScene {
   }
 
   /** t-3145: how far the title card reaches down over the canvas, and the controls up, in CSS px (0 where they leave the campus alone,
-   *  as on a wide stage). The campus is framed between them the next time the camera is at home. */
+   *  as the title does on a wide stage). The campus is framed between them the next time the camera is at home. */
   setInsets(top: number, bottom: number, labelTop = top) {
     const frameChanged = Math.abs(top - this.insets.top) >= 1 || Math.abs(bottom - this.insets.bottom) >= 1;
     if (!frameChanged && Math.abs(labelTop - this.insets.labelTop) < 1) return;
