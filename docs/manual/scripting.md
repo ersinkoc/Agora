@@ -39,7 +39,7 @@ agora agent list
   package runner, such as `npx`, is on this machine), or for a missing kind the folder off the `PATH` that holds its program.
 - `agora agent list` prints one line per agent: `AGENT_ID<TAB>KIND<TAB>STATE<TAB>RUN`, where RUN is `running` or `stopped`. After
   the node restarted, an agent it found interrupted has `interrupted` in the fourth column and a fifth: `still-running`, `resume` or
-  `start-again`.
+  `start-again`. When there are no agents, it prints a sentence instead of nothing; a script tells the two apart by checking for a tab in each line.
 - A state is one of these words: `working`, `blocked` (it waits for the person), `idle`, `done`, `unknown`.
 
 ## The first message in the window
@@ -215,8 +215,9 @@ switch ($LASTEXITCODE) {
 In Bash or sh, use this form.
 
 ```sh
-agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800
-case $? in
+rc=0
+agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800 || rc=$?
+case $rc in
   0) echo "done" ;;
   3) echo "it needs you" ;;
   5) echo "still working after 30 minutes" ;;

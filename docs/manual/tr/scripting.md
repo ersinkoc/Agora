@@ -39,7 +39,7 @@ agora agent list
   Dördüncü bir sütun gelebilir: ajanı ilk başlatmada indirilen kurulu bir türde `downloads` (bu makinede yalnızca `npx` gibi bir paket
   çalıştırıcı vardır), eksik bir türde ise programın bulunduğu, `PATH` dışındaki klasör.
 - `agora agent list` her ajan için `AGENT_ID<TAB>KIND<TAB>STATE<TAB>RUN` biçiminde bir satır yazdırır. RUN, `running` veya `stopped` olur.
-  Yerel hizmet yeniden başladığında kesintiye uğradığını saptadığı ajanların dördüncü sütununda `interrupted`, beşincisinde `still-running`, `resume` veya `start-again` görünür.
+  Yerel hizmet yeniden başladığında kesintiye uğradığını saptadığı ajanların dördüncü sütununda `interrupted`, beşincisinde `still-running`, `resume` veya `start-again` görünür. Hiç ajan yoksa boş çıktı yerine bir cümle yazdırır; bir betik ikisini ayırmak için satırda sekme olup olmadığına bakar.
 - Durum değerleri `working`, `blocked` (sizi bekliyor), `idle`, `done` ve `unknown` olabilir.
 
 ## Pencerede ilk mesaj
@@ -213,8 +213,9 @@ switch ($LASTEXITCODE) {
 Bash veya sh kullanıyorsanız bu örneği çalıştırın.
 
 ```sh
-agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800
-case $? in
+rc=0
+agora agent prompt agent-1 "run the tests and fix what fails" --wait --timeout 1800 || rc=$?
+case $rc in
   0) echo "done" ;;
   3) echo "it needs you" ;;
   5) echo "still working after 30 minutes" ;;
