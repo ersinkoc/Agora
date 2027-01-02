@@ -20,7 +20,7 @@
   .window-notices { @apply pointer-events-none fixed top-14 z-30 flex max-w-[min(26rem,calc(100vw-2rem-var(--toast-end,0px)))] flex-col items-end gap-2; inset-inline-end: calc(var(--toast-end, 0px) + 1rem); }
   .window-notices > .updated-notice { @apply pointer-events-auto static max-w-full; }
   /* Phone frames reserve the same row at the bottom. Keep these DOM nodes in place: copy selection, focus and closed state survive. */
-  .window-notices--phone { @apply max-w-none items-stretch overflow-y-auto; }
+  .window-notices--phone { @apply max-w-none items-stretch overflow-y-auto; container: phone-notices / inline-size; font-size: var(--text-body); }
   .window-notices--phone > .updated-notice { @apply shrink-0; }
   .updated-notice__icon { @apply size-4 text-accent; }
   .updated-notice__text { @apply min-w-0 flex-1; }
@@ -28,6 +28,14 @@
   .updated-notice--stacked { @apply max-[40rem]:flex-wrap; }
   .updated-notice--stacked > .updated-notice__text { @apply max-[40rem]:basis-[calc(100%-1.75rem)]; }
   .updated-notice--stacked > [data-updated-reload] { @apply max-[40rem]:ms-7; }
+  /* Large text on a phone (em: it grows with the text): the words take the row and the buttons go under them together, never over them; on the
+     narrowest the icon gives its room to the words. At 100 % every phone from 300 px keeps one row. */
+  @container phone-notices (max-width: 22.5em) {
+    .updated-notice { flex-wrap: wrap; }
+    .updated-notice > .updated-notice__text { flex-basis: calc(100% - 2.5rem); }
+    .updated-notice > :last-child { margin-inline-start: auto; }
+  }
+  @container phone-notices (max-width: 13em) { .updated-notice { column-gap: 0.25rem; padding-inline: 0.375rem; } .updated-notice > .updated-notice__icon { display: none; } }
   /* The container of the kit's narrow rules (kit.css): under 28rem the button stands below the words, under 17rem they take the full width. */
   .part-updated { @apply grid h-full min-h-0 place-items-center; inline-size: 100%; padding: min(1rem, 5vw); container: kit-callout / inline-size; }
   /* Large text on a small phone: every part of the note takes the full width, so no word is broken. */
