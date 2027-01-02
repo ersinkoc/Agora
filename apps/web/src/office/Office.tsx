@@ -587,6 +587,8 @@ export default function Office({ Renderer, planOnly = false, onShowScene, state,
       setRecallCues([]);
       timeInitialized.current = false;
       booted.current = false;
+      // Back in 3D it starts like an Office opened again: after the last picture is done, with the window free (t-19515).
+      setScene(undefined);
       return;
     }
     if (!Scene || !host.current || !labels.current) return;

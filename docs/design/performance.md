@@ -3743,6 +3743,23 @@ p95 of 18.5 ms is that pacing too (it read 15.6 ms on `5029403fd` with the same 
 65–115 ms) are swiftshader drawing WebGL in software, as before. At 4 MB per pane the five floods end before the echo step's keys, so
 that step measures the echo, not input against output: `perf-panes.mjs 16` does that ("Many panes" above).
 
+### The Office's first picture without a graphics card (t-19515, 2027-01-02)
+
+AERO, Chrome 159 drawing in software, two agents, 1440 × 900, no load. From the press on the Office until the first picture is drawn
+(a fence passes), median of three, in milliseconds. Without a graphics card the window shows no new frame meanwhile.
+
+| What the picture has | Drawn after |
+| --- | --- |
+| Before: the room's light at 256 a side | 2566 |
+| The room's light at 128 | 1856 |
+| **Now: at 64** | **1695** |
+| At 32 | 1622 |
+| No room light (it looks clearly different) | 1356 |
+
+The light is made anew at every opening, on the graphics card or in its place. At 64 no pixel of the campus, of a floor or of a near view
+differs by more than 8 of 255, in both themes; at 16 the light breaks. Shadows, smoothing and a smaller picture won 0.1 to 0.3 s each in
+one run and stay as they were. On a computer with a graphics card none of this was measured.
+
 ### The 3D Office while agents change state (t-635, 2026-12-01)
 
 white measured the 3D Office on WHITE (Edge 158 and the desktop app's WebView2, RTX 5080, a throw-away hub, 6 agents flipping

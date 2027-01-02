@@ -23,6 +23,7 @@ vi.mock('./scene', () => ({
   },
 }));
 
+import { releaseContext } from './releaseContext';
 import { Renderer, preloadRenderer } from './rendererPart';
 import Office, { activeRepositoryNode, type OfficeState } from './Office';
 
@@ -140,6 +141,29 @@ it('keeps the complete directory usable without a renderer and returns to a live
   draw(false);
   expect(updateScene.mock.lastCall?.[1].machine).toBe('node-1');
   expect(host.querySelector('.office-stage')).not.toBeNull();
+});
+
+it('waits with 3D after Plan until the last picture is done (t-19515)', () => {
+  const state = makeState('github.com/org/repo#1');
+  const draw = (planOnly: boolean) => act(() => root.render(<Office Renderer={Renderer} state={state} planOnly={planOnly} onOpen={() => {}} />));
+  draw(false);
+  draw(true);
+  createScene.mockClear();
+  vi.useFakeTimers();
+  try {
+    let drawn = false;
+    const lose = vi.fn();
+    releaseContext({ SYNC_GPU_COMMANDS_COMPLETE: 1, SYNC_STATUS: 2, SIGNALED: 3, fenceSync: () => ({}) as WebGLSync, flush: () => {}, deleteSync: () => {},
+      isContextLost: () => false, getSyncParameter: () => (drawn ? 3 : 0) }, lose);
+    draw(false);
+    act(() => { vi.advanceTimersByTime(500); });
+    expect(createScene).not.toHaveBeenCalled();
+    expect(host.querySelector('.office-stage [data-loading]')).not.toBeNull();
+    drawn = true;
+    act(() => { vi.advanceTimersByTime(100); });
+    expect(lose).toHaveBeenCalledTimes(1);
+    expect(createScene).toHaveBeenCalledTimes(1);
+  } finally { vi.useRealTimers(); }
 });
 
 it('shows a folded phone summary in the scene and opens the directory on a visit', () => {

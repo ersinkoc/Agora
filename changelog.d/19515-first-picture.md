@@ -1,0 +1,1 @@
+- The Office shows its first picture about a third sooner on a computer without a graphics card.

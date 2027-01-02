@@ -1,12 +1,12 @@
 import type { MachineColour } from '../net/machineColour';
 import {
-  ACESFilmicToneMapping, Box3, Color, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, PMREMGenerator, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
+  ACESFilmicToneMapping, Box3, Color, CurvePath, DirectionalLight, Group, HemisphereLight, LineCurve3, Mesh, MeshBasicMaterial, PCFShadowMap, PerspectiveCamera, QuadraticBezierCurve3, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TextureLoader, TubeGeometry, Vector2, Vector3, WebGLRenderer, type Curve,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
 import { onBreak, stalled, taskColumns } from './model';
 import { releaseContext } from './releaseContext';
+import { roomLight } from './roomLight';
 import { CAMPUS_DESKS, DESK_LIMIT, FLOOR_LIMIT, includePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
 import { campusGrid, fitCampus, perimeterGardens, pavilionFront, PARK_D, PARK_W, POST_SETBACK } from './campusPlan';
@@ -133,7 +133,7 @@ export class OfficeScene {
   private sun = new DirectionalLight(0xffffff);
   private fill = new DirectionalLight();
   private rim = new DirectionalLight();
-  private envRT: ReturnType<PMREMGenerator['fromScene']> | null = null;
+  private envRT: ReturnType<typeof roomLight> | null = null;
   private camera = new PerspectiveCamera(35, 1, 0.1, 750);
   private renderer: WebGLRenderer;
   private controls: OrbitControls;
@@ -276,11 +276,7 @@ export class OfficeScene {
     // held the page for most of a second. `sizeCanvas` then finds the size already set.
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.sizeCanvas(Math.max(1, host.clientWidth), Math.max(1, host.clientHeight));
-    const pmrem = new PMREMGenerator(this.renderer);
-    const envScene = new RoomEnvironment();
-    this.envRT = pmrem.fromScene(envScene, 0.04);
-    envScene.dispose();
-    pmrem.dispose();
+    this.envRT = roomLight(this.renderer);
     this.scene.environment = this.envRT.texture;
     this.scene.environmentIntensity = this.palette.daylight ? 0.52 : 0.34;
     this.oak = new TextureLoader().load(oakUrl, () => {
