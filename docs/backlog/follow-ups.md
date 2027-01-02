@@ -662,6 +662,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A change still pays for all agents once** (measured 2026-12-31, `scripts/perf-board.mjs`, AERO). With 500 agents and about five changes
   a second the window works 47 to 50 ms of each second with Home open (76 agents: 21 to 24 ms), after its list of agents is made once a
   change and no longer seven times (t-17994). What is left is that one list, the boards and the drawing. A change should cost what it changes.
+  Measured again 2027-01-01 (t-18968, about four changes a second, not minified): the drawing is most of it, 40 of 68 ms on Home and 82 of
+  142 ms on a board; making the list takes 11 to 12. Two mends are in, and a board went from about 140 to 116 ms a second, Home stayed
+  (`docs/design/performance.md`). Two more were tried and gained nothing beyond the spread of three rounds, so do not build them again
+  without a new profile: reading a lane's edge outside the drawing (board 113 after 116), and keeping the object of every agent that did
+  not change (board 120 before and after, Home 61 and 59). Why the last one saves nothing was not looked into.
 - **The website's build belongs before a round is frozen** (2026-12-30). It ran last in round 64 and found two pages that differ from their
   Turkish ones when the tree was already under test on five machines. It takes a quarter of a minute.
 - **Hub address preference limits** (t-18971, t-17817, t-18252). Slow rounds after five minutes without the hub deliberately keep the
