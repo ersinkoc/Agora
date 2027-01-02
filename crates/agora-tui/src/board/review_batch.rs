@@ -329,14 +329,23 @@ pub fn result_lines(list: &[Choice], outcomes: &[(String, Outcome)], t: Text<'_>
     ];
     if !not.is_empty() {
         out.push(String::new());
-        let rows = not
+        let rows: Vec<[String; 2]> = not
             .iter()
-            .flat_map(|c| {
+            .map(|c| {
                 let why = outcome(c).map_or(key!("tui-batch-why-unsent"), Outcome::why);
                 [row(c, t), format!("    {}", t(why, &[]))]
             })
-            .collect::<Vec<_>>();
-        out.extend(listed(rows, t));
+            .collect();
+        // Each card takes two lines (title and reason), so keep whole cards within ROWS lines and count cards.
+        let shown = (ROWS / 2).max(1);
+        let more = rows.len().saturating_sub(shown);
+        for [title, why] in rows.into_iter().take(shown) {
+            out.push(title);
+            out.push(why);
+        }
+        if more > 0 {
+            out.push(format!("  {}", t(key!("tui-board-more"), &[count(more)])));
+        }
     }
     out.push(String::new());
     out.push(t(key!("tui-batch-result-keys"), &[]));
@@ -622,5 +631,31 @@ mod tests {
             assert!(!takes_key(key, true, true, true), "{key}");
         }
         assert!(!takes_key(b'j', true, true, false));
+    }
+
+    #[test]
+    fn result_lines_cuts_whole_cards_and_counts_cards_not_lines() {
+        let list: Vec<Choice> = (1..=10)
+            .map(|n| choice_of(&card(&format!("t{n}"), Column::Review, n)).unwrap())
+            .collect();
+        let outcomes: Vec<(String, Outcome)> = list
+            .iter()
+            .map(|c| (c.task_id.clone(), Outcome::Stale))
+            .collect();
+        let result = result_lines(&list, &outcomes, &text);
+        let titles = result
+            .iter()
+            .filter(|line| line.starts_with("  Task "))
+            .count();
+        let reasons = result
+            .iter()
+            .filter(|line| *line == "    tui-batch-why-stale")
+            .count();
+        assert_eq!(titles, reasons, "cut mid-card:\n{result:#?}");
+        let expected_more = list.len() - titles;
+        assert!(
+            result.contains(&format!("  tui-board-more count={expected_more}")),
+            "expected {expected_more} more:\n{result:#?}"
+        );
     }
 }

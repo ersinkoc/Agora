@@ -1,0 +1,1 @@
+- In the terminal client, the list of cards that were not accepted together shows each card with its reason and counts the cards left out, not lines.
