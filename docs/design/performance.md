@@ -2210,6 +2210,12 @@ front of `react` and of `react/jsx-runtime` that hands the same functions on by 
 they do not export stops the build. On the tree of round 90 the window goes from 728,708 to 722,727 gzip bytes and the embedded build from
 1,916,244 to 1,906,590. The dev server and the tests have React as it is.
 
+**A project's pages in one file, the samples in another (t-19457, 2027-01-02).** A project's pages are asked for together but came in
+several files, and small files compress worse. `windowInTwo` also puts what only these pages have in `boardProject`, and what only the
+component samples of the browser scripts have in `galleryScreens`. On the tree of round 98 the build goes from 62 script files to 55 and
+the embedded build from 1,908,392 to 1,902,947. The window stays as it is (724,153 and 724,117 gzip bytes); a project's pages go from
+69,351 to 65,924 beside it. Opening one sample fetches all of them, 123,420 bytes; no page a person uses leads there.
+
 Two proposed cuts (t-7222) would change what we check. Removing Gallery and Catalog from release builds would make
 the visual checks of `#/gallery` run on a different build. In `net/view.ts`, `holdEarly` bounds the encoded events it
 keeps. Using the incoming frame length instead would measure different bytes.

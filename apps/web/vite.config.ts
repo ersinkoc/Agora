@@ -112,18 +112,27 @@ const entryCheck = () => {
 // code, which imports nothing of ours and seldom changes, and the rest. In one file it is as small but slower to a first drawing, as a
 // browser prepares the files of a page side by side and each of them on one thread (docs/design/performance.md).
 const windowModules = new Set<string>();
+// A project's pages are always fetched together, so what only they have is one file (t-19457). The component samples, which only the
+// browser scripts open, are one file too: opening one of them fetches all. What another part opens too stays as the bundler puts it.
+const projectModules = new Set<string>(), galleryModules = new Set<string>();
+const GALLERY = ['/src/galleryScreens.tsx', '/src/components/kit/KitGallery.tsx', '/src/components/PolishGallery.tsx', '/src/flows/OfflineFlowGallery.tsx'];
 const isProtocol = /[\\/]src[\\/]gen[\\/]|[\\/]src[\\/]net[\\/]messageTable\.ts$|[\\/]node_modules[\\/](?:protobufjs|@protobufjs|long)[\\/]/;
 const windowChunks = [
   { name: 'protocol', priority: 1, test: (id: string) => windowModules.has(id) && isProtocol.test(id), includeDependenciesRecursively: false },
   { name: 'windowMain', test: (id: string) => windowModules.has(id), includeDependenciesRecursively: false },
+  { name: 'boardProject', test: (id: string) => projectModules.has(id), includeDependenciesRecursively: false },
+  { name: 'galleryScreens', test: (id: string) => galleryModules.has(id), includeDependenciesRecursively: false },
 ];
 const windowInTwo = {
   name: 'window-in-two-chunks',
   apply: 'build' as const,
-  buildEnd(this: { getModuleIds: () => Iterable<string>; getModuleInfo: (id: string) => { importedIds: readonly string[] } | null }) {
+  buildEnd(this: { getModuleIds: () => Iterable<string>; getModuleInfo: (id: string) => { importedIds: readonly string[]; dynamicallyImportedIds: readonly string[] } | null }) {
     const reach = (file: string) => {
       const from = [...this.getModuleIds()].filter((id) => id.endsWith(file));
       if (from.length !== 1) throw new Error(`window-in-two-chunks: expected one ${file}, found ${from.length}`);
+      return along(from);
+    };
+    const along = (from: readonly string[]) => {
       const seen = new Set(from);
       for (const id of seen) for (const next of this.getModuleInfo(id)?.importedIds ?? []) seen.add(next);
       return seen;
@@ -131,6 +140,15 @@ const windowInTwo = {
     const entry = reach('/src/main.tsx');
     windowModules.clear();
     for (const id of reach('/src/windowMain.tsx')) if (!entry.has(id)) windowModules.add(id);
+    const project = reach('/src/shell/boardProject.tsx'), gallery = new Set(GALLERY.flatMap((file) => [...reach(file)]));
+    // What every other part that loads on its own takes along.
+    const parts = new Set([...this.getModuleIds()].flatMap((id) => [...this.getModuleInfo(id)?.dynamicallyImportedIds ?? []]));
+    const own = (id: string) => id.endsWith('/src/shell/boardProject.tsx') || GALLERY.some((file) => id.endsWith(file));
+    const others = along([...parts].filter((id) => !own(id)));
+    projectModules.clear();
+    galleryModules.clear();
+    for (const id of project) if (!entry.has(id) && !windowModules.has(id) && !others.has(id)) projectModules.add(id);
+    for (const id of gallery) if (!entry.has(id) && !windowModules.has(id) && !others.has(id) && !project.has(id)) galleryModules.add(id);
   },
 };
 
