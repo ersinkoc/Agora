@@ -1,0 +1,1 @@
+- `agora hub record --takeover` also takes the name you gave a machine, and shows it by that name before you say yes.

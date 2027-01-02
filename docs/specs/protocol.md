@@ -1643,8 +1643,9 @@ node with no record, a refused record or no hub keeps its agents running.
     `--takeover` machines as candidates in the order given, then the voters), `takeover_hub_node_id` (the machine the owner's snapshot
     marks `hub_local`) and `auto_takeover_until_ms` (now plus 1 to 90 days) set on the draft, both signatures by that machine's terminal
     key (`tui-device.p8`, one of the owner's devices on this hub, not removed; never made by the command) over the same bytes, then
-    `HubRecordPublish`, which runs the checks above. Machines are named by node id or by a name only one machine has. It refuses
-    locally, before signing, a list of fewer than 2 or more than 16 machines, one named twice and the hub's own machine. It shows the
+    `HubRecordPublish`, which runs the checks above. Machines are named by node id, or by a host name or a given name that only one
+    machine has. It refuses locally, before signing, a list of fewer than 2 or more than 16 machines, one named twice and the hub's own
+    machine. It shows the
     list and the end and signs only after a yes or `--yes`. A paused hub serves no session, so there only `--takeover-off` works.
   - The votes travel over UDP (`AGORA-VOTE1`, docs/specs/pairing.md).
 - **Who signs: one of the owner's own devices**, never the hub (its CA key is on the hub; a record the hub could sign would let a

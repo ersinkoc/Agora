@@ -63,7 +63,8 @@ pub(crate) fn choice(o: &Opts) -> Option<Choice> {
     })
 }
 
-/// Each name as the machine it means: a machine's id exactly, else its name (any case) when exactly one machine has it.
+/// Each name as the machine it means: a machine's id exactly, else its host name or the name given to it (any case) when exactly one
+/// machine has it.
 pub(crate) fn resolve(
     names: &[String],
     nodes: &[v1::NodeSnapshot],
@@ -74,9 +75,11 @@ pub(crate) fn resolve(
             if nodes.iter().any(|n| n.node_id == *name) {
                 return Ok(name.clone());
             }
-            let mut named = nodes
-                .iter()
-                .filter(|n| n.hostname.eq_ignore_ascii_case(name));
+            let mut named = nodes.iter().filter(|n| {
+                n.hostname.eq_ignore_ascii_case(name)
+                    || (!n.display_name.trim().is_empty()
+                        && n.display_name.trim().eq_ignore_ascii_case(name))
+            });
             match (named.next(), named.next()) {
                 (Some(n), None) => Ok(n.node_id.clone()),
                 (Some(_), Some(_)) => Err(Refusal::Ambiguous(name.clone())),
@@ -334,25 +337,11 @@ fn show_plan(say: &Say, r: &v1::HubRecord, nodes: &[v1::NodeSnapshot]) {
         ],
     );
     for (i, m) in r.takeover_members.iter().enumerate() {
-        let name = nodes
-            .iter()
-            .find(|n| n.node_id == m.node_id)
-            .map(|n| n.hostname.as_str())
-            .filter(|h| !h.is_empty())
-            .unwrap_or(m.node_id.as_str());
         say.out(
             key!("cli-hub-record-takeover-member"),
             &[
                 ("position", count(i + 1)),
-                (
-                    "machine",
-                    format!(
-                        "{} ({})",
-                        agora_node::device_trust::shown(name, 128),
-                        agora_node::device_trust::shown(&m.node_id, 128)
-                    )
-                    .into(),
-                ),
+                ("machine", member_label(&m.node_id, nodes).into()),
                 (
                     "role",
                     if m.candidate { "candidate" } else { "voter" }.into(),
@@ -360,6 +349,19 @@ fn show_plan(say: &Say, r: &v1::HubRecord, nodes: &[v1::NodeSnapshot]) {
             ],
         );
     }
+}
+
+fn member_label(node_id: &str, nodes: &[v1::NodeSnapshot]) -> String {
+    let name = nodes
+        .iter()
+        .find(|n| n.node_id == node_id)
+        .map(agora_tui::split::machine_name)
+        .unwrap_or(node_id);
+    format!(
+        "{} ({})",
+        agora_node::device_trust::shown(name, 128),
+        agora_node::device_trust::shown(node_id, 128)
+    )
 }
 
 /// The person's yes: `--yes`, or a yes typed in a terminal. `None`: no terminal to ask in and no `--yes` (nothing is signed then).
@@ -477,6 +479,32 @@ mod tests {
         assert_eq!(
             resolve(&names(&["white"]), &nodes),
             Err(Refusal::Unknown("white".into()))
+        );
+    }
+
+    #[test]
+    fn a_renamed_machine_is_resolved_by_its_display_name_and_shown_with_it() {
+        let mut renamed = node("n-studio", "host-1");
+        renamed.display_name = "Studio".into();
+        let mut collision = node("n-other", "Studio");
+        let nodes = [renamed.clone(), node("n-gm", "gmktec")];
+        assert_eq!(
+            resolve(&names(&["studio", "n-gm"]), &nodes).unwrap(),
+            names(&["n-studio", "n-gm"])
+        );
+        assert_eq!(member_label("n-studio", &nodes), "Studio (n-studio)");
+        assert_eq!(member_label("n-gm", &nodes), "gmktec (n-gm)");
+        assert_eq!(member_label("n-missing", &nodes), "n-missing (n-missing)");
+        // The OS hostname still resolves when unambiguous.
+        assert_eq!(
+            resolve(&names(&["host-1"]), &nodes).unwrap(),
+            names(&["n-studio"])
+        );
+        // Two distinct machines matching via display_name and hostname must be refused as ambiguous.
+        collision.display_name.clear();
+        assert_eq!(
+            resolve(&names(&["studio"]), &[renamed, collision]),
+            Err(Refusal::Ambiguous("studio".into()))
         );
     }
 
