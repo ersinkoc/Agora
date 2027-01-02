@@ -276,6 +276,18 @@ fn shared_board_word(
 /// What the board's answer makes of `word`: a report's note goes when the board refused it or the node's own broker has the project
 /// (decision 1; with no answer it stays: the agent did say it), and a handoff or a give-back the board took ends this node's records of
 /// that card for that agent (decision 5, t-17708).
+struct BoardWordGuard<'a, 'b> {
+    word: Option<BoardWord>,
+    links: &'a Links<'b>,
+    seen: BoardAnswer,
+}
+
+impl Drop for BoardWordGuard<'_, '_> {
+    fn drop(&mut self) {
+        settle_board_word(self.word.as_ref(), self.seen, self.links);
+    }
+}
+
 fn settle_board_word(word: Option<&BoardWord>, seen: BoardAnswer, links: &Links<'_>) {
     let (Some(word), Some(teams)) = (word, links.hub_statements.as_ref()) else {
         return;
@@ -1206,7 +1218,12 @@ fn route_inner(
     let began = Instant::now();
     let mut pause = Duration::from_millis(50);
     // ADR-0169 Amendment K (t-15843): this node's own record of what its agent says of a card on a shared board.
-    let board_word = shared_board_word(text, project.as_deref(), s, links);
+    // Settled once on drop with the last answer observed (including a fresh re-ask on local task.not_found, t-19503 part 2).
+    let mut board_word = BoardWordGuard {
+        word: shared_board_word(text, project.as_deref(), s, links),
+        links,
+        seen: BoardAnswer::NotAsked,
+    };
     let seen = std::cell::Cell::new(BoardAnswer::NotAsked);
     while let Some(msg) = board_reply_seen(
         &s.conn,
@@ -1218,21 +1235,20 @@ fn route_inner(
         links.team_hub,
         Some(&seen),
     ) {
+        board_word.seen = seen.get();
         // t-15731: an agent's first call can reach the hub before the news of its start. The refused call changed nothing there, so it
         // is asked again for a moment, while this very run goes on.
         if s.start_heard || !caller_unknown(&msg, s.conn.agent()) {
             s.start_heard |= answered_well(&msg);
-            settle_board_word(board_word.as_ref(), seen.get(), links);
             return Step::Reply(msg);
         }
         if began.elapsed() >= START_WAIT || !start_awaited(s, links, pause) {
             s.start_heard = true;
-            settle_board_word(board_word.as_ref(), seen.get(), links);
             return Step::Reply(msg);
         }
         pause *= 2;
     }
-    settle_board_word(board_word.as_ref(), seen.get(), links);
+    board_word.seen = seen.get();
     let sent_at_ms = mono_ms();
     let local_request = (local_durable && s.conn.initialized())
         .then(|| agora_protocol::jsonrpc::parse_line(text).ok())
@@ -1378,6 +1394,46 @@ fn route_inner(
     };
     dispatch_outbound(mesh, remote, allowed);
     if let Outcome::Reply(msg) = &outcome {
+        // t-19503 part 2: if a non-durable local broker answered task.not_found for an agent's
+        // task_claim, task_complete, or task_release:
+        // - asked and no answer -> return board.unavailable at once (never ask a second time);
+        // - not asked (negative cache) -> ask the hub once;
+        // - asked and freshly "not shared" -> keep task.not_found.
+        if !local_durable && is_task_not_found(msg) && is_task_action(text) {
+            if seen.get() == BoardAnswer::NoAnswer {
+                let id = match agora_protocol::jsonrpc::parse_line(text) {
+                    Ok(Message::Request { id, .. }) => id,
+                    _ => json!(null),
+                };
+                let msg = tool_reply(
+                    &id,
+                    agora_mesh::mcp::protocol_error_result(&board_unavailable(
+                        project.as_deref().unwrap_or(""),
+                    )),
+                );
+                return Step::Reply(msg);
+            }
+            if seen.get() == BoardAnswer::NotAsked
+                && remote.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            {
+                let fresh_seen = std::cell::Cell::new(BoardAnswer::NotAsked);
+                let fresh = board_reply_fresh(
+                    &s.conn,
+                    text,
+                    mesh,
+                    remote,
+                    shares,
+                    links.renewals,
+                    links.team_hub,
+                    Some(&fresh_seen),
+                );
+                board_word.seen = fresh_seen.get();
+                if let Some(fresh_msg) = fresh {
+                    s.start_heard |= answered_well(&fresh_msg);
+                    return Step::Reply(fresh_msg);
+                }
+            }
+        }
         note_local_lease(links.renewals, mesh, s.conn.agent(), text, msg, sent_at_ms);
     }
     match outcome {

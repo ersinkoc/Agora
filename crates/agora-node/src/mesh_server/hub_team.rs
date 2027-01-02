@@ -4752,4 +4752,126 @@ if_false = { to = "give", tail = true, max = 1 }
         t.report_stands("p", "t-a", "dev");
         assert!(t.holds("p", "t-a", "dev", &one.flow_sha256));
     }
+
+    /// t-19503 part 2 (agent-305): when "not shared" is cached and a local miss triggers a fresh
+    /// ask for `task_complete`, the noted report is settled once with the fresh answer: kept when
+    /// the hub takes the report, removed when the hub freshly answers "not shared".
+    #[test]
+    fn a_cached_not_shared_report_keeps_its_note_when_the_fresh_ask_succeeds() {
+        use crate::mesh_server::{BoardError, BoardReply, RemoteLink};
+        use agora_core::AgentId;
+        use agora_mesh::broker::AgentInfo;
+        use serde_json::{json, Value};
+        use std::io::{BufRead, BufReader};
+        use std::time::Instant;
+        struct Ledger;
+        impl crate::mesh_server::AgentIdentities for Ledger {
+            fn identity(&self, agent: &AgentId) -> Option<agora_core::team::AgentIdentity> {
+                Some(agora_core::team::AgentIdentity {
+                    node: agora_core::NodeId::new("n"),
+                    agent: agent.clone(),
+                    first_run: agora_core::RunId::new([7; 16]),
+                })
+            }
+        }
+        struct Hub(Mutex<Result<BoardReply, BoardError>>);
+        impl RemoteLink for Hub {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("unused".into()));
+            }
+            fn board(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, BoardError>) + Send>,
+            ) {
+                done(self.0.lock().unwrap().clone());
+            }
+        }
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let d = dir("k-t19503-p2");
+        let owner = key();
+        trust(&d.0, "d1", &owner);
+        let mesh =
+            super::super::MeshServer::new(&d.0.join("m"), agora_mesh::broker::Limits::default())
+                .unwrap();
+        mesh.set_agent_identities(Arc::new(Ledger));
+        let teams_kept = Arc::new(teams(&d.0));
+        mesh.set_hub_statements(teams_kept.clone());
+        let ok = Ok(BoardReply {
+            shared: true,
+            result_json: agora_mesh::mcp::ok_tool_result(&json!({"ok": true})).to_string(),
+        });
+        let hub = Arc::new(Hub(Mutex::new(ok.clone())));
+        mesh.set_remote(hub.clone());
+        k_team(&teams_kept, 2);
+        let hour = NOW + 60 * 60 * 1000;
+        let one = flow_statement(&owner, "d1", 2, b"one", hour);
+        teams_kept.take_flow(&one, NOW).unwrap();
+        let sock = mesh
+            .register(AgentInfo {
+                id: AgentId::new("dev"),
+                node: "n".into(),
+                project: "p".into(),
+                kind: "fixture".into(),
+                label: "dev".into(),
+                worktree: String::new(),
+                state: "working".into(),
+            })
+            .unwrap();
+        let mut w = agora_platform::local_connect(&sock).unwrap();
+        let r = w.try_clone().unwrap();
+        r.set_read_timeout(Some(std::time::Duration::from_secs(30)))
+            .unwrap();
+        let mut r = BufReader::new(r);
+        let mut rpc = |method: &str, params: Value| -> Value {
+            crate::mesh_server::send_line(
+                &mut w,
+                &json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).to_string(),
+            )
+            .unwrap();
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            serde_json::from_str(&line).unwrap()
+        };
+        rpc("initialize", json!({"protocolVersion": "2025-06-18"}));
+
+        // 1. Stale "not shared" cache + hub takes the report: the note stands.
+        mesh.shares.set_not_shared_since("p", Instant::now());
+        *hub.0.lock().unwrap() = ok;
+        rpc(
+            "tools/call",
+            json!({"name": "task_complete", "arguments": {"task_id": "t-1", "summary": "done", "refs": []}}),
+        );
+        assert!(
+            mesh.flow_holder_is("p", "t-1", "dev", &one.flow_sha256),
+            "note must stay when the fresh ask succeeds"
+        );
+
+        // 2. Stale "not shared" cache + hub freshly says "not shared": the note is gone.
+        mesh.shares.set_not_shared_since("p", Instant::now());
+        *hub.0.lock().unwrap() = Ok(BoardReply {
+            shared: false,
+            result_json: String::new(),
+        });
+        rpc(
+            "tools/call",
+            json!({"name": "task_complete", "arguments": {"task_id": "t-2", "summary": "done", "refs": []}}),
+        );
+        assert!(
+            !mesh.flow_holder_is("p", "t-2", "dev", &one.flow_sha256),
+            "note must be removed when the hub freshly answers not shared"
+        );
+    }
 }

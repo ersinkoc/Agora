@@ -248,6 +248,65 @@ pub(super) fn board_reply_seen(
     team_hub: &std::sync::atomic::AtomicU8,
     seen: Option<&std::cell::Cell<BoardAnswer>>,
 ) -> Option<Message> {
+    board_reply_with(
+        conn, line, mesh, remote, shares, renewals, team_hub, seen, false,
+    )
+}
+
+/// [`board_reply_seen`] bypassing the `LOCAL_FOR` negative cache and returning the hub's refusal
+/// or `board.unavailable` instead of `None` (t-19503 part 2).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn board_reply_fresh(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    shares: &Shares,
+    renewals: &LeaseRenewals,
+    team_hub: &std::sync::atomic::AtomicU8,
+    seen: Option<&std::cell::Cell<BoardAnswer>>,
+) -> Option<Message> {
+    board_reply_with(
+        conn, line, mesh, remote, shares, renewals, team_hub, seen, true,
+    )
+}
+
+/// Whether `line` is one of the agent's task actions that should re-ask the hub once on a local
+/// `task.not_found` (never `task_list`).
+pub(super) fn is_task_action(line: &str) -> bool {
+    matches!(
+        agora_protocol::jsonrpc::parse_line(line),
+        Ok(Message::Request { method, params, .. })
+            if method == "tools/call"
+                && matches!(
+                    params.get("name").and_then(Value::as_str),
+                    Some("task_claim" | "task_complete" | agora_mesh::mcp::TASK_RELEASE_TOOL)
+                )
+    )
+}
+
+/// Whether `msg` is a tool error whose code is `task.not_found`.
+pub(super) fn is_task_not_found(msg: &Message) -> bool {
+    let Message::Response { result, .. } = msg else {
+        return false;
+    };
+    result["isError"] == true
+        && agora_mesh::mcp::tool_result_value(result)
+            .is_some_and(|v| v["error"]["code"] == agora_protocol::ErrorCode::TaskNotFound.as_str())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn board_reply_with(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Arc<Mutex<Mesh>>,
+    remote: &RemoteSlot,
+    shares: &Shares,
+    renewals: &LeaseRenewals,
+    team_hub: &std::sync::atomic::AtomicU8,
+    seen: Option<&std::cell::Cell<BoardAnswer>>,
+    fresh: bool,
+) -> Option<Message> {
     if let Some(seen) = seen {
         seen.set(BoardAnswer::NotAsked);
     }
@@ -399,7 +458,7 @@ pub(super) fn board_reply_seen(
             matches!(known, Some((true, _))).then(unavailable)
         };
     };
-    if !subtask && matches!(known, Some((false, at)) if at.elapsed() < LOCAL_FOR) {
+    if !subtask && !fresh && matches!(known, Some((false, at)) if at.elapsed() < LOCAL_FOR) {
         return None;
     }
     // ADR-0039: the agent's own lease calls and the node's renewals of its leases go to the board one at a time, and a release
@@ -538,10 +597,9 @@ pub(super) fn board_reply_seen(
             Some(refused(&error))
         }
         // t-3146: the hub's refusal, where the agent can act on it; otherwise, as with no answer, the board is unavailable.
-        Ok(Err(error)) => {
-            (subtask || give_back || matches!(known, Some((true, _)))).then(|| refused(&error))
-        }
-        Err(_) => (subtask || give_back || team_tool || matches!(known, Some((true, _))))
+        Ok(Err(error)) => (fresh || subtask || give_back || matches!(known, Some((true, _))))
+            .then(|| refused(&error)),
+        Err(_) => (fresh || subtask || give_back || team_tool || matches!(known, Some((true, _))))
             .then(unavailable),
     }
 }
