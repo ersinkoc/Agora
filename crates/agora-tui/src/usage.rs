@@ -232,41 +232,40 @@ pub fn tool_limits(
     machine_name: &dyn Fn(&str) -> String,
     now_ms: u64,
 ) -> Vec<ToolLimits> {
+    let mut rows: Vec<(String, &AgentQuotaObserved)> = quotas
+        .iter()
+        .map(|q| (machine_name(&q.node_id), q))
+        .collect();
+    rows.sort_by(|(x, a), (y, b)| (&a.tool, x, &a.node_id).cmp(&(&b.tool, y, &b.node_id)));
     let mut tools: Vec<ToolLimits> = Vec::new();
-    for q in quotas {
-        let at = tools
-            .iter()
-            .position(|t| t.tool == q.tool)
-            .unwrap_or_else(|| {
-                tools.push(ToolLimits {
-                    tool: q.tool.clone(),
-                    machines: Vec::new(),
-                    folds: Vec::new(),
-                });
-                tools.len() - 1
+    let mut last_node = "";
+    for (machine, q) in rows {
+        let new_tool = tools.last().is_none_or(|t| t.tool != q.tool);
+        if new_tool {
+            tools.push(ToolLimits {
+                tool: q.tool.clone(),
+                machines: Vec::new(),
+                folds: Vec::new(),
             });
-        let machine = machine_name(&q.node_id);
-        let t = &mut tools[at];
-        let m = t
-            .machines
-            .iter()
-            .position(|(n, _)| *n == machine)
-            .unwrap_or_else(|| {
+        }
+        if let Some(t) = tools.last_mut() {
+            if new_tool || q.node_id != last_node {
                 t.machines.push((machine, Vec::new()));
-                t.machines.len() - 1
-            });
-        let (state, age_ms) = classify(q, now_ms);
-        t.machines[m].1.push(Bar {
-            window: q.window.clone(),
-            state,
-            percent: (state != LimitState::Reset).then_some(q.used_percent.min(100)),
-            resets_at_ms: q.resets_at_ms,
-            age_ms,
-        });
+                last_node = &q.node_id;
+            }
+            if let Some((_, bars)) = t.machines.last_mut() {
+                let (state, age_ms) = classify(q, now_ms);
+                bars.push(Bar {
+                    window: q.window.clone(),
+                    state,
+                    percent: (state != LimitState::Reset).then_some(q.used_percent.min(100)),
+                    resets_at_ms: q.resets_at_ms,
+                    age_ms,
+                });
+            }
+        }
     }
-    tools.sort_by(|x, y| x.tool.cmp(&y.tool));
     for t in &mut tools {
-        t.machines.sort_by(|x, y| x.0.cmp(&y.0));
         for (_, bars) in &mut t.machines {
             bars.sort_by(|x, y| {
                 window_minutes(&x.window)
@@ -598,5 +597,30 @@ mod tests {
         });
         let u = Usage::of(&s, &[], &[], 0);
         assert_eq!(u.by_project[0].agents[0].context_pct, Some(100));
+    }
+
+    #[test]
+    fn two_nodes_with_the_same_display_name_keep_separate_limit_rows() {
+        let now = 1_700_000_000_000;
+        let q = |node_id: &str, pct: u32| AgentQuotaObserved {
+            node_id: node_id.into(),
+            tool: "codex".into(),
+            window: "five_hour".into(),
+            used_percent: pct,
+            resets_at_ms: now + 3_600_000,
+            observed_at_ms: now - 1_000,
+            ..Default::default()
+        };
+        let limits = tool_limits(&[q("n2", 70), q("n1", 20)], &|_| "laptop".into(), now);
+        assert_eq!(limits.len(), 1);
+        assert_eq!(limits[0].machines.len(), 2);
+        assert_eq!(limits[0].machines[0].1.len(), 1);
+        assert_eq!(limits[0].machines[1].1.len(), 1);
+        let pcts: Vec<Option<u32>> = limits[0]
+            .machines
+            .iter()
+            .map(|(_, b)| b[0].percent)
+            .collect();
+        assert_eq!(pcts, vec![Some(20), Some(70)]);
     }
 }
