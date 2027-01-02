@@ -522,7 +522,7 @@ pub(crate) fn transfer(say: &Say, o: &Opts) -> ExitCode {
             None => {
                 say.err(
                     key!("cli-hub-failed"),
-                    &[("reason", "no random source".into())],
+                    &[("reason", say.text(key!("cli-reason-no-random"), &[]).into())],
                 );
                 return ExitCode::from(1);
             }
@@ -610,7 +610,10 @@ pub(crate) fn transfer(say: &Say, o: &Opts) -> ExitCode {
         Ok(_) => {
             say.err(
                 key!("cli-hub-failed"),
-                &[("reason", "unexpected answer".into())],
+                &[(
+                    "reason",
+                    say.text(key!("cli-reason-unexpected-answer"), &[]).into(),
+                )],
             );
             ExitCode::from(1)
         }
@@ -705,7 +708,10 @@ pub(crate) fn take_back(say: &Say, o: &Opts) -> ExitCode {
         Ok(_) => {
             say.err(
                 key!("cli-hub-failed"),
-                &[("reason", "unexpected answer".into())],
+                &[(
+                    "reason",
+                    say.text(key!("cli-reason-unexpected-answer"), &[]).into(),
+                )],
             );
             ExitCode::from(1)
         }

@@ -37,9 +37,9 @@ fn url_allowed(url: &str) -> bool {
         .any(|host| authority.strip_prefix(host).is_some_and(port_ok))
 }
 
-fn curl(url: &str) -> Result<Vec<u8>, String> {
+fn curl(say: &Say, url: &str) -> Result<Vec<u8>, String> {
     if !url_allowed(url) {
-        return Err("the registry address must be https".into());
+        return Err(say.text(key!("cli-adapter-registry-https"), &[]));
     }
     // t-10322: `url_allowed` is a check of the first address only. The release files' rule holds for the rest: https stays https, over
     // other hosts too (the signature decides). A registry on this machine, over http, may send on to https alone, since `curl` cannot
@@ -57,7 +57,7 @@ fn curl(url: &str) -> Result<Vec<u8>, String> {
         .arg(url)
         .stdin(Stdio::null())
         .output()
-        .map_err(|_| "curl is not installed".to_string())?;
+        .map_err(|_| say.text(key!("cli-reason-curl-missing"), &[]))?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -87,21 +87,48 @@ fn fail(say: &Say, id: &'static str, reason: String) -> ExitCode {
     ExitCode::from(1)
 }
 
-fn registry_error(e: &RegistryError) -> String {
+fn registry_error(say: &Say, e: &RegistryError) -> String {
     match e {
-        RegistryError::Malformed => "the registry sent something unreadable".into(),
-        RegistryError::BadSignature => "the signature does not match".into(),
-        RegistryError::Expired => "the registry index has expired".into(),
-        RegistryError::Rollback { .. } => "the registry index is older than one seen before".into(),
-        RegistryError::UnknownPackage(n) => format!("the registry has no package {n}"),
-        RegistryError::UnknownPublisher(p) => format!("unknown publisher {p}"),
-        RegistryError::PublisherRevoked(p) => format!("publisher {p} has been revoked"),
-        RegistryError::HashMismatch => "the package does not match the index".into(),
+        RegistryError::Malformed => say.text(key!("cli-adapter-registry-malformed"), &[]),
+        RegistryError::BadSignature => say.text(key!("cli-adapter-registry-bad-signature"), &[]),
+        RegistryError::Expired => say.text(key!("cli-adapter-registry-expired"), &[]),
+        RegistryError::Rollback { .. } => say.text(key!("cli-adapter-registry-rollback"), &[]),
+        RegistryError::UnknownPackage(n) => say.text(
+            key!("cli-adapter-unknown-package"),
+            &[("name", n.clone().into())],
+        ),
+        RegistryError::UnknownPublisher(p) => say.text(
+            key!("cli-adapter-unknown-publisher"),
+            &[("publisher", p.clone().into())],
+        ),
+        RegistryError::PublisherRevoked(p) => say.text(
+            key!("cli-adapter-publisher-revoked"),
+            &[("publisher", p.clone().into())],
+        ),
+        RegistryError::HashMismatch => say.text(key!("cli-adapter-registry-hash-mismatch"), &[]),
     }
 }
 
-fn package_error(e: &PackageError) -> String {
-    format!("the package is not acceptable ({e:?})")
+fn package_error(say: &Say, e: &PackageError) -> String {
+    match e {
+        PackageError::Malformed => say.text(key!("cli-adapter-package-malformed"), &[]),
+        PackageError::UnsafePath(_) => say.text(
+            key!("cli-adapter-package-refused"),
+            &[("code", "unsafe_path".into())],
+        ),
+        PackageError::TooManyFiles => say.text(key!("cli-adapter-package-too-many-files"), &[]),
+        PackageError::TooLarge => say.text(key!("cli-adapter-package-too-large"), &[]),
+        PackageError::NoManifest => say.text(key!("cli-adapter-package-no-manifest"), &[]),
+        PackageError::BadManifest => say.text(key!("cli-adapter-package-bad-manifest"), &[]),
+        PackageError::BadName => say.text(
+            key!("cli-adapter-package-refused"),
+            &[("code", "bad_name".into())],
+        ),
+        PackageError::MissingFile(_) => say.text(
+            key!("cli-adapter-package-refused"),
+            &[("code", "missing_file".into())],
+        ),
+    }
 }
 
 fn approved(h: &Path, id: &str, key: &str) -> bool {
@@ -155,7 +182,10 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             code = fail(
                 say,
                 key!("cli-adapter-failed"),
-                format!("{name} is not installed"),
+                say.text(
+                    key!("cli-adapter-not-installed"),
+                    &[("name", name.clone().into())],
+                ),
             );
             continue;
         }
@@ -193,30 +223,30 @@ fn install_named(say: &Say, o: &Opts, name: &str, only_newer: bool) -> ExitCode 
         return fail(say, key!("cli-adapter-no-key"), String::new());
     };
     let base = base.trim_end_matches('/').to_string();
-    let seen: u64 = match read_seen_registry_version(&h.join("registry-version")) {
+    let seen: u64 = match read_seen_registry_version(say, &h.join("registry-version")) {
         Ok(v) => v,
         Err(reason) => return fail(say, key!("cli-adapter-failed"), reason),
     };
-    let index_text = match curl(&format!("{base}/index.json")) {
+    let index_text = match curl(say, &format!("{base}/index.json")) {
         Ok(b) => String::from_utf8_lossy(&b).into_owned(),
         Err(e) => return fail(say, key!("cli-adapter-failed"), e),
     };
     let index = match registry::verify_index(&index_text, &root, now_ms(), seen) {
         Ok(i) => i,
-        Err(e) => return fail(say, key!("cli-adapter-failed"), registry_error(&e)),
+        Err(e) => return fail(say, key!("cli-adapter-failed"), registry_error(say, &e)),
     };
     let Some(entry) = index.packages.iter().find(|p| p.name == name).cloned() else {
         return fail(
             say,
             key!("cli-adapter-failed"),
-            registry_error(&RegistryError::UnknownPackage(name)),
+            registry_error(say, &RegistryError::UnknownPackage(name)),
         );
     };
     if !package::valid_name(&entry.name) || !valid_entry_version(&entry.version) {
         return fail(
             say,
             key!("cli-adapter-failed"),
-            "the index names an unsafe package".into(),
+            say.text(key!("cli-adapter-registry-unsafe-name"), &[]),
         );
     }
     if only_newer && package::package_dir(&h, &name, &entry.version).exists() {
@@ -227,25 +257,25 @@ fn install_named(say: &Say, o: &Opts, name: &str, only_newer: bool) -> ExitCode 
         return ExitCode::SUCCESS;
     }
     let stem = format!("{base}/packages/{}-{}", entry.name, entry.version);
-    let bytes = match curl(&format!("{stem}.tar")) {
+    let bytes = match curl(say, &format!("{stem}.tar")) {
         Ok(b) => b,
         Err(e) => return fail(say, key!("cli-adapter-failed"), e),
     };
-    let sig = match curl(&format!("{stem}.sig")) {
+    let sig = match curl(say, &format!("{stem}.sig")) {
         Ok(b) => String::from_utf8_lossy(&b).trim().to_string(),
         Err(e) => return fail(say, key!("cli-adapter-failed"), e),
     };
     if let Err(e) = index.verify_package(&name, &bytes, &sig) {
-        return fail(say, key!("cli-adapter-failed"), registry_error(&e));
+        return fail(say, key!("cli-adapter-failed"), registry_error(say, &e));
     }
     let entries = match package::unpack(&bytes) {
         Ok(e) => e,
-        Err(e) => return fail(say, key!("cli-adapter-failed"), package_error(&e)),
+        Err(e) => return fail(say, key!("cli-adapter-failed"), package_error(say, &e)),
     };
     let dir = package::package_dir(&h, &name, &entry.version);
     let manifest = match package::registered_manifest(&name, &entries, &dir) {
         Ok(m) => m,
-        Err(e) => return fail(say, key!("cli-adapter-failed"), package_error(&e)),
+        Err(e) => return fail(say, key!("cli-adapter-failed"), package_error(say, &e)),
     };
     let manifests = o.manifests.clone().unwrap_or_else(|| h.join("manifests"));
     let target = manifests.join(format!("{name}.toml"));
@@ -404,12 +434,12 @@ pub fn remove(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
-fn read_seen_registry_version(path: &Path) -> Result<u64, String> {
+fn read_seen_registry_version(say: &Say, path: &Path) -> Result<u64, String> {
     match std::fs::read_to_string(path) {
         Ok(s) => s
             .trim()
             .parse()
-            .map_err(|_| "the registry version state is unreadable".to_string()),
+            .map_err(|_| say.text(key!("cli-adapter-state-unreadable"), &[])),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
         Err(e) => Err(e.to_string()),
     }
@@ -431,20 +461,24 @@ mod tests {
 
     #[test]
     fn read_seen_registry_version_fails_closed_on_corrupt_or_unreadable() {
+        let say = Say(agora_i18n::Catalog::for_locale("en"));
         let dir =
             std::env::temp_dir().join(format!("agora-adaptercmd-f102-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        assert_eq!(read_seen_registry_version(&dir.join("missing")), Ok(0));
+        assert_eq!(
+            read_seen_registry_version(&say, &dir.join("missing")),
+            Ok(0)
+        );
 
         let corrupt = dir.join("corrupt");
         std::fs::write(&corrupt, "not-a-number\n").unwrap();
-        assert!(read_seen_registry_version(&corrupt).is_err());
+        assert!(read_seen_registry_version(&say, &corrupt).is_err());
 
         let valid = dir.join("valid");
         std::fs::write(&valid, "42\n").unwrap();
-        assert_eq!(read_seen_registry_version(&valid), Ok(42));
+        assert_eq!(read_seen_registry_version(&say, &valid), Ok(42));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

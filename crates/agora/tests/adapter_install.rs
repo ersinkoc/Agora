@@ -260,7 +260,10 @@ fn a_package_that_does_not_match_its_index_or_its_key_changes_nothing() {
         ],
         "y\n",
     );
-    assert!(!ok && err.contains("does not match the index"), "{err}");
+    assert!(
+        !ok && err.contains("does not match the registry index"),
+        "{err}"
+    );
 
     // A different root key than the one that signed the index.
     let r2 = registry(&pkg, &sha256_hex(&pkg), false);

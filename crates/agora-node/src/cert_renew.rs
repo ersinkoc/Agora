@@ -59,6 +59,13 @@ pub fn issued_by(cert_pem: &str, ca_pem: &str) -> Option<bool> {
     }))
 }
 
+/// Whether `pem` holds a certificate this machine can read.
+pub fn holds_certificate(pem: &str) -> bool {
+    CertificateDer::pem_slice_iter(pem.as_bytes())
+        .filter_map(Result::ok)
+        .any(|der| x509_parser::parse_x509_certificate(der.as_ref()).is_ok())
+}
+
 /// The fresh key and request of a renewal that has been started and not yet answered. Kept in one private file until the answer
 /// is stored, so the same request can be sent again after a crash or a lost answer (the hub answers a request it already answered with
 /// the same certificate, ADR-0085).

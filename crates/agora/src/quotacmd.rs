@@ -333,7 +333,10 @@ pub(crate) fn quota(say: &Say, o: &Opts, word: &str) -> ExitCode {
             Ok(_) => {
                 say.err(
                     key!("cli-hub-failed"),
-                    &[("reason", "unexpected answer".into())],
+                    &[(
+                        "reason",
+                        say.text(key!("cli-reason-unexpected-answer"), &[]).into(),
+                    )],
                 );
                 return ExitCode::from(1);
             }
@@ -346,7 +349,7 @@ pub(crate) fn quota(say: &Say, o: &Opts, word: &str) -> ExitCode {
     let Some(nonce) = fresh_nonce() else {
         say.err(
             key!("cli-hub-failed"),
-            &[("reason", "no random source".into())],
+            &[("reason", say.text(key!("cli-reason-no-random"), &[]).into())],
         );
         return ExitCode::from(1);
     };
@@ -357,7 +360,10 @@ pub(crate) fn quota(say: &Say, o: &Opts, word: &str) -> ExitCode {
     let Some(req) = request(&ask, signer, now_ms(), &nonce) else {
         say.err(
             key!("cli-hub-failed"),
-            &[("reason", "the terminal key could not sign".into())],
+            &[(
+                "reason",
+                say.text(key!("cli-reason-sign-failed"), &[]).into(),
+            )],
         );
         return ExitCode::from(1);
     };
@@ -457,7 +463,10 @@ fn answered(say: &Say, ask: &Ask, ok: v1::CommandOk) -> ExitCode {
             let Some(command_ok::Result::ProjectQuotaSettings(s)) = ok.result else {
                 say.err(
                     key!("cli-hub-failed"),
-                    &[("reason", "unexpected answer".into())],
+                    &[(
+                        "reason",
+                        say.text(key!("cli-reason-unexpected-answer"), &[]).into(),
+                    )],
                 );
                 return ExitCode::from(1);
             };

@@ -27,6 +27,18 @@ pub fn hub_standby(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
+/// Why a command's own connection to the hub failed, in the person's words.
+pub(crate) fn client_reason(say: &Say, e: agora_tui::client::ClientError) -> String {
+    use agora_tui::client::ClientError;
+    let id = match e {
+        ClientError::Unreachable => key!("cli-client-unreachable"),
+        ClientError::NoRoute => key!("cli-client-no-route"),
+        ClientError::Refused => key!("cli-client-refused"),
+        ClientError::TooMany => key!("cli-client-too-many"),
+    };
+    say.text(id, &[])
+}
+
 /// The running hub, as its owner (the hub folder's token), as `agora pair` connects.
 pub(crate) fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
     let dir = hub_dir(o);
@@ -50,7 +62,7 @@ pub(crate) fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
     Session::connect(&Hub { addr, ca_pem }, &token).map_err(|e| {
         say.err(
             key!("cli-hub-failed"),
-            &[("reason", format!("{e:?}").into())],
+            &[("reason", client_reason(say, e).into())],
         );
         ExitCode::from(1)
     })

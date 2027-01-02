@@ -148,6 +148,36 @@ fn a_machine_enrolls_connects_and_its_agent_shows_up_in_the_hub() {
         .and_then(|r| r.split(' ').next())
         .expect(&text)
         .to_string();
+    // A certificate file that is none, and one of another Agora: said in words that name the file, and the code stays good.
+    let wrong = root.join("wrong.pem");
+    for pem in [
+        "no certificate\n".to_string(),
+        agora_hub::ca::Ca::generate("another")
+            .unwrap()
+            .cert_pem()
+            .to_string(),
+    ] {
+        std::fs::write(&wrong, pem).unwrap();
+        for (lang, words) in [
+            ("en", "The certificate file does not belong"),
+            ("tr", "Sertifika dosyası"),
+        ] {
+            let out = agora(&node_home, &["node", "enroll", "--ca"])
+                .arg(&wrong)
+                .args(["--hub", &format!("wss://localhost:{port}")])
+                .args(["--code", &code, "--id", "laptop"])
+                .env("AGORA_LANG", lang)
+                .output()
+                .unwrap();
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert_eq!(out.status.code(), Some(1), "{err}");
+            assert!(
+                err.contains(words) && !err.contains("invalid peer"),
+                "{err}"
+            );
+            assert!(!node_home.join("link/cert.pem").exists());
+        }
+    }
     let out = agora(
         &node_home,
         &[

@@ -219,13 +219,28 @@ fn from_hub(say: &Say, o: &Opts) -> ExitCode {
     match agora_node::uplink_client::list_devices(&link) {
         Ok(devices) => offer(say, o, &devices),
         Err(e) => {
-            let reason = match e {
-                agora_node::uplink_client::LinkError::Refused(code) => code,
-                e => format!("{e:?}"),
-            };
+            let reason = link_reason(say, e);
             say.err(key!("cli-devices-failed"), &[("reason", reason.into())]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// Why a link to the hub failed, in the person's language: the hub's code and the system's own words stay as they are.
+pub(crate) fn link_reason(say: &Say, e: agora_node::uplink_client::LinkError) -> String {
+    use agora_node::uplink_client::LinkError;
+    match e {
+        LinkError::Refused(code) => code,
+        LinkError::Bad(msg) => msg,
+        LinkError::Transport(msg) => msg,
+        LinkError::Uplink(_) => say.text(key!("cli-link-uplink"), &[]),
+        LinkError::Closed => say.text(key!("cli-link-closed"), &[]),
+        LinkError::Silent => say.text(key!("cli-link-silent"), &[]),
+        LinkError::Suspended => say.text(key!("cli-link-suspended"), &[]),
+        LinkError::OffersChanged => say.text(key!("cli-link-offers-changed"), &[]),
+        LinkError::EventRefused { .. } => say.text(key!("cli-link-event-refused"), &[]),
+        LinkError::RecordUnreadable(_) => say.text(key!("cli-link-record-unreadable"), &[]),
+        LinkError::RecordNotSetAside(_) => say.text(key!("cli-link-record-not-set-aside"), &[]),
     }
 }
 

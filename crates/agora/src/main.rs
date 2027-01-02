@@ -4135,4 +4135,81 @@ mod usage_for_tests {
             }
         }
     }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn no_debug_error_names_go_into_cli_output() {
+        // What a program says, without its test modules (rustfmt ends each with a brace at the line's start).
+        fn product(text: &str) -> String {
+            let (mut out, mut lines) = (String::new(), text.lines().peekable());
+            while let Some(line) = lines.next() {
+                if line != "#[cfg(test)]" && !line.starts_with("#[cfg(all(test,") {
+                    out.push_str(line);
+                    out.push('\n');
+                    continue;
+                }
+                while lines.next_if(|l| l.starts_with("#[")).is_some() {}
+                if lines.peek().is_some_and(|l| l.ends_with('{')) {
+                    for l in lines.by_ref() {
+                        if l == "}" {
+                            break;
+                        }
+                    }
+                }
+            }
+            out
+        }
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let (mut read, mut found) = (0, Vec::new());
+        while let Some(dir) = folders.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("tests.rs")
+                {
+                    read += 1;
+                    // The standby's own state file is read by this program only, and its detail is not shown.
+                    for line in product(&std::fs::read_to_string(&path).unwrap()).lines() {
+                        if !line.contains("write_state(")
+                            && [r#"format!("{e:?}")"#, r#"format!("{err:?}")"#]
+                                .iter()
+                                .any(|w| line.contains(w))
+                        {
+                            found.push(format!("{}: {}", path.display(), line.trim()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(read > 50, "only {read} files read");
+        assert!(
+            found.is_empty(),
+            "an error's Debug name goes out: {found:#?}"
+        );
+        let tr = Say(Catalog::for_locale("tr"));
+        let en = Say(Catalog::for_locale("en"));
+        for k in [
+            "cli-reason-curl-missing",
+            "cli-reason-no-random",
+            "cli-reason-unexpected-answer",
+            "cli-reason-sign-failed",
+            "cli-reason-no-own-program",
+            "cli-reason-enroll-url",
+            "cli-client-unreachable",
+            "cli-client-no-route",
+            "cli-client-refused",
+            "cli-client-too-many",
+            "pair-hub-no-answer",
+            "cli-adapter-registry-malformed",
+            "cli-adapter-registry-bad-signature",
+            "cli-adapter-package-malformed",
+        ] {
+            let t = tr.text(k, &[]);
+            let e = en.text(k, &[]);
+            assert_ne!(t, k, "missing tr key {k}");
+            assert_ne!(e, k, "missing en key {k}");
+            assert_ne!(t, e, "untranslated tr key {k}");
+        }
+    }
 }

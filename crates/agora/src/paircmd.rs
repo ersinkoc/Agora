@@ -86,7 +86,21 @@ fn connect(say: &Say, o: &Opts) -> Result<(Session, String), ExitCode> {
     };
     Session::connect(&hub, &token)
         .map(|s| (s, addr))
-        .map_err(|e| fail_hub(say, &format!("{e:?}")))
+        .map_err(|e| match e {
+            agora_tui::client::ClientError::Unreachable => {
+                say.err(key!("pair-hub-no-answer"), &[]);
+                ExitCode::from(1)
+            }
+            agora_tui::client::ClientError::NoRoute => {
+                fail_hub(say, &say.text(key!("cli-client-no-route"), &[]))
+            }
+            agora_tui::client::ClientError::Refused => {
+                fail_hub(say, &say.text(key!("cli-client-refused"), &[]))
+            }
+            agora_tui::client::ClientError::TooMany => {
+                fail_hub(say, &say.text(key!("cli-client-too-many"), &[]))
+            }
+        })
 }
 
 /// The short fingerprint of this hub's certificate authority, the same a machine that found the hub by itself shows its person

@@ -1598,13 +1598,25 @@ pub fn password(say: &Say, o: &Opts, op: &str) -> ExitCode {
             // Derived before the transaction: the store is never held through 600 000 rounds.
             match hash_with(&first, ITERATIONS) {
                 Ok(hashed) => commit_password(say, &store, Some(&hashed)),
-                Err(e) => fail(format!("{e:?}")),
+                Err(e) => fail(password_reason(say, e)),
             }
         }
         _ => {
             say.usage_error();
             ExitCode::from(2)
         }
+    }
+}
+
+fn password_reason(say: &Say, e: agora_hub::password::PasswordError) -> String {
+    use agora_hub::password::PasswordError;
+    match e {
+        PasswordError::TooShort => say.text(
+            key!("cli-password-too-short"),
+            &[("min", (agora_hub::password::MIN_CHARS as i64).into())],
+        ),
+        PasswordError::TooLong => say.text(key!("cli-password-too-long"), &[]),
+        PasswordError::Store(words) => words,
     }
 }
 
@@ -1634,7 +1646,7 @@ fn commit_password(say: &Say, store: &SqliteStore, hashed: Option<&str>) -> Exit
         Err(e) => {
             say.err(
                 key!("cli-hub-failed"),
-                &[("reason", format!("{e:?}").into())],
+                &[("reason", password_reason(say, e).into())],
             );
             ExitCode::from(1)
         }
@@ -1670,16 +1682,16 @@ pub fn hub_remote_helpers(say: &Say, o: &Opts) -> ExitCode {
             server::now_ms(),
             Some(&|| warn_audit_missing(say)),
         ) {
-            return fail(format!("{e:?}"));
+            return fail(e.to_string());
         }
     }
     let solo = match agora_hub::users::Users::new(&store).any() {
         Ok(any) => !any,
-        Err(e) => return fail(format!("{e:?}")),
+        Err(e) => return fail(e.to_string()),
     };
     let on = match agora_hub::users::remote_helpers_switch(&store) {
         Ok(on) => on,
-        Err(e) => return fail(format!("{e:?}")),
+        Err(e) => return fail(e.to_string()),
     };
     say.out(
         match (solo, on) {
@@ -1773,16 +1785,16 @@ pub fn hub_fleet(say: &Say, o: &Opts) -> ExitCode {
             server::now_ms(),
             Some(&|| warn_audit_missing(say)),
         ) {
-            return fail(format!("{e:?}"));
+            return fail(e.to_string());
         }
     }
     let solo = match agora_hub::users::Users::new(&store).any() {
         Ok(any) => !any,
-        Err(e) => return fail(format!("{e:?}")),
+        Err(e) => return fail(e.to_string()),
     };
     let on = match agora_hub::users::fleet_switch(&store) {
         Ok(on) => on,
-        Err(e) => return fail(format!("{e:?}")),
+        Err(e) => return fail(e.to_string()),
     };
     say.out(
         match (solo, on) {
@@ -4471,6 +4483,17 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
         say.bad_arguments();
         return ExitCode::from(2);
     };
+    // A one-time code never goes over an open line, so `ws://` is refused here as the enrollment itself refuses it.
+    if !url.starts_with("wss://") {
+        say.err(
+            key!("cli-hub-failed"),
+            &[(
+                "reason",
+                say.text(key!("cli-reason-enroll-url"), &[]).into(),
+            )],
+        );
+        return ExitCode::from(1);
+    }
     // ADR-0061: `--yes` covers exactly the devices whose fingerprints are given; checked before anything is enrolled.
     if o.yes != !o.fingerprints.is_empty() || (o.include_others && !o.yes) {
         say.bad_arguments();
@@ -4487,7 +4510,10 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
     if from_stdin && std::io::Read::read_to_string(&mut std::io::stdin(), &mut input).is_err() {
         say.err(
             key!("cli-hub-failed"),
-            &[("reason", "standard input".into())],
+            &[(
+                "reason",
+                say.text(key!("cli-reason-standard-input"), &[]).into(),
+            )],
         );
         return ExitCode::from(1);
     }
@@ -4510,6 +4536,14 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
         );
         return ExitCode::from(1);
     };
+    // A file that holds no certificate fits no hub: said before the one-time code goes anywhere.
+    if !agora_node::cert_renew::holds_certificate(&ca_pem) {
+        say.err(
+            key!("cli-enroll-ca-wrong"),
+            &[("address", url.as_str().into())],
+        );
+        return ExitCode::from(1);
+    }
     let before = EnrollmentStart::capture(o);
     // ADR-0212: asked before the save, since a running node sets the record aside at its next dial.
     let data = o.data.clone().unwrap_or_else(|| home().join("data"));
@@ -4558,6 +4592,11 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
             ExitCode::from(1)
         }
         Err(EnrollFailure::Other(reason)) => {
+            say.err(key!("cli-hub-failed"), &[("reason", reason.into())]);
+            ExitCode::from(1)
+        }
+        Err(EnrollFailure::Ended(e)) => {
+            let reason = crate::trustcli::link_reason(say, e);
             say.err(key!("cli-hub-failed"), &[("reason", reason.into())]);
             ExitCode::from(1)
         }
@@ -4640,6 +4679,13 @@ fn enroll_link_key(reason: &str, needs_permission: bool) -> &'static str {
     use agora_node::link_state::{
         code_for_transport, no_route, NOT_PERMITTED, REFUSED, UNREACHABLE,
     };
+    // The certificate file is not that of the hub that answered. Another fault of its certificate (it expired) keeps its own words.
+    if ["UnknownIssuer", "BadSignature", "BadEncoding"]
+        .iter()
+        .any(|fault| reason.contains(&format!("invalid peer certificate: {fault}")))
+    {
+        return key!("cli-enroll-ca-wrong");
+    }
     match code_for_transport(reason) {
         UNREACHABLE if needs_permission && no_route(reason) => key!("cli-enroll-kept-off"),
         NOT_PERMITTED if needs_permission => key!("cli-enroll-kept-off"),
@@ -4660,6 +4706,8 @@ pub(crate) enum EnrollFailure {
     /// The hub took this machine, but the result could not be saved here (the system's text): the one-time code is used up.
     NotSaved(String),
     Other(String),
+    /// The link ended in another way.
+    Ended(LinkError),
 }
 
 /// Enrolls this machine with the hub at `url` (pinning `ca_pem`) under `id` with a one-time `code`, and keeps what the hub gave it in
@@ -4734,7 +4782,7 @@ fn enroll_into(
         Err(LinkError::Transport(text)) => Err(EnrollFailure::Link(text)),
         Err(LinkError::Silent) => Err(EnrollFailure::Link("timed out".into())),
         Err(LinkError::Bad(text)) => Err(EnrollFailure::Other(text)),
-        Err(e) => Err(EnrollFailure::Other(format!("{e:?}"))),
+        Err(e) => Err(EnrollFailure::Ended(e)),
     }
 }
 
@@ -5976,6 +6024,11 @@ mod tests {
             ),
             (
                 "invalid peer certificate: UnknownIssuer",
+                "cli-enroll-ca-wrong",
+                "cli-enroll-ca-wrong",
+            ),
+            (
+                "invalid peer certificate: Expired",
                 "cli-hub-failed",
                 "cli-hub-failed",
             ),
@@ -6780,8 +6833,9 @@ pub fn hub_machines(say: &Say, o: &Opts) -> ExitCode {
             ca_pem: std::fs::read_to_string(dir.join("ca.pem")).map_err(|e| e.to_string())?,
         };
         let code = new_login_code(&dir)?;
-        let token = agora_tui::client::sign_in(&hub, &code).map_err(|e| format!("{e:?}"))?;
-        agora_tui::client::Session::connect(&hub, &token).map_err(|e| format!("{e:?}"))
+        let reason = |e| crate::standbycmd::client_reason(say, e);
+        let token = agora_tui::client::sign_in(&hub, &code).map_err(reason)?;
+        agora_tui::client::Session::connect(&hub, &token).map_err(reason)
     })();
     let mut session = match session {
         Ok(s) => s,
@@ -6906,8 +6960,9 @@ pub fn hub_folders(say: &Say, o: &Opts) -> ExitCode {
             ca_pem: std::fs::read_to_string(dir.join("ca.pem")).map_err(|e| e.to_string())?,
         };
         let code = new_login_code(&dir)?;
-        let token = agora_tui::client::sign_in(&hub, &code).map_err(|e| format!("{e:?}"))?;
-        agora_tui::client::Session::connect(&hub, &token).map_err(|e| format!("{e:?}"))
+        let reason = |e| crate::standbycmd::client_reason(say, e);
+        let token = agora_tui::client::sign_in(&hub, &code).map_err(reason)?;
+        agora_tui::client::Session::connect(&hub, &token).map_err(reason)
     })();
     let mut session = match session {
         Ok(s) => s,
@@ -6955,8 +7010,9 @@ fn rename_machine(say: &Say, dir: &Path, id: &str, name: &str) -> ExitCode {
             ca_pem: std::fs::read_to_string(dir.join("ca.pem")).map_err(|e| e.to_string())?,
         };
         let code = new_login_code(dir)?;
-        let token = agora_tui::client::sign_in(&hub, &code).map_err(|e| format!("{e:?}"))?;
-        agora_tui::client::Session::connect(&hub, &token).map_err(|e| format!("{e:?}"))
+        let reason = |e| crate::standbycmd::client_reason(say, e);
+        let token = agora_tui::client::sign_in(&hub, &code).map_err(reason)?;
+        agora_tui::client::Session::connect(&hub, &token).map_err(reason)
     })();
     let mut session = match session {
         Ok(s) => s,

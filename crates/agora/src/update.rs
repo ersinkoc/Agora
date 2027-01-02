@@ -28,7 +28,37 @@ pub fn version_from_redirect(url: &str) -> Option<String> {
     (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')).then(|| v.to_string())
 }
 
-pub(crate) fn curl(url: &str, args: &[&str]) -> Result<String, String> {
+/// Why a file was not fetched. The helpers below have no language of their own: who tells the person words it ([`FetchError::text`]).
+#[derive(Debug)]
+pub(crate) enum FetchError {
+    /// This machine has no curl.
+    NoCurl,
+    /// It passed the size such a file may have.
+    TooLarge,
+    /// The address did not give it.
+    NotFetched(String),
+    /// A signature that is no text.
+    SignatureNotText,
+    /// curl's or the system's own words.
+    Said(String),
+}
+
+impl FetchError {
+    pub(crate) fn text(&self, say: &Say) -> String {
+        match self {
+            Self::NoCurl => say.text(key!("cli-reason-curl-missing"), &[]),
+            Self::TooLarge => say.text(key!("cli-reason-file-too-large"), &[]),
+            Self::NotFetched(url) => say.text(
+                key!("cli-reason-fetch-failed"),
+                &[("url", url.clone().into())],
+            ),
+            Self::SignatureNotText => say.text(key!("cli-reason-signature-not-text"), &[]),
+            Self::Said(words) => words.clone(),
+        }
+    }
+}
+
+pub(crate) fn curl(url: &str, args: &[&str]) -> Result<String, FetchError> {
     let out = release_curl(url)
         .args(["--show-error", "--max-time", "300"])
         .args(args)
@@ -36,11 +66,13 @@ pub(crate) fn curl(url: &str, args: &[&str]) -> Result<String, String> {
         .arg(url)
         .stdin(Stdio::null())
         .output()
-        .map_err(|_| "curl is not installed".to_string())?;
+        .map_err(|_| FetchError::NoCurl)?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        Err(FetchError::Said(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ))
     }
 }
 
@@ -49,20 +81,20 @@ const SMALL_FETCH_SECONDS: &str = "60";
 
 /// `url`'s body, at most `max` bytes (ADR-0019 Amendment A: the manifest and its signature): curl is told the limit, and the body is
 /// read through it too, since a body sent without a length passes curl's own check. Larger, or a failed fetch: `Err`.
-pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
+pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, FetchError> {
     fetch_optional_small(url, max)?.ok_or_else(|| small_fetch_error(url))
 }
 
-pub(crate) fn small_fetch_error(url: &str) -> String {
-    format!("could not fetch {url}")
+pub(crate) fn small_fetch_error(url: &str) -> FetchError {
+    FetchError::NotFetched(url.to_string())
 }
 
 /// Why a program's download was refused.
 enum Download {
     /// It passed the size it may have.
     TooLarge,
-    /// curl failed (its own words, as the update's reason).
-    Failed(String),
+    /// It was not fetched, or not written here.
+    Failed(FetchError),
 }
 
 /// F2510: `url`'s body written to `file`, refused as soon as it passes `max` bytes, so a host cannot fill the disk with a program larger
@@ -84,12 +116,11 @@ fn fetch_program(url: &str, file: &Path, max: u64) -> Result<(), Download> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| Download::Failed("curl is not installed".to_string()))?;
+        .map_err(|_| Download::Failed(FetchError::NoCurl))?;
     let copied = match (child.stdout.take(), std::fs::File::create(file)) {
-        (Some(out), Ok(mut to)) => {
-            std::io::copy(&mut out.take(max + 1), &mut to).map_err(|e| e.to_string())
-        }
-        (_, Err(e)) => Err(e.to_string()),
+        (Some(out), Ok(mut to)) => std::io::copy(&mut out.take(max + 1), &mut to)
+            .map_err(|e| FetchError::Said(e.to_string())),
+        (_, Err(e)) => Err(FetchError::Said(e.to_string())),
         (None, Ok(_)) => Err(small_fetch_error(url)),
     };
     let over = matches!(copied, Ok(n) if n > max);
@@ -105,10 +136,10 @@ fn fetch_program(url: &str, file: &Path, max: u64) -> Result<(), Download> {
         Ok(o) if o.status.success() => Ok(()),
         // curl's own "maximum file size exceeded": the length the host announced is over the limit, so nothing was read.
         Ok(o) if o.status.code() == Some(63) => Err(Download::TooLarge),
-        Ok(o) => Err(Download::Failed(
+        Ok(o) => Err(Download::Failed(FetchError::Said(
             String::from_utf8_lossy(&o.stderr).trim().to_string(),
-        )),
-        Err(e) => Err(Download::Failed(e.to_string())),
+        ))),
+        Err(e) => Err(Download::Failed(FetchError::Said(e.to_string()))),
     }
 }
 
@@ -120,7 +151,7 @@ fn is_not_found(code: Option<i32>, written: &[u8]) -> bool {
 }
 
 /// Like `fetch_small`, with a clean HTTP 404 reported separately from other fetch failures.
-fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
+fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, FetchError> {
     use std::io::Read;
     const STATUS_BYTES: usize = b"\n404".len();
     let output_limit = max + STATUS_BYTES;
@@ -139,7 +170,7 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|_| "curl is not installed".to_string())?;
+        .map_err(|_| FetchError::NoCurl)?;
     let mut body = Vec::new();
     let read = match child.stdout.take() {
         Some(out) => out
@@ -148,11 +179,10 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
             .is_ok(),
         None => false,
     };
-    let too_large = || "the file is larger than a release file may be".to_string();
     if !read || body.len() > output_limit {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(too_large());
+        return Err(FetchError::TooLarge);
     }
     match child.wait() {
         Ok(status) if status.success() => {
@@ -167,7 +197,7 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
         }
         Ok(status) if is_not_found(status.code(), &body) => Ok(None),
         // curl's own "maximum file size exceeded": the length the host announced is over the limit, so nothing was read.
-        Ok(status) if status.code() == Some(63) => Err(too_large()),
+        Ok(status) if status.code() == Some(63) => Err(FetchError::TooLarge),
         _ => Err(small_fetch_error(url)),
     }
 }
@@ -570,18 +600,19 @@ struct DownloadedProgram {
 /// `--check`: a host's signed list names this release for this platform and the release key accepts it (a release before signed lists
 /// has no list to ask: its claim is all there is). No program is taken.
 fn check_listed(
+    say: &Say,
     base: &str,
     version: &str,
     o: &Opts,
 ) -> Result<DownloadedProgram, (&'static str, String)> {
     let (triple, _) = target().ok_or((
         key!("cli-update-failed"),
-        "no release for this platform".to_string(),
+        say.text(key!("cli-reason-no-platform-release"), &[]),
     ))?;
     // A release before signed lists has no list to ask: its claim is all there is. Every other claim is checked as `agora update` checks
     // it, under the release key this program holds (the pinned file, else the built-in one), unless `--unsigned` was typed.
     if agora_protocol::release::requires_manifest(version) && !o.unsigned {
-        listed(base, version, triple, o)?;
+        listed(say, base, version, triple, o)?;
     }
     Ok(DownloadedProgram {
         program: PathBuf::new(),
@@ -600,11 +631,11 @@ fn fetch(
 ) -> Result<DownloadedProgram, (&'static str, String)> {
     let (triple, ext) = target().ok_or((
         key!("cli-update-failed"),
-        "no release for this platform".to_string(),
+        say.text(key!("cli-reason-no-platform-release"), &[]),
     ))?;
     let name = format!("agora-{triple}{ext}");
     let url = format!("{}/v{version}/{name}", base.trim_end_matches('/'));
-    let fail = |e: String| (key!("cli-update-failed"), e);
+    let fail = |e: FetchError| (key!("cli-update-failed"), e.text(say));
     let file = dir.join(&name);
     if agora_protocol::release::requires_manifest(version) {
         return fetch_with_manifest(say, base, version, triple, o, &url, &file, beside);
@@ -621,7 +652,7 @@ fn fetch(
         .unwrap_or("")
         .to_ascii_lowercase();
     let ready = Ready::make(say, &file, beside, version, |copy| {
-        if want.len() != 64 || sha256_hex(copy).map_err(fail)? != want {
+        if want.len() != 64 || sha256_hex(copy).map_err(|e| fail(FetchError::Said(e)))? != want {
             return Err((key!("cli-update-checksum"), String::new()));
         }
         match (release_key(o), o.unsigned) {
@@ -633,11 +664,19 @@ fn fetch(
                     .arg(&key_file)
                     .args(["-I", "agora-release", "-n", "file", "-s"])
                     .arg(&sig)
-                    .stdin(std::fs::File::open(copy).map_err(|e| fail(e.to_string()))?)
+                    .stdin(
+                        std::fs::File::open(copy)
+                            .map_err(|e| fail(FetchError::Said(e.to_string())))?,
+                    )
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status()
-                    .map_err(|_| fail("ssh-keygen is not installed".to_string()))?;
+                    .map_err(|_| {
+                        (
+                            key!("cli-update-failed"),
+                            say.text(key!("cli-reason-ssh-keygen-missing"), &[]),
+                        )
+                    })?;
                 if !status.success() {
                     return Err((key!("cli-update-signature"), String::new()));
                 }
@@ -705,13 +744,14 @@ fn refused_release(e: agora_protocol::Error) -> (&'static str, String) {
 /// `--unsigned`), then the entry for this platform. The manifest's bytes and signature come back for the hub to keep.
 #[allow(clippy::type_complexity)]
 fn listed(
+    say: &Say,
     base: &str,
     version: &str,
     triple: &str,
     o: &Opts,
 ) -> Result<(Vec<u8>, Option<String>, agora_node::release::Target), (&'static str, String)> {
     use agora_node::release;
-    let fail = |e: String| (key!("cli-update-failed"), e);
+    let fail = |e: FetchError| (key!("cli-update-failed"), e.text(say));
     let refused = refused_release;
     let manifest_url = format!(
         "{}/v{version}/{}",
@@ -764,9 +804,9 @@ fn fetch_with_manifest(
     beside: &Path,
 ) -> Result<DownloadedProgram, (&'static str, String)> {
     use agora_node::release;
-    let fail = |e: String| (key!("cli-update-failed"), e);
+    let fail = |e: FetchError| (key!("cli-update-failed"), e.text(say));
     let refused = refused_release;
-    let (bytes, signed, entry) = listed(base, version, triple, o)?;
+    let (bytes, signed, entry) = listed(say, base, version, triple, o)?;
     room_for(say, file, entry.size)?;
     // F2510: no more of the program than its signed entry's size (never more than MAX_PROGRAM_BYTES) reaches the disk.
     match fetch_program(url, file, entry.size.min(release::MAX_PROGRAM_BYTES)) {
@@ -1068,8 +1108,8 @@ fn submit_root_update(base: &str, version: &str, download: &DownloadedProgram) -
     ];
     let retained = (|| {
         for (name, max) in sidecars {
-            let data =
-                fetch_small(&format!("{root}/{name}"), max).map_err(std::io::Error::other)?;
+            let data = fetch_small(&format!("{root}/{name}"), max)
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::Other))?;
             std::fs::write(stage.join(name), data)?;
         }
         std::fs::write(stage.join(MANIFEST_FILE), manifest)?;
@@ -1235,7 +1275,10 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
     else {
         say.err(
             key!("cli-update-failed"),
-            &[("reason", "could not find this program".into())],
+            &[(
+                "reason",
+                say.text(key!("cli-reason-no-own-program"), &[]).into(),
+            )],
         );
         return ExitCode::from(1);
     };
@@ -1286,7 +1329,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
             let attempt = if let Some(dir) = &dir {
                 fetch(say, &hosts.bases[i], &wanted, o, &dir.0, &beside)
             } else {
-                check_listed(&hosts.bases[i], &wanted, o)
+                check_listed(say, &hosts.bases[i], &wanted, o)
             };
             match attempt {
                 Ok(download) => {
@@ -1563,7 +1606,7 @@ fn keep_for_hub(say: &Say, o: &Opts, version: &str) {
         .release_key
         .clone()
         .unwrap_or_else(|| home().join("release-key"));
-    match crate::releasescmd::add(o, &hub, version, &key_file) {
+    match crate::releasescmd::add(say, o, &hub, version, &key_file) {
         Ok(m) => {
             // What it took on this disk, rounded up to whole megabytes (a hub's machine keeps up to three per channel).
             let bytes: u64 = m.targets.iter().map(|t| t.size).sum();

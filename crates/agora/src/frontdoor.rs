@@ -2002,6 +2002,7 @@ fn enroll_self(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
             | EnrollFailure::NotSaved(code)
             | EnrollFailure::Link(code),
         ) => Err(failed(say, &code)),
+        Err(EnrollFailure::Ended(e)) => Err(failed(say, &crate::trustcli::link_reason(say, e))),
         Err(EnrollFailure::AnswerInvalid(what)) => {
             say.err(key!("cli-enroll-answer-invalid"), &[("what", what.into())]);
             Err(ExitCode::from(1))

@@ -282,7 +282,10 @@ pub(crate) fn advice(say: &Say, o: &Opts) -> ExitCode {
 fn unexpected(say: &Say) -> ExitCode {
     say.err(
         key!("cli-hub-failed"),
-        &[("reason", "unexpected answer".into())],
+        &[(
+            "reason",
+            say.text(key!("cli-reason-unexpected-answer"), &[]).into(),
+        )],
     );
     ExitCode::from(1)
 }

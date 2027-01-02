@@ -349,7 +349,7 @@ fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
     let said = String::from_utf8_lossy(&transient.stderr);
     assert!(
         said.contains(&format!(
-            "The release could not be added: could not fetch {base}/v9.9.9/agora-agent-list.json"
+            "The release could not be added: Could not fetch {base}/v9.9.9/agora-agent-list.json."
         )),
         "{said}"
     );

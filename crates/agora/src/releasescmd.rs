@@ -16,7 +16,7 @@ use agora_node::release;
 use crate::hubcli::hub_dir;
 use crate::update::{
     create_staging_dir, curl, fetch_small, release_agent_list, release_rules_list,
-    small_fetch_error,
+    small_fetch_error, FetchError,
 };
 use crate::{Opts, Say};
 
@@ -30,9 +30,9 @@ fn now_ms() -> u64 {
 /// [`add`] words it for the command line as before.
 #[derive(Debug)]
 pub(crate) enum KeepError {
-    /// A file could not be fetched from the release host (`reason`: curl's or this program's words, for the command line only).
-    Unreachable(String),
-    /// It could not be written to the hub's folder (`reason` likewise).
+    /// A file could not be fetched from the release host (why: worded for the command line only).
+    Unreachable(FetchError),
+    /// It could not be written to the hub's folder (the system's words, likewise).
     Unwritable(String),
     /// The release was refused: a signature, a manifest or a program that does not check out.
     Refused(agora_protocol::Error),
@@ -54,9 +54,10 @@ impl KeepError {
     }
 
     /// The command line's sentence and reason.
-    fn words(self) -> (&'static str, String) {
+    fn words(self, say: &Say) -> (&'static str, String) {
         match self {
-            Self::Unreachable(e) | Self::Unwritable(e) => (key!("cli-hub-releases-failed"), e),
+            Self::Unreachable(e) => (key!("cli-hub-releases-failed"), e.text(say)),
+            Self::Unwritable(e) => (key!("cli-hub-releases-failed"), e),
             Self::Refused(e) => {
                 let detail = e
                     .params
@@ -79,13 +80,14 @@ impl KeepError {
 /// add`, `--release-key` or `<hub dir>/release-key`; for `agora update` on the hub's machine (ADR-0019 Amendment C, C0), the key that
 /// update checked the release with. Either falls back to the release key this program carries when it is absent.
 pub(crate) fn add(
+    say: &Say,
     o: &Opts,
     hub: &Path,
     version: &str,
     key_file: &Path,
 ) -> Result<release::Manifest, (&'static str, String)> {
     let hosts = crate::releasehost::Hosts::in_dir(o.release_url.as_deref(), hub);
-    keep_any(&hosts, hub, version, key_file).map_err(KeepError::words)
+    keep_any(&hosts, hub, version, key_file).map_err(|e| e.words(say))
 }
 
 /// [`keep`] from the first of `hosts` that has the release and that the key accepts: a host that cannot be reached, lacks a file or
@@ -108,7 +110,7 @@ pub(crate) fn keep_any(
             }
         }
     }
-    Err(first.unwrap_or_else(|| KeepError::Unreachable(String::new())))
+    Err(first.unwrap_or_else(|| KeepError::Unreachable(FetchError::Said(String::new()))))
 }
 
 /// The first of `hosts` whose signed manifest for `version` checks out under the pin `key_file` and names it (nothing is kept); `None`
@@ -155,8 +157,7 @@ pub(crate) fn keep(
         agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
     )
     .map_err(unreachable)?;
-    let sig =
-        String::from_utf8(sig).map_err(|_| unreachable("the signature is not text".into()))?;
+    let sig = String::from_utf8(sig).map_err(|_| unreachable(FetchError::SignatureNotText))?;
     let key = release::pinned_key(key_file).map_err(refused)?;
     let manifest = release::verify_manifest(&bytes, &sig, &key).map_err(refused)?;
     let channel = release::channel_of(version);
@@ -358,7 +359,7 @@ pub fn hub_releases(say: &Say, o: &Opts) -> ExitCode {
                 .release_key
                 .clone()
                 .unwrap_or_else(|| hub.join("release-key"));
-            match add(o, &hub, version, &key_file) {
+            match add(say, o, &hub, version, &key_file) {
                 Ok(m) => {
                     say.out(
                         key!("cli-hub-releases-added"),

@@ -202,7 +202,7 @@ pub(crate) fn grant(say: &Say, o: &Opts) -> ExitCode {
     let Some(nonce) = fresh_nonce() else {
         say.err(
             key!("cli-hub-failed"),
-            &[("reason", "no random source".into())],
+            &[("reason", say.text(key!("cli-reason-no-random"), &[]).into())],
         );
         return ExitCode::from(1);
     };
