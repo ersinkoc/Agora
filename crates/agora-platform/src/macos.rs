@@ -4013,13 +4013,14 @@ const SESSION_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
 /// F517801: signals the live members `look` finds, and looks again until it finds none: a member that starts a child after the look and
 /// before its own signal leaves that child behind (3 or 4 of 30 ends, measured, with one that starts a child a millisecond). A few looks
 /// at most, and none after one in which every signal was refused (a program that runs as another user, as `sudo` starts them): it
-/// would be refused again. The answers of the last look's refused signals, and whether even that look found members it could end: one that
-/// lives shorter than a look and leaves its successor behind (t-19521: 3 of 20 ends at 0.2 ms, none at 1 ms).
+/// would be refused again. The answers of the last look's refused signals, and whether even that look found one no earlier look had
+/// met: a member that lives shorter than a look and leaves its successor behind (t-19521: 3 of 20 ends at 0.2 ms, none at 1 ms). One that
+/// was signalled and takes its time to go is no such member.
 fn end_members(
     mut look: impl FnMut() -> Vec<libc::pid_t>,
     mut kill: impl FnMut(libc::pid_t) -> Option<libc::c_int>,
 ) -> (Vec<libc::c_int>, bool) {
-    let mut refused = Vec::new();
+    let (mut refused, mut met, mut new) = (Vec::new(), Vec::new(), false);
     for n in 0..SESSION_LOOKS {
         if n > 0 {
             std::thread::sleep(SESSION_PAUSE);
@@ -4029,12 +4030,14 @@ fn end_members(
             return (Vec::new(), false);
         }
         let found = members.len();
+        new = members.iter().any(|pid| !met.contains(pid));
+        met.extend_from_slice(&members);
         refused = members.into_iter().filter_map(&mut kill).collect();
         if refused.len() == found {
             return (refused, false);
         }
     }
-    (refused, true)
+    (refused, new)
 }
 
 /// F1805: send `SIGKILL` to the members of session `sid`. The caller collects the leader, afterwards, so the number stays the session's.
@@ -5114,8 +5117,13 @@ mod member_tests {
         );
         assert_eq!(
             run(&[&[8]], 0),
-            (SESSION_LOOKS, vec![8; SESSION_LOOKS], vec![], true)
+            (SESSION_LOOKS, vec![8; SESSION_LOOKS], vec![], false),
+            "one that takes its time to go"
         );
+        // Another one at every look.
+        let pids: Vec<libc::pid_t> = (1..=SESSION_LOOKS as libc::pid_t).collect();
+        let looks: Vec<&[libc::pid_t]> = pids.chunks(1).collect();
+        assert_eq!(run(&looks, 0), (SESSION_LOOKS, pids.clone(), vec![], true));
     }
 }
 

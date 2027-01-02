@@ -1519,6 +1519,61 @@ mod tests {
         assert_eq!(left, [0; 16], "members left running, by end");
     }
 
+    /// t-19521: a shell that starts its `sleep` anew whenever it is ended: every look finds one it has not met.
+    #[cfg(target_os = "linux")]
+    fn end_of_one_that_is_replaced_at_every_look() {
+        use std::os::unix::process::CommandExt;
+        use std::time::{Duration, Instant};
+        let mut shell = std::process::Command::new("sh");
+        shell
+            .args(["-c", "while :; do sleep 60; done"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        // SAFETY: only setsid, async-signal-safe, between fork and exec.
+        unsafe { shell.pre_exec(start_new_session) };
+        let mut shell = shell.spawn().unwrap();
+        let sid = shell.id() as libc::pid_t;
+        let next_to = |was: libc::pid_t| {
+            let began = Instant::now();
+            loop {
+                let other = std::fs::read_dir("/proc")
+                    .unwrap()
+                    .flatten()
+                    .filter_map(|e| e.file_name().to_str()?.parse::<libc::pid_t>().ok())
+                    // SAFETY: a plain system call with an integer argument.
+                    .any(|p| {
+                        p != sid && p != was && unsafe { libc::getsid(p) } == sid && !ended(p)
+                    });
+                if other {
+                    return;
+                }
+                assert!(began.elapsed() < Duration::from_secs(20), "no member");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        next_to(0);
+        // The shell itself is left alone, and one member is ended a look: the next may be listed in the same look.
+        let (mut looks, mut done) = (0, 0);
+        let more = end_session_members(sid, |pid| {
+            // SAFETY: a plain system call with an integer argument.
+            if pid == sid {
+                looks += 1;
+            } else if unsafe { libc::getsid(pid) } == sid && done < looks {
+                done = looks;
+                kill_if_in_session(pid, sid);
+                next_to(pid);
+                return true;
+            }
+            false
+        });
+        // SAFETY: the shell is not collected, so the number is its own; nothing of the session is left after this.
+        unsafe { libc::kill(sid, libc::SIGKILL) };
+        kill_rest_of_session(sid);
+        let _ = shell.wait();
+        assert_eq!((looks, more), (SESSION_LOOKS, true));
+    }
+
     /// F517801: a running member that refuses the signal costs one look, not all of them; one that lets it through beside it costs one
     /// more. The refusal is played by the test: a real one needs a process of another user.
     #[cfg(target_os = "linux")]
@@ -1533,11 +1588,19 @@ mod tests {
         let mut refuses = refuses.spawn().unwrap();
         let sid = refuses.id() as libc::pid_t;
         let mut looks = 0;
-        end_session_members(sid, |pid| {
+        let more = end_session_members(sid, |pid| {
             looks += usize::from(pid == sid);
             pid != sid
         });
-        assert_eq!(looks, 1, "only a member that refuses");
+        assert_eq!((looks, more), (1, false), "only a member that refuses");
+        // One that lets it through and is there at every look, as a large one is while the system takes its memory back.
+        let mut looks = 0;
+        let more = end_session_members(sid, |pid| {
+            looks += usize::from(pid == sid);
+            true
+        });
+        assert_eq!((looks, more), (SESSION_LOOKS, false));
+        end_of_one_that_is_replaced_at_every_look();
         // A member beside it that is ended by the first look; the shell is in the session from its start.
         let _ = refuses.kill();
         let _ = refuses.wait();
@@ -1566,7 +1629,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let mut looks = 0;
-        end_session_members(sid, |pid| {
+        let more = end_session_members(sid, |pid| {
             if pid == sid {
                 looks += 1;
                 return false;
@@ -1583,7 +1646,11 @@ mod tests {
         let left = others();
         let _ = shell.kill();
         let _ = shell.wait();
-        assert_eq!(looks, 2, "one that was ended stood beside it");
+        assert_eq!(
+            (looks, more),
+            (2, false),
+            "one that was ended stood beside it"
+        );
         assert_eq!(left, Vec::<libc::pid_t>::new());
     }
 
@@ -2611,28 +2678,34 @@ const SESSION_LOOK_PAUSE: Duration = Duration::from_millis(1);
 /// [`kill_rest_of_session`] on Linux; `pidfds` false takes the old path for every process (the fallback, also what a test runs).
 #[cfg(target_os = "linux")]
 fn kill_rest_of_session_with(sid: libc::pid_t, pidfds: bool) {
-    end_session_members(sid, |pid| {
+    let more = end_session_members(sid, |pid| {
         if pidfds {
             kill_if_in_session(pid, sid)
         } else {
             kill_by_number_if_in_session(pid, sid)
         }
     });
+    if more {
+        eprintln!("agora-platform: a session still had members after {SESSION_LOOKS} looks, one may be left");
+    }
 }
 
 /// Looks through session `sid` and hands each listed pid to `kill`, which says whether the signal was let through; again while a look
 /// met a running member that let it through. One that refuses it (what `sudo` started) stays whatever is done, so it alone is no reason
-/// for another look.
+/// for another look. Whether even the last look signalled one that no earlier look had: a member that lives shorter than a look and
+/// leaves its successor behind (t-19521). One that takes its time to go after the signal (57 ms at 600 MB) is no such member.
 #[cfg(target_os = "linux")]
-fn end_session_members(sid: libc::pid_t, mut kill: impl FnMut(libc::pid_t) -> bool) {
+fn end_session_members(sid: libc::pid_t, mut kill: impl FnMut(libc::pid_t) -> bool) -> bool {
+    let (mut met, mut new) = (Vec::new(), false);
     for look in 0..SESSION_LOOKS {
         if look > 0 {
             std::thread::sleep(SESSION_LOOK_PAUSE);
         }
         let Ok(dir) = std::fs::read_dir("/proc") else {
-            return;
+            return false;
         };
         let mut again = false;
+        new = false;
         for entry in dir.flatten() {
             let Some(pid) = entry
                 .file_name()
@@ -2644,12 +2717,17 @@ fn end_session_members(sid: libc::pid_t, mut kill: impl FnMut(libc::pid_t) -> bo
             // SAFETY: a plain system call with an integer argument; a process that is gone is `ESRCH` (-1, never `sid`).
             let running = unsafe { libc::getsid(pid) } == sid && !ended_uncollected(pid);
             let let_through = kill(pid);
-            again |= running && let_through;
+            if running && let_through {
+                again = true;
+                new |= !met.contains(&pid);
+                met.push(pid);
+            }
         }
         if !again {
-            return;
+            return false;
         }
     }
+    new
 }
 
 /// Whether `pid` has ended: gone, or waiting only to be collected (as the session's leader is during [`kill_rest_of_session`]).
