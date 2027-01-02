@@ -183,6 +183,8 @@
   .fleet-empty__text { @apply m-0 max-w-md text-muted; }
   .fleet-empty__actions { @apply mt-3 flex flex-wrap justify-center gap-2; }
   .fleet-empty__step { @apply mt-4 grid w-full gap-1.5 text-start; }
+  .fleet-empty__step .kit-copy__box { flex-wrap: wrap; }
+  .fleet-empty__step code { flex-basis: 18ch; text-wrap: balance; }
   .fleet-empty__step-label { @apply text-muted; font-size: var(--text-caption); }
   .fleet-empty__join { @apply grid w-full; }
   .fleet-empty--wide { @apply max-w-none; }
