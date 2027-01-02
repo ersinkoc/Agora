@@ -1,0 +1,1 @@
+- Leaving the Office right after it opened no longer makes the window stand still on a computer without a graphics card.

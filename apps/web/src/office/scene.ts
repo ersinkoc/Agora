@@ -6,6 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSelection } from './model';
 import { onBreak, stalled, taskColumns } from './model';
+import { releaseContext } from './releaseContext';
 import { CAMPUS_DESKS, DESK_LIMIT, FLOOR_LIMIT, includePlaces, shownBuildings, shownDesks, shownFloors } from './directory';
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
 import { campusGrid, fitCampus, perimeterGardens, pavilionFront, PARK_D, PARK_W, POST_SETBACK } from './campusPlan';
@@ -1865,7 +1866,7 @@ export class OfficeScene {
     this.renderer.domElement.removeEventListener('keydown', this.cameraKeyMoved);
     this.renderer.domElement.removeEventListener('keydown', this.cameraKeyZoomed);
     this.renderer.dispose();
-    this.renderer.forceContextLoss();
+    releaseContext(this.renderer.getContext() as WebGL2RenderingContext, () => this.renderer.forceContextLoss());
     this.renderer.domElement.remove();
   }
 }

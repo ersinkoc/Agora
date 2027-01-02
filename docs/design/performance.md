@@ -2040,7 +2040,7 @@ chats, the shell, the 3D Office and the Map, and ends in the first chat: 240 rou
 [four sessions of 22 December](../reviews/2026-12-22-window-long-session.md).
 
 - Quiet, round 20 to 240, both engines: elements, `window` and `document` listeners, timers and observers stay the same. Each round makes
-  one WebGL context and none stays live. Chrome's DOM nodes and listeners stay at 880 and 343. Its heap goes from 23.1 to 26.2 MB, which
+  one WebGL context and none stays live (since t-19515 it goes once its drawing is done, so leaving the Office never waits for it). Chrome's DOM nodes and listeners stay at 880 and 343. Its heap goes from 23.1 to 26.2 MB, which
   is 6 kB a round after round 80.
 - Work: elements grow with the chat, by about 12 a round, and stop at 2 818 from round 180 on, where the chat shows no more. Chrome's heap goes from
   26.3 to 27.7 MB and is flat from round 80 on (27.2 to 28.4 MB).
