@@ -943,6 +943,76 @@ mod app_tests {
         assert_eq!(app.selected, 1);
     }
 
+    /// t-19128 N1: allow and deny are offered only while a request waits.
+    #[test]
+    fn the_palette_offers_allow_and_deny_only_while_a_request_waits() {
+        let answers = |rows: &[Row]| -> Vec<String> {
+            App::default()
+                .commands(&cx(rows))
+                .into_iter()
+                .map(|(_, label)| label)
+                .filter(|l| l == "tui-app-cmd-allow" || l == "tui-app-cmd-deny")
+                .collect()
+        };
+        let calm = rows();
+        assert_eq!(answers(&calm), Vec::<String>::new());
+        let mut waiting = rows();
+        waiting[2].request = true;
+        assert_eq!(answers(&waiting), ["tui-app-cmd-allow", "tui-app-cmd-deny"]);
+    }
+
+    /// t-19128 N6: at the start the open tab's agent is selected, so the inspector describes the conversation in front.
+    #[test]
+    fn the_open_tabs_agent_is_selected_at_the_start() {
+        let rows = rows();
+        let mut app = App {
+            tabs: vec!["mac/agent-2".into()],
+            ..App::default()
+        };
+        // Without it the first row is chosen, beside agent-2's conversation.
+        assert_eq!(app.clone().settle_selection(&rows), Some("mac/agent-1"));
+        assert_eq!(app.select_open(&rows), Some("mac/agent-2"));
+        assert_eq!(app.selected, 1);
+        // No tab open, or its agent gone: nothing changes.
+        let mut none = App::default();
+        assert_eq!(none.select_open(&rows), None);
+        let mut gone = App {
+            tabs: vec!["mac/agent-9".into()],
+            ..App::default()
+        };
+        assert_eq!(gone.select_open(&rows), None);
+        assert_eq!(gone.selected, 0);
+    }
+
+    /// t-19128 N4: Ctrl-U empties the palette's filter; PageDown and PageUp move a page of the list.
+    #[test]
+    fn the_palette_takes_ctrl_u_and_the_page_keys() {
+        let rows = rows();
+        let mut app = App::default();
+        key(&mut app, &rows, Key::Ctrl('k'));
+        for c in "zzz".chars() {
+            key(&mut app, &rows, Key::Char(c));
+        }
+        assert!(app.commands(&cx(&rows)).is_empty());
+        key(&mut app, &rows, Key::Ctrl('u'));
+        assert_eq!(app.palette.as_ref().map(|p| p.query.as_str()), Some(""));
+        let count = app.commands(&cx(&rows)).len();
+        let page = usize::from(AREA.height - 6);
+        assert!(count > page, "{count}");
+        key(&mut app, &rows, Key::PageDown);
+        assert_eq!(app.palette.as_ref().map(|p| p.selected), Some(page));
+        key(&mut app, &rows, Key::PageDown);
+        assert_eq!(
+            app.palette.as_ref().map(|p| p.selected),
+            Some((2 * page).min(count - 1))
+        );
+        key(&mut app, &rows, Key::PageUp);
+        key(&mut app, &rows, Key::PageUp);
+        assert_eq!(app.palette.as_ref().map(|p| p.selected), Some(0));
+        // The palette still has the keyboard: nothing reached the tree.
+        assert!(app.palette.is_some());
+    }
+
     #[test]
     fn the_palette_also_runs_the_letters() {
         let rows = rows();
@@ -1178,6 +1248,22 @@ mod app_tests {
             lines[29].starts_with("tui-app-keys-terminal · tui-app-mouse-on"),
             "{lines:#?}"
         );
+    }
+
+    /// t-19128 N1: the list's footer offers "y / n answer" only while a request waits.
+    #[test]
+    fn the_footer_offers_an_answer_only_while_a_request_waits() {
+        let calm = rows();
+        let app = App::default();
+        let lines = draw(&app, &calm, None, ColorMode::Full);
+        assert!(
+            lines[29].starts_with("tui-app-keys-tree-calm · "),
+            "{lines:#?}"
+        );
+        let mut waiting = rows();
+        waiting[2].request = true;
+        let lines = draw(&app, &waiting, None, ColorMode::Full);
+        assert!(lines[29].starts_with("tui-app-keys-tree · "), "{lines:#?}");
     }
 
     #[test]

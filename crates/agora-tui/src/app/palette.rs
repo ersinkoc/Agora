@@ -41,6 +41,8 @@ impl App {
                 t(key!("tui-chat-archive-title"), &[]),
             ));
         }
+        // t-19128 N1: allow and deny are offered only while a request waits (`y` and `n` still answer, as the footer says).
+        let waiting = cx.rows.iter().any(|r| r.request);
         for (c, label) in [
             ('y', key!("tui-app-cmd-allow")),
             ('n', key!("tui-app-cmd-deny")),
@@ -64,6 +66,9 @@ impl App {
             (OPEN_OFFERED, key!("tui-app-cmd-open-offered")),
             (READ_FILES, key!("tui-app-cmd-read-files")),
         ] {
+            if !waiting && matches!(c, 'y' | 'n') {
+                continue;
+            }
             all.push((Command::Letter(c), t(label, &[])));
         }
         // ADR-0101: offered while a request in the tree offers an answer the agent remembers.
@@ -318,6 +323,21 @@ impl App {
             Key::Down => {
                 p.selected =
                     (p.selected.min(count.saturating_sub(1)) + 1).min(count.saturating_sub(1))
+            }
+            // t-19128 N4: a page of the list at a time, as the lines the palette shows, and Ctrl-U empties the filter as it does a
+            // shell's line.
+            Key::PageUp | Key::PageDown => {
+                let page = usize::from(cx.area.height.saturating_sub(6)).max(1);
+                let at = p.selected.min(count.saturating_sub(1));
+                p.selected = if k == Key::PageUp {
+                    at.saturating_sub(page)
+                } else {
+                    (at + page).min(count.saturating_sub(1))
+                };
+            }
+            Key::Ctrl('u') => {
+                p.query.clear();
+                p.selected = 0;
             }
             Key::Backspace => {
                 p.query.pop();

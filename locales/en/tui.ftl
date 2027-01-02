@@ -94,7 +94,8 @@ tui-allow-always-not-offered = This request can only be allowed once.
 tui-allow-once-not-offered = This agent offers no single answer for this request: A in the request box (Alt+A in its tab opens it) allows it for the rest of its session.
 tui-allow-once-not-offered-kept = This agent offers no single answer for this request: A in the request box (Alt+A in its tab opens it) allows it always, and the agent remembers it.
 tui-denied = Denied.
-tui-not-trusted-at = This device is not trusted by that machine yet. On that machine, in the folder of { $binary }, run: ./agora node trust { $id } { $key }   (.\agora.exe on Windows). Or press { $key-ask } to ask another device of yours to approve this one (fingerprint { $fingerprint }).
+tui-not-trusted-at = This device is not trusted by that machine yet. On that machine, in the folder of { $binary }, run: { $command }   Or press { $key-ask } to ask another device of yours to approve this one (fingerprint { $fingerprint }).
+tui-not-trusted-at-any = This device is not trusted by that machine yet. On that machine, in the folder of { $binary }, run: ./agora node trust { $id } { $key }   (.\agora.exe on Windows). Or press { $key-ask } to ask another device of yours to approve this one (fingerprint { $fingerprint }).
 tui-not-trusted = This device is not trusted by that machine yet. On that machine run: agora node trust { $id } { $key }   (if `agora` is not found there, run it in the folder of the agora program: ./agora, or .\agora.exe on Windows). Or press { $key-ask } to ask another device of yours to approve this one (fingerprint { $fingerprint }).
 tui-device-name = Terminal on { $host }
 tui-device-asked = Asked. Approve this terminal ({ $fingerprint }) on another device of yours that your machines trust: in the window, or with v in its terminal client.
@@ -366,6 +367,7 @@ tui-activity-step = { $step }
 
 ## The app shell (ADR-0063 stage 2)
 tui-app-keys-tree = { $key-commands } commands · Enter open · { $key-quit } quit · { $key-next } next that needs you · y / n answer · { $key-start } start · { $key-folder } folder · { $key-stop } stop · { $key-resume } resume · { $key-changes } changes · { $key-files } files · { $key-board } board · { $key-remove } remove · { $key-ask } ask · { $key-devices } devices · Tab next part · { $key-details } details
+tui-app-keys-tree-calm = { $key-commands } commands · Enter open · { $key-quit } quit · { $key-next } next that needs you · { $key-start } start · { $key-folder } folder · { $key-stop } stop · { $key-resume } resume · { $key-changes } changes · { $key-files } files · { $key-board } board · { $key-remove } remove · { $key-ask } ask · { $key-devices } devices · Tab next part · { $key-details } details
 tui-app-keys-tree-viewer = { $key-commands } commands · Enter open · { $key-quit } quit · { $key-next } next that needs you · { $key-changes } changes · { $key-files } files · { $key-board } board · { $key-ask } ask · Tab next part · { $key-details } details
 tui-app-keys-terminal = Ctrl-] or F12 back to the list · Your keys go to the agent · { $key-commands-tab } commands · { $key-tabs } tabs · { $key-mouse-tab } mouse
 tui-app-keys-terminal-viewer = Ctrl-] or F12 back to the list · You are watching: your keys are not sent · { $key-commands-tab } commands · { $key-tabs } tabs · { $key-mouse-tab } mouse
@@ -797,6 +799,7 @@ tui-theme-issue-in-scheme = In the { $scheme } colours: { $text }
 # ADR-0068 rung 5: layouts in the terminal client (docs/ux/layout.md, "The terminal client"). The panel names and the presets use the
 # web window's words (web.ftl layout-*), so both clients name the same thing the same way.
 tui-app-keys-tree-tiled = { $key-commands } commands · Enter show here · { $key-quit } quit · { $key-panes } pane · { $key-maximize } maximize · { $key-layouts } layout · { $key-close-pane } close pane · { $key-next } next that needs you · y / n answer · { $key-start } start · { $key-folder } folder · { $key-stop } stop · { $key-resume } resume · { $key-changes } changes · { $key-files } files · { $key-board } board · { $key-remove } remove · { $key-ask } ask · { $key-devices } devices · Tab next part · { $key-details } details
+tui-app-keys-tree-tiled-calm = { $key-commands } commands · Enter show here · { $key-quit } quit · { $key-panes } pane · { $key-maximize } maximize · { $key-layouts } layout · { $key-close-pane } close pane · { $key-next } next that needs you · { $key-start } start · { $key-folder } folder · { $key-stop } stop · { $key-resume } resume · { $key-changes } changes · { $key-files } files · { $key-board } board · { $key-remove } remove · { $key-ask } ask · { $key-devices } devices · Tab next part · { $key-details } details
 tui-app-keys-tree-tiled-viewer = { $key-commands } commands · Enter show here · { $key-quit } quit · { $key-panes } pane · { $key-maximize } maximize · { $key-layouts } layout · { $key-close-pane } close pane · { $key-next } next that needs you · { $key-changes } changes · { $key-files } files · { $key-board } board · { $key-ask } ask · Tab next part · { $key-details } details
 tui-layout-panel-approvals = Needs you
 tui-layout-panel-fleet = Fleet

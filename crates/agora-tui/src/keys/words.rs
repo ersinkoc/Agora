@@ -361,6 +361,16 @@ mod tests {
         ] {
             assert_eq!(says(&en, id), text, "{id}");
         }
+        // t-19128 N1: the calm footers are the full ones without " · y / n answer", so a key added to one is not forgotten in the other.
+        for id in ["tui-app-keys-tree", "tui-app-keys-tree-tiled"] {
+            let full = says(&en, id);
+            assert!(full.contains(" · y / n answer"), "{id}: {full}");
+            assert_eq!(
+                says(&en, &format!("{id}-calm")),
+                full.replacen(" · y / n answer", "", 1),
+                "{id}-calm"
+            );
+        }
     }
 
     #[test]

@@ -262,7 +262,12 @@ pub(super) fn answer_request(
         Err(e) if e.code == "approval.signature_invalid" => {
             // The machine of the agent that asked.
             let node = a.agent_id.split_once('/').map_or("", |(n, _)| n);
-            not_trusted(say, &device, node_binary(snapshot, node).as_deref())
+            not_trusted(
+                say,
+                &device,
+                node_binary(snapshot, node).as_deref(),
+                node_os(snapshot, node),
+            )
         }
         Err(e) => session
             .late_answer(&a.approval_id, &e)
@@ -456,8 +461,25 @@ pub(super) fn node_binary(snapshot: &Snapshot, node: &str) -> Option<String> {
     Some(format!("{folder}{sep}{file}"))
 }
 
+/// The system of `node` as its own record says (`NodeSnapshot.os`: `windows`, `macos`, `linux`), when it says one.
+pub(super) fn node_os<'s>(snapshot: &'s Snapshot, node: &str) -> Option<&'s str> {
+    snapshot
+        .nodes
+        .iter()
+        .find(|n| n.node_id == node)
+        .map(|n| n.os.as_str())
+        .filter(|os| !os.is_empty())
+}
+
 /// This device is not trusted by `node`: how to trust it there, naming where its `agora` program is when the machine said so.
-pub(super) fn not_trusted(say: &Say, device: &Device, binary: Option<&str>) -> String {
+/// `os` is that machine's system (it may differ from the one this terminal runs on): it chooses how the command names the program;
+/// unknown, the notice says both.
+pub(super) fn not_trusted(
+    say: &Say,
+    device: &Device,
+    binary: Option<&str>,
+    os: Option<&str>,
+) -> String {
     let mut args = vec![
         ("id", Arg::Str(device.id.clone())),
         ("key", Arg::Str(device.public_key_hex())),
@@ -465,7 +487,15 @@ pub(super) fn not_trusted(say: &Say, device: &Device, binary: Option<&str>) -> S
     ];
     match binary {
         Some(b) => {
+            // t-19128 N2: the program is not in that machine's `PATH`, so the command runs it from its folder, spelled as that
+            // machine spells it, and `c` copies exactly this (`trust_command_in`).
             args.push(("binary", Arg::Str(plain(b))));
+            let program = match os {
+                Some("windows") => TRUST_PROGRAMS[0],
+                Some(_) => TRUST_PROGRAMS[1],
+                None => return say.text(key!("tui-not-trusted-at-any"), &args),
+            };
+            args.push(("command", Arg::Str(trust_command_with(program, device))));
             say.text(key!("tui-not-trusted-at"), &args)
         }
         None => say.text(key!("tui-not-trusted"), &args),
@@ -491,7 +521,9 @@ pub(super) fn ask_grant(
     match session.grant(node, &device, scope, commands, GRANT_TTL) {
         Ok(()) => Ok(true),
         // No snapshot here: the general sentence.
-        Err(code) if code == "approval.signature_invalid" => Err(not_trusted(say, &device, None)),
+        Err(code) if code == "approval.signature_invalid" => {
+            Err(not_trusted(say, &device, None, None))
+        }
         Err(code) => Err(answer_error(say, code)),
     }
 }

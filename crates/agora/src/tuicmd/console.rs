@@ -506,9 +506,26 @@ pub(super) struct Note {
     pub(super) copy: Option<String>,
 }
 
-/// The `agora node trust` command this terminal's notices ask the user to run on a machine.
-pub(super) fn trust_command() -> Option<String> {
-    device().map(|d| format!("agora node trust {} {}", d.id, d.public_key_hex()))
+/// How a trust notice may name the `agora` program: run from its folder on Windows or elsewhere, or found in the `PATH`. The longer
+/// spellings come first, since `agora node trust …` stands inside `./agora node trust …`.
+pub(super) const TRUST_PROGRAMS: [&str; 3] = [r".\agora.exe", "./agora", "agora"];
+
+/// The `agora node trust` command for `device`, with `program` as a notice names it.
+pub(super) fn trust_command_with(program: &str, device: &Device) -> String {
+    format!(
+        "{program} node trust {} {}",
+        device.id,
+        device.public_key_hex()
+    )
+}
+
+/// The `agora node trust` command that `notice` asks the user to run, as it spells it, for `c` to copy: a copy that dropped the
+/// folder (`./`, `.\`) would not run where the notice said to run it (t-19128 N2).
+pub(super) fn trust_command_in(notice: &str, device: &Device) -> Option<String> {
+    TRUST_PROGRAMS
+        .iter()
+        .map(|p| trust_command_with(p, device))
+        .find(|cmd| notice.contains(cmd.as_str()))
 }
 
 /// The terminal reports mouse presses, drags and the wheel (SGR encoding) while the console holds the mouse, and not while a screen a

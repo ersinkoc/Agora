@@ -440,13 +440,20 @@ impl App {
         }
 
         // The footer: the keys for where the keyboard is, the mouse state, the last notice.
+        // t-19128 N1: "y / n answer" only while a request waits. `y` and `n` themselves go on answering the snapshot's first request
+        // when the selected agent has none (`client::answered_approval`), even one of an agent not in the list: only not offered.
+        let calm = !s.rows.iter().any(|r| r.request);
         let keys = match (self.palette.is_some(), self.focus) {
             (true, _) => key!("tui-app-keys-palette"),
             (false, Focus::Tree) if self.viewer && self.tiled.is_some() => {
                 key!("tui-app-keys-tree-tiled-viewer")
             }
+            (false, Focus::Tree) if self.tiled.is_some() && calm => {
+                key!("tui-app-keys-tree-tiled-calm")
+            }
             (false, Focus::Tree) if self.tiled.is_some() => key!("tui-app-keys-tree-tiled"),
             (false, Focus::Tree) if self.viewer => key!("tui-app-keys-tree-viewer"),
+            (false, Focus::Tree) if calm => key!("tui-app-keys-tree-calm"),
             (false, Focus::Tree) => key!("tui-app-keys-tree"),
             (false, Focus::Terminal) if self.viewer => key!("tui-app-keys-terminal-viewer"),
             (false, Focus::Terminal)

@@ -2344,6 +2344,7 @@ fn clean_workspaces_of(
                         say,
                         &device,
                         node_binary(&snapshot, &node.node_id).as_deref(),
+                        node_os(&snapshot, &node.node_id),
                     )
                 })
             }
@@ -2404,6 +2405,7 @@ fn clean_workspaces_of(
                     say,
                     &device,
                     node_binary(&snapshot, &node.node_id).as_deref(),
+                    node_os(&snapshot, &node.node_id),
                 )
             }),
         };

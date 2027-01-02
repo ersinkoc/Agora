@@ -902,11 +902,13 @@ mod adr0069_tests {
                 agora_protocol::v1::NodeSnapshot {
                     node_id: "win".into(),
                     binary: r"C:\Users\alice\Downloads\agora.exe".into(),
+                    os: "windows".into(),
                     ..Default::default()
                 },
                 agora_protocol::v1::NodeSnapshot {
                     node_id: "lin".into(),
                     binary: "/home/alice/agora".into(),
+                    os: "linux".into(),
                     ..Default::default()
                 },
                 // Everyone else receives the file name alone.
@@ -917,6 +919,12 @@ mod adr0069_tests {
                 },
                 agora_protocol::v1::NodeSnapshot {
                     node_id: "mac".into(),
+                    ..Default::default()
+                },
+                // t-19128 N2: an older machine that says no system.
+                agora_protocol::v1::NodeSnapshot {
+                    node_id: "quiet".into(),
+                    binary: r"D:\tools\agora.exe".into(),
                     ..Default::default()
                 },
             ],
@@ -931,18 +939,70 @@ mod adr0069_tests {
         assert_eq!(node_binary(&s, "mac"), None);
         assert_eq!(node_binary(&s, "gone"), None);
         let (device, _) = Device::generate().unwrap_or_else(|| panic!("a device key"));
-        let at = not_trusted(&say, &device, node_binary(&s, "win").as_deref());
+        let at = not_trusted(
+            &say,
+            &device,
+            node_binary(&s, "win").as_deref(),
+            node_os(&s, "win"),
+        );
+        // t-19128 N2: a Windows machine gets the command that runs there, from the program's folder.
         assert!(
-            at.contains(r"in the folder of Downloads\agora.exe, run: ./agora node trust"),
+            at.contains(r"in the folder of Downloads\agora.exe, run: .\agora.exe node trust"),
             "{at}"
         );
+        assert!(!at.contains("./agora"), "{at}");
         assert!(at.contains(&device.fingerprint()), "{at}");
-        let general = not_trusted(&say, &device, None);
+        // `c` copies the command the box shows, folder and all: `agora node trust …` alone is not found there.
+        assert_eq!(
+            trust_command_in(&at, &device).as_deref(),
+            Some(trust_command_with(r".\agora.exe", &device).as_str())
+        );
+        let lin = not_trusted(
+            &say,
+            &device,
+            node_binary(&s, "lin").as_deref(),
+            node_os(&s, "lin"),
+        );
+        assert!(
+            lin.contains("in the folder of alice/agora, run: ./agora node trust"),
+            "{lin}"
+        );
+        assert_eq!(
+            trust_command_in(&lin, &device).as_deref(),
+            Some(trust_command_with("./agora", &device).as_str())
+        );
+        let tr = not_trusted(
+            &Say(agora_i18n::Catalog::turkish()),
+            &device,
+            node_binary(&s, "win").as_deref(),
+            node_os(&s, "win"),
+        );
+        assert!(
+            tr.contains(r"klasöründe şunu çalıştırın: .\agora.exe node trust"),
+            "{tr}"
+        );
+        // The system not said: both ways, as before.
+        let quiet = not_trusted(
+            &say,
+            &device,
+            node_binary(&s, "quiet").as_deref(),
+            node_os(&s, "quiet"),
+        );
+        assert!(
+            quiet.contains("run: ./agora node trust")
+                && quiet.contains(r"(.\agora.exe on Windows)"),
+            "{quiet}"
+        );
+        let general = not_trusted(&say, &device, None, None);
         assert!(
             general.contains("run it in the folder of the agora program"),
             "{general}"
         );
         assert!(general.contains(&device.public_key_hex()), "{general}");
+        assert_eq!(
+            trust_command_in(&general, &device).as_deref(),
+            Some(trust_command_with("agora", &device).as_str())
+        );
     }
 }
 

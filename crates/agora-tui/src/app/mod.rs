@@ -468,6 +468,16 @@ impl App {
             .map(|r| r.id.as_str())
     }
 
+    /// t-19128 N6: the row of the agent whose tab is open, selected; `None` (nothing changed) when no tab is open or its agent is not
+    /// in the tree. At the start a tab kept from last time is open: the list and the inspector begin at it, not at the first row, so the
+    /// inspector never describes another agent beside the open conversation.
+    pub fn select_open<'r>(&mut self, rows: &'r [Row]) -> Option<&'r str> {
+        let open = self.active_agent()?;
+        let i = rows.iter().position(|r| !r.header && r.id == open)?;
+        self.selected = i;
+        Some(rows[i].id.as_str())
+    }
+
     /// The agent the keyboard goes to: the active tab's, or in a tiled layout the agent of the pane in focus when that pane draws a
     /// terminal or the agent's own view (a pane of another panel has none).
     pub fn active_agent(&self) -> Option<&str> {

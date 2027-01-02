@@ -422,7 +422,12 @@ pub(super) fn start_folder(
         );
     };
     let not_trusted = |device: &Device, node: &str| {
-        not_trusted(say, device, node_binary(snapshot, node).as_deref())
+        not_trusted(
+            say,
+            device,
+            node_binary(snapshot, node).as_deref(),
+            node_os(snapshot, node),
+        )
     };
     let (node, folder) = match browse_folders(
         say,

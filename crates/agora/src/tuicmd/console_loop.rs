@@ -209,6 +209,15 @@ pub(super) fn console(
             .unwrap_or_default();
         if let Some(i) = rows.iter().position(|r| !r.header && r.id == c.selected) {
             c.app.selected = i;
+        } else if let Some(id) = c
+            .selected
+            .is_empty()
+            .then(|| c.app.select_open(&rows))
+            .flatten()
+        {
+            // t-19128 N6: the start, with a tab kept from last time open: the selection begins at its agent.
+            c.selected = id.to_string();
+            redraw = true;
         } else if let Some(id) = c.app.settle_selection(&rows) {
             // Nothing selected yet (the start) or the selected agent is gone: the row the tree shows chosen is the one the inspector
             // and the letters act on, never a heading or nothing.
@@ -665,7 +674,7 @@ pub(super) fn console(
             c.note.open =
                 !c.notice.is_empty() && c.notice != say.text(key!("tui-typing-lost"), &[]);
             c.note.drawn = false;
-            c.note.copy = trust_command().filter(|cmd| c.notice.contains(cmd.as_str()));
+            c.note.copy = device().and_then(|d| trust_command_in(&c.notice, &d));
             redraw = true;
         }
         // ADR-0068: the keyboard moved to another pane of a tiled layout: the streams change hands instead of closing and opening

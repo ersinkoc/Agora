@@ -242,9 +242,12 @@ fn resume(
                 });
             say.text(key!("tui-resumed"), &[("agent", Arg::Str(name))])
         }
-        Err(e) if e.code == "approval.signature_invalid" => {
-            not_trusted(say, &device, node_binary(snapshot, node).as_deref())
-        }
+        Err(e) if e.code == "approval.signature_invalid" => not_trusted(
+            say,
+            &device,
+            node_binary(snapshot, node).as_deref(),
+            node_os(snapshot, node),
+        ),
         Err(e) => resume_notice(say, &e),
     }
 }
