@@ -528,6 +528,9 @@ describe('a request on an agent\'s screen folds to one line while the bar holds 
       expect(words()).not.toContain('Allow');
       expect(words()).not.toContain('Deny');
       const bar = host.querySelector('.phone-dock')!;
+      // The sentence names the machine; the line under the title leaves the room to the button.
+      expect(bar.querySelector('.phone-req__where')?.textContent).not.toContain('laptop');
+      expect(bar.querySelector('[data-trust-first]')?.textContent).toContain('laptop');
       expect(bar.textContent).toContain('a.rs');
       expect(bar.textContent).toContain(t('phone-untrusted-machines', { machines: 'laptop', count: 1 }));
       act(() => [...bar.querySelectorAll('button')].find((b) => b.textContent === t('trust-ask'))!.click());

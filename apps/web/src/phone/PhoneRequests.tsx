@@ -255,7 +255,7 @@ export function NeedsDock({ dock, count, machines, stale, untrusted, onResolve, 
       {/* The one request component in its row density, stacked (redesign PR 13): the ask whole, then Deny and Allow, 52 px. */}
       {dock.kind === 'answer' && <ApprovalRequest density="row" stacked className="phone-dock__req" icon={ASK_ICON[askKind(dock.approval)]}
         avatar={<AgentAvatar agentId={dock.agent?.id} accent={dock.agent?.accent || 'var(--agent-slate)'} kind={kindOf({ kind: dock.agent?.kind, name: who })} size="s" />}
-        title={askTitle(dock.approval, visible(who))} where={<span className="phone-req__where">{where && <bdi>{visible(where)}</bdi>}<AskTimes approval={dock.approval} className="phone-req__times" lead={where ? ' · ' : undefined} asked /></span>}
+        title={askTitle(dock.approval, visible(who))} where={<span className="phone-req__where">{/* Refused, the line under it names the machine; on a small phone its button needs this room. */}{where && !refused && <bdi>{visible(where)}</bdi>}<AskTimes approval={dock.approval} className="phone-req__times" lead={where && !refused ? ' · ' : undefined} asked /></span>}
         actions={onResolve && !refused && <AnswerButtons approval={dock.approval} off={off} onDeny={() => answer(false)} onAllow={() => answer(true)} />}
         foot={!onResolve
           // ADR-0106: a viewer's bar shows the request with no answers (the hub would refuse them), and says why.

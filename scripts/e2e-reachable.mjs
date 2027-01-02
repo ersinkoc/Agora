@@ -689,7 +689,7 @@ try {
   // t-14016: an agent its machine's restart interrupted, on the phone's Home with its Resume. Only an added node can be restarted here
   // (agent-313): it runs one fake chat agent, its restart leaves that agent "Stopped with its machine", and the node is stopped again
   // afterwards, so the tablet's walk below still finds the machines it did before.
-  if ([...list.phoneRestart, ...list.desktopRestart].some(row => !only || row.id.startsWith(only))) {
+  if ([...list.phoneRestart, ...list.phoneTrusted, ...list.desktopRestart].some(row => !only || row.id.startsWith(only))) {
     const peer = await stack.addNode({ id: 'restart-peer', project: proj, hostname: 'restart-peer' });
     try {
       await waitForPeer(stack.bin, peer, 'start');
@@ -714,6 +714,20 @@ try {
         if (claimed.error || claimed.rpcError) throw new Error('claimed task: ' + JSON.stringify([taken, claimed]));
       }
       await walk(list.phoneRestart, 'phone');
+      // The touch window has the sign-in and no trusted device, so a machine refuses its answers. What a trusted phone has is walked in the
+      // trusted browser at a phone's size (t-19125).
+      if (list.phoneTrusted.some(row => !only || row.id.startsWith(only))) {
+        const touch = page;
+        page = await desktop.newPage();
+        try {
+          page.setDefaultTimeout(8000);
+          collectPageErrors(page, errors);
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.goto(`${origin}/#/`);
+          await page.locator('.phone').first().waitFor({ timeout: 30000 });
+          await walk(list.phoneTrusted, 'phone');
+        } finally { await page.close(); page = touch; }
+      }
       // t-14151: the same agent's full page in a wide window.
       await page.setViewportSize({ width: 1280, height: 800 });
       await walk(list.desktopRestart, 'desktop');
