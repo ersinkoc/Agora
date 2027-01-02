@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The service's description says the name twice** (t-19516, agent-69, Linux, 2027-01-02). `systemctl status` reads "Starts the Agora Agora service
+  when you log in", in Turkish too (`service-description` with `frontdoor-role-hub`). The words stand in the installed unit, so with a change every
+  installed unit would differ from what the new version writes: change them together with the next change of the unit itself.
+
 - **Just after the hub's restart an open window reads "0 of 2 machines online" for about 0.1 s** (t-19514, agent-69, Linux, 2027-01-02).
   The window is connected again before the machines are; nothing stays wrong. Seen once in an update from 0.3.115, read every 0.1 s.
 
