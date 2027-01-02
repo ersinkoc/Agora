@@ -1,0 +1,1 @@
+- Home now suggests a command for an installed agent or links to installation. Long project paths keep the folder name in view. For the owner, Devices and the first start show the same fingerprint check and command, with the program path available on demand.

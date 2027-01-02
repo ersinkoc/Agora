@@ -158,7 +158,7 @@ import { useGiveNotices } from './components/useGiveNotices';
 import { dismissGiveRefusal } from './net/giveRefused';
 import { catalogAskFor, setCatalogSource } from './themes/catalog';
 import { promptLaunch, sharedSourceFor, type PromptSelection } from './net/share';
-import { useKnownKinds } from './app/useKnownKinds';
+import { MachineKinds, useKnownKinds } from './app/useKnownKinds';
 import { usePreviews } from './app/usePreviews';
 import { publishMoreNews } from './phone/moreNews';
 import type { OpenUrlOffer } from './net/openUrl';
@@ -2205,6 +2205,7 @@ export function App() {
     <BoardNoticeContext.Provider value={boardNotice}>
     <ProjectGitHubContext.Provider value={projectGitHub}>
     <PublicNames.Provider value={publicNames}>
+    <MachineKinds.Provider value={knownKinds}>
     <MemberStartTrust.Provider value={role === 'member'}>
     <ShellAnnouncesRequests.Provider value={shellDrawn && showsHome}>
     <ApprovalTrustProvider value={approvalTrustMap}><MachineTrust.Provider value={machineTrust}>
@@ -2329,6 +2330,7 @@ export function App() {
     </MachineTrust.Provider></ApprovalTrustProvider>
     </ShellAnnouncesRequests.Provider>
     </MemberStartTrust.Provider>
+    </MachineKinds.Provider>
     </PublicNames.Provider>
     </ProjectGitHubContext.Provider>
     </BoardNoticeContext.Provider>

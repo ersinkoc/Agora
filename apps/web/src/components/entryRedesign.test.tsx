@@ -7,7 +7,8 @@ import { setLanguage, t } from '../i18n';
 import type { MachineModel } from '../net/view';
 import { SignInCard, SignInPage } from '../screens';
 import { CommandPalette, groupPalette, type PaletteItem } from './CommandPalette';
-import { exampleFolder, FleetEmpty } from './FleetConsole';
+import { MachineKinds } from '../app/useKnownKinds';
+import { FleetEmpty } from './FleetConsole';
 import { CopyChip } from './kit';
 import type { PairingUi } from './Pairing';
 
@@ -87,24 +88,30 @@ describe('copy chip', () => {
 describe('the empty Home', () => {
   const pairing = (): PairingUi => ({ cards: [], recent: [], offline: false, onAnswer: vi.fn(), onOpen: vi.fn().mockResolvedValue(true) });
 
-  it('is centred: a terminal chip, a title, one line, Start an agent and Add a machine, and the command to copy', () => {
+  it('is centred: a terminal chip, a title, one line, Start an agent and Add a machine, and the way to install an agent', () => {
     render(<FleetEmpty kind="first-run" machines={[machine('n1')]} onStart={() => {}} />);
     const box = $('.fleet-empty');
     expect(box.querySelector('.kit-chip')).toBeTruthy();
-    expect(box.querySelector('h2')?.textContent).toBe(t('fleet-firstrun-title'));
+    expect(box.querySelector('h2')?.textContent).toBe(t('fleet-firstrun-one'));
     expect(box.querySelector('.fleet-empty__text')?.textContent).toBe(t('fleet-firstrun-text'));
     const actions = Array.from(box.querySelectorAll<HTMLButtonElement>('.fleet-empty__actions button'));
     expect(actions.map((b) => [b.textContent, b.dataset.variant])).toEqual([[t('action-start-agent'), 'primary'], [t('fleet-add-machine'), 'secondary']]);
-    expect(box.querySelector('.kit-copy code')?.textContent).toBe('agora agent start codex --cwd /path/to/project');
+    expect(box.querySelector('.kit-copy code')).toBeNull();
+    expect(box.querySelector('a')?.getAttribute('href')).toBe('#/settings/agents');
   });
 
-  // t-2808 (the Windows guides review): the command is typed in a terminal on that machine, so its folder is spelled as that machine
-  // spells one.
-  it('spells the example folder the Windows way when every machine online is Windows', () => {
-    render(<FleetEmpty kind="first-run" machines={[machine('w1', { os: 'windows' }), machine('l1', { os: 'linux', online: false })]} onStart={() => {}} />);
-    expect($('.kit-copy code').textContent).toBe('agora agent start codex --cwd C:\\path\\to\\project');
-    expect(exampleFolder([machine('w1', { os: 'windows' }), machine('m1', { os: 'macos' })])).toBe('/path/to/project');
-    expect(exampleFolder([])).toBe('/path/to/project');
+  it('names the online machine with an installed agent and uses its first safe kind in the project folder', () => {
+    const kind = (id: string, installed = true) => ({ kind: id, installed, name: 'Display', program: 'demo', level: 2, options: [], settings: [] });
+    const known = new Map([
+      ['gone', { atMs: 1, kinds: [kind('gone')] }],
+      ['w1', { atMs: 1, kinds: [kind('absent', false), kind('a & b'), kind('demo-cli'), kind('later')] }],
+    ]);
+    render(<MachineKinds.Provider value={known}><FleetEmpty kind="first-run" machines={[
+      machine('gone', { online: false }), machine('other'), machine('w1', { name: 'Desk', os: 'windows' }),
+    ]} /></MachineKinds.Provider>);
+    expect($('.fleet-empty h2').textContent).toBe(t('fleet-firstrun-title'));
+    expect($('.fleet-empty__step-label').textContent).toContain('Desk');
+    expect($('.kit-copy code').textContent).toBe('agora agent start demo-cli --cwd .');
   });
 
   it('Start an agent starts on the one machine that is online', () => {

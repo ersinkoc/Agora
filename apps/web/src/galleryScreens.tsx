@@ -1,3 +1,4 @@
+import { MachineKinds } from './app/useKnownKinds';
 import type { InstallActions } from './components/AgentInstall';
 import type { InstallAction, InstallFinished } from './net/agentInstall';
 import type { PreviewActions, PreviewState } from './layout/panels';
@@ -457,7 +458,10 @@ export function makeGallery({
           <SignInCard onSubmit={() => {}} onPasskey={() => {}} approval={{ number: '731004', state: 'denied' }} />
         </div>
         <div className="fleet-console" data-gallery="home-first-run">
-          <FleetEmpty kind="first-run" machines={[{ id: 'laptop', name: 'laptop', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0 }]} onStart={onStart} />
+          {/* The sample laptop has no installed agents, independent of the connected machine's name. */}
+          <MachineKinds.Provider value={new Map()}>
+            <FleetEmpty kind="first-run" machines={[{ id: 'laptop', name: 'laptop', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0 }]} onStart={onStart} />
+          </MachineKinds.Provider>
         </div>
         {/* Home with Agora out of reach and nothing known. (Home with no machine is not here: its join command names this page's address.) */}
         <div className="fleet-console" data-gallery="home-offline"><FleetEmpty kind="offline" machines={[]} onRetry={() => {}} /></div>

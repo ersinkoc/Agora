@@ -27,6 +27,7 @@ import { ReadyAgentSettings } from '../components/ReadyAgentSettings';
 import { SharedSettings, type SharedProject } from '../components/SharedSettings';
 import type { SharedSource } from '../net/share';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { TrustTerminal } from '../components/TrustHint';
 import { visible } from '../net/hidden';
 import { openAddress } from '../net/hubReach';
 import { t } from '../i18n';
@@ -238,6 +239,8 @@ export function DevicePage({ device, onTheme, only, onAddPasskey, passkeyNeedsPa
                 {!removed && onAsk && missing.length > 0 && (ask === 'failed' || ask === 'uncertain') && <SettingsBlock><p role="alert" className="m-0 text-danger">{t(ask === 'failed' ? 'device-ask-failed' : 'device-ask-uncertain')}</p></SettingsBlock>}
                 {!removed && (missing.length > 0 || !machines?.length) && (
                   <SettingsBlock>
+                    {hubOwner && <TrustTerminal machine={missing.length === 1 ? name(missing[0]!.id) : t('trust-terminal-machine')}
+                      binary={missing.length === 1 ? missing[0]?.binary : undefined} os={missing.length === 1 ? missing[0]?.os : undefined} />}
                     <p className="muted m-0">{t('device-command-intro')}</p>
                     <p className="mono codebox m-0">agora node trust {device.id} {device.publicKeyHex}</p>
                   </SettingsBlock>

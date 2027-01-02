@@ -119,6 +119,15 @@ function presetSettings(settings: readonly (readonly [string, string])[], listed
   return state;
 }
 
+function FolderPath({ path }: { path: string }) {
+  const full = visible(path);
+  const split = full.search(/[\\/][^\\/]+[\\/]*$/);
+  return <span dir="ltr" title={full} className="flex min-w-0 font-mono">
+    {split > 0 && <span className="min-w-0 truncate">{full.slice(0, split)}</span>}
+    <span className="max-w-full flex-none break-all">{full.slice(Math.max(0, split))}</span>
+  </span>;
+}
+
 export function StartAgent({ prompts, projects, machines, initialNode, initialPath, initialKind, forTask, ready, readyIntro, again, onAddAgent, trust, trustedOn, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, folders, forgetFolder, stacked, onStart, onClose }: {
   prompts?: SharedSource;
   projects: readonly ProjectChoice[];
@@ -671,7 +680,10 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
             </> : <>
               {/* The field and its button are one control; a clone has an address and a folder of its own, so there they are not shown. */}
               {tab !== 'clone' && <div className="start-path">
-                <input value={path} disabled={busy} autoFocus={!touch()} className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} onChange={e => { typed.current = true; changePath(e.target.value); }} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && path.trim() && !busyRef.current) void enter(); }} placeholder={t('start-directory-placeholder')} />
+                <div className="start-path__field">
+                  <input dir="ltr" value={path} disabled={busy} autoFocus={!touch()} className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} onChange={e => { typed.current = true; changePath(e.target.value); }} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && path.trim() && !busyRef.current) void enter(); }} placeholder={t('start-directory-placeholder')} />
+                  {path && <span aria-hidden="true"><FolderPath path={path} /></span>}
+                </div>
                 <Button variant="primary" className="max-[56rem]:hidden" disabled={!path.trim() || busy} onClick={() => void choose()}>{t('start-select-directory')}</Button>
               </div>}
               {/* One way to a folder at a time: a known one, the machine's folders, or a repository cloned there. A clone that runs holds the tabs. */}
@@ -685,7 +697,7 @@ export function StartAgent({ prompts, projects, machines, initialNode, initialPa
                 {tabs.length < 2 && <span className="text-caption text-muted">{t('ide-folder-known')}</span>}
                 <ul className="m-0 grid grid-cols-1 max-h-44 list-none gap-0.5 overflow-y-auto p-0 min-[56rem]:max-h-80">
                   {known.map(p => <li key={p.path} className="flex min-w-0 items-center gap-1"><button type="button" className="kit-row min-w-0 flex-1 py-1.5" disabled={busy} aria-current={p.path === path ? 'true' : undefined} onClick={() => { changePath(p.path); void choose(p.path); }}>
-                    <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
+                    <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block text-caption text-muted"><FolderPath path={p.path} /></span></span>
                     {isGone(node, p.path) && <span data-start-known-missing="" className="kit-tag flex-none" title={t('start-known-missing-hint')}>{t('start-known-missing')}</span>}
                   </button>
                   {forgetting.button(node, p, isGone(node, p.path), busy)}</li>)}

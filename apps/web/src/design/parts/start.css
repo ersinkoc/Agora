@@ -40,7 +40,7 @@
     /* The heads say what starts, so the buttons get the whole row. */
     /* What the window's bars, the three heads, the field and the tabs leave of the screen. */
     .start-col .folder-browser { height: clamp(14rem, 100dvh - 26.25rem, 28rem); }
-    .start-path:not([data-new-folder] *) > input { border-radius: var(--radius-s); border-inline-end-width: var(--line-width, 1px); }
+    .start-path:not([data-new-folder] *) > input, .start-path .start-path__field > input { border-radius: var(--radius-s); border-inline-end-width: var(--line-width, 1px); }
     .start-foot > * { flex: 1 1 0; min-width: 0; }
     .start-foot > [data-start-use-folder] { flex-grow: 2; }
   }
@@ -68,7 +68,17 @@
   /* The fields' focus ring lies on their own edge: outside it, a neighbour or the column's edge would cover a part of it. */
   .start-cols :is(input:not([type='checkbox'], [type='radio']), select, textarea):focus-visible { outline-offset: -2px; }
   .start-path { @apply flex items-stretch; }
-  .start-path > input { @apply min-w-0 flex-1 font-mono text-body; border-start-end-radius: 0; border-end-end-radius: 0; border-inline-end-width: 0; }
+  .start-path__field { @apply grid min-w-0 flex-1 grid-cols-1; }
+  .start-path__field > * { grid-area: 1 / 1; }
+  .start-path__field > span { @apply pointer-events-none min-w-0 self-center px-3 text-body text-ink; }
+  .start-path__field > input:focus + span { display: none; }
+  @media (forced-colors: none) {
+    .start-path__field > input:not(:focus):has(+ span) { color: transparent; }
+  }
+  @media (forced-colors: active) {
+    .start-path__field > span { display: none; }
+  }
+  .start-path > input, .start-path__field > input { @apply min-w-0 flex-1 font-mono text-body; border-start-end-radius: 0; border-end-end-radius: 0; border-inline-end-width: 0; }
   .start-path > .kit-btn { height: auto; border-start-start-radius: 0; border-end-start-radius: 0; }
   .start-tabs { @apply flex min-w-0 gap-4 overflow-x-auto border-b border-line; scrollbar-width: none; }
   .start-tabs [role='tab'] { @apply inline-flex flex-none items-center gap-1.5 text-xs font-medium text-muted; min-height: 2rem; margin-bottom: -1px; border-bottom: 2px solid transparent; white-space: nowrap; }

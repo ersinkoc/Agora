@@ -6,6 +6,32 @@ import { DevicePage } from './DevicePage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+it('offers the same terminal step before the direct device key, with a reversible path hint', async () => {
+  const box = document.createElement('div');
+  const root = createRoot(box);
+  const binary = 'C:\\Users\\Person\\Downloads\\agora.exe';
+  try {
+    await act(async () => root.render(<DevicePage hubOwner only="devices"
+      device={{ id: 'dev-self', keys: {} as CryptoKeyPair, publicKeyHex: '04' }}
+      machines={[{ id: 'm', name: 'Box', online: true, os: 'windows', binary, agentsRunning: 0, lastSeenMs: 0 }]} />));
+    const step = box.querySelector('[data-trust-terminal]')!;
+    expect(step.textContent).toContain('.\\agora.exe node trust --from-hub');
+    expect(step.querySelector('p')?.textContent).toContain('Downloads');
+    const path = step.querySelector('details')!;
+    expect(path.open).toBe(false);
+    path.querySelector('summary')!.click();
+    expect(path.open).toBe(true);
+    expect(path.textContent).toContain(binary);
+    path.querySelector('summary')!.click();
+    expect(path.open).toBe(false);
+    await act(async () => root.render(<DevicePage only="devices" hubOwner={false}
+      device={{ id: 'dev-self', keys: {} as CryptoKeyPair, publicKeyHex: '04' }}
+      machines={[{ id: 'm', name: 'Box', online: true, os: 'windows', binary, agentsRunning: 0, lastSeenMs: 0 }]} />));
+    expect(box.querySelector('[data-trust-terminal]')).toBeNull();
+    expect(box.querySelector('.codebox')?.textContent).toBe('agora node trust dev-self 04');
+  } finally { act(() => root.unmount()); }
+});
+
 describe('DevicePage remove guard (F516967)', () => {
   it('blocks synchronous double-click on ConfirmDialog confirm and allows retry after failure', async () => {
     let resolveRemove!: (ok: boolean) => void;

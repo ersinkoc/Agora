@@ -60,14 +60,14 @@ describe('the window and the person\'s role (ADR-0106)', () => {
   it('a member\'s window offers starting an agent, and asks the hub neither whose window it is nor the cost', async () => {
     const html = await windowAs(v1.PersonRole.PERSON_ROLE_MEMBER);
     expect(html).toContain(t('action-start-agent'));
-    expect(html).toContain(t('fleet-firstrun-title'));
+    expect(html).toContain(t('fleet-firstrun-one'));
     expect(asked()).not.toContain('pairStatus');
     expect(asked()).not.toContain('usageReport');
   });
   it('a viewer\'s window offers nothing to start, says what they will see, and asks nothing the hub would refuse', async () => {
     const html = await windowAs(v1.PersonRole.PERSON_ROLE_VIEWER);
     expect(html).not.toContain(t('action-start-agent'));
-    expect(html).not.toContain(t('fleet-firstrun-title'));
+    expect(html).not.toContain(t('fleet-firstrun-one'));
     expect(html).toContain(t('fleet-watch-title'));
     await act(async () => { host.querySelector<HTMLButtonElement>('nav.shell-bar button[title="Agents"]')?.click(); });
     expect(host.innerHTML).toContain(t('fleet-watch-empty'));

@@ -70,6 +70,7 @@
     {"id": "gallery.join-number", "steps": [{"hash": "#/gallery"}], "expect": "[aria-labelledby=pair-request-pair-confirm] [role=alert]:text-is('Do the numbers match exactly?')", "wait": 60000},
     {"id": "gallery.flow-permission", "steps": [{"hash": "#/gallery"}, {"click": "[data-polish-flow-untrusted] [data-flow-page] [data-flow-machine]:first-child [data-flow-permission]"}], "expect": "[data-polish-flow-untrusted] [data-flow-machine] section[aria-label='Flow permission']", "wait": 60000},
     {"id": "gallery.flow-untrusted", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-untrusted] [data-flow-page] a[href='#/device']", "wait": 60000, "when": "A flow in force that was signed on a device a machine of its parts says it does not trust: the board's line and the Flow page name the machine. Set up says it of this device in its list of machines."},
+    {"id": "gallery.first-install", "steps": [{"hash": "#/gallery"}], "expect": "[data-gallery=home-first-run] a[href='#/settings/agents']", "wait": 60000},
     {"id": "gallery.flow-untrusted-task", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-untrusted] [data-flow-section] [data-flow-run-untrusted]", "wait": 60000, "when": "A task whose next part has agents only on machines that do not trust the device its flow was signed on: the card and its details name the machines."},
     {"id": "gallery.flow-check-offline", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flow-check-offline] [data-flow-section] [data-flow-check-offline]", "wait": 60000, "when": "A flow's check that waits while the machine it runs on is not connected: the card and its details name the machine, where every path of the flow leaves the task with the part its agent does."},
     {"id": "gallery.flows-untrusted", "steps": [{"hash": "#/gallery"}], "expect": "[data-polish-flows-untrusted] [data-flow-line=many] [data-flow-line-untrusted]", "wait": 60000, "when": "The same with several flows in force: the board's one line says which of them do nothing on which machines."},
@@ -95,7 +96,8 @@
     {"id": "preview.escaped-note", "steps": [{"hash": "#/preview"}, {"previewNote": true}, {"fill": ".preview-review textarea:not([readonly])", "text": "Shorter label"}, {"key": "Escape"}, {"click": "[data-preview-note] summary"}], "expect": "[data-preview-note] textarea[readonly]:has-text('Shorter label')"}
   ],
   "untrusted": [
-    {"id": "project.trust-settings", "steps": [{"place": "Agents"}, {"click": "[data-project-add-open=foot]"}, {"click": "[data-project-add] li button.kit-row"}, {"click": "[data-project-add] a[href='#/device/devices']"}], "expect": "[data-settings] .codebox:visible"}
+    {"id": "project.trust-settings", "steps": [{"place": "Agents"}, {"click": "[data-project-add-open=foot]"}, {"click": "[data-project-add] li button.kit-row"}, {"click": "[data-project-add] a[href='#/device/devices']"}], "expect": "[data-settings] .codebox:visible"},
+    {"id": "project.trust-terminal", "steps": [{"place": "Agents"}, {"click": "[data-project-add-open=foot]"}, {"click": "[data-project-add] li button.kit-row"}, {"click": "[data-project-add] a[href='#/device/devices']"}], "expect": "[data-settings] [data-trust-terminal] button:visible"}
   ],
   "empty": [
     {"id": "home.empty-overview", "steps": [{"place": "Home"}], "expect": "[data-home-queue] [data-overview] :text-is('No agents running')"},

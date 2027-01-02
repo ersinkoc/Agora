@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
 import { readKnown, writeKnown, type KnownKinds } from '../net/agentKinds';
 import type { Live } from '../net/live';
 import type { KindChoice } from '../components/StartAgent';
+
+export const MachineKinds = createContext<ReadonlyMap<string, KnownKinds>>(new Map());
 
 // ADR-0094 and ADR-0123: each machine's kinds (their names and providers), as it last reported them, kept in this browser; asked once
 // per machine while this window is connected, so an agent's provider is known without opening Settings first.

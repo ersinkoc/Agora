@@ -139,16 +139,17 @@ describe('empty, first-run, connecting and offline', () => {
   });
   it('does not offer a guest the owner\'s Add a machine on the first run either (#904)', () => {
     const html = render(<FleetEmpty kind="first-run" machines={[machine('n1', { name: 'laptop' })]} guest />);
-    expect(html).toContain(t('fleet-firstrun-title'));
+    expect(html).toContain(t('fleet-firstrun-one'));
     expect(html).not.toContain(t('fleet-add-machine'));
     expect(html).not.toContain('agora hub code');
     expect(render(<FleetEmpty kind="first-run" machines={[machine('n1', { name: 'laptop' })]} />)).toContain(t('fleet-add-machine'));
   });
   it('offers the first agent when machines exist and none has started', () => {
     const html = console_({ machines: [machine('n1', { name: 'laptop' })] });
-    expect(html).toContain(t('fleet-firstrun-title'));
+    expect(html).toContain(t('fleet-firstrun-one'));
     expect(html).toContain(t('action-start-agent'));
-    expect(html).toContain('agora agent start');
+    expect(html).not.toContain('agora agent start');
+    expect(html).toContain(t('fleet-firstrun-install'));
   });
   it('says every machine is offline when they are, and does not offer to start there', () => {
     const html = render(<FleetEmpty kind="first-run" machines={[machine('n1', { online: false })]} onStart={noop} />);

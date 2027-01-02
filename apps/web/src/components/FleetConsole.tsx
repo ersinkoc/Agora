@@ -1,3 +1,4 @@
+import { MachineKinds } from '../app/useKnownKinds';
 import { AnswerButton } from './AnswerButton';
 import { Fragment, useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { foldProjectId } from '../terminal/typingGrant';
@@ -339,10 +340,17 @@ export function JoinSteps({ pairing }: { pairing?: PairingUi }) {
 // `guest`: the hub said this session is not the owner's (ADR-0049). A person sees only the projects the owner gave them, so an empty
 // window means no project is theirs yet, and the owner's setup (join codes, enrollment) is not theirs to do (#904).
 // `watching`: the hub said this person is a viewer (ADR-0106): nothing to start, so the first run says what they will see instead.
-/** The folder in Home's first-run command, spelled as a terminal on those machines spells one (the Windows guides review, t-2808):
- * a Windows path when every machine online is Windows, else a POSIX path. */
-export function exampleFolder(online: readonly MachineModel[]): string {
-  return online.length > 0 && online.every((m) => m.os === 'windows') ? 'C:\\path\\to\\project' : '/path/to/project';
+function FirstTerminal({ online }: { online: readonly MachineModel[] }) {
+  const known = useContext(MachineKinds);
+  for (const machine of online) {
+    // The line may be pasted into a shell. Only a plain command argument belongs here.
+    const agent = known.get(machine.id)?.kinds.find((k) => k.installed && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(k.kind));
+    if (agent) return <div className="fleet-empty__step">
+      <span className="fleet-empty__step-label">{t('fleet-firstrun-cli', { machine: visible(machine.name) })}</span>
+      <CopyChip text={`agora agent start ${agent.kind} --cwd .`} />
+    </div>;
+  }
+  return <a className="mt-4 inline-block text-accent underline" href="#/settings/agents">{t('fleet-firstrun-install')}</a>;
 }
 
 export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, watching }: { kind: 'connecting' | 'offline' | 'empty' | 'first-run'; machines: readonly MachineModel[]; onStart?: (machine?: string) => void; onRetry?: () => void; pairing?: PairingUi; guest?: boolean; watching?: boolean }) {
@@ -376,7 +384,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
     return (
       <div className="fleet-empty kit-tone-accent">
         <span aria-hidden className="kit-chip"><Icon name="terminal" className="size-5" /></span>
-        <h2 className="fleet-empty__title">{t('fleet-firstrun-title')}</h2>
+        <h2 className="fleet-empty__title">{t(online.length === 0 ? 'fleet-firstrun-away' : online.length === 1 ? 'fleet-firstrun-one' : 'fleet-firstrun-title')}</h2>
         <p className="fleet-empty__text">{t(online.length === 0 ? 'fleet-firstrun-offline' : 'fleet-firstrun-text')}</p>
         <div className="fleet-empty__actions">
           {online.length > 0 && onStart && <Button variant="primary" onClick={() => onStart(online.length === 1 ? online[0]?.id : undefined)}><Icon name="plus" />{t('action-start-agent')}</Button>}
@@ -384,7 +392,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
               guest: adding a machine is the owner's setup (#904). */}
           {!guest && <Button aria-expanded={joining} aria-controls={joinId} onClick={() => setAdding(!joining)}><Icon name="machine" />{t('fleet-add-machine')}</Button>}
         </div>
-        {online.length > 0 && <div className="fleet-empty__step"><span className="fleet-empty__step-label">{t('fleet-firstrun-cli')}</span><CopyChip text={`agora agent start codex --cwd ${exampleFolder(online)}`} /></div>}
+        {online.length > 0 && <FirstTerminal online={online} />}
         {!guest && <div id={joinId} hidden={!joining} className="fleet-empty__join">{joining && <JoinSteps pairing={pairing} />}</div>}
       </div>
     );

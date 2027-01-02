@@ -57,11 +57,28 @@ export function AskApproval({ ask, goesOn, answers }: { ask: () => Promise<boole
   </div>;
 }
 
+function BinaryPath({ binary }: { binary: string }) {
+  return <details key={binary} className="min-w-0 text-caption text-muted">
+    <summary className="cursor-pointer">{t('trust-show-path')}</summary>
+    <code className="break-all font-mono">{binary}</code>
+  </details>;
+}
+
+export function TrustTerminal({ machine, binary, os }: Pick<TrustHintProps, 'machine' | 'binary' | 'os'>) {
+  return <div className="grid w-full min-w-0 grid-cols-1 gap-1.5" data-trust-terminal="">
+    <p className="m-0">{binary
+      ? isBareName(binary)
+        ? t('trust-way-command-line-file', { machine, file: binary })
+        : t('trust-way-command-line-binary', { machine, where: shortBinary(binary, os) })
+      : t('trust-way-command-line', { machine })}</p>
+    {binary && !isBareName(binary) && <BinaryPath binary={binary} />}
+    <TrustCommand command={trustCommand(binary, os)} />
+  </div>;
+}
+
 /** Untrusted-device guidance shared by StartAgent and approval cards (t-6194). */
 export function TrustHint({ machine, os, binary, fingerprint, askApproval, variant = 'start', goesOn }: TrustHintProps) {
   const member = useContext(MemberStartTrust);
-  const [wholePath, setWholePath] = useState(false);
-  useEffect(() => { setWholePath(false); }, [binary]);
   // t-19122: the first start in a new browser meets this once for each machine: a step to take, not an error. Only its title interrupts.
   const print = <p className="m-0 text-caption text-muted">{t('trust-print')} {fingerprint
     ? <code className="font-mono text-ink" data-trust-fingerprint="">{fingerprint}</code> : t('trust-print-settings')}</p>;
@@ -87,9 +104,7 @@ export function TrustHint({ machine, os, binary, fingerprint, askApproval, varia
       ? t(`${prefix}-file`, { machine, file: binary })
       : t(`${prefix}-binary`, { machine, where: shortBinary(binary, os) })
     : t(prefix, { machine });
-  const wholePathToggle = binary && shortBinary(binary, os) !== binary && (wholePath
-    ? <code className="break-all font-mono text-caption text-muted">{binary}</code>
-    : <button type="button" className="self-start text-caption text-muted underline" onClick={() => setWholePath(true)}>{t('trust-show-path')}</button>);
+  const wholePathToggle = binary && shortBinary(binary, os) !== binary && <BinaryPath binary={binary} />;
   if (variant === 'first') {
     const command = <TrustCommand command={trustCommand(binary, os)} />;
     return <>
@@ -127,9 +142,7 @@ export function TrustHint({ machine, os, binary, fingerprint, askApproval, varia
       {print}
       <div className={way} data-trust-way="command">
         {askApproval && <strong className="text-ink">{t('trust-way-command', { machine })}</strong>}
-        <p className="m-0">{detailHint}</p>
-        {wholePathToggle}
-        <div className="w-full"><TrustCommand command={trustCommand(binary, os)} /></div>
+        <TrustTerminal machine={machine} binary={binary} os={os} />
       </div>
       {device}
     </div>
