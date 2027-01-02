@@ -249,6 +249,9 @@ impl App {
                 };
                 let needs_you = s.rows.iter().any(|r| r.id == *id && r.needs_you);
                 let label = tab_label(i, id, s.rows);
+                if label.is_empty() {
+                    continue;
+                }
                 // The floor (ADR-0113 decision 3, audit F1804): under a theme the tab in front is in the accent, but its "!" keeps the
                 // "needs you" style on the terminal's own background. Without a theme it is inverted with the rest, as it always was.
                 let mark_at = label.find("! ").filter(|_| needs_you && i == self.active);

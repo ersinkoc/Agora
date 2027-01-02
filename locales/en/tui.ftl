@@ -390,6 +390,7 @@ tui-app-scrolled = ↑ { $count ->
     } · type to go back down
 tui-app-self-terminal = This tab is the terminal this client runs in, so its size is left alone (sizing it would shrink this window each time).
 tui-app-no-screen = This agent's terminal is opening.
+tui-app-no-screen-unreachable = Your Agora cannot be reached yet, so this agent's terminal cannot open. The client keeps trying.
 tui-app-tree-empty = No agents yet.
 tui-app-palette-title = Commands
 tui-app-palette-none = Nothing matches.

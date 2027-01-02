@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// What the open tab says in place of a terminal that is not there, before the machine's own reasons (t-19446).
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum PaneNote {
+    /// Its agent finished.
+    Ended,
+    /// A try to reach the hub failed and no snapshot came: nothing can open.
+    Unreachable,
+}
+
+/// [`PaneNote`] for an agent that `ended`, with no snapshot yet (`no_snapshot`) after a failed try (`unanswered`); `None` leaves it to
+/// the machine's away sentence or to "opening".
+pub(super) fn pane_note(ended: bool, no_snapshot: bool, unanswered: bool) -> Option<PaneNote> {
+    if ended {
+        Some(PaneNote::Ended)
+    } else if no_snapshot && unanswered {
+        Some(PaneNote::Unreachable)
+    } else {
+        None
+    }
+}
+
 /// A chat agent's conversation as it fits its pane (`pane`): what it runs with first, then its lines, a note, a request that waits and
 /// the line being typed. A viewer's (ADR-0106) has no line to type on, and its request shows without the keys that answer it.
 pub(super) fn conversation_lines(say: &Say, c: &Console, p: &ChatPane, pane: Area) -> Vec<String> {
@@ -138,10 +159,13 @@ pub(super) fn draw_console(
         .active_agent()
         .and_then(|id| agora_tui::split::machine_away(c.snapshot.as_ref()?, id))
         .map(|m| say.text(key!("tui-shown-when-back"), &[("machine", Arg::Str(m))]));
-    let no_screen = if ended {
-        Some(ended_text.as_str())
-    } else {
-        away_text.as_deref()
+    // t-19446: a try to reach the hub failed and no snapshot came yet: the open tab's terminal cannot open, so say that, not "opening"
+    // for ever. While the first try is under way (or connected, before the first snapshot) "opening" is true and stays.
+    let unreachable_text = say.text(key!("tui-app-no-screen-unreachable"), &[]);
+    let no_screen = match pane_note(ended, c.snapshot.is_none(), c.unanswered) {
+        Some(PaneNote::Ended) => Some(ended_text.as_str()),
+        Some(PaneNote::Unreachable) => Some(unreachable_text.as_str()),
+        None => away_text.as_deref(),
     };
     // M8.9: the panels that read the snapshot (team chat, map, usage, tasks), only those a pane shows.
     let changes: Vec<_> = c

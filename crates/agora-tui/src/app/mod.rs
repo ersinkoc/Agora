@@ -1471,6 +1471,11 @@ fn tree_top(selected: usize, height: u16, rows: usize) -> usize {
 
 /// A tab's text: its Alt number (1..9) and the agent's label (its id when the tree does not list it any more).
 fn tab_label(i: usize, id: &str, rows: &[Row]) -> String {
+    // t-19446: no hub has answered yet (no rows at all): a tab kept from last time is not shown, rather than as its raw id
+    // ("laptop/agent-2"); it comes back with its name once the hub answers.
+    if rows.is_empty() {
+        return String::new();
+    }
     let name = rows
         .iter()
         .find(|r| r.id == id)
@@ -1489,11 +1494,14 @@ fn tab_label(i: usize, id: &str, rows: &[Row]) -> String {
 }
 
 fn tabs_width(tabs: &[String], rows: &[Row]) -> usize {
-    tabs.iter()
+    // A tab that is not shown (t-19446) takes no room and no gap.
+    let (sum, shown) = tabs
+        .iter()
         .enumerate()
         .map(|(i, id)| text_width(&tab_label(i, id, rows)))
-        .sum::<usize>()
-        .saturating_add(tabs.len().saturating_sub(1))
+        .filter(|w| *w > 0)
+        .fold((0usize, 0usize), |(sum, n), w| (sum + w, n + 1));
+    sum.saturating_add(shown.saturating_sub(1))
 }
 
 fn waiting_note(
@@ -1542,6 +1550,9 @@ fn tab_at(tabs: &[String], rows: &[Row], bar: Rect, col: u16) -> Option<usize> {
     let mut x = bar.x;
     for (i, id) in tabs.iter().enumerate() {
         let w = u16::try_from(text_width(&tab_label(i, id, rows))).unwrap_or(u16::MAX);
+        if w == 0 {
+            continue;
+        }
         if col >= x && col < x.saturating_add(w) {
             return Some(i);
         }

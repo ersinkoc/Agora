@@ -1250,6 +1250,35 @@ mod app_tests {
         );
     }
 
+    /// t-19446: before any hub has answered there are no rows: a tab kept from last time is not drawn as its raw id, and no click
+    /// lands on it; with the rows it is back by name.
+    #[test]
+    fn a_kept_tab_is_not_drawn_as_its_raw_id_before_the_hub_answers() {
+        let app = App {
+            tabs: vec!["mac/agent-2".into()],
+            ..App::default()
+        };
+        let lines = draw(&app, &[], None, ColorMode::Full);
+        assert!(
+            lines.iter().all(|l| !l.contains("mac/agent-2")),
+            "{lines:#?}"
+        );
+        assert_eq!(tabs_width(&app.tabs, &[]), 0);
+        let bar = Rect {
+            x: 30,
+            y: 0,
+            width: 60,
+            height: 1,
+        };
+        assert_eq!(
+            (30..90).find_map(|col| tab_at(&app.tabs, &[], bar, col)),
+            None
+        );
+        let rows = rows();
+        let lines = draw(&app, &rows, None, ColorMode::Full);
+        assert!(lines[0].contains(" 1 codex "), "{lines:#?}");
+    }
+
     /// t-19128 N1: the list's footer offers "y / n answer" only while a request waits.
     #[test]
     fn the_footer_offers_an_answer_only_while_a_request_waits() {

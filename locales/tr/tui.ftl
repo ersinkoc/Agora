@@ -372,6 +372,7 @@ tui-app-tabs-waiting = { $count } bekliyor · Ctrl-] { $key-next }
 tui-app-scrolled = ↑ { $count } satır geride · aşağı dönmek için yazın
 tui-app-self-terminal = Bu sekme bu istemcinin çalıştığı terminal; boyutuna dokunulmuyor (her seferinde bu pencereyi küçültürdü).
 tui-app-no-screen = Bu ajanın terminali açılıyor.
+tui-app-no-screen-unreachable = Agora'nıza henüz ulaşılamıyor, bu yüzden bu ajanın terminali açılamıyor. İstemci denemeyi sürdürüyor.
 tui-app-tree-empty = Henüz ajan yok.
 tui-app-palette-title = Komutlar
 tui-app-palette-none = Eşleşen yok.

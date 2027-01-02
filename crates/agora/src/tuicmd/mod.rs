@@ -646,7 +646,10 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     _ => key!("tui-no-answer"),
                 };
                 match console_state.as_mut() {
-                    Some(c) => show_notice(say, c, say.text(key, &hub_arg)),
+                    Some(c) => {
+                        c.unanswered = true;
+                        show_notice(say, c, say.text(key, &hub_arg))
+                    }
                     None => say.err(key, &hub_arg),
                 }
                 first = false;
@@ -660,6 +663,7 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
         was_connected = true;
         read_between_keys(&session);
         if let Some(c) = console_state.as_mut() {
+            c.unanswered = false;
             connected_again(
                 say,
                 &hub_arg,

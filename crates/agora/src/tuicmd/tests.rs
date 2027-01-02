@@ -7061,3 +7061,22 @@ fn closing_a_finished_tab_does_not_claim_its_agent_is_running() {
         assert!(!closed_tab(&say, Some(&snapshot), "a/1").contains(running));
     }
 }
+
+#[cfg(test)]
+mod unreachable_pane_tests {
+    /// t-19446: "cannot be reached" only after a try that failed; while the first try is under way, or connected before the first
+    /// snapshot, the tab says "opening".
+    #[test]
+    fn the_tab_says_unreachable_only_after_a_failed_try() {
+        use crate::tuicmd::draw::{pane_note, PaneNote};
+        // No snapshot, no failed try: the start, connecting.
+        assert_eq!(pane_note(false, true, false), None);
+        // A try failed and nothing came.
+        assert_eq!(pane_note(false, true, true), Some(PaneNote::Unreachable));
+        // Connected again (the flag is cleared there), still no snapshot.
+        assert_eq!(pane_note(false, true, false), None);
+        // A snapshot came: the machine's own reasons, not this.
+        assert_eq!(pane_note(false, false, true), None);
+        assert_eq!(pane_note(true, true, true), Some(PaneNote::Ended));
+    }
+}

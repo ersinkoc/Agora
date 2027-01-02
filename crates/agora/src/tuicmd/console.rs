@@ -13,6 +13,8 @@ pub(super) struct Console {
     pub(super) quit_keys: Option<QuitKeys>,
     /// Something typed may not have reached its machine, or was thrown away, and the footer has not said so yet.
     pub(super) typing_lost: bool,
+    /// t-19446: a try to reach the hub failed and none has succeeded since (not set while the first try is still under way).
+    pub(super) unanswered: bool,
     pub(super) snapshot: Option<Snapshot>,
     pub(super) signs: agora_tui::client::SessionSigns,
     /// The selected agent, by hub-wide id (the tree's rows move as agents come and go).
@@ -385,6 +387,7 @@ impl Console {
             blind: Blind::default(),
             quit_keys: None,
             typing_lost: false,
+            unanswered: false,
             snapshot: None,
             signs: Default::default(),
             selected: String::new(),
