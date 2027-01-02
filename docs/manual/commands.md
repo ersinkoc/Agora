@@ -20,11 +20,11 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADDR]` — Starts this machine's saved setup and opens its chosen window, starting Agora if needed.
 - `agora web` — Opens the browser window and starts this machine's Agora if it is stopped.
 - `agora desktop` — Opens the desktop window and starts this machine's Agora if it is stopped.
-- `agora status` — Shows this machine's service and connection state without changing the running Agora.
+- `agora status [--data DIR]` — Shows this machine's service and connection state without changing the running Agora.
 - `agora down [--agents]` — Stops this machine's Agora, and with `--agents` also ends its agents. Before `--agents`, ask the agents to finish or save their work.
 - `agora service install|remove|status` — Registers, removes or checks this machine's login service for Agora; removing it stops a running service.
-- `agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs` — Sets up, removes or checks local protection prerequisites without sending a command to running agents.
-- `agora wing run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]` — Runs this machine's agent service in the foreground and takes care of its agents while it runs.
+- `agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs [--data DIR]` — Sets up, removes or checks local protection prerequisites without sending a command to running agents.
+- `agora wing run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto] [--max-agents N]` — Runs this machine's agent service in the foreground and takes care of its agents while it runs.
 - `agora wing trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]` — Adds or removes a trusted alternate checkout root in local files; adding one checks running agents for overlap. Before changing trust, inspect the alternate checkout and save a copy of the current trust list.
 
 ## Agents and terminals

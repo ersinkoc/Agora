@@ -22,11 +22,11 @@ Sürüm sayfasından `manual-<sürüm>.zip` dosyasını indirip açın ve `tr/in
 - `agora [--ui tui|web|desktop|none [--save]] [--resume ask|auto [--save]] [--listen ADDR]` — Bu makinenin kayıtlı kurulumunu başlatır ve seçilen pencereyi açar; gerekirse Agora'yı çalıştırır.
 - `agora web` — Tarayıcı penceresini açar; bu makinedeki Agora durmuşsa başlatır.
 - `agora desktop` — Masaüstü penceresini açar; bu makinedeki Agora durmuşsa başlatır.
-- `agora status` — Bu makinedeki hizmetlerin ve bağlantının durumunu gösterir; çalışan Agora'yı değiştirmez.
+- `agora status [--data DIR]` — Bu makinedeki hizmetlerin ve bağlantının durumunu gösterir; çalışan Agora'yı değiştirmez.
 - `agora down [--agents]` — Bu makinedeki Agora'yı durdurur; `--agents` verilirse ajanları da sonlandırır. Ajanları durdurmadan önce işlerini bitirmelerini veya kaydetmelerini isteyin.
 - `agora service install|remove|status` — Bu makinede Agora'nın oturum açma hizmetini kurar, kaldırır veya denetler; kaldırma çalışan hizmeti durdurur.
-- `agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs` — Yerel koruma hazırlığını kurar, kaldırır veya denetler; çalışan ajanlara komut göndermez.
-- `agora wing run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]` — Bu makinenin ajan hizmetini önde çalıştırır ve çalıştığı sürece ajanları yönetir.
+- `agora confinement enable-namespaces [PROGRAM] | disable-namespaces | prepare-folder PATH [--undo] | forget-programs [--data DIR]` — Yerel koruma hazırlığını kurar, kaldırır veya denetler; çalışan ajanlara komut göndermez.
+- `agora wing run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto] [--max-agents N]` — Bu makinenin ajan hizmetini önde çalıştırır ve çalıştığı sürece ajanları yönetir.
 - `agora wing trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]` — Yerel dosyalara güvenilen alternatif çalışma klasörü kökü ekler veya kökü kaldırır; ekleme sırasında çalışan ajanlarla çakışmayı denetler. Güveni değiştirmeden önce alternatif çalışma klasörünü inceleyin ve mevcut güven listesinin kopyasını saklayın.
 
 ## Ajanlar ve terminaller
