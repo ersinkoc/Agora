@@ -1563,6 +1563,26 @@ mod event_writer_tests {
         .expect("window heartbeat");
     }
 
+    async fn end_window_fixture(hub: Arc<Hub>, dir: &std::path::Path) {
+        let mut remaining = hub.shared_store();
+        drop(hub);
+        // A command writer can outlive its canceled connection. Take the store only after
+        // every hub/writer owner has released it, then close its connection before removing files.
+        let store = tokio::time::timeout(Duration::from_secs(30), async move {
+            loop {
+                match Arc::try_unwrap(remaining) {
+                    Ok(store) => break store,
+                    Err(shared) => remaining = shared,
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the window fixture's hub and writers released the store");
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_window_waiting_for_access_leaves_another_heartbeat_live_and_observes_revocation() {
         window_during_access(true, false).await;
@@ -1702,8 +1722,7 @@ mod event_writer_tests {
             first.close().await;
             second.close().await;
             let _ = independent.await.unwrap();
-            drop(hub);
-            std::fs::remove_dir_all(dir).unwrap();
+            end_window_fixture(hub, &dir).await;
             return;
         }
         let _ = pong.send(());
@@ -1741,12 +1760,11 @@ mod event_writer_tests {
         }
         second.close().await;
         let _ = independent.await.unwrap();
-        drop(hub);
-        std::fs::remove_dir_all(dir).unwrap();
         assert!(
             before_release,
             "another window must receive its pong while the store is held"
         );
+        end_window_fixture(hub, &dir).await;
     }
 
     #[tokio::test(flavor = "current_thread")]

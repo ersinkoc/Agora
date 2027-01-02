@@ -1875,9 +1875,9 @@ fn grant_change_pos(db: &Path) -> u64 {
     panic!("no grant change");
 }
 
-/// After a cutoff little is handed over (agent-113's review): with events stored without pause and the standby reading slowly, nothing
-/// stored after the withdrawal reaches the standby but at most one frame (checked in the moment between the withdrawal's commit and the
-/// hub's view taking it); frames handed over before the cutoff may still be on their way.
+/// After a cutoff little is handed over (agent-113's review): with events stored a millisecond apart and the standby reading slowly,
+/// nothing stored after the withdrawal reaches the standby but at most one frame (checked in the moment between the withdrawal's commit
+/// and the hub's view taking it); frames handed over before the cutoff may still be on their way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn little_leaves_after_a_cutoff() {
     let dir = Scratch::new("cutoff");
@@ -1891,17 +1891,38 @@ async fn little_leaves_after_a_cutoff() {
     s.ask(cold()).await;
     welcome_of(&s.next().await.unwrap());
     s.snapshot(&dir.0).await;
-    let stop = Arc::new(AtomicBool::new(false));
-    let emitter = {
-        let (hub, stop) = (Arc::clone(&hub), Arc::clone(&stop));
-        std::thread::spawn(move || {
-            let mut i = 0u64;
-            while !stop.load(Ordering::SeqCst) {
-                hub.emit_for_test(online(&format!("e{}", i % 50)), i)
-                    .unwrap();
-                i += 1;
+    struct Emitter {
+        stop: Arc<AtomicBool>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+    impl Drop for Emitter {
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(thread) = self.thread.take() {
+                let joined = thread.join();
+                // During unwinding the test's original assertion remains the reported failure.
+                if !std::thread::panicking() {
+                    joined.expect("the cutoff emitter completed");
+                }
             }
-        })
+        }
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let emitter = Emitter {
+        stop: Arc::clone(&stop),
+        thread: Some({
+            let (hub, stop) = (Arc::clone(&hub), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                let mut i = 0u64;
+                while !stop.load(Ordering::SeqCst) {
+                    hub.emit_for_test(online(&format!("e{}", i % 50)), i)
+                        .unwrap();
+                    i += 1;
+                    // Writes still outpace the 20 ms reader on a single CPU.
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        }),
     };
     for _ in 0..5 {
         let (_, _) = s.until(kinds::REPLICA_EVENTS).await;
@@ -1920,8 +1941,7 @@ async fn little_leaves_after_a_cutoff() {
             after += 1;
         }
     }
-    stop.store(true, Ordering::SeqCst);
-    emitter.join().unwrap();
+    drop(emitter);
     assert!(
         after <= 1,
         "{after} frames with events stored after the withdrawal"
