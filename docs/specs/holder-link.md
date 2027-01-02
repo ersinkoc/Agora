@@ -291,12 +291,11 @@ next frame's.
 4. **Busy after a drop:** when a node drops the link and connects again at once, the holder notices the old end of file one pass (50 ms)
    later and answers `Refused(Busy)` until then. `Client` users retry on `Busy` for a few seconds (the tests do) and treat it as "try
    again", never as "a second node exists".
-   **How often it looks** (t-19229): while a node is connected and nothing is under way, the holder waits up to 250 ms for a request before
-   it looks again for an ended agent (whose token it then forgets), a stop and a new connection, so each of these may be seen a quarter of a
-   second late. A request and
-   the end of the node's link wake it at once (so it still reads an agent's last output within the 0.6 s macOS keeps it), and before it
-   answers it looks at its agents. It looks every 50 ms while a start is not kept yet, a node that left may still read, an agent was
-   asked to end, an ended one's output is still read, or no node is connected.
+   **How often it looks** (t-19229): while a node is connected and nothing is under way, the holder waits up to 250 ms for a request
+   before it looks again for an ended agent (whose token it then forgets), a stop and a new connection, so each of these may be seen a
+   quarter of a second late. A request and the end of the node's link wake it at once (so it still reads an agent's last output within the
+   0.6 s macOS keeps it), and before it answers it looks at its agents. It looks every 50 ms while a start is not kept yet, a node that
+   left may still read, an agent was asked to end, an ended one's output is still read, or no node is connected.
 5. **Dropping the link** while the node process keeps running does not make the holder read (item 5 above): a node that wants the
    holder to buffer for it must close its copies of the masters (or end).
 6. **A different node process taking the lock while the old one still runs:** admitting it clears the "departed" watch of the old
@@ -371,7 +370,8 @@ wants to write that cannot fit one frame fails that write on the node's side, be
 - **What goes through it:** an adapter the node does not confine (`sandbox` is `None`), also when the node restarts it after a crash or resumes it. A
   confined adapter is the node's own, as the confined terminal agents are.
 - **Reading and writing:** the adapter host's reader reads a stream that polls the holder (`PipeRead`, every 2 ms after a line, backing off to 40 ms when
-  idle: a line waits at most about 40 ms); its writer writes lines to the holder (`PipeWrite`). The host, its JSON-RPC and everything above it are unchanged.
+  idle: a line waits at most about 40 ms; after a minute in which neither side wrote, 250 ms, until the agent writes or is written to, so only the first line
+  after such a quiet time, a question or a request for permission too, or the agent's end, comes up to a quarter of a second late); its writer writes lines to the holder (`PipeWrite`). The host, its JSON-RPC and everything above it are unchanged.
 - **When the node stops cleanly** (`Supervisor::shutdown`): a held adapter is let go (`Adapter::detach`: reading and writing stop, the process is not ended);
   any other adapter ends, as before. **When it is killed** the link closes and the holder keeps buffering.
 - **When the next node starts:** `take_up_held` attaches, then attaches the pipe agents. For each running pipe agent whose ledger entry names this holder

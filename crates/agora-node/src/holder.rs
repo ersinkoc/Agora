@@ -727,6 +727,7 @@ impl HolderSession {
         let dropped = Arc::new(AtomicU64::new(dropped));
         let ready = Arc::new(AtomicBool::new(false));
         let exit = Arc::new(std::sync::Mutex::new(None));
+        let pace = Arc::<Pace>::default();
         let mut first = Vec::new();
         for l in fresh {
             first.extend_from_slice(&l);
@@ -739,6 +740,7 @@ impl HolderSession {
                 agent: agent.to_string(),
                 line: Vec::new(),
                 stop: Arc::clone(&stop),
+                pace: Written(Arc::clone(&pace)),
             }),
             output: Box::new(PipeReader {
                 session: Arc::clone(self),
@@ -750,7 +752,7 @@ impl HolderSession {
                 ready: Arc::clone(&ready),
                 exit: Arc::clone(&exit),
                 ended_reads: 0,
-                wait: PIPE_POLL_MIN,
+                pace,
                 exited_idle: None,
                 failures: 0,
             }),
@@ -881,9 +883,70 @@ impl HolderSession {
     }
 }
 
-/// The shortest and the longest wait between two reads of an idle pipe agent's output. Every line waits at most the longest.
+/// The shortest and the longest wait between two reads of a pipe agent's output that bring nothing.
 const PIPE_POLL_MIN: Duration = Duration::from_millis(2);
 const PIPE_POLL_MAX: Duration = Duration::from_millis(40);
+/// t-19402: the longest wait once the agent has written nothing, and was written nothing, for [`PIPE_QUIET_AFTER`]. Each read wakes the
+/// holder too, and most agents wait for a person most of the time. A line it then writes by itself comes this much later at most; a line
+/// written to it ends the quiet at once ([`Pace::written`]), so no answer does. A question or a request for permission after a quiet time is
+/// such a first line, and so is the agent's end; what follows it comes at the old pace.
+const PIPE_POLL_QUIET: Duration = Duration::from_millis(250);
+const PIPE_QUIET_AFTER: Duration = Duration::from_secs(60);
+
+/// How long a pipe agent's reader waits before it asks the holder again.
+struct Pace {
+    /// The next wait, and since when there was nothing.
+    state: Mutex<(Duration, Instant)>,
+    woken: Condvar,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new((PIPE_POLL_MIN, Instant::now())),
+            woken: Condvar::new(),
+        }
+    }
+}
+
+impl Pace {
+    fn state(&self) -> MutexGuard<'_, (Duration, Instant)> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Lines came: the next ones are likely near.
+    fn came(&self) {
+        *self.state() = (PIPE_POLL_MIN, Instant::now());
+    }
+
+    /// A line was written to the agent: its answer is looked for now, and a wait under way ends.
+    fn written(&self) {
+        self.came();
+        self.woken.notify_all();
+    }
+
+    /// The wait after a read at `now` that brought nothing; the next one is twice as long, up to the longest.
+    fn next(state: &mut (Duration, Instant), now: Instant) -> Duration {
+        let (wait, since) = *state;
+        let most = if now.saturating_duration_since(since) >= PIPE_QUIET_AFTER {
+            PIPE_POLL_QUIET
+        } else {
+            PIPE_POLL_MAX
+        };
+        state.0 = (wait * 2).min(most);
+        wait
+    }
+
+    fn wait(&self) {
+        let mut state = self.state();
+        let wait = Self::next(&mut state, Instant::now());
+        let since = state.1;
+        let _ = self
+            .woken
+            .wait_timeout_while(state, wait, |s| s.1 == since)
+            .unwrap_or_else(|e| e.into_inner());
+    }
+}
 /// An agent that ended and whose output stays open (something it started holds it) is over after this long without a line.
 const PIPE_EXIT_GRACE: Duration = Duration::from_millis(500);
 /// Reads after the output ended while the holder still says the agent runs, to hear how it ended (#902).
@@ -905,7 +968,7 @@ struct PipeReader {
     exit: Arc<std::sync::Mutex<Option<agora_platform::ExitStatus>>>,
     /// Reads since the output ended while the holder still said the agent ran (it closes its output a moment before it exits).
     ended_reads: u32,
-    wait: Duration,
+    pace: Arc<Pace>,
     exited_idle: Option<Instant>,
     /// Reads in a row the holder refused for a passing reason.
     failures: u32,
@@ -977,7 +1040,7 @@ impl Read for PipeReader {
                     self.buf.extend_from_slice(l);
                     self.buf.push(b'\n');
                 }
-                self.wait = PIPE_POLL_MIN;
+                self.pace.came();
                 self.exited_idle = None;
                 continue;
             }
@@ -993,14 +1056,27 @@ impl Read for PipeReader {
                 std::thread::sleep(PIPE_POLL_MAX);
                 continue;
             }
-            if matches!(data.info.state, AgentState::Exited { .. })
-                && self.exited_idle.get_or_insert_with(Instant::now).elapsed() >= PIPE_EXIT_GRACE
-            {
-                return Ok(0);
+            if matches!(data.info.state, AgentState::Exited { .. }) {
+                if self.exited_idle.is_none() {
+                    // Its last lines are near: the grace is not made longer by the quiet pace.
+                    self.pace.came();
+                }
+                if self.exited_idle.get_or_insert_with(Instant::now).elapsed() >= PIPE_EXIT_GRACE {
+                    return Ok(0);
+                }
             }
-            std::thread::sleep(self.wait);
-            self.wait = (self.wait * 2).min(PIPE_POLL_MAX);
+            self.pace.wait();
         }
+    }
+}
+
+/// The writing side of a [`Pace`]. Its end wakes the reader too: the node lets go of the agent and then waits for its reader, which sees
+/// the stop at once, not after a long wait. A node that stops waits so for one agent after the other.
+struct Written(Arc<Pace>);
+
+impl Drop for Written {
+    fn drop(&mut self) {
+        self.0.written();
     }
 }
 
@@ -1012,6 +1088,7 @@ struct PipeWriter {
     line: Vec<u8>,
     /// The node lets go of the agent: a line that waits for a late holder is not sent any more.
     stop: Arc<AtomicBool>,
+    pace: Written,
 }
 
 impl Write for PipeWriter {
@@ -1032,6 +1109,7 @@ impl Write for PipeWriter {
             {
                 return Err(io::Error::from(io::ErrorKind::BrokenPipe));
             }
+            self.pace.0.written();
         }
         if self.line.len() >= MAX_FRAME - 4096 {
             self.line.clear();
@@ -2497,6 +2575,83 @@ mod tests {
         assert_eq!(got.unwrap().code, Some(7));
         releaser.join().unwrap();
         let _ = started.join().unwrap();
+    }
+
+    /// t-19402: a pipe agent is asked every 40 ms at most while anything was written by or to it in the last minute, then every 250 ms,
+    /// and a line written to it ends a long wait at once.
+    #[test]
+    fn a_quiet_pipe_agent_is_asked_less_often_until_something_is_written_to_it() {
+        let began = Instant::now();
+        let waits = |state: &mut (Duration, Instant), at: Duration| -> Vec<u128> {
+            (0..12)
+                .map(|_| Pace::next(state, began + at).as_millis())
+                .collect()
+        };
+        let mut state = (PIPE_POLL_MIN, began);
+        let first = [2, 4, 8, 16, 32, 40, 40, 40, 40, 40, 40, 40];
+        assert_eq!(waits(&mut state, Duration::ZERO), first);
+        let almost = PIPE_QUIET_AFTER - Duration::from_millis(1);
+        assert_eq!(waits(&mut state, almost), [40; 12]);
+        let quiet = waits(&mut state, PIPE_QUIET_AFTER);
+        assert_eq!(quiet[..3], [40, 80, 160]);
+        assert_eq!(quiet[3..], [250; 9]);
+
+        // The reader waits long; a line written to the agent lets it look now. The shortest of five, as a machine may be busy.
+        let pace = Arc::<Pace>::default();
+        let shortest = (0..5)
+            .map(|_| {
+                let quiet = Instant::now().checked_sub(PIPE_QUIET_AFTER).unwrap();
+                *pace.state() = (PIPE_POLL_QUIET, quiet);
+                let reader = Arc::clone(&pace);
+                let waiting = std::thread::spawn(move || {
+                    reader.wait();
+                    Instant::now()
+                });
+                std::thread::sleep(Duration::from_millis(50));
+                let written = Instant::now();
+                pace.written();
+                waiting.join().unwrap().saturating_duration_since(written)
+            })
+            .min()
+            .unwrap();
+        assert!(shortest < Duration::from_millis(100), "{shortest:?}");
+        assert_eq!(
+            pace.state().0,
+            PIPE_POLL_MIN,
+            "and is at the quick pace again"
+        );
+        // So it is when lines came, or the agent ended.
+        *pace.state() = (PIPE_POLL_QUIET, began);
+        pace.came();
+        assert_eq!(pace.state().0, PIPE_POLL_MIN);
+    }
+
+    /// A reader that waits long ends at once when the node lets go of the agent: the stop is set and the writing side goes.
+    #[test]
+    fn a_resting_reader_ends_when_its_agent_is_let_go() {
+        let shortest = (0..5)
+            .map(|_| {
+                let pace = Arc::<Pace>::default();
+                let quiet = Instant::now().checked_sub(PIPE_QUIET_AFTER).unwrap();
+                *pace.state() = (PIPE_POLL_QUIET, quiet);
+                let stop = Arc::new(AtomicBool::new(false));
+                let (writer, reader) = (Written(Arc::clone(&pace)), pace);
+                let stopped = Arc::clone(&stop);
+                let reading = std::thread::spawn(move || {
+                    while !stopped.load(Ordering::Acquire) {
+                        reader.wait();
+                    }
+                });
+                std::thread::sleep(Duration::from_millis(50));
+                let let_go = Instant::now();
+                stop.store(true, Ordering::Release);
+                drop(writer);
+                reading.join().unwrap();
+                let_go.elapsed()
+            })
+            .min()
+            .unwrap();
+        assert!(shortest < Duration::from_millis(100), "{shortest:?}");
     }
 
     #[test]

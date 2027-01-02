@@ -386,6 +386,20 @@ The whole process, wake-ups a second by the system's count, before → after:
 The keeper alone since t-19229 (2027-01-01, the same Mac, 8 quiet agents, two runs of 60 s, the system's count): 42.7 and 42.4 wake-ups a
 second before, 10.8 and 10.6 after.
 
+Structured agents in the keeper (t-19402, 2027-01-01, the same Mac, release builds, fake agents, 40 s after 75 s of quiet, the system's count,
+one run each). Their reader asked the keeper every 40 ms for ever; after a minute in which neither side wrote it asks every 250 ms:
+
+| Quiet structured agents | Node before → after | Keeper before → after |
+| ---: | ---: | ---: |
+| 1 | 87 → 52 | 21 → 11 |
+| 8 | 424 → 141 | 174 → 32 |
+
+From a prompt to the first line of its answer, by the node's own times, 8 agents, 64 prompts a side after a quiet time and 64 at once after
+another: median 24 and 24 ms before, 4 and 4 after, as a line written to an agent lets its reader look at once; mean 25 and 26 before, 15 and 9
+after. The longest are not shorter: 49 and 119 ms before, 121 and 116 after, and 9 of the 128 took 89 ms or more after, 2 before. They fit the
+100 ms the supervision keeps between two passes that an agent's output woke (`notify_paced`), when the quicker reader takes an answer in
+two parts: by reading, not traced.
+
 Without an agent the node had 157, the hub 69, before the change. Supervisors: 0.0. On Windows the stop watches still look every 100 ms.
 
 With the Git watch and the control socket asleep too (t-13912, the same way, one run each, side by side with a build that has the change above):
