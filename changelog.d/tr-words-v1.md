@@ -1,0 +1,1 @@
+- Turkish: the low-disk warning no longer puts a wrong ending after the percentage, and several sentences and lists read more naturally.

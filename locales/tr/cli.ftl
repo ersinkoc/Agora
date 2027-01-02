@@ -109,7 +109,7 @@ cli-node-listening = Yerel hizmet çalışıyor. Denetim soketi: { $socket }
 cli-node-link-custom-data = Yerel hizmet Agora'nızın bağlantı ayarlarını { $dir } konumundan okuyor.
 cli-node-events-set-aside = Bu makine { $node_id } olarak bağlanmadan önce ({ $old_id } adıyla) kaydedilen olaylar bir kenara ayrıldı ve Agora'ya gönderilmeyecek: { $path }
 cli-node-project-missing = { $path } proje klasörü commit'i olan bir git çalışma kopyası değil ya da git onun için yanıt vermedi; bu yüzden yerel hizmet onsuz çalışıyor ve orada hiçbir ajan başlamıyor. Klasörü geri koyun (ya da ilk commit'ini yapın) veya onu proje olarak göstermeyi bırakın: bu makinenin machine.toml dosyasındaki `node_projects` ya da `--project`. `agora doctor` da aynısını söyler.
-cli-agent-started = { $agent_id } ajanı { $worktree } içinde başlatıldı
+cli-agent-started = { $agent_id } ajanı { $worktree } klasöründe başlatıldı
 cli-agent-stopped = { $agent_id } ajanı durduruldu
 cli-pause-covers = { $count } ajan duraklatılacak:
 cli-pause-row = { $agent_id }: konuşmasını sonra sürdürür
@@ -173,8 +173,8 @@ cli-event-running = { $agent_id } yeniden çalışıyor: { $state }
 cli-event-restarted = { $agent_id } yeniden başlatıldı (şimdiye dek { $restarts } kez)
 cli-event-interrupted = { $agent_id } yarıda kaldı (son durumu: { $state })
 cli-event-removed = { $agent_id } artık listede yok
-cli-agent-resumed = { $agent_id } ajanı { $worktree } içinde devam ettirildi
-cli-agent-started-again = { $agent_id } ajanı { $worktree } içinde yeniden başlatıldı (yeni bir konuşma)
+cli-agent-resumed = { $agent_id } ajanı { $worktree } klasöründe devam ettirildi
+cli-agent-started-again = { $agent_id } ajanı { $worktree } klasöründe yeniden başlatıldı (yeni bir konuşma)
 cli-agent-restart-confines-more = { $agent } başlatıldığı gibi çalışıyor ({ $now }); bu makine artık onu daha sıkı sınırlıyor ({ $next }). Uygulamak için yeniden başlatın.
 cli-agent-confinement-unknown = { $agent }, bu makine nasıl sınırlandığını kaydetmeden önce başlatıldı; yeni bir başlatma onu { $next } düzeyinde sınırlar.
 doctor-agent-list-aside = Önceki ajan listelerinden biri okunamadı. Kopyası { $detail } konumunda. Yerel hizmet, listedeki kayıtlarla eşleştiremediği ajanları durdurdu. Bu ajanlara buradan devam edemezsiniz. Uyarıyı kaldırmak için kopyayı güvenli bir yere taşıyın.
@@ -330,7 +330,7 @@ doctor-program-read-kept-incomplete = { $detail } klasörünü kısıtlı ajanla
 doctor-program-reads-unreadable = Kısıtlı ajanlara açık tutulan program klasörlerinin listesi ({ $detail }) okunamıyor, bu yüzden her başlatmada yeniden açılıyorlar.
 # K19: needs a native read.
 doctor-shutdown-notice-missing = Bu makine kapanırken ya da yeniden başlarken yerel hizmete haber vermiyor (sistem veriyolunda logind yok; bir konteynerde ya da systemd'siz bir sistemde olduğu gibi): yerel hizmet durumunu yalnızca durması istendiğinde kaydeder, bu yüzden o anda yazmakta olduğu şey yarım kalabilir.
-doctor-disk-low = { $detail } klasörünü tutan diskte yalnızca { $free } GB boş yer var (diskin %{ $percent }'i). Dolu bir diskte yerel hizmet başlayamaz, çalışan da kaydedemediklerini kaybeder. O diskte yer açın.
+doctor-disk-low = { $detail } klasörünü tutan diskte yalnızca { $free } GB boş yer var (diskin %{ $percent } kadarı). Dolu bir diskte yerel hizmet başlayamaz, çalışan da kaydedemediklerini kaybeder. O diskte yer açın.
 doctor-disk-full = { $detail } klasörünü tutan disk dolu: Agora oraya hiçbir şey kaydedemiyor. O diskte yer açın. Çalışan ajanlar çalışmaya devam eder.
 doctor-temp-low = Geçici dosyaların klasöründe ({ $detail }) yalnızca { $free } MB boş yer var. Ajanlar ve çalıştırdıkları programlar oraya dosya yazar, yer yoksa hata verebilir. Orada biraz yer açın; içindekilerin çoğu başka programların olabilir.
 doctor-open-files-low = { $detail ->
@@ -1680,7 +1680,7 @@ pair-status-waiting = { $count ->
    *[other] { $count } makine yanıtınızı bekliyor.
 }
 pair-closed-now = Agora'nız yeni makinelere kapalı.
-pair-closed-after = Agora'nız yeni makinelere yeniden kapalı. Bir tane daha eklemek için `agora pair open` çalıştırın.
+pair-closed-after = Agora'nız yeni makinelere yeniden kapalı. Yeni bir makine eklemek için `agora pair open` çalıştırın.
 pair-reopened-elsewhere = Agora'nız başka bir yerde yeni makinelere yeniden açıldı ({ $minutes } dakika sonra kapanır), bu yüzden bu ekran onu açık bırakıyor. Kapatmak için `agora pair close` çalıştırın.
 pair-status-unknown = Agora'nızın yeni makinelere hâlâ açık olup olmadığı anlaşılamadı ({ $reason }), bu yüzden buradan hiçbir şey kapatılmadı. Görmek için `agora pair status`, kapatmak için `agora pair close` çalıştırın.
 pair-time-up = Verdiğiniz süre doldu. Agora'nız yeni makinelere kapalı.

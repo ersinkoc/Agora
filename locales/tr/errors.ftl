@@ -231,7 +231,7 @@ mesh-helper_limit = Ajan şu anda başka bir yardımcı başlatamaz (sınır: { 
         [depth] Bir yardımcı kendi yardımcılarını başlatamaz.
         [pending] Başka bir başlatma hâlâ yanıtınızı bekliyor.
         [prompt] İlk istemi çok uzun.
-       *[other] Zaten izin verilen sayıda yardımcı çalıştırıyor.
+       *[other] Çalıştırabileceği en fazla yardımcı sayısına ulaştı.
     }
 mesh-unavailable = Ajanlar arasındaki bağlantı şu anda bu işlem için kullanılamıyor. Biraz sonra yeniden deneyin. Düzelmezse makinenin bağlantısını kontrol edin ve orada agora doctor çalıştırın.
 mesh-inbox_full = { $to } ajanının gelen kutusu okunmamış mesajlarla dolu. Hiçbir şey gönderilmedi. Ajan birkaçını okuduktan sonra yeniden deneyin.

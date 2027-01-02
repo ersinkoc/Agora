@@ -120,8 +120,8 @@ office-stalled-time = { $time } boşta
 office-stalled-ended = { $when } bitti
 office-stalled-ended-unknown = bitti
 office-leases-more = { $count ->
-    [one] ve bir tane daha
-   *[other] ve { $count } tane daha
+    [one] ve 1 rezervasyon daha
+   *[other] ve { $count } rezervasyon daha
 }
 office-tasks-empty = Bu projede görev yok
 office-breadcrumb = Şu anki konum
