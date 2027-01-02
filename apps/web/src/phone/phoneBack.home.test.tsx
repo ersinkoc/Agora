@@ -14,7 +14,7 @@ import { PhoneHome, PhoneReview } from './Phone';
 let host: HTMLElement;
 let root: Root;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+afterEach(() => { vi.useRealTimers(); act(() => root.unmount()); host.remove(); });
 
 const machines = [{ id: 'n1', name: 'laptop', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: 0 }];
 const agent = (id: string, over: Partial<AgentTileModel> = {}): AgentTileModel =>
@@ -83,11 +83,27 @@ it('opens the report on a page of its own, with both answers', async () => {
 });
 
 it('goes back to Home once the report is decided, and not while the link is down', () => {
+  vi.useFakeTimers();
   window.location.hash = '#/home/review/shop%3At-7';
   page([], 'offline');
   expect(window.location.hash).toBe('#/home/review/shop%3At-7');
   page([board([review('t-7')])]);
   expect(window.location.hash).toBe('#/home/review/shop%3At-7');
   page([board([{ ...review('t-7'), status: 'done', review: undefined }])]);
+  act(() => { vi.advanceTimersByTime(0); });
+  expect(window.location.hash).toBe('#/');
+});
+
+it('waits a little for a report opened by its address, as a large board can come after the snapshot', () => {
+  vi.useFakeTimers();
+  window.location.hash = '#/home/review/shop%3At-7';
+  page([]);
+  act(() => { vi.advanceTimersByTime(4000); });
+  page([board([review('t-7')])]);
+  act(() => { vi.advanceTimersByTime(10_000); });
+  expect(window.location.hash).toBe('#/home/review/shop%3At-7');
+  act(() => root.render(null));
+  page([]);
+  act(() => { vi.advanceTimersByTime(5000); });
   expect(window.location.hash).toBe('#/');
 });

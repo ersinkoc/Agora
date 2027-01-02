@@ -416,6 +416,9 @@
     {"id": "agent.ended-chat.empty", "steps": [{"hash": "#/agent/restart-peer%2Fagent-1"}], "expect": "[data-chat-empty-line]", "wait": 60000},
     {"id": "agent.full-page-resume", "steps": [{"hash": "#/agent/restart-peer%2Fagent-1"}], "expect": "[data-ended-actions] button:has-text('Resume'), [data-ended-actions] button:has-text('Start again')", "wait": 60000}
   ],
+  "phoneReview": [
+    {"id": "phone.home.review", "steps": [{"hash": "#/"}, {"click": "[data-phone-home-reviews]"}, {"click": "[data-phone-review] button:text-is('Read report')"}], "expect": "[data-phone-review]:has(button:text-is('Return to Backlog')) button:text-is('Accept')"}
+  ],
   "phone": [
     {"id": "phone.earlier-unsent", "steps": [{"hash": "#/gallery"}, {"click": ".theme-panel[data-theme=dark] [data-earlier-chat-gallery] button:text-is('Earlier saved session')"}, {"waitFor": "[role=dialog]:has([data-dropped-prompt] [data-queued=not-sent]):not(:has([data-send-again]))"}, {"key": "Escape"}], "expect": "body:not(:has([role=dialog]:has([data-dropped-prompt]))) .theme-panel[data-theme=dark] [data-earlier-chat-gallery] button:text-is('Earlier saved session'):focus"},
     {"id": "agents.project-in-machine-mark-phone", "steps": [{"hash": "#/agents"}, {"click": "[data-group-tab=machine]"}], "expect": "[data-tree-folder][aria-expanded=true]:has(.ide-tree-folder__mark > :first-child:visible):not(:has(.ide-tree-folder__mark > :last-child:visible))"},

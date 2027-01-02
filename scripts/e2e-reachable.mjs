@@ -15,7 +15,7 @@ import { collectPageErrors, root, startStack } from './browser-harness.mjs';
 const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 import { meshRelay } from './mesh-relay.mjs';
 import { checkPluginTerminalLink } from './plugin-terminal-link.mjs';
-import { goPlace, pressAnswer } from './e2e-frame.mjs';
+import { goPlace, openProjectTab, pressAnswer } from './e2e-frame.mjs';
 import { partRecovery } from './part-recovery.mjs';
 import { showUpdatedNotice } from './update-notice-fixture.mjs';
 import { machineTabsStay } from './machine-tabs-stay.mjs';
@@ -872,7 +872,7 @@ try {
   // t-14016: an agent its machine's restart interrupted, on the phone's Home with its Resume. Only an added node can be restarted here
   // (agent-313): it runs one fake chat agent, its restart leaves that agent "Stopped with its machine", and the node is stopped again
   // afterwards, so the tablet's walk below still finds the machines it did before.
-  if ([...list.phoneRestart, ...list.phoneTrusted, ...list.desktopRestart].some(row => !only || row.id.startsWith(only))) {
+  if ([...list.phoneRestart, ...list.phoneTrusted, ...list.desktopRestart, ...list.phoneReview].some(row => !only || row.id.startsWith(only))) {
     const peer = await stack.addNode({ id: 'restart-peer', project: proj, hostname: 'restart-peer' });
     try {
       await waitForPeer(stack.bin, peer, 'start');
@@ -914,7 +914,21 @@ try {
       // t-14151: the same agent's full page in a wide window.
       await page.setViewportSize({ width: 1280, height: 800 });
       await walk(list.desktopRestart, 'desktop');
+      // t-19180: a report that waits for the person. Review is turned on last: no row above expects it.
+      if (list.phoneReview.some(row => !only || row.id.startsWith(only))) {
+        await goPlace(page, 'Projects');
+        await openProjectTab(page, 'settings');
+        await page.locator('[data-board-review-switch]').click();
+        await page.locator('[data-review-confirm="on"] [data-review-confirm-go]').click();
+        await page.locator('[data-board-review="on"]').waitFor();
+        const holder = await meshRelay(stack.bin, stack.home, shellId, 'reachable-review');
+        const held = (await holder.tool('task_list', { status: 'claimed' })).find(task => task.title === 'Sort the labels');
+        const told = await holder.tool('task_complete', { task_id: held.task_id, summary: 'Sorted.' });
+        holder.close();
+        if (told.error || told.rpcError) throw new Error('reported task: ' + JSON.stringify(told));
+      }
       await page.setViewportSize({ width: 390, height: 844 });
+      await walk(list.phoneReview, 'phone');
     } finally {
       peer.stop();
     }
