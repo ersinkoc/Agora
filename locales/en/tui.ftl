@@ -1168,7 +1168,7 @@ tui-workspaces-stays = { $count ->
         [one] Stays (1)
        *[other] Stay ({ $count })
     }
-tui-workspaces-kept-in-use = an agent works there
+tui-workspaces-kept-in-use = an agent works there, or a program has something in it open
 tui-workspaces-kept-changes = has uncommitted changes or files Git may skip when checking for changes
 tui-workspaces-kept-submodules = has a checked-out submodule or stored submodule data
 tui-workspaces-kept-unmerged = may have commits missing from other local branches and remote-tracking branches

@@ -2980,6 +2980,87 @@ pub(crate) fn program_version(program: &Path) -> Option<crate::ProgramVersion> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
+mod folder_in_use_tests {
+    /// t-19520: a file held open below, with or without delete sharing, and a program standing in the folder or below it; each time
+    /// everything is still there, and the folder is free once they are gone.
+    #[test]
+    fn a_folder_with_something_open_in_it_is_in_use_and_stays_as_it_is() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = std::env::temp_dir().join(format!("agora-in-use-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let sub = d.join("work/sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(sub.join("f"), "x").unwrap();
+        let work = d.join("work");
+        assert!(!crate::folder_in_use(&work));
+        for share in [3, 7] {
+            let mut o = std::fs::OpenOptions::new();
+            let held = o.read(true).share_mode(share).open(sub.join("f")).unwrap();
+            assert!(crate::folder_in_use(&work), "{share}");
+            drop(held);
+            assert!(!crate::folder_in_use(&work), "{share}");
+        }
+        for stands in [&work, &sub] {
+            let mut c = std::process::Command::new("ping");
+            c.args(["-n", "60", "127.0.0.1"])
+                .stdout(std::process::Stdio::piped());
+            let mut c = c.current_dir(stands).spawn().unwrap();
+            // Its first word says that it has started and stands there; before, the folder may be taken for a moment and free again.
+            let mut word = [0u8];
+            std::io::Read::read_exact(c.stdout.as_mut().unwrap(), &mut word).unwrap();
+            let used = crate::folder_in_use(&work);
+            c.kill().unwrap();
+            c.wait().unwrap();
+            assert!(used, "{}", stands.display());
+        }
+        assert!(!crate::folder_in_use(&work) && !crate::folder_in_use(&d.join("none")));
+        assert_eq!(std::fs::read(sub.join("f")).unwrap(), b"x");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod terminate_if_started_tests {
+    use super::*;
+
+    /// A process that catches a request to stop (its stop event is there) gets the request and is not ended; one without is ended; a wrong
+    /// start time does neither. `agora down` relies on the first: a node killed instead loses what it was still writing (t-19520).
+    #[test]
+    fn a_process_is_asked_to_stop_before_it_is_ended_and_only_the_one_that_started_then() {
+        use windows_sys::Win32::System::Threading::CreateEventW;
+        let mut c = std::process::Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = c.id();
+        let start = crate::process_start_time(pid).unwrap();
+        // Stands in for the event such a process makes itself.
+        let name = stop_event_name(pid);
+        // SAFETY: a NUL-terminated name; the handle is closed below.
+        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
+        assert!(!event.is_null());
+        // SAFETY: a live handle.
+        let asked = || unsafe { WaitForSingleObject(event, 0) } == 0;
+        let wrong = crate::terminate_if_started(pid, start + 1).unwrap_err();
+        assert_eq!(wrong.kind(), io::ErrorKind::NotFound);
+        assert!(!asked());
+        crate::terminate_if_started(pid, start).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let (asked, runs) = (asked(), c.try_wait().unwrap().is_none());
+        // SAFETY: a live handle, closed once.
+        unsafe { CloseHandle(event) };
+        crate::terminate_if_started(pid, start).unwrap();
+        c.wait().unwrap();
+        assert!(asked && runs, "asked {asked}, still runs {runs}");
+        let ended = crate::terminate_if_started(pid, start).unwrap_err();
+        assert_eq!(ended.kind(), io::ErrorKind::NotFound);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod program_version_tests {
     /// t-19338: a program of Windows itself says its product and version; a program without version information, a text file and a
     /// missing one say nothing.
@@ -3349,6 +3430,22 @@ pub(crate) fn held_open_elsewhere(path: &Path) -> io::Result<bool> {
 /// fails when anything has the new name.
 pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     move_file(from, to, 0)
+}
+
+/// See [`crate::folder_in_use`].
+pub(crate) fn folder_in_use(dir: &Path) -> bool {
+    use windows_sys::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
+    };
+    let refused = [
+        ERROR_ACCESS_DENIED,
+        ERROR_SHARING_VIOLATION,
+        ERROR_LOCK_VIOLATION,
+    ];
+    move_file(dir, dir, 0).is_err_and(|e| {
+        e.raw_os_error()
+            .is_some_and(|c| refused.contains(&(c as u32)))
+    })
 }
 
 pub(crate) fn rename_replace_durable(from: &Path, to: &Path) -> io::Result<()> {

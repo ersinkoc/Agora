@@ -2019,6 +2019,7 @@ cli-workspaces-kept = Kept workspace { $path }: { $reason ->
         [unmerged] it may have commits missing from other local branches and remote-tracking branches
         [links-moved] its Git links were changed, so its repository cannot be trusted
         [moved] it is no longer where the local service made it
+        [in-use] an agent works there, or a program has something in it open
         [ignored] git ignores files in it that may be needed: { $paths }
        *[other] Git could not check it
     }

@@ -1210,3 +1210,214 @@ fn a_selected_folders_linked_build_output_is_never_followed() {
         "the link itself stays"
     );
 }
+
+/// A worktree merged into `main` with a few folders of files, free since long before [`T0`] `+ 1000 h`.
+fn merged(name: &str) -> (Rig, Users) {
+    let rig = Rig::new(name);
+    for d in ["aa", "mm", "zz"] {
+        fs::create_dir_all(rig.work.join(d)).unwrap();
+        fs::write(rig.work.join(d).join("1.txt"), d).unwrap();
+        fs::write(rig.work.join(d).join("2.txt"), format!("{d}\nline\n")).unwrap();
+    }
+    fs::write(rig.work.join("Cargo.toml"), "[package]\n").unwrap();
+    run_git(&rig.work, &["add", "."]);
+    run_git(&rig.work, &["commit", "-q", "-m", "more"]);
+    run_git(&rig.checkout, &["merge", "-q", "--ff-only", &rig.branch]);
+    let users = rig.ended(T0);
+    rig.clean(&users, T0 + 900 * H, true);
+    (rig, users)
+}
+
+/// Every file below `p` with its content.
+fn files(p: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(p).into_iter().flatten().flatten() {
+        if e.file_type().unwrap().is_dir() {
+            out.extend(files(&e.path()));
+        } else {
+            out.push((e.path(), fs::read(e.path()).unwrap()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// What git leaves when it cannot delete `mm`: everything before it gone, and its own record of the worktree too.
+fn part_gone(rig: &Rig) {
+    let admin = rig.checkout.join(".git/worktrees/claude-1");
+    assert!(admin.is_dir());
+    fs::remove_dir_all(admin).unwrap();
+    for f in [".git", ".gitignore", "a.txt", "Cargo.toml"] {
+        fs::remove_file(rig.work.join(f)).unwrap();
+    }
+    fs::remove_dir_all(rig.work.join("aa")).unwrap();
+}
+
+/// t-19520: a worktree with a file open in a program, or a program standing in it, stays whole, git keeps it, and it goes once it is free.
+/// Before, git deleted up to that file and forgot the worktree, and nothing could clean the rest.
+#[cfg(windows)]
+#[test]
+fn a_worktree_with_something_open_in_it_stays_whole_until_it_is_free() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (rig, users) = merged("open");
+    let whole = files(&rig.work);
+    let mut o = fs::OpenOptions::new();
+    let held = o
+        .read(true)
+        .share_mode(3)
+        .open(rig.work.join("mm/1.txt"))
+        .unwrap();
+    for by_node in [true, false] {
+        assert_eq!(
+            rig.clean(&users, T0 + 1000 * H, by_node),
+            vec![Action::Kept(State::InUse)]
+        );
+    }
+    drop(held);
+    let mut stands = Command::new("ping");
+    stands
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::piped());
+    let mut stands = stands.current_dir(rig.work.join("mm")).spawn().unwrap();
+    // Its first word says that it has started and stands there.
+    let mut word = [0u8];
+    std::io::Read::read_exact(stands.stdout.as_mut().unwrap(), &mut word).unwrap();
+    let kept = rig.clean(&users, T0 + 1001 * H, true);
+    stands.kill().unwrap();
+    stands.wait().unwrap();
+    assert_eq!(kept, vec![Action::Kept(State::InUse)]);
+    assert_eq!(files(&rig.work), whole);
+    assert!(run_git(&rig.checkout, &["worktree", "list"]).contains("claude-1"));
+    assert_eq!(
+        rig.clean(&users, T0 + 1002 * H, true),
+        vec![Action::Removed]
+    );
+    assert!(!rig.work.exists() && rig.branch_exists());
+}
+
+/// t-19520: what is left of a worktree git removed a part of goes, with its record: every file is on its branch as it is (also with CRLF
+/// line ends), beside build output and an empty folder. A new worktree can be made there.
+#[test]
+fn the_rest_of_a_worktree_git_half_removed_goes_when_its_branch_has_it_all() {
+    let (rig, users) = merged("rest");
+    part_gone(&rig);
+    fs::write(rig.work.join("zz/2.txt"), "zz\r\nline\r\n").unwrap();
+    fs::create_dir_all(rig.work.join("target/debug")).unwrap();
+    fs::write(rig.work.join("target/debug/x.exe"), "x").unwrap();
+    fs::create_dir_all(rig.work.join("empty")).unwrap();
+    assert_eq!(
+        rig.clean(&users, T0 + 1000 * H, true),
+        vec![Action::Removed]
+    );
+    assert!(!rig.work.exists() && rig.ws.records().is_empty() && rig.branch_exists());
+    git::create_worktree(&rig.checkout, &rig.work, "agent/claude-1b", None).unwrap();
+}
+
+/// t-19520: the same rest stays, whole, with anything in it that its branch does not have as it is: a changed file, a new one, one in a
+/// folder that only looks like build output, and when the branch is gone.
+#[test]
+fn the_rest_of_a_worktree_stays_with_anything_its_branch_has_not() {
+    type Change = fn(&Rig);
+    let changes: [(&str, Change); 6] = [
+        ("changed", |r| {
+            fs::write(r.work.join("zz/1.txt"), "mine").unwrap()
+        }),
+        ("new", |r| {
+            fs::write(r.work.join("zz/notes"), "mine").unwrap()
+        }),
+        ("top", |r| fs::write(r.work.join("notes"), "mine").unwrap()),
+        ("output", |r| {
+            fs::create_dir_all(r.work.join("node_modules")).unwrap();
+            fs::write(r.work.join("node_modules/mine"), "mine").unwrap();
+        }),
+        // Beside its project file, but git does not ignore it here: it may be the person's.
+        ("not-ignored", |r| {
+            fs::write(r.checkout.join(".gitignore"), "/node_modules/\n").unwrap();
+            fs::create_dir_all(r.work.join("target")).unwrap();
+            fs::write(r.work.join("target/mine"), "mine").unwrap();
+        }),
+        ("branch", |r| {
+            run_git(&r.checkout, &["branch", "-D", &r.branch]);
+        }),
+    ];
+    for (name, change) in changes {
+        let (rig, users) = merged(&format!("rest-{name}"));
+        part_gone(&rig);
+        change(&rig);
+        let whole = files(&rig.work);
+        for by_node in [true, false] {
+            let did = rig.clean(&users, T0 + 1000 * H, by_node);
+            assert!(
+                matches!(did[..], [Action::Kept(State::LeftBehind(_))]),
+                "{name}: {did:?}"
+            );
+        }
+        assert_eq!(files(&rig.work), whole, "{name}");
+        assert_eq!(rig.ws.records().len(), 1, "{name}");
+    }
+}
+
+/// t-19520: a whole worktree git has forgotten another way (`git worktree prune`, an agent): nobody has asked what it holds, so a commit
+/// only its branch has keeps it, and it goes once that is merged.
+#[test]
+fn a_worktree_git_has_forgotten_stays_while_its_branch_is_not_merged() {
+    let (rig, users) = merged("rest-unmerged");
+    fs::write(rig.work.join("zz/1.txt"), "more").unwrap();
+    run_git(&rig.work, &["commit", "-q", "-am", "only here"]);
+    fs::remove_dir_all(rig.checkout.join(".git/worktrees/claude-1")).unwrap();
+    let whole = files(&rig.work);
+    for by_node in [true, false] {
+        assert_eq!(
+            rig.clean(&users, T0 + 1000 * H, by_node),
+            vec![left_behind(Reason::Unmerged)]
+        );
+    }
+    assert_eq!(files(&rig.work), whole);
+    run_git(&rig.checkout, &["merge", "-q", "--ff-only", &rig.branch]);
+    assert_eq!(
+        rig.clean(&users, T0 + 1001 * H, true),
+        vec![Action::Removed]
+    );
+    assert!(!rig.work.exists());
+}
+
+/// t-19520: a `.git` that leads elsewhere is no rest git left: "links moved", as before, whatever else is true.
+#[test]
+fn a_rest_whose_git_file_leads_elsewhere_is_never_touched() {
+    let (rig, users) = merged("rest-links");
+    part_gone(&rig);
+    let other = decoy(&rig);
+    fs::write(
+        rig.work.join(".git"),
+        format!("gitdir: {}\n", other.display()),
+    )
+    .unwrap();
+    assert_eq!(
+        rig.clean(&users, T0 + 1000 * H, false),
+        vec![left_behind(Reason::LinksMoved)]
+    );
+    assert!(rig.work.join("zz/1.txt").exists());
+}
+
+/// t-19520: build output with a file open in a program stays whole, and a later pass takes it.
+#[cfg(windows)]
+#[test]
+fn build_output_in_use_stays_whole_and_goes_at_a_later_pass() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (rig, users) = merged("output-open");
+    fs::write(rig.work.join("notes.txt"), "mine").unwrap();
+    let at = rig.work.join("target/debug");
+    fs::create_dir_all(&at).unwrap();
+    for f in ["a.o", "m.exe", "z.o"] {
+        fs::write(at.join(f), "x").unwrap();
+    }
+    let mut o = fs::OpenOptions::new();
+    let held = o.read(true).share_mode(3).open(at.join("m.exe")).unwrap();
+    rig.clean(&users, T0 + 1000 * H, true);
+    assert_eq!(files(&at).len(), 3);
+    drop(held);
+    assert_eq!(
+        rig.clean(&users, T0 + 1001 * H, true),
+        vec![Action::BuildOutputRemoved(vec!["target".to_string()])]
+    );
+}

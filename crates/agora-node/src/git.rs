@@ -32,6 +32,8 @@ pub enum GitError {
     NotARepository(PathBuf),
     /// Uncommitted changes block the operation.
     Dirty(PathBuf),
+    /// t-19520: something in the worktree is open in a program (Windows), so git could only remove a part of it: nothing was removed.
+    InUse(PathBuf),
     BranchExists(String),
     /// The branch has commits that exist on no other branch or remote.
     Unmerged(String),
@@ -97,6 +99,7 @@ impl GitError {
                 Error::new(ErrorCode::Internal).with("incident_id", "git.index_copy")
             }
             Self::LinksMoved(_)
+            | Self::InUse(_)
             | Self::Command { .. }
             | Self::Io(_)
             | Self::TimedOut
@@ -2497,7 +2500,8 @@ pub(crate) fn ignored_untracked_until(
 }
 
 /// Remove a worktree. Refuses to discard uncommitted changes, unmerged commits or a checked-out submodule unless `force` is set.
-/// The branch itself is never deleted.
+/// The branch itself is never deleted. On Windows a worktree with a file open in it, or a program's working folder, is refused before git is
+/// called ([`GitError::InUse`], t-19520): git would delete up to that file, forget the worktree all the same and leave the rest.
 ///
 /// Those checks are the node's own, pinned and link-checked like every read ([`with_links`]), and git is then always told `--force`:
 /// without it git runs its own `status` in the worktree, a process the node cannot pin, which follows the admin folder's links to
@@ -2508,7 +2512,9 @@ pub fn remove_worktree(checkout: &Path, worktree: &Path, force: bool) -> Result<
     let removing = agora_platform::canonicalize_plain(worktree);
     let forgotten = made_dirs(worktree).map(|m| m.admin);
     if let Some(m) = made_dirs(worktree).filter(|m| removing.as_ref().is_ok_and(|r| *r == m.work)) {
-        restore_git_file(&m.work, &m.admin);
+        // As git wrote it: with other bytes that name the same folder (a path spelled with `\\` on Windows) a removal that then fails would
+        // read as links that moved ([`MadeLinks::still_hold`]), for good (t-19520).
+        put_back(&m.work.join(".git"), &m.dotgit);
         let safe_dir = |p: &Path| {
             std::fs::symlink_metadata(p).is_ok_and(|meta| meta.is_dir() && !is_link(&meta))
         };
@@ -2534,6 +2540,9 @@ pub fn remove_worktree(checkout: &Path, worktree: &Path, force: bool) -> Result<
         None => hardened(checkout),
     };
     check_time(until)?;
+    if agora_platform::folder_in_use(worktree) {
+        return Err(GitError::InUse(worktree.to_path_buf()));
+    }
     run(
         command,
         &["worktree", "remove", "--force", "--", path.as_ref()],
@@ -2549,13 +2558,170 @@ pub fn remove_worktree(checkout: &Path, worktree: &Path, force: bool) -> Result<
     Ok(())
 }
 
-/// Puts back the `.git` file of a worktree this node made, which its agent may have rewritten: git refuses to remove a worktree whose
-/// `.git` does not point back at its admin folder.
-fn restore_git_file(work: &Path, admin: &Path) {
-    put_back(
-        &work.join(".git"),
-        format!("gitdir: {}\n", admin.display()).as_bytes(),
-    );
+/// t-19520: whether the worktree recorded in `links` is one git removed only a part of: git has forgotten it (no admin folder; the
+/// repository it came from is there), and its `.git` is gone or still what git wrote (or what nodes before t-19520 put back before they
+/// called git), so nobody points it elsewhere. Also true of a whole one whose admin folder went another way: it says nothing about what is
+/// there ([`rest_keeps`]).
+pub(crate) fn part_removed(links: &MadeLinks) -> bool {
+    let missing = |p: &Path| {
+        std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    let dotgit = links.work.join(".git");
+    let ours = |now: Vec<u8>| {
+        now == links.dotgit || now == format!("gitdir: {}\n", links.admin.display()).into_bytes()
+    };
+    missing(&links.admin)
+        && std::fs::symlink_metadata(links.common.join("objects")).is_ok_and(|m| m.is_dir())
+        && (missing(&dotgit) || read_link_file(&dotgit).is_ok_and(ours))
+}
+
+/// The most entries [`rest_keeps`] looks at, and the largest file it reads.
+const REST_ENTRIES: usize = 200_000;
+const REST_FILE: u64 = 64 << 20;
+
+/// t-19520: what keeps the rest of a worktree its repository has forgotten ([`part_removed`]), as [`keeps_work`] says it of a whole one:
+/// commits only its branch has, or a file that is not on `branch` of `checkout` as it is. Nobody has asked before: git may have stopped
+/// half-way, or the admin folder gone another way (`git worktree prune`, an agent). A file is on the branch when it is a plain file at a
+/// path the branch has, with the branch's very content (its object id computed here, as it is on the disk or with its CRLF line ends as
+/// LF). Git is asked in the checkout only, never in `work`. The folders `output` names at the top, each beside its project file on the
+/// branch, are passed over when git ignores them there and the branch has nothing in them: that is build output. A link, any other file,
+/// one over [`REST_FILE`], and a repository of another object format count as changes.
+pub(crate) fn rest_keeps(
+    checkout: &Path,
+    work: &Path,
+    branch: &str,
+    output: &[(&str, &str)],
+) -> Result<Option<Keeps>, GitError> {
+    let until = workspace_deadline();
+    if with_links(checkout, || unmerged_commits(checkout, branch, until))? > 0 {
+        return Ok(Some(Keeps::Unmerged(branch.to_string())));
+    }
+    let same = rest_is_on_branch(checkout, work, branch, output, until)?;
+    Ok((!same).then_some(Keeps::Changes))
+}
+
+/// Whether git in `checkout` ignores a folder `name` at the top, whether there is one or not.
+fn ignores_folder(checkout: &Path, name: &str, until: Instant) -> Result<bool, GitError> {
+    with_links(checkout, || {
+        let mut command = workspace_command(checkout, until)?;
+        let folder = format!("{name}/");
+        let out = workspace_output(command.args(["check-ignore", "-q", "--", &folder]), until)?;
+        Ok(out.status.code() == Some(0))
+    })
+}
+
+/// See [`rest_keeps`].
+fn rest_is_on_branch(
+    checkout: &Path,
+    work: &Path,
+    branch: &str,
+    output: &[(&str, &str)],
+    until: Instant,
+) -> Result<bool, GitError> {
+    let list = with_links(checkout, || {
+        let of = format!("refs/heads/{branch}");
+        workspace_read(
+            until,
+            checkout,
+            &["ls-tree", "-r", "-z", "--full-tree", &of],
+        )
+    })?;
+    let mut on: std::collections::HashMap<&[u8], &[u8]> = std::collections::HashMap::new();
+    let mut tops: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+    for e in list.split(|b| *b == 0).filter(|e| !e.is_empty()) {
+        // `<mode> blob <id>\t<path>`; a submodule (`commit`) or a link (120000) proves no file.
+        let Some(tab) = e.iter().position(|b| *b == b'\t') else {
+            return Ok(false);
+        };
+        let path = &e[tab + 1..];
+        tops.extend(path.split(|b| *b == b'/').next());
+        let w: Vec<&[u8]> = e[..tab].split(|b| *b == b' ').collect();
+        if let [b"100644" | b"100755", b"blob", id] = w[..] {
+            on.insert(path, id);
+        }
+    }
+    let mut built: Vec<&str> = Vec::new();
+    for (beside, name) in output {
+        if on.contains_key(beside.as_bytes())
+            && !tops.contains(name.as_bytes())
+            && ignores_folder(checkout, name, until)?
+        {
+            built.push(name);
+        }
+    }
+    let io = |e: std::io::Error| GitError::Io(e.to_string());
+    let mut seen = 0usize;
+    let mut next = vec![(work.to_path_buf(), String::new())];
+    while let Some((dir, at)) = next.pop() {
+        for e in std::fs::read_dir(&dir).map_err(io)? {
+            let e = e.map_err(io)?;
+            seen += 1;
+            check_time(Some(until))?;
+            let name = e.file_name();
+            let (Some(name), Ok(meta)) = (name.to_str(), std::fs::symlink_metadata(e.path()))
+            else {
+                return Ok(false);
+            };
+            if seen > REST_ENTRIES || is_link(&meta) || agora_platform::is_reparse_point(&meta) {
+                return Ok(false);
+            }
+            let path = format!("{at}{name}");
+            if at.is_empty() && name == ".git" && meta.is_file() {
+                // What git wrote there ([`part_removed`]).
+            } else if meta.is_dir() {
+                if !(at.is_empty() && built.contains(&name)) {
+                    next.push((e.path(), format!("{path}/")));
+                }
+            } else {
+                let Some(id) = on.get(path.as_bytes()) else {
+                    return Ok(false);
+                };
+                if !meta.is_file() || meta.len() > REST_FILE {
+                    return Ok(false);
+                }
+                let data = std::fs::read(e.path()).map_err(io)?;
+                if blob_id(&data).as_bytes() != *id && blob_id(&with_lf(&data)).as_bytes() != *id {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Removes what is left of such a worktree ([`part_removed`], after [`rest_keeps`]), and forgets it as [`remove_worktree`] does.
+pub(crate) fn remove_rest(links: &MadeLinks) -> Result<(), GitError> {
+    if agora_platform::folder_in_use(&links.work) {
+        return Err(GitError::InUse(links.work.clone()));
+    }
+    std::fs::remove_dir_all(&links.work).map_err(|e| GitError::Io(e.to_string()))?;
+    made().retain(|m| m.work != links.work);
+    diff_index::forget(&links.admin);
+    crate::sandbox::remove_agent_temp(&links.work);
+    Ok(())
+}
+
+/// The object id git gives a file that holds `data` (SHA-1 repositories).
+fn blob_id(data: &[u8]) -> String {
+    let mut c = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+    c.update(format!("blob {}\0", data.len()).as_bytes());
+    c.update(data);
+    c.finish()
+        .as_ref()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// `data` with each CRLF as LF, as git stores a text file it wrote out with CRLF line ends.
+fn with_lf(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    for (i, b) in data.iter().enumerate() {
+        if *b != b'\r' || data.get(i + 1) != Some(&b'\n') {
+            out.push(*b);
+        }
+    }
+    out
 }
 
 /// Writes `contents` as a new file at `file`, which an agent may have rewritten. The old entry is unlinked, not written through (it

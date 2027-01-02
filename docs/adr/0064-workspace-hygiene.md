@@ -45,6 +45,9 @@ Built without a schema change (roadmap M3.7, `crates/agora-node/src/workspaces.r
   node first saw it free or its last agent ended, whichever is later). Removal is `git worktree remove` through the node's existing
   checks, never forced; the branch is kept. Anything else stays and is listed as left behind with its reason (`changes`,
   `submodules`, `unmerged`, `ignored`, `links-moved`, `moved`, `git-failed`).
+  On Windows a workspace with a file open in a program, or a program's working folder in it, stays whole and counts as `in-use`: git
+  would delete a part of it and forget it (t-19520). One git has forgotten
+  goes when no commit is on its branch alone, and every file left is on that branch as it is or in build output git ignores.
 - **Ignored files** (the maintainer's decision, 2026-11-27: "if git ignores it and it is unimportant, delete it; if it is needed, keep
   it"). `git worktree remove` without `--force` takes files git ignores, so before removing, the node lists them (`git status
   --ignored=matching`). Only regenerable build output and caches may go: the folders `node_modules`, `dist`, `build`, `out`, `.next`,

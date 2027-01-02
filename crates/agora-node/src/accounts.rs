@@ -1784,12 +1784,11 @@ mod tests {
         let (h, data) = node("devices");
         // A folder on another file system, where this machine has one.
         let far = PathBuf::from(format!("/dev/shm/agora-accounts-{}", std::process::id()));
-        if std::fs::create_dir(&far).is_err() {
-            return;
-        }
         let device = |p: &Path| std::fs::metadata(p).unwrap().dev();
-        if device(&far) == device(&h) {
-            let _ = std::fs::remove_dir_all(&far);
+        if std::fs::create_dir(&far).is_err() || device(&far) == device(&h) {
+            let _ = std::fs::remove_dir(&far);
+            let _ = std::fs::remove_dir_all(&h);
+            eprintln!("nothing tried: no second file system at /dev/shm");
             return;
         }
         let a = AccountStore::in_data(&data).add("k", "A").unwrap();

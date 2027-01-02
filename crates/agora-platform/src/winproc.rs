@@ -478,6 +478,44 @@ pub(crate) fn kill_if_same(id: &crate::ProcessIdentity) -> io::Result<bool> {
     Ok(true)
 }
 
+/// See [`crate::terminate_if_started`]: the start time is read from a handle that stays open until the end, which keeps the pid this
+/// process's own. Asked first, as [`crate::terminate_process`] does, so a node or a holder stops by itself and loses nothing; only one that
+/// catches no such request is ended, by the handle.
+pub(crate) fn terminate_if_started(pid: u32, start: u64) -> io::Result<()> {
+    let gone = || io::Error::from(io::ErrorKind::NotFound);
+    // SAFETY: plain call; the handle is closed on drop.
+    let h = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+            0,
+            pid,
+        )
+    };
+    if h.is_null() {
+        let e = last_error();
+        // One this user may look at and not end: still told apart from a process that has the number now, and may be asked.
+        return if start_time(pid) != Some(start) {
+            Err(gone())
+        } else if crate::windows::request_stop(pid) {
+            Ok(())
+        } else {
+            Err(e)
+        };
+    }
+    let p = Process(h);
+    if started_of(&p) != Some(start) {
+        return Err(gone());
+    }
+    if crate::windows::request_stop(pid) {
+        return Ok(());
+    }
+    // SAFETY: a live handle opened with PROCESS_TERMINATE, the process checked on it just above.
+    if unsafe { TerminateProcess(p.0, 1) } == 0 {
+        return Err(last_error());
+    }
+    Ok(())
+}
+
 /// See [`crate::terminate_process`].
 pub(crate) fn terminate(pid: u32) -> io::Result<()> {
     // SAFETY: plain call; the handle is closed on drop.

@@ -1938,6 +1938,7 @@ cli-workspaces-kept = { $path } çalışma alanı tutuldu: { $reason ->
         [submodules] çalışma kopyası bulunan bir alt modül ya da saklanan alt modül verisi var
         [unmerged] diğer yerel dallarda ve uzak depo izleme dallarında bulunmayan commit'leri olabilir
         [links-moved] Git bağlantıları değiştirilmiş, deposuna güvenilemez
+        [in-use] orada bir ajan çalışıyor ya da içindeki bir şey bir programda açık
         [moved] artık yerel hizmetin onu oluşturduğu yerde değil
         [ignored] Git'in yok saydığı ama gerekebilecek dosyalar var: { $paths }
        *[other] Git onu denetleyemedi

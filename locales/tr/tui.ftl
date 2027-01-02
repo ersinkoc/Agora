@@ -1090,7 +1090,7 @@ tui-workspaces-stays = { $count ->
         [one] Kalır (1)
        *[other] Kalır ({ $count })
     }
-tui-workspaces-kept-in-use = orada bir ajan çalışıyor
+tui-workspaces-kept-in-use = orada bir ajan çalışıyor ya da içindeki bir şey bir programda açık
 tui-workspaces-kept-changes = commit edilmemiş değişiklikleri ya da Git'in değişiklik denetiminde atlayabileceği dosyaları var
 tui-workspaces-kept-submodules = çalışma kopyası bulunan bir alt modül ya da saklanan alt modül verisi var
 tui-workspaces-kept-unmerged = diğer yerel dallarda ve uzak depo izleme dallarında bulunmayan commit'leri olabilir

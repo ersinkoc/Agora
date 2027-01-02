@@ -1414,6 +1414,28 @@ pub fn rename_no_replace(from: &std::path::Path, to: &std::path::Path) -> io::Re
     }
 }
 
+/// Whether something in the folder `dir`, or the folder itself, is in use in a way that keeps it from being removed whole (t-19520): on
+/// Windows a file in it open in any program (with delete sharing too) or a program's working folder in it. Asked by renaming the folder to
+/// the name it has, which Windows refuses then, as it refuses one that may not be renamed here; nothing is changed by the question. `false`
+/// on other systems, where a file in use can be removed. True only for that moment.
+///
+/// On a network share Windows accepts that name whatever is open below (tried on a share of this machine): `false` there.
+///
+/// Ask once, right before a removal, never in a loop: a program that starts in `dir` in the very moment of a question runs as it should,
+/// but without holding its folder, and no later question sees it (measured). Agents are kept from starting in a workspace that is being
+/// removed (the clean-up's claim), so that is only a person's own shell or editor.
+pub fn folder_in_use(dir: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        windows::folder_in_use(dir)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        false
+    }
+}
+
 /// ADR-0136: the whole machine's CPU time counters (since boot; two readings give the busy share between them) and memory.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MachineStats {
@@ -6304,8 +6326,9 @@ pub fn terminate_process(pid: u32) -> io::Result<()> {
 /// Linux: a pidfd is opened first, which names that one process for good; the start time is then read and compared, and the signal is
 /// sent through the pidfd (`pidfd_send_signal`), so a pid handed to another process between the check and the signal is never signalled
 /// (the pidfd's own process has ended: `ESRCH`). On a kernel without pidfds (before 5.3) it falls back to the check, then the signal.
-/// macOS and Windows: the check, then [`terminate_process`]: a few microseconds remain between them, in which the process would have to
-/// end and its pid be given to another process for that one to be signalled.
+/// Windows: one handle, on which the start time is read, held while the process is asked to stop or ended. macOS: the check, then [`terminate_process`]: a few
+/// microseconds remain between them, in which the process would have to end and its pid be given to another process for that one to be
+/// signalled.
 pub fn terminate_if_started(pid: u32, start: u64) -> io::Result<()> {
     if pid == 0 {
         return Err(io::Error::from(io::ErrorKind::InvalidInput));
@@ -6314,7 +6337,11 @@ pub fn terminate_if_started(pid: u32, start: u64) -> io::Result<()> {
     {
         linux::terminate_if_started(pid, start)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        winproc::terminate_if_started(pid, start)
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         if process_start_time(pid) != Some(start) {
             return Err(io::Error::from(io::ErrorKind::NotFound));

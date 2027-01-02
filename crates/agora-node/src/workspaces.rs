@@ -15,6 +15,8 @@
 //! grace period passed since its agent ended. Removal is
 //! `git::remove_worktree` without force, which checks all of that again; the branch is never deleted. Anything else leaves it in
 //! place as "left behind" with its reason ([`Reason`]). Every removal is written to `workspaces.log`.
+//! On Windows a worktree with a file open in a program stays whole and is "in use" (t-19520). One git removed only a part of (nodes before
+//! that one; a file that may not be deleted) goes once every file left in it is on its branch as it is.
 //!
 //! **Two removers.** The node's pass and `agora workspaces clean` may run at once. A workspace is claimed before it is checked, by
 //! renaming its record (`rename_no_replace`, never replacing): only one process holds a claim, and a start or resume into a claimed
@@ -937,6 +939,15 @@ impl Workspaces {
 
     /// The worktree is still a real folder directly in the worktree folder at its recorded place, and its links hold what git wrote.
     fn in_place(&self, r: &Record) -> Result<(), Reason> {
+        self.at_its_place(r)?;
+        if !r.links.still_hold() || !git::adopt_made(&r.links) {
+            return Err(Reason::LinksMoved);
+        }
+        Ok(())
+    }
+
+    /// The worktree is still a real folder directly in the worktree folder at its recorded place.
+    fn at_its_place(&self, r: &Record) -> Result<(), Reason> {
         let work = &r.links.work;
         let meta = std::fs::symlink_metadata(work).map_err(|_| Reason::Moved)?;
         if !meta.is_dir()
@@ -950,15 +961,22 @@ impl Workspaces {
         {
             return Err(Reason::Moved);
         }
-        if !r.links.still_hold() || !git::adopt_made(&r.links) {
-            return Err(Reason::LinksMoved);
-        }
         Ok(())
+    }
+
+    /// t-19520: whether only a part of `r` is left because git removed the rest: at its recorded place, forgotten by git, its `.git` not
+    /// written by anyone else ([`git::part_removed`]). What it still holds is asked as of any other ([`git::rest_keeps`]).
+    fn part_removed(&self, r: &Record) -> bool {
+        self.at_its_place(r).is_ok() && git::part_removed(&r.links)
     }
 
     /// What removing it would lose, asked of git only once it is in place: work git tracks ([`git::keeps_work`]), then ignored files
     /// that are not build output or caches ([`Reason::Ignored`]).
     fn work_of(&self, r: &Record) -> Result<Option<Keeps>, CheckFailed> {
+        if self.part_removed(r) {
+            return git::rest_keeps(&r.checkout, &r.links.work, &r.branch, &BUILD_OUTPUT)
+                .map_err(Into::into);
+        }
         self.in_place(r).map_err(|reason| CheckFailed {
             reason,
             answered: false,
@@ -1305,14 +1323,25 @@ impl Workspaces {
             Ok(held) if held.in_place() => drop(held),
             _ => return Action::Kept(State::LeftBehind(Reason::Moved)),
         }
-        match git::remove_worktree(&r.checkout, &r.links.work, false) {
+        let removed = if self.part_removed(r) {
+            git::remove_rest(&r.links)
+        } else {
+            git::remove_worktree(&r.checkout, &r.links.work, false)
+        };
+        match removed {
             Ok(()) => {
                 claim.finish();
                 self.log(now_ms, "removed", r, by);
                 Action::Removed
             }
+            Err(git::GitError::InUse(_)) => Action::Kept(State::InUse),
             Err(e) => Action::Kept(State::LeftBehind(Reason::of_error(&e))),
         }
+    }
+
+    /// Removes the build output folder `dir` whole; `false` when something in it is in use (then nothing of it goes) or may not go.
+    fn output_gone(dir: &Path) -> bool {
+        !agora_platform::folder_in_use(dir) && std::fs::remove_dir_all(dir).is_ok()
     }
 
     /// The build output folders at the top of `work` that may go (ADR-0064 decision 4): the defaults only beside their project file,
@@ -1445,7 +1474,7 @@ impl Workspaces {
             if !real_dir(&dir) || !held.in_place() || users().of(top) == Use::Busy {
                 continue;
             }
-            if std::fs::remove_dir_all(&dir).is_ok() {
+            if Self::output_gone(&dir) {
                 removed.push(name);
             }
         }
@@ -1479,6 +1508,7 @@ impl Workspaces {
         // Held, so that right before each removal the worktree is checked to be the folder at its path, not a link swapped in for it.
         let held = agora_platform::HeldFolder::open(&r.links.work).ok()?;
         let mut removed: Vec<String> = Vec::new();
+        let mut left = false;
         for name in Self::build_output_names(&r.links.work, extra)? {
             let dir = r.links.work.join(&name);
             // Asked again right before: still a real folder, and the worktree still at its place. `remove_dir_all` never follows a
@@ -1486,11 +1516,14 @@ impl Workspaces {
             if !real_dir(&dir) || !held.in_place() || self.in_place(r).is_err() {
                 continue;
             }
-            if std::fs::remove_dir_all(&dir).is_ok() {
+            if Self::output_gone(&dir) {
                 removed.push(name);
+            } else {
+                left = true;
             }
         }
-        r.build_output_removed = true;
+        // Not done while a folder stays that should go (one in use, t-19520): the next pass looks again.
+        r.build_output_removed = !left;
         if !removed.is_empty() {
             self.log(
                 now_ms,

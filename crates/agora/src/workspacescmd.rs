@@ -244,13 +244,17 @@ pub(crate) fn clean(say: &Say, o: &Opts) -> ExitCode {
                 say.out(key!("cli-workspaces-would-remove"), &[path]);
             }
             Action::Forgotten => say.out(key!("cli-workspaces-forgotten"), &[path]),
-            Action::Kept(State::LeftBehind(r)) => {
+            Action::Kept(s @ (State::LeftBehind(_) | State::InUse)) => {
                 kept += 1;
+                let reason = match s {
+                    State::LeftBehind(r) => r.code(),
+                    s => s.code(),
+                };
                 say.out(
                     key!("cli-workspaces-kept"),
                     &[
                         path,
-                        ("reason", r.code().into()),
+                        ("reason", reason.into()),
                         ("paths", needed_token(&out.needed).into()),
                     ],
                 );
