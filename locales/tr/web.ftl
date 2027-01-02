@@ -9,6 +9,8 @@ home-group-quiet = Durdu ya da boşta
 home-group-waiting = Sizi bekleyenler
 home-group-unread = Okunmamış mesajlar
 home-unread-count = { $count } okunmamış
+# "Sizi bekleyenler" ve ajan sayısının yanında, istek sayısı ondan farklıysa.
+home-needs-requests = · { $count } istek
 home-open-chat = Ekip sohbetini aç
 home-overview = Genel bakış
 # t-11691 (the maintainer's Q1): the head of Home's Needs you opens every request as a card on one page.
@@ -2420,6 +2422,8 @@ phone-back-chat = Ekip sohbetine dön
 phone-back-projects = Projeler listesine dön
 phone-back-project = Projeye dön
 phone-offline = çevrimdışı
+phone-fleet-failed = { $count } hata verdi
+phone-home-unread = { $count } okunmamış mesaj
 phone-no-agents = Bu makinede ajan yok.
 phone-needs = Sizi bekleyenler · { $count }
 phone-board-removed = Bu projeyi listenizden çıkardınız.
@@ -5040,6 +5044,7 @@ shell-projects = Projeler
 shell-machines = Makineler
 shell-project-line = { $count } ajan · { $machines }
 shell-machine-offline = çevrimdışı
+shell-machine-offline-for = çevrimdışı · { $time }
 shell-machine-join-again = yeniden katılmalı
 shell-machines-online = { $online }/{ $count } çevrimiçi
 shell-changes-files = { $count } dosya

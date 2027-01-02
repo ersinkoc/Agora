@@ -9,6 +9,11 @@ home-group-quiet = Stopped or idle
 home-group-waiting = Needs you
 home-group-unread = Unread messages
 home-unread-count = { $count } unread
+# Beside "Needs you" and its count of agents, where they asked for more things than that.
+home-needs-requests = { $count ->
+    [one] · { $count } request
+   *[other] · { $count } requests
+}
 home-open-chat = Open Team chat
 home-overview = Overview
 # t-11691 (the maintainer's Q1): the head of Home's Needs you opens every request as a card on one page.
@@ -2553,6 +2558,11 @@ phone-back-chat = Back to Team chat
 phone-back-projects = Back to the list of projects
 phone-back-project = Back to the project
 phone-offline = offline
+phone-fleet-failed = { $count } failed
+phone-home-unread = { $count ->
+    [one] { $count } unread message
+   *[other] { $count } unread messages
+}
 phone-no-agents = No agents on this machine.
 phone-needs = Needs you · { $count }
 phone-board-removed = You took this project off your list.
@@ -5369,6 +5379,7 @@ shell-project-line =
        *[other] { $count } agents · { $machines }
     }
 shell-machine-offline = offline
+shell-machine-offline-for = offline · { $time }
 shell-machine-join-again = needs to join again
 shell-all-projects = All projects
 shell-all-machines = All machines

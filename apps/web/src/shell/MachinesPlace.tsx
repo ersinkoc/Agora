@@ -104,7 +104,7 @@ function MachinesSecond({ state, nav, actions }: PlaceProps) {
       <ListRow current={!chosen} onClick={() => nav.go('machines')} leading={<Icon name="machine" className="size-4 text-muted" />} label={t('shell-all-machines')}
         meta={<span className="shell-meta">{`${online}/${list.length}`}</span>} />
       {list.map((m) => <ListRow key={m.id} current={at.id === m.id} onClick={() => nav.go('machines', m.id)} menu={machineRowMenu(m, actions.start)} leading={<span aria-hidden className={`shell-dot ${m.online ? 'shell-dot--on' : ''}`} />}
-        label={<span className="shell-two"><b>{visible(m.name)}</b><span>{m.online ? t('ide-status-agents', { count: agentsOn(m, state.fleet).length }) : offlineWord(m)}</span></span>} />)}
+        label={<span className="shell-two"><b>{visible(m.name)}</b><span>{m.online ? t('ide-status-agents', { count: agentsOn(m, state.fleet).length }) : offlineWord(m, state.now)}</span></span>} />)}
     </div>
   </>;
 }

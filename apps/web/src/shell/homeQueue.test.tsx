@@ -75,6 +75,17 @@ describe("Home's queue", () => {
     try { expect(facts([])).toBe('Çalışan ajan yok'); } finally { act(() => setLanguage('en')); }
   });
 
+  it('says how many requests stand under the agents it counts, only where the numbers differ (t-19180)', () => {
+    const note = () => list().querySelector('.kit-group__note')?.textContent;
+    draw();
+    expect(note()).toBeUndefined();
+    draw({ approvals: [ask('r1', 'amber', 1000), ask('r2', 'amber', 2000), ask('r3', 'amber', 3000)] });
+    expect(groups()[0]).toEqual(['Needs you', '1']);
+    expect(note()).toBe('· 3 requests');
+    draw({ approvals: [] }); // an agent that waits in its terminal asks for nothing here
+    expect(note()).toBeUndefined();
+  });
+
   it('lists Needs you, Review and Unread under their counts, then the Overview row last', () => {
     draw({ item: homeNeedsItem('r1') });
     expect(groups()).toEqual([['Needs you', '1'], ['Review', '1'], ['Unread messages', '1']]);

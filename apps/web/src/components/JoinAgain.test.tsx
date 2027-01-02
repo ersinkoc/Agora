@@ -35,6 +35,11 @@ describe.each(['en', 'tr'] as const)('a machine that needs to join again (t-6183
     expect(renderToStaticMarkup(<JoinAgain m={{ ...lapsed, certEndedMs: undefined }} owner />)).toBe('');
     expect(offlineWord(lapsed)).toBe(t('shell-machine-join-again'));
     expect(offlineWord({})).toBe(t('shell-machine-offline'));
+    // t-19180: how long, only where it is known.
+    const now = Date.UTC(2027, 0, 1);
+    expect(offlineWord({ lastSeenMs: now - 2 * 86_400_000 }, now)).toMatch(/^(offline · 2 days|çevrimdışı · 2 gün)$/);
+    expect(offlineWord({ lastSeenMs: 0 }, now)).toBe(t('shell-machine-offline'));
+    expect(offlineWord({ ...lapsed, lastSeenMs: now - 1000 }, now)).toBe(t('shell-machine-join-again'));
   });
 });
 

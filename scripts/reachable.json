@@ -479,6 +479,7 @@
     {"id": "phone.agent.session-warning", "steps": [{"hash": "#/agent/laptop%2Fagent-5"}], "expect": ".agent-warnings [data-no-ask='session']"},
     {"id": "phone.agent.leave-request", "steps": [{"hash": "#/agent/laptop%2Fagent-5"}, {"fill": "form textarea", "text": "ask"}, {"click": "form [data-send]"}, {"focus": ".phone-dock button"}, {"tapTarget": "form textarea"}], "expect": ".phone:has(.phone-dock) form textarea:focus", "wait": 20000},
     {"id": "phone.home.unread", "steps": [{"hash": "#/"}], "expect": ".phone-row [data-phone-unread]"},
+    {"id": "phone.home.unread-messages", "steps": [{"hash": "#/"}, {"click": "[data-phone-home-unread]"}], "expect": "a[data-phone-tab=\"chat\"][aria-current=\"page\"]"},
     {"id": "phone.agents.unread", "steps": [{"hash": "#/agents"}], "expect": "[data-agent-row=\"laptop/agent-3\"] [data-agent-mail]"},
     {"id": "phone.agent.unread", "steps": [{"hash": "#/agent/laptop%2Fagent-3"}, {"click": "button[aria-label^=\"Actions for\"][aria-label$=\"unread\"]"}, {"click": "[role=menuitem]:has-text(\"unread\")"}], "expect": ".phone__top h1:text('Messages to')"},
     {"id": "phone.agent.header-find", "steps": [{"hash": "#/agent/laptop%2Fagent-4"}, {"click": "[data-phone-find]"}], "expect": "[data-chat-search] input[type=search]"},

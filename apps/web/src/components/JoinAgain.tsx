@@ -6,10 +6,13 @@
 import { getLanguage, t } from '../i18n';
 import { Callout, CopyChip } from './kit';
 import { visible } from '../net/hidden';
+import { agoShort } from '../net/time';
 import type { MachineModel } from '../net/view';
 
-/** The short word for an offline machine in a list: "needs to join again" when it does, else "offline". */
-export const offlineWord = (m: Pick<MachineModel, 'certEndedMs'>) => t(m.certEndedMs !== undefined ? 'shell-machine-join-again' : 'shell-machine-offline');
+/** The short word for an offline machine in a list: "needs to join again" when it does, else "offline", with
+ *  how long where a list gives `now` and the machine was heard of (t-19180). */
+export const offlineWord = (m: Pick<MachineModel, 'certEndedMs'> & { lastSeenMs?: number }, now?: number) => m.certEndedMs !== undefined ? t('shell-machine-join-again')
+  : now !== undefined && m.lastSeenMs ? t('shell-machine-offline-for', { time: agoShort(m.lastSeenMs, now) }) : t('shell-machine-offline');
 
 export function JoinAgain({ m, owner, hub, now }: { m: Pick<MachineModel, 'id' | 'name' | 'certEndedMs' | 'certEndingMs'>; owner: boolean;
   /** The name of the machine that runs your Agora, when the window knows it (`hubLocal`). */

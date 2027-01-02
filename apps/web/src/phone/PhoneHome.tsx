@@ -15,13 +15,13 @@ import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import { Icon } from '../components/Icon';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { FinishedMark } from '../components/FinishedMark';
-import { showsUnread } from '../components/UnreadChip';
+import { showsUnread, teamUnread } from '../components/UnreadChip';
 import { AsksLessChip } from '../components/AllowAlways';
 import { ThemePicker } from '../components/ThemePicker';
 import { BrandMark, Callout, RoleBadge, StatusPill, Tag } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { PhoneBar, PhoneMoreLink } from './PhoneFrame';
-import { byMachine, moreBack, needsYou } from './nav';
+import { byMachine, moreBack, needsYou, PHONE_DETAILS } from './nav';
 import { needsCount } from '../net/homeQueue';
 import { decidableInline, emptyKind } from '../net/fleet';
 import { FleetEmpty } from '../components/FleetConsole';
@@ -144,7 +144,10 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   const doing = useMemo(() => doingOf(boards), [boards]);
   const by = useGroupBy();
   const spread = useMemo(() => projectSpread(fleet), [fleet]);
-  const counts = fleetWords(useFleetCounts(fleet));
+  // t-19180: agents that ended with an error are far down, under their machines, so the line says them, first.
+  const failed = fleet.filter((a) => endedWithError(a)).length;
+  const counts = [failed > 0 && t('phone-fleet-failed', { count: failed }), fleetWords(useFleetCounts(fleet))].filter(Boolean).join(', ');
+  const unread = teamUnread(fleet);
   const needs = needsYou(approvals, fleet);
   const pairs = pairing?.cards.length ?? 0;
   // ADR-0155 Amendment B: gives that wait for the owner's OK to type, listed under the requests (so one appearing never moves them).
@@ -231,6 +234,8 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
       {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} previewUnseen={previewUnseen} onOpen={onOpen} />}
       {/* t-17929: how many work and stand idle, in one line. Under the requests, so a changed count never moves an answer. */}
       {view === 'home' && counts && <p className="phone-fleetline" data-phone-fleet="">{link === 'live' ? counts : t('machine-health-stale', { reason: counts })}</p>}
+      {/* t-19180: the bar counts what waits for the person alone, so unread mail is one quiet row here, as the window's Home has it. */}
+      {view === 'home' && unread > 0 && <a className="phone-more phone-more--quiet" href={PHONE_DETAILS.messages} data-phone-home-unread="">{t('phone-home-unread', { count: unread })}<Icon name="chevron" className="size-4 flex-none rtl:-scale-x-100" /></a>}
       {view === 'home' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}
       {view === 'home' && groups.map((g) => (
         <section key={g.id} className="phone-section" aria-label={visible(g.name)}>

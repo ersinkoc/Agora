@@ -73,12 +73,15 @@ export function HomeSecond(p: PlaceProps) {
   const live = state.fleet.filter((a) => !a.closed);
   const machines = new Set(live.map((a) => a.machineId || a.machine)).size;
   const choose = (item: string) => nav.go('home', item);
+  const waiting = needsCount(state) + (actions.pairing?.cards.length ?? 0);
   return <>
     <SideHead labelKey="home-title" />
     <div className="shell-list" data-home-queue="">
       {/* The icon's count (requests and agents that wait, an agent once), and the machines asking to join, which only this list shows. */}
       {/* Its head's "All" opens every request as a full card on one page (the maintainer's Q1, 2026-12-20, t-11691). */}
-      {needs.length + (state.flowEnds ?? 0) > 0 && <ListGroup label={t('attention-title')} count={needsCount(state) + (actions.pairing?.cards.length ?? 0)} tone="needs"
+      {needs.length + (state.flowEnds ?? 0) > 0 && <ListGroup label={t('attention-title')} count={waiting} tone="needs"
+        // The count is agents, the rows are requests: an agent that asked twice made them two numbers for one head (t-19180).
+        note={state.approvals.length > 0 && state.approvals.length !== waiting ? t('home-needs-requests', { count: state.approvals.length }) : undefined}
         action={<button type="button" className="kit-btn kit-btn--ghost kit-btn--sm kit-group__action" data-home-needs-all=""
           aria-current={nav.item === HOME_NEEDS_ALL ? 'page' : undefined} aria-description={t('home-needs-all-label')} title={t('home-needs-all-label')}
           onClick={() => choose(HOME_NEEDS_ALL)}>{t('home-needs-all')}</button>} />}
