@@ -2659,6 +2659,25 @@ Every window that opens, and every other reader of the hub's whole view, gets a 
 with its copies in the same way. Five windows opened at once on 19,000 cards that are not archived held 191 MB and now hold 6.7 MB until
 their snapshots are sent, and the lock is taken for 1.2 to 1.7 ms instead of 10 to 18. What each window is then sent is built as before.
 
+### Hub process memory under 19,000-card load (t-19183, 2027-01-01, Linux)
+
+A fresh scratch hub on Linux (release binary of round 93, `hub.db` 76.7 MiB, 19,000 shared-board cards of ~2,260 B each,
+five enrolled node links via `agora-fake-agent`, no windows, `nice 19`, `/proc/PID/clear_refs = 5` before each case, 2 quiet minutes after
+each run). T1 runs 200 concurrent `task_list` calls (40 per link); T2 runs 200 concurrent `task_claim` + `task_release` pairs (40 per link
+on distinct tasks `t-10..t-14`); `T2_arena1` repeats T2 with `MALLOC_ARENA_MAX=1`. Measured with a scratch script. All runs stayed at 0 kB
+swap and 24 FDs.
+
+| Case | before peak / quiet / time | two steps in peak / quiet / time | round 93 peak / quiet / time |
+|---|---|---|---|
+| T1 (200 `task_list`, run 1) | 1,092.8 / 1,081.6 MiB / 25.4 s | 673.7 / 662.3 MiB / 15.0 s | 249.0 / 249.3 MiB / 7.9 s |
+| T1 (200 `task_list`, run 2) | — | 632.4 / 621.2 MiB / 13.8 s | 244.7 / 245.0 MiB / 6.1 s |
+| T2 (200 claim+release, run 1) | 2,650.1 / 2,569.1 MiB / 127.9 s | 1,287.9 / 1,206.4 MiB / 82.8 s | 376.8 / 335.1 MiB / 70.3 s |
+| T2 (200 claim+release, run 2) | — | 1,018.3 / 937.1 MiB / 83.3 s | 354.5 / 314.5 MiB / 66.0 s |
+| T2 (`MALLOC_ARENA_MAX=1`) | 428.6 / 347.3 MiB / 117.5 s | 275.6 / 194.0 MiB / 84.9 s | 232.7 / 192.6 MiB / 65.4 s |
+
+Peak memory fell 77% for T1 and 86% for T2 (87% quiet) versus before, and `T2_arena1` dropped to 192.6 MiB quiet (45% below before).
+With T2 down from 2,650 MiB to 355–377 MiB peak (and 233 MiB under `MALLOC_ARENA_MAX=1`), no further step is planned.
+
 ## 2. Tactics
 
 ### Data path
