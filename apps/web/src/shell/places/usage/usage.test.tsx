@@ -9,7 +9,7 @@ import type { MachineModel } from '../../../net/view';
 import type { PanelState } from '../../../layout/panels';
 import type { HostActions } from '../../../layout/builtinPanels';
 import type { PlaceProps } from '../../place';
-import { QuotaProvider } from '../../../components/Quota';
+import { GuestContext, QuotaProvider } from '../../../components/Quota';
 import { fullestContext, matches, planName, planOffline, plansOf, planWarns, projectsOf, warningPlans } from './plans';
 import { usagePlace } from './index';
 import { chipRoutes, routeOf, toggled } from './PlanChips';
@@ -152,6 +152,16 @@ describe('the Usage place', () => {
     expect(fact).toContain('web-app');
     expect(fact).toContain('2M');
     expect(fact).toContain(t('shell-usage-since'));
+  });
+
+  // t-19506: a guest gets no plan limits, so All plans does not say "0 plans"; the row stays, as the way back to the whole page.
+  it('says no plan count to a guest with none, and keeps it for the owner', () => {
+    const Second = usagePlace.Second!;
+    const none = (guest: boolean) => renderToStaticMarkup(<QuotaProvider obs={[]} machines={names} fixedNow={NOW}>
+      <GuestContext.Provider value={guest}><Second {...props()} /></GuestContext.Provider></QuotaProvider>);
+    expect(none(true)).toContain('All plans');
+    expect(none(true)).not.toContain('0 plans');
+    expect(none(false)).toContain('0 plans');
   });
 
   it('lists All plans, then the plans with their tightest window, then the projects', () => {

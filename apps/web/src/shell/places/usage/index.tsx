@@ -38,6 +38,9 @@ export function ResetButton({ state }: Pick<PlaceProps, 'state'>) {
   const { cards, view, now } = usePlans(state);
   const first = firstReset(cards, now);
   const time = first && untilText(first.bar.resetsAtMs - now);
+  // t-19506: a guest gets no plan limits (ADR-0091), so with none there is no timeline to open; the owner with none keeps the button.
+  const guest = useContext(GuestContext);
+  if (guest && cards.length === 0) return null;
   const title = first && time ? t('reset-next-button', {
     name: visible(planName(first.plan)), tool: toolName(first.plan.tool), time, when: resetShortText(first.bar.resetsAtMs, now),
   }) : t('reset-title');
@@ -142,6 +145,7 @@ function UsageSecond(props: PlaceProps) {
   const { cards, projects } = useUsage(props);
   const [filter, setFilter] = useState('');
   const warn = warningPlans(cards).length;
+  const guest = useContext(GuestContext);
   const shownPlans = cards.filter((p) => matches(filter, planName(p), toolName(p.tool), ...p.machines.map((m) => m.name)));
   const shownProjects = projects.filter((p) => matches(filter, p.name));
   return <>
@@ -149,7 +153,7 @@ function UsageSecond(props: PlaceProps) {
     <FilterField value={filter} onChange={setFilter} label={t('shell-usage-filter')} className="shell-usage__filter shell-side-filter" />
     <div className="shell-list">
       <ListRow current={!nav.item} onClick={() => nav.go('usage')} leading={<Tile icon="gauge" colour="violet" />}
-        label={<span className="shell-two"><b>{t('shell-usage-all')}</b><span>{t('shell-usage-all-line', { count: cards.length, warn })}</span></span>} />
+        label={<span className="shell-two"><b>{t('shell-usage-all')}</b>{!(guest && cards.length === 0) && <span>{t('shell-usage-all-line', { count: cards.length, warn })}</span>}</span>} />
       {shownPlans.length > 0 && <div className="shell-group"><span>{t('shell-usage-plans')}</span></div>}
       {shownPlans.map((p) => <ListRow key={p.key} current={planChosen(p, nav.item)} onClick={() => nav.go('usage', planItem(p))} leading={<Tile icon="gauge" colour="violet" />}
         label={<span className="shell-two"><b dir="auto">{visible(planName(p))}</b><span>{toolName(p.tool)} · {p.machines.map((m) => visible(m.name)).join(', ')}</span></span>}
@@ -209,7 +213,7 @@ function AllPlans({ cards, unknown, projects, v, now, chosen, at = 'page' }: Ret
     aria-label={focus.tabIndex === 0 ? t('shell-usage-all') : undefined}
     className={`shell-usage${at === 'page' ? ' shell-scroll' : ` shell-usage--${at}`}`} data-usage-all={at}>
     <header className="shell-usage__head">{at === 'page' && <h2 className="shell-main__title">{t('shell-usage-all')}</h2>}<span className="shell-meta">{t('shell-usage-reported')}</span></header>
-    {(at === 'page' || at === 'phone') && (cards.length > 0 || unknown.length > 0) &&
+    {(at === 'page' || at === 'phone') && (cards.length > 0 || (!guest && unknown.length > 0)) &&
       <ResetTimeline cards={cards} unknown={unknown} now={now} />}
     <UsageSummary cards={cards} projects={projects} now={now} />
     {cards.length === 0 ? <EmptyState icon="gauge" title={t(guest ? 'usage-limits-title' : 'shell-usage-no-plans')} line={t(guest ? 'quota-guest' : 'usage-limits-empty')} /> : (

@@ -6,7 +6,7 @@ import type { AgentTileModel } from '../model';
 import type { QuotaBar, QuotaObs } from '../net/quota';
 import { AgentQuotaDetails, GuestContext, LimitChip, QuotaProvider, QuotaSection, StartLimitHint } from './Quota';
 import { QuotaRings } from './QuotaRings';
-import { PhoneUsage, SideUsage } from '../shell/places/usage';
+import { PhoneUsage, ResetButton, SideUsage } from '../shell/places/usage';
 
 const agent = (over: Partial<AgentTileModel>): AgentTileModel => ({ id: 'n1/a', name: 'codex · amber', kind: 'codex', accent: '#fff', machine: 'Laptop', machineId: 'n1', workspace: '/w', project: 'w', state: 'idle', preview: '', ...over });
 const MIN = 60_000;
@@ -197,6 +197,21 @@ describe('plan limits for a person who is not the owner', () => {
     }
     expect(asGuest(false, <QuotaSection fleet={[]} />)).toContain('Plan limits appear here');
     expect(asGuest(false, <AgentQuotaDetails agent={agent({})} />)).toContain('No reading yet');
+  });
+  it('gives a guest with no plan no Reset timeline button, and the owner with none keeps it', () => {
+    const state = { fleet: [], machines: [] } as unknown as Parameters<typeof ResetButton>[0]['state'];
+    expect(asGuest(true, <ResetButton state={state} />)).toBe('');
+    expect(asGuest(false, <ResetButton state={state} />)).toContain('Reset timeline');
+    expect(draw([obs({ usedPercent: 40 })], <GuestContext.Provider value><ResetButton state={state} /></GuestContext.Provider>)).toContain('data-reset-open');
+  });
+
+  it('gives no Reset timeline to a guest who sees a codex agent with no reading, and the owner keeps it', () => {
+    const seen = { fleet: [agent({})], machines: [] } as unknown as Parameters<typeof ResetButton>[0]['state'];
+    expect(asGuest(true, <ResetButton state={seen} />)).toBe('');
+    expect(asGuest(false, <ResetButton state={seen} />)).toContain('Reset timeline');
+    // On the Usage page the timeline would only list that tool with nothing to say.
+    expect(asGuest(true, <PhoneUsage fleet={[agent({})]} machines={[]} />)).not.toContain('reset-card');
+    expect(asGuest(false, <PhoneUsage fleet={[agent({})]} machines={[]} />)).toContain('reset-card');
   });
   it('says it in Turkish', () => {
     setLanguage('tr');
