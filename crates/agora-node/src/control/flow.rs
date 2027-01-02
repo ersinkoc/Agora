@@ -5458,6 +5458,64 @@ next = "take"
         assert!(!prompt.contains("untrusted-review"), "{prompt}");
     }
 
+    /// t-19313: the review was assigned for report one. A decision on report two
+    /// cannot settle it, even when both reports came from the same developer.
+    #[test]
+    fn t19313_late_review_only_inherits_the_first_reports_decision() {
+        use agora_mesh::broker::TaskStatus;
+        for revision in [1, 2] {
+            let (n, _gives) = reviewing(&format!("late-local-{revision}"), reviewer_a());
+            let now = crate::grants::now_ms();
+            let (task, mut cache) = work_reported(&n, now);
+            n.mesh.drive_flows(now + 1000, &mut cache);
+            let card = stored_flow(&n)["review_task"].as_str().unwrap().to_string();
+            assert_eq!(holder(&n, &card).as_deref(), Some("a"));
+            if revision == 2 {
+                return_local(&n, &task, 1, now + 1500);
+                n.mesh.drive_flows(now + 2000, &mut cache);
+                n.mesh
+                    .dispatch_claim_bound(P, &AgentId::new("b"), &task, "n")
+                    .unwrap();
+                report(&n, &task);
+            }
+            n.mesh
+                .local_review_decide(
+                    &v1::LocalTaskReviewDecide {
+                        project_id: P.into(),
+                        task_id: task.clone(),
+                        report_revision: revision,
+                        decision: v1::TaskReviewDecision::Accept as i32,
+                        ..Default::default()
+                    },
+                    "dev-1",
+                    now + 3000,
+                )
+                .unwrap();
+            let work = task_of(&n, &task).review.unwrap().metadata;
+            assert_eq!(work.report_revision, revision);
+            assert_eq!(work.state(), v1::TaskReviewState::Accepted);
+            n.mesh
+                .board_change_for_test(P, |m| {
+                    m.task_complete(&AgentId::new("a"), &card, "late")
+                        .map_err(|_| invalid("task"))
+                })
+                .unwrap();
+            let review = task_of(&n, &card);
+            let late = review.review.unwrap().metadata;
+            if revision == 1 {
+                assert_eq!(review.status, TaskStatus::Done);
+                assert_eq!(late.state(), v1::TaskReviewState::Accepted);
+                assert_eq!(late.reviewer_id, work.reviewer_id);
+                assert_eq!(late.decided_at_ms, work.decided_at_ms);
+            } else {
+                assert_eq!(review.status, TaskStatus::Review);
+                assert_eq!(late.state(), v1::TaskReviewState::Pending);
+                assert!(late.reviewer_id.is_empty());
+                assert_eq!(late.decided_at_ms, 0);
+            }
+        }
+    }
+
     /// t-6675: the person decides the work while its review is still written: the late report takes that decision, the review card is
     /// done, and the run that waits for the report goes on.
     #[test]

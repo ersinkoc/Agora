@@ -6296,3 +6296,63 @@ fn t18489_no_second_return_can_come_while_the_first_is_followed() {
     );
     s.end();
 }
+
+/// t-19313: a late review cannot borrow the decision on a later report.
+#[test]
+fn t19313_late_review_only_inherits_the_first_reports_decision() {
+    for revision in [1, 2] {
+        let (mut s, task, node, agent, card) =
+            waiting_review(&format!("late-shared-{revision}"), true);
+        s.now += 20_000;
+        if revision == 2 {
+            review(&s, &task, v::TaskReviewDecision::Return);
+            s.now += 1_000;
+            s.drive(0);
+            let (machine, author) = if node == "n1" {
+                ("n2", "d2")
+            } else {
+                ("n1", "d1")
+            };
+            let args = format!(r#"{{"task_id":"{task}"}}"#);
+            assert!(done(&s.call(machine, author, "task_claim", &args)));
+            let args = format!(r#"{{"task_id":"{task}","summary":"again"}}"#);
+            assert!(done(&s.call(machine, author, "task_complete", &args)));
+        }
+        s.now += 1_000;
+        let decision = v::TaskReviewDecide {
+            project_id: "p".into(),
+            task_id: task.clone(),
+            report_revision: revision,
+            decision: v::TaskReviewDecision::Accept as i32,
+            ..Default::default()
+        };
+        s.hub.task_review_decide("owner", &decision, s.now).unwrap();
+        let work = s
+            .hub
+            .boards
+            .board_task("p", &task)
+            .unwrap()
+            .review
+            .unwrap()
+            .metadata;
+        assert_eq!(work.report_revision, revision);
+        assert_eq!(work.state(), v::TaskReviewState::Accepted);
+        s.now += 1_000;
+        let args = format!(r#"{{"task_id":"{card}","summary":"late"}}"#);
+        assert!(done(&s.call(&node, &agent, "task_complete", &args)));
+        let review = s.hub.boards.board_task("p", &card).unwrap();
+        let late = review.review.unwrap().metadata;
+        if revision == 1 {
+            assert_eq!(review.status, TaskStatus::Done);
+            assert_eq!(late.state(), v::TaskReviewState::Accepted);
+            assert_eq!(late.reviewer_id, work.reviewer_id);
+            assert_eq!(late.decided_at_ms, work.decided_at_ms);
+        } else {
+            assert_eq!(review.status, TaskStatus::Review);
+            assert_eq!(late.state(), v::TaskReviewState::Pending);
+            assert!(late.reviewer_id.is_empty());
+            assert_eq!(late.decided_at_ms, 0);
+        }
+        s.end();
+    }
+}
