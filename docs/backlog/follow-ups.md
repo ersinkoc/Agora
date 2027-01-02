@@ -1029,9 +1029,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The takeover looks at the kept record a last time under the record's lock, right before it makes its own. A lock cannot close what is
   left: the takeover writes nothing the node looks at before the new hub runs, so a newer record a moment after its commit is as bad as
   one a moment before, and two hubs would claim to follow the same one.
-- **A takeover stops on a file system that knows no file locks** (t-15663). It holds the kept hub record's lock over its last look, and
-  goes on without it only where the lock file cannot be made. Where the file can be made but not locked it stops, which it did not
-  before that lock came.
+- **A takeover stops on `ENOLCK` where a file system lacks a lock service** (t-15663). Linux `flock` errors that map to
+  `ErrorKind::Unsupported` (`EOPNOTSUPP`, `ENOSYS`) now let takeover proceed, matching the node (`hub_record.rs`: `offer`,
+  `leave_strange`, `reconcile` all take no record without the lock). `ENOLCK` (NFS without a lock service) has no stable `ErrorKind`
+  and still stops; macOS answers `ENOTSUP` (not `EOPNOTSUPP`), so a Mac very likely still stops (not tried).
 - **An L3 adapter's request can draw a choice of its own** (F518956, t-13509, agent-305's review): the window reads `choices` and
   `allow_takes` at the top of a request's detail as the ACP bridge's word. The bridge moves an agent's own such keys under `request`, and so does
   the node for a hook's request; an L3 adapter's detail passes as it is, as the node cannot tell it from the bridge's. Such an adapter can only

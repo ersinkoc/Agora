@@ -393,25 +393,32 @@ pub fn hold(dir: &Path, wait: std::time::Duration) -> std::io::Result<Held> {
     }
 }
 
-/// [`hold`] for a takeover, which only reads the kept record: `None` where no process can hold it, as the lock file is not there and
-/// cannot be made (no data folder, or one that cannot be written), or the disk is read-only. The node holds the same lock to take a
-/// record, so it takes none there either, and such a machine can still bring the hub back. A lock file that is there and cannot be
-/// opened is an error: it may be another user's, whose node can still hold it.
-pub fn hold_if_any(dir: &Path, wait: std::time::Duration) -> std::io::Result<Option<Held>> {
+/// Whether an error from [`hold`] means the file system cannot hold a lock at all (so no node can hold it either).
+/// Linux `flock` maps `EOPNOTSUPP` and `ENOSYS` to `ErrorKind::Unsupported`; `ENOLCK` (NFS without a lock service) has no stable
+/// `ErrorKind` and therefore still stops.
+fn no_lock_possible(dir: &Path, kind: std::io::ErrorKind) -> bool {
     use std::io::ErrorKind as K;
-    let e = match hold(dir, wait) {
-        Ok(held) => return Ok(Some(held)),
-        Err(e) => e,
-    };
-    let none = match e.kind() {
-        K::ReadOnlyFilesystem => true,
+    match kind {
+        K::ReadOnlyFilesystem | K::Unsupported => true,
         // Whether it is there must be known: a folder that cannot be looked into says neither.
         K::NotFound | K::PermissionDenied => {
             std::fs::symlink_metadata(dir.join(LOCK_FILE)).is_err_and(|e| e.kind() == K::NotFound)
         }
         _ => false,
+    }
+}
+
+/// [`hold`] for a takeover, which only reads the kept record: `None` where no process can hold it, as the lock file is not there and
+/// cannot be made (no data folder, or one that cannot be written), the disk is read-only, or the file system does not support file
+/// locks (`ErrorKind::Unsupported`). The node holds the same lock to take a record (`offer`, `leave_strange`, `reconcile`),
+/// so it takes none there either, and such a machine can still bring the hub back. A lock file that is there and cannot be opened is
+/// an error: it may be another user's, whose node can still hold it.
+pub fn hold_if_any(dir: &Path, wait: std::time::Duration) -> std::io::Result<Option<Held>> {
+    let e = match hold(dir, wait) {
+        Ok(held) => return Ok(Some(held)),
+        Err(e) => e,
     };
-    if none {
+    if no_lock_possible(dir, e.kind()) {
         Ok(None)
     } else {
         Err(e)
@@ -2128,5 +2135,20 @@ pub(crate) mod tests {
             }))
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-15663: a file system that reports Unsupported for file locks lets a takeover go on; TimedOut and Other still stop it.
+    #[test]
+    fn unsupported_file_locks_allow_takeover_while_busy_or_unknown_errors_stop_it() {
+        use std::io::ErrorKind as K;
+        let dir = std::env::temp_dir().join(format!("agora-lock-fs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(no_lock_possible(&dir, K::Unsupported));
+        assert!(no_lock_possible(&dir, K::ReadOnlyFilesystem));
+        assert!(!no_lock_possible(&dir, K::TimedOut));
+        assert!(!no_lock_possible(&dir, K::WouldBlock));
+        assert!(!no_lock_possible(&dir, K::Other));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
