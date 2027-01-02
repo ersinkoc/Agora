@@ -41,7 +41,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora agent list [--socket PATH] [--data DIR]` — Lists agents from the running Agora or its selected saved data without changing them (see `agora manual scripting`).
 - `agora agent standby AGENT_ID on|off | show [--data DIR]` — Enables, disables or shows inbox standby for an agent's current run by asking the running Agora through its data folder.
 - `agora agent kinds [--socket PATH]` — Lists the agent kinds available on this machine through the running Agora without changing them.
-- `agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR]` — Explains how a saved terminal screen matches an agent kind's rules without contacting the running Agora.
+- `agora agent explain KIND --file SCREEN [--size COLSxROWS] [--manifests DIR] [--data DIR]` — Explains how a saved terminal screen matches an agent kind's rules without contacting the running Agora.
 - `agora terminal attach AGENT_ID [--socket PATH]` — Attaches this terminal to a running agent without changing its work (see `agora manual scripting`).
 
 ## Manage your Agora
@@ -86,7 +86,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 - `agora hub record [--takeover-off | --takeover MACHINE[,…] [--voter MACHINE[,…]] --days N [--yes]] [--hub-dir DIR]` — Shows or changes the signed address and takeover choices that this Agora and its machines rely on.
 - `agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]` — Takes over from an exported record on a replacement machine, changing which Agora the machines follow. Back up the old state and stop the former service before taking over.
 - `agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]` — Takes over from a standby copy, changing which Agora the machines follow. Keep a recent backup and make sure the former service cannot still answer before taking over.
-- `agora wing follow FILE [--yes --fingerprint FP]` — Moves this machine's saved connection to the replacement Agora named by a signed record. Save the current connection and compare the replacement certificate fingerprint through a separate channel first.
+- `agora wing follow FILE [--yes --fingerprint FP] [--data DIR]` — Moves this machine's saved connection to the replacement Agora named by a signed record. Save the current connection and compare the replacement certificate fingerprint through a separate channel first.
 - `agora hub import FILE [--replace] [--hub-dir DIR]` — Imports an exported database into a stopped Agora, changing the state it will use at its next start. Stop the destination Agora and back up its existing database before importing.
 - `agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]` — Lists or forgets machines in the running Agora; `--refuse-return` also blocks a forgotten machine from reconnecting. Before `--refuse-return`, save the machine's connection details and plan to enroll it again if needed.
 - `agora hub machines rename ID "Name" [--hub-dir DIR]   (an empty name shows the host name again)` — Changes the display name of one machine in this Agora without changing the machine's own name.
@@ -109,7 +109,7 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 
 ## Joining and this machine
 
-- `agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]` — Joins this machine to an existing Agora and saves its connection and trust details.
+- `agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace] [--data DIR]` — Joins this machine to an existing Agora and saves its connection and trust details.
 - `agora wing enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]` — Registers this machine's local service with an existing Agora using a code and certificate.
 - `agora panel` — Opens a local browser connection to the Agora this machine joined and remembers its local port.
 - `agora wing trust DEVICE_ID PUBLIC_KEY_HEX [--data DIR]` — Adds one owner's device key to this machine's local trust list, affecting which approvals it accepts.
@@ -129,10 +129,10 @@ from the release page and extract it. Open `index.html` for English or `tr/index
 
 - `agora tui [--hub HOST:PORT --ca FILE --code CODE] [--hub-dir DIR]` — Opens a terminal window onto the running Agora without changing its agents.
 - `agora update [--check] [--version X] [--release-url URL] [--release-key FILE] [--unsigned]` — Checks for or installs a signed update. The local service and standby copy use the new program after they restart.
-- `agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] | update [NAME] | list | remove NAME` — Installs, updates, lists or removes agent adapters on this machine without running them now.
+- `agora adapter install NAME [--registry URL] [--root-key FILE] [--yes] [--manifests DIR] | update [NAME] [--manifests DIR] | list | remove NAME [--manifests DIR]` — Installs, updates, lists or removes agent adapters on this machine without running them now.
 - `agora agent install NAME --list FILE [--root-key HEX|FILE] [--go-back]` — Installs one agent program from a signed list on this machine without starting it.
 - `agora agent source add FILE` — Adds a source for this machine's agent program list without contacting the running Agora.
-- `agora wing github forget ACTION | connect [--project NAME|PATH] | disconnect [--project NAME|PATH] | post-commit` — Connects a project to its GitHub repository or disconnects it. `post-commit` asks this machine's local service to look for new commits and sends nothing to GitHub. `forget ACTION` clears the record of an action whose outcome is unknown; stop the local service first (see `agora manual github`).
+- `agora wing github forget ACTION [--data DIR] | connect [--project NAME|PATH] | disconnect [--project NAME|PATH] | post-commit [--data DIR]` — Connects a project to its GitHub repository or disconnects it. `post-commit` asks this machine's local service to look for new commits and sends nothing to GitHub. `forget ACTION` clears the record of an action whose outcome is unknown; stop the local service first (see `agora manual github`).
 - `agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]` — Creates, checks or packs a plugin on this machine without contacting the running Agora (see `agora manual plugins`).
 - `agora doctor [--data DIR] [--manifests DIR] [--socket PATH] [--hub-dir DIR] [--release-url URL]` — Checks this machine's setup and connections without changing the running Agora.
 - `agora manifests older [--json] [--manifests DIR] | set-aside KIND [--manifests DIR]` — Lists this machine's own agent descriptions that are older than the ones built into Agora, or puts one aside under a new name so the built-in one is used.
