@@ -1,0 +1,1 @@
+- With large text the names in the phone's bottom bar are no longer cut: Home, Agents, Projects, Team chat and Machines stay whole in one row.

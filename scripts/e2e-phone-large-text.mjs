@@ -276,12 +276,13 @@ function faults({ route, touch }) {
     for (const { el, r } of kids) if (mark(el) && !kids.some((k) => k.el !== el && k.r.top < r.bottom - 1 && k.r.bottom > r.top + 1)) alone.push(`alone on a line of ${say(row)}: ${say(el)}`);
   }
   // Half the page's scale halves every text: one that stays has a size of its own in px, and does not grow with the browser's either.
-  // The terminal has the person's own size, and a key of its bar holds no more than its 44 px.
+  // The terminal has the person's own size, and a key of its bar holds no more than its 44 px. The five names of the bottom bar stop growing
+  // where a larger one would be cut (t-19369): that they are whole is checked below.
   const texts = [];
   const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (all.nextNode()) {
     const el = all.currentNode.parentElement;
-    if (all.currentNode.data.trim() && !el.closest('script, style, .xterm, .key-bar') && shown(el, el.getBoundingClientRect())) texts.push([el, parseFloat(getComputedStyle(el).fontSize)]);
+    if (all.currentNode.data.trim() && !el.closest('script, style, .xterm, .key-bar, [data-phone-tab]') && shown(el, el.getBoundingClientRect())) texts.push([el, parseFloat(getComputedStyle(el).fontSize)]);
   }
   const page = document.documentElement.style;
   const own = [page.getPropertyValue('--text-scale'), page.getPropertyPriority('--text-scale')];
@@ -341,6 +342,8 @@ function faults({ route, touch }) {
     }
     if (el.clientWidth < 2 * parseFloat(style.fontSize)) more.push(`${el.clientWidth} px left for the name: ${say(el)}`);
   }
+  // t-19369: the bottom bar's five names are the way around the phone: whole at every text size.
+  for (const el of document.querySelectorAll('[data-phone-tab] .truncate')) if (shown(el, el.getBoundingClientRect()) && el.scrollWidth > el.clientWidth) more.push(`a place's name is cut: ${say(el)}`);
   for (const el of document.querySelectorAll('[data-sign-in] li .truncate')) if (el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).textOverflow === 'ellipsis') more.push(`the way to sign in is cut: ${say(el)}`);
   for (const el of document.querySelectorAll('header *')) {
     const words = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim());

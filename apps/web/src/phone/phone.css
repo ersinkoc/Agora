@@ -533,6 +533,21 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
   .phone-asks:not(.phone-asks--open) { max-height: 40%; }
 }
 
+/* t-19369: with large text the five places' names were cut ("Ana…", "Eki…"). They grow with the person's size only as far as all five fit in one
+   row: 3.75vw is the usual 12 px on a 320 px phone, and never less than that. The room around them and the icon do the same: a column no wider
+   than its name. */
+.phone__bottom:has(> [data-phone-tab]) {
+  container: phone-places / inline-size;
+  gap: min(var(--space-1), 1.25vw);
+  padding-inline: min(var(--space-2), 2.5vw);
+}
+.phone__bottom > [data-phone-tab] { font-size: max(12px, min(var(--text-12), 3.75vw)); }
+.phone__bottom > [data-phone-tab] svg { width: min(1.25rem, 8.75vw); height: min(1.25rem, 8.75vw); }
+/* Sideways a name stands beside its icon; where five of those do not fit, under it. Unlike a media query's, this rem follows Agora's text size. */
+@container phone-places (width < 32rem) {
+  [data-phone-tab] { flex-direction: column; gap: 2px; }
+}
+
 /* Five minimum tap targets, four gaps and the bar's padding. Keep every place reachable at high zoom. */
 @media (width < calc(220px + 2rem)) {
   .phone__bottom:has(> [data-phone-tab]) { display: flex; flex-wrap: wrap; }
@@ -686,7 +701,7 @@ button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 @media not ((prefers-contrast: more) or (forced-colors: active)) {
   :root:not([data-layout='flat']) :is(.phone-list--needs, .phone-card--slab, .phone-req .kit-callout) { border-color: var(--edge); }
 }
-:root:not([data-layout='flat']) .phone__nav > span.relative { padding: 0.375rem; border-radius: var(--radius-s); }
+:root:not([data-layout='flat']) .phone__nav > span.relative { padding: min(0.375rem, 1.875vw); border-radius: var(--radius-s); }
 :root:not([data-layout='flat']) .phone__nav[aria-current='page'] { background: transparent; color: var(--text); }
 :root:not([data-layout='flat']) .phone__nav[aria-current='page'] > span.relative {
   background: linear-gradient(135deg, var(--brand-from), var(--brand-to)); color: var(--on-brand);
