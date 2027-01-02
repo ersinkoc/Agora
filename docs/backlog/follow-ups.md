@@ -24,7 +24,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Two losses of the ledger that the start's sweeps do not see** (t-19518, by reading, 2027-01-02). When the ledger, its second copy and
   everything that tells of a loss are gone at once, the keeper's own note of how many agents it keeps (`run/hold.pid`, or a count it could
   not write) too, nothing tells that home from a new one: what an agent keeps that still runs in that keeper is swept, and its number is
-  given again. And in a ledger already `partial` from an earlier boot, one more row that cannot be read is not noted as a new loss.
+  given again. So it is when the node is killed between writing the new, empty ledger and marking it as lost. And in a ledger already
+  `partial` from an earlier boot, one more row that cannot be read is not noted as a new loss.
 
 - **Two `agora adapter install` of one adapter at the same moment disturb each other** (t-19517, by reading, 2027-01-02). Each removes every
   other folder below `adapters/<name>/` once its own is in place, the other's half-made one too, and there is no lock. The one that loses

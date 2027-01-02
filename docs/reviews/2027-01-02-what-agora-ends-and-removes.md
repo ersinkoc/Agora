@@ -17,6 +17,8 @@ removed. Not read line by line: the root step's own file moves, the install scri
 | standby move, node put back (standbymove.rs, supervise.rs) | the supervisor's child as the lock names it | start time, pidfd | good |
 | left tunnels (hubcli.rs end_left_tunnels) | file ssh-children | pid + start each; nothing while the hub that wrote it runs | good |
 | keeper ended by force (keeper_end.rs) | ledger | pid, start, boot, name; each again before its signal; never by group | good |
+| agent in a keeper that answers a start, which the ledger does not list, lists as ended or under another keeper (workers.rs take_up_of) | the keeper's own list | the keeper of this home ends its own child; after a lost ledger too, where the second copy does not name it | by decision, ADR-0079 Amendment A |
+| process an earlier node started and did not take up (spawn_record.rs reconcile) | the node's own spawn record | pid + start time, read again before the end; one that cannot be read is kept for the next start; after a lost ledger it is ended too | by decision, t-6465 |
 | stop left by an earlier node, adapter's children, job's left sessions | own record | start + boot + name; unknown = left alone and logged | good |
 | browser of an agent | pid from the window | must stand below the agent now, start time, never the agent itself | good |
 | agent scope | scope name of the agent's pid | t-19510: node and starter stand elsewhere, agent is the oldest | good |
