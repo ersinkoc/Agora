@@ -1,0 +1,1 @@
+- On a Mac, a tool server no longer keeps running when the program that started it (such as `npx`) ends just before Agora's launcher.

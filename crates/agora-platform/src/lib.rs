@@ -6390,7 +6390,8 @@ pub struct Bound {
 /// signal to the thread that started it), and, as on macOS, a small watcher forked off the child before it runs sends `SIGTERM` to the
 /// child's process group (the child alone when it leads none) once this process has ended, and ends with the child otherwise (Linux:
 /// pidfds, 5.3 and later; without them the child alone is told). macOS, which has no parent-death signal, has only the watcher.
-/// Elsewhere it does nothing.
+/// After the child's own end it looks on for 2 s at most while the group has a member, and ends that too when this process goes in that
+/// time (t-17072, macOS t-19521). Elsewhere it does nothing.
 ///
 /// The child's whole group ends on *any* end of this process, a clean one included. Its callers are the shared MCP server launcher
 /// (`crates/agora/src/mcplaunch.rs`) and the node's flow checks (`agora-node/src/flow_checks.rs`, t-10418: a node that dies outright

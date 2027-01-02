@@ -1513,8 +1513,9 @@ pub(crate) unsafe fn cloexec_listed(first: libc::c_int, buf: &mut [libc::proc_fd
 /// no zombie waits on the child). The watcher keeps none of the child's descriptors (a pipe it held would keep a reader of the child's
 /// output waiting), and waits on a `kqueue` for the exit of both this process (the parent) and the child. When the parent ends first,
 /// the watcher sends `SIGTERM` to the child's process group when the child leads one ([`crate::own_process_group`]; `npx` runs the
-/// real server as its child) and to the child alone otherwise. When the child ends first, the watcher just ends. A parent that ended
-/// before the child was started has the child end at once. If the watcher cannot be made, the child runs unwatched, as before.
+/// real server as its child) and to the child alone otherwise. When the child ends first, the watcher ends too, after at most 2 s in
+/// which it looks on for the parent's end while the child's group still has a member (t-19521). A parent that ended before the child
+/// was started has the child end at once. If the watcher cannot be made, the child runs unwatched, as before.
 pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     let Ok(parent) = libc::pid_t::try_from(std::process::id()) else {
@@ -1547,6 +1548,33 @@ pub(crate) fn end_with_parent(cmd: &mut std::process::Command) {
     }
 }
 
+/// How long the watcher of [`end_with_parent`] looks on after the child ended, while the child's group has other members, to learn
+/// whether this process ends too, and how often it counts them: as on Linux (t-17072).
+const PARENT_GRACE_MS: libc::c_long = 2000;
+const PARENT_GRACE_STEP_MS: libc::c_long = 25;
+
+/// Whether `group` has a member beside this process and its ended leader, which may still wait to be collected.
+///
+/// # Safety
+/// None beyond a plain system call on a stack buffer, so it may run in a freshly forked process.
+unsafe fn others_in_group(group: libc::pid_t) -> bool {
+    // SAFETY: a plain system call.
+    let me = unsafe { libc::getpid() };
+    // A longer list is cut: of three members one is another.
+    let mut pids = [0 as libc::pid_t; 3];
+    // SAFETY: the buffer is a live array of the size said.
+    let n = unsafe {
+        libc::proc_listpgrppids(
+            group,
+            pids.as_mut_ptr().cast(),
+            std::mem::size_of_val(&pids) as libc::c_int,
+        )
+    };
+    pids.iter()
+        .take(usize::try_from(n).unwrap_or(0))
+        .any(|p| *p > 0 && *p != me && *p != group)
+}
+
 /// The watcher of [`end_with_parent`], in a process of its own forked before `exec`: it never returns.
 ///
 /// # Safety
@@ -1559,13 +1587,10 @@ unsafe fn watch_parent_for(parent: libc::pid_t, child: libc::pid_t) -> ! {
         for fd in 0..open {
             libc::close(fd);
         }
-        let end_child = || {
-            if libc::getpgid(child) == child {
-                libc::kill(-child, libc::SIGTERM);
-            } else {
-                libc::kill(child, libc::SIGTERM);
-            }
-        };
+        // A child that leads a group made it before it forked this process, which stands in it too: while it does, the number is
+        // no other group's, whether the child still lives or not.
+        let in_group = libc::getpgrp() == child;
+        let end_group = || libc::kill(-child, libc::SIGTERM);
         let kq = libc::kqueue();
         if kq < 0 {
             libc::_exit(1);
@@ -1579,26 +1604,42 @@ unsafe fn watch_parent_for(parent: libc::pid_t, child: libc::pid_t) -> ! {
             change.fflags = libc::NOTE_EXIT;
             libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null())
         };
-        if watch(child) < 0 {
-            libc::_exit(0);
-        }
-        if watch(parent) < 0 {
-            end_child();
-            libc::_exit(0);
-        }
-        loop {
+        // Closing the descriptors takes a while, in which the child can have ended already.
+        let mut child_ended = watch(child) < 0;
+        let mut parent_ended = watch(parent) < 0;
+        while !child_ended && !parent_ended {
             let mut fired: libc::kevent = std::mem::zeroed();
             let n = libc::kevent(kq, std::ptr::null(), 0, &mut fired, 1, std::ptr::null());
             if n > 0 {
-                if fired.ident == parent as libc::uintptr_t {
-                    end_child();
-                }
-                libc::_exit(0);
-            }
-            if n < 0 && *libc::__error() != libc::EINTR {
+                parent_ended = fired.ident == parent as libc::uintptr_t;
+                child_ended = !parent_ended;
+            } else if n < 0 && *libc::__error() != libc::EINTR {
                 libc::_exit(1);
             }
         }
+        if child_ended {
+            // t-19521: what the child started in its group (`npx`'s server) is still to be ended when the parent goes too. A child
+            // that led no group leaves nothing that could be named.
+            let mut waited = 0;
+            while in_group && !parent_ended && waited < PARENT_GRACE_MS && others_in_group(child) {
+                let step = libc::timespec {
+                    tv_sec: 0,
+                    tv_nsec: PARENT_GRACE_STEP_MS * 1_000_000,
+                };
+                let mut fired: libc::kevent = std::mem::zeroed();
+                // Only the parent's end is left to be told.
+                parent_ended = libc::kevent(kq, std::ptr::null(), 0, &mut fired, 1, &step) > 0;
+                waited += PARENT_GRACE_STEP_MS;
+            }
+            if in_group && parent_ended {
+                end_group();
+            }
+        } else if in_group || libc::getpgid(child) == child {
+            end_group();
+        } else {
+            libc::kill(child, libc::SIGTERM);
+        }
+        libc::_exit(0);
     }
 }
 
@@ -3624,6 +3665,71 @@ mod end_with_parent_tests {
     #[test]
     #[ignore = "a helper process, started by a_child_and_its_group_end_when_the_parent_is_killed"]
     fn starts_a_bound_group_and_waits() {
+        let (mut child, left) = bound_group();
+        println!("child {}", child.id());
+        println!("grandchild {left}");
+        std::thread::sleep(Duration::from_secs(600));
+        let _ = child.wait();
+    }
+
+    /// t-19521: a starter (`npx`) that died just before the process it was bound to: what it started in its group ends with that process
+    /// all the same. A group beside it is left alone.
+    #[test]
+    fn what_an_ended_child_left_in_its_group_ends_with_the_parent() {
+        let mut beside = std::process::Command::new("/bin/sleep");
+        beside.arg("600");
+        let mut beside = crate::own_process_group(&mut beside).spawn().unwrap();
+        for late in [false, true] {
+            let mut middle = std::process::Command::new(std::env::current_exe().unwrap());
+            if late {
+                middle.env("AGORA_TEST_CHILD_ENDS_LATE", "1");
+            }
+            let out = middle
+            .args(["--exact", "--ignored", "--nocapture"])
+            .arg("macos::end_with_parent_tests::starts_a_bound_group_whose_child_ends_and_ends_too")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            let left: u32 = said
+                .lines()
+                .find_map(|l| l.split("grandchild ").nth(1)?.trim().parse().ok())
+                .expect("the middle process names the grandchild");
+            let ended = gone_within(left, Duration::from_secs(5));
+            let untouched = beside.try_wait().unwrap().is_none();
+            if !ended {
+                let _ = crate::terminate_process(left);
+            }
+            if !(ended && untouched) {
+                let _ = beside.kill();
+            }
+            assert!(
+                ended,
+                "what the child left outlived the parent (late: {late})"
+            );
+            assert!(untouched, "another group was signalled (late: {late})");
+        }
+        beside.kill().unwrap();
+        beside.wait().unwrap();
+    }
+
+    /// Not a test: the middle process of the test above.
+    #[test]
+    #[ignore = "a helper process, started by what_an_ended_child_left_in_its_group_ends_with_the_parent"]
+    fn starts_a_bound_group_whose_child_ends_and_ends_too() {
+        let (mut child, left) = bound_group();
+        println!("grandchild {left}");
+        // At once, which can be before the watcher stands, or with it in place.
+        let late = std::env::var_os("AGORA_TEST_CHILD_ENDS_LATE").is_some();
+        std::thread::sleep(Duration::from_millis(if late { 500 } else { 0 }));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // The watcher hears of this end alone first.
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    /// A bound shell in a group of its own, and the `sleep` it started there.
+    fn bound_group() -> (std::process::Child, u32) {
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.args(["-c", "sleep 600 </dev/null >/dev/null 2>&1 & echo $!; wait"])
             .stdin(std::process::Stdio::null())
@@ -3636,10 +3742,37 @@ mod end_with_parent_tests {
         std::io::BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut first)
             .unwrap();
-        println!("child {}", child.id());
-        println!("grandchild {}", first.trim());
-        std::thread::sleep(Duration::from_secs(600));
-        let _ = child.wait();
+        (child, first.trim().parse().unwrap())
+    }
+
+    /// t-19521: while the parent lives on, what an ended child left is not the watcher's to end, and the watcher goes after its grace.
+    #[test]
+    fn what_an_ended_child_left_stays_while_the_parent_lives() {
+        let (mut child, left) = bound_group();
+        let group = child.id();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let members = || {
+            let mut pids = [0 as libc::pid_t; 8];
+            // SAFETY: the buffer is a live array of the size said.
+            let n = unsafe {
+                libc::proc_listpgrppids(
+                    group as libc::pid_t,
+                    pids.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&pids) as libc::c_int,
+                )
+            };
+            pids[..usize::try_from(n).unwrap_or(0).min(8)].to_vec()
+        };
+        let looked_on = members().len();
+        let end = Instant::now() + Duration::from_secs(8);
+        while members().len() > 1 && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let after = members();
+        let _ = crate::terminate_process(left);
+        assert_eq!(looked_on, 2, "what was left, and the watcher");
+        assert_eq!(after, [left as libc::pid_t], "the watcher went alone");
     }
 
     /// The watcher does not outlive a child that ends by itself: nothing is left in the child's group (the watcher is in it).
@@ -3880,11 +4013,12 @@ const SESSION_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
 /// F517801: signals the live members `look` finds, and looks again until it finds none: a member that starts a child after the look and
 /// before its own signal leaves that child behind (3 or 4 of 30 ends, measured, with one that starts a child a millisecond). A few looks
 /// at most, and none after one in which every signal was refused (a program that runs as another user, as `sudo` starts them): it
-/// would be refused again. The answers of the last look's refused signals.
+/// would be refused again. The answers of the last look's refused signals, and whether even that look found members it could end: one that
+/// lives shorter than a look and leaves its successor behind (t-19521: 3 of 20 ends at 0.2 ms, none at 1 ms).
 fn end_members(
     mut look: impl FnMut() -> Vec<libc::pid_t>,
     mut kill: impl FnMut(libc::pid_t) -> Option<libc::c_int>,
-) -> Vec<libc::c_int> {
+) -> (Vec<libc::c_int>, bool) {
     let mut refused = Vec::new();
     for n in 0..SESSION_LOOKS {
         if n > 0 {
@@ -3892,15 +4026,15 @@ fn end_members(
         }
         let members = look();
         if members.is_empty() {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let found = members.len();
         refused = members.into_iter().filter_map(&mut kill).collect();
         if refused.len() == found {
-            break;
+            return (refused, false);
         }
     }
-    refused
+    (refused, true)
 }
 
 /// F1805: send `SIGKILL` to the members of session `sid`. The caller collects the leader, afterwards, so the number stays the session's.
@@ -3948,7 +4082,10 @@ pub(crate) fn kill_session_members(sid: libc::pid_t) {
             })
             .collect()
     };
-    let refused = end_members(look, |pid| kill_member(pid, sid, &ops));
+    let (refused, more) = end_members(look, |pid| kill_member(pid, sid, &ops));
+    if more {
+        eprintln!("agora-platform: a session still had members after {SESSION_LOOKS} looks, one may be left");
+    }
     if let Some(line) = refused_line(&refused) {
         eprintln!("{line}");
     }
@@ -4951,7 +5088,7 @@ mod member_tests {
     fn a_sessions_members_are_looked_for_until_none_is_left() {
         let run = |looks: &[&[libc::pid_t]], refuse: libc::pid_t| {
             let (mut n, mut signalled) = (0, Vec::new());
-            let refused = end_members(
+            let (refused, more) = end_members(
                 || {
                     n += 1;
                     looks.get(n - 1).or(looks.last()).unwrap().to_vec()
@@ -4961,20 +5098,23 @@ mod member_tests {
                     (pid == refuse).then_some(libc::EPERM)
                 },
             );
-            (n, signalled, refused)
+            (n, signalled, refused, more)
         };
-        assert_eq!(run(&[&[]], 0), (1, vec![], vec![]));
-        assert_eq!(run(&[&[7, 8], &[]], 0), (2, vec![7, 8], vec![]));
-        assert_eq!(run(&[&[7, 8], &[9], &[]], 0), (3, vec![7, 8, 9], vec![]));
-        assert_eq!(run(&[&[7]], 7), (1, vec![7], vec![libc::EPERM]));
+        assert_eq!(run(&[&[]], 0), (1, vec![], vec![], false));
+        assert_eq!(run(&[&[7, 8], &[]], 0), (2, vec![7, 8], vec![], false));
+        assert_eq!(
+            run(&[&[7, 8], &[9], &[]], 0),
+            (3, vec![7, 8, 9], vec![], false)
+        );
+        assert_eq!(run(&[&[7]], 7), (1, vec![7], vec![libc::EPERM], false));
         // One that may be ended beside it: looked at once more, for what that one started.
         assert_eq!(
             run(&[&[7, 8], &[7]], 7),
-            (2, vec![7, 8, 7], vec![libc::EPERM])
+            (2, vec![7, 8, 7], vec![libc::EPERM], false)
         );
         assert_eq!(
             run(&[&[8]], 0),
-            (SESSION_LOOKS, vec![8; SESSION_LOOKS], vec![])
+            (SESSION_LOOKS, vec![8; SESSION_LOOKS], vec![], true)
         );
     }
 }
