@@ -122,6 +122,13 @@ impl Env {
         // t-6322: reads its first prompt and then ends by itself (exit 0), as a session that finished does; resumed, it does so again.
         let once = script("once.toml", BOX.to_string());
         kind("once", &rules("^>[^\\S\\n]+\\S"), &once, MESH);
+        let close_key = serde_json::to_string(&vec![
+            fake_agent_bin::path(),
+            "--close-on-key".into(),
+            root.join("close-key-bytes").to_string_lossy().into_owned(),
+        ])
+        .unwrap();
+        kind("close-key", &rules("^>[^\\S\\n]+\\S"), &close_key, MESH);
         // ADR-0158: the test speaks on this agent's own mesh socket through the fake agent's relay (its socket from the configuration
         // file `--mcp-config` names).
         let relayed = serde_json::to_string(&vec![
@@ -1725,6 +1732,81 @@ fn the_owners_message_to_every_agent_wakes_only_when_it_asked_and_the_machine_le
     std::thread::sleep(Duration::from_secs(5));
     assert!(!env.screen(&id).contains("[Agora]"), "{}", env.screen(&id));
     assert!(!env.audit().contains(&id), "{}", env.audit());
+}
+
+/// t-19363: real control bytes close the fake program without a prompt or an earlier Enter timestamp.
+fn control_key_close_stays_closed(key: u8) {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new(&format!("control-close-{key}"), "mesh.wake_resume = any\n");
+    let id = env.launch_by_person("close-key");
+    env.wait("the ready box in raw mode", || {
+        env.screen(&id).ends_with("BOOT-FOOTER>")
+    });
+    let send = || {
+        env.client()
+            .call(Cmd::TerminalInput(v1::TerminalInput {
+                terminal_id: agora_node::control::terminal_id_of(&AgentId::new(&id)),
+                data: vec![key],
+            }))
+            .unwrap()
+            .unwrap();
+    };
+    let record = env.root.join("close-key-bytes");
+    send();
+    if key == 0x03 {
+        env.wait("the first Ctrl-C read without closing", || {
+            std::fs::read(&record).is_ok_and(|v| v == [key])
+        });
+        assert!(env
+            .node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .list()
+            .iter()
+            .any(|a| a.id.as_str() == id && a.running));
+        send();
+    }
+    env.wait("the close is decided", || {
+        env.node().mesh.is_dormant(&AgentId::new(&id))
+            || env
+                .node()
+                .ledger
+                .get(&id)
+                .is_some_and(|e| e.ended && e.end == agora_node::ledger::END_REQUEST)
+    });
+    let expected = if key == 0x03 {
+        vec![key, key]
+    } else {
+        vec![key]
+    };
+    assert_eq!(
+        std::fs::read(&record).unwrap(),
+        expected,
+        "the fake program read the real closing keys"
+    );
+    assert_eq!(
+        env.node().mesh.is_dormant(&AgentId::new(&id)),
+        key == b'x',
+        "only the closing control keys count as the person's close; key {key:#x}"
+    );
+}
+
+#[test]
+fn ctrl_d_closes_the_agent_without_leaving_it_for_mail() {
+    control_key_close_stays_closed(0x04);
+}
+
+#[test]
+fn two_ctrl_c_close_the_agent_without_leaving_it_for_mail() {
+    control_key_close_stays_closed(0x03);
+}
+
+#[test]
+fn an_ordinary_key_does_not_count_as_the_persons_close() {
+    control_key_close_stays_closed(b'x');
 }
 
 /// t-19343: each person's input road must date the write before the program can end from it.

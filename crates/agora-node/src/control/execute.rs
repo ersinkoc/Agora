@@ -1363,11 +1363,23 @@ fn run(ctx: &ControlContext, cmd: &Cmd, received: Instant) -> Result<v1::Command
             // The terminal is found without the supervisor's lock (t-5867), and the write happens with no lock held: a program that
             // does not read its input blocks this call, and nothing else (ticks, stop and shutdown keep going).
             let control = with_terminal(ctx, &t.terminal_id, |h| Ok(h.input_handle()))?;
-            // Only a whole line counts: keys without Enter neither allocate an agent id nor end a wait.
-            let person = t
-                .data
-                .iter()
-                .any(|b| matches!(b, b'\r' | b'\n'))
+            // Enter wakes a wait; Ctrl-D/C only date a possible close. One scan, and no agent id is
+            // allocated for ordinary keys. An interrupted turn that crashes within the existing 10 s
+            // window also counts as the person's close; typed_lately sees the interrupt as input too.
+            let mut entered = false;
+            let mut closing_key = false;
+            for byte in &t.data {
+                match byte {
+                    b'\r' | b'\n' => {
+                        entered = true;
+                        closing_key = true;
+                        break;
+                    }
+                    0x03 | 0x04 => closing_key = true,
+                    _ => {}
+                }
+            }
+            let person = closing_key
                 .then(|| agent_of_terminal(&t.terminal_id))
                 .flatten();
             if let Some(id) = &person {
@@ -1376,8 +1388,8 @@ fn run(ctx: &ControlContext, cmd: &Cmd, received: Instant) -> Result<v1::Command
             control.write_input(&t.data).map_err(|_| {
                 Error::new(ErrorCode::AgentNotFound).with("agent_id", t.terminal_id.as_str())
             })?;
-            // Wake only after the write, so the agent reads what the person wrote.
-            if let Some(id) = person {
+            // Wake only after Enter was written; Ctrl-D/C do not advance or wake inbox_wait.
+            if let Some(id) = person.filter(|_| entered) {
                 person_input(ctx, &id);
             }
             Ok(ok_empty())
@@ -2761,7 +2773,7 @@ pub(super) fn line_full() -> Error {
     )
 }
 
-/// Date the write before Enter can end the process, without advancing or waking its inbox wait.
+/// Date the write before a closing key can end the process, without advancing or waking its inbox wait.
 fn person_writes(ctx: &ControlContext, agent: &AgentId) {
     if let Some(mesh) = &ctx.mesh {
         mesh.person_writes(agent);

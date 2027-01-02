@@ -5179,7 +5179,7 @@ impl MeshServer {
         Ok(path)
     }
 
-    /// Date a person's write before Enter can end the program (t-19343). Only the time moves here:
+    /// Date a person's write before a closing key can end the program (t-19343, t-19363). Only the time moves here:
     /// the count and inbox wake remain in `person_input`, after the existing write/enqueue boundary.
     pub(crate) fn person_writes(&self, agent: &AgentId) {
         if let Some(a) = self

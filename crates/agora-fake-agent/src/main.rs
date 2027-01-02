@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use agora_fake_agent::{play, Script};
 
+mod close_input;
 mod late_dialog;
 mod preview_input;
 
@@ -87,6 +88,16 @@ fn main() -> ExitCode {
     if agora_fake_agent::codex_app_server::asked(&rest) {
         let program = std::env::args().next().unwrap_or_default();
         return match agora_fake_agent::codex_app_server::run(&program, &rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::from(1),
+        };
+    }
+    if rest.first().is_some_and(|a| a == "--close-on-key") {
+        return match rest
+            .get(1)
+            .ok_or(io::ErrorKind::InvalidInput)
+            .and_then(|path| close_input::run(std::path::Path::new(path)).map_err(|e| e.kind()))
+        {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::from(1),
         };

@@ -208,6 +208,10 @@ it straight back. Which terminal it was is not known any more, so this amendment
    does not make such a run dormant. The run leaves the mesh, mail to it is refused, and only a person starts it again. A run that
    ends by itself with no input from the person in the 10 s before its end (an agent that finished its session, a crash the node gave
    up restarting) is kept for mail as before.
+   **Implementation note (t-19363).** Ctrl-D and Ctrl-C (including a second Ctrl-C used to close a program) update only the last
+   input time: unlike Enter or a prompt, they neither advance the person's input count nor end an `inbox_wait`. A Ctrl-C used only
+   to interrupt a turn, followed by a crash within the same 10 s, also counts as the person's close; the person can start it again.
+
 3. **Channel posts.** Unchanged and confirmed: only a direct item resumes an agent (point 4). A `#project` post, a message to every
    agent (ADR-0192), a presence notice or a timeout resumes nothing. The broker notes a dormant arrival only for a direct item that is
    not a broadcast.
