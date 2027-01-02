@@ -30,7 +30,7 @@ pub fn init() -> &'static PathBuf {
                 .map(PathBuf::from)
                 .filter(|h| h.is_absolute()),
         );
-        keep_rustup_home();
+        keep_toolchain_homes();
         remove_left_over_homes(Path::new(env!("CARGO_TARGET_TMPDIR")));
         let h = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("test-home-{}", std::process::id()));
@@ -54,17 +54,22 @@ pub fn real_home() -> Option<&'static Path> {
     REAL_HOME.get().and_then(|h| h.as_deref())
 }
 
-/// Keeps rustup on the developer's toolchains. `cargo test` sets `RUSTUP_HOME`, but a test program started directly has none, and
-/// rustup would then install a whole toolchain (over 1 GB) into every test's home folder.
-fn keep_rustup_home() {
-    if std::env::var_os("RUSTUP_HOME").is_some() {
+/// Keeps cargo and rustup on the developer's folders, as `fake_agent_bin::scratch_home` does. A test program has neither variable unless
+/// what started it set them, and the tests build the fake agent after the home has moved: in an empty home rustup would install a whole
+/// toolchain (over 1 GB), and cargo would fetch the registry's index, which is red without a network (t-17803).
+fn keep_toolchain_homes() {
+    let Some(home) = real_home()
+        .map(Path::to_path_buf)
+        // A Windows shell sets no `HOME`.
+        .or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from))
+    else {
         return;
-    }
-    if let Some(dir) = real_home()
-        .map(|h| h.join(".rustup"))
-        .filter(|d| d.is_dir())
-    {
-        std::env::set_var("RUSTUP_HOME", dir);
+    };
+    for (name, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+        let folder = home.join(folder);
+        if std::env::var_os(name).is_none() && folder.is_dir() {
+            std::env::set_var(name, folder);
+        }
     }
 }
 
