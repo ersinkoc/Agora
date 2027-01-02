@@ -5149,6 +5149,7 @@ release-failed-off = Agora'nız yeni sürümlere bakmıyor: hub-policy.toml bunu
 release-failed-busy = Bir indirme zaten sürüyor. Bitince yeniden deneyin.
 release-failed-unreachable = Sürüm sitesine ulaşılamadı. Daha sonra yeniden deneyin.
 release-failed-gone = Bu sürüm artık sunulmuyor. Yeniden bakın.
+release-failed-size = Program boyut sınırını aştığı için yeni sürüm saklanmadı.
 release-failed-check = Yeni sürüm denetimlerden geçmedi, bu yüzden saklanmadı.
 release-toast-open = Aç
 release-toast-later = Sonra

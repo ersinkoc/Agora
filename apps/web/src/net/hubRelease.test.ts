@@ -35,6 +35,8 @@ describe('the hub list in the window', () => {
     expect(keepFailureKey({ code: 'update.busy' })).toBe('release-failed-busy');
     expect(keepFailureKey({ code: 'update.feed_unreachable', params: { status: 'unreachable' } })).toBe('release-failed-unreachable');
     expect(keepFailureKey({ code: 'update.not_available' })).toBe('release-failed-gone');
+    expect(keepFailureKey({ code: 'update.too_large' })).toBe('release-failed-size');
+    expect(keepFailureKey({ code: 'update.checksum' })).toBe('release-failed-check');
     expect(keepFailureKey({ code: 'update.signature' })).toBe('release-failed-check');
     expect(keepFailureKey({ code: 'internal' })).toBe('release-failed');
     expect(keepFailureKey(undefined)).toBe('release-failed');

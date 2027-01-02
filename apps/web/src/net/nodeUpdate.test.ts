@@ -74,6 +74,7 @@ describe('node updates (ADR-0019 Amendment A)', () => {
   });
 
   it('names each refusal', () => {
+    expect(updateErrorKey('update.too_large')).toBe('machine-update-err-too-large');
     expect(updateErrorKey('update.not_newer')).toBe('machine-update-err-not-newer');
     expect(updateErrorKey('update.supervisor_too_old')).toBe('machine-update-err-supervisor-too-old');
     expect(updateErrorKey('protocol.capability_missing')).toBe('machine-update-err-capability');

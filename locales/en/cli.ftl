@@ -1290,6 +1290,7 @@ cli-update-failed = The update did not happen: { $reason }
 cli-update-check-failed = Could not check for updates. The newest release could not be found.
 cli-update-check-folder = A local folder cannot report the newest release. Check `--release-url file://{ $folder }` and specify the release with `--version X.Y.Z`.
 cli-update-release-not-found = The update did not happen: could not find the newest release.
+cli-update-too-large = The program exceeds the size limit for this update. Nothing was changed.
 cli-update-checksum = The download does not match its published checksum. Nothing was changed.
 cli-update-signature = The download's signature is not valid for the pinned release key. Nothing was changed.
 cli-update-not-published = No address has published this release yet. Nothing was changed.
@@ -1319,6 +1320,7 @@ cli-update-keeper-unknown = { $count ->
 cli-update-needs-key = The release has to be signed: save its key as release-key in the Agora folder (or pass --release-key FILE), or accept a checksum only with --unsigned. Nothing was changed.
 cli-update-host-refused = Not taken from { $host }, release { $version }: { $why ->
     [signature] its signature did not check out.
+    [size] the program exceeds the size limit for this update.
     [checksum] a file did not match its checksum.
     [manifest] its signed list was refused.
     [absent] it has not published it (yet).

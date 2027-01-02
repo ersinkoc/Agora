@@ -1207,6 +1207,7 @@ cli-update-failed = Güncelleme yapılamadı: { $reason }
 cli-update-check-failed = Güncellemeler denetlenemedi. En yeni sürüm bulunamadı.
 cli-update-check-folder = Yerel klasör en yeni sürümü bildiremez. `--release-url file://{ $folder }` ile belirttiğiniz klasörü kontrol edin ve sürümü `--version X.Y.Z` ile belirtin.
 cli-update-release-not-found = Güncelleme yapılamadı: En yeni sürüm bulunamadı.
+cli-update-too-large = Program bu güncelleme için izin verilen boyutu aşıyor. Hiçbir şey değişmedi.
 cli-update-checksum = İndirilen dosya yayımlanan sağlama toplamıyla uyuşmuyor. Hiçbir şey değişmedi.
 cli-update-signature = İndirilen dosyanın imzası, sabitlenmiş yayın anahtarıyla doğrulanamadı. Hiçbir şey değişmedi.
 cli-update-not-published = Bu sürümü henüz hiçbir adres yayımlamamış. Hiçbir şey değişmedi.
@@ -1233,6 +1234,7 @@ cli-update-keeper-unknown = { $count ->
 cli-update-needs-key = Yayının imzalı olması gerekir: açık anahtarını Agora klasörüne release-key adıyla kaydedin (ya da --release-key DOSYA verin). Yalnızca sağlama toplamıyla yetinmek için --unsigned kullanın. Hiçbir şey değişmedi.
 cli-update-host-refused = { $version } sürümü { $host } adresinden alınmadı: { $why ->
     [signature] imzası doğrulanamadı.
+    [size] program bu güncelleme için izin verilen boyutu aşıyor.
     [checksum] bir dosya sağlama toplamıyla uyuşmadı.
     [manifest] imzalı listesi reddedildi.
     [absent] bu sürümü (henüz) yayımlamamış.

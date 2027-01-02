@@ -1,0 +1,1 @@
+- The update command and the window now explain when a program exceeds the download size limit. A checksum mismatch has its own message.

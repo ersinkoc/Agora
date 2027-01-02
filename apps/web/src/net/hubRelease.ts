@@ -62,8 +62,8 @@ export function keepFailureKey(error: unknown): string {
     case 'update.signature':
     case 'update.manifest':
     case 'update.checksum':
-    case 'update.channel':
-    case 'update.too_large': return 'release-failed-check';
+    case 'update.channel': return 'release-failed-check';
+    case 'update.too_large': return 'release-failed-size';
     default: return 'release-failed';
   }
 }

@@ -770,6 +770,15 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         "/releases/download/v9.9.8/agora-manifest.json".into(),
         manifest("9.9.8", triple, &name, b"other bytes"),
     );
+    // A file of the promised length with different bytes must still report a bad checksum.
+    files.insert(
+        format!("/releases/download/v9.9.80/{name}"),
+        new_program.clone(),
+    );
+    files.insert(
+        "/releases/download/v9.9.80/agora-manifest.json".into(),
+        manifest("9.9.80", triple, &name, &vec![0; new_program.len()]),
+    );
     // A release whose manifest is larger than a manifest may be (a hostile host): refused without reading it all.
     files.insert(
         format!("/releases/download/v9.9.5/{name}"),
@@ -836,8 +845,18 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     );
     assert_eq!(std::fs::read(&program).unwrap(), original);
 
-    // A program the manifest does not name: refused, also with --unsigned.
+    // The program exceeds the manifest entry. The host summary and the final refusal both name size.
     let out = run(&["--version", "9.9.8", "--unsigned"], &home);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && error.contains("size limit") && !error.contains("checksum"),
+        "{error}"
+    );
+    let summary = String::from_utf8_lossy(&out.stdout);
+    assert!(summary.contains("size limit"), "{summary}");
+    assert_eq!(std::fs::read(&program).unwrap(), original);
+
+    let out = run(&["--version", "9.9.80", "--unsigned"], &home);
     assert!(
         !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("checksum"),
         "{}",
@@ -1721,7 +1740,10 @@ fn a_program_larger_than_its_signed_entry_is_not_read_past_its_size() {
             .env("LC_ALL", "en_US.UTF-8"),
     );
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && err.contains("checksum"), "{err}");
+    assert!(
+        !out.status.success() && err.contains("size limit") && !err.contains("checksum"),
+        "{err}"
+    );
     assert_eq!(std::fs::read(&program).unwrap(), original);
     // What the host could hand over is the entry's bytes and what the sockets buffer, never the whole stream.
     let took = sent.load(std::sync::atomic::Ordering::SeqCst);

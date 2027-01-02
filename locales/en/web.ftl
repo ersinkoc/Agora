@@ -5527,6 +5527,7 @@ release-failed-off = Your Agora does not look for new versions: hub-policy.toml 
 release-failed-busy = A download is already running. Try again when it ends.
 release-failed-unreachable = The release site could not be reached. Try again later.
 release-failed-gone = That version is no longer offered. Check again.
+release-failed-size = The new version was not kept because the program exceeds the size limit.
 release-failed-check = The new version did not pass its checks, so it was not kept.
 release-toast-open = Open
 release-toast-later = Later

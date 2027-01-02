@@ -611,7 +611,7 @@ fn fetch(
     }
     match fetch_program(&url, &file, agora_protocol::release::MAX_PROGRAM_BYTES) {
         Ok(()) => {}
-        Err(Download::TooLarge) => return Err((key!("cli-update-checksum"), String::new())),
+        Err(Download::TooLarge) => return Err((key!("cli-update-too-large"), String::new())),
         Err(Download::Failed(e)) => return Err(fail(e)),
     }
     let sum_text = curl(&format!("{url}.sha256"), &[]).map_err(fail)?;
@@ -683,7 +683,7 @@ fn refused_release(e: agora_protocol::Error) -> (&'static str, String) {
     let id = match e.code {
         // The program is not the one the signed manifest names: its checksum does not match.
         agora_protocol::ErrorCode::UpdateSignature if binary => key!("cli-update-checksum"),
-        agora_protocol::ErrorCode::UpdateTooLarge => key!("cli-update-checksum"),
+        agora_protocol::ErrorCode::UpdateTooLarge => key!("cli-update-too-large"),
         agora_protocol::ErrorCode::UpdateSignature => key!("cli-update-signature"),
         _ => manifest_refusal(match e.params.get("field") {
             Some(agora_protocol::ParamValue::Str(f)) => Some(f.as_str()),
@@ -771,7 +771,7 @@ fn fetch_with_manifest(
     // F2510: no more of the program than its signed entry's size (never more than MAX_PROGRAM_BYTES) reaches the disk.
     match fetch_program(url, file, entry.size.min(release::MAX_PROGRAM_BYTES)) {
         Ok(()) => {}
-        Err(Download::TooLarge) => return Err((key!("cli-update-checksum"), String::new())),
+        Err(Download::TooLarge) => return Err((key!("cli-update-too-large"), String::new())),
         Err(Download::Failed(e)) => return Err(fail(e)),
     }
     let ready = Ready::make(say, file, beside, version, |copy| {
@@ -1127,6 +1127,8 @@ pub(crate) fn latest_of(base: &str) -> Option<String> {
 fn why_not(id: &str) -> &'static str {
     if id == key!("cli-update-signature") {
         "signature"
+    } else if id == key!("cli-update-too-large") {
+        "size"
     } else if id == key!("cli-update-checksum") {
         "checksum"
     } else if id.starts_with("cli-update-manifest") {
@@ -1755,6 +1757,18 @@ fn desktop_installer(os: &str, arch: &str, app: &Path) -> Option<&'static str> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_programs_are_not_reported_as_checksum_failures() {
+        use agora_protocol::{Error, ErrorCode};
+        let (size, _) = refused_release(Error::new(ErrorCode::UpdateTooLarge));
+        assert_eq!(size, "cli-update-too-large");
+        assert_eq!(why_not(size), "size");
+        let (checksum, _) =
+            refused_release(Error::new(ErrorCode::UpdateSignature).with("what", "binary"));
+        assert_eq!(checksum, "cli-update-checksum");
+        assert_eq!(why_not(checksum), "checksum");
+    }
 
     #[test]
     fn cli_guidance_for_a_folder_excludes_the_authority_and_query() {
