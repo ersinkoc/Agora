@@ -526,20 +526,21 @@ fn register_exit(pid: u32) -> io::Result<Option<OwnedFd>> {
     }
     // SAFETY: a fresh descriptor that nothing else owns.
     let kq = unsafe { OwnedFd::from_raw_fd(kq) };
-    // SAFETY: an all-zero kevent is a valid value.
-    let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
-    ev.ident = pid as libc::uintptr_t;
+    // SAFETY: an all-zero kevent64_s is a valid value.
+    let mut ev: libc::kevent64_s = unsafe { std::mem::zeroed() };
+    ev.ident = u64::from(pid);
     ev.filter = libc::EVFILT_PROC;
     ev.flags = libc::EV_ADD | libc::EV_ONESHOT;
     ev.fflags = libc::NOTE_EXIT;
     // SAFETY: valid kqueue and one valid change; no event list requested.
     let r = unsafe {
-        libc::kevent(
+        libc::kevent64(
             kq.as_raw_fd(),
             &ev,
             1,
             std::ptr::null_mut(),
             0,
+            libc::KEVENT_FLAG_NONE,
             std::ptr::null(),
         )
     };
@@ -554,17 +555,30 @@ fn register_exit(pid: u32) -> io::Result<Option<OwnedFd>> {
     Ok(Some(kq))
 }
 
+/// Whether the watched process was seen to end. t-19500: by `kevent64`, whose `KEVENT_FLAG_IMMEDIATE` only looks; a `kevent` with a time
+/// of 0 counts as one wake-up of the computer each time, and the node looks here dozens of times a second. A kqueue set up by the one
+/// call refuses the other, so [`register_exit`] uses `kevent64` too. Only the end itself is an end; anything else, an error too, says
+/// "not seen", and the caller then compares the start time.
 #[cfg(target_os = "macos")]
 fn exit_seen(kq: RawFd) -> bool {
-    // SAFETY: an all-zero kevent is a valid out-buffer.
-    let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
-    let zero = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
+    // SAFETY: an all-zero kevent64_s is a valid out-buffer.
+    let mut ev: libc::kevent64_s = unsafe { std::mem::zeroed() };
+    // SAFETY: no changes, one valid out event, and no time to wait, which the flag says; a bad descriptor is an error.
+    let r = unsafe {
+        libc::kevent64(
+            kq,
+            std::ptr::null(),
+            0,
+            &mut ev,
+            1,
+            libc::KEVENT_FLAG_IMMEDIATE,
+            std::ptr::null(),
+        )
     };
-    // SAFETY: a valid kqueue, no changes, one valid out event and a zero timeout.
-    let r = unsafe { libc::kevent(kq, std::ptr::null(), 0, &mut ev, 1, &zero) };
-    r > 0
+    r == 1
+        && ev.filter == libc::EVFILT_PROC
+        && ev.fflags & libc::NOTE_EXIT != 0
+        && ev.flags & libc::EV_ERROR == 0
 }
 
 // ----- sessions and peers -----
@@ -2719,5 +2733,121 @@ impl Drop for HeldProcess {
         if self.exit.is_none() {
             self.kill_and_reap();
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[allow(clippy::expect_used)] // expect is allowed in tests
+mod exit_watch_tests {
+    use super::*;
+    use std::process::{Child, Command};
+
+    fn sleeper() -> (Child, ProcessWatch) {
+        let child = Command::new("sleep").arg("60").spawn().expect("sleep");
+        let started = crate::process_start_time(child.id()).expect("its start");
+        let watch = ProcessWatch::open(child.id(), started).expect("a watch");
+        (child, watch)
+    }
+
+    fn kqueue_of(w: &ProcessWatch) -> RawFd {
+        w.kq.as_ref().expect("a kqueue").as_raw_fd()
+    }
+
+    /// t-19500: looking whether a process ended wakes nothing. The count is this whole test program's, so the quietest of a few tries tells.
+    #[test]
+    fn looking_for_an_end_wakes_nothing() {
+        let (mut child, watch) = sleeper();
+        let wakes = || {
+            crate::macos::rusage(std::process::id())
+                .expect("rusage")
+                .ri_interrupt_wkups
+        };
+        let looks = 2_000;
+        let added = (0..5)
+            .map(|_| {
+                let before = wakes();
+                assert!((0..looks).all(|_| !watch.ended()), "it lives");
+                wakes() - before
+            })
+            .min();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(added < Some(looks / 4), "{added:?} for {looks} looks");
+    }
+
+    /// t-19500: a killed process counts as ended before it is collected, by the kqueue itself, and after.
+    #[test]
+    fn a_killed_process_is_seen_before_and_after_it_is_collected() {
+        let (mut child, watch) = sleeper();
+        let (mut other, later) = sleeper();
+        assert!(!exit_seen(kqueue_of(&watch)) && !watch.ended());
+        assert!(!watch.wait(Duration::from_millis(30)));
+        child.kill().expect("kill");
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let mut seen = false;
+        while !seen && std::time::Instant::now() < end {
+            seen = exit_seen(kqueue_of(&watch));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(seen, "the kqueue says so, nobody has collected it");
+        assert!(watch.ended(), "said once, it stays so");
+        child.wait().expect("collect");
+        assert!(watch.ended(), "and after it is collected");
+        assert!(!later.ended(), "the other one lives");
+        other.kill().expect("kill");
+        other.wait().expect("collect");
+        assert!(later.ended(), "first looked at after it was collected");
+    }
+
+    /// t-19500: what ended before it is watched is not found, and another event of the process than its end is not an end.
+    #[test]
+    fn only_an_end_of_a_running_process_is_one() {
+        let (mut child, mut watch) = sleeper();
+        let kq = register_exit(child.id()).expect("register").expect("one");
+        // SAFETY: an all-zero kevent64_s is a valid value.
+        let mut ev: libc::kevent64_s = unsafe { std::mem::zeroed() };
+        ev.filter = libc::EVFILT_USER;
+        ev.flags = libc::EV_ADD;
+        ev.fflags = libc::NOTE_TRIGGER;
+        let (none, flag) = (std::ptr::null_mut(), libc::KEVENT_FLAG_NONE);
+        // SAFETY: a valid kqueue and one valid change.
+        cvt(unsafe { libc::kevent64(kq.as_raw_fd(), &ev, 1, none, 0, flag, std::ptr::null()) })
+            .expect("another event");
+        watch.kq = Some(kq);
+        let lived = (exit_seen(kqueue_of(&watch)), watch.ended());
+        child.kill().expect("kill");
+        child.wait().expect("collect");
+        assert_eq!(lived, (false, false));
+        let gone = ProcessWatch::open(watch.pid, watch.started);
+        assert_eq!(gone.err().map(|e| e.kind()), Some(io::ErrorKind::NotFound));
+    }
+
+    /// t-19500: a look that fails is not an end: the start time decides, as where there is no kqueue.
+    #[test]
+    fn a_look_that_fails_is_not_an_end() {
+        let (mut child, mut watch) = sleeper();
+        // A kqueue set up by `kevent` refuses `kevent64`; a file is none at all.
+        // SAFETY: plain system call; the descriptor is fresh.
+        let old = unsafe { OwnedFd::from_raw_fd(cvt(libc::kqueue()).expect("kqueue")) };
+        // SAFETY: an all-zero kevent is a valid value.
+        let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
+        ev.ident = child.id() as libc::uintptr_t;
+        ev.filter = libc::EVFILT_PROC;
+        ev.flags = libc::EV_ADD;
+        ev.fflags = libc::NOTE_EXIT;
+        let none = std::ptr::null_mut();
+        // SAFETY: a valid kqueue and one valid change.
+        cvt(unsafe { libc::kevent(old.as_raw_fd(), &ev, 1, none, 0, std::ptr::null()) })
+            .expect("register");
+        let file = OwnedFd::from(File::open("/dev/null").expect("open"));
+        let mut lived = Vec::new();
+        for bad in [old, file] {
+            watch.kq = Some(bad);
+            lived.push((exit_seen(kqueue_of(&watch)), watch.ended()));
+        }
+        child.kill().expect("kill");
+        child.wait().expect("collect");
+        assert_eq!(lived, [(false, false); 2]);
+        assert!(watch.ended(), "the start time says it");
     }
 }

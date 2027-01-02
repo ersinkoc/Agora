@@ -4442,7 +4442,7 @@ pub(crate) fn cpu_with_ended_usec(pid: u32) -> io::Result<u64> {
     Ok(u64::try_from(ns / 1000).unwrap_or(u64::MAX))
 }
 
-fn rusage(pid: u32) -> io::Result<libc::rusage_info_v2> {
+pub(crate) fn rusage(pid: u32) -> io::Result<libc::rusage_info_v2> {
     // SAFETY: an all-zero rusage_info_v2 is a valid buffer for the kernel to fill.
     let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
     // SAFETY: the buffer is a live rusage_info_v2, which is what flavor 2 fills.

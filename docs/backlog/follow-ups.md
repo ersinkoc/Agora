@@ -207,12 +207,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [which threads wake it](../design/performance.md#which-threads-wake-an-idle-agora-t-13895-2026-12-23) names each one, what it looks at and the
   risk. On Linux hub and node together wake 43 times a second with no agent (80 before t-19500); on one Mac they went from 121 to 50 before that, and the keeper from 43 to 11 with eight quiet ones. Left is the inbox writer (about 18), which needs
   the crash part of the benchmark described under that table first.
-- **With 8 quiet agents the node wakes some 60 times a second more than with one, and where that comes from is not known** (t-19404,
-  2027-01-02, macOS, release builds, fake agents whose terminals run in the keeper: about 114 and 47 by the system's count). Looking at each
-  thread every 6 ms shows only about 11 of them, and a sample of the stacks names no one place.
-  8 of the 11 were each terminal's own question, once a second, whether its agent has ended. One question a second for all of them together was
-  built and measured: node 112 to 115 and then 100 to 111 wake-ups a second, CPU about 0.66 and 0.59 % of one core; keeper 10.4 and 9.0. An
-  agent's end was seen no sooner (27 and 26 ms). It was left out: some 100 lines at the end of a terminal's output, on three systems, for that little.
+- **The node asks once per agent whether the keeper still runs, not once for all of them** (t-19500, 2027-01-02). In each pass of
+  `agora-supervise`, some seven a second, `Current::live` in `crates/agora-node/src/holder.rs` asks `HolderSession::gone` for every agent,
+  though the agents of one keeper ask about the same process. Since t-19500 such a question wakes nothing, so only its small processor time is
+  left. Once per pass and keeper would do, as long as an end between two agents of one pass is not missed.
+- **Each terminal asks once a second whether its agent has ended** (t-19404, t-19500, macOS): with 8 quiet agents most of the 12 wake-ups a
+  second the node has more than with none. One question a second for all of them together was built and measured, and left out: node 112 to 115
+  and then 100 to 111 wake-ups a second, CPU about 0.66 and 0.59 % of one core; keeper 10.4 and 9.0. An agent's end was seen no sooner (27 and
+  26 ms), for some 100 lines at the end of a terminal's output, on three systems.
 - **State, Git and file events still cost a commit each: measured, not worth code today** (t-13731, t-15557). `crates/agora-hub/src/event_run.rs`
   `quiet` lets seven kinds share one. With an agent's state, Git status and changed files let in too (2026-12-26, Linux, debug build, one real
   link, every agent changing its state and a file every few seconds, 45 s, one run each): 8 agents sent 4.6 events a second, commits 206 to 188,

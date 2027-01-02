@@ -555,6 +555,23 @@ With no agent the two together are at 43 a second, under the 50 proposed above. 
 question once a second (8), supervision (7), the activity lines and the ping (7), the inbox writer (2); in the hub its runtime (9) and the
 look at the write-ahead log (4).
 
+#### Looking whether the keeper still runs, on macOS (t-19500, 2027-01-02)
+
+With 8 quiet agents a Mac's node woke some 75 times a second more than with none, and Linux did not. 63 of them were one look: whether the
+keeper's process has ended, asked about 56 times a second by `agora-supervise` (in each pass, for each agent). On macOS a `kevent` with a time of
+0 does not wait, yet each one counts as a wake-up (2,000 looks, 2,000 wake-ups; `poll` of a kqueue too). `kevent64` with
+`KEVENT_FLAG_IMMEDIATE` asks the same and counts none. One Mac, debug builds, hub, node and keeper in a scratch home, the system's own count
+(`ri_interrupt_wkups`) over 60 s, two runs each in turn:
+
+| Wake-ups a second | Before | This look mended | With the two waits above too |
+| --- | ---: | ---: | ---: |
+| node, 8 quiet agents | 109, 116 | 51, 51 | 34, 34 |
+| keeper, 8 quiet agents | 10, 10 | 3, 3 | 3, 3 |
+| node, no agent | 39 | 39, 38 | 22, 22 |
+| hub, no agent | 31 | 31, 31 | 12, 11 |
+
+The processor time of the node did not change with the look (1.2 to 1.4 % of one core with 8 agents, 0.4 % with none, debug build).
+
 #### How much of the idle node goes to the inbox writer? (t-13360)
 
 On WHITE at `8f4eb36c2` two instrumented release runs with 40 quiet terminals attributed 78.8% and 81.1%
