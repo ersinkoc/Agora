@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A late part of the window can come without its styles** (t-19463, by reading, 2027-01-02). While the page seems to be leaving,
+  `net/preloadError.ts` takes a refused stylesheet quietly and Vite goes on to the script. A `mailto:` link, a download address or a stopped
+  load also begin to leave, and the page stays: a part opened then is drawn unstyled until the window is loaded anew.
+
 - **A slow disk may delay every structured agent's reply in the conversation** (from reading, an inference, not measured, 2027-01-02). The
   supervision thread takes a reply in `tick` and puts it in the conversation at the end of the same pass (`chat_event` in
   `crates/agora-node/src/daemon/node.rs`). Between the two it can write the ledger and its second copy, each synced to disk, as it does when
