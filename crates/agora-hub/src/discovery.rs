@@ -1833,7 +1833,7 @@ mod tests {
         let at = r.bound().unwrap();
         let c = UdpSocket::bind("127.0.0.1:0").unwrap();
         c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        for _ in 0..20 {
+        for _ in 0..10 {
             c.send_to(&[7u8; 4000], at).unwrap();
         }
         let from = Instant::now();

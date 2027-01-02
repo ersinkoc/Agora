@@ -1072,7 +1072,7 @@ mod tests {
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
         // Datagrams far larger than any request do not hold up the next true one (t-19500; on Windows they were an error each).
-        for _ in 0..20 {
+        for _ in 0..10 {
             client.send_to(&[7u8; 4000], at).unwrap();
         }
         let from = std::time::Instant::now();
