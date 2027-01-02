@@ -1441,7 +1441,9 @@ fn a_prompt_whose_retry_enter_lands_at_four_seconds_succeeds() {
     env.wait_screen(&id, "the box", ready_box);
     assert_eq!(env.prompt(&id, "first"), Ok(()), "{:?}", env.screen(&id));
     env.wait_screen(&id, "the turn", |s| s.contains("WORKING:"));
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", |s| {
+        ready_box(s) && !s.contains("WORKING:")
+    });
     let began = Instant::now();
     let r = env.prompt(&id, "second");
     let elapsed = began.elapsed();

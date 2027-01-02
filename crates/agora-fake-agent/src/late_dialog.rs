@@ -139,7 +139,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
                         if mode == "turn-end-late" && !delayed_once {
                             delayed_once = true;
                             draw(&mut out, &mode, &text, false)?;
-                            std::thread::sleep(std::time::Duration::from_millis(2000));
+                            std::thread::sleep(std::time::Duration::from_millis(1800));
                         } else if mode == "stays-busy" && first_done {
                             let shown = text.replace('\n', "\r\n  ");
                             write!(out, "\x1b[2J\x1b[HWORKING:\r\nBOOT-FOOTER\r\n> {shown}")?;
@@ -157,7 +157,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
                     out.flush()?;
                     std::thread::sleep(std::time::Duration::from_secs(1));
                     draw(&mut out, &mode, &text, false)?;
-                    let idle_read_wait = if mode == "turn-end-late" { 1800 } else { 1000 };
+                    let idle_read_wait = if mode == "turn-end-late" { 2000 } else { 1000 };
                     std::thread::sleep(std::time::Duration::from_millis(idle_read_wait));
                 } else if c == '\r' && mode == "work-empty" {
                     writeln!(record, "submitted {}", text.replace('\n', "|"))?;
