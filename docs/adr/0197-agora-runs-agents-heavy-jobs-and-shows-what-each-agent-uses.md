@@ -316,6 +316,8 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   before) and 0.70 % without: within the 1 % this record gives, and no longer section 6's 0.09 %. What came on top
   is the machine's process table, read once a round and walked from each agent: the scopes alone did not need it, and a job beside a
   scope cannot be seen without it.
+  Windows needed nothing: an agent's job counts what ended in it (0.3.115, 32 CPUs, 29 programs of 1.5 s one after another: 30 permille of
+  the machine used, 26 to 32 read above the quiet value).
 - **Section 1 on Windows: each agent is read from its own job, held agents too** (t-11529; agent-224 and agent-249 agreed this on
   2026-12-19). Section 1 says Windows reads the job object "which Agora already makes for each agent it runs itself". For a held agent
   (ADR-0079, the default since 0.3.45) the holder makes that job, so the node has no handle to it. Keeping a copy in the node would
