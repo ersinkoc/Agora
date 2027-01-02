@@ -1136,6 +1136,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the original error nor the machine that refused. Its current version cannot prove why a check failed. The word `earlier` is
   reserved for work returned from Review. A distinct refusal for an unsupported flow and the machine it came from need a schema
   change (t-18295).
+- **A pause stops an agent in the middle of a test run it left in the background** (found with t-19501, by reading). The pause waits for the
+  end of a turn. An agent that started a build or a test in the background and ended its turn counts as resting (`seen` in
+  `daemon/pausing.rs`), so it is stopped at once and its run is lost. The preview names only Agora's own jobs (`pause-who-jobs`). Since
+  the pause comes before a restart of the machine, the run would be lost anyway; what is missing is that the person is told. Once the
+  figure is right (t-19502) and the window says "busy in the background", the preview can say it beside that agent with the same words. To
+  wait for it is not meant: a dev server under load would hold the pause up for ever.
 - **A card can stay claimed for an agent that never got it if its node ends before the pending claim is recorded** (t-18337 rest,
   narrowed by t-18985, 2027-01-01). The hub may have committed the claim while its node still waits for the answer; the node's
   give-back record is kept only after that wait and its callback have both ended, so the gap need not end with the 10-second wait.
