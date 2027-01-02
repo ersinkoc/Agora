@@ -63,6 +63,12 @@ pub(crate) fn choice(o: &Opts) -> Option<Choice> {
     })
 }
 
+/// Whether `n` matches `name` by its host name or its shown name (any case).
+fn name_matches(n: &v1::NodeSnapshot, name: &str) -> bool {
+    n.hostname.eq_ignore_ascii_case(name)
+        || (!n.display_name.trim().is_empty() && n.display_name.trim().eq_ignore_ascii_case(name))
+}
+
 /// Each name as the machine it means: a machine's id exactly, else its host name or the name given to it (any case) when exactly one
 /// machine has it.
 pub(crate) fn resolve(
@@ -75,11 +81,7 @@ pub(crate) fn resolve(
             if nodes.iter().any(|n| n.node_id == *name) {
                 return Ok(name.clone());
             }
-            let mut named = nodes.iter().filter(|n| {
-                n.hostname.eq_ignore_ascii_case(name)
-                    || (!n.display_name.trim().is_empty()
-                        && n.display_name.trim().eq_ignore_ascii_case(name))
-            });
+            let mut named = nodes.iter().filter(|n| name_matches(n, name));
             match (named.next(), named.next()) {
                 (Some(n), None) => Ok(n.node_id.clone()),
                 (Some(_), Some(_)) => Err(Refusal::Ambiguous(name.clone())),
@@ -200,7 +202,7 @@ pub fn set(say: &Say, o: &Opts) -> ExitCode {
     let list = match list {
         Ok(list) => list,
         Err(r) => {
-            refused(say, &r);
+            refused(say, &r, &snapshot.nodes);
             return ExitCode::from(1);
         }
     };
@@ -383,7 +385,16 @@ fn confirmed(say: &Say, o: &Opts) -> Option<bool> {
     ))
 }
 
-fn refused(say: &Say, r: &Refusal) {
+fn ambiguous_matches(name: &str, nodes: &[v1::NodeSnapshot]) -> String {
+    nodes
+        .iter()
+        .filter(|n| name_matches(n, name))
+        .map(|n| member_label(&n.node_id, nodes))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn refused(say: &Say, r: &Refusal, nodes: &[v1::NodeSnapshot]) {
     let shown = |s: &str| Arg::from(agora_node::device_trust::shown(s, 128));
     match r {
         Refusal::Unknown(m) => say.err(
@@ -392,7 +403,10 @@ fn refused(say: &Say, r: &Refusal) {
         ),
         Refusal::Ambiguous(m) => say.err(
             key!("cli-hub-record-takeover-ambiguous"),
-            &[("machine", shown(m))],
+            &[
+                ("machine", shown(m)),
+                ("matches", Arg::from(ambiguous_matches(m, nodes))),
+            ],
         ),
         Refusal::Twice(m) => say.err(
             key!("cli-hub-record-takeover-twice"),
@@ -502,10 +516,27 @@ mod tests {
         );
         // Two distinct machines matching via display_name and hostname must be refused as ambiguous.
         collision.display_name.clear();
+        let both = [renamed, collision];
         assert_eq!(
-            resolve(&names(&["studio"]), &[renamed, collision]),
+            resolve(&names(&["studio"]), &both),
             Err(Refusal::Ambiguous("studio".into()))
         );
+        let matches = ambiguous_matches("studio", &both);
+        assert_eq!(matches, "Studio (n-studio), Studio (n-other)");
+        for locale in ["en", "tr"] {
+            let msg = agora_i18n::Catalog::for_locale(locale)
+                .render(
+                    key!("cli-hub-record-takeover-ambiguous"),
+                    &[
+                        ("machine", Arg::from("studio")),
+                        ("matches", Arg::from(matches.as_str())),
+                    ],
+                )
+                .unwrap();
+            assert!(msg.contains("Studio (n-studio)"), "{locale}: {msg}");
+            assert!(msg.contains("Studio (n-other)"), "{locale}: {msg}");
+            assert!(!msg.contains("$matches"), "{locale}: {msg}");
+        }
     }
 
     /// The list: candidates first in the order given, then voters; at least two, none twice, never the hub's machine.
