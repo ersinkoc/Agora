@@ -146,6 +146,9 @@ html[data-has-phone] body { overscroll-behavior: none; }
 button.phone-more { width: 100%; cursor: pointer; text-align: start; }
 .phone-more--quiet { gap: var(--space-1); padding-inline: var(--space-4); color: var(--text-muted); }
 .phone-fleetline { margin: 0; padding: var(--space-3) var(--space-4) 0; color: var(--text-muted); font-size: var(--text-13); }
+/* A finger's height without a taller line: it reaches up into the free space over the line, never down into the row under it. */
+.phone-fleetline__failed { position: relative; white-space: nowrap; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.phone-fleetline__failed::after { content: ''; position: absolute; inset: calc(100% - var(--tap)) calc(-1 * var(--space-2)) 0; }
 .phone-diskline { padding: var(--space-2) var(--space-3) var(--space-4); }
 /* More: a menu button in the bar, as wide as its neighbours; its rows take a finger (the menu is drawn over the page, outside .phone). */
 .phone__bottom > span { display: flex; }

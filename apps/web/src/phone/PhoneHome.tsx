@@ -9,7 +9,7 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternal
 import { t } from '../i18n';
 import { endedWithError, interruptedNow, type AgentTileModel, type ResumeAction } from '../model';
 import { resumeReasonKey } from '../net/directory';
-import { diskAlerts, visible, type ApprovalModel } from '../net/view';
+import { diskAlerts, visible, type ApprovalModel, type BoardModel } from '../net/view';
 import { DiskAlertsLine } from '../components/MachineGauges';
 import { dismiss, dismissedIds, subscribeDismissed } from '../net/dismissed';
 import { Icon } from '../components/Icon';
@@ -21,7 +21,10 @@ import { ThemePicker } from '../components/ThemePicker';
 import { BrandMark, Callout, RoleBadge, StatusPill, Tag } from '../components/kit';
 import { useAgentRoles } from '../components/useAgentRole';
 import { PhoneBar, PhoneMoreLink } from './PhoneFrame';
-import { byMachine, moreBack, needsYou, PHONE_DETAILS } from './nav';
+import { byMachine, moreBack, needsYou, PHONE_DETAILS, phoneProjectHash } from './nav';
+import { keepPhoneBoard } from './boardChoice';
+import { askOpenTask, phoneBoardKey } from '../components/boardQuery';
+import { useReviews } from '../components/ReviewsWait';
 import { needsCount } from '../net/homeQueue';
 import { decidableInline, emptyKind } from '../net/fleet';
 import { FleetEmpty } from '../components/FleetConsole';
@@ -56,6 +59,8 @@ function InterruptedRow({ agent: a, onOpen, resume, resuming, error }: { agent: 
 }
 
 // One agent in a list: its avatar (who it is), its name and where it works, what it is doing now (ADR-0161), then its state as a pill.
+const NO_BOARDS: readonly BoardModel[] = [];
+
 function AgentRow(props: { agent: AgentTileModel; doing?: string; onOpen: (id: string) => void }) {
   return <li><AgentRowButton {...props} /></li>;
 }
@@ -64,7 +69,7 @@ function AgentRowButton({ agent: a, doing, onOpen, interrupted }: { agent: Agent
   interrupted?: boolean }) {
   const roles = useAgentRoles();
   return (
-      <button type="button" className={`phone-row phone-row--agent${a.closed ? ' phone-row--closed' : ''} min-w-0 flex-1`} onClick={() => onOpen(a.id)}>
+      <button type="button" className={`phone-row phone-row--agent${a.closed ? ' phone-row--closed' : ''} min-w-0 flex-1`} data-phone-failed={endedWithError(a) ? '' : undefined} onClick={() => onOpen(a.id)}>
         <StateAvatar agent={a} size="m" role={roles.get(a.id)} needsYou={a.state === 'needs-you' && !a.closed} />
         <span className="min-w-0 flex-1">
           {/* t-5806: its team role after the name, one letter (the word is its accessible name and tooltip); the name gives way first. */}
@@ -144,9 +149,18 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
   const doing = useMemo(() => doingOf(boards), [boards]);
   const by = useGroupBy();
   const spread = useMemo(() => projectSpread(fleet), [fleet]);
-  // t-19180: agents that ended with an error are far down, under their machines, so the line says them, first.
+  // t-19180: agents that ended with an error are far down, under their machines, so the line says them, first,
+  // and a tap on that word brings the first of them into view.
   const failed = fleet.filter((a) => endedWithError(a)).length;
-  const counts = [failed > 0 && t('phone-fleet-failed', { count: failed }), fleetWords(useFleetCounts(fleet))].filter(Boolean).join(', ');
+  const failedWord = failed > 0 && t('phone-fleet-failed', { count: failed });
+  const others = fleetWords(useFleetCounts(fleet));
+  const counts = [failedWord, others].filter(Boolean).join(', ');
+  const showFailed = (at: HTMLElement) => {
+    const row = at.closest('.phone')?.querySelector<HTMLElement>('[data-phone-failed]');
+    row?.scrollIntoView({ block: 'center' });
+    row?.focus({ preventScroll: true });
+  };
+  const reviews = useReviews(boards ?? NO_BOARDS);
   const unread = teamUnread(fleet);
   const needs = needsYou(approvals, fleet);
   const pairs = pairing?.cards.length ?? 0;
@@ -233,9 +247,15 @@ export function PhoneHome({ view: asked = 'home', agents, machines, approvals, o
         onResume={resume} resuming={resuming} resumeError={resumeError} /></div>}
       {view === 'more' && <PhoneMore agents={fleet} machines={machines} onStart={onStart} onLock={onLock} onPreview={onPreview} previewUnseen={previewUnseen} onOpen={onOpen} />}
       {/* t-17929: how many work and stand idle, in one line. Under the requests, so a changed count never moves an answer. */}
-      {view === 'home' && counts && <p className="phone-fleetline" data-phone-fleet="">{link === 'live' ? counts : t('machine-health-stale', { reason: counts })}</p>}
-      {/* t-19180: the bar counts what waits for the person alone, so unread mail is one quiet row here, as the window's Home has it. */}
-      {view === 'home' && unread > 0 && <a className="phone-more phone-more--quiet" href={PHONE_DETAILS.messages} data-phone-home-unread="">{t('phone-home-unread', { count: unread })}<Icon name="chevron" className="size-4 flex-none rtl:-scale-x-100" /></a>}
+      {view === 'home' && counts && <p className="phone-fleetline" data-phone-fleet="">{stale ? t('machine-health-stale', { reason: counts })
+        : failedWord ? <><button type="button" className="phone-fleetline__failed" data-phone-show-failed="" onClick={(e) => showFailed(e.currentTarget)}>{failedWord}</button>{others && `, ${others}`}</> : counts}</p>}
+      {/* t-19180: a report that waits for the person's decision, in the side panel's words: its project's tasks, with the first one open. Like
+          the unread row, it is left out while the link is down: neither could say that it is old. */}
+      {view === 'home' && !stale && reviews[0] && <a className="phone-more phone-more--quiet" href={phoneProjectHash(reviews[0].board.projectId, 'columns')} data-phone-home-reviews=""
+        onClick={() => { const { board, task } = reviews[0]!; keepPhoneBoard(board, boards ?? NO_BOARDS); askOpenTask(phoneBoardKey(board), task.id); }}>
+        {t('attention-reviews', { count: reviews.length })}<Icon name="chevron" className="size-4 flex-none rtl:-scale-x-100" /></a>}
+      {/* The bar counts what waits for the person alone, so unread mail is one quiet row here, as the window's Home has it. */}
+      {view === 'home' && !stale && unread > 0 && <a className="phone-more phone-more--quiet" href={PHONE_DETAILS.messages} data-phone-home-unread="">{t('phone-home-unread', { count: unread })}<Icon name="chevron" className="size-4 flex-none rtl:-scale-x-100" /></a>}
       {view === 'home' && groups.length === 0 && !empty && <p className="muted m-0 p-4">{t('ide-welcome-none')}</p>}
       {view === 'home' && groups.map((g) => (
         <section key={g.id} className="phone-section" aria-label={visible(g.name)}>

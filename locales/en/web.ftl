@@ -11,8 +11,8 @@ home-group-unread = Unread messages
 home-unread-count = { $count } unread
 # Beside "Needs you" and its count of agents, where they asked for more things than that.
 home-needs-requests = { $count ->
-    [one] · { $count } request
-   *[other] · { $count } requests
+    [one] { $count } request
+   *[other] { $count } requests
 }
 home-open-chat = Open Team chat
 home-overview = Overview

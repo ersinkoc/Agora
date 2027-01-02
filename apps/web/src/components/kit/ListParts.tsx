@@ -9,7 +9,7 @@ import { Icon } from '../Icon';
 /** A group's head in a list: its name and, at the end, how many it holds. `tone="needs"` only where the group is what needs the person.
  *  `action`: one quiet button after the count that opens the whole group (Home's Needs you: every request as a card, t-11691). */
 export function ListGroup({ label, count, note, tone, action }: { label: ReactNode; count?: number; /** A word beside the count, where the rows are another number (t-19180). */ note?: string; tone?: 'needs'; action?: ReactNode }) {
-  return <div className="kit-group">
+  return <div className={note ? 'kit-group kit-group--note' : 'kit-group'}>
     <span className="kit-group__label">{label}</span>
     {count !== undefined && <span className={`kit-count${tone === 'needs' ? ' kit-count--needs' : ''}`}>{count}</span>}
     {note && <span className="kit-group__note">{note}</span>}

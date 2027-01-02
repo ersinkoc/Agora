@@ -81,7 +81,7 @@ describe("Home's queue", () => {
     expect(note()).toBeUndefined();
     draw({ approvals: [ask('r1', 'amber', 1000), ask('r2', 'amber', 2000), ask('r3', 'amber', 3000)] });
     expect(groups()[0]).toEqual(['Needs you', '1']);
-    expect(note()).toBe('· 3 requests');
+    expect(note()).toBe('3 requests');
     draw({ approvals: [] }); // an agent that waits in its terminal asks for nothing here
     expect(note()).toBeUndefined();
   });

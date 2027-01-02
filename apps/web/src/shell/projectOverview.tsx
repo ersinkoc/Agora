@@ -53,7 +53,8 @@ export function ProjectOverview({ board, state, onNeeds, onOpen }: {
         <h3 className="m-0 mb-2 text-sm font-semibold">{t('shell-place-agents')}</h3>
         {own.length === 0 ? <p className="m-0 text-sm text-muted">{t('project-overview-agents-empty')}</p>
           // The 0.3.89 polish pass (the maintainer's yes, 2026-12-20): the state's word sits in the sub line, coloured, and its shape at the
-          // end, so a half-width card keeps the agent's whole name; one whose machine is offline says that (t-19180), never its last state as if it were now ("claude · amber", not "claude · …") in every language.
+          // end, so a half-width card keeps the agent's whole name ("claude · amber", not "claude · …") in every language.
+          // One whose machine is offline says that (t-19180), never its last state as if it were now.
           : <div className="shell-list">{own.slice(0, 6).map((a) => <ListRow key={a.id} leading={<StateAvatar agent={a} />}
             label={visible(a.name)} sub={<>{a.machine && <>{a.machine} · </>}<span className={`kit-word kit-tone-${stateTone(shownState(a).state)}`} data-project-agent-state="">{shownState(a).word ?? t(`state-${a.state}`)}</span></>}
             meta={<QuietNote agent={a} />} />)}</div>}

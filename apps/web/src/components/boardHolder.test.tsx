@@ -100,6 +100,16 @@ describe("a board card's holder", () => {
     expect(dialog()).toBeNull();
   });
 
+  it('on a machine that is offline is not said to work in the details either (t-19180)', async () => {
+    const read = vi.fn(async () => ({ detail: '' }));
+    const tile = { id: 'n/a', name: 'Ada', kind: 'claude', accent: '', machine: 'n', workspace: '/w', state: 'working' as const, preview: '', away: true };
+    draw(held({ ownerTile: tile }), vi.fn(), vi.fn(), { read } as BoardEditApi);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Details for Fix it"]')?.click());
+    const holder = dialog()?.querySelector<HTMLElement>('[data-task-holder]');
+    expect(holder?.textContent).toContain('Machine away');
+    expect(holder?.textContent).not.toContain('Working');
+  });
+
   it('is named in the details without a button when it cannot be opened', async () => {
     const read = vi.fn(async () => ({ detail: '' }));
     draw(held({ owner: '', ownerId: undefined, ownerHidden: true, context: undefined }), vi.fn(), vi.fn(), { read } as BoardEditApi);

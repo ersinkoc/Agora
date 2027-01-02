@@ -4,6 +4,7 @@
 //   board's waiting cards; Give opens the ordinary dialog and the card given is in progress there.
 // - A reports a card: the view's count and "Waiting for your decision" have it; Read report, Accept: it is under Finished.
 // - A card's title opens its details over the agent, and closing them returns there.
+// - On the phone's Home the report that still waits is one row, which opens its task (t-19180).
 // - A narrow pane keeps the button and its count; at 390 px the phone's agent screen has the same view, behind a Tasks button.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
 // AGORA_SCREENSHOTS=<dir> also saves the view in both themes, in a pane and at phone width; AGORA_LANG=tr takes them in Turkish.
@@ -143,6 +144,17 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${stack.origin}/#/`);
   await page.locator('.phone').waitFor();
+  // t-19180: the phone's Home names the report that still waits and opens its task over the project's tasks.
+  const waits = page.locator('[data-phone-home-reviews]');
+  await waits.getByText('One review waits for you').waitFor();
+  await shoot('phone-home');
+  await waits.click();
+  const waiting = page.locator('[data-board-task-dialog]');
+  await waiting.getByText('Read the checkout flow and list the edge cases').first().waitFor();
+  await shoot('phone-review');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Escape');
+  await waiting.waitFor({ state: 'detached' });
   await page.goto(`${stack.origin}/#/agent/${encodeURIComponent(key)}`);
   const tasks = page.locator('[data-phone-tasks]');
   await tasks.waitFor();

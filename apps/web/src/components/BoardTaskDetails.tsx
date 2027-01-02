@@ -27,6 +27,7 @@ import { AgentAvatar, Button, Callout, RoleBadge, StatusPill, Tag } from './kit'
 import { useLeavingDraft, useWindowDraft } from './useWindowDraft';
 import { draftBusy, draftMoved, draftsCleared, keepDraft, keptDraft, takeKeptDraft } from '../net/reloadDrafts';
 import { StateAvatar } from './StateAvatar';
+import { shownState } from './StateBadge';
 import { restoreDialogFocus } from './kit/dialogFocus';
 import { useAgentRoles } from './useAgentRole';
 import { useFormerLeader } from './useFormerLeader';
@@ -52,6 +53,8 @@ function Holder({ task, onOpened }: { task: BoardTaskModel; onOpened: () => void
   const id = open && openableHolder(task);
   const role = task.ownerId ? roles.get(task.ownerId) : undefined;
   const name = task.owner ? visible(task.owner) : t('board-owner-elsewhere');
+  // t-19180: as its card says it, so a holder whose machine is offline is not "Working".
+  const held = task.ownerState && shownState({ ...task.ownerTile, state: task.ownerState });
   return <section data-task-holder="" className="flex min-w-0 flex-wrap items-center gap-2 rounded-m border border-edge bg-surface-1 px-3 py-2">
     <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-holder')}</h3>
     {/* The name is never cut: on a narrow window the state moves to the next line instead. */}
@@ -59,7 +62,7 @@ function Holder({ task, onOpened }: { task: BoardTaskModel; onOpened: () => void
       {task.ownerTile ? <StateAvatar agent={task.ownerTile} /> : task.ownerAvatar ? <AgentAvatar agentId={task.ownerId} {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0 text-muted" />}
       <bdi className="min-w-0 wrap-anywhere">{name}</bdi>
       {task.owner && <RoleBadge {...role} />}
-      {task.ownerState && <StatusPill state={task.ownerState} />}
+      {held && <StatusPill state={held.state} label={held.short ?? held.word} />}
     </span>
     {id && <Button size="sm" aria-label={t('board-card-open-holder-for', { agent: name })}
       onClick={() => { open?.(id); onOpened(); }}><Icon name="terminal" className="size-3.5" />{t('board-card-open-holder')}</Button>}
