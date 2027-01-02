@@ -46,5 +46,9 @@ describe('the Agents card of a project', () => {
     expect(amber?.querySelector<HTMLElement>('.state-ring')?.dataset.ring).toBe('needs-you');
     expect(amber?.querySelector('.kit-mark')).toBeNull();
     expect(card.querySelector('.kit-pill')).toBeNull();
+    // t-19180: last heard at work, but its machine is offline now.
+    const teal = [...card.querySelectorAll('.kit-row')].find((r) => r.querySelector('.kit-row__label')?.textContent === 'claude · teal');
+    expect(teal?.querySelector('.kit-row__sub')?.textContent).toBe('Windows PC · Machine away');
+    expect(teal?.querySelector('[data-project-agent-state]')?.className).not.toContain('working');
   });
 });

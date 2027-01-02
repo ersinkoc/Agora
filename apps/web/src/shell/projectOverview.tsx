@@ -3,6 +3,7 @@
 // the tab or place that has the rest. Pure reading: nothing here changes state.
 import { ProjectPauses } from '../components/PauseAgents';
 import { QuietNote, StateAvatar } from '../components/StateAvatar';
+import { shownState } from '../components/StateBadge';
 import { useMemo } from 'react';
 import { t } from '../i18n';
 import { Icon } from '../components/Icon';
@@ -52,9 +53,9 @@ export function ProjectOverview({ board, state, onNeeds, onOpen }: {
         <h3 className="m-0 mb-2 text-sm font-semibold">{t('shell-place-agents')}</h3>
         {own.length === 0 ? <p className="m-0 text-sm text-muted">{t('project-overview-agents-empty')}</p>
           // The 0.3.89 polish pass (the maintainer's yes, 2026-12-20): the state's word sits in the sub line, coloured, and its shape at the
-          // end, so a half-width card keeps the agent's whole name ("claude · amber", not "claude · …") in every language.
+          // end, so a half-width card keeps the agent's whole name; one whose machine is offline says that (t-19180), never its last state as if it were now ("claude · amber", not "claude · …") in every language.
           : <div className="shell-list">{own.slice(0, 6).map((a) => <ListRow key={a.id} leading={<StateAvatar agent={a} />}
-            label={visible(a.name)} sub={<>{a.machine && <>{a.machine} · </>}<span className={`kit-word kit-tone-${stateTone(a.state)}`} data-project-agent-state="">{t(`state-${a.state}`)}</span></>}
+            label={visible(a.name)} sub={<>{a.machine && <>{a.machine} · </>}<span className={`kit-word kit-tone-${stateTone(shownState(a).state)}`} data-project-agent-state="">{shownState(a).word ?? t(`state-${a.state}`)}</span></>}
             meta={<QuietNote agent={a} />} />)}</div>}
         {/* ADR-0210: pausing its agents before a machine is restarted, and the pauses that are open. */}
         <div className="mt-2 empty:hidden"><ProjectPauses project={board.projectId} name={board.project} agents={state.fleet} now={state.now} /></div>

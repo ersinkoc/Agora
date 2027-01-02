@@ -13,6 +13,7 @@ import { giveAsk, giveTaskOf } from '../net/give';
 import { Icon } from './Icon';
 import { AgentAvatar, Button, Priority, RoleBadge, Tag, stateTone } from './kit';
 import { StateAvatar } from './StateAvatar';
+import { shownState } from './StateBadge';
 import { useAgentRoles } from './useAgentRole';
 import { useTaskAnchor } from './TaskAnchor';
 import { defaultMachineColour, machineColourVar, type MachineColour } from '../net/machineColour';
@@ -52,6 +53,8 @@ function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: Readon
   const branch = task.context?.branch;
   // Who holds it in two lines (t-16326): the name, which keeps the room, then its state's word and its machine; and one press to it.
   const needs = task.status === 'claimed' && task.ownerState === 'needs-you';
+  // t-19180: as the agent's own row says it, so a holder whose machine is offline is not "Working".
+  const held = task.status === 'claimed' && task.ownerState ? shownState({ ...task.ownerTile, state: task.ownerState }) : undefined;
   return <div className="board-chips flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
     {task.owner && <div className="board-who" data-board-holder="">
       {task.ownerTile && task.status === 'claimed' ? <StateAvatar agent={task.ownerTile} /> : task.ownerAvatar ? <AgentAvatar agentId={task.ownerId} {...task.ownerAvatar} size="s" /> : <Icon name="terminal" className="size-3.5 shrink-0" />}
@@ -60,7 +63,7 @@ function TaskChips({ task, colours, onOpen }: { task: BoardCard; colours: Readon
           {/* ADR-0155 point 10: the holder's role in the project's team. */}
           <RoleBadge role={task.ownerRole} away={awayAs(roles, task.ownerId, task.ownerRole)} /></span>
         <span className="flex min-w-0 items-center gap-1 text-muted">
-          {task.status === 'claimed' && task.ownerState && <span className={`kit-word flex-none kit-tone-${stateTone(task.ownerState)}`}>{t(`state-${task.ownerState}`)}</span>}
+          {held && <span className={`kit-word flex-none kit-tone-${stateTone(held.state)}`} data-holder-state="">{held.short ?? held.word ?? t(`state-${held.state}`)}</span>}
           {task.machine && <span className="inline-flex min-w-0 items-center gap-1" title={visible(task.machine.name)}><MachineDot id={task.machine.id} colours={colours} /><span className="min-w-0 truncate" dir="auto">{plain(task.machine.name, OWNER_MAX)}</span></span>}
         </span>
       </span>

@@ -39,6 +39,16 @@ const cardOpen = () => host.querySelector<HTMLButtonElement>('[data-task-id="p/t
 const dialog = () => document.body.querySelector<HTMLElement>('[data-board-task-dialog]');
 
 describe("a board card's holder", () => {
+  it('on a machine that is offline is not said to work (t-19180)', () => {
+    const said = () => host.querySelector('[data-holder-state]')?.textContent;
+    draw(held());
+    expect(said()).toBe('Working');
+    const tile = { id: 'n/a', name: 'Ada', kind: 'claude', accent: '', machine: 'n', workspace: '/w', state: 'working' as const, preview: '' };
+    draw(held({ ownerTile: { ...tile, away: true } }));
+    expect(said()).toBe('Machine away');
+    draw(held({ ownerTile: tile }));
+    expect(said()).toBe('Working');
+  });
   it('opens from the card in one click, and the board makes way', () => {
     const { open, onNavigate } = draw(held());
     expect(cardOpen()?.getAttribute('title')).toBe(cardOpen()?.getAttribute('aria-label'));
