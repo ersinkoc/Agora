@@ -11,6 +11,7 @@ import { tableCodecs } from './codecTable';
 import { wordsOnce } from './highlightWords';
 import { lightShaders } from './shaderText';
 import { withoutJson } from './threeJson';
+import { reactNames } from './reactNames';
 import { withoutXr } from './threeXr';
 import { frameLoader } from './frameLoader';
 import { prepareTestCache } from './testCache';
@@ -135,7 +136,7 @@ const windowInTwo = {
 
 export default defineConfig({
   build: { rolldownOptions: { output: { codeSplitting: { groups: windowChunks } } } },
-  plugins: [longWithoutWasm, highlightWordsOnce, shadersWithoutIndents, threeWithoutXr, threeWithoutJson, frameLoader(), themeFirst(), entryCheck(), windowInTwo, react(), tailwindcss(), {
+  plugins: [longWithoutWasm, reactNames(), highlightWordsOnce, shadersWithoutIndents, threeWithoutXr, threeWithoutJson, frameLoader(), themeFirst(), entryCheck(), windowInTwo, react(), tailwindcss(), {
     name: 'prune-unused-codecs',
     apply: 'build',
     enforce: 'pre',
