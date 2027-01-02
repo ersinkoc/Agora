@@ -11,8 +11,8 @@ use std::collections::HashMap;
 
 use agora_protocol::v1;
 
-/// How often the node reads its agents: every this long, all of them in one round (ADR-0197: under 1 % of one core for 50 agents, at
-/// most 0.09 % on Linux by their scopes).
+/// How often the node reads its agents: every this long, all of them in one round (ADR-0197: under 1 % of one core for 50 agents. On
+/// Linux, with 20 processes each, 0.42 % in scopes of their own and 0.70 % without: t-19502).
 pub const READ_EVERY_MS: u64 = 10_000;
 
 /// ADR-0197 section 1: an agent's figures are said again this long after the last time even when nothing moved, so a window can tell a

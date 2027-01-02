@@ -310,6 +310,12 @@ The cost of reading one agent's usage, per system, for 50 agents of 20 processes
   job whose starter ends leaves the tree and is counted by nobody from then on, though it runs on; a plain background process stays in the
   scope's count. So the table is now read at every
   round where a scope is. A process at or below another agent's own counts for that agent alone.
+  What it costs (`agent_readings_cost`, gmktec, release build, agents of 20 quiet processes, each build twice in turn, a steady round of
+  all agents): 50 agents in scopes 11.0 ms before and 42 ms now, 10 agents 2.2 to 3.0 ms and 16 ms; without scopes 50 agents 58 to 60 ms
+  and 70 ms, 10 agents 18 to 19 ms and 21 to 22 ms. At one round every 10 s that is 0.42 % of one core for 50 agents in scopes (0.11 %
+  before) and 0.70 % without: within the 1 % this record gives, and no longer section 6's 0.09 %. What came on top
+  is the machine's process table, read once a round and walked from each agent: the scopes alone did not need it, and a job beside a
+  scope cannot be seen without it.
 - **Section 1 on Windows: each agent is read from its own job, held agents too** (t-11529; agent-224 and agent-249 agreed this on
   2026-12-19). Section 1 says Windows reads the job object "which Agora already makes for each agent it runs itself". For a held agent
   (ADR-0079, the default since 0.3.45) the holder makes that job, so the node has no handle to it. Keeping a copy in the node would

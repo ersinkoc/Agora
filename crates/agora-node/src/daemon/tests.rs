@@ -90,7 +90,7 @@ mod memory_tests {
         assert!(again, "and the next reading asks again");
     }
 
-    /// ADR-0197 section 6 (agent-249's read of r1): what one round of readings costs for 10 and 50 agents, each a shell with a child,
+    /// ADR-0197 section 6 (agent-249's read of r1): what one round of readings costs for 10 and 50 agents of 20 processes each,
     /// without scopes and (where systemd's user manager runs) each in a scope named as the node names its agents'. Run by hand:
     /// `cargo test --release -p agora-node --lib -- --ignored --nocapture agent_readings_cost`.
     #[test]
@@ -171,7 +171,8 @@ mod memory_tests {
                         .args(&units)
                         .status();
                 }
-                let in_scope = memos.len();
+                // An agent without a scope has a memo too: what its processes used (t-19502).
+                let in_scope = memos.values().filter(|m| !m.pids.is_empty()).count();
                 println!(
                     "agent_readings n={n} scoped={scoped} (read {} agents, {in_scope} by scope): first round {:.2} ms, \
                      steady round {:.2} ms",
