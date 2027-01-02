@@ -445,7 +445,7 @@ fn typed_only(r: &Result<(), (String, String)>) -> bool {
     matches!(r, Err((code, reason)) if code == "agent.blocked" && reason.contains("typed"))
 }
 
-/// "typed" is a true answer only once the whole wait for the box is over (3 s, t-19359); one that comes at once is a fault.
+/// "typed" is a true answer only once the wait for the box is over (3 s, or up to 6 s while the watch acts on it, t-19359); one that comes at once is a fault.
 fn assert_sent_or_late(r: &Result<(), (String, String)>, elapsed: Duration) {
     assert!(
         r.is_ok() || (typed_only(r) && elapsed >= Duration::from_millis(2900)),

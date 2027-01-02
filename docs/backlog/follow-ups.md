@@ -853,12 +853,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   If `an_adapter_agents_start_holds_no_lock_through_its_handshake` misses the pid file again, check whether the start ended early.
   If `more_than_eight_changes_at_once_are_saved_on_the_next_ticks` loses a run id again, check the named process against its 120 s
   lifetime. Since 723744da7 the test starts all agents before the held programs.
-- **win, mac** (t-19359): Three tests of `crates/agora-node/tests/startup_prompt.rs` (`a_folded_prompt_sent_as_a_turn_ends_goes_too`,
+- **win, mac** (t-19359, t-19394): Three tests of `crates/agora-node/tests/startup_prompt.rs` (`a_folded_prompt_sent_as_a_turn_ends_goes_too`,
   `a_prompt_into_an_empty_box_after_startup_goes_through`, and `a_submitted_before_x_still_refuses_b_with_x_in_the_box`) returned
-  `agent.blocked` (`typed`) under load on Windows (WHITE) and macOS CI. The test program reads nothing for 1 s and takes text and Enter
-  as one paste; the node's second Enter arrives after 1.6–2 s, which on a slow machine falls past the sender's 3 s wait. `typed` is a
-  true answer there and the message still goes once. These tests accept it only after the whole wait (~3 s) and still check submission
-  once.
+  `agent.blocked` (`typed`) under load on Windows (WHITE) and macOS CI. Since round 94, `ask_the_box` waits past 3 s (up to 6 s) while
+  the watch is still acting on the text (`left_prompt.rs`, `ANSWER_WITHIN_RETRY`), and `turn_ended` fixes the hidden 1 s lost when
+  `ready_box` matched `WORKING:`. These tests still accept `typed` after at least 2.9 s and check submission once; left is verifying
+  under load whether `sent_or_late` can be removed again.
 - **win**: Seven `agora-node` lib tests went red once each on WHITE only under heavy load, and none came back alone. In the third
   loaded pass of the git series (2027-01-01, tree `2bc28a1ae09b` with T18718-18734-V2; the rest of the lib at 16 threads beside the
   `git::` tests at 4, a foreign `cargo build --release` beside it too; 539 s against 211-222 s for the two passes before), five:
@@ -1106,7 +1106,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The ordinary starts in `front_door.rs` and `hub_takeover_keep.rs` now retry through `support/ports.rs::start_on_free_port` only before
   this home has served the address; later starts still expose a hub left running by mistake. The ignored drills `takeover_drill.rs`
   and `takeover_auto_drill.rs` still use `ports::free_port()` without retry. Changing their signed bootstrap and relay needs a separate
-  run of those drills; they were not changed with the ordinary tests.
+  run of those drills; they were not changed with the ordinary tests. Since round 94, `agora hub` itself retries `AddrInUse` three times
+  with uneven waits (`hubcli.rs`, `bind_listener`, exit code `74`) and `first_up` moves on to another port (`frontdoor.rs`, `lost_its_address`).
 - **A card paused on an older machine does not say that the machine is older** (update rehearsal, 2026-12-30). A machine of 0.3.111 refuses the
   check of a flow with several cards at once, since it does not know `at_once`. The card pauses with the general words ("A step was refused
   or could not finish …") and the leader is told, but neither says that updating the machine is the way on.
@@ -1152,3 +1153,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   sent by it. Telling them apart needs the window to say which it was.
 - **A fast glide up a long list on a real iPhone is not measured** (2026-12-31, t-18060). Parts not drawn yet come into sight then, and the
   list holds its place by a margin until the glide is over (`sightKeeper.ts`). Look at the moment it comes to rest too.
+- **If a flow's give ever starts an agent, it must wait on `node.resource_limit` with `open_files`** (by reading, round 95). Today a give
+  goes only to an agent that runs, so this is not reached. `GiveAnswer::of` ends the run on that code, though a machine whose file table
+  is full has room again soon.
