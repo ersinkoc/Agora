@@ -69,6 +69,38 @@ describe('openWindow', () => {
     expect(load).toHaveBeenCalledTimes(++tries);
   });
 
+  it('the network back while a try is under way starts one more as that one fails, without a wait, and a press does not', async () => {
+    let fail = () => {}, again = () => {};
+    const load = vi.fn(() => new Promise<string>((_, reject) => { fail = () => reject(new TypeError('Failed to fetch')); }));
+    openWindow(load, vi.fn(), (_, press) => { again = press; }, words, () => Promise.resolve('unreachable'));
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('online'));
+    fail();
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    again();
+    fail();
+    await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    // It took none of the growing waits: the first of them is next.
+    await vi.advanceTimersByTimeAsync(AWAY_WAITS[0] - 1);
+    expect(load).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it('a page whose window is open, lost or updated listens no more', async () => {
+    for (const [load, build] of [[() => Promise.resolve('window'), 'same'], [fails, 'same'], [fails, 'updated']] as const) {
+      const tries = vi.fn<() => Promise<string>>(load);
+      openWindow(tries, vi.fn(), vi.fn(), words, () => Promise.resolve(build));
+      await settle();
+      const before = tries.mock.calls.length;
+      window.dispatchEvent(new Event('online'));
+      await settle();
+      expect(tries).toHaveBeenCalledTimes(before);
+    }
+  });
+
   it('a press tries at once, and two presses make one try', async () => {
     let back = false, again = () => {};
     const load = vi.fn(() => (back ? Promise.resolve('window') : fails())), draw = vi.fn();

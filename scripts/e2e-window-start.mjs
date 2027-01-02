@@ -5,6 +5,7 @@
 //    and it opens by itself when the network is back, in its own language, without a reload; **Retry now** does the same at once;
 // 3. refused for good while the hub answers with the same build: a reload is offered, and brings the window;
 // 4. the hub answers with another build: this, and only this, is an update.
+// 5. a sign-in on the entry's own screen opens the window without the sample data, which only a window with no session shows.
 // Every red is printed, so a build without the mend shows all of them.
 // PW_DIR=<playwright directory> AGORA_TEST_BINARY=<binary> node scripts/e2e-window-start.mjs [screenshots directory]
 import assert from 'node:assert/strict';
@@ -26,6 +27,21 @@ let reds = 0;
 try {
   const { page, origin } = stack;
   const storageState = await page.context().storageState(), browser = page.context().browser();
+  {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+    const p = await context.newPage(), files = [];
+    p.on('request', (r) => { const at = new URL(r.url()).pathname; if (at.startsWith('/assets/')) files.push(at); });
+    await p.goto(`${origin}/`);
+    await p.fill('.signin__card input', stack.run(['hub', 'login', '--hub-dir', stack.hubDir]).match(/app: (\S+) \(/)[1]);
+    await p.click('.signin__card button[type=submit]');
+    await p.locator(SHELL).first().waitFor();
+    await p.waitForTimeout(1500);
+    const sample = files.filter((at) => /\/fixtures-/.test(at));
+    const ok = files.some((at) => /\/windowMain-/.test(at)) && !sample.length;
+    if (!ok) reds += 1;
+    console.log(`${ok ? 'PASS' : 'FAIL'}: a sign-in fetches no sample data${sample.length ? `: ${sample.join(', ')}` : ''}`);
+    await context.close();
+  }
   const first = (url) => /\/assets\/(windowMain|Phone|localeTr)-[\w-]+\.js$/.test(url.pathname);
   const question = (request) => request.resourceType() === 'fetch' && new URL(request.url()).pathname === '/';
 

@@ -152,7 +152,9 @@ const windowInTwo = {
   },
   // A language's words are waited for before the first paint, also of the sign-in, which has no window yet (t-19525).
   generateBundle(_: unknown, bundle: Record<string, { type: string; name?: string; imports?: string[] }>) {
-    for (const [file, chunk] of Object.entries(bundle)) if (/^locale[A-Z]/.test(chunk.name ?? '')) {
+    const words = Object.entries(bundle).filter(([, chunk]) => /^locale[A-Z]/.test(chunk.name ?? ''));
+    if (!words.length) throw new Error('window-in-two-chunks: no language has a chunk named locale…, so this check sees none');
+    for (const [file] of words) {
       const taken = new Set([file]);
       for (const at of taken) for (const next of bundle[at]?.imports ?? []) taken.add(next);
       if ([...taken].some((at) => bundle[at]?.name === 'windowMain')) throw new Error(`window-in-two-chunks: ${file} takes the whole window along`);

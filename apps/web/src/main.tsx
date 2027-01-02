@@ -48,9 +48,9 @@ const root = document.getElementById('root');
 if (root) {
   const view = createRoot(root);
   const session = hubConnection() !== undefined;
-  // A window without a session also waits for the demo data it shows (t-10828; `prepareWindow`).
+  // A window without a session also waits for the demo data it shows (t-10828; `prepareWindow`). Asked anew: the sign-in may have stored one.
   const showWindow = () => openWindow(async () => {
-    const [w] = await Promise.all([loadWindow().then((w) => w.prepareWindow(session).then(() => w)), languageReady()]);
+    const [w] = await Promise.all([loadWindow().then((w) => w.prepareWindow(hubConnection() !== undefined).then(() => w)), languageReady()]);
     return w;
   }, (w) => {
     w.startWindow();
