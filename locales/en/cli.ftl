@@ -208,7 +208,6 @@ cli-node-shutdown-hold = Saving the agents' state before the shutdown
 cli-node-needs-token = The local service asks for its control token, which only the user who started the local service can read, and this process could not present one. A confined agent cannot use the local service’s control socket.
 cli-unknown-project = No project named { $project } is registered on this machine.
 cli-ambiguous-project = More than one project is registered; choose one with --project.
-cli-no-projects = This machine has no projects. Start it with --project PATH.
 cli-plugin-usage = Usage: agora plugin new ID [FOLDER] | check FOLDER|FILE | pack FOLDER [--out FILE] [--write-hashes] [--watch]
 cli-plugin-new-done = Made the plugin { $id } in { $folder }. Open a terminal in that folder. Run `agora plugin pack . --out ../{ $id }.json --write-hashes --watch` to write the package one folder up. Press Ctrl+C to stop watching. In the window open Plugins, Load from a file…, and choose { $id }.json. See README.md in the plugin folder.
 cli-plugin-new-bad-id = "{ $id }" cannot be a plugin's id: use lower-case letters, digits and "-" (at most 40, not starting with "-").

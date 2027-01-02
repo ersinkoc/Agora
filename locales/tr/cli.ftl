@@ -193,7 +193,6 @@ cli-node-shutdown-hold = Kapanmadan önce ajanların durumu kaydediliyor
 cli-node-needs-token = Yerel hizmet, yalnızca onu başlatan kullanıcının okuyabildiği denetim belirtecini istiyor ve bu işlem bir belirteç sunamadı. Kısıtlanmış bir ajan yerel hizmetin denetim soketini kullanamaz.
 cli-unknown-project = Bu makinede { $project } adlı kayıtlı proje yok.
 cli-ambiguous-project = Birden fazla proje kayıtlı; --project ile birini seçin.
-cli-no-projects = Bu yerel hizmette proje yok. --project YOL ile başlatın.
 cli-plugin-usage = Kullanım: agora plugin new KİMLİK [KLASÖR] | check KLASÖR|DOSYA | pack KLASÖR [--out DOSYA] [--write-hashes] [--watch]
 cli-plugin-new-done = { $id } eklentisi { $folder } içinde oluşturuldu. Bu klasörde bir terminal açın. Paketi bir üst klasöre yazmak için `agora plugin pack . --out ../{ $id }.json --write-hashes --watch` çalıştırın. İzlemeyi durdurmak için Ctrl+C tuşlarına basın. Pencerede Eklentiler, Dosyadan yükle… yoluyla { $id }.json dosyasını seçin. Ayrıntılar eklenti klasöründeki README.md dosyasında.
 cli-plugin-new-bad-id = "{ $id }" bir eklenti kimliği olamaz: küçük harf, rakam ve "-" kullanın (en fazla 40, "-" ile başlamadan).
