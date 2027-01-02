@@ -340,16 +340,22 @@ export function JoinSteps({ pairing }: { pairing?: PairingUi }) {
 // `guest`: the hub said this session is not the owner's (ADR-0049). A person sees only the projects the owner gave them, so an empty
 // window means no project is theirs yet, and the owner's setup (join codes, enrollment) is not theirs to do (#904).
 // `watching`: the hub said this person is a viewer (ADR-0106): nothing to start, so the first run says what they will see instead.
-function FirstTerminal({ online }: { online: readonly MachineModel[] }) {
+function FirstTerminal({ online, guest }: { online: readonly MachineModel[]; guest?: boolean }) {
   const known = useContext(MachineKinds);
+  // No answer is not an empty list. An agent we cannot name in a shell is still installed.
+  let offerInstall = !guest;
   for (const machine of online) {
+    const report = known.get(machine.id);
+    if (!report || machine.binary) { offerInstall = false; continue; }
+    if (report.kinds.some((k) => k.installed)) offerInstall = false;
     // The line may be pasted into a shell. Only a plain command argument belongs here.
-    const agent = known.get(machine.id)?.kinds.find((k) => k.installed && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(k.kind));
+    const agent = report.kinds.find((k) => k.installed && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(k.kind));
     if (agent) return <div className="fleet-empty__step">
       <span className="fleet-empty__step-label">{t('fleet-firstrun-cli', { machine: visible(machine.name) })}</span>
       <CopyChip text={`agora agent start ${agent.kind} --cwd .`} />
     </div>;
   }
+  if (!offerInstall) return null;
   return <a className="mt-4 inline-block text-accent underline" href="#/settings/agents">{t('fleet-firstrun-install')}</a>;
 }
 
@@ -392,7 +398,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
               guest: adding a machine is the owner's setup (#904). */}
           {!guest && <Button aria-expanded={joining} aria-controls={joinId} onClick={() => setAdding(!joining)}><Icon name="machine" />{t('fleet-add-machine')}</Button>}
         </div>
-        {online.length > 0 && <FirstTerminal online={online} />}
+        {online.length > 0 && <FirstTerminal online={online} guest={guest} />}
         {!guest && <div id={joinId} hidden={!joining} className="fleet-empty__join">{joining && <JoinSteps pairing={pairing} />}</div>}
       </div>
     );

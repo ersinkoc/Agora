@@ -88,7 +88,7 @@ describe('copy chip', () => {
 describe('the empty Home', () => {
   const pairing = (): PairingUi => ({ cards: [], recent: [], offline: false, onAnswer: vi.fn(), onOpen: vi.fn().mockResolvedValue(true) });
 
-  it('is centred: a terminal chip, a title, one line, Start an agent and Add a machine, and the way to install an agent', () => {
+  it('is centred: a terminal chip, a title, one line, Start an agent and Add a machine, and no advice before a machine answers', () => {
     render(<FleetEmpty kind="first-run" machines={[machine('n1')]} onStart={() => {}} />);
     const box = $('.fleet-empty');
     expect(box.querySelector('.kit-chip')).toBeTruthy();
@@ -97,7 +97,28 @@ describe('the empty Home', () => {
     const actions = Array.from(box.querySelectorAll<HTMLButtonElement>('.fleet-empty__actions button'));
     expect(actions.map((b) => [b.textContent, b.dataset.variant])).toEqual([[t('action-start-agent'), 'primary'], [t('fleet-add-machine'), 'secondary']]);
     expect(box.querySelector('.kit-copy code')).toBeNull();
-    expect(box.querySelector('a')?.getAttribute('href')).toBe('#/settings/agents');
+    expect(box.querySelector('a')).toBeNull();
+  });
+
+  it('only offers installation to the owner when every machine has reported no installed agents', () => {
+    const known = new Map([['a', { atMs: 1, kinds: [] }]]);
+    const home = (machines: MachineModel[], guest = false) => {
+      render(<MachineKinds.Provider value={known}><FleetEmpty kind="first-run" machines={machines} guest={guest} /></MachineKinds.Provider>);
+      expect($('.fleet-empty .kit-copy')).toBeNull();
+      return $('.fleet-empty a')?.getAttribute('href');
+    };
+    expect(home([machine('a'), machine('silent')])).toBeUndefined();
+    expect(home([machine('a')], true)).toBeUndefined();
+    expect(home([machine('a')])).toBe('#/settings/agents');
+  });
+
+  it('offers neither a broken command nor installation for an installed agent outside PATH or without a plain kind', () => {
+    for (const [binary, kind] of [['/opt/bin/agora', 'demo'], ['', 'a & b']] as const) {
+      const known = new Map([['a', { atMs: 1, kinds: [{ kind, installed: true, name: 'Demo', program: 'demo', level: 2, options: [], settings: [] }] }]]);
+      render(<MachineKinds.Provider value={known}><FleetEmpty kind="first-run" machines={[machine('a', { binary })]} /></MachineKinds.Provider>);
+      expect($('.fleet-empty .kit-copy')).toBeNull();
+      expect($('.fleet-empty a')).toBeNull();
+    }
   });
 
   it('names the online machine with an installed agent and uses its first safe kind in the project folder', () => {

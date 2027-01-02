@@ -459,7 +459,7 @@ export function makeGallery({
         </div>
         <div className="fleet-console" data-gallery="home-first-run">
           {/* The sample laptop has no installed agents, independent of the connected machine's name. */}
-          <MachineKinds.Provider value={new Map()}>
+          <MachineKinds.Provider value={new Map([['laptop', { atMs: 1, kinds: [] }]])}>
             <FleetEmpty kind="first-run" machines={[{ id: 'laptop', name: 'laptop', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: 0 }]} onStart={onStart} />
           </MachineKinds.Provider>
         </div>

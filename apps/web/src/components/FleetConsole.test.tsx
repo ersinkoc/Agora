@@ -149,7 +149,7 @@ describe('empty, first-run, connecting and offline', () => {
     expect(html).toContain(t('fleet-firstrun-one'));
     expect(html).toContain(t('action-start-agent'));
     expect(html).not.toContain('agora agent start');
-    expect(html).toContain(t('fleet-firstrun-install'));
+    expect(html).not.toContain(t('fleet-firstrun-install'));
   });
   it('says every machine is offline when they are, and does not offer to start there', () => {
     const html = render(<FleetEmpty kind="first-run" machines={[machine('n1', { online: false })]} onStart={noop} />);
