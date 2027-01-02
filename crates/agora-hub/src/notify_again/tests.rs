@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use agora_i18n::Catalog;
@@ -174,11 +175,13 @@ fn a_list_full_of_requests_keeps_them_all_when_news_comes() {
 
 // ---- the hub and a target ----
 
-/// A target that answers each post to its hook with the next of `answers` (the last one stays), and keeps what it was posted.
+/// A target that answers each post to its hook with the next of `answers` (the last one stays), and keeps what it was posted. Only the
+/// first `answered` posts get their answer; the others wait for it ([`Hook::answers_only`]).
 struct Hook {
     target: Target,
     seen: Arc<Mutex<Vec<(u16, String)>>>,
     answers: Arc<Mutex<Vec<u16>>>,
+    answered: Arc<AtomicUsize>,
 }
 
 impl Hook {
@@ -187,10 +190,13 @@ impl Hook {
         let port = l.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let answers = Arc::new(Mutex::new(answers.to_vec()));
+        let answered = Arc::new(AtomicUsize::new(usize::MAX));
         let (log, next) = (Arc::clone(&seen), Arc::clone(&answers));
+        let gate = Arc::clone(&answered);
         std::thread::spawn(move || {
             for s in l.incoming() {
                 let (mut s, log, next) = (s.unwrap(), Arc::clone(&log), Arc::clone(&next));
+                let gate = Arc::clone(&gate);
                 // t-12058: something else on the machine may connect, and say nothing.
                 std::thread::spawn(move || {
                     let _ = s.set_read_timeout(Some(Duration::from_millis(300)));
@@ -213,7 +219,14 @@ impl Hook {
                             next[0]
                         }
                     };
-                    log.lock().unwrap().push((status, text));
+                    let nth = {
+                        let mut log = log.lock().unwrap();
+                        log.push((status, text));
+                        log.len()
+                    };
+                    while nth > gate.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
                     let _ = write!(s, "HTTP/1.1 {status} X\r\nContent-Length: 0\r\n\r\n");
                 });
             }
@@ -224,6 +237,7 @@ impl Hook {
             target: targets.remove(0),
             seen,
             answers,
+            answered,
         }
     }
 
@@ -233,6 +247,16 @@ impl Hook {
 
     fn now_answers(&self, status: u16) {
         *self.answers.lock().unwrap() = vec![status];
+    }
+
+    /// Posts after the first `n` get no answer until [`Self::answers_all`]. Nothing is tried again before its answer came, so what the
+    /// test changes meanwhile is changed for certain before the next try is decided, however slow this machine is (t-19549).
+    fn answers_only(&self, n: usize) {
+        self.answered.store(n, Ordering::SeqCst);
+    }
+
+    fn answers_all(&self) {
+        self.answers_only(usize::MAX);
     }
 
     /// Waits for `n` posts, then a little for what the sender does with the answer.
@@ -379,6 +403,7 @@ fn a_request_reaches_a_target_that_was_down_once() {
 fn an_answered_request_is_not_told_late() {
     let hook = Hook::new(&[503]);
     let mut rig = Rig::new(vec![hook.target.clone()], 300);
+    hook.answers_only(0);
     rig.request();
     hook.until(1);
     rig.say(
@@ -390,6 +415,7 @@ fn an_answered_request_is_not_told_late() {
         }),
     );
     hook.now_answers(200);
+    hook.answers_all();
     several_waits();
     assert_eq!(hook.answers(), [503]);
 }
@@ -399,31 +425,30 @@ fn an_answered_request_is_not_told_late() {
 fn a_request_said_again_after_its_machine_connected_anew_is_still_told_once() {
     let hook = Hook::new(&[503]);
     let mut rig = Rig::new(vec![hook.target.clone()], 100);
+    hook.answers_only(0);
     rig.request();
     hook.until(1);
     rig.online();
     assert!(rig.hub.view().0.approvals.is_empty());
     hook.now_answers(200);
+    hook.answers_all();
     several_waits();
-    let before = hook.answers();
-    assert!(
-        !before.contains(&200),
-        "told of what the view did not hold: {before:?}"
-    );
+    assert_eq!(hook.answers(), [503], "told of what the view did not hold");
     rig.request();
-    hook.until(before.len() + 1);
+    hook.until(2);
     several_waits();
-    let told = hook.answers().iter().filter(|s| **s == 200).count();
-    assert_eq!(told, 1, "{:?}", hook.answers());
+    assert_eq!(hook.answers(), [503, 200]);
 }
 
 #[test]
 fn an_agent_blocked_twice_rings_once_when_the_second_notice_goes_through() {
     let hook = Hook::new(&[503, 200]);
     let mut rig = Rig::new(vec![hook.target.clone()], 400);
+    hook.answers_only(0);
     rig.state(10, AgentState::Blocked);
     hook.until(1);
     rig.state(20, AgentState::Working);
+    hook.answers_all();
     rig.state(2 * MINUTE, AgentState::Blocked);
     hook.until(2);
     several_waits();
@@ -444,21 +469,18 @@ fn a_server_that_always_fails_is_sent_one_notice_three_times() {
 fn a_machine_offline_online_and_offline_within_a_minute_is_told_once() {
     let hook = Hook::new(&[503]);
     let mut rig = Rig::new(vec![hook.target.clone()], 100);
+    hook.answers_only(0);
     rig.hub.node_disconnected("n1", 1_000).unwrap();
     hook.until(1);
     rig.online();
     hook.now_answers(200);
+    hook.answers_all();
     several_waits();
-    let before = hook.answers();
-    assert!(
-        !before.contains(&200),
-        "said offline while online: {before:?}"
-    );
+    assert_eq!(hook.answers(), [503], "said offline while online");
     rig.hub.node_disconnected("n1", 2_000).unwrap();
-    hook.until(before.len() + 1);
+    hook.until(2);
     several_waits();
-    let told = hook.answers().iter().filter(|s| **s == 200).count();
-    assert_eq!(told, 1, "{:?}", hook.answers());
+    assert_eq!(hook.answers(), [503, 200]);
 }
 
 #[test]
@@ -494,14 +516,15 @@ fn a_hub_that_is_gone_sends_nothing_more() {
         |_| String::new(),
         &hub,
     );
+    hook.answers_only(1);
     line.send(news(Trigger::NodeOffline, "n1"));
     // It is tried again while the hub is there.
     hook.until(2);
     assert_eq!(Arc::strong_count(&hub), 1);
     drop(hub);
-    let before = hook.answers();
+    hook.answers_all();
     several_waits();
-    assert_eq!(hook.answers(), before);
+    assert_eq!(hook.answers(), [503; 2]);
 }
 
 #[test]
