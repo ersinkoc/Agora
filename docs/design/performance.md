@@ -2184,10 +2184,10 @@ it reads has changed, and its test compares before and after. Bytes are of the e
   uses three and names a new material, addon or setting that needs a text the build no longer has.
 
 **React's functions by their own names (t-19457, 2027-01-02).** React ships as CommonJS, so the bundler wrote each use as a member of one
-object, `(0, Q.jsx)(…)`: 14,695 times. In the build `reactNames.ts` puts a small module in front of `react` and of `react/jsx-runtime` that
-hands the same functions on by name. The names are read from React's production files; one they do not export stops the build. On the tree of
-round 90 the window goes from 728,708 to 722,727 gzip bytes and the embedded build from 1,916,244 to 1,906,590. The dev server and the
-tests have React as it is.
+object, `(0, Q.jsx)(…)`: 16,238 times in the whole build, 12,408 of them `jsx` and `jsxs`. In the build `reactNames.ts` puts a small module in
+front of `react` and of `react/jsx-runtime` that hands the same functions on by name. The names are read from React's production files; one
+they do not export stops the build. On the tree of round 90 the window goes from 728,708 to 722,727 gzip bytes and the embedded build from
+1,916,244 to 1,906,590. The dev server and the tests have React as it is.
 
 Two proposed cuts (t-7222) would change what we check. Removing Gallery and Catalog from release builds would make
 the visual checks of `#/gallery` run on a different build. In `net/view.ts`, `holdEarly` bounds the encoded events it
