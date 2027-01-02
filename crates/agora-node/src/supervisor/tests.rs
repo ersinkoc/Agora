@@ -2629,6 +2629,33 @@ mod adapter_option_tests {
         assert_eq!(e.params.len(), 3);
     }
 
+    /// A start says that the node cannot open more files whichever of its steps met that, also where its adapter starts; any other
+    /// failure stays a cause for the node's log.
+    #[cfg(unix)]
+    #[test]
+    fn a_start_without_one_more_file_says_so_at_every_step() {
+        let full = || std::io::Error::from_raw_os_error(24);
+        for e in [
+            SupervisorError::at_start(&full()),
+            SupervisorError::spawn_in_folder(&full(), None),
+            adapter_error(HostError::Io(full())),
+        ] {
+            let e = e.to_protocol();
+            assert_eq!(e.code, ErrorCode::NodeResourceLimit);
+            assert_eq!(
+                e.params.get("resource"),
+                Some(&agora_protocol::ParamValue::Str("open_files".into()))
+            );
+        }
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        for e in [
+            SupervisorError::at_start(&denied),
+            adapter_error(HostError::Io(denied)),
+        ] {
+            assert_eq!(e.to_protocol().code, ErrorCode::Internal);
+        }
+    }
+
     /// #1150: a cancel or a switch that fails without a stable reason is a failed call of that name, never a failed start (whose
     /// label the start steps keep); the caller's answer is unchanged. A known reason is passed on as for a start.
     #[test]

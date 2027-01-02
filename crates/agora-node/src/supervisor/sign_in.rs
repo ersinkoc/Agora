@@ -52,8 +52,7 @@ impl SignInRun {
     /// bridge is ended either way. `wait`: how long the agent may take (a browser sign-in waits for the person).
     pub fn authenticate(self, method_id: &str, wait: Duration) -> Result<(), SupervisorError> {
         const INIT: Duration = Duration::from_secs(30);
-        let adapter =
-            Adapter::spawn(&self.config).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+        let adapter = Adapter::spawn(&self.config).map_err(|e| SupervisorError::at_start(&e))?;
         let result = adapter
             .initialize(&["chat", crate::sign_ins::CAPABILITY], "en", INIT)
             .and_then(|_| {

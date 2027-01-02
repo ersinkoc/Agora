@@ -536,7 +536,10 @@ pub(super) fn bounded_commands(commands: Vec<AdapterCommand>) -> Vec<AdapterComm
 /// An adapter's error answer as a supervisor error: one of the stable reasons the node passes on (ADR-0058), with only the
 /// parameters that code has, as strings, bounded; anything else is internal (the text goes to logs only).
 pub(super) fn adapter_error(e: HostError) -> SupervisorError {
-    adapter_reason(e).unwrap_or_else(|e| SupervisorError::Spawn(e.to_string()))
+    adapter_reason(e).unwrap_or_else(|e| match e {
+        HostError::Io(e) => SupervisorError::at_start(&e),
+        e => SupervisorError::Spawn(e.to_string()),
+    })
 }
 
 /// #1150: [`adapter_error`] for a call made to a running agent (`call`: `cancel`, `set_config`, `set_option`): what has no stable

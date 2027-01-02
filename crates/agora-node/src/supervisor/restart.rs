@@ -273,7 +273,7 @@ impl Supervisor {
                         let _ = say.send((held, places.look(&at, &project)));
                     });
                 if let Err(e) = begun {
-                    return Looked::Answered(Err(SupervisorError::Spawn(e.to_string())));
+                    return Looked::Answered(Err(SupervisorError::at_start(&e)));
                 }
                 self.folder_looks.insert(
                     id.clone(),

@@ -568,7 +568,7 @@ fn spawn_routed(
                 .with_run_tokens(report_token, open_only)
                 .with_host_protocol(host_protocol)
         })
-        .map_err(|e| SupervisorError::Spawn(e.to_string()))
+        .map_err(|e| SupervisorError::at_start(&e))
 }
 
 /// ADR-0118 Amendment E: gives the holder that just started (and kept) `id` its run's report token, so the next node's take-up of

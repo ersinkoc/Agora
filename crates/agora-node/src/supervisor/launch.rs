@@ -27,7 +27,7 @@ pub(super) fn held(
             if gone || agora_platform::folder_moved(&e) {
                 SupervisorError::FolderMoved
             } else {
-                SupervisorError::Spawn(e.to_string())
+                SupervisorError::at_start(&e)
             }
         })
 }
@@ -53,7 +53,7 @@ pub(super) fn held_again(
         if gone || agora_platform::folder_moved(&e) {
             SupervisorError::FolderMoved
         } else {
-            SupervisorError::Spawn(e.to_string())
+            SupervisorError::at_start(&e)
         }
     })
 }

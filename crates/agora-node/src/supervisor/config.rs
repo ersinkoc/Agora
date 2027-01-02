@@ -261,9 +261,9 @@ impl Supervisor {
             format!("{}.json", id.as_str())
         };
         let file = root.join(&leaf);
-        std::fs::create_dir_all(root).map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+        std::fs::create_dir_all(root).map_err(|e| SupervisorError::at_start(&e))?;
         agora_platform::write_private(&file, text.as_bytes())
-            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+            .map_err(|e| SupervisorError::at_start(&e))?;
         // Written through a rename, so it is the file just written; checked again, since a confined agent's grant follows a link
         // and must never open another agent's hooks file (agora-ac's review).
         if !std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
@@ -626,7 +626,7 @@ impl Supervisor {
             Ok(a) => a,
             Err(e) => {
                 self.unrestore(&id);
-                return Err(SupervisorError::Spawn(e.to_string()));
+                return Err(SupervisorError::at_start(&e));
             }
         };
         // Check before reclaim: an error must not clear the interruption of an
@@ -814,7 +814,7 @@ impl Supervisor {
             Ok(t) => t,
             Err(e) => {
                 self.unrestore(&id);
-                return Err(SupervisorError::Spawn(e.to_string()));
+                return Err(SupervisorError::at_start(&e));
             }
         };
         let run_id = process_run_id(terminal.pid(), terminal.is_held());

@@ -950,8 +950,19 @@ impl SupervisorError {
                 crate::log_line!("agent start failed: {e}");
                 Self::WindowsPathLimit { length, limit }
             }
-            None => Self::Spawn(e.to_string()),
+            None => Self::at_start(e),
         }
+    }
+
+    /// A step of an agent's start failed with `e`. Where the node cannot open one more file that is what it says, as for Git
+    /// ([`crate::git::GitError::NoRoom`]): which step takes the last one is chance. Anything else is the cause in the node's log.
+    pub(crate) fn at_start(e: &std::io::Error) -> Self {
+        if agora_platform::out_of_open_files(e) {
+            // The answer cannot say whether this node or the whole machine has no more; the system's words do.
+            crate::log_line!("agent start failed: {e}");
+            return Self::Git(crate::git::GitError::NoRoom { files: true });
+        }
+        Self::Spawn(e.to_string())
     }
 
     pub fn to_protocol(&self) -> Error {

@@ -107,7 +107,7 @@ impl Supervisor {
             .agents
             .get(id)
             .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
-        crate::files::disk_usage(&e.worktree).map_err(|e| SupervisorError::Spawn(e.to_string()))
+        crate::files::disk_usage(&e.worktree).map_err(|e| SupervisorError::at_start(&e))
     }
 
     /// An agent that cannot be confined is not started unconfined (ADR-0047), and is refused before anything (a worktree) is created.
@@ -786,7 +786,7 @@ impl Supervisor {
         let cwd = match refusal {
             Some(e) => Err(e),
             None if folder.in_place() => selected_worktree_directory(&target, &relative)
-                .map_err(|e| SupervisorError::Spawn(e.to_string())),
+                .map_err(|e| SupervisorError::at_start(&e)),
             None => Err(SupervisorError::FolderMoved),
         };
         let cwd = match cwd {
@@ -1363,15 +1363,14 @@ impl Supervisor {
             {
                 return Err(SupervisorError::DirectoryUnsupported(kind.to_string()));
             }
-            std::fs::create_dir_all(config_root)
-                .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+            std::fs::create_dir_all(config_root).map_err(|e| SupervisorError::at_start(&e))?;
             for (path, contents) in &plan.files {
                 let relative = path
                     .strip_prefix(worktree)
                     .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
                 let target = config_root.join(relative);
                 write_in_worktree(config_root, &target, contents)
-                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                    .map_err(|e| SupervisorError::at_start(&e))?;
                 let (old, new) = (path.to_string_lossy(), target.to_string_lossy());
                 for arg in &mut plan.argv_extra {
                     *arg = arg.replace(old.as_ref(), new.as_ref());
@@ -1383,7 +1382,7 @@ impl Supervisor {
         } else if fresh_shared {
             for (path, contents) in &plan.files {
                 write_in_worktree(worktree, path, contents)
-                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                    .map_err(|e| SupervisorError::at_start(&e))?;
             }
         } else if !plan.files.is_empty() {
             // t-13884: a take-up is on the path of the node's start, and a folder on a drive that does not answer would hold up every
@@ -1430,8 +1429,7 @@ impl Supervisor {
                 if !given.servers.is_empty() {
                     let file = given.servers_file;
                     if let Some(dir) = file.parent() {
-                        std::fs::create_dir_all(dir)
-                            .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                        std::fs::create_dir_all(dir).map_err(|e| SupervisorError::at_start(&e))?;
                     }
                     let text = if spec.shared_in_config {
                         agora_adapters::inject::config_json(&endpoint, &given.servers)
@@ -1439,7 +1437,7 @@ impl Supervisor {
                         agora_adapters::inject::shared_json(&given.servers)
                     };
                     agora_platform::write_private(&file, text.as_bytes())
-                        .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                        .map_err(|e| SupervisorError::at_start(&e))?;
                     if let Some(one) = one_file.as_mut() {
                         // The one file in place of the worktree file: the flag is given once (a second would replace the first).
                         let args = agora_adapters::inject::config_file_args(

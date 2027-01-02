@@ -380,7 +380,7 @@ impl Supervisor {
                         Some(var) if descriptor && cfg.pass.is_none() => {
                             let pass =
                                 agora_platform::pass_bytes(var, value.expose().as_bytes().to_vec())
-                                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                                    .map_err(|e| SupervisorError::at_start(&e))?;
                             cfg.env.retain(|(k, _)| k != var);
                             cfg.env_remove.push(name);
                             cfg.pass = Some(pass);
