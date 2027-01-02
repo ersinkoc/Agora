@@ -421,9 +421,21 @@ one run each). Their reader asked the keeper every 40 ms for ever; after a minut
 
 From a prompt to the first line of its answer, by the node's own times, 8 agents, 64 prompts a side after a quiet time and 64 at once after
 another: median 24 and 24 ms before, 4 and 4 after, as a line written to an agent lets its reader look at once; mean 25 and 26 before, 15 and 9
-after. The longest are not shorter: 49 and 119 ms before, 121 and 116 after, and 9 of the 128 took 89 ms or more after, 2 before. They fit the
-100 ms the supervision keeps between two passes that an agent's output woke (`notify_paced`), when the quicker reader takes an answer in
-two parts: by reading, not traced.
+after. The longest are not shorter: 49 and 119 ms before, 121 and 116 after, and 9 of the 128 took 89 ms or more after, 2 before. Traced on
+2027-01-02 (the tree of round 101, release without LTO, 8 agents, 48 prompts in each cell), with a fake agent that reads each line a fixed
+time late: sending the prompt wakes the supervision, and the next pass an agent's output asks for comes 100 ms after that one at the earliest
+(`notify_paced`). An answer that falls into this time waits for it:
+
+| Each line read late by | Median, 100 ms between passes | Median, 10 ms (a trial build) |
+| ---: | ---: | ---: |
+| 0 ms | 4 ms | 4 ms |
+| 5 ms | 120 ms | 23 ms |
+| 15 ms | 120 ms | 34 ms |
+| 40 ms | 118 ms | 90 ms |
+| 150 ms | 178 ms | 178 ms |
+
+The pause stays: it keeps an agent that streams from driving the node, and an agent that takes longer than 100 ms to answer never meets it.
+The 9 answers themselves were not seen again: of 1,088 prompts at 100 ms without the delay one took 110 ms, of 1,088 at 10 ms none.
 
 The bridge of a structured agent that speaks ACP (`agora acp-bridge`, one process for each such agent) looked every 50 ms for what is due by
 time. Since t-19512 it sleeps until the nearest of these: joined text (150 ms), an answer whose delivery is given up (5 s), the look at a
