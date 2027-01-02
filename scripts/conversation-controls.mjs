@@ -14,10 +14,10 @@ const popup = '[role=menu]:visible, [role=listbox]:visible, [role=dialog]:visibl
 
 // Use the browser's accessibility tree, including names from labels, descendants and aria-labelledby.
 // Tab numbers are pane-relative sequential focus order. Disabled controls and arrow-only choices have no stop.
-async function inventory(scope, cdp, via) {
+async function inventory(scope, cdp, via, tries = 20) {
   const elements = scope.locator(widgets).filter({ visible: true });
   const rows = await elements.evaluateAll((nodes, selector) => {
-    const order = [...document.querySelectorAll(selector)];
+    const order = window.__controlsOrder = [...document.querySelectorAll(selector)];
     return nodes.map(el => ({
       position: order.indexOf(el),
       index: el.tabIndex, disabled: el.matches(':disabled'), inert: !!el.closest('[inert]'),
@@ -34,6 +34,18 @@ async function inventory(scope, cdp, via) {
   collect(root);
   const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: root.nodeId, selector: widgets });
   const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+  // The page and its tree are read one after the other and matched by position: a control that came or went in between would give each row
+  // after it the marks of its neighbour (a plain row taken for a submenu was pressed, t-19409). Then both are read again.
+  // One that came and went leaves the two readings of the page equal; the tree's own count tells of it.
+  const held = await scope.page().evaluate(([selector, count]) => {
+    const now = [...document.querySelectorAll(selector)], then = window.__controlsOrder;
+    return count === then.length && now.length === then.length && now.every((el, i) => el === then[i]);
+  }, [widgets, nodeIds.length]);
+  if (!held) {
+    if (tries <= 1) throw Error('The controls never held still');
+    await scope.page().waitForTimeout(100);
+    return inventory(scope, cdp, via, tries - 1);
+  }
   const tree = new Map(nodes.filter(n => !n.ignored).map(n => [n.backendDOMNodeId, n]));
   const controls = [];
   for (const row of rows) {
