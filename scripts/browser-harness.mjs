@@ -166,7 +166,7 @@ const noteTrouble = (page) => {
   if (troubles.has(page)) return;
   const lines = [];
   troubles.set(page, lines);
-  const bare = (text) => text.replace(/(https?:\/\/[^\s?#]+)[?#]\S*/g, '$1');
+  const bare = (text) => text.replace(/((?:https?|wss?):\/\/[^\s?#]+)[?#]\S*/g, '$1');
   const tell = (line) => { lines.push(`${new Date().toISOString().slice(11, 23)} ${bare(line).slice(0, 300)}`); if (lines.length > 20) lines.shift(); };
   page.on('requestfailed', (r) => tell(`request failed: ${r.method()} ${r.url()} ${r.failure()?.errorText ?? ''}`));
   page.on('response', (r) => { if (r.status() >= 400) tell(`answer ${r.status()}: ${r.request().method()} ${r.url()}`); });
