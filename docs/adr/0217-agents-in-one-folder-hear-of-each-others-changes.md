@@ -72,7 +72,21 @@ Two cheaper ways were tried on Windows with Claude Code 2.1.358, one run each, f
 its arguments, no shell) gets every argument unchanged; without the shell the report takes 70 ms here, not 118. A hook can also go **over the
 run's own MCP line**, with no program start at all, and what it answers reaches the model before and after a tool call. That needs a short
 timeout, because a server that hangs holds the agent, and it is its own decision: a Proposed amendment to ADR-0118. Step one works with either.
-**OPEN:** the same beside a running build.
+
+The same beside **one running cargo**, which is not the same as a full machine: on the Mac (10 cores) the load was only 2.8 to 3.8. 200 calls
+and 40 looks; on Windows 60 and 40.
+
+| | Linux (gmktec) | macOS (Mac) | Windows (WHITE) |
+|---|---|---|---|
+| The hook before a call | 3.4 / 4.3 | 6.7 / 7.5 | 266 / 942 |
+| The hook after a call | 3.2 / 4.3 | 6.7 / 7.7 | 299 / 538 |
+| The hook when no node answers | 3.1 / 4.0 | 6.9 / 7.6 | 203 / 906 |
+| `git status` with new files | 21.0 / 25.3 | not measured | 118 / 375 |
+| A walk by changed times (in Python) | 41 / 48 | not measured | 40 / 59 |
+
+So only Windows is dear: beside a build, the two hooks of one tool call take about 0.57 s there (the two medians added), on the Mac about 13 ms
+and on Linux about 7. Single calls on WHITE took up to 2.1 s; that machine is known to hold whole programs for a second or two, so this is not
+laid on Agora.
 
 ## Decision, step one: tell
 
