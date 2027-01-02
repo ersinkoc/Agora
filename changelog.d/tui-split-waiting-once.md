@@ -1,0 +1,1 @@
+- The terminal client's status line counts an agent that waits for you once, no longer once more for its request, and no longer counts a stopped one.

@@ -736,6 +736,26 @@ pub fn machine_away(s: &Snapshot, agent_id: &str) -> Option<String> {
         .map(|n| plain(name(n)))
 }
 
+/// How many things need the user: each live agent that waits (blocked on a reached machine, or with a request) once, however many
+/// ways it waits, and each request that belongs to no agent.
+pub fn needs_you_count(s: &Snapshot) -> usize {
+    let mut agents: std::collections::HashSet<&str> = s
+        .agents
+        .iter()
+        .filter(|a| a.running && shown_state(s, a) == AgentState::Blocked)
+        .map(|a| a.agent_id.as_str())
+        .collect();
+    let mut other = 0;
+    for a in &s.approvals {
+        if a.agent_id.is_empty() {
+            other += 1;
+        } else {
+            agents.insert(a.agent_id.as_str());
+        }
+    }
+    agents.len() + other
+}
+
 /// The state a running agent is shown in: unknown while its machine is away (what it last reported is not known now, so it is never
 /// drawn working, idle or waiting; the window's "Machine away", t-10753), else what it reported.
 pub(crate) fn shown_state(s: &Snapshot, a: &AgentSnapshot) -> AgentState {
@@ -1465,11 +1485,7 @@ pub fn frame_with_clock(v: &View<'_>, t: Text<'_>, signs: &SessionSigns) -> (Str
     // The status line: machines, agents, what waits for the user, the keys; or the last thing done.
     let online = s.nodes.iter().filter(|n| n.online).count();
     let running = s.agents.iter().filter(|a| a.running).count();
-    let waiting = s.approvals.len()
-        + s.agents
-            .iter()
-            .filter(|a| shown_state(s, a) == AgentState::Blocked)
-            .count();
+    let waiting = needs_you_count(s);
     let mut status = t(
         key!("tui-split-status"),
         &[
@@ -1931,7 +1947,7 @@ mod tests {
         assert!(rows[1].contains("│ok line one"), "{rows:#?}");
         assert!(rows[2].contains("│red"), "{rows:#?}");
         assert!(
-            rows[11].contains("tui-split-status online=1 total=2 agents=3 waiting=2"),
+            rows[11].contains("tui-split-status online=1 total=2 agents=3 waiting=1"),
             "{rows:#?}"
         );
         // The agent's own colours reach the window: bold green, then 24-bit red.
@@ -3016,5 +3032,52 @@ mod tests {
         };
         assert_eq!(project_name(&s, &literal), "MyRepo");
         assert_eq!(project_name(&s, &folded), "MyRepo");
+    }
+
+    #[test]
+    fn split_status_counts_each_live_waiting_agent_once() {
+        let mut s = snapshot();
+        // Stopped agent whose last reported state was Blocked must not count as waiting.
+        s.agents.push(AgentSnapshot {
+            agent_id: "mac2/agent-9".into(),
+            node_id: "mac2".into(),
+            kind: "shell".into(),
+            state: AgentState::Blocked as i32,
+            running: false,
+            ..Default::default()
+        });
+        // Second approval for the same agent (mac2/agent-1) still counts as one agent.
+        s.approvals.push(ApprovalSnapshot {
+            approval_id: "a2".into(),
+            agent_id: "mac2/agent-1".into(),
+            action: "files.write".into(),
+            detail: "src/lib.rs".into(),
+            ..Default::default()
+        });
+        // Approval with no agent counts on its own.
+        s.approvals.push(ApprovalSnapshot {
+            approval_id: "a3".into(),
+            agent_id: String::new(),
+            action: "node.grant".into(),
+            ..Default::default()
+        });
+        let v = View {
+            snapshot: &s,
+            selected: "mac2/agent-1",
+            screen: None,
+            notice: "",
+            color: false,
+            cols: 100,
+            rows: 12,
+            now_ms: 0,
+            viewer: false,
+        };
+        let f = frame(&v, &text);
+        let rows = plain_rows(&f, 12);
+        assert!(
+            rows[11].contains("waiting=2"),
+            "expected mac2/agent-1 once plus a3: {}",
+            rows[11]
+        );
     }
 }

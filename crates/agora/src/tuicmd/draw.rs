@@ -326,30 +326,7 @@ pub(super) fn draw_console(
     }
 }
 
-/// How many things need the user: each agent that waits (blocked, or with a request) once, however many ways it waits, and each
-/// request that belongs to no agent.
-pub(super) fn needs_you_count(s: &Snapshot) -> usize {
-    let mut agents: std::collections::HashSet<&str> = s
-        .agents
-        .iter()
-        .filter(|a| {
-            a.running
-                && a.state == agora_protocol::v1::AgentState::Blocked as i32
-                // An agent of an offline machine is not known to wait now (its row says the machine is offline).
-                && !s.nodes.iter().any(|n| n.node_id == a.node_id && !n.online)
-        })
-        .map(|a| a.agent_id.as_str())
-        .collect();
-    let mut other = 0;
-    for a in &s.approvals {
-        if a.agent_id.is_empty() {
-            other += 1;
-        } else {
-            agents.insert(a.agent_id.as_str());
-        }
-    }
-    agents.len() + other
-}
+pub(super) use agora_tui::split::needs_you_count;
 
 /// The request of `agent` that waits for an answer, if one does (only its own, never another agent's).
 pub(super) fn waiting_for<'a>(
