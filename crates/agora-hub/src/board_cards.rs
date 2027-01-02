@@ -156,16 +156,16 @@ fn elements(b: &[u8]) -> Option<Vec<(usize, usize)>> {
     }
 }
 
-/// A record kept by card: the header row's value and each card's (task id, JSON text), in task id order.
+/// A record kept by card: the header row's value and each card's (task id, JSON text, a piece of the record), in task id order.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ByCard {
+pub(crate) struct ByCard<'a> {
     pub(crate) header: Vec<u8>,
-    pub(crate) cards: Vec<(String, Vec<u8>)>,
+    pub(crate) cards: Vec<(String, &'a [u8])>,
 }
 
 /// `record` kept by card, or `None` when it must be kept whole: it is not one object with a `tasks` array of cards each with a
 /// distinct string `id`, the cards are not in id order, or putting it together again would not give back exactly `record`.
-pub(crate) fn split(record: &[u8]) -> Option<ByCard> {
+pub(crate) fn split(record: &[u8]) -> Option<ByCard<'_>> {
     if record.starts_with(HEADER_MARK) {
         return None;
     }
@@ -173,18 +173,30 @@ pub(crate) fn split(record: &[u8]) -> Option<ByCard> {
         .into_iter()
         .find(|(k, _, _)| k == "tasks")?;
     let tasks = &record[start..end];
-    let mut cards = Vec::new();
+    let mut cards: Vec<(String, &[u8])> = Vec::new();
+    // [`assemble`] puts one comma between two cards and nothing else beside them, so it gives back exactly `record` when that is how
+    // they stand in it (t-19270: seen here, not by putting tens of megabytes together to compare).
+    let mut next = 1;
     for (s, e) in elements(tasks)? {
+        if s != next {
+            return None;
+        }
+        next = e + 1;
         let card = &tasks[s..e];
         let (_, s, e) = members(card)?.into_iter().find(|(k, _, _)| k == "id")?;
         let id: String = serde_json::from_slice(&card[s..e]).ok()?;
-        cards.push((id, card.to_vec()));
+        // The rows come back in key order: the cards must already be in it, each id once.
+        if cards
+            .last()
+            .is_some_and(|(before, _)| before.as_bytes() >= id.as_bytes())
+        {
+            return None;
+        }
+        cards.push((id, card));
     }
-    // The rows come back in key order: the cards must already be in it, each id once.
-    if !cards
-        .windows(2)
-        .all(|w| w[0].0.as_bytes() < w[1].0.as_bytes())
-    {
+    // `next` is one past the last card's end, where the array must end too; with no card the array is `[]`.
+    let close = if cards.is_empty() { 2 } else { next };
+    if tasks.len() != close {
         return None;
     }
     let mut header = Vec::with_capacity(HEADER_MARK.len() + record.len() - tasks.len() + 2);
@@ -192,9 +204,7 @@ pub(crate) fn split(record: &[u8]) -> Option<ByCard> {
     header.extend_from_slice(&record[..start]);
     header.extend_from_slice(b"[]");
     header.extend_from_slice(&record[end..]);
-    let by = ByCard { header, cards };
-    let cards: Vec<&[u8]> = by.cards.iter().map(|(_, c)| c.as_slice()).collect();
-    (assemble(&by.header, &cards).as_deref() == Some(record)).then_some(by)
+    Some(ByCard { header, cards })
 }
 
 /// The record a header row and its cards (in id order) stand for; `None` when `header` is not one.
@@ -217,12 +227,13 @@ pub(crate) fn assemble(header: &[u8], cards: &[&[u8]]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// The rows from key `?1` up to `?2`, in key order.
+const CARD_ROWS: &str = "SELECT key, value FROM settings WHERE key >= ?1 AND key < ?2 ORDER BY key";
+
 /// `project`'s card rows, in id order.
 fn card_rows(conn: &Connection, project: &str) -> rusqlite::Result<Vec<(String, Vec<u8>)>> {
     let prefix = card_prefix(project);
-    let mut st = conn.prepare_cached(
-        "SELECT key, value FROM settings WHERE key >= ?1 AND key < ?2 ORDER BY key",
-    )?;
+    let mut st = conn.prepare_cached(CARD_ROWS)?;
     let rows = st.query_map(params![&prefix, prefix_end(&prefix)], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
     })?;
@@ -295,7 +306,6 @@ pub(crate) fn write(conn: &Connection, key: &str, record: &[u8]) -> rusqlite::Re
     }
     let project = &key[BOARD_PREFIX.len()..];
     let prefix = card_prefix(project);
-    let held = card_rows(conn, project)?;
     let (value, cards) = match split(record) {
         Some(by) => (by.header, by.cards),
         None => {
@@ -303,6 +313,7 @@ pub(crate) fn write(conn: &Connection, key: &str, record: &[u8]) -> rusqlite::Re
             (record.to_vec(), Vec::new())
         }
     };
+    let steps = steps(conn, &prefix, &cards)?;
     // The header first: a write the hub cannot make (a full disk, a test's trigger on `board.<project>`) fails before any card moves. A
     // row whose bytes stay is not written again, so the file and the feed move only for what changed.
     let mut put = conn.prepare_cached(
@@ -310,25 +321,51 @@ pub(crate) fn write(conn: &Connection, key: &str, record: &[u8]) -> rusqlite::Re
          ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
     )?;
     put.execute(params![key, value])?;
-    let mut held = held.into_iter().peekable();
     let mut gone = conn.prepare_cached("DELETE FROM settings WHERE key = ?1")?;
-    for (id, card) in &cards {
-        let card_key = format!("{prefix}{id}");
-        // Rows held before this card's key went from the board.
-        while let Some((k, _)) = held.next_if(|(k, _)| k.as_bytes() < card_key.as_bytes()) {
-            gone.execute([&k])?;
-        }
-        match held.next_if(|(k, _)| *k == card_key) {
-            Some((_, v)) if v == *card => {}
-            _ => {
-                put.execute(params![&card_key, card])?;
-            }
-        }
-    }
-    for (k, _) in held {
-        gone.execute([&k])?;
+    for step in steps {
+        match step {
+            Step::Gone(card_key) => gone.execute([&card_key])?,
+            Step::Put(card_key, card) => put.execute(params![&card_key, card])?,
+        };
     }
     Ok(())
+}
+
+/// What makes the card rows at `prefix` hold `cards`, in key order.
+enum Step<'a> {
+    Gone(String),
+    Put(String, &'a [u8]),
+}
+
+/// Reads the rows one at a time, each beside its card, and keeps only what differs (t-19270: a change of one card held the whole board's
+/// rows in memory). They are all read before the first is written: a statement that is still being read may or may not see a row
+/// written meanwhile.
+fn steps<'a>(
+    conn: &Connection,
+    prefix: &str,
+    cards: &[(String, &'a [u8])],
+) -> rusqlite::Result<Vec<Step<'a>>> {
+    let mut steps = Vec::new();
+    let mut cards = cards
+        .iter()
+        .map(|(id, card)| (format!("{prefix}{id}"), *card))
+        .peekable();
+    let mut st = conn.prepare_cached(CARD_ROWS)?;
+    let mut rows = st.query(params![prefix, prefix_end(prefix)])?;
+    while let Some(row) = rows.next()? {
+        let (key, value) = (row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_blob()?);
+        while let Some((new, card)) = cards.next_if(|(k, _)| k.as_bytes() < key.as_bytes()) {
+            steps.push(Step::Put(new, card));
+        }
+        match cards.next_if(|(k, _)| k == key) {
+            Some((_, card)) if card == value => {}
+            Some((changed, card)) => steps.push(Step::Put(changed, card)),
+            // The card went from the board.
+            None => steps.push(Step::Gone(key.to_owned())),
+        }
+    }
+    steps.extend(cards.map(|(new, card)| Step::Put(new, card)));
+    Ok(steps)
 }
 
 /// Removes the record at board key `key` and its cards; in the caller's transaction.
@@ -395,6 +432,101 @@ mod tests {
 
     fn changes(store: &SqliteStore) -> u64 {
         store.lock().unwrap().total_changes()
+    }
+
+    /// [`split`] as it was before t-19270: it put the record together again and compared.
+    #[allow(clippy::type_complexity)]
+    fn split_by_joining(record: &[u8]) -> Option<(Vec<u8>, Vec<(String, Vec<u8>)>)> {
+        if record.starts_with(HEADER_MARK) {
+            return None;
+        }
+        let (_, start, end) = members(record)?
+            .into_iter()
+            .find(|(k, _, _)| k == "tasks")?;
+        let tasks = &record[start..end];
+        let mut cards = Vec::new();
+        for (s, e) in elements(tasks)? {
+            let card = &tasks[s..e];
+            let (_, s, e) = members(card)?.into_iter().find(|(k, _, _)| k == "id")?;
+            let id: String = serde_json::from_slice(&card[s..e]).ok()?;
+            cards.push((id, card.to_vec()));
+        }
+        // The rows come back in key order: the cards must already be in it, each id once.
+        if !cards
+            .windows(2)
+            .all(|w| w[0].0.as_bytes() < w[1].0.as_bytes())
+        {
+            return None;
+        }
+        let mut header = Vec::with_capacity(HEADER_MARK.len() + record.len() - tasks.len() + 2);
+        header.extend_from_slice(HEADER_MARK);
+        header.extend_from_slice(&record[..start]);
+        header.extend_from_slice(b"[]");
+        header.extend_from_slice(&record[end..]);
+        let joined: Vec<&[u8]> = cards.iter().map(|(_, c)| c.as_slice()).collect();
+        (assemble(&header, &joined).as_deref() == Some(record)).then_some((header, cards))
+    }
+
+    /// Every record near a good one, each byte of it taken out, doubled, or with a space, a comma, a bracket or a quote before it, is
+    /// split or kept whole as it was when the record was put together again to see.
+    #[test]
+    fn a_record_is_split_exactly_when_putting_it_together_gives_it_back() {
+        let mut seen = [0, 0];
+        for good in [board(0, 0), board(1, 1), board(3, 2)] {
+            let mut near = vec![good.clone()];
+            for at in 0..good.len() {
+                let with =
+                    |put: &[u8], left: usize| [&good[..at], put, &good[at + left..]].concat();
+                near.push(with(b"", 1));
+                near.extend([good[at], b' ', b',', b']', b'[', b'"'].map(|b| with(&[b], 0)));
+            }
+            for record in near {
+                let now = split(&record).map(|by| {
+                    let cards = by.cards.into_iter().map(|(id, c)| (id, c.to_vec()));
+                    (by.header, cards.collect::<Vec<_>>())
+                });
+                assert!(
+                    now == split_by_joining(&record),
+                    "{}",
+                    String::from_utf8_lossy(&record)
+                );
+                seen[usize::from(now.is_some())] += 1;
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 100), "{seen:?}");
+    }
+
+    /// From every set of three cards to every other, each card absent or one of two texts: the rows are the new board's, and only the
+    /// cards that differ were written.
+    #[test]
+    fn a_boards_rows_become_the_next_boards_and_only_what_differs_is_written() {
+        let states: Vec<[usize; 3]> = (0..27).map(|n| [n % 3, n / 3 % 3, n / 9]).collect();
+        let record = |state: &[usize; 3]| {
+            let tasks: Vec<Value> = (1..)
+                .zip(state)
+                .filter(|(_, text)| **text > 0)
+                .map(|(n, text)| json!({"id": format!("t-{n}"), "title": format!("text {text}")}))
+                .collect();
+            json!({"next": 9, "tasks": tasks}).to_string().into_bytes()
+        };
+        let store = SqliteStore::open_in_memory().unwrap();
+        // A neighbour's rows on both sides of this board's are never touched.
+        for other in ["board.o", "board.q"] {
+            store.set_setting(other, &record(&[1, 1, 1])).unwrap();
+        }
+        let others = rows(&store).len();
+        for from in &states {
+            for to in &states {
+                store.set_setting("board.p", &record(from)).unwrap();
+                let before = changes(&store);
+                store.set_setting("board.p", &record(to)).unwrap();
+                let differ = (0..3).filter(|i| from[*i] != to[*i]).count() as u64;
+                assert_eq!(changes(&store) - before, differ, "{from:?} -> {to:?}");
+                assert_eq!(store.setting("board.p").unwrap(), Some(record(to)));
+                let cards = to.iter().filter(|text| **text > 0).count();
+                assert_eq!(rows(&store).len(), others + 1 + cards, "{from:?} -> {to:?}");
+            }
+        }
     }
 
     #[test]

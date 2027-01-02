@@ -2633,16 +2633,19 @@ Agents call the project's board all day, and each call runs under the hub's lock
 counts the live Rust memory a call needs beside what the hub already holds, at its peak, and the call's time. Release build; the same
 numbers in both runs, the times of the later calls:
 
-| Call | Before | Record written card by card | Cards shared with the undo copy |
-|---|---|---|---|
-| A claim | 322 MB, 138 to 141 ms | 264 MB, 119 ms | 193 MB, 110 to 114 ms |
-| A card read | 140 MB, 24 ms | unchanged | 70 MB, 10 ms |
+| Call | Before | Record written card by card | Cards shared with the undo copy | Rows compared one at a time |
+|---|---|---|---|---|
+| A claim | 322 MB, 138 to 141 ms | 264 MB, 119 ms | 193 MB, 110 to 114 ms | 59 MB, 106 to 111 ms |
+| A card read | 140 MB, 24 ms | unchanged | 70 MB, 10 ms | unchanged |
 
 The stored record is now written card by card into its one buffer, instead of from a list of all cards and a JSON tree of them. Its
 bytes are the same: the store compares each card's with the row it holds.
 
 A copy of the board is taken before every call, to go back to when the change cannot be stored. It now shares its cards with the
 board, and a change makes only its own card new. What is left of a read is the list of all cards the answer is picked from.
+
+The store read all the board's rows, copied every card and put the record together a second time to see which card had changed. It now
+reads one row at a time beside its card, and sees from the cards' places in the record that it would go together again.
 
 ## 2. Tactics
 
