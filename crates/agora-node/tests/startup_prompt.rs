@@ -1484,7 +1484,7 @@ fn a_prompt_that_stays_busy_returns_typed_near_answer_within() {
     env.wait_screen(&id, "the box", ready_box);
     assert_eq!(env.prompt(&id, "first"), Ok(()), "{:?}", env.screen(&id));
     env.wait_screen(&id, "the turn", |s| s.contains("WORKING:"));
-    env.wait_screen(&id, "the end of the turn", ready_box);
+    env.wait_screen(&id, "the end of the turn", turn_ended);
     let began = Instant::now();
     let r = env.prompt(&id, "second");
     let elapsed = began.elapsed();
